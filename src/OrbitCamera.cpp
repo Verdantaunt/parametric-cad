@@ -9,6 +9,7 @@ OrbitCamera::OrbitCamera() {
 }
 
 void OrbitCamera::update() {
+    if (!m_enabled) { recalculatePosition(); return; }
     Vector2 mouseDelta = GetMouseDelta();  // how far the mouse moved this frame
 
     // Orbit: right mouse button
@@ -37,7 +38,7 @@ void OrbitCamera::update() {
     float wheel = GetMouseWheelMove();
     if (wheel != 0.0f) {
         m_distance *= (wheel > 0.0f) ? 0.9f : 1.1f;
-        m_distance = Clamp(m_distance, 0.5f, 500.0f);
+        m_distance = Clamp(m_distance, 5.0f, 5000.0f);
     }
 
     recalculatePosition();

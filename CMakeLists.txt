@@ -21,8 +21,14 @@ FetchContent_MakeAvailable(raylib)
 add_executable(ParametricCAD
     src/main.cpp
     src/OrbitCamera.cpp
+    src/Geometry.cpp
+    src/StlExport.cpp
+    src/FileDialog.cpp
 )
 target_link_libraries(ParametricCAD PRIVATE raylib)
+if(WIN32)
+    target_link_libraries(ParametricCAD PRIVATE comdlg32)  # Windows "Save as" dialog
+endif()
 
 if(MSVC)
     target_compile_options(ParametricCAD PRIVATE /W4)

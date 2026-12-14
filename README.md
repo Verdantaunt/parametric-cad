@@ -1,69 +1,56 @@
 # ParametricCAD
 
-A small parametric CAD program (think a very, very tiny Fusion 360), written in C++ as a learning project.
+A small CAD program for designing 3D-printable parts: sketch on the ground, extrude into solids, export STL.
+Learning project, written in C++ with [raylib](https://www.raylib.com/).
 
-![Step 1 screenshot](docs/step1.png)
+![Screenshot](docs/screenshot.png)
+
+## Download
+
+Grab `ParametricCAD.exe` from the [latest release](https://github.com/Verdantaunt/parametric-cad/releases/latest) and double-click it.
+No install needed. If Windows SmartScreen complains, click **More info → Run anyway** (the exe isn't signed).
+
+## How to use it
+
+Everything is in millimetres. You sketch on the ground grid, then pull shapes up into solids.
+
+| Tool | Key | How |
+| --- | --- | --- |
+| Select | `S` / `Esc` | Click a shape or a body. `Del` deletes it. |
+| Line | `L` | Click point after point. Type a number + `Enter` for an exact length. Click the start point to close the shape. |
+| Rectangle | `R` | Click a corner, then the opposite corner. Or type width, `Tab`, height, `Enter`. |
+| Circle | `C` | Click the centre, then click for the size. Or type a diameter + `Enter`. |
+| Extrude | `E` | Select a closed shape (or click one), move the mouse up/down or type a height + `Enter`. Shapes drawn **inside** it become holes. Negative heights go down. |
+| Undo | `Ctrl+Z` | |
+| Export STL | `Ctrl+S` | Saves every body into one STL, ready for your slicer. |
+
+**Camera:** right drag = orbit, middle drag = pan, wheel = zoom.
+**Snapping:** points snap to a 1 mm grid and to existing corners/circle centres. Hold `Alt` to turn snapping off. Lines lock to horizontal/vertical when close.
+
+Example: a plate with two holes. Press `R`, click, type `80` `Tab` `50` `Enter`. Press `C`, click inside the rectangle, type `10` `Enter`, do it again somewhere else. Press `S`, click the rectangle, press `E`, type `5` `Enter`. Then `Ctrl+S`.
 
 ## Roadmap
 
-1. **Setup and a 3D window** ✅ — a window with a grid, axes and a cube you can orbit, pan and zoom.
-2. **2D sketcher** — draw lines, rectangles and circles on a plane, give them dimensions, save and load.
-3. **Extrude to a solid + STL export** — turn a closed sketch into a 3D body (using OpenCASCADE) and export it for printing.
-4. **Parametric history** — a feature list (sketch → extrude → ...) that rebuilds when you change a dimension.
-5. *Later:* a slicer.
+- [x] v0.1: 3D window and camera
+- [x] v0.2: sketching (line, rectangle, circle), extrude with holes, STL export
+- [ ] Save/load projects
+- [ ] Sketch on the faces of bodies, cut-extrude
+- [ ] Parametric history: change a dimension and everything rebuilds
+- [ ] Slicer
 
-## Getting it running on Windows (first time)
+## Making a new release
 
-### 1. Install Visual Studio Community (free)
+**Actions** tab → **Release** → **Run workflow** → type a version like `v0.3.0`. GitHub builds the exe and publishes it.
 
-1. Download **Visual Studio Community** from <https://visualstudio.microsoft.com/vs/community/>.
-   (This is *Visual Studio*, the purple one. Not *VS Code*, the blue one.)
-2. In the installer, tick the workload **"Desktop development with C++"**.
-   It includes the compiler, CMake and Git, which is everything this project needs.
-3. Install, and sign in or skip when it asks.
+## Building it yourself (optional)
 
-### 2. Get the code
-
-1. Open Visual Studio. On the start screen click **Clone a repository**.
-2. Paste `https://github.com/Verdantaunt/parametric-cad` and pick a folder, e.g. `C:\dev\parametric-cad`.
-3. Sign in to GitHub if it asks (the repo is private).
-
-Visual Studio opens the folder and sees `CMakeLists.txt` on its own. The **first** time, CMake downloads and builds raylib,
-so the Output window will be busy for a minute or two. Wait until it says something like *"CMake generation finished"*.
-
-### 3. Run it
-
-1. At the top, in the green ▶ button's dropdown ("Select Startup Item"), choose **ParametricCAD.exe**.
-2. Press **F5** (run with the debugger) or **Ctrl+F5** (run without).
-3. A window with a blue cube should appear. Controls:
-   - **Right mouse drag**: orbit
-   - **Middle mouse drag** (press the wheel): pan
-   - **Mouse wheel**: zoom
-
-If something goes wrong, copy the red text from the **Output** or **Error List** window and paste it to Claude.
-
-## How the code is organised
+Install Visual Studio Community with the **Desktop development with C++** workload, clone this repo from its start screen,
+wait for CMake to finish (it downloads raylib on its own), pick `ParametricCAD.exe` as startup item and press F5.
 
 | File | What it does |
 | --- | --- |
-| `CMakeLists.txt` | The build recipe: which files to compile and which libraries to use (it downloads raylib). |
-| `src/main.cpp` | Opens the window and runs the main loop: *read input → update → draw*, 60 times a second. Same idea as Arduino's `loop()`. |
-| `src/OrbitCamera.h` | Declares the `OrbitCamera` class: what it has and what it can do. |
-| `src/OrbitCamera.cpp` | The actual code for the camera: turns mouse movement into yaw/pitch/distance, then into an x/y/z position. |
-
-**New compared to Arduino:**
-- **Classes** (`class OrbitCamera`): bundles data (`m_distance`, `m_yaw`...) with the functions that use it.
-- **Header + source files** (`.h` / `.cpp`): the header says *what exists*, the `.cpp` says *how it works*.
-- **Libraries via CMake**: instead of the Arduino library manager, `CMakeLists.txt` fetches raylib for you.
-
-## Things to try (to learn your way around)
-
-1. Change the cube's colour and size in `main.cpp`.
-2. Add a second shape: look up `DrawSphere` or `DrawCylinder` in the [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html).
-3. Press **F** to reset the camera: add a `reset()` function to `OrbitCamera` and call it when `IsKeyPressed(KEY_F)`.
-4. Make the orbit speed (`sensitivity`) a member variable and change it with the `+` / `-` keys.
-
-## Just want to run it?
-
-Grab `ParametricCAD.exe` from the [latest release](https://github.com/Verdantaunt/parametric-cad/releases/latest). No install needed.
-To make a new release: **Actions** tab → **Release** → **Run workflow** → type a version like `v0.2.0`. GitHub builds the exe and publishes it.
+| `src/main.cpp` | The app: tools, input, drawing, undo. |
+| `src/Geometry.*` | Polygon maths: triangulation (with holes) and extrusion into triangles. |
+| `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
+| `src/OrbitCamera.*` | The CAD-style camera. |
+| `src/FileDialog.*` | The Windows "Save as" dialog. |
