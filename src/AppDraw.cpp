@@ -521,8 +521,8 @@ Vector4 App::sectionPlane() const {
 
 void App::drawPart() const {
     if (!m_part.loaded) return;
-    Color c = kPartColor;
-    if (m_mode == Mode::Sketch) c = col::partSketch;
+    Color c = m_doc.color.a ? m_doc.color : kPartColor;
+    if (m_mode == Mode::Sketch) c = m_doc.color.a ? Fade(m_doc.color, 0.85f) : col::partSketch;
     int on = m_section ? 1 : 0;
     Vector4 pl = sectionPlane();
     Vector3 cut = {0.86f, 0.52f, 0.25f};
@@ -546,6 +546,40 @@ void App::drawPart() const {
             }
             DrawLine3D(nudge(a), nudge(b), kEdgeColor);
         }
+}
+
+void App::drawColorPicker() {
+    if (!m_colorPicker) return;
+    static const Color swatches[10] = {{0, 0, 0, 0},        {200, 200, 205, 255}, {70, 72, 78, 255},  {214, 64, 52, 255},
+                                       {236, 140, 40, 255}, {236, 200, 60, 255},  {80, 170, 90, 255}, {60, 130, 210, 255},
+                                       {140, 90, 200, 255}, {240, 240, 236, 255}};
+    static const char* names[10] = {"Theme grey", "Silver", "Charcoal", "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "White"};
+    const float sw = 26, pad = 8;
+    Rectangle r = {m_colorAnchor.x, m_colorAnchor.y + 4, pad * 2 + 5 * (sw + 4) - 4, pad * 2 + 2 * (sw + 4) - 4};
+    DrawRectangleRec({r.x + 2, r.y + 3, r.width, r.height}, col::shadow);
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    Vector2 mouse = GetMousePosition();
+    bool inside = CheckCollisionPointRec(mouse, r);
+    if (inside) m_mouseUsed = true;
+    for (int i = 0; i < 10; i++) {
+        Rectangle b = {r.x + pad + (i % 5) * (sw + 4), r.y + pad + (i / 5) * (sw + 4), sw, sw};
+        Color c = swatches[i].a ? swatches[i] : kPartColor;
+        DrawRectangleRec(b, c);
+        bool cur = (m_doc.color.a == 0 && i == 0) || (swatches[i].a && m_doc.color.r == c.r && m_doc.color.g == c.g && m_doc.color.b == c.b);
+        bool hov = CheckCollisionPointRec(mouse, b);
+        DrawRectangleLinesEx(b, cur || hov ? 2.0f : 1.0f, cur ? kAccent : hov ? kText : col::border);
+        if (hov) setTip(900 + i, b, names[i], nullptr);
+        if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            beginChange();
+            m_doc.color = swatches[i];
+            m_dirty = true;
+            updateTitle();
+            m_colorPicker = false;
+        }
+    }
+    // a click anywhere else closes it
+    if (!inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && mouse.y > m_colorAnchor.y) m_colorPicker = false;
 }
 
 void App::drawSectionPanel() {
@@ -952,6 +986,10 @@ void App::drawToolbar() {
         groupEnd(g, "MODIFY");
         g = groupStart();
         if (tool(45, Icon::Measure, "Measure", "Measure  (M)\nDistance between two points.", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
+        float colorX = x;
+        if (tool(47, Icon::Paint, "Colour", "Colour\nPick a colour for the part (saved in the file).", m_colorPicker))
+            m_colorPicker = !m_colorPicker;
+        m_colorAnchor = {colorX, ry + 2 + bh, 0, 0};
         if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.\n(Only the view: saving and STL are untouched.)", m_section)) m_section = !m_section;
         groupEnd(g, "INSPECT");
         g = groupStart();
@@ -960,6 +998,7 @@ void App::drawToolbar() {
         groupEnd(g, "VIEW");
         g = groupStart();
         if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer.", false, !m_build.empty)) exportStl();
+        if (tool(57, Icon::Export, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.", false, !m_build.empty)) export3mf();
         groupEnd(g, "MAKE");
     }
 }
@@ -2329,6 +2368,7 @@ void App::draw() {
     drawAxisTriad();
     drawNavBar();
     drawSectionPanel();
+    drawColorPicker();
     drawToolbar();
     drawTimeline();
     drawTimelineStrip();

@@ -51,6 +51,7 @@ add_executable(ParametricCAD
     src/OrbitCamera.cpp
     src/Geometry.cpp
     src/StlExport.cpp
+    src/ThreeMfExport.cpp
     src/FileDialog.cpp
     src/Ui.cpp
     src/TextOutline.cpp

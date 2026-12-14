@@ -76,6 +76,7 @@ private:
     void openDocument();
     void saveDocument(bool saveAs);
     void exportStl();
+    void export3mf();
 
     // ---- modes ----
     void enterModel();
@@ -270,6 +271,9 @@ private:
     int             m_clipPlaneLoc = -1, m_clipOnLoc = -1, m_cutColorLoc = -1;
     Vector4         sectionPlane() const;   // normal xyz, offset w
     void            drawSectionPanel();
+    bool            m_colorPicker = false;   // the swatch popup under the Colour tool
+    Rectangle       m_colorAnchor{};
+    void            drawColorPicker();
     bool            m_browserOpen = true;
     float           m_browserH = 400;
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks

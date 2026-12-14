@@ -3,6 +3,7 @@
 #include "App.h"
 #include "FileDialog.h"
 #include "StlExport.h"
+#include "ThreeMfExport.h"
 #include "Ui.h"
 
 #include "raymath.h"
@@ -301,7 +302,10 @@ void App::run() {
         frame();
         m_frame++;
         if (!m_scriptExport.empty() && m_frame == 2) {
-            writeStl(m_scriptExport, m_build.tris);
+            if (m_scriptExport.size() > 4 && m_scriptExport.substr(m_scriptExport.size() - 4) == ".3mf")
+                write3mf(m_scriptExport, m_build.tris, m_doc.color.a ? m_doc.color : Color{200, 200, 205, 255});
+            else
+                writeStl(m_scriptExport, m_build.tris);
             if (m_screenshot.empty()) break;
         }
         if (!m_screenshot.empty() && m_frame == 6) {
@@ -583,6 +587,21 @@ void App::saveDocument(bool saveAs) {
     m_dirty = false;
     updateTitle();
     message("Saved " + path);
+}
+
+void App::export3mf() {
+    if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
+    std::string def = "part.3mf";
+    if (!m_path.empty()) {
+        size_t slash = m_path.find_last_of("/\\");
+        std::string name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
+        size_t dot = name.find_last_of('.');
+        def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".3mf";
+    }
+    std::string path = saveFileDialog("3MF file", "3mf", def);
+    if (path.empty()) return;
+    if (write3mf(path, m_build.tris, m_doc.color.a ? m_doc.color : Color{200, 200, 205, 255})) message("Exported " + path);
+    else message("Could not write " + path);
 }
 
 void App::exportStl() {

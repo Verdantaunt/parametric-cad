@@ -869,6 +869,7 @@ std::string saveDocument(const Document& doc) {
     json params = json::array();
     for (const Param& p : doc.params) params.push_back({{"name", p.name}, {"expr", p.expr}});
     root["params"] = params;
+    if (doc.color.a) root["color"] = {doc.color.r, doc.color.g, doc.color.b};
     return root.dump(2);
 }
 
@@ -878,6 +879,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         if (root.value("app", "") != "ParametricCAD") { error = "Not a ParametricCAD file"; return false; }
         Document d;
         d.nextId = root.value("nextId", 1);
+        if (root.contains("color")) {
+            const json& c = root.at("color");
+            d.color = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
+        }
         if (root.contains("params"))
             for (const json& jp : root.at("params")) {
                 Param p;

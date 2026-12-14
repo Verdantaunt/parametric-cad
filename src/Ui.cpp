@@ -518,6 +518,13 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Text:
         p.line(5, 5, 19, 5); p.line(12, 5, 12, 20); p.line(9, 20, 15, 20); p.line(5, 5, 5, 8); p.line(19, 5, 19, 8);
         break;
+    case Icon::Paint: {
+        // a paint drop over a swatch
+        Pen b = p; b.c = blue;
+        b.rect(4, 15, 16, 5);
+        p.line(12, 3, 7, 10); p.line(12, 3, 17, 10); p.arc(12, 11, 5, 0, 180);
+        break;
+    }
     case Icon::Move: {
         // four arrows out of a centre
         p.line(12, 3, 12, 21); p.line(3, 12, 21, 12);

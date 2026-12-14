@@ -170,6 +170,7 @@ struct Document {
     std::vector<Feature> features;
     std::vector<Param>   params;
     int                  nextId = 1;
+    Color                color{0, 0, 0, 0};  // the part's colour; alpha 0 = the theme's grey
 
     int            indexOf(int id) const;
     Feature*       find(int id);

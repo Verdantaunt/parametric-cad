@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.25.0
+
+**Part colour and 3MF export**
+
+- New **Colour** tool (SOLID → INSPECT): pick one of ten colours for the part. It is saved in the .pcad file. "Theme grey" goes back to the default.
+- New **3MF** export (SOLID → MAKE). 3MF is the modern alternative to STL: it stores that the numbers are millimetres (no more parts that come in 25 times too small) and it carries the part's colour. PrusaSlicer, Bambu Studio, OrcaSlicer and Cura all open it.
+- STL export works exactly as before.
+
 ## v0.24.0
 
 **Move and turn the part**
