@@ -161,6 +161,8 @@ private:
     void    startCombine();
     void    startImport(const std::string& given = "");
     void    startSplitScale(FeatureType type);
+    void    startLayFlat();
+    bool    editingLayFlat() const;
     void    startJoint();
     bool    editingJoint() const;
     static Vector3 faceCentre(const BuildResult& b, int tri);

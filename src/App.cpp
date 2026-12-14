@@ -795,6 +795,11 @@ bool App::editingFaces() const {
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::BodyShell;
 }
 
+bool App::editingLayFlat() const {
+    const Feature* f = m_doc.find(m_featureId);
+    return m_mode == Mode::EditFeature && f && f->type == FeatureType::LayFlat;
+}
+
 bool App::editingJoint() const {
     const Feature* f = m_doc.find(m_featureId);
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::Joint;
@@ -915,6 +920,29 @@ void App::startCombine() {
     m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
+}
+
+// Lay flat: click a face, and the body turns so that face lies on the bed.
+void App::startLayFlat() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.empty) { message("Make a solid first"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id    = m_doc.nextId++;
+    f.type  = FeatureType::LayFlat;
+    f.name  = m_doc.newName(f.type);
+    f.body  = currentBody();
+    f.angle = 0;
+    m_doc.features.push_back(f);
+    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    m_focusField      = -1;
 }
 
 // Split a body in two with a plane, or scale it. Works on the current body.
@@ -1130,7 +1158,7 @@ void App::editFeature(int id) {
     Feature* f = m_doc.find(id);
     if (!f) return;
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint) m_edgeBuild = buildModelBefore(m_doc, id);
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat) m_edgeBuild = buildModelBefore(m_doc, id);
     enterModel();
     m_undo.push_back(m_doc);  // so Cancel can restore
     m_redo.clear();
@@ -1854,7 +1882,7 @@ void App::updateHover() {
     case Mode::EditFeature:
         m_hoverEdge = -1;
         m_hoverFace = -1;
-        if (editingFaces() || editingJoint()) {
+        if (editingFaces() || editingJoint() || editingLayFlat()) {
             Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
             float best = 1e30f;
             for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
@@ -2023,6 +2051,16 @@ void App::handleViewportClick() {
         m_measurePts.push_back(m_measureHover);
         break;
     case Mode::EditFeature: {
+        if (editingLayFlat()) {
+            if (m_hoverFace < 0) break;
+            Feature* f = m_doc.find(m_featureId);
+            const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
+            f->body = bodyOfTri(m_edgeBuild, m_hoverFace);
+            f->edges = {{faceCentre(m_edgeBuild, m_hoverFace), {0, 0, 0}, t.normal, {0, 0, 0}}};
+            m_dirty = true;
+            rebuild();
+            break;
+        }
         if (editingJoint()) {
             if (m_hoverFace < 0) break;
             Feature* f = m_doc.find(m_featureId);

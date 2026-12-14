@@ -128,6 +128,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.37: overhang view for 3D printing
 - [x] v0.38: properties panel: size, volume, printed weight
 - [x] v0.39: fillets and chamfers on curved edges
+- [x] v0.40: lay a body flat on a face
 - [ ] Slicer
 
 ## Making a new release

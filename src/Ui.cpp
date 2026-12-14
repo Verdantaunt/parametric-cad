@@ -549,6 +549,15 @@ void icon(Icon which, Rectangle r, Color c) {
         b.fillCircle(12, 14, 1.8f);
         break;
     }
+    case Icon::LayFlat: {
+        // a wedge tipped over onto its big face, the bed line below, a blue turning arrow
+        p.line(2, 21, 22, 21);
+        p.line(5, 19, 19, 19); p.line(5, 19, 12, 12); p.line(12, 12, 19, 19);
+        Pen b = p; b.c = blue;
+        b.arc(12, 12, 8, 200, 300);
+        b.arrowHead(16.5f, 5.5f, 1, 0.4f);
+        break;
+    }
     case Icon::Mass: {
         // a weight with a handle, "g" in blue
         p.line(7, 8, 17, 8); p.line(7, 8, 4, 21); p.line(17, 8, 20, 21); p.line(4, 21, 20, 21);

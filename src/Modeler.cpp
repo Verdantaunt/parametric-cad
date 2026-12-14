@@ -1361,6 +1361,21 @@ BuildResult buildModel(const Document& original) {
             }
             continue;
         }
+        if (f.type == FeatureType::LayFlat) {
+            // Turn the body so the picked face points straight down, then stand it on the bed where it was.
+            if (part.IsEmpty()) { r.errors[i] = "Nothing to lay flat yet"; continue; }
+            if (f.edges.empty()) { r.errors[i] = "Click the face that should lie on the bed"; continue; }
+            auto box0 = part.BoundingBox();
+            Feature g;
+            g.edges = {{{0, 0, 0}, {}, f.edges[0].n1, {}, false}, {{0, 0, 0}, {}, {0, 1, 0}, {}, false}};  // face onto the ground
+            g.distance = 0;
+            g.angle = f.angle;
+            part = part.Transform(jointTransform(g));
+            auto box = part.BoundingBox();
+            part = part.Translate({(box0.min.x + box0.max.x) / 2 - (box.min.x + box.max.x) / 2, -box.min.y,
+                                   (box0.min.z + box0.max.z) / 2 - (box.min.z + box.max.z) / 2});
+            continue;
+        }
         if (f.type == FeatureType::Scale) {
             if (part.IsEmpty()) { r.errors[i] = "Nothing to scale yet"; continue; }
             if (!(f.scale > 0)) { r.errors[i] = "The scale must be more than 0"; continue; }

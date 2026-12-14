@@ -333,6 +333,24 @@ int checkCurvedFillet() {
     return ok3 ? 0 : 1;
 }
 
+// Lay flat: put demo 6 (60 x 60 plate, spool to 34 mm up) on its +X side. Then it is 34 wide in X,
+// 60 high, stands on the bed, and keeps its volume.
+int checkLayFlat() {
+    Document doc = makeDemo(6);
+    double v0 = measure(doc).volume;
+    Feature f;
+    f.id = doc.nextId++; f.type = FeatureType::LayFlat; f.name = "LayFlat1"; f.angle = 0;
+    f.edges = {{{30, 5, 0}, {}, {1, 0, 0}, {}, false}};
+    doc.features.push_back(f);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    Vector3 size = Vector3Subtract(r.boundsMax, r.boundsMin);
+    double v1 = measure(doc).volume;
+    bool ok = std::fabs(size.x - 34) < 0.01f && std::fabs(size.y - 60) < 0.01f && std::fabs(r.boundsMin.y) < 1e-3f && std::fabs(v1 - v0) < 0.01;
+    std::printf("%s %-24s %.1f x %.1f x %.1f, bottom at %.2f (want 34 x 60 x 60, 0)\n", ok ? "ok  " : "FAIL", "lay-flat", size.x, size.y, size.z, r.boundsMin.y);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -430,6 +448,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSplitScale();
     failures += checkOverhang();
     failures += checkCurvedFillet();
+    failures += checkLayFlat();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

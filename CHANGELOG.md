@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.40.0
+
+**Lay flat on face**
+
+- New **Lay flat on face** tool (click **MODIFY** under the buttons, then **Lay flat on face**). Click any flat face of a body and the body turns so that face lies on the print bed, the way slicers do it, but saved in the timeline so it survives edits.
+- **Turn on bed** spins the body around the up axis afterwards, and **Turn 90°** steps it a quarter turn.
+- The body is moved back to the middle of the bed and sits exactly on the floor.
+
 ## v0.39.0
 
 **Fillets and chamfers on curved edges**
