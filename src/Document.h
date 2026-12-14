@@ -82,6 +82,8 @@ bool                 solveConstraints(Shape& s);
 std::string          filletCorner(Shape& s, int vertex, float radius);
 // A mirrored copy of `s` across the line through `o` along `d`. "" in error when it worked.
 Shape                mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error);
+// A copy of `s` turned by `degrees` (counter-clockwise) around `c`. "" in error when it worked.
+Shape                rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error);
 SketchConstraint*    findConstraint(Shape& s, ConstraintType t, int seg);
 bool                 isMultiLoop(const Shape& s);
 std::vector<Vector2> shapeKeyPoints(const Shape& s);

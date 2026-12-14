@@ -395,6 +395,56 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     return m;
 }
 
+Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) {
+    error.clear();
+    float a = degrees * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
+    auto R = [&](Vector2 p) {
+        Vector2 v = Vector2Subtract(p, c);
+        return Vector2{c.x + v.x * ca - v.y * sa, c.y + v.x * sa + v.y * ca};
+    };
+    Shape m = s;
+    m.exprs.clear();
+    float quarter = std::fmod(std::fabs(degrees), 90.0f);
+    bool square = quarter < 1e-3f || quarter > 90 - 1e-3f;  // a quarter turn keeps lines flat or upright
+    switch (s.type) {
+    case ShapeType::Offset: error = "Copy the original shape, then offset the copies"; return s;
+    case ShapeType::Circle: m.pos = R(s.pos); break;
+    case ShapeType::Slot:   m.pos = R(s.pos); m.pos2 = R(s.pos2); break;
+    case ShapeType::Polygon:
+    case ShapeType::Text:   m.pos = R(s.pos); m.rotation = s.rotation + degrees; break;
+    case ShapeType::Rect: {
+        Vector2 p[4] = {R(s.pos), R({s.pos.x + s.w, s.pos.y}), R({s.pos.x + s.w, s.pos.y + s.h}), R({s.pos.x, s.pos.y + s.h})};
+        if (square) {
+            Vector2 lo = p[0], hi = p[0];
+            for (Vector2 q : p) { lo = Vector2Min(lo, q); hi = Vector2Max(hi, q); }
+            m.pos = lo;
+            m.w = hi.x - lo.x;
+            m.h = hi.y - lo.y;
+        } else {
+            m.type = ShapeType::Polyline;
+            m.closed = true;
+            m.pts = {p[0], p[1], p[2], p[3]};
+        }
+        break;
+    }
+    case ShapeType::Polyline: {
+        for (Vector2& p : m.pts) p = R(p);
+        if (!square) {
+            std::vector<SketchConstraint> kept;
+            for (const SketchConstraint& k : m.cons)
+                if (k.type != ConstraintType::Horizontal && k.type != ConstraintType::Vertical) kept.push_back(k);
+            m.cons = kept;
+        } else if (std::fmod(std::fabs(degrees) + 45.0f, 180.0f) > 90.0f) {
+            for (SketchConstraint& k : m.cons)  // a 90 or 270 degree turn swaps flat and upright
+                if (k.type == ConstraintType::Horizontal) k.type = ConstraintType::Vertical;
+                else if (k.type == ConstraintType::Vertical) k.type = ConstraintType::Horizontal;
+        }
+        break;
+    }
+    }
+    return m;
+}
+
 bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type == ShapeType::Offset; }
 
 std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) {

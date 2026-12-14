@@ -1129,6 +1129,59 @@ std::vector<std::vector<Vector3>> App::faceLoops(int tri) const {
     return loops;
 }
 
+void App::startSketchPattern() {
+    if (m_selectedShape < 0) { message("Select a shape first, then Pattern to copy it in a row or a circle"); return; }
+    int src = m_selectedShape;
+    setSketchTool(SketchTool::Pattern);
+    m_spSource = src;
+}
+
+std::vector<Shape> App::sketchPatternCopies(std::string& error) const {
+    error.clear();
+    const Feature* sk = m_doc.find(m_sketchId);
+    const Shape* src = nullptr;
+    if (sk)
+        for (const Shape& s : sk->shapes)
+            if (s.id == m_spSource) src = &s;
+    if (!src) { error = "The shape is gone"; return {}; }
+    int count = std::clamp((int)std::lround(m_spCount), 2, 100);
+    std::vector<Shape> out;
+    for (int k = 1; k < count; k++) {
+        if (m_spCircular) {
+            bool full = std::fabs(std::fabs(m_spAngle) - 360) < 1e-3f;
+            float step = full ? m_spAngle / count : m_spAngle / (count - 1);
+            Shape c = rotateShape(*src, {0, 0}, step * k, error);
+            if (!error.empty()) return {};
+            out.push_back(c);
+        } else {
+            Shape c = *src;
+            translateShape(c, {m_spDx * k, m_spDy * k});
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+void App::applySketchPattern() {
+    Feature* sk = currentSketch();
+    if (!sk) return;
+    std::string err;
+    std::vector<Shape> copies = sketchPatternCopies(err);
+    if (!err.empty()) { message(err); return; }
+    beginChange();
+    sk = currentSketch();
+    for (Shape c : copies) {
+        c.id = sk->nextShapeId++;
+        sk->shapes.push_back(c);
+    }
+    m_selectedShape = m_spSource;
+    m_tool = SketchTool::Select;
+    m_spSource = -1;
+    m_dirty = true;
+    message(std::to_string(copies.size()) + (copies.size() == 1 ? " copy added" : " copies added"));
+    rebuild();
+}
+
 void App::startSketchMirror() {
     if (m_selectedShape < 0) { message("Select a shape first, then Mirror and click the line to mirror across"); return; }
     int src = m_selectedShape;
@@ -1320,6 +1373,8 @@ void App::sketchCommit(bool fromEnter) {
     case SketchTool::Project:
         if (!fromEnter) projectFace();
         return;
+    case SketchTool::Pattern:
+        return;  // set up in the panel, applied with its button or Enter
     case SketchTool::Mirror: {
         if (fromEnter) return;
         const Shape* src = nullptr;
@@ -1752,7 +1807,8 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_X)) toggleConstruction();
         if (IsKeyPressed(KEY_I)) startSketchMirror();
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
-        if (enter) finishSketch();
+        if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
+        else if (enter) finishSketch();
     } else {
         if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);

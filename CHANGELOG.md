@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.21.0
+
+**Sketch pattern**
+
+- New **Pattern** tool in the sketch ribbon. Select a shape, press Pattern, and copy it in a **row** (count plus an X/Y step) or in a **circle** around the sketch origin (count plus total angle; 360 spreads them evenly). Copies show as a preview while you set the numbers; press **Apply** or Enter to add them.
+  - Good for rows of holes, vent slots, or bolt circles straight in the sketch.
+  - Text can be copied in a circle too, and turns with it.
+  - The copies are normal shapes afterwards, so you can move or delete any of them.
+
 ## v0.20.0
 
 **Sketch mirror**

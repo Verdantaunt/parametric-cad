@@ -834,6 +834,8 @@ void App::drawToolbar() {
         if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape.", false, m_selectedShape >= 0)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, m_selectedShape >= 0 || m_tool == SketchTool::Mirror))
             startSketchMirror();
+        if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, m_selectedShape >= 0 || m_tool == SketchTool::Pattern))
+            startSketchPattern();
         if (tool(26, Icon::Delete, "Delete", "Delete the selected shape  (Del)", false, m_selectedShape >= 0)) deleteSelectedShape();
         groupEnd(g, "MODIFY");
         g = groupStart();
@@ -1643,6 +1645,22 @@ void App::drawPropertiesBody(float x) {
             if (!m_paramError.empty()) panelText(m_paramError.c_str(), kError);
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
+            if (m_tool == SketchTool::Pattern) {
+                panelText("Pattern copies of the selected shape", kText);
+                if (panelToggle("Type", "Row", "Circle", m_spCircular)) {}
+                panelNumber(17, "Count (with original)", m_spCount);
+                m_spCount = std::clamp(std::round(m_spCount), 2.0f, 100.0f);
+                if (!m_spCircular) {
+                    panelNumber(18, "Step X (mm)", m_spDx);
+                    panelNumber(19, "Step Y (mm)", m_spDy);
+                } else {
+                    panelNumber(20, "Total angle", m_spAngle);
+                    panelText("Copies go around the sketch origin (where the red and green axes cross). 360 spreads them evenly.", kSubtle);
+                }
+                if (panelButton("Apply")) { applySketchPattern(); return; }
+                if (panelButton("Cancel")) { m_tool = SketchTool::Select; m_spSource = -1; return; }
+                m_panelY += 8;
+            }
             if (m_tool == SketchTool::Fillet) {
                 panelNumber(16, "Corner radius (mm)", m_cornerRadius);
                 panelText("Click corners of line shapes to round them. Both sides of a corner must be straight.", kSubtle);
@@ -1830,6 +1848,9 @@ void App::drawStatus() {
         case SketchTool::Fillet:
             hint = "Click a corner of a line shape to round it. Set the radius in the panel.";
             break;
+        case SketchTool::Pattern:
+            hint = "Set the count and spacing in the panel, then Apply (or Enter). Esc: cancel.";
+            break;
         case SketchTool::Mirror:
             hint = "Click a straight line, or the red or green axis, to mirror the shape across it. Esc: cancel.";
             break;
@@ -1931,6 +1952,19 @@ void App::draw() {
                     rlDrawRenderBatchActive();
                     rlEnableDepthTest();
                 }
+    if (m_mode == Mode::Sketch && m_tool == SketchTool::Pattern)
+        if (const Feature* sk = currentSketch()) {
+            std::string err;
+            rlDrawRenderBatchActive();
+            rlDisableDepthTest();
+            for (const Shape& m : sketchPatternCopies(err))
+                for (const Polygon2& o : shapeLoops(m, sk->shapes))
+                    for (size_t i = 0; i < o.size(); i++)
+                        if (i + 1 < o.size() || shapeClosed(m))
+                            DrawLine3D(sk->plane.to3D(o[i], 0.05f), sk->plane.to3D(o[(i + 1) % o.size()], 0.05f), Fade(kHighlight, 0.7f));
+            rlDrawRenderBatchActive();
+            rlEnableDepthTest();
+        }
     if (m_mode == Mode::Sketch && m_tool == SketchTool::Mirror && m_mirrorHover)
         if (const Feature* sk = currentSketch()) {
             rlDrawRenderBatchActive();

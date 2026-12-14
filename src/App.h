@@ -52,7 +52,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern };
 
 class App {
 public:
@@ -203,6 +203,12 @@ private:
     bool                 m_mirrorHover = false;      // ...and the line under the mouse
     Vector2              m_mirrorA{}, m_mirrorB{};
     void                 startSketchMirror();
+    int                  m_spSource = -1;            // sketch Pattern: the shape to copy, and how
+    int                  m_spCircular = 0;
+    float                m_spCount = 4, m_spDx = 20, m_spDy = 0, m_spAngle = 360;
+    void                 startSketchPattern();
+    std::vector<Shape>   sketchPatternCopies(std::string& error) const;
+    void                 applySketchPattern();
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
     std::vector<std::vector<Vector3>> faceLoops(int tri) const;
