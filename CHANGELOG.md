@@ -4,7 +4,7 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## v0.34.0
+## v0.33.0
 
 **Joints that move**
 
@@ -13,17 +13,15 @@ so **add a section here before releasing a new version**.
 - Turning happens about the face the body sits on, through the face centre; sliding goes along that face's normal.
 - New example: `--demo9` is a box with a knob that turns 270°.
 
-**Fixed**
-
-- Editing a joint and pressing Enter could set the **Gap** to the joint's turn (often 360 mm), throwing the body far away. The cursor now starts in the Gap box with the gap in it.
-
-## v0.33.0
-
 **Sketches on any flat face follow it**
 
 - Sketches on the end face of an extrude already moved along when you changed the extrude length. Now a sketch on **any** flat face does: a side of a box, a step, the flat face of a revolve, the top of a body after a joint. Make the box wider and the boss you sketched on its side moves out with the side, instead of floating in the air or sinking into the box.
 - The sketch slides straight along its normal to where the face is now. Where the shapes sit on the face stays the same.
 - If the face is gone, the sketch stays where it was.
+
+**Fixed**
+
+- Editing a joint and pressing Enter could set the **Gap** to the joint's turn (often 360 mm), throwing the body far away. The cursor now starts in the Gap box with the gap in it.
 
 ## v0.32.0
 

@@ -121,8 +121,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.30: joints (snap a body onto another's face)
 - [x] v0.31: self-check of example parts on every push (`--check`)
 - [x] v0.32: joints follow their faces when bodies change size
-- [x] v0.33: sketches on any flat face follow the face
-- [x] v0.34: moving joints (turn, slide) and motion playback
+- [x] v0.33: moving joints (turn, slide) with motion playback; sketches on any flat face follow the face
 - [ ] Slicer
 
 ## Making a new release
