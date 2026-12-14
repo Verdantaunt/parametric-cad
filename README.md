@@ -12,30 +12,54 @@ No install needed. If Windows SmartScreen complains, click **More info → Run a
 
 ## How to use it
 
-Everything is in millimetres. You sketch on the ground grid, then pull shapes up into solids.
+Everything is in millimetres. Your part is built from a **timeline** (left): sketches, and the extrudes/revolves made from them.
+Change any number later and everything after it rebuilds.
+
+**1. Sketch** (`K` or the Sketch button): click the Top, Front or Right plane, or a flat face of your part.
 
 | Tool | Key | How |
 | --- | --- | --- |
-| Select | `S` / `Esc` | Click a shape or a body. `Del` deletes it. |
-| Line | `L` | Click point after point. Type a number + `Enter` for an exact length. Click the start point to close the shape. |
+| Line | `L` | Click point after point, or type a length + `Enter`. Click the start point to close the shape. |
 | Rectangle | `R` | Click a corner, then the opposite corner. Or type width, `Tab`, height, `Enter`. |
-| Circle | `C` | Click the centre, then click for the size. Or type a diameter + `Enter`. |
-| Extrude | `E` | Select a closed shape (or click one), move the mouse up/down or type a height + `Enter`. Shapes drawn **inside** it become holes. Negative heights go down. |
-| Undo | `Ctrl+Z` | |
-| Export STL | `Ctrl+S` | Saves every body into one STL, ready for your slicer. |
+| Circle | `C` | Click the centre, then the size. Or type a diameter + `Enter`. |
+| Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**). `Del` deletes it. |
+
+`Enter` or `Esc` (with nothing selected) finishes the sketch.
+
+**2. Make it solid**
+
+| Feature | Key | How |
+| --- | --- | --- |
+| Extrude | `E` | Click a closed shape, type a distance, `Enter`. Shapes drawn inside it become holes. Choose **Join** or **Cut**, one side or both. |
+| Revolve | `V` | Click a closed shape; it spins around the sketch's X or Y axis (the red/green line). Great for round things. |
+
+**3. Change things:** double-click anything in the timeline to edit it. Sketches drawn on a face move along when that face moves.
+
+| Other | Key |
+| --- | --- |
+| Measure two points | `M` |
+| Fit view | `F` |
+| Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
+| New / Open / Save / Save as | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` (projects are `.pcad` files) |
+| Export STL for your slicer | `Ctrl+E` |
 
 **Camera:** right drag = orbit, middle drag = pan, wheel = zoom.
-**Snapping:** points snap to a 1 mm grid and to existing corners/circle centres. Hold `Alt` to turn snapping off. Lines lock to horizontal/vertical when close.
+**Snapping:** to a grid, corners, circle centres and the part's corners. Hold `Alt` to turn it off.
 
-Example: a plate with two holes. Press `R`, click, type `80` `Tab` `50` `Enter`. Press `C`, click inside the rectangle, type `10` `Enter`, do it again somewhere else. Press `S`, click the rectangle, press `E`, type `5` `Enter`. Then `Ctrl+S`.
+### Example: a bracket with a boss
+
+1. `K`, click the blue Top plane. `R`, click, type `90` `Tab` `60` `Enter`. `C`, click inside, `6` `Enter` (twice, for two holes). `Enter` to finish.
+2. `E`, click the rectangle, `6` `Enter`.
+3. `K`, click the top face. `C`, click the middle, `30` `Enter`. `Enter`. `E`, click the circle, `14` `Enter`.
+4. `K`, click the top of the boss. `C`, `16` `Enter`, `Enter`. `E`, click it, type `-12`, click **Cut**, `Enter`.
+5. Double-click `Extrude1` and change it to `10`. Watch everything follow. `Ctrl+E` to export.
 
 ## Roadmap
 
 - [x] v0.1: 3D window and camera
-- [x] v0.2: sketching (line, rectangle, circle), extrude with holes, STL export
-- [ ] Save/load projects
-- [ ] Sketch on the faces of bodies, cut-extrude
-- [ ] Parametric history: change a dimension and everything rebuilds
+- [x] v0.2: sketching, extrude with holes, STL export
+- [x] v0.3: parametric timeline, edit anything, sketch on faces, cut, revolve, rounded corners, measure, save/open, redo
+- [ ] More sketch tools (arcs, slots, polygons), mirror and patterns, 3D fillets/chamfers
 - [ ] Slicer
 
 ## Making a new release
@@ -45,12 +69,15 @@ Example: a plate with two holes. Press `R`, click, type `80` `Tab` `50` `Enter`.
 ## Building it yourself (optional)
 
 Install Visual Studio Community with the **Desktop development with C++** workload, clone this repo from its start screen,
-wait for CMake to finish (it downloads raylib on its own), pick `ParametricCAD.exe` as startup item and press F5.
+wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its own), pick `ParametricCAD.exe` as startup item and press F5.
 
 | File | What it does |
 | --- | --- |
-| `src/main.cpp` | The app: tools, input, drawing, undo. |
-| `src/Geometry.*` | Polygon maths: triangulation (with holes) and extrusion into triangles. |
+| `src/App.cpp` | Modes, tools, input, undo/redo, saving. |
+| `src/AppDraw.cpp` | Drawing the 3D view and the panels, plus the small UI widgets. |
+| `src/Document.*` | The timeline: sketches, shapes, features, and the `.pcad` file format. |
+| `src/Modeler.*` | Rebuilds the solid from the timeline using [Manifold](https://github.com/elalish/manifold). |
+| `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
 | `src/OrbitCamera.*` | The CAD-style camera. |
 | `src/FileDialog.*` | The Windows "Save as" dialog. |

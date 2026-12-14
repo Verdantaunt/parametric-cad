@@ -59,3 +59,11 @@ void OrbitCamera::recalculatePosition() {
     m_camera.target   = m_target;
     m_camera.position = Vector3Add(m_target, offset);
 }
+
+void OrbitCamera::setView(Vector3 target, float yawDeg, float pitchDeg, float distance) {
+    m_target   = target;
+    m_yaw      = yawDeg;
+    m_pitch    = Clamp(pitchDeg, -89.0f, 89.0f);
+    m_distance = Clamp(distance, 5.0f, 5000.0f);
+    recalculatePosition();
+}

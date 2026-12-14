@@ -4,30 +4,53 @@ project(ParametricCAD LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# --- Dependencies -----------------------------------------------------------
-# raylib is downloaded and built automatically the first time CMake runs.
+# --- Dependencies (downloaded and built automatically) ----------------------
 include(FetchContent)
-set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)  # don't build raylib's examples
-FetchContent_Declare(
-    raylib
+
+# raylib: window, input, drawing
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(raylib
     GIT_REPOSITORY https://github.com/raysan5/raylib.git
     GIT_TAG        6.2
     GIT_SHALLOW    TRUE
-    SYSTEM         # treat raylib as a library: hide its warnings
-)
-FetchContent_MakeAvailable(raylib)
+    SYSTEM)
+
+# Manifold: solid modelling (extrude, revolve, join, cut)
+set(MANIFOLD_PAR OFF CACHE STRING "" FORCE)
+set(MANIFOLD_TEST OFF CACHE BOOL "" FORCE)
+set(MANIFOLD_PYBIND OFF CACHE BOOL "" FORCE)
+set(MANIFOLD_JSBIND OFF CACHE BOOL "" FORCE)
+set(MANIFOLD_CBIND OFF CACHE BOOL "" FORCE)
+set(MANIFOLD_CROSS_SECTION ON CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(manifold
+    GIT_REPOSITORY https://github.com/elalish/manifold.git
+    GIT_TAG        v3.5.5
+    GIT_SHALLOW    TRUE
+    SYSTEM)
+
+# nlohmann/json: project files
+FetchContent_Declare(json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    SYSTEM)
+
+FetchContent_MakeAvailable(raylib manifold json)
 
 # --- Our program ------------------------------------------------------------
 add_executable(ParametricCAD
     src/main.cpp
+    src/App.cpp
+    src/AppDraw.cpp
+    src/Document.cpp
+    src/Modeler.cpp
     src/OrbitCamera.cpp
     src/Geometry.cpp
     src/StlExport.cpp
     src/FileDialog.cpp
 )
-target_link_libraries(ParametricCAD PRIVATE raylib)
+target_link_libraries(ParametricCAD PRIVATE raylib manifold::manifold nlohmann_json::nlohmann_json)
 if(WIN32)
-    target_link_libraries(ParametricCAD PRIVATE comdlg32)  # Windows "Save as" dialog
+    target_link_libraries(ParametricCAD PRIVATE comdlg32)  # Windows open/save dialogs
 endif()
 
 if(MSVC)

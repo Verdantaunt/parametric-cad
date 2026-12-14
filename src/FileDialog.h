@@ -1,6 +1,10 @@
 #pragma once
 #include <string>
 
-// Shows a "Save as" dialog for STL files. Returns "" if cancelled.
-// On non-Windows systems it just returns a default file name.
-std::string saveStlDialog();
+// Native Windows file dialogs. They return "" when cancelled.
+// On other systems they return a fixed default file name (handy for testing).
+std::string saveFileDialog(const char* description, const char* extension, const std::string& defaultName);
+std::string openFileDialog(const char* description, const char* extension);
+
+// "Save changes before closing?" Returns true for yes.
+bool askSaveChanges();

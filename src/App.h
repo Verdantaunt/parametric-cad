@@ -1,0 +1,176 @@
+#pragma once
+// The application: modes, tools, input handling and the user interface.
+
+#include "Document.h"
+#include "Modeler.h"
+#include "OrbitCamera.h"
+#include "raylib.h"
+
+#include <string>
+#include <vector>
+
+// Screen layout (pixels)
+constexpr int kToolbarH  = 52;
+constexpr int kStatusH   = 36;
+constexpr int kTimelineW = 230;
+constexpr int kPanelW    = 280;
+
+// The solid part, ready for the GPU.
+struct PartMesh {
+    Model model{};
+    bool  loaded = false;
+};
+
+enum class Mode {
+    Model,        // looking at the part, timeline on the left
+    PickPlane,    // choosing where a new sketch goes
+    Sketch,       // drawing in a sketch
+    PickProfile,  // choosing the shape for a new extrude/revolve
+    EditFeature,  // changing an extrude/revolve's numbers
+    Measure,
+};
+
+enum class SketchTool { Select, Line, Rect, Circle };
+
+class App {
+public:
+    App(int argc, char** argv);
+    ~App();
+    void run();
+
+private:
+    // ---- frame ----
+    void frame();
+    void handleShortcuts();
+    void handleViewportClick();
+    void updateHover();
+
+    // ---- document changes ----
+    void beginChange();   // call before changing m_doc (records undo)
+    void rebuild();
+    void undo();
+    void redo();
+    void newDocument();
+    void openDocument();
+    void saveDocument(bool saveAs);
+    void exportStl();
+
+    // ---- modes ----
+    void enterModel();
+    void startSketch();
+    void createSketch(const SketchPlane& plane, const std::string& planeName);
+    void editSketch(int featureId);
+    void finishSketch();
+    void startFeature(FeatureType type);
+    void createFeature(int sketchId, int shapeId);
+    void editFeature(int featureId);
+    void finishFeature(bool keep);
+    void deleteFeature(int featureId);
+    void setSketchTool(SketchTool t);
+
+    // ---- sketch drawing ----
+    void    sketchClick();
+    void    sketchCommit(bool fromEnter);
+    void    sketchCancel();
+    Vector2 sketchPoint();  // where the next point would go (snap + typed length)
+    Vector2 snap(Vector2 raw, bool& snapped) const;
+    int     pickShape(const Feature& sketch, Vector2 p) const;
+    void    deleteSelectedShape();
+    Feature* currentSketch();
+
+    // ---- helpers ----
+    bool  mouseInViewport() const;
+    bool  panelVisible() const;
+    float pixelSize() const;
+    float typed(int field, bool& has) const;
+    void  message(const std::string& text);
+    void  lookAt(const SketchPlane& plane);
+    void  fitView();
+    bool  pickPart(Vector3& point, Vector3& normal, float& distance) const;
+    bool  pickProfileUnderMouse(int& sketchId, int& shapeId) const;
+    void  updateTitle();
+
+    // ---- drawing (AppDraw.cpp) ----
+    void draw();
+    void drawGrid(const SketchPlane& plane, float extent, bool sketchGrid) const;
+    void drawSketch(const Feature& sketch, bool active) const;
+    void drawRegionFill(const Feature& sketch, int shapeId, Color c) const;
+    void drawPart() const;
+    void drawOriginPlanes() const;
+    void drawLabel(Vector3 at, const std::string& text) const;
+    void drawInProgress();
+    void drawToolbar();
+    void drawTimeline();
+    void drawProperties();
+    void drawStatus();
+    void drawMeasure();
+
+    // ---- immediate-mode widgets (AppDraw.cpp) ----
+    bool button(Rectangle r, const char* label, bool active = false, bool enabled = true);
+    bool numberField(int id, Rectangle r, float& value);
+    void beginPanel(float x, float y, float w, const char* title);
+    bool panelNumber(int id, const char* label, float& value);
+    bool panelToggle(const char* label, const char* a, const char* b, int& value);
+    bool panelButton(const char* label);
+    void panelText(const char* text, Color c);
+
+    // ---- state ----
+    OrbitCamera m_orbit;
+    Shader      m_shader{};
+    int         m_viewPosLoc = -1;
+
+    Document              m_doc;
+    std::vector<Document> m_undo, m_redo;
+    BuildResult           m_build;
+    PartMesh              m_part;
+    std::string           m_path;
+    bool                  m_dirty = false;
+
+    Mode        m_mode = Mode::Model;
+    SketchTool  m_tool = SketchTool::Select;
+    int         m_sketchId = -1;        // sketch being edited
+    int         m_featureId = -1;       // feature being edited
+    FeatureType m_newFeatureType = FeatureType::Extrude;
+    bool        m_featureIsNew = false;
+    int         m_selectedFeature = -1; // in the timeline
+    int         m_selectedShape = -1;   // in the active sketch
+    int         m_hoverShape = -1;
+    int         m_hoverSketch = -1, m_hoverProfile = -1;
+    int         m_hoverPlane = -1;      // 0 top, 1 front, 2 right, 3 face
+    SketchPlane m_hoverFacePlane;
+    int         m_hoverFaceAttach = -1, m_hoverFaceCap = 1;
+
+    // drawing in progress
+    std::vector<Vector2> m_linePts;
+    bool                 m_started = false;
+    Vector2              m_start{};
+    std::string          m_fields[2];
+    int                  m_activeField = 0;
+    Vector2              m_mouse2D{};
+    bool                 m_mouseOnPlane = false;
+    bool                 m_snapped = false;
+
+    // measure
+    std::vector<Vector3> m_measurePts;
+    bool                 m_measureHoverValid = false;
+    Vector3              m_measureHover{};
+
+    // widgets
+    std::vector<int> m_chars;          // characters typed this frame
+    int              m_focusField = -1;
+    std::string      m_fieldBuf;
+    bool             m_fieldFresh = false;
+    bool             m_fieldUndoTaken = false;
+    int              m_focusFrame = -1;   // frame the focus was set in code
+    void             focusMainField(const Feature& f);
+    bool             m_mouseUsed = false; // a widget took this click
+    float            m_panelX = 0, m_panelY = 0, m_panelW = 0;
+    double           m_lastClickTime = 0;
+    int              m_lastClickFeature = -1;
+
+    std::string m_message;
+    double      m_messageTime = -100;
+    int         m_frame = 0;
+    std::string m_screenshot;
+    std::string m_scriptExport;
+};

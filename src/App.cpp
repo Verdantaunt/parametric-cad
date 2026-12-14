@@ -1,0 +1,932 @@
+// App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
+
+#include "App.h"
+#include "FileDialog.h"
+#include "StlExport.h"
+
+#include "raymath.h"
+#include "rlgl.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+// ---------------------------------------------------------------------------
+// Shading: light from the camera, like most CAD apps.
+// ---------------------------------------------------------------------------
+static const char* kVertexShader = R"(
+#version 330
+in vec3 vertexPosition;
+in vec3 vertexNormal;
+uniform mat4 mvp;
+uniform mat4 matModel;
+out vec3 fragPos;
+out vec3 fragNormal;
+void main() {
+    fragPos = vec3(matModel * vec4(vertexPosition, 1.0));
+    fragNormal = vertexNormal;
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+}
+)";
+
+static const char* kFragmentShader = R"(
+#version 330
+in vec3 fragPos;
+in vec3 fragNormal;
+uniform vec4 colDiffuse;
+uniform vec3 viewPos;
+out vec4 finalColor;
+void main() {
+    vec3 n = normalize(fragNormal);
+    vec3 toCam = normalize(viewPos - fragPos);
+    vec3 key = normalize(vec3(0.3, 1.0, 0.5));
+    float light = 0.30 + 0.55 * max(dot(n, toCam), 0.0) + 0.25 * max(dot(n, key), 0.0);
+    finalColor = vec4(colDiffuse.rgb * min(light, 1.1), colDiffuse.a);
+}
+)";
+
+static void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
+    if (part.loaded) UnloadModel(part.model);
+    part = PartMesh{};
+    if (tris.empty()) return;
+    Mesh mesh{};
+    mesh.triangleCount = (int)tris.size();
+    mesh.vertexCount   = mesh.triangleCount * 3;
+    mesh.vertices = (float*)MemAlloc(mesh.vertexCount * 3 * sizeof(float));
+    mesh.normals  = (float*)MemAlloc(mesh.vertexCount * 3 * sizeof(float));
+    int k = 0;
+    for (const Triangle3& t : tris) {
+        for (Vector3 v : {t.a, t.b, t.c}) {
+            mesh.vertices[k] = v.x;        mesh.vertices[k + 1] = v.y;        mesh.vertices[k + 2] = v.z;
+            mesh.normals[k]  = t.normal.x; mesh.normals[k + 1]  = t.normal.y; mesh.normals[k + 2]  = t.normal.z;
+            k += 3;
+        }
+    }
+    UploadMesh(&mesh, false);
+    part.model = LoadModelFromMesh(mesh);
+    part.model.materials[0].shader = shader;
+    part.loaded = true;
+}
+
+static Shape makeRect(int id, Vector2 pos, float w, float h, float r = 0) {
+    Shape s;
+    s.id = id; s.type = ShapeType::Rect; s.pos = pos; s.w = w; s.h = h; s.radius = r;
+    return s;
+}
+
+static Shape makeCircle(int id, Vector2 c, float d) {
+    Shape s;
+    s.id = id; s.type = ShapeType::Circle; s.pos = c; s.diameter = d;
+    return s;
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+App::App(int argc, char** argv) {
+    bool demo = false;
+    std::string openPath;
+    for (int i = 1; i < argc; i++) {
+        if (!std::strcmp(argv[i], "--demo")) demo = true;
+        else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
+        else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
+        else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
+    }
+
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    InitWindow(1500, 900, "ParametricCAD");
+    SetExitKey(KEY_NULL);  // Esc cancels things instead of quitting
+    SetTargetFPS(60);
+    rlSetClipPlanes(0.5, 50000.0);
+
+    m_shader     = LoadShaderFromMemory(kVertexShader, kFragmentShader);
+    m_viewPosLoc = GetShaderLocation(m_shader, "viewPos");
+
+    if (demo) {
+        // A plate with rounded corners and two holes, a boss on top, and a hole through the boss.
+        Feature s1;
+        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-45, -30}, 90, 60, 8));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {-32, -17}, 6));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {32, 17}, 6));
+        m_doc.features.push_back(s1);
+        Feature e1;
+        e1.id = m_doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 6;
+        m_doc.features.push_back(e1);
+        Feature s2;
+        s2.id = m_doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 6, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true;
+        s2.attachFeature = e1.id;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 30));
+        m_doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = m_doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.shapeId = 1; e2.distance = 14;
+        m_doc.features.push_back(e2);
+        Feature s3;
+        s3.id = m_doc.nextId++; s3.type = FeatureType::Sketch; s3.name = "Sketch3";
+        s3.plane = planeFromFace({0, 20, 0}, {0, 1, 0}); s3.planeName = "Face"; s3.hidden = true;
+        s3.attachFeature = e2.id;
+        s3.shapes.push_back(makeCircle(s3.nextShapeId++, {0, 0}, 16));
+        m_doc.features.push_back(s3);
+        Feature e3 = e1;
+        e3.id = m_doc.nextId++; e3.name = "Extrude3"; e3.sketchId = s3.id; e3.shapeId = 1; e3.distance = -12; e3.cut = true;
+        m_doc.features.push_back(e3);
+        m_dirty = false;
+    }
+    if (!openPath.empty()) {
+        std::ifstream in(openPath, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        std::string err;
+        if (loadDocument(ss.str(), m_doc, err)) m_path = openPath;
+        else message(err);
+    }
+    rebuild();
+    if (!m_build.empty) fitView();
+    updateTitle();
+}
+
+App::~App() {
+    if (m_part.loaded) UnloadModel(m_part.model);
+    UnloadShader(m_shader);
+    CloseWindow();
+}
+
+void App::run() {
+    while (true) {
+        if (WindowShouldClose()) {
+            if (m_dirty && askSaveChanges()) saveDocument(false);
+            break;
+        }
+        frame();
+        m_frame++;
+        if (!m_scriptExport.empty() && m_frame == 2) {
+            writeStl(m_scriptExport, m_build.tris);
+            if (m_screenshot.empty()) break;
+        }
+        if (!m_screenshot.empty() && m_frame == 6) {
+            TakeScreenshot(m_screenshot.c_str());
+            break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+void App::message(const std::string& text) {
+    m_message     = text;
+    m_messageTime = GetTime();
+}
+
+bool App::panelVisible() const {
+    return m_mode != Mode::Model || m_selectedFeature >= 0;
+}
+
+bool App::mouseInViewport() const {
+    Vector2 m = GetMousePosition();
+    float right = (float)GetScreenWidth() - (panelVisible() ? kPanelW : 0);
+    return m.x > kTimelineW && m.x < right && m.y > kToolbarH && m.y < GetScreenHeight() - kStatusH;
+}
+
+float App::pixelSize() const {
+    float fovy = m_orbit.camera().fovy * DEG2RAD;
+    return 2.0f * m_orbit.distance() * std::tan(fovy / 2) / (float)GetScreenHeight();
+}
+
+float App::typed(int field, bool& has) const {
+    has = false;
+    const std::string& s = m_fields[field];
+    if (s.empty() || s == "-" || s == ".") return 0.0f;
+    has = true;
+    return (float)std::atof(s.c_str());
+}
+
+void App::updateTitle() {
+    std::string name = "Untitled";
+    if (!m_path.empty()) {
+        size_t slash = m_path.find_last_of("/\\");
+        name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
+    }
+    std::string title = "ParametricCAD - " + name + (m_dirty ? " *" : "");
+    SetWindowTitle(title.c_str());
+}
+
+void App::lookAt(const SketchPlane& p) {
+    float yaw   = std::atan2(p.n.x, p.n.z) * RAD2DEG;
+    float pitch = std::asin(Clamp(p.n.y, -1.0f, 1.0f)) * RAD2DEG;
+    m_orbit.setView(p.origin, yaw, pitch, m_orbit.distance());
+}
+
+void App::fitView() {
+    Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
+    if (m_build.empty) { lo = {-50, 0, -50}; hi = {50, 0, 50}; }
+    Vector3 c = Vector3Scale(Vector3Add(lo, hi), 0.5f);
+    float size = Vector3Length(Vector3Subtract(hi, lo));
+    Camera3D cam = m_orbit.camera();
+    Vector3 dir = Vector3Normalize(Vector3Subtract(cam.position, cam.target));
+    float yaw = std::atan2(dir.x, dir.z) * RAD2DEG, pitch = std::asin(dir.y) * RAD2DEG;
+    m_orbit.setView(c, yaw, pitch, std::max(size * 1.6f, 40.0f));
+}
+
+bool App::pickPart(Vector3& point, Vector3& normal, float& distance) const {
+    Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+    distance = 1e30f;
+    bool hit = false;
+    for (const Triangle3& t : m_build.tris) {
+        RayCollision c = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
+        if (c.hit && c.distance < distance) {
+            distance = c.distance;
+            point    = c.point;
+            normal   = t.normal;
+            hit      = true;
+        }
+    }
+    return hit;
+}
+
+int App::pickShape(const Feature& sketch, Vector2 p) const {
+    int   best = -1;
+    float bestArea = 1e30f;
+    for (const Shape& s : sketch.shapes) {
+        if (!shapeClosed(s)) continue;
+        Polygon2 o = shapeOutline(s);
+        if (!pointInPolygon(p, o)) continue;
+        float a = std::fabs(signedArea(o));
+        if (a < bestArea) { bestArea = a; best = s.id; }
+    }
+    if (best >= 0) return best;
+    float tol = pixelSize() * 6.0f;
+    for (const Shape& s : sketch.shapes) {
+        if (shapeClosed(s)) continue;
+        for (size_t k = 0; k + 1 < s.pts.size(); k++) {
+            Vector2 a = s.pts[k], b = s.pts[k + 1], ab = Vector2Subtract(b, a);
+            float t = Clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-9f), 0, 1);
+            if (Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))) < tol) return s.id;
+        }
+    }
+    return -1;
+}
+
+bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
+    Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+    float best = 1e30f;
+    sketchId = shapeId = -1;
+    for (const Feature& f : m_doc.features) {
+        if (f.type != FeatureType::Sketch) continue;
+        Vector2 p;
+        float dist;
+        if (!f.plane.intersect(ray, p, &dist)) continue;
+        int id = pickShape(f, p);
+        if (id < 0) continue;
+        bool closed = false;
+        for (const Shape& s : f.shapes)
+            if (s.id == id) closed = shapeClosed(s);
+        if (!closed) continue;
+        if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
+    }
+    return sketchId >= 0;
+}
+
+Feature* App::currentSketch() {
+    Feature* f = m_doc.find(m_sketchId);
+    return (f && f->type == FeatureType::Sketch) ? f : nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// Document changes
+// ---------------------------------------------------------------------------
+void App::beginChange() {
+    m_undo.push_back(m_doc);
+    if (m_undo.size() > 300) m_undo.erase(m_undo.begin());
+    m_redo.clear();
+    m_dirty = true;
+    updateTitle();
+}
+
+void App::rebuild() {
+    updateAttachedPlanes(m_doc);
+    m_build = buildModel(m_doc);
+    uploadPart(m_part, m_build.tris, m_shader);
+}
+
+void App::undo() {
+    if (m_mode == Mode::Sketch && (m_started || !m_linePts.empty())) { sketchCancel(); return; }
+    if (m_undo.empty()) { message("Nothing to undo"); return; }
+    m_redo.push_back(m_doc);
+    m_doc = m_undo.back();
+    m_undo.pop_back();
+    if (m_mode == Mode::EditFeature || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
+    m_selectedShape = -1;
+    m_dirty = true;
+    rebuild();
+    updateTitle();
+}
+
+void App::redo() {
+    if (m_redo.empty()) { message("Nothing to redo"); return; }
+    m_undo.push_back(m_doc);
+    m_doc = m_redo.back();
+    m_redo.pop_back();
+    if (m_mode == Mode::EditFeature || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
+    m_selectedShape = -1;
+    m_dirty = true;
+    rebuild();
+    updateTitle();
+}
+
+void App::newDocument() {
+    beginChange();  // so Ctrl+Z brings the old one back
+    m_doc = Document{};
+    m_path.clear();
+    m_dirty = false;
+    enterModel();
+    rebuild();
+    updateTitle();
+    message("New project (Ctrl+Z brings the old one back)");
+}
+
+void App::openDocument() {
+    std::string path = openFileDialog("ParametricCAD project", "pcad");
+    if (path.empty()) return;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { message("Could not open " + path); return; }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    Document d;
+    std::string err;
+    if (!loadDocument(ss.str(), d, err)) { message(err); return; }
+    m_undo.clear();
+    m_redo.clear();
+    m_doc  = d;
+    m_path = path;
+    m_dirty = false;
+    m_selectedFeature = -1;
+    enterModel();
+    rebuild();
+    fitView();
+    updateTitle();
+    message("Opened " + path);
+}
+
+void App::saveDocument(bool saveAs) {
+    std::string path = m_path;
+    if (path.empty() || saveAs) path = saveFileDialog("ParametricCAD project", "pcad", "part.pcad");
+    if (path.empty()) return;
+    std::ofstream out(path, std::ios::binary);
+    if (!out) { message("Could not save " + path); return; }
+    out << ::saveDocument(m_doc);
+    m_path  = path;
+    m_dirty = false;
+    updateTitle();
+    message("Saved " + path);
+}
+
+void App::exportStl() {
+    if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
+    std::string def = "part.stl";
+    if (!m_path.empty()) {
+        size_t slash = m_path.find_last_of("/\\");
+        std::string name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
+        size_t dot = name.find_last_of('.');
+        def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".stl";
+    }
+    std::string path = saveFileDialog("STL file", "stl", def);
+    if (path.empty()) return;
+    if (writeStl(path, m_build.tris)) message("Exported " + path);
+    else message("Could not write " + path);
+}
+
+// ---------------------------------------------------------------------------
+// Modes
+// ---------------------------------------------------------------------------
+void App::enterModel() {
+    sketchCancel();
+    m_mode = Mode::Model;
+    m_sketchId = m_featureId = -1;
+    m_selectedShape = -1;
+    m_focusField = -1;
+    m_measurePts.clear();
+}
+
+void App::startSketch() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    enterModel();
+    m_mode = Mode::PickPlane;
+    m_selectedFeature = -1;
+}
+
+void App::createSketch(const SketchPlane& plane, const std::string& planeName) {
+    beginChange();
+    Feature f;
+    f.id        = m_doc.nextId++;
+    f.type      = FeatureType::Sketch;
+    f.name      = m_doc.newName(FeatureType::Sketch);
+    f.plane     = plane;
+    f.planeName = planeName;
+    m_doc.features.push_back(f);
+    rebuild();
+    editSketch(f.id);
+    lookAt(plane);
+    m_tool = SketchTool::Rect;
+}
+
+void App::editSketch(int id) {
+    Feature* f = m_doc.find(id);
+    if (!f || f->type != FeatureType::Sketch) return;
+    enterModel();
+    m_mode     = Mode::Sketch;
+    m_sketchId = id;
+    m_selectedFeature = id;
+    m_tool     = f->shapes.empty() ? SketchTool::Rect : SketchTool::Select;
+}
+
+void App::finishSketch() {
+    int id = m_sketchId;
+    enterModel();
+    m_selectedFeature = id;
+}
+
+void App::setSketchTool(SketchTool t) {
+    sketchCancel();
+    m_tool = t;
+    if (t != SketchTool::Select) m_selectedShape = -1;
+}
+
+void App::startFeature(FeatureType type) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    // If a sketch is open with a closed shape selected, use that shape directly.
+    int sketchId = -1, shapeId = -1;
+    if (m_mode == Mode::Sketch && m_selectedShape >= 0) {
+        if (Feature* s = currentSketch())
+            for (const Shape& sh : s->shapes)
+                if (sh.id == m_selectedShape && shapeClosed(sh)) { sketchId = s->id; shapeId = sh.id; }
+    }
+    if (m_mode == Mode::Sketch && sketchId < 0) {
+        // A sketch with exactly one closed shape: no need to click it.
+        if (Feature* s = currentSketch()) {
+            int closedCount = 0;
+            for (const Shape& sh : s->shapes)
+                if (shapeClosed(sh)) { closedCount++; shapeId = sh.id; }
+            if (closedCount == 1) sketchId = s->id;
+        }
+    }
+    enterModel();
+    m_newFeatureType = type;
+    if (sketchId >= 0) { createFeature(sketchId, shapeId); return; }
+    m_mode = Mode::PickProfile;
+}
+
+void App::createFeature(int sketchId, int shapeId) {
+    beginChange();
+    Feature f;
+    f.id       = m_doc.nextId++;
+    f.type     = m_newFeatureType;
+    f.name     = m_doc.newName(f.type);
+    f.sketchId = sketchId;
+    f.shapeId  = shapeId;
+    f.distance = 10.0f;
+    f.angle    = 360.0f;
+    // Sketching on a face and pulling inward usually means cutting a pocket; we start with adding.
+    if (f.type == FeatureType::Revolve) {
+        // Spin around whichever sketch axis the shape doesn't cross.
+        Polygon2 outer;
+        std::vector<Polygon2> holes;
+        if (Feature* s = m_doc.find(sketchId); s && regionFor(*s, shapeId, outer, holes)) {
+            float minX = 1e30f, maxX = -1e30f;
+            for (Vector2 p : outer) { minX = std::min(minX, p.x); maxX = std::max(maxX, p.x); }
+            f.axis = (minX >= -1e-4f || maxX <= 1e-4f) ? 1 : 0;
+        }
+    }
+    m_doc.features.push_back(f);
+    if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    focusMainField(f);
+}
+
+void App::focusMainField(const Feature& f) {
+    // Put the cursor in the main number so the user can just type.
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%g", f.type == FeatureType::Extrude ? f.distance : f.angle);
+    m_focusField = 1;
+    m_fieldBuf   = buf;
+    m_fieldFresh = true;
+    m_focusFrame = m_frame;
+}
+
+void App::editFeature(int id) {
+    Feature* f = m_doc.find(id);
+    if (!f) return;
+    if (f->type == FeatureType::Sketch) { editSketch(id); return; }
+    enterModel();
+    m_undo.push_back(m_doc);  // so Cancel can restore
+    m_redo.clear();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = id;
+    m_featureIsNew    = false;
+    m_selectedFeature = id;
+    m_fieldUndoTaken  = true;
+    focusMainField(*m_doc.find(id));
+}
+
+void App::finishFeature(bool keep) {
+    if (!keep && !m_undo.empty()) {
+        m_doc = m_undo.back();
+        m_undo.pop_back();
+        rebuild();
+    } else if (keep) {
+        m_dirty = true;
+        updateTitle();
+    }
+    int id = m_featureId;
+    enterModel();
+    m_selectedFeature = keep ? id : -1;
+}
+
+void App::deleteFeature(int id) {
+    int idx = m_doc.indexOf(id);
+    if (idx < 0) return;
+    beginChange();
+    bool isSketch = m_doc.features[idx].type == FeatureType::Sketch;
+    m_doc.features.erase(m_doc.features.begin() + idx);
+    if (isSketch) {
+        // Features built from this sketch can't exist without it.
+        for (size_t i = 0; i < m_doc.features.size();)
+            if (m_doc.features[i].sketchId == id) m_doc.features.erase(m_doc.features.begin() + i);
+            else i++;
+    }
+    m_selectedFeature = -1;
+    enterModel();
+    rebuild();
+}
+
+// ---------------------------------------------------------------------------
+// Sketching
+// ---------------------------------------------------------------------------
+Vector2 App::snap(Vector2 raw, bool& snapped) const {
+    const Feature* sk = m_doc.find(m_sketchId);
+    float tol  = pixelSize() * 10.0f;
+    float best = tol;
+    Vector2 result = raw;
+    snapped = false;
+    auto consider = [&](Vector2 p) {
+        float d = Vector2Distance(raw, p);
+        if (d < best) { best = d; result = p; snapped = true; }
+    };
+    if (sk) {
+        for (const Shape& s : sk->shapes)
+            for (Vector2 p : shapeKeyPoints(s)) consider(p);
+        // Corners of the part that lie on this sketch's plane (handy on faces).
+        for (Vector3 v : m_build.vertices)
+            if (std::fabs(Vector3DotProduct(Vector3Subtract(v, sk->plane.origin), sk->plane.n)) < 0.01f)
+                consider(sk->plane.to2D(v));
+    }
+    for (Vector2 v : m_linePts) consider(v);
+    consider({0, 0});
+    if (snapped || IsKeyDown(KEY_LEFT_ALT)) return result;
+    float step = pixelSize() > 0.5f ? 5.0f : (pixelSize() < 0.04f ? 0.5f : 1.0f);
+    return {std::round(raw.x / step) * step, std::round(raw.y / step) * step};
+}
+
+Vector2 App::sketchPoint() {
+    Vector2 p = m_mouse2D;
+    if (m_tool == SketchTool::Line && !m_linePts.empty()) {
+        Vector2 last = m_linePts.back();
+        Vector2 d = Vector2Subtract(p, last);
+        if (!m_snapped) {
+            if (std::fabs(d.y) < std::fabs(d.x) * 0.07f) p.y = last.y;
+            else if (std::fabs(d.x) < std::fabs(d.y) * 0.07f) p.x = last.x;
+            d = Vector2Subtract(p, last);
+        }
+        bool has;
+        float len = typed(0, has);
+        if (has && Vector2Length(d) > 1e-4f) p = Vector2Add(last, Vector2Scale(Vector2Normalize(d), len));
+    }
+    return p;
+}
+
+void App::sketchCancel() {
+    if (m_mode == Mode::Sketch && m_tool == SketchTool::Line && m_linePts.size() >= 2) {
+        if (Feature* sk = currentSketch()) {
+            beginChange();
+            sk = currentSketch();
+            Shape s;
+            s.id  = sk->nextShapeId++;
+            s.pts = m_linePts;
+            sk->shapes.push_back(s);
+        }
+    }
+    m_linePts.clear();
+    m_started = false;
+    m_fields[0].clear();
+    m_fields[1].clear();
+    m_activeField = 0;
+}
+
+void App::sketchClick() {
+    if (m_tool == SketchTool::Select) {
+        Feature* sk = currentSketch();
+        m_selectedShape = (sk && m_mouseOnPlane) ? pickShape(*sk, m_mouse2D) : -1;
+        m_focusField = -1;
+        return;
+    }
+    sketchCommit(false);
+}
+
+void App::sketchCommit(bool fromEnter) {
+    Feature* sk = currentSketch();
+    if (!sk) return;
+    bool hasA, hasB;
+    float a = typed(0, hasA), b = typed(1, hasB);
+
+    auto addShape = [&](Shape s) {
+        beginChange();
+        Feature* target = currentSketch();
+        s.id = target->nextShapeId++;
+        target->shapes.push_back(s);
+        rebuild();  // a new shape inside an extruded one becomes a hole straight away
+    };
+
+    switch (m_tool) {
+    case SketchTool::Line: {
+        if (m_linePts.empty()) {
+            if (!fromEnter) m_linePts.push_back(m_mouse2D);
+            return;
+        }
+        if (fromEnter && !hasA) { sketchCancel(); return; }
+        Vector2 p = sketchPoint();
+        if (Vector2Distance(p, m_linePts.back()) < 1e-4f) return;
+        if (m_linePts.size() >= 3 && Vector2Distance(p, m_linePts.front()) < 1e-4f) {
+            Shape s;
+            s.pts    = m_linePts;
+            s.closed = true;
+            m_linePts.clear();
+            addShape(s);
+        } else {
+            m_linePts.push_back(p);
+        }
+        m_fields[0].clear();
+        return;
+    }
+    case SketchTool::Rect: {
+        if (!m_started) {
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            return;
+        }
+        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
+        float w = hasA ? std::copysign(std::fabs(a), d.x == 0 ? 1.0f : d.x) : d.x;
+        float h = hasB ? std::copysign(std::fabs(b), d.y == 0 ? 1.0f : d.y) : d.y;
+        if (std::fabs(w) < 1e-4f || std::fabs(h) < 1e-4f) return;
+        // Store with a positive size so the numbers in the panel make sense.
+        Vector2 pos = {std::min(m_start.x, m_start.x + w), std::min(m_start.y, m_start.y + h)};
+        m_started = false;
+        m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
+        addShape(makeRect(0, pos, std::fabs(w), std::fabs(h)));
+        return;
+    }
+    case SketchTool::Circle: {
+        if (!m_started) {
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            return;
+        }
+        float dia = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_mouse2D);
+        if (dia < 1e-4f) return;
+        m_started = false;
+        m_fields[0].clear();
+        addShape(makeCircle(0, m_start, dia));
+        return;
+    }
+    case SketchTool::Select:
+        return;
+    }
+}
+
+void App::deleteSelectedShape() {
+    Feature* sk = currentSketch();
+    if (!sk || m_selectedShape < 0) return;
+    beginChange();
+    sk = currentSketch();
+    for (size_t i = 0; i < sk->shapes.size(); i++)
+        if (sk->shapes[i].id == m_selectedShape) { sk->shapes.erase(sk->shapes.begin() + i); break; }
+    m_selectedShape = -1;
+    rebuild();
+}
+
+// ---------------------------------------------------------------------------
+// Per-frame input
+// ---------------------------------------------------------------------------
+void App::updateHover() {
+    m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = -1;
+    m_measureHoverValid = false;
+    if (!mouseInViewport()) return;
+    Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+
+    switch (m_mode) {
+    case Mode::PickPlane: {
+        float best = 1e30f;
+        Vector3 pt, n;
+        float d;
+        if (pickPart(pt, n, d)) {
+            best = d;
+            m_hoverPlane = 3;
+            m_hoverFacePlane = planeFromFace(pt, n);
+            m_hoverFaceAttach = findCapFace(m_doc, pt, n, m_hoverFaceCap);
+        }
+        SketchPlane planes[3] = {topPlane(), frontPlane(), rightPlane()};
+        for (int i = 0; i < 3; i++) {
+            Vector2 p;
+            float dist;
+            if (planes[i].intersect(ray, p, &dist) && std::fabs(p.x) < 50 && std::fabs(p.y) < 50 && dist < best) {
+                best = dist;
+                m_hoverPlane = i;
+            }
+        }
+        break;
+    }
+    case Mode::PickProfile:
+        pickProfileUnderMouse(m_hoverSketch, m_hoverProfile);
+        break;
+    case Mode::Sketch:
+        if (m_tool == SketchTool::Select)
+            if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouse2D);
+        break;
+    case Mode::Measure: {
+        Vector2 mouse = GetMousePosition();
+        float best = 14.0f;
+        auto consider = [&](Vector3 p) {
+            Vector2 s = GetWorldToScreen(p, m_orbit.camera());
+            float d = Vector2Distance(s, mouse);
+            if (d < best) { best = d; m_measureHover = p; m_measureHoverValid = true; }
+        };
+        for (Vector3 v : m_build.vertices) consider(v);
+        for (const Feature& f : m_doc.features)
+            if (f.type == FeatureType::Sketch && !f.hidden)
+                for (const Shape& s : f.shapes)
+                    for (Vector2 p : shapeKeyPoints(s)) consider(f.plane.to3D(p));
+        if (!m_measureHoverValid) {
+            Vector3 pt, n;
+            float d;
+            if (pickPart(pt, n, d)) { m_measureHover = pt; m_measureHoverValid = true; }
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void App::handleViewportClick() {
+    switch (m_mode) {
+    case Mode::Model: {
+        // Clicking a shape of a visible sketch selects that sketch in the timeline.
+        int sk, sh;
+        m_selectedFeature = pickProfileUnderMouse(sk, sh) ? sk : -1;
+        break;
+    }
+    case Mode::PickPlane:
+        if (m_hoverPlane == 0) createSketch(topPlane(), "Top");
+        else if (m_hoverPlane == 1) createSketch(frontPlane(), "Front");
+        else if (m_hoverPlane == 2) createSketch(rightPlane(), "Right");
+        else if (m_hoverPlane == 3) {
+            createSketch(m_hoverFacePlane, "Face");
+            if (Feature* s = currentSketch()) {
+                s->attachFeature = m_hoverFaceAttach;
+                s->attachCap     = m_hoverFaceCap;
+            }
+        }
+        break;
+    case Mode::Sketch:
+        if (m_mouseOnPlane) sketchClick();
+        break;
+    case Mode::PickProfile:
+        if (m_hoverSketch >= 0) createFeature(m_hoverSketch, m_hoverProfile);
+        else message("Click inside a closed shape");
+        break;
+    case Mode::Measure:
+        if (!m_measureHoverValid) break;
+        if (m_measurePts.size() >= 2) m_measurePts.clear();
+        m_measurePts.push_back(m_measureHover);
+        break;
+    case Mode::EditFeature:
+        break;
+    }
+}
+
+void App::handleShortcuts() {
+    bool ctrl  = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    bool fieldFocused = m_focusField >= 0;
+
+    if (ctrl) {
+        if (IsKeyPressed(KEY_Z)) { if (shift) redo(); else undo(); }
+        if (IsKeyPressed(KEY_Y)) redo();
+        if (IsKeyPressed(KEY_S)) saveDocument(shift);
+        if (IsKeyPressed(KEY_O)) openDocument();
+        if (IsKeyPressed(KEY_N)) newDocument();
+        if (IsKeyPressed(KEY_E)) exportStl();
+        return;
+    }
+
+    bool enter = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+    bool esc   = IsKeyPressed(KEY_ESCAPE);
+
+    if (m_mode == Mode::EditFeature) {
+        if (enter) finishFeature(true);
+        else if (esc) finishFeature(false);
+        return;
+    }
+    if (fieldFocused) {
+        if (enter || esc) m_focusField = -1;
+        return;
+    }
+
+    bool drawing = m_mode == Mode::Sketch && (m_started || !m_linePts.empty());
+    if (drawing) {
+        // Typed dimensions while drawing
+        for (int ch : m_chars) {
+            std::string& f = m_fields[m_activeField];
+            if (ch >= '0' && ch <= '9') f += (char)ch;
+            else if ((ch == '.' || ch == ',') && f.find('.') == std::string::npos) f += '.';
+            else if (ch == '-' && f.empty()) f += '-';
+        }
+        if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_fields[m_activeField].empty())
+            m_fields[m_activeField].pop_back();
+        if (IsKeyPressed(KEY_TAB) && m_tool == SketchTool::Rect) m_activeField = 1 - m_activeField;
+        if (enter) sketchCommit(true);
+        if (esc) sketchCancel();
+        return;
+    }
+
+    if (esc) {
+        if (m_mode == Mode::Sketch) {
+            if (m_tool != SketchTool::Select) setSketchTool(SketchTool::Select);
+            else if (m_selectedShape >= 0) m_selectedShape = -1;
+            else finishSketch();
+        } else if (m_mode == Mode::Model) {
+            m_selectedFeature = -1;
+        } else {
+            enterModel();
+        }
+        return;
+    }
+    if (IsKeyPressed(KEY_F)) fitView();
+
+    if (m_mode == Mode::Sketch) {
+        if (IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
+        if (IsKeyPressed(KEY_R)) setSketchTool(SketchTool::Rect);
+        if (IsKeyPressed(KEY_C)) setSketchTool(SketchTool::Circle);
+        if (IsKeyPressed(KEY_S)) setSketchTool(SketchTool::Select);
+        if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
+        if (enter) finishSketch();
+    } else {
+        if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+        if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
+    }
+    if (IsKeyPressed(KEY_K)) startSketch();
+    if (IsKeyPressed(KEY_E)) startFeature(FeatureType::Extrude);
+    if (IsKeyPressed(KEY_V)) startFeature(FeatureType::Revolve);
+    if (IsKeyPressed(KEY_M)) { enterModel(); m_mode = Mode::Measure; }
+}
+
+void App::frame() {
+    m_chars.clear();
+    for (int ch = GetCharPressed(); ch != 0; ch = GetCharPressed()) m_chars.push_back(ch);
+    m_mouseUsed = false;
+
+    // If something we were editing vanished (undo, delete), go back to normal.
+    if (m_mode == Mode::Sketch && !currentSketch()) enterModel();
+    if (m_mode == Mode::EditFeature && !m_doc.find(m_featureId)) enterModel();
+    if (m_selectedFeature >= 0 && !m_doc.find(m_selectedFeature)) m_selectedFeature = -1;
+
+    bool inView = mouseInViewport();
+    m_orbit.setEnabled(inView);
+    m_orbit.update();
+
+    m_mouseOnPlane = false;
+    if (Feature* sk = currentSketch()) {
+        Vector2 raw;
+        Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+        if (sk->plane.intersect(ray, raw)) {
+            m_mouseOnPlane = true;
+            m_mouse2D = snap(raw, m_snapped);
+        }
+    }
+
+    handleShortcuts();
+    updateHover();
+    if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (m_focusField >= 0 && m_mode != Mode::EditFeature) m_focusField = -1;
+        handleViewportClick();
+    }
+    draw();
+}

@@ -170,63 +170,35 @@ std::vector<Vector2> triangulate(const Polygon2& outerIn, const std::vector<Poly
     return result;
 }
 
-static Vector3 to3D(Vector2 p, float y) { return {p.x, y, p.y}; }
-
-// Add a triangle, flipping it if needed so it faces the `normal` direction.
-static void addTri(std::vector<Triangle3>& out, Vector3 a, Vector3 b, Vector3 c, Vector3 normal) {
-    Vector3 n = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
-    if (Vector3DotProduct(n, normal) < 0) std::swap(b, c);
-    out.push_back({a, b, c, normal});
-}
-
-static void addWalls(std::vector<Triangle3>& out, Polygon2 loop, bool isHole, float y0, float y1) {
-    loop = cleaned(loop);
-    if (loop.size() < 3) return;
-    float area = signedArea(loop);
-    if ((area < 0) != isHole) std::reverse(loop.begin(), loop.end());  // outer CCW, holes CW
-    for (size_t i = 0; i < loop.size(); i++) {
-        Vector2 a = loop[i], b = loop[(i + 1) % loop.size()];
-        Vector2 d = Vector2Subtract(b, a);
-        Vector3 normal = Vector3Normalize({d.y, 0.0f, -d.x});  // points away from the material
-        Vector3 a0 = to3D(a, y0), b0 = to3D(b, y0), a1 = to3D(a, y1), b1 = to3D(b, y1);
-        addTri(out, a0, b0, b1, normal);
-        addTri(out, a0, b1, a1, normal);
-    }
-}
-
-std::vector<Triangle3> extrude(const Polygon2& outer, const std::vector<Polygon2>& holes, float height) {
-    std::vector<Triangle3> out;
-    if (std::fabs(height) < 1e-4f) return out;
-    float y0 = std::min(0.0f, height), y1 = std::max(0.0f, height);
-
-    std::vector<Vector2> caps = triangulate(outer, holes);
-    for (size_t i = 0; i + 2 < caps.size(); i += 3) {
-        addTri(out, to3D(caps[i], y1), to3D(caps[i + 1], y1), to3D(caps[i + 2], y1), {0, 1, 0});
-        addTri(out, to3D(caps[i], y0), to3D(caps[i + 1], y0), to3D(caps[i + 2], y0), {0, -1, 0});
-    }
-    addWalls(out, outer, false, y0, y1);
-    for (const Polygon2& h : holes) addWalls(out, h, true, y0, y1);
-    return out;
-}
-
-std::vector<std::pair<Vector3, Vector3>> extrudeEdges(const Polygon2& outer,
-                                                       const std::vector<Polygon2>& holes, float height) {
-    std::vector<std::pair<Vector3, Vector3>> edges;
-    float y0 = std::min(0.0f, height), y1 = std::max(0.0f, height);
-    auto addLoop = [&](Polygon2 loop) {
-        loop = cleaned(loop);
-        size_t n = loop.size();
-        for (size_t i = 0; i < n; i++) {
-            Vector2 prev = loop[(i + n - 1) % n], a = loop[i], b = loop[(i + 1) % n];
-            edges.push_back({to3D(a, y0), to3D(b, y0)});
-            edges.push_back({to3D(a, y1), to3D(b, y1)});
-            // Vertical edge only at sharp corners (so circles don't look like barrels).
-            Vector2 d1 = Vector2Normalize(Vector2Subtract(a, prev));
-            Vector2 d2 = Vector2Normalize(Vector2Subtract(b, a));
-            if (Vector2DotProduct(d1, d2) < 0.94f) edges.push_back({to3D(a, y0), to3D(a, y1)});
+Polygon2 roundCorners(const Polygon2& polyIn, float r) {
+    Polygon2 poly = cleaned(polyIn);
+    size_t n = poly.size();
+    if (r <= 1e-4f || n < 3) return poly;
+    Polygon2 out;
+    for (size_t i = 0; i < n; i++) {
+        Vector2 prev = poly[(i + n - 1) % n], cur = poly[i], next = poly[(i + 1) % n];
+        float len1 = Vector2Distance(prev, cur), len2 = Vector2Distance(next, cur);
+        Vector2 d1 = Vector2Normalize(Vector2Subtract(prev, cur));
+        Vector2 d2 = Vector2Normalize(Vector2Subtract(next, cur));
+        float theta = std::acos(Clamp(Vector2DotProduct(d1, d2), -1.0f, 1.0f));
+        if (theta > PI - 0.01f || theta < 0.01f) { out.push_back(cur); continue; }
+        float t = r / std::tan(theta / 2);
+        float maxT = 0.5f * std::min(len1, len2);
+        if (t > maxT) t = maxT;
+        float rr = t * std::tan(theta / 2);
+        Vector2 p1 = Vector2Add(cur, Vector2Scale(d1, t));
+        Vector2 p2 = Vector2Add(cur, Vector2Scale(d2, t));
+        Vector2 bis = Vector2Normalize(Vector2Add(d1, d2));
+        Vector2 c = Vector2Add(cur, Vector2Scale(bis, rr / std::sin(theta / 2)));
+        float a1 = std::atan2(p1.y - c.y, p1.x - c.x), a2 = std::atan2(p2.y - c.y, p2.x - c.x);
+        float delta = a2 - a1;
+        while (delta > PI) delta -= 2 * PI;
+        while (delta < -PI) delta += 2 * PI;
+        int segs = std::max(2, (int)std::ceil(std::fabs(delta) / (PI / 2) * 10));
+        for (int k = 0; k <= segs; k++) {
+            float a = a1 + delta * k / segs;
+            out.push_back({c.x + rr * std::cos(a), c.y + rr * std::sin(a)});
         }
-    };
-    addLoop(outer);
-    for (const Polygon2& h : holes) addLoop(h);
-    return edges;
+    }
+    return cleaned(out);
 }

@@ -1,0 +1,288 @@
+#include "Document.h"
+#include "raymath.h"
+#include <nlohmann/json.hpp>
+#include <cmath>
+
+using json = nlohmann::json;
+
+// ---------------------------------------------------------------------------
+// Planes
+// ---------------------------------------------------------------------------
+Vector3 SketchPlane::to3D(Vector2 p, float lift) const {
+    return Vector3Add(Vector3Add(Vector3Add(origin, Vector3Scale(u, p.x)), Vector3Scale(v, p.y)), Vector3Scale(n, lift));
+}
+
+Vector2 SketchPlane::to2D(Vector3 p) const {
+    Vector3 d = Vector3Subtract(p, origin);
+    return {Vector3DotProduct(d, u), Vector3DotProduct(d, v)};
+}
+
+bool SketchPlane::intersect(Ray ray, Vector2& out, float* distance) const {
+    float denom = Vector3DotProduct(ray.direction, n);
+    if (std::fabs(denom) < 1e-6f) return false;
+    float t = Vector3DotProduct(Vector3Subtract(origin, ray.position), n) / denom;
+    if (t <= 0) return false;
+    out = to2D(Vector3Add(ray.position, Vector3Scale(ray.direction, t)));
+    if (distance) *distance = t;
+    return true;
+}
+
+SketchPlane topPlane()   { return {{0, 0, 0}, {1, 0, 0}, {0, 0, -1}, {0, 1, 0}}; }
+SketchPlane frontPlane() { return {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}; }
+SketchPlane rightPlane() { return {{0, 0, 0}, {0, 0, -1}, {0, 1, 0}, {1, 0, 0}}; }
+
+SketchPlane planeFromFace(Vector3 point, Vector3 normal) {
+    SketchPlane p;
+    p.n = Vector3Normalize(normal);
+    // Pick a sensible "right" direction so face sketches line up with the world.
+    if (std::fabs(p.n.y) > 0.9f) p.u = {1, 0, 0};
+    else p.u = Vector3Normalize(Vector3CrossProduct({0, 1, 0}, p.n));
+    p.u = Vector3Normalize(Vector3Subtract(p.u, Vector3Scale(p.n, Vector3DotProduct(p.u, p.n))));
+    p.v = Vector3CrossProduct(p.n, p.u);
+    // Origin: the world origin pushed onto the face's plane, so coordinates stay meaningful.
+    p.origin = Vector3Scale(p.n, Vector3DotProduct(point, p.n));
+    return p;
+}
+
+// ---------------------------------------------------------------------------
+// Shapes
+// ---------------------------------------------------------------------------
+bool shapeClosed(const Shape& s) {
+    return s.type != ShapeType::Polyline || (s.closed && s.pts.size() >= 3);
+}
+
+const char* shapeTypeName(ShapeType t) {
+    switch (t) {
+    case ShapeType::Rect:   return "Rectangle";
+    case ShapeType::Circle: return "Circle";
+    default:                return "Line";
+    }
+}
+
+Polygon2 shapeOutline(const Shape& s) {
+    switch (s.type) {
+    case ShapeType::Rect: {
+        float x0 = std::min(s.pos.x, s.pos.x + s.w), x1 = std::max(s.pos.x, s.pos.x + s.w);
+        float y0 = std::min(s.pos.y, s.pos.y + s.h), y1 = std::max(s.pos.y, s.pos.y + s.h);
+        Polygon2 p = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+        return roundCorners(p, s.radius);
+    }
+    case ShapeType::Circle: {
+        Polygon2 p;
+        float r = s.diameter / 2;
+        int segs = 96;
+        for (int i = 0; i < segs; i++) {
+            float a = i * 2.0f * PI / segs;
+            p.push_back({s.pos.x + r * std::cos(a), s.pos.y + r * std::sin(a)});
+        }
+        return p;
+    }
+    case ShapeType::Polyline:
+        if (shapeClosed(s)) return roundCorners(s.pts, s.radius);
+        return s.pts;
+    }
+    return {};
+}
+
+std::vector<Vector2> shapeKeyPoints(const Shape& s) {
+    switch (s.type) {
+    case ShapeType::Rect:
+        return {s.pos, {s.pos.x + s.w, s.pos.y}, {s.pos.x + s.w, s.pos.y + s.h}, {s.pos.x, s.pos.y + s.h},
+                {s.pos.x + s.w / 2, s.pos.y + s.h / 2}};
+    case ShapeType::Circle: return {s.pos};
+    case ShapeType::Polyline: return s.pts;
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------
+// Document
+// ---------------------------------------------------------------------------
+int Document::indexOf(int id) const {
+    for (size_t i = 0; i < features.size(); i++)
+        if (features[i].id == id) return (int)i;
+    return -1;
+}
+
+Feature* Document::find(int id) {
+    int i = indexOf(id);
+    return i >= 0 ? &features[i] : nullptr;
+}
+
+const Feature* Document::find(int id) const {
+    int i = indexOf(id);
+    return i >= 0 ? &features[i] : nullptr;
+}
+
+std::string Document::newName(FeatureType t) const {
+    const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude" : "Revolve";
+    int n = 1;
+    for (const Feature& f : features)
+        if (f.type == t) n++;
+    return std::string(base) + std::to_string(n);
+}
+
+static void capRange(const Feature& f, float& lo, float& hi) {
+    float d = f.distance;
+    if (f.symmetric) { lo = -std::fabs(d); hi = std::fabs(d); }
+    else { lo = std::min(0.0f, d); hi = std::max(0.0f, d); }
+}
+
+int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap) {
+    for (const Feature& f : doc.features) {
+        if (f.type != FeatureType::Extrude) continue;
+        const Feature* sk = doc.find(f.sketchId);
+        if (!sk) continue;
+        if (std::fabs(Vector3DotProduct(Vector3Normalize(normal), sk->plane.n)) < 0.999f) continue;
+        float h = Vector3DotProduct(Vector3Subtract(point, sk->plane.origin), sk->plane.n);
+        float lo, hi;
+        capRange(f, lo, hi);
+        if (std::fabs(h - hi) < 0.01f) { cap = 1; return f.id; }
+        if (std::fabs(h - lo) < 0.01f) { cap = 0; return f.id; }
+    }
+    return -1;
+}
+
+void updateAttachedPlanes(Document& doc) {
+    for (Feature& s : doc.features) {
+        if (s.type != FeatureType::Sketch || s.attachFeature < 0) continue;
+        const Feature* f = doc.find(s.attachFeature);
+        if (!f || f->type != FeatureType::Extrude) continue;
+        const Feature* base = doc.find(f->sketchId);
+        if (!base) continue;
+        float lo, hi;
+        capRange(*f, lo, hi);
+        Vector3 point = Vector3Add(base->plane.origin, Vector3Scale(base->plane.n, s.attachCap ? hi : lo));
+        s.plane.origin = Vector3Scale(s.plane.n, Vector3DotProduct(point, s.plane.n));
+    }
+}
+
+bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes) {
+    const Shape* target = nullptr;
+    for (const Shape& s : sketch.shapes)
+        if (s.id == shapeId) target = &s;
+    if (!target || !shapeClosed(*target)) return false;
+    outer = shapeOutline(*target);
+    holes.clear();
+    std::vector<Polygon2> inside;
+    for (const Shape& s : sketch.shapes) {
+        if (s.id == shapeId || !shapeClosed(s)) continue;
+        Polygon2 o = shapeOutline(s);
+        if (polygonInsidePolygon(o, outer)) inside.push_back(o);
+    }
+    for (size_t j = 0; j < inside.size(); j++) {
+        bool nested = false;
+        for (size_t k = 0; k < inside.size(); k++)
+            if (k != j && polygonInsidePolygon(inside[j], inside[k])) nested = true;
+        if (!nested) holes.push_back(inside[j]);
+    }
+    return outer.size() >= 3;
+}
+
+// ---------------------------------------------------------------------------
+// Saving / loading (JSON)
+// ---------------------------------------------------------------------------
+static json vec3(Vector3 v) { return {v.x, v.y, v.z}; }
+static json vec2(Vector2 v) { return {v.x, v.y}; }
+static Vector3 toVec3(const json& j) { return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>()}; }
+static Vector2 toVec2(const json& j) { return {j[0].get<float>(), j[1].get<float>()}; }
+
+std::string saveDocument(const Document& doc) {
+    json root;
+    root["app"]     = "ParametricCAD";
+    root["version"] = 1;
+    root["nextId"]  = doc.nextId;
+    json feats = json::array();
+    for (const Feature& f : doc.features) {
+        json jf;
+        jf["id"]     = f.id;
+        jf["name"]   = f.name;
+        jf["hidden"] = f.hidden;
+        if (f.type == FeatureType::Sketch) {
+            jf["type"]  = "sketch";
+            jf["planeName"] = f.planeName;
+            jf["plane"] = {{"origin", vec3(f.plane.origin)}, {"u", vec3(f.plane.u)}, {"v", vec3(f.plane.v)}, {"n", vec3(f.plane.n)}};
+            jf["nextShapeId"] = f.nextShapeId;
+            jf["attachFeature"] = f.attachFeature;
+            jf["attachCap"] = f.attachCap;
+            json shapes = json::array();
+            for (const Shape& s : f.shapes) {
+                json js;
+                js["id"] = s.id;
+                js["type"] = s.type == ShapeType::Rect ? "rect" : s.type == ShapeType::Circle ? "circle" : "polyline";
+                js["pos"] = vec2(s.pos);
+                js["w"] = s.w; js["h"] = s.h; js["diameter"] = s.diameter; js["radius"] = s.radius;
+                js["closed"] = s.closed;
+                json pts = json::array();
+                for (Vector2 p : s.pts) pts.push_back(vec2(p));
+                js["pts"] = pts;
+                shapes.push_back(js);
+            }
+            jf["shapes"] = shapes;
+        } else {
+            jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : "revolve";
+            jf["sketchId"]  = f.sketchId;
+            jf["shapeId"]   = f.shapeId;
+            jf["distance"]  = f.distance;
+            jf["cut"]       = f.cut;
+            jf["symmetric"] = f.symmetric;
+            jf["axis"]      = f.axis;
+            jf["angle"]     = f.angle;
+        }
+        feats.push_back(jf);
+    }
+    root["features"] = feats;
+    return root.dump(2);
+}
+
+bool loadDocument(const std::string& text, Document& doc, std::string& error) {
+    try {
+        json root = json::parse(text);
+        if (root.value("app", "") != "ParametricCAD") { error = "Not a ParametricCAD file"; return false; }
+        Document d;
+        d.nextId = root.value("nextId", 1);
+        for (const json& jf : root.at("features")) {
+            Feature f;
+            f.id     = jf.at("id").get<int>();
+            f.name   = jf.value("name", "");
+            f.hidden = jf.value("hidden", false);
+            std::string type = jf.at("type").get<std::string>();
+            if (type == "sketch") {
+                f.type = FeatureType::Sketch;
+                f.planeName = jf.value("planeName", "");
+                const json& p = jf.at("plane");
+                f.plane = {toVec3(p.at("origin")), toVec3(p.at("u")), toVec3(p.at("v")), toVec3(p.at("n"))};
+                f.nextShapeId = jf.value("nextShapeId", 1);
+                f.attachFeature = jf.value("attachFeature", -1);
+                f.attachCap = jf.value("attachCap", 1);
+                for (const json& js : jf.at("shapes")) {
+                    Shape s;
+                    s.id = js.at("id").get<int>();
+                    std::string st = js.at("type").get<std::string>();
+                    s.type = st == "rect" ? ShapeType::Rect : st == "circle" ? ShapeType::Circle : ShapeType::Polyline;
+                    s.pos = toVec2(js.at("pos"));
+                    s.w = js.value("w", 0.0f); s.h = js.value("h", 0.0f);
+                    s.diameter = js.value("diameter", 0.0f); s.radius = js.value("radius", 0.0f);
+                    s.closed = js.value("closed", false);
+                    for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
+                    f.shapes.push_back(s);
+                }
+            } else {
+                f.type      = type == "revolve" ? FeatureType::Revolve : FeatureType::Extrude;
+                f.sketchId  = jf.value("sketchId", -1);
+                f.shapeId   = jf.value("shapeId", -1);
+                f.distance  = jf.value("distance", 10.0f);
+                f.cut       = jf.value("cut", false);
+                f.symmetric = jf.value("symmetric", false);
+                f.axis      = jf.value("axis", 1);
+                f.angle     = jf.value("angle", 360.0f);
+            }
+            d.features.push_back(f);
+        }
+        doc = d;
+        return true;
+    } catch (const std::exception& e) {
+        error = std::string("Could not read file: ") + e.what();
+        return false;
+    }
+}

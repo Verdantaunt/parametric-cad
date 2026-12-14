@@ -27,6 +27,10 @@ public:
     // Should the mouse be ignored this frame (e.g. it is over the toolbar)?
     void setEnabled(bool enabled) { m_enabled = enabled; }
 
+    // Jump to a view: look at `target` from direction (yaw, pitch) at `distance`.
+    void setView(Vector3 target, float yawDeg, float pitchDeg, float distance);
+    Vector3 target() const { return m_target; }
+
 private:
     void recalculatePosition();
 
