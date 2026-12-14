@@ -55,6 +55,8 @@ const char* shapeTypeName(ShapeType t) {
     switch (t) {
     case ShapeType::Rect:   return "Rectangle";
     case ShapeType::Circle: return "Circle";
+    case ShapeType::Slot:    return "Slot";
+    case ShapeType::Polygon: return "Polygon";
     default:                return "Line";
     }
 }
@@ -77,11 +79,49 @@ Polygon2 shapeOutline(const Shape& s) {
         }
         return p;
     }
+    case ShapeType::Slot: {
+        Polygon2 p;
+        float r = s.diameter / 2;
+        Vector2 d = Vector2Subtract(s.pos2, s.pos);
+        float base = Vector2Length(d) > 1e-5f ? std::atan2(d.y, d.x) : 0.0f;
+        const int n = 24;
+        for (int k = 0; k <= n; k++) {  // round end at pos2
+            float a = base - PI / 2 + PI * k / n;
+            p.push_back({s.pos2.x + r * std::cos(a), s.pos2.y + r * std::sin(a)});
+        }
+        for (int k = 0; k <= n; k++) {  // round end at pos
+            float a = base + PI / 2 + PI * k / n;
+            p.push_back({s.pos.x + r * std::cos(a), s.pos.y + r * std::sin(a)});
+        }
+        return p;
+    }
+    case ShapeType::Polygon: {
+        Polygon2 p;
+        int n = std::max(3, std::min(s.sides, 64));
+        float r = s.diameter / 2;
+        for (int i = 0; i < n; i++) {
+            float a = (s.rotation + 90.0f) * DEG2RAD + i * 2.0f * PI / n;
+            p.push_back({s.pos.x + r * std::cos(a), s.pos.y + r * std::sin(a)});
+        }
+        return roundCorners(p, s.radius);
+    }
     case ShapeType::Polyline:
         if (shapeClosed(s)) return roundCorners(s.pts, s.radius);
         return s.pts;
     }
     return {};
+}
+
+void translateShape(Shape& s, Vector2 d) {
+    s.pos  = Vector2Add(s.pos, d);
+    s.pos2 = Vector2Add(s.pos2, d);
+    for (Vector2& p : s.pts) p = Vector2Add(p, d);
+}
+
+Vector3 userAxis(int axis) {
+    if (axis == 0) return {1, 0, 0};
+    if (axis == 1) return {0, 0, -1};
+    return {0, 1, 0};
 }
 
 std::vector<Vector2> shapeKeyPoints(const Shape& s) {
@@ -90,6 +130,14 @@ std::vector<Vector2> shapeKeyPoints(const Shape& s) {
         return {s.pos, {s.pos.x + s.w, s.pos.y}, {s.pos.x + s.w, s.pos.y + s.h}, {s.pos.x, s.pos.y + s.h},
                 {s.pos.x + s.w / 2, s.pos.y + s.h / 2}};
     case ShapeType::Circle: return {s.pos};
+    case ShapeType::Slot:   return {s.pos, s.pos2};
+    case ShapeType::Polygon: {
+        Shape t = s;
+        t.radius = 0;
+        std::vector<Vector2> pts = shapeOutline(t);
+        pts.push_back(s.pos);
+        return pts;
+    }
     case ShapeType::Polyline: return s.pts;
     }
     return {};
@@ -115,7 +163,8 @@ const Feature* Document::find(int id) const {
 }
 
 std::string Document::newName(FeatureType t) const {
-    const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude" : "Revolve";
+    const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
+                     : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -209,8 +258,12 @@ std::string saveDocument(const Document& doc) {
             for (const Shape& s : f.shapes) {
                 json js;
                 js["id"] = s.id;
-                js["type"] = s.type == ShapeType::Rect ? "rect" : s.type == ShapeType::Circle ? "circle" : "polyline";
+                js["type"] = s.type == ShapeType::Rect ? "rect" : s.type == ShapeType::Circle ? "circle"
+                           : s.type == ShapeType::Slot ? "slot" : s.type == ShapeType::Polygon ? "polygon" : "polyline";
                 js["pos"] = vec2(s.pos);
+                js["pos2"] = vec2(s.pos2);
+                js["sides"] = s.sides;
+                js["rotation"] = s.rotation;
                 js["w"] = s.w; js["h"] = s.h; js["diameter"] = s.diameter; js["radius"] = s.radius;
                 js["closed"] = s.closed;
                 json pts = json::array();
@@ -220,7 +273,13 @@ std::string saveDocument(const Document& doc) {
             }
             jf["shapes"] = shapes;
         } else {
-            jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : "revolve";
+            jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
+                            : f.type == FeatureType::Pattern ? "pattern" : "mirror";
+            jf["sourceId"]  = f.sourceId;
+            jf["circular"]  = f.circular;
+            jf["count"]     = f.count;
+            jf["spacing"]   = f.spacing;
+            jf["direction"] = f.direction;
             jf["sketchId"]  = f.sketchId;
             jf["shapeId"]   = f.shapeId;
             jf["distance"]  = f.distance;
@@ -259,8 +318,12 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     Shape s;
                     s.id = js.at("id").get<int>();
                     std::string st = js.at("type").get<std::string>();
-                    s.type = st == "rect" ? ShapeType::Rect : st == "circle" ? ShapeType::Circle : ShapeType::Polyline;
+                    s.type = st == "rect" ? ShapeType::Rect : st == "circle" ? ShapeType::Circle
+                           : st == "slot" ? ShapeType::Slot : st == "polygon" ? ShapeType::Polygon : ShapeType::Polyline;
                     s.pos = toVec2(js.at("pos"));
+                    if (js.contains("pos2")) s.pos2 = toVec2(js.at("pos2"));
+                    s.sides = js.value("sides", 6);
+                    s.rotation = js.value("rotation", 0.0f);
                     s.w = js.value("w", 0.0f); s.h = js.value("h", 0.0f);
                     s.diameter = js.value("diameter", 0.0f); s.radius = js.value("radius", 0.0f);
                     s.closed = js.value("closed", false);
@@ -268,7 +331,13 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     f.shapes.push_back(s);
                 }
             } else {
-                f.type      = type == "revolve" ? FeatureType::Revolve : FeatureType::Extrude;
+                f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
+                            : type == "mirror" ? FeatureType::Mirror : FeatureType::Extrude;
+                f.sourceId  = jf.value("sourceId", -1);
+                f.circular  = jf.value("circular", false);
+                f.count     = jf.value("count", 3);
+                f.spacing   = jf.value("spacing", 20.0f);
+                f.direction = jf.value("direction", 0);
                 f.sketchId  = jf.value("sketchId", -1);
                 f.shapeId   = jf.value("shapeId", -1);
                 f.distance  = jf.value("distance", 10.0f);

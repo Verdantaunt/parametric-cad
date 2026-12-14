@@ -118,13 +118,52 @@ static void finish(const Manifold& part, BuildResult& r) {
     r.boundsMax = {(float)box.max.x, (float)box.max.y, (float)box.max.z};
 }
 
+struct FeatureSolid {
+    Manifold solid;
+    bool     cut = false;
+};
+
+// Copies of another feature's material: in a row, around an axis, or mirrored.
+static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& error) {
+    if (f.type == FeatureType::Mirror) {
+        Vector3 n = f.direction == 0 ? Vector3{0, 1, 0} : f.direction == 1 ? Vector3{0, 0, 1} : Vector3{1, 0, 0};
+        return src + src.Mirror(v3(n));
+    }
+    int count = std::max(1, std::min(f.count, 200));
+    if (count < 2) { error = "Count must be at least 2"; return Manifold(); }
+    std::vector<Manifold> parts = {src};
+    Vector3 axis = userAxis(f.direction);
+    for (int i = 1; i < count; i++) {
+        if (!f.circular) {
+            parts.push_back(src.Translate(v3(Vector3Scale(axis, f.spacing * i))));
+        } else {
+            bool full = std::fabs(std::fabs(f.angle) - 360.0f) < 0.01f;
+            double deg = f.angle * i / (full ? count : (count - 1));
+            parts.push_back(src.Rotate(axis.x * deg, axis.y * deg, axis.z * deg));
+        }
+    }
+    return Manifold::BatchBoolean(parts, manifold::OpType::Add);
+}
+
 BuildResult buildModel(const Document& doc) {
     BuildResult r;
     r.errors.resize(doc.features.size());
     Manifold part;
+    std::map<int, FeatureSolid> solids;
     for (size_t i = 0; i < doc.features.size(); i++) {
         const Feature& f = doc.features[i];
         if (f.type == FeatureType::Sketch) continue;
+        if (f.type == FeatureType::Pattern || f.type == FeatureType::Mirror) {
+            auto it = solids.find(f.sourceId);
+            if (it == solids.end()) { r.errors[i] = "The feature it copies is missing or broken"; continue; }
+            std::string error;
+            Manifold copies = makeCopies(f, it->second.solid, error);
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            solids[f.id] = {copies, it->second.cut};
+            if (it->second.cut) part = part - copies;
+            else part = part + copies;
+            continue;
+        }
         int si = doc.indexOf(f.sketchId);
         if (si < 0 || si >= (int)i || doc.features[si].type != FeatureType::Sketch) {
             r.errors[i] = "Its sketch is missing";
@@ -137,6 +176,7 @@ BuildResult buildModel(const Document& doc) {
             r.errors[i] = "Could not make a solid from this shape";
             continue;
         }
+        solids[f.id] = {solid, f.cut};
         if (f.cut) {
             if (part.IsEmpty()) { r.errors[i] = "Nothing to cut yet"; continue; }
             part = part - solid;

@@ -4,6 +4,7 @@ A small CAD program for designing 3D-printable parts: sketch on the ground, extr
 Learning project, written in C++ with [raylib](https://www.raylib.com/).
 
 ![Screenshot](docs/screenshot.png)
+![Screenshot 2](docs/screenshot2.png)
 
 ## Download
 
@@ -22,7 +23,9 @@ Change any number later and everything after it rebuilds.
 | Line | `L` | Click point after point, or type a length + `Enter`. Click the start point to close the shape. |
 | Rectangle | `R` | Click a corner, then the opposite corner. Or type width, `Tab`, height, `Enter`. |
 | Circle | `C` | Click the centre, then the size. Or type a diameter + `Enter`. |
-| Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**). `Del` deletes it. |
+| Slot | `O` | Click one end, then the other. Or type length, `Tab`, width, `Enter`. |
+| Polygon | `P` | Click the centre, then the size (6 sides; change sides and rotation in the panel). |
+| Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
 
 `Enter` or `Esc` (with nothing selected) finishes the sketch.
 
@@ -32,6 +35,8 @@ Change any number later and everything after it rebuilds.
 | --- | --- | --- |
 | Extrude | `E` | Click a closed shape, type a distance, `Enter`. Shapes drawn inside it become holes. Choose **Join** or **Cut**, one side or both. |
 | Revolve | `V` | Click a closed shape; it spins around the sketch's X or Y axis (the red/green line). Great for round things. |
+| Pattern | `A` | Select an extrude/revolve in the timeline first. Copies it in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
+| Mirror | `I` | Select a feature first. Mirrors it across the Top, Front or Right plane. |
 
 **3. Change things:** double-click anything in the timeline to edit it. Sketches drawn on a face move along when that face moves.
 
@@ -39,6 +44,7 @@ Change any number later and everything after it rebuilds.
 | --- | --- |
 | Measure two points | `M` |
 | Fit view | `F` |
+| Standard views: iso / front / top / right | `0` / `1` / `2` / `3` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
 | New / Open / Save / Save as | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` (projects are `.pcad` files) |
 | Export STL for your slicer | `Ctrl+E` |
@@ -59,7 +65,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.1: 3D window and camera
 - [x] v0.2: sketching, extrude with holes, STL export
 - [x] v0.3: parametric timeline, edit anything, sketch on faces, cut, revolve, rounded corners, measure, save/open, redo
-- [ ] More sketch tools (arcs, slots, polygons), mirror and patterns, 3D fillets/chamfers
+- [x] v0.4: slots, polygons, drag shapes, pattern (line/circle), mirror, standard views
+- [ ] Arcs, sketch offsets, 3D fillets/chamfers
 - [ ] Slicer
 
 ## Making a new release

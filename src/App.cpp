@@ -87,10 +87,11 @@ static Shape makeCircle(int id, Vector2 c, float d) {
 // Setup
 // ---------------------------------------------------------------------------
 App::App(int argc, char** argv) {
-    bool demo = false;
+    bool demo = false, demo2 = false;
     std::string openPath;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--demo")) demo = true;
+        else if (!std::strcmp(argv[i], "--demo2")) demo2 = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
@@ -136,6 +137,45 @@ App::App(int argc, char** argv) {
         Feature e3 = e1;
         e3.id = m_doc.nextId++; e3.name = "Extrude3"; e3.sketchId = s3.id; e3.shapeId = 1; e3.distance = -12; e3.cut = true;
         m_doc.features.push_back(e3);
+        m_dirty = false;
+    }
+    if (demo2) {
+        // Flange: a hex plate, a slot cut, a ring of holes (circular pattern), mirrored lugs.
+        Feature s1;
+        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        Shape hex; hex.id = s1.nextShapeId++; hex.type = ShapeType::Polygon; hex.diameter = 80; hex.sides = 6; hex.radius = 4;
+        s1.shapes.push_back(hex);
+        Shape slot; slot.id = s1.nextShapeId++; slot.type = ShapeType::Slot; slot.pos = {-12, 0}; slot.pos2 = {12, 0}; slot.diameter = 10;
+        s1.shapes.push_back(slot);
+        m_doc.features.push_back(s1);
+        Feature e1;
+        e1.id = m_doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
+        e1.sketchId = s1.id; e1.shapeId = hex.id; e1.distance = 8;
+        m_doc.features.push_back(e1);
+        Feature s2;
+        s2.id = m_doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 8, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true; s2.attachFeature = e1.id;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 26}, 6));
+        m_doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = m_doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.shapeId = 1; e2.distance = -8; e2.cut = true;
+        m_doc.features.push_back(e2);
+        Feature p1;
+        p1.id = m_doc.nextId++; p1.type = FeatureType::Pattern; p1.name = "Pattern1";
+        p1.sourceId = e2.id; p1.circular = true; p1.count = 6; p1.angle = 360; p1.direction = 2;
+        m_doc.features.push_back(p1);
+        Feature s3;
+        s3.id = m_doc.nextId++; s3.type = FeatureType::Sketch; s3.name = "Sketch3";
+        s3.plane = topPlane(); s3.planeName = "Top"; s3.hidden = true;
+        s3.shapes.push_back(makeRect(s3.nextShapeId++, {30, -8}, 24, 16, 3));
+        m_doc.features.push_back(s3);
+        Feature e3 = e1;
+        e3.id = m_doc.nextId++; e3.name = "Extrude3"; e3.sketchId = s3.id; e3.shapeId = 1; e3.distance = 4;
+        m_doc.features.push_back(e3);
+        Feature m1;
+        m1.id = m_doc.nextId++; m1.type = FeatureType::Mirror; m1.name = "Mirror1"; m1.sourceId = e3.id; m1.direction = 2;
+        m_doc.features.push_back(m1);
         m_dirty = false;
     }
     if (!openPath.empty()) {
@@ -482,6 +522,46 @@ void App::startFeature(FeatureType type) {
     m_mode = Mode::PickProfile;
 }
 
+void App::startCopy(FeatureType type) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_mode == Mode::Sketch) finishSketch();
+    const Feature* src = m_doc.find(m_selectedFeature);
+    if (!src || src->type == FeatureType::Sketch) {
+        message(type == FeatureType::Pattern ? "Select an extrude or revolve in the timeline, then press Pattern"
+                                             : "Select an extrude or revolve in the timeline, then press Mirror");
+        return;
+    }
+    int srcId = src->id;
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id       = m_doc.nextId++;
+    f.type     = type;
+    f.name     = m_doc.newName(type);
+    f.sourceId = srcId;
+    f.count    = 3;
+    f.spacing  = 20.0f;
+    f.angle    = 360.0f;
+    f.direction = type == FeatureType::Mirror ? 2 : 0;
+    m_doc.features.push_back(f);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    focusMainField(f);
+}
+
+void App::setStandardView(int which) {
+    Vector3 t = m_build.empty ? Vector3{0, 0, 0} : Vector3Scale(Vector3Add(m_build.boundsMin, m_build.boundsMax), 0.5f);
+    float d = m_orbit.distance();
+    if (which == 0) m_orbit.setView(t, 35, 30, d);
+    if (which == 1) m_orbit.setView(t, 0, 0, d);
+    if (which == 2) m_orbit.setView(t, 0, 89, d);
+    if (which == 3) m_orbit.setView(t, 90, 0, d);
+}
+
 void App::createFeature(int sketchId, int shapeId) {
     beginChange();
     Feature f;
@@ -516,8 +596,10 @@ void App::createFeature(int sketchId, int shapeId) {
 
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
+    if (f.type == FeatureType::Mirror) { m_focusField = -1; return; }
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%g", f.type == FeatureType::Extrude ? f.distance : f.angle);
+    float v = f.type == FeatureType::Extrude ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
     m_fieldFresh = true;
@@ -636,8 +718,15 @@ void App::sketchCancel() {
 void App::sketchClick() {
     if (m_tool == SketchTool::Select) {
         Feature* sk = currentSketch();
-        m_selectedShape = (sk && m_mouseOnPlane) ? pickShape(*sk, m_mouse2D) : -1;
+        m_selectedShape = (sk && m_mouseOnPlane) ? pickShape(*sk, m_mouseRaw2D) : -1;
         m_focusField = -1;
+        if (m_selectedShape >= 0) {
+            // Start dragging (undo is recorded once it actually moves).
+            m_dragging = true;
+            m_dragMoved = false;
+            m_dragLast = {std::round(m_mouseRaw2D.x), std::round(m_mouseRaw2D.y)};
+            if (IsKeyDown(KEY_LEFT_ALT)) m_dragLast = m_mouseRaw2D;
+        }
         return;
     }
     sketchCommit(false);
@@ -706,6 +795,45 @@ void App::sketchCommit(bool fromEnter) {
         addShape(makeCircle(0, m_start, dia));
         return;
     }
+    case SketchTool::Slot: {
+        if (!m_started) {
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            return;
+        }
+        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
+        float len = hasA ? std::fabs(a) : Vector2Length(d);
+        Vector2 dir = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
+        float width = hasB ? std::fabs(b) : std::max(len * 0.3f, 2.0f);
+        if (len < 1e-4f) return;
+        Shape s;
+        s.type = ShapeType::Slot;
+        s.pos = m_start;
+        s.pos2 = Vector2Add(m_start, Vector2Scale(dir, len));
+        s.diameter = width;
+        m_started = false;
+        m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
+        addShape(s);
+        return;
+    }
+    case SketchTool::Polygon: {
+        if (!m_started) {
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            return;
+        }
+        float dia = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_mouse2D);
+        if (dia < 1e-4f) return;
+        Shape s;
+        s.type = ShapeType::Polygon;
+        s.pos = m_start;
+        s.diameter = dia;
+        s.sides = 6;
+        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
+        if (!hasA && Vector2Length(d) > 1e-4f) s.rotation = std::atan2(d.y, d.x) * RAD2DEG - 90.0f;
+        m_started = false;
+        m_fields[0].clear();
+        addShape(s);
+        return;
+    }
     case SketchTool::Select:
         return;
     }
@@ -758,7 +886,7 @@ void App::updateHover() {
         break;
     case Mode::Sketch:
         if (m_tool == SketchTool::Select)
-            if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouse2D);
+            if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouseRaw2D);
         break;
     case Mode::Measure: {
         Vector2 mouse = GetMousePosition();
@@ -861,7 +989,7 @@ void App::handleShortcuts() {
         }
         if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_fields[m_activeField].empty())
             m_fields[m_activeField].pop_back();
-        if (IsKeyPressed(KEY_TAB) && m_tool == SketchTool::Rect) m_activeField = 1 - m_activeField;
+        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Rect || m_tool == SketchTool::Slot)) m_activeField = 1 - m_activeField;
         if (enter) sketchCommit(true);
         if (esc) sketchCancel();
         return;
@@ -880,12 +1008,18 @@ void App::handleShortcuts() {
         return;
     }
     if (IsKeyPressed(KEY_F)) fitView();
+    if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0);
+    if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
+    if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) setStandardView(2);
+    if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) setStandardView(3);
 
     if (m_mode == Mode::Sketch) {
         if (IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
         if (IsKeyPressed(KEY_R)) setSketchTool(SketchTool::Rect);
         if (IsKeyPressed(KEY_C)) setSketchTool(SketchTool::Circle);
         if (IsKeyPressed(KEY_S)) setSketchTool(SketchTool::Select);
+        if (IsKeyPressed(KEY_O)) setSketchTool(SketchTool::Slot);
+        if (IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Polygon);
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter) finishSketch();
     } else {
@@ -896,6 +1030,10 @@ void App::handleShortcuts() {
     if (IsKeyPressed(KEY_E)) startFeature(FeatureType::Extrude);
     if (IsKeyPressed(KEY_V)) startFeature(FeatureType::Revolve);
     if (IsKeyPressed(KEY_M)) { enterModel(); m_mode = Mode::Measure; }
+    if (m_mode == Mode::Model) {
+        if (IsKeyPressed(KEY_A)) startCopy(FeatureType::Pattern);
+        if (IsKeyPressed(KEY_I)) startCopy(FeatureType::Mirror);
+    }
 }
 
 void App::frame() {
@@ -918,7 +1056,26 @@ void App::frame() {
         Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
         if (sk->plane.intersect(ray, raw)) {
             m_mouseOnPlane = true;
+            m_mouseRaw2D = raw;
             m_mouse2D = snap(raw, m_snapped);
+        }
+    }
+
+    // Dragging shapes around in a sketch
+    if (m_dragging) {
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT) || m_mode != Mode::Sketch) {
+            m_dragging = false;
+        } else if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) {
+            Vector2 target = m_mouseRaw2D;
+            if (!IsKeyDown(KEY_LEFT_ALT)) target = {std::round(target.x), std::round(target.y)};
+            Vector2 d = Vector2Subtract(target, m_dragLast);
+            if (Vector2Length(d) > 1e-4f) {
+                if (!m_dragMoved) { beginChange(); m_dragMoved = true; }
+                for (Shape& s : sk->shapes)
+                    if (s.id == m_selectedShape) translateShape(s, d);
+                m_dragLast = target;
+                rebuild();
+            }
         }
     }
 

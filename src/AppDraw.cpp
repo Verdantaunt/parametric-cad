@@ -143,6 +143,24 @@ bool App::panelToggle(const char* label, const char* a, const char* b, int& valu
     return changed;
 }
 
+bool App::panelChoice(const char* label, const std::vector<const char*>& options, int& value) {
+    DrawText(label, (int)m_panelX, (int)m_panelY + 6, 18, kSubtle);
+    float total = 170, gap = 4;
+    float bw = (total - gap * (options.size() - 1)) / options.size();
+    float x = m_panelX + m_panelW - total;
+    bool changed = false;
+    for (size_t i = 0; i < options.size(); i++) {
+        if (button({x, m_panelY, bw, 30}, options[i], value == (int)i) && value != (int)i) { value = (int)i; changed = true; }
+        x += bw + gap;
+    }
+    m_panelY += 38;
+    if (changed) {
+        m_dirty = true;
+        rebuild();
+    }
+    return changed;
+}
+
 bool App::panelButton(const char* label) {
     bool r = button({m_panelX, m_panelY, m_panelW, 32}, label);
     m_panelY += 40;
@@ -289,6 +307,25 @@ void App::drawInProgress() {
         Vector2 q[4] = {m_start, {m_start.x + w, m_start.y}, {m_start.x + w, m_start.y + h}, {m_start.x, m_start.y + h}};
         for (int i = 0; i < 4; i++) DrawLine3D(p.to3D(q[i], 0.05f), p.to3D(q[(i + 1) % 4], 0.05f), kHighlight);
     }
+    if ((m_tool == SketchTool::Slot || m_tool == SketchTool::Polygon) && m_started) {
+        Shape s;
+        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
+        if (m_tool == SketchTool::Slot) {
+            float len = hasA ? std::fabs(a) : Vector2Length(d);
+            Vector2 dir = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
+            s.type = ShapeType::Slot;
+            s.pos = m_start;
+            s.pos2 = Vector2Add(m_start, Vector2Scale(dir, len));
+            s.diameter = hasB ? std::fabs(b) : std::max(len * 0.3f, 2.0f);
+        } else {
+            s.type = ShapeType::Polygon;
+            s.pos = m_start;
+            s.diameter = hasA ? std::fabs(a) : 2 * Vector2Length(d);
+            if (!hasA && Vector2Length(d) > 1e-4f) s.rotation = std::atan2(d.y, d.x) * RAD2DEG - 90.0f;
+        }
+        Polygon2 o = shapeOutline(s);
+        for (size_t i = 0; i < o.size(); i++) DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), kHighlight);
+    }
     if (m_tool == SketchTool::Circle && m_started) {
         float r = hasA ? std::fabs(a) / 2 : Vector2Distance(m_start, m_mouse2D);
         for (int i = 0; i < 96; i++) {
@@ -338,6 +375,8 @@ void App::drawToolbar() {
         if (btn("Line", m_tool == SketchTool::Line)) setSketchTool(SketchTool::Line);
         if (btn("Rectangle", m_tool == SketchTool::Rect)) setSketchTool(SketchTool::Rect);
         if (btn("Circle", m_tool == SketchTool::Circle)) setSketchTool(SketchTool::Circle);
+        if (btn("Slot", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
+        if (btn("Polygon", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (btn("Select", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
         sep();
         if (btn("Finish Sketch", true)) finishSketch();
@@ -349,6 +388,10 @@ void App::drawToolbar() {
         bool rev  = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Revolve);
         if (btn("Extrude", extr)) startFeature(FeatureType::Extrude);
         if (btn("Revolve", rev)) startFeature(FeatureType::Revolve);
+        bool copyOk = m_selectedFeature >= 0 && m_doc.find(m_selectedFeature) &&
+                      m_doc.find(m_selectedFeature)->type != FeatureType::Sketch;
+        if (btn("Pattern", false, copyOk || m_mode == Mode::EditFeature)) startCopy(FeatureType::Pattern);
+        if (btn("Mirror", false, copyOk || m_mode == Mode::EditFeature)) startCopy(FeatureType::Mirror);
         if (btn("Measure", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
     }
     sep();
@@ -377,8 +420,10 @@ void App::drawTimeline() {
         if (sel) DrawRectangleRounded(row, 0.2f, 6, {215, 228, 248, 255});
         else if (hover) DrawRectangleRounded(row, 0.2f, 6, {232, 237, 245, 255});
 
-        const char* tag = f.type == FeatureType::Sketch ? "SK" : f.type == FeatureType::Extrude ? "EX" : "RV";
-        Color tagC = f.type == FeatureType::Sketch ? kSketch : f.type == FeatureType::Extrude ? Color{40, 140, 90, 255} : Color{150, 80, 170, 255};
+        const char* tags[] = {"SK", "EX", "RV", "PT", "MI"};
+        Color tagColors[] = {kSketch, {40, 140, 90, 255}, {150, 80, 170, 255}, {190, 120, 30, 255}, {30, 140, 160, 255}};
+        const char* tag = tags[(int)f.type];
+        Color tagC = tagColors[(int)f.type];
         if (!f.cut || f.type == FeatureType::Sketch) DrawRectangleRounded({12, y + 5, 30, 20}, 0.3f, 4, Fade(tagC, 0.15f));
         else DrawRectangleRounded({12, y + 5, 30, 20}, 0.3f, 4, Fade(kError, 0.15f));
         DrawText(tag, 17, (int)y + 8, 14, f.cut ? kError : tagC);
@@ -387,6 +432,7 @@ void App::drawTimeline() {
         std::string label = f.name;
         if (f.type == FeatureType::Extrude) label += "  " + fmt(f.distance);
         if (f.type == FeatureType::Revolve) label += "  " + fmt(f.angle) + " deg";
+        if (f.type == FeatureType::Pattern) label += "  x" + std::to_string(f.count);
         DrawText(label.c_str(), 50, (int)y + 7, 17, hasError ? kError : (f.hidden && f.type == FeatureType::Sketch ? kSubtle : kText));
 
         // Show/hide for sketches
@@ -462,6 +508,33 @@ void App::drawProperties() {
         Feature* f = m_doc.find(m_featureId);
         if (!f) break;
         beginPanel(x, kToolbarH, kPanelW, f->name.c_str());
+        if (f->type == FeatureType::Pattern || f->type == FeatureType::Mirror) {
+            const Feature* src = m_doc.find(f->sourceId);
+            std::string t = std::string("Copies ") + (src ? src->name : "?");
+            panelText(t.c_str(), kSubtle);
+            if (f->type == FeatureType::Pattern) {
+                float cnt = (float)f->count;
+                if (panelNumber(1, "Count", cnt)) { f->count = std::max(1, (int)std::lround(cnt)); rebuild(); }
+                int circ = f->circular ? 1 : 0;
+                if (panelToggle("Type", "Line", "Circle", circ)) { f->circular = circ == 1; rebuild(); }
+                if (!f->circular) panelNumber(2, "Spacing (mm)", f->spacing);
+                else panelNumber(2, "Total angle", f->angle);
+                int dir = f->direction;
+                if (panelChoice(f->circular ? "Around" : "Direction", {"X", "Y", "Z"}, dir)) { f->direction = dir; rebuild(); }
+            } else {
+                int pl = f->direction;
+                if (panelChoice("Across", {"Top", "Front", "Right"}, pl)) { f->direction = pl; rebuild(); }
+                panelText("Mirrors across one of the origin planes (through 0,0,0).", kSubtle);
+            }
+            int idx = m_doc.indexOf(f->id);
+            if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
+                panelText(m_build.errors[idx].c_str(), kError);
+            m_panelY += 8;
+            panelText("Enter = OK, Esc = Cancel", kSubtle);
+            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("Cancel")) { finishFeature(false); return; }
+            break;
+        }
         if (f->type == FeatureType::Extrude) {
             panelNumber(1, "Distance (mm)", f->distance);
             int sym = f->symmetric ? 1 : 0;
@@ -509,6 +582,24 @@ void App::drawProperties() {
                 panelNumber(11, "Centre Y", s->pos.y);
                 panelNumber(12, "Diameter", s->diameter);
                 break;
+            case ShapeType::Slot: {
+                panelNumber(10, "End 1 X", s->pos.x);
+                panelNumber(11, "End 1 Y", s->pos.y);
+                panelNumber(12, "End 2 X", s->pos2.x);
+                panelNumber(13, "End 2 Y", s->pos2.y);
+                panelNumber(14, "Width", s->diameter);
+                break;
+            }
+            case ShapeType::Polygon: {
+                panelNumber(10, "Centre X", s->pos.x);
+                panelNumber(11, "Centre Y", s->pos.y);
+                panelNumber(12, "Diameter", s->diameter);
+                float sides = (float)s->sides;
+                if (panelNumber(13, "Sides", sides)) { s->sides = std::max(3, std::min(64, (int)std::lround(sides))); rebuild(); }
+                panelNumber(15, "Rotation (deg)", s->rotation);
+                panelNumber(14, "Corner radius", s->radius);
+                break;
+            }
             case ShapeType::Polyline: {
                 if (s->closed) panelNumber(14, "Corner radius", s->radius);
                 size_t shown = std::min<size_t>(s->pts.size(), 8);
@@ -524,8 +615,8 @@ void App::drawProperties() {
             }
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
-            panelText("Draw with Line (L), Rectangle (R) or Circle (C). While drawing, type numbers for exact sizes.", kSubtle);
-            panelText("Use Select (S) and click a shape to change its numbers. Changes update the part right away.", kSubtle);
+            panelText("Draw with Line (L), Rectangle (R), Circle (C), Slot (O) or Polygon (P). While drawing, type numbers for exact sizes.", kSubtle);
+            panelText("Use Select (S): click a shape to change its numbers, or drag it to move it. Changes update the part right away.", kSubtle);
         }
         m_panelY += 8;
         if (panelButton("Look at sketch")) lookAt(sk->plane);
@@ -583,7 +674,7 @@ void App::drawStatus() {
     std::vector<std::string> fields;
     switch (m_mode) {
     case Mode::Model:
-        hint = "K: sketch   E: extrude   V: revolve   M: measure   F: fit view   Ctrl+S: save   Ctrl+E: export STL   Right drag: orbit, middle drag: pan, wheel: zoom";
+        hint = "K sketch  E extrude  V revolve  A pattern  I mirror  M measure  F fit  0-3 views  Ctrl+S save  Ctrl+E export STL  |  Right drag orbit, middle drag pan, wheel zoom";
         break;
     case Mode::PickPlane:   hint = "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
@@ -591,7 +682,7 @@ void App::drawStatus() {
     case Mode::Measure:     hint = "Click two points. Esc: done."; break;
     case Mode::Sketch:
         switch (m_tool) {
-        case SketchTool::Select: hint = "Click a shape to edit its numbers. Del: delete. L/R/C: draw. Enter or Esc: finish sketch."; break;
+        case SketchTool::Select: hint = "Click a shape to edit its numbers, drag to move it. Del: delete. L/R/C/O/P: draw. Enter or Esc: finish sketch."; break;
         case SketchTool::Line:
             hint = m_linePts.empty() ? "Click to start a line." : "Click the next point or type a length + Enter. Click the start point to close. Esc: stop.";
             if (!m_linePts.empty()) fields = {"Length"};
@@ -602,6 +693,14 @@ void App::drawStatus() {
             break;
         case SketchTool::Circle:
             hint = m_started ? "Click to set the size, or type a diameter + Enter." : "Click the centre.";
+            if (m_started) fields = {"Diameter"};
+            break;
+        case SketchTool::Slot:
+            hint = m_started ? "Click the other end, or type length, Tab, width, Enter." : "Click the first end of the slot.";
+            if (m_started) fields = {"Length", "Width"};
+            break;
+        case SketchTool::Polygon:
+            hint = m_started ? "Click to set size and rotation, or type a diameter + Enter. Change sides in the panel." : "Click the centre.";
             if (m_started) fields = {"Diameter"};
             break;
         }
@@ -649,14 +748,22 @@ void App::draw() {
         if (f.type != FeatureType::Sketch) continue;
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
         bool show = !f.hidden || isActive || m_mode == Mode::PickProfile || f.id == m_selectedFeature;
-        if (show) drawSketch(f, isActive);
+        if (show && !isActive) drawSketch(f, false);
+    }
+    // The sketch being edited is drawn on top of everything, so it never hides inside the part.
+    if (m_mode == Mode::Sketch && active) {
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        drawSketch(*active, true);
+        drawInProgress();
+        rlDrawRenderBatchActive();
+        rlEnableDepthTest();
     }
     if (m_mode == Mode::PickProfile && m_hoverSketch >= 0)
         if (const Feature* f = m_doc.find(m_hoverSketch)) drawRegionFill(*f, m_hoverProfile, {235, 120, 20, 90});
     if (m_mode == Mode::PickPlane) {
         drawOriginPlanes();
     }
-    if (m_mode == Mode::Sketch) drawInProgress();
     if (m_mode == Mode::Measure) drawMeasure();
     EndMode3D();
 
@@ -683,6 +790,32 @@ void App::draw() {
         if (m_tool == SketchTool::Circle && m_started) {
             float d = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_mouse2D);
             drawLabel(p.to3D(m_start), "D " + fmt(d) + " mm");
+        }
+    }
+    if (m_mode == Mode::Sketch && active && m_selectedShape >= 0) {
+        for (const Shape& s : active->shapes) {
+            if (s.id != m_selectedShape) continue;
+            const SketchPlane& p = active->plane;
+            switch (s.type) {
+            case ShapeType::Rect:
+                drawLabel(p.to3D({s.pos.x + s.w / 2, s.pos.y}), fmt(std::fabs(s.w)));
+                drawLabel(p.to3D({s.pos.x + s.w, s.pos.y + s.h / 2}), fmt(std::fabs(s.h)));
+                break;
+            case ShapeType::Circle:
+            case ShapeType::Polygon:
+                drawLabel(p.to3D(s.pos), "D " + fmt(s.diameter));
+                break;
+            case ShapeType::Slot:
+                drawLabel(p.to3D(Vector2Scale(Vector2Add(s.pos, s.pos2), 0.5f)),
+                          fmt(Vector2Distance(s.pos, s.pos2)) + " x " + fmt(s.diameter));
+                break;
+            case ShapeType::Polyline:
+                for (size_t i = 0; i + 1 < s.pts.size() + (s.closed ? 1 : 0); i++) {
+                    Vector2 a = s.pts[i], b = s.pts[(i + 1) % s.pts.size()];
+                    drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), fmt(Vector2Distance(a, b)));
+                }
+                break;
+            }
         }
     }
     if (m_mode == Mode::PickPlane && m_hoverPlane >= 0 && mouseInViewport()) {

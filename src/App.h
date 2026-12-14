@@ -30,7 +30,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Rect, Circle };
+enum class SketchTool { Select, Line, Rect, Circle, Slot, Polygon };
 
 class App {
 public:
@@ -62,6 +62,8 @@ private:
     void editSketch(int featureId);
     void finishSketch();
     void startFeature(FeatureType type);
+    void startCopy(FeatureType type);  // pattern / mirror of the selected feature
+    void setStandardView(int which);   // 0 iso, 1 front, 2 top, 3 right
     void createFeature(int sketchId, int shapeId);
     void editFeature(int featureId);
     void finishFeature(bool keep);
@@ -112,6 +114,7 @@ private:
     bool panelNumber(int id, const char* label, float& value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
     bool panelButton(const char* label);
+    bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
 
     // ---- state ----
@@ -149,6 +152,10 @@ private:
     Vector2              m_mouse2D{};
     bool                 m_mouseOnPlane = false;
     bool                 m_snapped = false;
+    Vector2              m_mouseRaw2D{};
+    bool                 m_dragging = false;
+    bool                 m_dragMoved = false;
+    Vector2              m_dragLast{};
 
     // measure
     std::vector<Vector3> m_measurePts;

@@ -25,7 +25,7 @@ SketchPlane frontPlane();
 SketchPlane rightPlane();
 SketchPlane planeFromFace(Vector3 point, Vector3 normal);
 
-enum class ShapeType { Polyline, Rect, Circle };
+enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon };
 
 struct Shape {
     int       id = 0;
@@ -33,10 +33,13 @@ struct Shape {
     // Polyline
     std::vector<Vector2> pts;
     bool                 closed = false;
-    // Rect: corner + size. Circle: centre in pos.
+    // Rect: corner + size. Circle/Polygon: centre in pos. Slot: the two end centres pos, pos2.
     Vector2 pos{};
+    Vector2 pos2{};
     float   w = 0, h = 0;
-    float   diameter = 0;
+    float   diameter = 0;  // circle, polygon (corner to corner); slot uses it as width
+    int     sides = 6;     // polygon
+    float   rotation = 0;  // polygon, degrees
     // Rounded corners (rect and closed polyline)
     float radius = 0;
 };
@@ -45,8 +48,12 @@ bool                 shapeClosed(const Shape& s);
 Polygon2             shapeOutline(const Shape& s);  // closed outline (fillets applied) or open polyline
 std::vector<Vector2> shapeKeyPoints(const Shape& s);
 const char*          shapeTypeName(ShapeType t);
+void                 translateShape(Shape& s, Vector2 d);
 
-enum class FeatureType { Sketch, Extrude, Revolve };
+// World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
+Vector3 userAxis(int axis);
+
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror };
 
 struct Feature {
     int         id = 0;
@@ -67,7 +74,13 @@ struct Feature {
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
-    float angle    = 360.0f;  // revolve
+    float angle    = 360.0f;  // revolve, circular pattern
+    // Pattern / Mirror: copy another feature's material
+    int   sourceId  = -1;
+    bool  circular  = false;  // pattern: around an axis instead of in a line
+    int   count     = 3;
+    float spacing   = 20.0f;
+    int   direction = 0;      // pattern: 0 = X, 1 = Y, 2 = Z (up). Mirror: 0 = Top, 1 = Front, 2 = Right plane
 };
 
 struct Document {
