@@ -1173,9 +1173,9 @@ void App::drawToolbar() {
         bool partOk = !m_build.empty;
         bool filletOn = editingEdges() && m_doc.find(m_featureId) && !m_doc.find(m_featureId)->edgeChamfer;
         bool chamferOn = editingEdges() && m_doc.find(m_featureId) && m_doc.find(m_featureId)->edgeChamfer;
-        if (tool(49, Icon::Fillet, "Fillet", "Fillet\nRound edges: click the straight edges of the part.\n(With an extrude selected: round its ends.)", filletOn, partOk))
+        if (tool(49, Icon::Fillet, "Fillet", "Fillet\nRound edges: click edges of the part,\nstraight or curved.\n(With an extrude selected: round its ends.)", filletOn, partOk))
             extOk ? modifyExtrude(0) : startEdgeFillet(false);
-        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel edges: click the straight edges of the part.\n(With an extrude selected: bevel its ends.)", chamferOn, partOk))
+        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel edges: click edges of the part,\nstraight or curved.\n(With an extrude selected: bevel its ends.)", chamferOn, partOk))
             extOk ? modifyExtrude(1) : startEdgeFillet(true);
         if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the part: pick faces to leave open.\n(With an extrude selected: shell only that.)", editingFaces(), partOk))
             extOk ? modifyExtrude(2) : startBodyShell();
@@ -1995,8 +1995,9 @@ void App::drawPropertiesBody(float x) {
             panelNumber(1, f->edgeChamfer ? "Distance (mm)" : "Radius (mm)", f->edgeSize);
             int ch = f->edgeChamfer ? 1 : 0;
             if (panelToggle("Style", "Round", "Bevel", ch)) { f->edgeChamfer = ch == 1; rebuild(); }
-            std::string t = std::to_string(f->edges.size()) + (f->edges.size() == 1 ? " edge" : " edges") +
-                            " picked. Click straight edges of the part to add or remove them.";
+            int ne = edgeCount(f->edges);
+            std::string t = std::to_string(ne) + (ne == 1 ? " edge" : " edges") +
+                            " picked. Click edges of the part to add or remove them. A curved or smooth edge is picked all the way along.";
             panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
             if (!f->edges.empty() && panelButton("Clear edges")) { f->edges.clear(); rebuild(); }
         } else if (f->type == FeatureType::Hole) {
@@ -2299,7 +2300,7 @@ void App::drawPropertiesBody(float x) {
             std::string t = "Shell, " + fmt(f->wall) + " mm wall, " + std::to_string(f->edges.size()) + " open face(s)";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::EdgeFillet) {
-            std::string t = std::string(f->edgeChamfer ? "Chamfer " : "Fillet ") + std::to_string(f->edges.size()) + " edge(s), " +
+            std::string t = std::string(f->edgeChamfer ? "Chamfer " : "Fillet ") + std::to_string(edgeCount(f->edges)) + " edge(s), " +
                             fmt(f->edgeSize) + " mm";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Split) {
@@ -2587,10 +2588,9 @@ void App::draw() {
             for (const EdgeRef& e : f->edges) {
                 DrawCylinderEx(e.a, e.b, pixelSize() * 2, pixelSize() * 2, 6, {40, 140, 255, 255});
             }
-        if (m_hoverEdge >= 0) {
-            EdgeRef e = edgeChain(m_hoverEdge);
-            DrawCylinderEx(e.a, e.b, pixelSize() * 2.5f, pixelSize() * 2.5f, 6, kHighlight);
-        }
+        if (m_hoverEdge >= 0)
+            for (const EdgeRef& e : edgePick(m_hoverEdge))
+                DrawCylinderEx(e.a, e.b, pixelSize() * 2.5f, pixelSize() * 2.5f, 6, kHighlight);
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }

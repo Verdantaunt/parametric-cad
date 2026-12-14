@@ -258,6 +258,81 @@ int checkOverhang() {
     return ok ? 0 : 1;
 }
 
+// Fillet on a curved edge: round the top rim of a cylinder (30 across, 20 high) with radius 3, using
+// every piece of the rim the way a click picks it. The volume taken off must match the formula
+// (Pappus), the part must stay watertight, and the top must still be flat at 20 mm.
+int checkCurvedFillet() {
+    Document doc;
+    Feature s;
+    s.id = doc.nextId++; s.type = FeatureType::Sketch; s.name = "Sketch1"; s.plane = topPlane(); s.planeName = "Top";
+    s.shapes.push_back(makeCircle(s.nextShapeId++, {0, 0}, 30));
+    doc.features.push_back(s);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s.id; e.shapeId = 1; e.distance = 20;
+    doc.features.push_back(e);
+    BuildResult before = buildModel(doc);
+    double v0 = measure(doc).volume;
+    Feature f;
+    f.id = doc.nextId++; f.type = FeatureType::EdgeFillet; f.name = "Fillet1"; f.edgeSize = 3;
+    for (size_t k = 0; k < before.edges.size(); k++) {
+        auto [a, b] = before.edges[k];
+        if (std::fabs(a.y - 20) < 1e-3f && std::fabs(b.y - 20) < 1e-3f)
+            f.edges.push_back({a, b, before.edgeNormals[k].first, before.edgeNormals[k].second, !before.edgeConvex[k]});
+    }
+    doc.features.push_back(f);
+    Stats st = measure(doc);
+    double r = 3, R = 15, area = r * r * (1 - PI / 4), xbar = r * (5.0 / 6 - PI / 4) / (1 - PI / 4);
+    double want = 2 * PI * (R - xbar) * area, got = v0 - st.volume;
+    BuildResult after = buildModel(doc);
+    float top = -1e9f;
+    for (const Triangle3& t : after.tris) top = std::max({top, t.a.y, t.b.y, t.c.y});
+    bool ok = st.errors.empty() && st.openEdges == 0 && f.edges.size() > 20 && std::fabs(got - want) < want * 0.03 && std::fabs(top - 20) < 1e-3f;
+    std::printf("%s %-24s %zu pieces, took off %.1f mm3 (want about %.1f), top at %.2f%s\n", ok ? "ok  " : "FAIL", "curved-fillet",
+                f.edges.size(), got, want, top, st.errors.empty() ? "" : (" - " + st.errors[0]).c_str());
+    if (!ok) return 1;
+    // And an inside (concave) curved edge: where the round boss of demo 1 meets its plate, r = 2.
+    Document d1 = makeDemo(1);
+    updateAttachedPlanes(d1);
+    BuildResult b1 = buildModel(d1);
+    double w0 = measure(d1).volume;
+    Feature g;
+    g.id = d1.nextId++; g.type = FeatureType::EdgeFillet; g.name = "Fillet1"; g.edgeSize = 2;
+    for (size_t k = 0; k < b1.edges.size(); k++) {
+        auto [a, b] = b1.edges[k];
+        float ra = std::sqrt(a.x * a.x + a.z * a.z), rb = std::sqrt(b.x * b.x + b.z * b.z);
+        if (std::fabs(a.y - 6) < 1e-3f && std::fabs(b.y - 6) < 1e-3f && ra > 14.5f && ra < 15.5f && rb > 14.5f && rb < 15.5f)
+            g.edges.push_back({a, b, b1.edgeNormals[k].first, b1.edgeNormals[k].second, !b1.edgeConvex[k]});
+    }
+    d1.features.push_back(g);
+    Stats s1 = measure(d1);
+    double r2 = 2, a2 = r2 * r2 * (1 - PI / 4), x2 = r2 * (5.0 / 6 - PI / 4) / (1 - PI / 4);
+    double want2 = 2 * PI * (15 + x2) * a2, got2 = s1.volume - w0;
+    bool ok2 = s1.errors.empty() && s1.openEdges == 0 && g.edges.size() > 20 && std::fabs(got2 - want2) < want2 * 0.03;
+    std::printf("%s %-24s %zu pieces, added %.1f mm3 (want about %.1f)%s\n", ok2 ? "ok  " : "FAIL", "curved-fillet-inside",
+                g.edges.size(), got2, want2, s1.errors.empty() ? "" : (" - " + s1.errors[0]).c_str());
+    if (!ok2) return 1;
+    // A tangent chain of straight and curved pieces: the whole top outline of demo 10's rounded plate.
+    Document d3 = makeDemo(10);
+    updateAttachedPlanes(d3);
+    BuildResult b3 = buildModel(d3);
+    double v3 = measure(d3).volume;
+    Feature h;
+    h.id = d3.nextId++; h.type = FeatureType::EdgeFillet; h.name = "Fillet3"; h.edgeSize = 1.5f;
+    for (size_t k = 0; k < b3.edges.size(); k++) {
+        auto [a, b] = b3.edges[k];
+        if (std::fabs(a.y - 5) < 1e-3f && std::fabs(b.y - 5) < 1e-3f && std::sqrt(a.x * a.x + a.z * a.z) > 20)
+            h.edges.push_back({a, b, b3.edgeNormals[k].first, b3.edgeNormals[k].second, !b3.edgeConvex[k]});
+    }
+    d3.features.push_back(h);
+    Stats s3 = measure(d3);
+    // perimeter of a 60 x 60 square with 6 mm round corners, times the fillet's cross-section
+    double per = 4 * (60 - 12) + 2 * PI * (6 - 1.5 * (5.0 / 6 - PI / 4) / (1 - PI / 4)), want3 = per * 1.5 * 1.5 * (1 - PI / 4), got3 = v3 - s3.volume;
+    bool ok3 = s3.errors.empty() && s3.openEdges == 0 && std::fabs(got3 - want3) < want3 * 0.03;
+    std::printf("%s %-24s %zu pieces, took off %.1f mm3 (want about %.1f)%s\n", ok3 ? "ok  " : "FAIL", "tangent-chain-fillet",
+                h.edges.size(), got3, want3, s3.errors.empty() ? "" : (" - " + s3.errors[0]).c_str());
+    return ok3 ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -354,6 +429,7 @@ int runCheck(int argc, char** argv) {
     failures += checkMeshImport();
     failures += checkSplitScale();
     failures += checkOverhang();
+    failures += checkCurvedFillet();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

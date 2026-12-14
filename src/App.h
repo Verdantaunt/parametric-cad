@@ -153,6 +153,8 @@ private:
     void polylineConstraints(Shape& s);
     void    startEdgeFillet(bool chamfer);
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
+    // The edge a click picks: one straight edge, or every piece of a smooth (curved or tangent) edge.
+    std::vector<EdgeRef> edgePick(int seg) const;
     bool    editingEdges() const;
     void    startBodyShell();
     void    startMove();

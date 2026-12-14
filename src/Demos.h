@@ -3,7 +3,7 @@
 
 #include "Document.h"
 
-constexpr int kDemoCount = 9;
+constexpr int kDemoCount = 10;
 
 Shape    makeRect(int id, Vector2 pos, float w, float h, float r = 0);
 Shape    makeCircle(int id, Vector2 c, float d);

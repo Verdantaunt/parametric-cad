@@ -1076,6 +1076,56 @@ EdgeRef App::edgeChain(int seg) const {
     return {a, b, n1, n2, !m_edgeBuild.edgeConvex[seg]};
 }
 
+std::vector<EdgeRef> App::edgePick(int seg) const {
+    // Walk from the picked segment along neighbours that carry on smoothly (turning less than about
+    // 35 degrees, between faces that turn gently too): the round top edge of a cylinder, or the
+    // outline of a rounded rectangle. A plain straight edge stays one piece.
+    const auto& E = m_edgeBuild.edges;
+    const auto& N = m_edgeBuild.edgeNormals;
+    const float turn = 0.82f;  // cos 35 degrees
+    auto near = [](Vector3 u, Vector3 v) { return Vector3Distance(u, v) < 1e-3f; };
+    auto facesAlike = [&](size_t i, size_t k) {
+        Vector3 a1 = N[i].first, a2 = N[i].second, b1 = N[k].first, b2 = N[k].second;
+        auto pairOk = [&](Vector3 p1, Vector3 p2, Vector3 q1, Vector3 q2) {
+            float d1 = Vector3DotProduct(p1, q1), d2 = Vector3DotProduct(p2, q2);
+            return (d1 > 0.999f && d2 > turn) || (d2 > 0.999f && d1 > turn) || (d1 > turn && d2 > turn);
+        };
+        return pairOk(a1, a2, b1, b2) || pairOk(a1, a2, b2, b1);
+    };
+    std::vector<int> chain = {seg};
+    std::vector<bool> used(E.size(), false);
+    used[seg] = true;
+    bool curved = false;
+    for (int side = 0; side < 2; side++) {
+        int cur = seg;
+        Vector3 end = side == 0 ? E[seg].second : E[seg].first;
+        Vector3 dir = Vector3Normalize(side == 0 ? Vector3Subtract(E[seg].second, E[seg].first) : Vector3Subtract(E[seg].first, E[seg].second));
+        while (true) {
+            int next = -1;
+            Vector3 nextEnd{}, nextDir{};
+            for (size_t k = 0; k < E.size(); k++) {
+                if (used[k] || Vector3Length(N[k].first) < 0.5f) continue;
+                Vector3 p = E[k].first, q = E[k].second;
+                if (near(q, end)) std::swap(p, q);
+                else if (!near(p, end)) continue;
+                Vector3 d = Vector3Normalize(Vector3Subtract(q, p));
+                if (Vector3DotProduct(d, dir) < turn || !facesAlike((size_t)cur, k)) continue;
+                next = (int)k; nextEnd = q; nextDir = d;
+                break;
+            }
+            if (next < 0) break;
+            if (Vector3DotProduct(nextDir, dir) < 0.9999f) curved = true;
+            used[next] = true;
+            if (side == 0) chain.push_back(next); else chain.insert(chain.begin(), next);
+            cur = next; end = nextEnd; dir = nextDir;
+        }
+    }
+    if (!curved) return {edgeChain(seg)};
+    std::vector<EdgeRef> out;
+    for (int k : chain) out.push_back({E[k].first, E[k].second, N[k].first, N[k].second, !m_edgeBuild.edgeConvex[k]});
+    return out;
+}
+
 void App::editFeature(int id) {
     Feature* f = m_doc.find(id);
     if (!f) return;
@@ -2010,21 +2060,18 @@ void App::handleViewportClick() {
         }
         if (!editingEdges() || m_hoverEdge < 0) break;
         if (Vector3Length(m_edgeBuild.edgeNormals[m_hoverEdge].first) < 0.5f) break;
-        EdgeRef e = edgeChain(m_hoverEdge);
+        std::vector<EdgeRef> picked = edgePick(m_hoverEdge);
         Feature* f = m_doc.find(m_featureId);
         bool removed = false;
         auto near = [](Vector3 u, Vector3 v) { return Vector3Distance(u, v) < 1e-3f; };
-        for (size_t i = 0; i < f->edges.size(); i++) {
-            const EdgeRef& o = f->edges[i];
-            if ((near(o.a, e.a) && near(o.b, e.b)) || (near(o.a, e.b) && near(o.b, e.a))) {
-                f->edges.erase(f->edges.begin() + i);
-                removed = true;
-                break;
-            }
-        }
+        auto same = [&](const EdgeRef& o, const EdgeRef& e) { return (near(o.a, e.a) && near(o.b, e.b)) || (near(o.a, e.b) && near(o.b, e.a)); };
+        // clicking an edge that is already picked takes it (all its pieces) out again
+        for (const EdgeRef& e : picked)
+            for (size_t i = 0; i < f->edges.size(); i++)
+                if (same(f->edges[i], e)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
         if (!removed) {
             if (f->edges.empty() && m_hoverEdge < (int)m_edgeBuild.edgeBody.size()) f->body = m_edgeBuild.edgeBody[m_hoverEdge];
-            f->edges.push_back(e);
+            f->edges.insert(f->edges.end(), picked.begin(), picked.end());
         }
         m_dirty = true;
         rebuild();

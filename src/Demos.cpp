@@ -2,6 +2,9 @@
 // which builds every one of them and compares the result with tests/expected.txt.
 
 #include "Demos.h"
+#include "Modeler.h"
+
+#include <cmath>
 
 Shape makeRect(int id, Vector2 pos, float w, float h, float r) {
     Shape s;
@@ -271,6 +274,43 @@ Document makeDemo(int n) {
         j1.edges.push_back({{-10, 25, 0}, {}, {0, 1, 0}, {}, false});
         j1.motion = 1; j1.motionMin = 0; j1.motionMax = 270;
         doc.features.push_back(j1);
+    }
+    if (n == 10) {
+        // A round knob: a cylinder with its top rim rounded (a fillet on a curved edge) on a plate
+        // with a rounded inside edge where they meet.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-30, -30}, 60, 60, 6));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Plate";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 5;
+        doc.features.push_back(e1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 5, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true; s2.attachFeature = e1.id;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 30));
+        doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Knob"; e2.sketchId = s2.id; e2.distance = 20;
+        doc.features.push_back(e2);
+        // pick the knob's top rim and its foot, the way clicking them would
+        updateAttachedPlanes(doc);
+        BuildResult b = buildModel(doc);
+        Feature f;
+        f.id = doc.nextId++; f.type = FeatureType::EdgeFillet; f.name = "Fillet1"; f.edgeSize = 4;
+        Feature g = f;
+        g.id = doc.nextId++; g.name = "Fillet2"; g.edgeSize = 3;
+        for (size_t k = 0; k < b.edges.size(); k++) {
+            auto [a, c] = b.edges[k];
+            float ra = std::sqrt(a.x * a.x + a.z * a.z);
+            EdgeRef e{a, c, b.edgeNormals[k].first, b.edgeNormals[k].second, !b.edgeConvex[k]};
+            if (std::fabs(a.y - 25) < 1e-3f && std::fabs(c.y - 25) < 1e-3f) f.edges.push_back(e);
+            else if (std::fabs(a.y - 5) < 1e-3f && std::fabs(c.y - 5) < 1e-3f && std::fabs(ra - 15) < 0.5f) g.edges.push_back(e);
+        }
+        doc.features.push_back(f);
+        doc.features.push_back(g);
     }
     return doc;
 }

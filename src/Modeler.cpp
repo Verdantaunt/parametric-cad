@@ -537,27 +537,144 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
 // ---------------------------------------------------------------------------
 // Edge fillet / chamfer: cut a rounded (or bevelled) strip off a straight outside edge.
 // ---------------------------------------------------------------------------
-static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip = false);
+static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip = false, float extA = -1, float extB = -1);
+static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error);
 
 // The piece for one rounded edge: material to cut away at an outside edge, or to add at an inside
 // edge. An inside corner is an outside corner of the empty space, so it uses the same shape with the
 // face normals turned around.
-static Manifold edgePiece(const EdgeRef& e, float size, bool chamfer, std::string& error, bool& concave) {
-    concave = e.concave;
-    return edgeCutter(e, size, chamfer, error, e.concave);
+// A fillet or chamfer along a smooth chain of edge pieces (a curved edge): the profile is placed at
+// every corner of the chain, square to the chain there, and the sections are joined into one solid.
+// `closed`: the chain goes all the way round. Pieces must run a -> b in order, normals paired alike.
+static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float size, bool chamfer, std::string& error) {
+    size_t n = chain.size();
+    bool flip = chain[0].concave;
+    std::vector<Vector3> pts;  // the chain's corners
+    for (const EdgeRef& e : chain) pts.push_back(e.a);
+    if (!closed) pts.push_back(chain.back().b);
+    size_t S = pts.size();
+    std::vector<std::vector<Vector3>> sections(S);
+    size_t K = 0;
+    for (size_t i = 0; i < S; i++) {
+        // the pieces on either side of this corner
+        size_t before = closed ? (i + n - 1) % n : (i == 0 ? 0 : i - 1);
+        size_t after = closed ? i % n : std::min(i, n - 1);
+        const EdgeRef& p = chain[before];
+        const EdgeRef& q = chain[after];
+        Vector3 n1 = Vector3Normalize(Vector3Add(p.n1, q.n1)), n2 = Vector3Normalize(Vector3Add(p.n2, q.n2));
+        Polygon2 poly;
+        Vector3 x, y;
+        if (!edgeProfile(n1, n2, size, chamfer, flip, poly, x, y, error)) return Manifold();
+        Vector3 at = pts[i];
+        if (!closed && (i == 0 || i == S - 1) && !flip) {  // free ends of a cutter reach a hair past the end
+            Vector3 d = Vector3Normalize(Vector3Subtract(chain[after].b, chain[after].a));
+            at = Vector3Add(at, Vector3Scale(d, i == 0 ? -0.02f : 0.02f));
+        }
+        for (Vector2 v : poly) sections[i].push_back(Vector3Add(at, Vector3Add(Vector3Scale(x, v.x), Vector3Scale(y, v.y))));
+        if (i == 0) K = poly.size();
+        else if (poly.size() != K) { error = "The edge changes too much along its length"; return Manifold(); }
+    }
+    manifold::MeshGL mg;
+    mg.numProp = 3;
+    for (const auto& sec : sections)
+        for (Vector3 v : sec) mg.vertProperties.insert(mg.vertProperties.end(), {v.x, v.y, v.z});
+    auto id = [&](size_t s, size_t k) { return (uint32_t)(s * K + k); };
+    size_t rings = closed ? S : S - 1;
+    for (size_t s = 0; s < rings; s++) {
+        size_t s2 = (s + 1) % S;
+        for (size_t k = 0; k < K; k++) {
+            size_t k2 = (k + 1) % K;
+            mg.triVerts.insert(mg.triVerts.end(), {id(s, k), id(s2, k), id(s2, k2)});
+            mg.triVerts.insert(mg.triVerts.end(), {id(s, k), id(s2, k2), id(s, k2)});
+        }
+    }
+    if (!closed) {  // end caps: fans from the corner point (index 1), which sees the whole profile
+        for (size_t k = 0; k < K; k++) {
+            size_t k2 = (k + 1) % K;
+            if (k == 1 || k2 == 1) continue;
+            mg.triVerts.insert(mg.triVerts.end(), {id(0, 1), id(0, k2), id(0, k)});
+            mg.triVerts.insert(mg.triVerts.end(), {id(S - 1, 1), id(S - 1, k), id(S - 1, k2)});
+        }
+    }
+    Manifold m(mg);
+    if (m.Status() == Manifold::Error::NoError && m.Volume() < 0) {  // sections ran the other way round
+        for (size_t k = 0; k + 2 < mg.triVerts.size(); k += 3) std::swap(mg.triVerts[k + 1], mg.triVerts[k + 2]);
+        m = Manifold(mg);
+    }
+    if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) {
+        error = "The radius is too big for how tightly this edge curves";
+        return Manifold();
+    }
+    return m;
 }
 
-static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip) {
-    Vector3 n1 = Vector3Normalize(e.n1), n2 = Vector3Normalize(e.n2);
+// Sort picked edge pieces into chains: pieces that meet end to end and carry on smoothly
+// (a curved edge) go into one chain, in order, each running a -> b, with their face normals
+// paired the same way. A lone straight edge is a chain of one.
+static std::vector<std::pair<std::vector<EdgeRef>, bool>> edgeChains(const std::vector<EdgeRef>& edges) {
+    std::vector<std::pair<std::vector<EdgeRef>, bool>> out;
+    std::vector<bool> used(edges.size(), false);
+    auto near = [](Vector3 u, Vector3 v) { return Vector3Distance(u, v) < 1e-3f; };
+    auto dirOf = [](const EdgeRef& e) { return Vector3Normalize(Vector3Subtract(e.b, e.a)); };
+    // the unused piece that carries on from `end` going along `dir`, turned to run away from `end`
+    auto follow = [&](Vector3 end, Vector3 dir, EdgeRef& next) {
+        for (size_t k = 0; k < edges.size(); k++) {
+            if (used[k]) continue;
+            EdgeRef e = edges[k];
+            if (near(e.b, end)) std::swap(e.a, e.b);
+            else if (!near(e.a, end)) continue;
+            if (Vector3DotProduct(dirOf(e), dir) < 0.82f) continue;
+            used[k] = true;
+            next = e;
+            return true;
+        }
+        return false;
+    };
+    for (size_t s = 0; s < edges.size(); s++) {
+        if (used[s]) continue;
+        used[s] = true;
+        std::vector<EdgeRef> chain = {edges[s]};
+        EdgeRef next;
+        while (follow(chain.back().b, dirOf(chain.back()), next)) chain.push_back(next);
+        while (true) {  // and backwards from the first piece
+            EdgeRef back = chain.front();
+            std::swap(back.a, back.b);
+            if (!follow(back.b, dirOf(back), next)) break;
+            std::swap(next.a, next.b);
+            chain.insert(chain.begin(), next);
+        }
+        // pair the normals the same way all along (n1 = the face on the same side)
+        for (size_t i = 1; i < chain.size(); i++) {
+            const EdgeRef& p = chain[i - 1];
+            EdgeRef& q = chain[i];
+            if (Vector3DotProduct(q.n1, p.n1) + Vector3DotProduct(q.n2, p.n2) < Vector3DotProduct(q.n1, p.n2) + Vector3DotProduct(q.n2, p.n1))
+                std::swap(q.n1, q.n2);
+        }
+        bool closed = chain.size() > 2 && near(chain.back().b, chain.front().a);
+        out.push_back({chain, closed});
+    }
+    return out;
+}
+
+int edgeCount(const std::vector<EdgeRef>& edges) { return (int)edgeChains(edges).size(); }
+
+// extA / extB: how far the piece reaches past each end (-1 = the usual). Pieces of a curved edge
+// reach a little past the ends they share with the next piece, so no thin ridge stays between them.
+static Manifold edgePiece(const EdgeRef& e, float size, bool chamfer, std::string& error, bool& concave, float extA = -1, float extB = -1) {
+    concave = e.concave;
+    return edgeCutter(e, size, chamfer, error, e.concave, extA, extB);
+}
+
+// The cross-section of the material a fillet or chamfer takes off (or adds, flip) at an edge
+// between faces with outward normals n1 and n2. `poly` is in the frame x, y (both square to the edge).
+static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error) {
+    n1 = Vector3Normalize(n1); n2 = Vector3Normalize(n2);
     if (flip) { n1 = Vector3Negate(n1); n2 = Vector3Negate(n2); }
-    Vector3 d = Vector3Subtract(e.b, e.a);
-    float len = Vector3Length(d);
-    if (len < 1e-4f) { error = "An edge is too short"; return Manifold(); }
     float c12 = Vector3DotProduct(n1, n2);
-    if (c12 > 0.995f || c12 < -0.995f) { error = "An edge is flat (no corner to round)"; return Manifold(); }
-    // Local frame: x = n1, y = n2 made square to n1, z along the edge
-    Vector3 x = n1;
-    Vector3 y = Vector3Normalize(Vector3Subtract(n2, Vector3Scale(n1, c12)));
+    if (c12 > 0.995f || c12 < -0.995f) { error = "An edge is flat (no corner to round)"; return false; }
+    // Local frame: x = n1, y = n2 made square to n1
+    x = n1;
+    y = Vector3Normalize(Vector3Subtract(n2, Vector3Scale(n1, c12)));
     // In this frame face 1 lies along -y from the edge (x = 0), face 2 along the direction f2.
     Vector2 N1 = {1, 0}, N2 = {c12, std::sqrt(std::max(0.0f, 1 - c12 * c12))};
     Vector2 F1 = {0, -1};                       // into face 1, away from the edge
@@ -566,10 +683,10 @@ static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::stri
     // Outside edge? Then face 2 runs away from face 1's outside.
     if (Vector2DotProduct(F2, N1) > 1e-3f || Vector2DotProduct(F1, N2) > 1e-3f) {
         error = "Only outside edges can be rounded for now";
-        return Manifold();
+        return false;
     }
     const float eps = 0.02f;
-    Polygon2 poly;
+    poly.clear();
     if (chamfer) {
         Vector2 t1 = Vector2Scale(F1, size), t2 = Vector2Scale(F2, size);
         poly = {t1, Vector2Add(t1, Vector2Scale(N1, eps)), Vector2Scale(Vector2Add(N1, N2), eps * 2),
@@ -592,13 +709,24 @@ static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::stri
             poly.push_back({c.x + size * std::cos(a), c.y + size * std::sin(a)});
         }
     }
+    return true;
+}
+
+static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip, float extA, float extB) {
+    Vector3 d = Vector3Subtract(e.b, e.a);
+    float len = Vector3Length(d);
+    if (len < 1e-4f) { error = "An edge is too short"; return Manifold(); }
+    Polygon2 poly;
+    Vector3 x, y;
+    if (!edgeProfile(e.n1, e.n2, size, chamfer, flip, poly, x, y, error)) return Manifold();
     if (signedArea(poly) < 0) std::reverse(poly.begin(), poly.end());
     Polygons ps;
     SimplePolygon sp;
     for (Vector2 p : poly) sp.push_back({p.x, p.y});
     ps.push_back(sp);
     const float ext = flip ? 0.0f : 0.02f;  // pieces that add material must not stick out past the ends
-    Manifold m = Manifold::Extrude(ps, len + 2 * ext).Translate({0, 0, -ext});
+    float ea = extA >= 0 ? extA : ext, eb = extB >= 0 ? extB : ext;
+    Manifold m = Manifold::Extrude(ps, len + ea + eb).Translate({0, 0, -ea});
     // Local z runs from a to b (a mirrored frame is fine: Manifold keeps the solid the right way out).
     return m.Transform(frame(x, y, Vector3Normalize(d), e.a));
 }
@@ -1264,9 +1392,14 @@ BuildResult buildModel(const Document& original) {
             if (f.edges.empty()) { r.errors[i] = "Pick one or more edges"; continue; }
             std::vector<Manifold> cutters, fillers;
             std::string error;
-            for (const EdgeRef& e : f.edges) {
-                bool concave = false;
-                Manifold c = edgePiece(e, std::max(0.01f, f.edgeSize), f.edgeChamfer, error, concave);
+            float size = std::max(0.01f, f.edgeSize);
+            for (const auto& [chain, closed] : edgeChains(f.edges)) {
+                bool concave = chain[0].concave;
+                for (const EdgeRef& e : chain)
+                    if (e.concave != concave) { error = "A curved edge can't be inside and outside at once"; break; }
+                if (!error.empty()) break;
+                Manifold c = chain.size() == 1 ? edgePiece(chain[0], size, f.edgeChamfer, error, concave)
+                                               : edgeSweep(chain, closed, size, f.edgeChamfer, error);
                 if (!error.empty()) break;
                 (concave ? fillers : cutters).push_back(c);
             }

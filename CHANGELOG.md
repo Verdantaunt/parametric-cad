@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.39.0
+
+**Fillets and chamfers on curved edges**
+
+- **Fillet** and **Chamfer** now work on curved edges too: the top rim of a cylinder, the foot of a round boss where it meets a plate, the outline of a rounded rectangle. Before, only straight edges could be picked.
+- Clicking a curved edge picks it all the way along, and carries on through edges that run smoothly into each other (like the straight sides and round corners of a rounded plate), the way bigger CAD programs do. Click it again to take it out.
+- Inside (concave) curved edges get material added, so a boss grows a smooth foot into its plate. That makes printed parts much stronger.
+- If the radius is too big for how tightly an edge curves, the fillet turns red and says so.
+- New example: `--demo10`, a knob with a rounded top and a rounded foot.
+
 ## v0.38.0
 
 **Properties: size, volume and printed weight**

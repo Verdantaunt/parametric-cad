@@ -28,6 +28,8 @@ struct BuildResult {
 };
 
 BuildResult buildModel(const Document& doc);
+// How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
+int edgeCount(const std::vector<EdgeRef>& edges);
 // Size and weight of each body, for the Properties panel.
 struct BodyStats {
     int     body = 0;
