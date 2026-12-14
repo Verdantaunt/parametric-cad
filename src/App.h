@@ -52,7 +52,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet };
 
 class App {
 public:
@@ -197,6 +197,8 @@ private:
     std::vector<SketchConstraint> m_lineCons;
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;
+    int                  m_cornerShape = -1, m_cornerVertex = -1;  // sketch Fillet: corner under the mouse
+    float                m_cornerRadius = 3.0f;
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
     std::vector<std::vector<Vector3>> faceLoops(int tri) const;

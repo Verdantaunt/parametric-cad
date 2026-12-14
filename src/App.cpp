@@ -1300,6 +1300,22 @@ void App::sketchCommit(bool fromEnter) {
     case SketchTool::Project:
         if (!fromEnter) projectFace();
         return;
+    case SketchTool::Fillet: {
+        if (fromEnter) return;
+        Shape* s = nullptr;
+        for (Shape& o : sk->shapes)
+            if (o.id == m_cornerShape) s = &o;
+        if (!s || m_cornerVertex < 0) { message("Click a corner of a line shape"); return; }
+        Shape test = *s;
+        std::string err = filletCorner(test, m_cornerVertex, std::max(0.01f, m_cornerRadius));
+        if (!err.empty()) { message(err); return; }
+        beginChange();
+        *s = test;
+        m_cornerShape = m_cornerVertex = -1;
+        m_dirty = true;
+        rebuild();
+        return;
+    }
     case SketchTool::Text: {
         if (fromEnter) return;
         Shape s;
@@ -1452,6 +1468,22 @@ void App::updateHover() {
     case Mode::Sketch:
         if (m_tool == SketchTool::Select)
             if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouseRaw2D);
+        if (m_tool == SketchTool::Fillet) {
+            m_cornerShape = m_cornerVertex = -1;
+            if (Feature* sk = currentSketch()) {
+                Vector2 mouse = GetMousePosition();
+                float best = 14.0f;
+                for (const Shape& s : sk->shapes) {
+                    if (s.type != ShapeType::Polyline) continue;
+                    int n = (int)s.pts.size();
+                    for (int i = 0; i < n; i++) {
+                        if (!s.closed && (i == 0 || i == n - 1)) continue;
+                        float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
+                        if (d < best) { best = d; m_cornerShape = s.id; m_cornerVertex = i; }
+                    }
+                }
+            }
+        }
         if (m_tool == SketchTool::Project) {
             int best = -1;
             float bestD = 1e30f;
@@ -1652,6 +1684,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Polygon);
         if (IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Text);
         if (IsKeyPressed(KEY_J)) setSketchTool(SketchTool::Project);
+        if (IsKeyPressed(KEY_D)) setSketchTool(SketchTool::Fillet);
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter) finishSketch();

@@ -2,7 +2,9 @@
 #include "raymath.h"
 #include "TextOutline.h"
 #include "Expr.h"
+#include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <functional>
 #include <manifold/cross_section.h>
 #include <nlohmann/json.hpp>
@@ -275,6 +277,71 @@ bool solveConstraints(Shape& s) {
         if (worst < 1e-4f) break;
     }
     return worst < 1e-2f;
+}
+
+std::string filletCorner(Shape& s, int vertex, float radius) {
+    int n = (int)s.pts.size();
+    int nseg = segmentCount(s);
+    if (s.type != ShapeType::Polyline || n < 3) return "Only line shapes have corners to round";
+    if (!s.closed && (vertex <= 0 || vertex >= n - 1)) return "The ends of an open line have no corner";
+    int prevSeg = vertex > 0 ? vertex - 1 : nseg - 1;
+    int nextSeg = vertex;
+    if (s.bulges.size() < (size_t)nseg) s.bulges.resize(nseg, 0.0f);
+    if (s.bulges[prevSeg] != 0.0f || s.bulges[nextSeg] != 0.0f) return "Both sides of the corner must be straight lines";
+    Vector2 c = s.pts[vertex];
+    Vector2 a = s.pts[(vertex + n - 1) % n], b = s.pts[(vertex + 1) % n];
+    Vector2 u = Vector2Subtract(a, c), v = Vector2Subtract(b, c);
+    float lu = Vector2Length(u), lv = Vector2Length(v);
+    if (lu < 1e-6f || lv < 1e-6f) return "That corner has a zero-length line";
+    u = Vector2Scale(u, 1.0f / lu);
+    v = Vector2Scale(v, 1.0f / lv);
+    float theta = std::acos(std::clamp(Vector2DotProduct(u, v), -1.0f, 1.0f));  // the corner's inside angle
+    if (theta < 1e-3f || theta > PI - 1e-3f) return "That corner is straight, there is nothing to round";
+    float d = radius / std::tan(theta / 2);  // from the corner to where the arc touches each line
+    if (d >= lu - 1e-4f || d >= lv - 1e-4f) return "The radius is too big for the lines at that corner";
+    Vector2 t1 = Vector2Add(c, Vector2Scale(u, d)), t2 = Vector2Add(c, Vector2Scale(v, d));
+    // travel turns left (CCW) when the cross product of the two directions is positive
+    Vector2 in = Vector2Negate(u);
+    float turn = in.x * v.y - in.y * v.x;
+    float sweep = PI - theta;
+    float bulge = std::tan(sweep / 4) * (turn > 0 ? 1.0f : -1.0f);
+
+    // The corner becomes t1, t2 is inserted after it, and the arc is segment `vertex`.
+    s.pts[vertex] = t1;
+    s.pts.insert(s.pts.begin() + vertex + 1, t2);
+    s.bulges.insert(s.bulges.begin() + vertex, bulge);
+    // Rules on the two shortened lines that no longer hold (lengths, corner angles) are dropped;
+    // the rest move along with the renumbered segments.
+    int prevNew = prevSeg < vertex ? prevSeg : prevSeg + 1, nextNew = vertex + 1;
+    auto shift = [&](int seg) { return seg >= vertex ? seg + 1 : seg; };
+    std::vector<SketchConstraint> kept;
+    for (SketchConstraint k : s.cons) {
+        k.seg = shift(k.seg);
+        if (k.seg2 >= 0) k.seg2 = shift(k.seg2);
+        bool touches = k.seg == prevNew || k.seg == nextNew || k.seg2 == prevNew || k.seg2 == nextNew;
+        if (touches && (k.type == ConstraintType::Length || k.type == ConstraintType::Equal)) continue;
+        if ((k.type == ConstraintType::Perpendicular || k.type == ConstraintType::Tangent) && k.seg == nextNew) continue;
+        kept.push_back(k);
+    }
+    s.cons = kept;
+    std::map<std::string, std::string> exprs;
+    for (const auto& [key, val] : s.exprs) {
+        int idx = -1;
+        char axis = 0;
+        if (std::sscanf(key.c_str(), "len%d", &idx) == 1) {
+            int ns = shift(idx);
+            bool stillLocked = false;
+            for (const SketchConstraint& k : s.cons) stillLocked |= k.type == ConstraintType::Length && k.seg == ns;
+            if (stillLocked) exprs["len" + std::to_string(ns)] = val;
+        } else if (std::sscanf(key.c_str(), "p%d%c", &idx, &axis) == 2) {
+            if (idx == vertex) continue;  // the corner point is gone
+            exprs["p" + std::to_string(idx > vertex ? idx + 1 : idx) + axis] = val;
+        } else {
+            exprs[key] = val;
+        }
+    }
+    s.exprs = exprs;
+    return "";
 }
 
 bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type == ShapeType::Offset; }

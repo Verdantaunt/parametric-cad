@@ -28,6 +28,7 @@ Change any number later and everything after it rebuilds.
 | Polygon | `P` | Click the centre, then the size (6 sides; change sides and rotation in the panel). |
 | Text | `T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
 | Offset | `G` | Select a closed shape, press `G`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
+| Sketch fillet | `D` | Set a radius in the panel, then click corners of line shapes to round them. |
 | Project | `J` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. |
 | Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
 | Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). **=** and **//** make two lines equal or parallel: click it on one line, then on the other. **T** makes an arc flow smoothly from the segment before it. Typed lengths and flat/upright lines become rules automatically while you draw. |
@@ -91,7 +92,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.15: shell any part, with open faces
 - [x] v0.16: fillets and chamfers on inside edges
 - [x] v0.17: project a face outline into a sketch
-- [ ] Construction lines, dimensions between shapes, sketch fillets
+- [x] v0.18: sketch fillet (round corners of line shapes)
+- [ ] Construction lines, dimensions between shapes
 - [ ] Slicer
 
 ## Making a new release

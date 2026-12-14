@@ -810,6 +810,8 @@ void App::drawToolbar() {
         if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
         if (tool(34, Icon::Project, "Project", "Project  (J)\nClick a flat face of the part to copy its outline\n(and holes) into this sketch.", m_tool == SketchTool::Project, !m_build.empty))
             setSketchTool(SketchTool::Project);
+        if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet  (D)\nClick a corner of a line shape to round it.\nSet the radius in the dialog.", m_tool == SketchTool::Fillet))
+            setSketchTool(SketchTool::Fillet);
         groupEnd(g, "CREATE");
         g = groupStart();
         if (tool(25, Icon::Select, "Select", "Select / move  (S)\nClick a shape to edit its numbers, drag to move.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
@@ -1616,6 +1618,11 @@ void App::drawPropertiesBody(float x) {
             if (!m_paramError.empty()) panelText(m_paramError.c_str(), kError);
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
+            if (m_tool == SketchTool::Fillet) {
+                panelNumber(16, "Corner radius (mm)", m_cornerRadius);
+                panelText("Click corners of line shapes to round them. Both sides of a corner must be straight.", kSubtle);
+                m_panelY += 8;
+            }
             panelText("Draw with Line (L), Rectangle (R), Circle (C), Slot (O) or Polygon (P). While drawing, type numbers for exact sizes.", kSubtle);
             panelText("Use Select (S): click a shape to change its numbers, or drag it to move it. Changes update the part right away.", kSubtle);
             float off = sk->planeOffset;
@@ -1795,6 +1802,9 @@ void App::drawStatus() {
         case SketchTool::Project:
             hint = "Click a flat face of the part: its outline (and holes) become shapes in this sketch.";
             break;
+        case SketchTool::Fillet:
+            hint = "Click a corner of a line shape to round it. Set the radius in the panel.";
+            break;
         case SketchTool::Polygon:
             hint = m_started ? "Click to set size and rotation, or type a diameter + Enter. Change sides in the panel." : "Click the centre.";
             if (m_started) fields = {"Diameter"};
@@ -1883,6 +1893,16 @@ void App::draw() {
     else if (m_showGrid) drawGrid(topPlane(), 200, false);
 
     if (!m_partHidden) drawPart();
+    if (m_mode == Mode::Sketch && m_tool == SketchTool::Fillet && m_cornerShape >= 0)
+        if (const Feature* sk = currentSketch())
+            for (const Shape& s : sk->shapes)
+                if (s.id == m_cornerShape && m_cornerVertex < (int)s.pts.size()) {
+                    rlDrawRenderBatchActive();
+                    rlDisableDepthTest();
+                    DrawSphere(sk->plane.to3D(s.pts[m_cornerVertex]), pixelSize() * 5, kHighlight);
+                    rlDrawRenderBatchActive();
+                    rlEnableDepthTest();
+                }
     if (m_mode == Mode::Sketch && m_tool == SketchTool::Project && !m_projLoops.empty()) {
         // the face outline that Project would copy, in orange
         rlDrawRenderBatchActive();

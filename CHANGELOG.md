@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.18.0
+
+**Sketch fillet**
+
+- New **Fillet** tool in the sketch ribbon (shortcut **D**). Set the corner radius in the panel, then click corners of line shapes to round them with a smooth arc. Works on inside and outside corners, and the arc meets both lines without a kink.
+  - Great for rounding the corners of a shape before you extrude it, which is quicker and cleaner than filleting the edges of the solid afterwards.
+  - Both sides of the corner need to be straight lines, and the radius has to fit (you get a message if it is too big).
+  - Locked lengths on the two shortened lines are released, since the lines got shorter. Other rules (flat, upright, parallel) stay.
+
 ## v0.17.0
 
 **Project: copy a face into your sketch**

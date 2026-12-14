@@ -76,6 +76,8 @@ bool                 hasArcs(const Shape& s);
 int                  segmentCount(const Shape& s);
 // Move the points of a polyline until its constraints hold (point 1 stays put). False if they can't all hold.
 bool                 solveConstraints(Shape& s);
+// Round corner `vertex` of a line shape with an arc. Both sides must be straight. "" or why it can't.
+std::string          filletCorner(Shape& s, int vertex, float radius);
 SketchConstraint*    findConstraint(Shape& s, ConstraintType t, int seg);
 bool                 isMultiLoop(const Shape& s);
 std::vector<Vector2> shapeKeyPoints(const Shape& s);
