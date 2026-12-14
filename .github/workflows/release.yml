@@ -1,0 +1,36 @@
+# Builds ParametricCAD.exe and publishes it as a GitHub Release.
+# Runs whenever a tag like v0.2.0 is pushed.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # needed to create the release
+
+jobs:
+  windows-exe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 (Windows cross-compiler)
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+
+      - name: Build
+        run: |
+          cmake -S . -B build-win \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++ -mwindows"
+          cmake --build build-win -j4
+          x86_64-w64-mingw32-strip build-win/ParametricCAD.exe
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build-win/ParametricCAD.exe \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Download ParametricCAD.exe and double-click it. If Windows SmartScreen warns, click More info -> Run anyway (the exe isn't signed). Controls: right drag = orbit, middle drag = pan, wheel = zoom."

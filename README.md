@@ -62,3 +62,8 @@ If something goes wrong, copy the red text from the **Output** or **Error List**
 2. Add a second shape: look up `DrawSphere` or `DrawCylinder` in the [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html).
 3. Press **F** to reset the camera: add a `reset()` function to `OrbitCamera` and call it when `IsKeyPressed(KEY_F)`.
 4. Make the orbit speed (`sensitivity`) a member variable and change it with the `+` / `-` keys.
+
+## Just want to run it?
+
+Grab `ParametricCAD.exe` from the [latest release](https://github.com/Verdantaunt/parametric-cad/releases/latest). No install needed.
+New releases are built automatically by GitHub Actions whenever a version tag (like `v0.2.0`) is pushed.
