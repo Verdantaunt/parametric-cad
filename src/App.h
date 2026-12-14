@@ -10,10 +10,16 @@
 #include <vector>
 
 // Screen layout (pixels)
-constexpr int kToolbarH  = 52;
-constexpr int kStatusH   = 36;
-constexpr int kTimelineW = 230;
-constexpr int kPanelW    = 280;
+constexpr int kAppBarH    = 34;   // dark bar: quick-access icons + file name
+constexpr int kTabH       = 28;   // SOLID / SKETCH tabs
+constexpr int kRibbonH    = 80;   // grouped tool icons
+constexpr int kToolbarH   = kAppBarH + kTabH + kRibbonH;
+constexpr int kStripH     = 46;   // timeline strip at the bottom
+constexpr int kStatusBarH = 26;
+constexpr int kStatusH    = kStripH + kStatusBarH;
+constexpr int kTimelineW  = 250;  // browser panel on the left
+constexpr int kPanelW     = 300;  // floating dialog
+constexpr int kCubeSize   = 110;  // view cube
 
 // The solid part, ready for the GPU.
 struct PartMesh {
@@ -102,10 +108,17 @@ private:
     void drawLabel(Vector3 at, const std::string& text) const;
     void drawInProgress();
     void drawToolbar();
-    void drawTimeline();
-    void drawProperties();
+    void drawTimeline();     // browser (left)
+    void drawTimelineStrip();
+    void drawProperties();   // floating dialog
+    void drawPropertiesBody(float x);
     void drawStatus();
     void drawMeasure();
+    void drawViewCube();
+    void drawTooltip();
+    bool iconButton(int id, Rectangle r, int icon, const char* label, const char* tip, bool active = false,
+                    bool enabled = true);
+    void setTip(int id, Rectangle r, const char* title, const char* body);
 
     // ---- immediate-mode widgets (AppDraw.cpp) ----
     bool button(Rectangle r, const char* label, bool active = false, bool enabled = true);
@@ -174,6 +187,16 @@ private:
     float            m_panelX = 0, m_panelY = 0, m_panelW = 0;
     double           m_lastClickTime = 0;
     int              m_lastClickFeature = -1;
+
+    Rectangle       m_dialogRect{};
+    float           m_dialogH = 200;
+    RenderTexture2D m_cube{};
+    int             m_cubeHover = -1;
+    int             m_tipId = -1, m_tipIdLast = -1;
+    double          m_tipStart = 0;
+    Rectangle       m_tipRect{};
+    std::string     m_tipTitle, m_tipBody;
+    bool            m_partHidden = false;
 
     std::string m_message;
     double      m_messageTime = -100;

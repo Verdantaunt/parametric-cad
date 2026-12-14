@@ -13,7 +13,7 @@ No install needed. If Windows SmartScreen complains, click **More info → Run a
 
 ## How to use it
 
-Everything is in millimetres. Your part is built from a **timeline** (left): sketches, and the extrudes/revolves made from them.
+Everything is in millimetres. Your part is built from a **timeline** (bottom strip): sketches, and the extrudes/revolves made from them.
 Change any number later and everything after it rebuilds.
 
 **1. Sketch** (`K` or the Sketch button): click the Top, Front or Right plane, or a flat face of your part.
@@ -38,7 +38,7 @@ Change any number later and everything after it rebuilds.
 | Pattern | `A` | Select an extrude/revolve in the timeline first. Copies it in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
 | Mirror | `I` | Select a feature first. Mirrors it across the Top, Front or Right plane. |
 
-**3. Change things:** double-click anything in the timeline to edit it. Sketches drawn on a face move along when that face moves.
+**3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click the view cube faces (top right) to look from that side. Sketches drawn on a face move along when that face moves.
 
 | Other | Key |
 | --- | --- |
@@ -66,6 +66,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.2: sketching, extrude with holes, STL export
 - [x] v0.3: parametric timeline, edit anything, sketch on faces, cut, revolve, rounded corners, measure, save/open, redo
 - [x] v0.4: slots, polygons, drag shapes, pattern (line/circle), mirror, standard views
+- [x] v0.5: new interface: ribbon toolbar with icons and tooltips, browser, timeline strip, view cube, dialogs, Inter font
 - [ ] Arcs, sketch offsets, 3D fillets/chamfers
 - [ ] Slicer
 
@@ -88,3 +89,9 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
 | `src/OrbitCamera.*` | The CAD-style camera. |
 | `src/FileDialog.*` | The Windows "Save as" dialog. |
+
+## Credits
+
+- [raylib](https://www.raylib.com/) (zlib), [Manifold](https://github.com/elalish/manifold) (Apache 2.0), [nlohmann/json](https://github.com/nlohmann/json) (MIT)
+- [Inter](https://rsms.me/inter/) font (SIL Open Font License, see `assets/fonts/Inter-LICENSE.txt`)
+- Icons are drawn in code (`src/Ui.cpp`).

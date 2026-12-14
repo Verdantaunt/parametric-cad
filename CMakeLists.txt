@@ -36,6 +36,11 @@ FetchContent_Declare(json
 
 FetchContent_MakeAvailable(raylib manifold json)
 
+# --- Embedded assets (fonts) --------------------------------------------------
+include(cmake/embed.cmake)
+embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf  font_regular  ${CMAKE_BINARY_DIR}/gen/font_regular.cpp)
+embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/Inter-SemiBold.ttf font_semibold ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp)
+
 # --- Our program ------------------------------------------------------------
 add_executable(ParametricCAD
     src/main.cpp
@@ -47,6 +52,9 @@ add_executable(ParametricCAD
     src/Geometry.cpp
     src/StlExport.cpp
     src/FileDialog.cpp
+    src/Ui.cpp
+    ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
+    ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
 )
 target_link_libraries(ParametricCAD PRIVATE raylib manifold::manifold nlohmann_json::nlohmann_json)
 if(WIN32)

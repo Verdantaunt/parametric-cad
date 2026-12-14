@@ -3,6 +3,7 @@
 #include "App.h"
 #include "FileDialog.h"
 #include "StlExport.h"
+#include "Ui.h"
 
 #include "raymath.h"
 #include "rlgl.h"
@@ -103,6 +104,9 @@ App::App(int argc, char** argv) {
     SetTargetFPS(60);
     rlSetClipPlanes(0.5, 50000.0);
 
+    ui::loadFonts();
+    m_cube = LoadRenderTexture(kCubeSize * 2, kCubeSize * 2);
+    SetTextureFilter(m_cube.texture, TEXTURE_FILTER_BILINEAR);
     m_shader     = LoadShaderFromMemory(kVertexShader, kFragmentShader);
     m_viewPosLoc = GetShaderLocation(m_shader, "viewPos");
 
@@ -194,6 +198,8 @@ App::App(int argc, char** argv) {
 App::~App() {
     if (m_part.loaded) UnloadModel(m_part.model);
     UnloadShader(m_shader);
+    UnloadRenderTexture(m_cube);
+    ui::unloadFonts();
     CloseWindow();
 }
 
@@ -230,8 +236,10 @@ bool App::panelVisible() const {
 
 bool App::mouseInViewport() const {
     Vector2 m = GetMousePosition();
-    float right = (float)GetScreenWidth() - (panelVisible() ? kPanelW : 0);
-    return m.x > kTimelineW && m.x < right && m.y > kToolbarH && m.y < GetScreenHeight() - kStatusH;
+    if (!(m.x > kTimelineW && m.x < GetScreenWidth() && m.y > kToolbarH && m.y < GetScreenHeight() - kStatusH)) return false;
+    if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
+    Rectangle cube = {(float)GetScreenWidth() - kCubeSize - 14, (float)kToolbarH + 8, (float)kCubeSize, (float)kCubeSize + 22};
+    return !CheckCollisionPointRec(m, cube);
 }
 
 float App::pixelSize() const {
