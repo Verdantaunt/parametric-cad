@@ -2,6 +2,7 @@
 // The application: modes, tools, input handling and the user interface.
 
 #include "Document.h"
+#include "Expr.h"
 #include "Modeler.h"
 #include "OrbitCamera.h"
 #include "raylib.h"
@@ -45,6 +46,7 @@ enum class Mode {
     Model,        // looking at the part, timeline on the left
     PickPlane,    // choosing where a new sketch goes
     Sketch,       // drawing in a sketch
+    Parameters,   // editing named numbers
     PickProfile,  // choosing the shape for a new extrude/revolve
     EditFeature,  // changing an extrude/revolve's numbers
     Measure,
@@ -143,6 +145,7 @@ private:
     bool textField(int id, Rectangle r, std::string& value);
     bool panelTextField(int id, const char* label, std::string& value);
     void offsetSelectedShape();
+    void renameParameter(const std::string& from, const std::string& to);
     void beginPanel(float x, float y, float w, const char* title);
     bool panelNumber(int id, const char* label, float& value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
@@ -178,6 +181,10 @@ private:
 
     // drawing in progress
     std::vector<Vector2> m_linePts;
+    const float*         m_fieldTarget = nullptr;   // the document number the focused field edits
+    bool                 m_hasPendingExpr = false;  // the field's formula changed (empty = plain number)
+    std::string          m_pendingExpr;
+    std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment
     bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through

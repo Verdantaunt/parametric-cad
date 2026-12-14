@@ -1,6 +1,9 @@
 #include "Document.h"
 #include "raymath.h"
 #include "TextOutline.h"
+#include "Expr.h"
+#include <cctype>
+#include <functional>
 #include <manifold/cross_section.h>
 #include <nlohmann/json.hpp>
 #include <cmath>
@@ -164,6 +167,12 @@ std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) 
 }
 
 void translateShape(Shape& s, Vector2 d) {
+    // Moving by hand wins over position formulas (sizes keep theirs).
+    for (auto it = s.exprs.begin(); it != s.exprs.end();) {
+        const std::string& k = it->first;
+        bool pos = k == "x" || k == "y" || k == "x2" || k == "y2" || (k.size() > 1 && k[0] == 'p' && std::isdigit((unsigned char)k[1]));
+        it = pos ? s.exprs.erase(it) : std::next(it);
+    }
     s.pos  = Vector2Add(s.pos, d);
     s.pos2 = Vector2Add(s.pos2, d);
     for (Vector2& p : s.pts) p = Vector2Add(p, d);
@@ -324,6 +333,88 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
 }
 
 // ---------------------------------------------------------------------------
+// Parameters and formulas
+// ---------------------------------------------------------------------------
+using NumberVisitor = std::function<void(const std::string& key, float& v)>;
+
+static void visitNumbers(Feature& f, const NumberVisitor& fn) {
+    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper);
+    fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
+    fn("spacing", f.spacing); fn("planeOffset", f.planeOffset);
+}
+
+static void visitNumbers(Shape& s, const NumberVisitor& fn) {
+    fn("x", s.pos.x); fn("y", s.pos.y); fn("x2", s.pos2.x); fn("y2", s.pos2.y);
+    fn("w", s.w); fn("h", s.h); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
+    for (size_t i = 0; i < s.pts.size(); i++) {
+        fn("p" + std::to_string(i) + "x", s.pts[i].x);
+        fn("p" + std::to_string(i) + "y", s.pts[i].y);
+    }
+}
+
+bool evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error) {
+    NameLookup lookup = [&](const std::string& name, double& v) {
+        for (const Param& p : doc.params)
+            if (p.name == name && p.error.empty()) { v = p.value; return true; }
+        return false;
+    };
+    return evalExpr(text, lookup, out, error);
+}
+
+std::string applyParameters(Document& doc) {
+    std::string first;
+    // Params can use params listed above them.
+    for (size_t i = 0; i < doc.params.size(); i++) {
+        Param& p = doc.params[i];
+        p.error.clear();
+        NameLookup lookup = [&](const std::string& name, double& v) {
+            for (size_t j = 0; j < i; j++)
+                if (doc.params[j].name == name && doc.params[j].error.empty()) { v = doc.params[j].value; return true; }
+            return false;
+        };
+        double v;
+        std::string err;
+        if (!isValidName(p.name)) p.error = "Name must start with a letter (letters, digits, _)";
+        else if (!evalExpr(p.expr, lookup, v, err)) p.error = err;
+        else p.value = v;
+        if (!p.error.empty() && first.empty()) first = p.name + ": " + p.error;
+    }
+    auto apply = [&](std::map<std::string, std::string>& exprs, const std::string& key, float& v) {
+        auto it = exprs.find(key);
+        if (it == exprs.end()) return;
+        double r;
+        std::string err;
+        if (evalWithParams(doc, it->second, r, err)) v = (float)r;
+        else if (first.empty()) first = it->second + ": " + err;
+    };
+    for (Feature& f : doc.features) {
+        if (!f.exprs.empty()) {
+            float oldOffset = f.planeOffset;
+            visitNumbers(f, [&](const std::string& k, float& v) { apply(f.exprs, k, v); });
+            if (f.type == FeatureType::Sketch && f.planeOffset != oldOffset)
+                f.plane.origin = Vector3Add(f.plane.origin, Vector3Scale(f.plane.n, f.planeOffset - oldOffset));
+        }
+        for (Shape& s : f.shapes)
+            if (!s.exprs.empty()) visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
+    }
+    return first;
+}
+
+std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key) {
+    if (!p) return nullptr;
+    for (Feature& f : doc.features) {
+        std::map<std::string, std::string>* found = nullptr;
+        visitNumbers(f, [&](const std::string& k, float& v) { if (&v == p) { found = &f.exprs; key = k; } });
+        if (found) return found;
+        for (Shape& s : f.shapes) {
+            visitNumbers(s, [&](const std::string& k, float& v) { if (&v == p) { found = &s.exprs; key = k; } });
+            if (found) return found;
+        }
+    }
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------
 // Saving / loading (JSON)
 // ---------------------------------------------------------------------------
 static json vec3(Vector3 v) { return {v.x, v.y, v.z}; }
@@ -342,6 +433,7 @@ std::string saveDocument(const Document& doc) {
         jf["id"]     = f.id;
         jf["name"]   = f.name;
         jf["hidden"] = f.hidden;
+        if (!f.exprs.empty()) jf["exprs"] = f.exprs;
         if (f.type == FeatureType::Sketch) {
             jf["type"]  = "sketch";
             jf["planeName"] = f.planeName;
@@ -368,6 +460,7 @@ std::string saveDocument(const Document& doc) {
                 for (Vector2 p : s.pts) pts.push_back(vec2(p));
                 js["pts"] = pts;
                 if (hasArcs(s)) js["bulges"] = s.bulges;
+                if (!s.exprs.empty()) js["exprs"] = s.exprs;
                 shapes.push_back(js);
             }
             jf["shapes"] = shapes;
@@ -395,6 +488,9 @@ std::string saveDocument(const Document& doc) {
         feats.push_back(jf);
     }
     root["features"] = feats;
+    json params = json::array();
+    for (const Param& p : doc.params) params.push_back({{"name", p.name}, {"expr", p.expr}});
+    root["params"] = params;
     return root.dump(2);
 }
 
@@ -404,11 +500,19 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         if (root.value("app", "") != "ParametricCAD") { error = "Not a ParametricCAD file"; return false; }
         Document d;
         d.nextId = root.value("nextId", 1);
+        if (root.contains("params"))
+            for (const json& jp : root.at("params")) {
+                Param p;
+                p.name = jp.value("name", "");
+                p.expr = jp.value("expr", "0");
+                d.params.push_back(p);
+            }
         for (const json& jf : root.at("features")) {
             Feature f;
             f.id     = jf.at("id").get<int>();
             f.name   = jf.value("name", "");
             f.hidden = jf.value("hidden", false);
+            if (jf.contains("exprs")) f.exprs = jf.at("exprs").get<std::map<std::string, std::string>>();
             std::string type = jf.at("type").get<std::string>();
             if (type == "sketch") {
                 f.type = FeatureType::Sketch;
@@ -437,6 +541,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.closed = js.value("closed", false);
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
                     if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
+                    if (js.contains("exprs")) s.exprs = js.at("exprs").get<std::map<std::string, std::string>>();
                     f.shapes.push_back(s);
                 }
             } else {

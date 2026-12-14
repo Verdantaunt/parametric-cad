@@ -72,11 +72,15 @@ bool App::numberField(int id, Rectangle r, float& value) {
     Vector2 m = GetMousePosition();
     bool hover = CheckCollisionPointRec(m, r);
     bool changed = false;
+    // A formula stored for this number (typed earlier, like "width / 2"), if any.
+    std::string key;
+    std::map<std::string, std::string>* slot = exprSlot(m_doc, m_fieldTarget, key);
+    std::string stored = (slot && slot->count(key)) ? (*slot)[key] : std::string();
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         if (hover) {
             if (m_focusField != id) {
                 m_focusField = id;
-                m_fieldBuf   = fmt(value);
+                m_fieldBuf   = stored.empty() ? fmt(value) : stored;
                 m_fieldFresh = true;
                 if (m_mode != Mode::EditFeature) m_fieldUndoTaken = false;
             }
@@ -86,34 +90,58 @@ bool App::numberField(int id, Rectangle r, float& value) {
         }
     }
     bool focused = m_focusField == id;
+    bool bad = false;
+    m_hasPendingExpr = false;
     if (focused) {
-        for (int ch : m_chars) {
-            bool ok = (ch >= '0' && ch <= '9') || ch == '.' || ch == ',' || ch == '-';
-            if (!ok) continue;
-            if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
-            if (ch == ',') ch = '.';
-            if (ch == '.' && m_fieldBuf.find('.') != std::string::npos) continue;
-            if (ch == '-' && !m_fieldBuf.empty()) continue;
-            m_fieldBuf += (char)ch;
-        }
+        if (m_frame != m_focusFrame)  // not the key that opened this field (like E for extrude)
+            for (int ch : m_chars) {
+                if (ch < 32 || ch > 126) continue;
+                if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
+                m_fieldBuf += (char)ch;
+            }
         if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE))) {
             if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
             else if (!m_fieldBuf.empty()) m_fieldBuf.pop_back();
         }
         if (!m_fieldBuf.empty() && m_fieldBuf != "-" && m_fieldBuf != ".") {
-            float v = (float)std::atof(m_fieldBuf.c_str());
-            if (v != value) { value = v; changed = true; }
+            // Plain numbers and formulas: "12.5", "40/2+3", "width * 2" (names from Parameters).
+            double v = 0;
+            std::string err, expr;
+            bool ok;
+            if (isPlainNumber(m_fieldBuf)) {
+                std::string t = m_fieldBuf;
+                for (char& c : t) if (c == ',') c = '.';
+                v = std::atof(t.c_str());
+                ok = true;
+            } else {
+                ok = evalWithParams(m_doc, m_fieldBuf, v, err);
+                // Only keep it as a formula if it uses a parameter; plain maths just gives a number.
+                bool usesName = false;
+                for (char c : m_fieldBuf) if (std::isalpha((unsigned char)c)) usesName = true;
+                if (ok && usesName) expr = m_fieldBuf;
+            }
+            bad = !ok;
+            if (ok) {
+                if ((float)v != value) { value = (float)v; changed = true; }
+                if (expr != stored) { m_hasPendingExpr = true; m_pendingExpr = expr; changed = true; }
+            }
         }
         if (IsKeyPressed(KEY_TAB)) m_focusField = -1;
     }
     DrawRectangleRec(r, col::field);
-    DrawRectangleLinesEx(r, focused ? 2.0f : 1.0f, focused ? kAccent : (hover ? kSubtle : kBorder));
+    DrawRectangleLinesEx(r, focused ? 2.0f : 1.0f, bad ? kError : focused ? kAccent : (hover ? kSubtle : kBorder));
     std::string text = focused ? m_fieldBuf : fmt(value);
     if (focused && m_fieldFresh) {
         int tw = uiMeasure(text.c_str(), 18);
         DrawRectangle((int)r.x + 5, (int)r.y + 4, tw + 4, (int)r.height - 8, col::fieldSelect);
     }
     uiDrawText(text.c_str(), (int)r.x + 7, (int)(r.y + (r.height - 18) / 2), 18, col::text);
+    if (!focused && !stored.empty()) {
+        // "fx": this number comes from a formula
+        uiDrawText("fx", (int)(r.x + r.width - 22), (int)(r.y + (r.height - 14) / 2), 14, kAccent);
+        static std::string s_formula;  // the tooltip keeps a pointer until it is drawn
+        if (hover) { s_formula = stored; setTip(id + 5000, r, s_formula.c_str(), "Comes from this formula. Click to change it."); }
+    }
     if (focused && !m_fieldFresh && std::fmod(GetTime(), 1.0) < 0.5) {
         int tw = uiMeasure(text.c_str(), 18);
         DrawLine((int)r.x + 9 + tw, (int)r.y + 5, (int)r.x + 9 + tw, (int)(r.y + r.height - 5), col::text);
@@ -156,17 +184,17 @@ bool App::textField(int id, Rectangle r, std::string& value) {
         }
         if (m_fieldBuf != value) { value = m_fieldBuf; changed = true; }
     }
-    DrawRectangleRec(r, WHITE);
+    DrawRectangleRec(r, col::field);
     DrawRectangleLinesEx(r, focused ? 2.0f : 1.0f, focused ? kAccent : (hover ? kSubtle : kBorder));
     std::string shown = focused ? m_fieldBuf : value;
     if (focused && m_fieldFresh) {
         float tw = textWidth(shown, 14);
-        DrawRectangle((int)r.x + 5, (int)r.y + 5, (int)tw + 4, (int)r.height - 10, {200, 215, 240, 255});
+        DrawRectangle((int)r.x + 5, (int)r.y + 4, (int)tw + 4, (int)r.height - 8, col::fieldSelect);
     }
-    text(shown, r.x + 7, r.y + (r.height - 14) / 2 - 1, 14, BLACK);
+    text(shown, r.x + 7, r.y + (r.height - 14) / 2 - 1, 14, col::text);
     if (focused && !m_fieldFresh && std::fmod(GetTime(), 1.0) < 0.5) {
         float tw = textWidth(shown, 14);
-        DrawLine((int)(r.x + 9 + tw), (int)r.y + 6, (int)(r.x + 9 + tw), (int)(r.y + r.height - 6), BLACK);
+        DrawLine((int)(r.x + 9 + tw), (int)r.y + 5, (int)(r.x + 9 + tw), (int)(r.y + r.height - 5), col::text);
     }
     return changed;
 }
@@ -206,7 +234,9 @@ void App::beginPanel(float x, float y, float w, const char* title) {
 bool App::panelNumber(int id, const char* label, float& value) {
     uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
     float tmp = value;
+    m_fieldTarget = &value;  // so the field can find (and keep) a formula for this number
     bool changed = numberField(id, {m_panelX + m_panelW - 120, m_panelY, 120, 24}, tmp);
+    m_fieldTarget = nullptr;
     m_panelY += 30;
     rowLine();
     if (changed) {
@@ -216,6 +246,14 @@ bool App::panelNumber(int id, const char* label, float& value) {
         }
         m_dirty = true;
         value = tmp;  // still valid: beginChange copies the document, it doesn't move it
+        if (m_hasPendingExpr) {
+            std::string key;
+            if (auto* slot = exprSlot(m_doc, &value, key)) {
+                if (m_pendingExpr.empty()) slot->erase(key);
+                else (*slot)[key] = m_pendingExpr;
+            }
+            m_hasPendingExpr = false;
+        }
         rebuild();
     }
     return changed;
@@ -688,7 +726,7 @@ void App::drawToolbar() {
         if (tool(41, Icon::Extrude, "Extrude", "Extrude  (E)\nPull a closed shape into a solid, or cut with it.", extr)) startFeature(FeatureType::Extrude);
         if (tool(42, Icon::Revolve, "Revolve", "Revolve  (V)\nSpin a shape around a sketch axis.", rev)) startFeature(FeatureType::Revolve);
         bool loft = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft;
-        if (tool(45, Icon::Loft, "Loft", "Loft\nA smooth skin between two shapes on different planes,\nlike a square base turning into a round top.", loft)) startFeature(FeatureType::Loft);
+        if (tool(52, Icon::Loft, "Loft", "Loft\nA smooth skin between two shapes on different planes,\nlike a square base turning into a round top.", loft)) startFeature(FeatureType::Loft);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE");
@@ -709,6 +747,11 @@ void App::drawToolbar() {
         if (tool(49, Icon::Fillet, "Fillet", "Fillet  \nRound the edges of the selected extrude.", false, extOk)) modifyExtrude(0);
         if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel the edges of the selected extrude.", false, extOk)) modifyExtrude(1);
         if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the selected extrude.", false, extOk)) modifyExtrude(2);
+        if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
+            if (m_mode == Mode::EditFeature) finishFeature(true);
+            enterModel();
+            m_mode = Mode::Parameters;
+        }
         groupEnd(g, "MODIFY");
         g = groupStart();
         if (tool(45, Icon::Measure, "Measure", "Measure  (M)\nDistance between two points.", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
@@ -1422,6 +1465,66 @@ void App::drawPropertiesBody(float x) {
         if (panelButton("Finish sketch")) { finishSketch(); return; }
         break;
     }
+    case Mode::Parameters: {
+        beginPanel(x, kToolbarH, kPanelW, "Parameters");
+        panelText("Type a name in any number box, like width / 2. When you change a parameter, everything using it follows.", kSubtle);
+        int remove = -1;
+        for (size_t i = 0; i < m_doc.params.size(); i++) {
+            Param& p = m_doc.params[i];
+            float nameW = 92, exprW = m_panelW - nameW - 46;
+            std::string name = p.name, expr = p.expr;
+            bool ch = textField(200 + (int)i, {m_panelX, m_panelY, nameW, 24}, name);
+            uiDrawText("=", (int)(m_panelX + nameW + 6), (int)m_panelY + 3, 18, kSubtle);
+            ch |= textField(300 + (int)i, {m_panelX + nameW + 20, m_panelY, exprW, 24}, expr);
+            Rectangle del = {m_panelX + m_panelW - 20, m_panelY + 2, 20, 20};
+            bool hv = CheckCollisionPointRec(GetMousePosition(), del);
+            icon(Icon::Delete, del, hv ? col::error : col::subtle);
+            if (hv) setTip(400 + (int)i, del, "Delete parameter", nullptr);
+            if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { remove = (int)i; m_mouseUsed = true; }
+            m_panelY += 28;
+            if (ch) {
+                if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                // Renaming: formulas that used the old name keep working with the new one.
+                if (name != m_doc.params[i].name && isValidName(m_doc.params[i].name) && isValidName(name))
+                    renameParameter(m_doc.params[i].name, name);
+                m_doc.params[i].name = name;
+                m_doc.params[i].expr = expr;
+                m_dirty = true;
+                rebuild();
+            }
+            const Param& q = m_doc.params[i];
+            std::string info = q.error.empty() ? "  = " + fmt((float)q.value) : "  " + q.error;
+            panelText(info.c_str(), q.error.empty() ? kSubtle : kError);
+        }
+        if (remove >= 0) {
+            beginChange();
+            m_doc.params.erase(m_doc.params.begin() + remove);
+            m_focusField = -1;
+            rebuild();
+        }
+        if (panelButton("Add parameter")) {
+            beginChange();
+            Param p;
+            int n = (int)m_doc.params.size() + 1;
+            auto taken = [&](const std::string& nm) {
+                for (const Param& o : m_doc.params) if (o.name == nm) return true;
+                return false;
+            };
+            while (taken("p" + std::to_string(n))) n++;
+            p.name = "p" + std::to_string(n);
+            p.expr = "10";
+            m_doc.params.push_back(p);
+            rebuild();
+            m_focusField = 200 + (int)m_doc.params.size() - 1;
+            m_fieldBuf = p.name;
+            m_fieldFresh = true;
+            m_focusFrame = m_frame;
+            m_fieldUndoTaken = true;
+        }
+        if (!m_paramError.empty()) panelText(("Problem: " + m_paramError).c_str(), kError);
+        if (panelButton("Done")) enterModel();
+        break;
+    }
     case Mode::Measure: {
         beginPanel(x, kToolbarH, kPanelW, "Measure");
         panelText("Click two points: corners and sketch points snap. Esc when done.", kSubtle);
@@ -1479,6 +1582,7 @@ void App::drawStatus() {
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature: hint = "Type a number. Enter: OK, Esc: cancel."; break;
     case Mode::Measure:     hint = "Click two points. Esc: done."; break;
+    case Mode::Parameters:  hint = "Name = value or formula. Use the names in any number box. Esc: done."; break;
     case Mode::Sketch:
         switch (m_tool) {
         case SketchTool::Select: hint = "Click a shape to edit its numbers, drag to move it. Del: delete. L/R/C/O/P: draw. Enter or Esc: finish sketch."; break;

@@ -379,6 +379,10 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Line:
         p.line(4, 19, 20, 5); p.fillCircle(4, 19, 2.2f); p.fillCircle(20, 5, 2.2f);
         break;
+    case Icon::Params:
+        // a little table: names on the left, values on the right
+        p.rect(3, 4, 18, 16); p.line(10, 4, 10, 20); p.line(3, 9.3f, 21, 9.3f); p.line(3, 14.6f, 21, 14.6f);
+        break;
     case Icon::Loft:
         // square at the bottom blending into a circle on top
         p.line(4, 15, 12, 19); p.line(12, 19, 20, 15); p.line(4, 15, 12, 12); p.line(12, 12, 20, 15);

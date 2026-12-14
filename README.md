@@ -42,6 +42,7 @@ Change any number later and everything after it rebuilds.
 | Loft | ribbon, CREATE | Click one shape, then a shape in another sketch: makes a smooth skin between them (square base to round top, and so on). To get a sketch above another one, set **Plane offset** in the sketch dialog. |
 | Pattern | `A` | Select an extrude/revolve in the timeline first. Copies it in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
 | Mirror | `I` | Select a feature first. Mirrors it across the Top, Front or Right plane. |
+| Parameters | ribbon, MODIFY | Make named numbers (like `wall = 2`). Type a name or a formula (`wall * 2`, `40/2 + 3`) in any number box; a small **fx** shows it comes from a formula. Change the parameter and everything follows. |
 
 **3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click the view cube faces (top right) to look from that side. Sketches drawn on a face move along when that face moves.
 
@@ -77,7 +78,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.7.1: arcs (tangent and 3-point)
 - [x] v0.7.2: loft, sketch plane offset
 - [x] v0.8: engineer-style dark interface: workspace menu, tool groups with drop-down lists, tree browser, property-grid dialogs, axis triad, coordinate read-out, view toolbar; light theme via the button top right
-- [ ] Named parameters, sketch constraints
+- [x] v0.9: named parameters and formulas in every number box
+- [ ] Sketch constraints
 - [ ] Slicer
 
 ## Making a new release

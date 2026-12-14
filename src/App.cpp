@@ -8,6 +8,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -491,6 +492,7 @@ void App::beginChange() {
 }
 
 void App::rebuild() {
+    m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
     m_build = buildModel(m_doc);
     uploadPart(m_part, m_build.tris, m_shader);
@@ -764,6 +766,8 @@ void App::focusMainField(const Feature& f) {
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
+    const char* key = f.type == FeatureType::Extrude ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;
 }
@@ -1064,6 +1068,32 @@ void App::sketchCommit(bool fromEnter) {
     }
 }
 
+// Swap a parameter name inside every formula (whole words only).
+static std::string replaceName(const std::string& text, const std::string& from, const std::string& to) {
+    std::string out;
+    size_t i = 0;
+    auto isWord = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+    while (i < text.size()) {
+        if (text.compare(i, from.size(), from) == 0 && (i == 0 || !isWord(text[i - 1])) &&
+            (i + from.size() >= text.size() || !isWord(text[i + from.size()]))) {
+            out += to;
+            i += from.size();
+        } else {
+            out += text[i++];
+        }
+    }
+    return out;
+}
+
+void App::renameParameter(const std::string& from, const std::string& to) {
+    for (Param& p : m_doc.params) p.expr = replaceName(p.expr, from, to);
+    for (Feature& f : m_doc.features) {
+        for (auto& [k, e] : f.exprs) e = replaceName(e, from, to);
+        for (Shape& s : f.shapes)
+            for (auto& [k, e] : s.exprs) e = replaceName(e, from, to);
+    }
+}
+
 void App::offsetSelectedShape() {
     Feature* sk = currentSketch();
     if (!sk) return;
@@ -1201,6 +1231,8 @@ void App::handleViewportClick() {
             break;
         }
         createFeature(m_hoverSketch, m_hoverProfile);
+        break;
+    case Mode::Parameters:
         break;
     case Mode::Measure:
         if (!m_measureHoverValid) break;

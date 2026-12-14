@@ -5,6 +5,7 @@
 
 #include "Geometry.h"
 #include "raylib.h"
+#include <map>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,8 @@ struct Shape {
     std::string text;
     // Offset: an outline at distance `w` (positive = outward) around shape `sourceShape`
     int sourceShape = -1;
+    // Numbers typed as formulas (key -> formula), like "w" -> "width * 2". Re-evaluated on every rebuild.
+    std::map<std::string, std::string> exprs;
 };
 
 bool                 shapeClosed(const Shape& s);
@@ -80,6 +83,7 @@ struct Feature {
     // Extrude / Revolve
     int   sketchId = -1;
     int   shapeId  = -1;
+    std::map<std::string, std::string> exprs;  // see Shape::exprs
     // Loft: the second profile
     int   sketchId2 = -1;
     int   shapeId2  = -1;
@@ -105,8 +109,17 @@ struct Feature {
     int   direction = 0;      // pattern: 0 = X, 1 = Y, 2 = Z (up). Mirror: 0 = Top, 1 = Front, 2 = Right plane
 };
 
+// A named number the user can use in any field, like "wall = 2" or "width = 40 + wall * 2".
+struct Param {
+    std::string name;
+    std::string expr;
+    double      value = 0;
+    std::string error;
+};
+
 struct Document {
     std::vector<Feature> features;
+    std::vector<Param>   params;
     int                  nextId = 1;
 
     int            indexOf(int id) const;
@@ -122,6 +135,13 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
 
 // The region a shape encloses in its sketch: the shape minus closed shapes directly inside it.
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
+
+// Parameters and formulas: evaluate params, then put every formula's result into its number.
+// Returns the first problem found (empty if all fine).
+std::string applyParameters(Document& doc);
+bool        evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error);
+// Find which formula slot a number field edits (owner's formula map + key), by the number's address.
+std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);
 
 std::string saveDocument(const Document& doc);
 bool        loadDocument(const std::string& text, Document& doc, std::string& error);
