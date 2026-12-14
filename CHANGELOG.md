@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.24.0
+
+**Move and turn the part**
+
+- New **Move** tool (SOLID → MODIFY). It shifts the whole part along X, Y (up) and Z, and can turn it around the X, Y or Z axis by any angle. It sits in the timeline like any other feature, so you can edit or delete it later.
+  - **Drop onto the ground** lifts or lowers the part so its lowest point sits exactly at height 0. Do this before exporting an STL for printing.
+  - Turning happens first, around the origin, then the shift.
+  - Formulas and parameters work in all the boxes.
+
 ## v0.23.0
 
 **Section view**

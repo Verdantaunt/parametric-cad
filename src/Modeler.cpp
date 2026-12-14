@@ -785,6 +785,13 @@ BuildResult buildModel(const Document& doc) {
             else part = part + copies;
             continue;
         }
+        if (f.type == FeatureType::Move) {
+            if (part.IsEmpty()) { r.errors[i] = "Nothing to move yet"; continue; }
+            double a = std::fmod(f.angle, 360.0);
+            if (std::fabs(a) > 1e-9) part = part.Rotate(f.moveAxis == 0 ? a : 0, f.moveAxis == 1 ? a : 0, f.moveAxis == 2 ? a : 0);
+            part = part.Translate({f.move.x, f.move.y, f.move.z});
+            continue;
+        }
         if (f.type == FeatureType::BodyShell) {
             if (part.IsEmpty()) { r.errors[i] = "Nothing to hollow out yet"; continue; }
             float wall = std::max(0.05f, f.wall);

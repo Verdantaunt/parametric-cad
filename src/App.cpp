@@ -700,7 +700,7 @@ void App::startCopy(FeatureType type) {
     if (m_mode == Mode::Sketch) finishSketch();
     const Feature* src = m_doc.find(m_selectedFeature);
     int srcId = 0;  // 0 = the whole part
-    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell) srcId = src->id;
+    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell && src->type != FeatureType::Move) srcId = src->id;
     else if (m_build.empty) {
         message("Make a solid first, then Pattern or Mirror copies it");
         return;
@@ -798,6 +798,16 @@ void App::createFeature(int sketchId, int shapeId) {
 
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
+    if (f.type == FeatureType::Move) {
+        m_focusField = 1;
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%g", f.move.x);
+        m_fieldBuf   = buf;
+        if (auto it = f.exprs.find("moveX"); it != f.exprs.end()) m_fieldBuf = it->second;
+        m_fieldFresh = true;
+        m_focusFrame = m_frame;
+        return;
+    }
     if (f.type == FeatureType::EdgeFillet || f.type == FeatureType::BodyShell) {
         bool shell = f.type == FeatureType::BodyShell;
         m_focusField = 1;
@@ -836,6 +846,26 @@ bool App::editingFaces() const {
 
 bool App::sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const {
     return Vector3DotProduct(f.n1, n) > 0.999f && std::fabs(Vector3DotProduct(Vector3Subtract(p, f.a), f.n1)) < 1e-3f;
+}
+
+void App::startMove() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.empty) { message("Make a solid first, then move it"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id    = m_doc.nextId++;
+    f.type  = FeatureType::Move;
+    f.name  = m_doc.newName(f.type);
+    f.angle = 0;
+    m_doc.features.push_back(f);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    focusMainField(f);
 }
 
 void App::startBodyShell() {

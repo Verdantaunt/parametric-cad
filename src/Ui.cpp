@@ -518,6 +518,13 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Text:
         p.line(5, 5, 19, 5); p.line(12, 5, 12, 20); p.line(9, 20, 15, 20); p.line(5, 5, 5, 8); p.line(19, 5, 19, 8);
         break;
+    case Icon::Move: {
+        // four arrows out of a centre
+        p.line(12, 3, 12, 21); p.line(3, 12, 21, 12);
+        p.line(12, 3, 9, 6); p.line(12, 3, 15, 6); p.line(12, 21, 9, 18); p.line(12, 21, 15, 18);
+        p.line(3, 12, 6, 9); p.line(3, 12, 6, 15); p.line(21, 12, 18, 9); p.line(21, 12, 18, 15);
+        break;
+    }
     case Icon::Section: {
         // a box cut in half, the cut face in blue
         p.line(4, 9, 12, 5); p.line(12, 5, 20, 9); p.line(4, 9, 4, 18); p.line(4, 18, 12, 22);

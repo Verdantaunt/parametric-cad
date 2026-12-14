@@ -942,6 +942,8 @@ void App::drawToolbar() {
             extOk ? modifyExtrude(1) : startEdgeFillet(true);
         if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the part: pick faces to leave open.\n(With an extrude selected: shell only that.)", editingFaces(), partOk))
             extOk ? modifyExtrude(2) : startBodyShell();
+        if (tool(56, Icon::Move, "Move", "Move / turn\nShift or rotate the whole part, or drop it\nonto the ground for printing.", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Move, partOk))
+            startMove();
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::EditFeature) finishFeature(true);
             enterModel();
@@ -1181,7 +1183,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1555,6 +1557,18 @@ void App::drawPropertiesBody(float x) {
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+        } else if (f->type == FeatureType::Move) {
+            panelText("Moves the whole part built so far. Turning happens first, around the origin.", kSubtle);
+            panelNumber(1, "Move X (mm)", f->move.x);
+            panelNumber(2, "Move Y (mm, up)", f->move.y);
+            panelNumber(3, "Move Z (mm)", f->move.z);
+            int ax = f->moveAxis;
+            if (panelChoice("Turn around", {"X", "Y", "Z"}, ax)) { f->moveAxis = ax; rebuild(); }
+            panelNumber(4, "Angle", f->angle);
+            if (panelButton("Drop onto the ground")) {
+                // shift up or down so the lowest point sits at height 0 (handy before printing)
+                if (!m_build.empty) { f->move.y -= m_build.boundsMin.y; f->exprs.erase("moveY"); m_dirty = true; rebuild(); }
+            }
         } else if (f->type == FeatureType::BodyShell) {
             panelNumber(1, "Wall (mm)", f->wall);
             std::string t = std::to_string(f->edges.size()) + (f->edges.size() == 1 ? " open face" : " open faces") +
@@ -1592,7 +1606,7 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Axis", "X axis", "Y axis", axis)) f->axis = axis;
         }
         int op = f->cut ? 1 : 0;
-        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
+        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Move && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
         if (f->type == FeatureType::Extrude) {
             DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
             m_panelY += 8;
@@ -1846,6 +1860,9 @@ void App::drawPropertiesBody(float x) {
         int idx = m_doc.indexOf(f->id);
         if (f->type == FeatureType::Sketch) {
             std::string t = "Sketch on " + f->planeName + ", " + std::to_string(f->shapes.size()) + " shape(s)";
+            panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Move) {
+            std::string t = "Move " + fmt(f->move.x) + ", " + fmt(f->move.y) + ", " + fmt(f->move.z) + " mm, turn " + fmt(f->angle) + "\xC2\xB0";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::BodyShell) {
             std::string t = "Shell, " + fmt(f->wall) + " mm wall, " + std::to_string(f->edges.size()) + " open face(s)";

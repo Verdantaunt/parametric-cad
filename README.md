@@ -32,6 +32,7 @@ Change any number later and everything after it rebuilds.
 | Sketch mirror | `I` (in a sketch) | Select a shape, press I, click a straight line or an axis: a mirrored copy appears on the other side. |
 | Sketch pattern | ribbon | Select a shape, press Pattern, set count and step (row) or count and angle (circle around the origin), then Apply. |
 | Dimension | `B` | Click a point, then a point on another shape: that shape stays at the typed X/Y distance from the first (or from the origin). |
+| Move | ribbon, MODIFY | Shift and turn the whole part. **Drop onto the ground** puts its lowest point at height 0 for printing. |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
 | Sketch fillet | `D` | Set a radius in the panel, then click corners of line shapes to round them. |
 | Project | `J` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. |
@@ -103,7 +104,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.21: sketch pattern (row or circle)
 - [x] v0.22: dimensions between shapes
 - [x] v0.23: section view
-- [ ] Move/rotate the part, colours
+- [x] v0.24: move and turn the part, drop onto the ground
+- [ ] Part colour, 3MF export
 - [ ] Slicer
 
 ## Making a new release

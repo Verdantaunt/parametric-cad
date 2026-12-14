@@ -150,6 +150,7 @@ private:
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
     bool    editingEdges() const;
     void    startBodyShell();
+    void    startMove();
     bool    editingFaces() const;                // picking open faces for a shell
     bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
     void renameParameter(const std::string& from, const std::string& to);
