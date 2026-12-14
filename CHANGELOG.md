@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.11.0
+
+**Hole tool**
+
+- New **Hole** tool (`H`, or SOLID → CREATE). Sketch a circle where you want the hole, then press `H` and click the circle. The hole takes the circle's size and position, so changing the circle moves and resizes the hole.
+- **Extent:** go through the whole part, or to a set depth.
+- **Type:** simple, **counterbore** (a wider, flat-bottomed step for a bolt head) or **countersink** (a 90° cone for flat-head screws). You set the bore or sink diameter and the bore depth. Sensible sizes are filled in from the circle.
+- The hole drills into the face it was sketched on. **Flip direction** sends it the other way.
+- Works with Pattern and Mirror, so you can make a ring of countersunk holes from one hole.
+
 ## v0.10.0
 
 **Sketch constraints**

@@ -720,6 +720,22 @@ void App::setStandardView(int which) {
 }
 
 void App::createFeature(int sketchId, int shapeId) {
+    const Shape* circle = nullptr;
+    if (m_newFeatureType == FeatureType::Hole) {
+        if (const Feature* sk = m_doc.find(sketchId))
+            for (const Shape& s : sk->shapes)
+                if (s.id == shapeId && s.type == ShapeType::Circle) circle = &s;
+        if (!circle) { message("Click a circle: the hole goes where the circle is"); return; }
+    }
+    float holeD = circle ? circle->diameter : 0.0f;
+    bool holeFlip = false;
+    if (circle && !m_build.empty) {
+        // Drill toward the part (sketches on a face point out of it, origin planes can face either way).
+        const Feature* sk = m_doc.find(sketchId);
+        bool onFace = sk->attachFeature >= 0 || sk->planeName == "Face";  // face normals point out of the part
+        Vector3 c = Vector3Scale(Vector3Add(m_build.boundsMin, m_build.boundsMax), 0.5f);
+        holeFlip = !onFace && Vector3DotProduct(Vector3Subtract(c, sk->plane.origin), sk->plane.n) > 0.01f;
+    }
     beginChange();
     Feature f;
     f.id       = m_doc.nextId++;
@@ -736,6 +752,12 @@ void App::createFeature(int sketchId, int shapeId) {
     }
     f.distance = 10.0f;
     f.angle    = 360.0f;
+    if (f.type == FeatureType::Hole) {
+        f.cut        = true;
+        f.holeFlip   = holeFlip;
+        f.holeD2     = std::round(holeD * 1.8f * 10) / 10;
+        f.holeDepth2 = std::round(holeD * 0.6f * 10) / 10;
+    }
     // Sketching on a face and pulling inward usually means cutting a pocket; we start with adding.
     if (f.type == FeatureType::Revolve) {
         // Spin around whichever sketch axis the shape doesn't cross.
@@ -760,13 +782,16 @@ void App::createFeature(int sketchId, int shapeId) {
 
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
-    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft) { m_focusField = -1; return; }
+    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft || (f.type == FeatureType::Hole && f.holeThrough)) {
+        m_focusField = -1;
+        return;
+    }
     char buf[32];
-    float v = f.type == FeatureType::Extrude ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = f.type == FeatureType::Extrude ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;
@@ -1343,6 +1368,7 @@ void App::handleShortcuts() {
     if (IsKeyPressed(KEY_K)) startSketch();
     if (IsKeyPressed(KEY_E)) startFeature(FeatureType::Extrude);
     if (IsKeyPressed(KEY_V)) startFeature(FeatureType::Revolve);
+    if (IsKeyPressed(KEY_H)) startFeature(FeatureType::Hole);
     if (IsKeyPressed(KEY_M)) { enterModel(); m_mode = Mode::Measure; }
     if (m_mode == Mode::Model) {
         if (IsKeyPressed(KEY_A)) startCopy(FeatureType::Pattern);

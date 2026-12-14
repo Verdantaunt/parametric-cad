@@ -379,6 +379,13 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Line:
         p.line(4, 19, 20, 5); p.fillCircle(4, 19, 2.2f); p.fillCircle(20, 5, 2.2f);
         break;
+    case Icon::Hole:
+        // a plate seen at an angle with a drilled, counterbored hole
+        p.line(2, 9, 22, 9); p.line(2, 9, 2, 19); p.line(22, 9, 22, 19); p.line(2, 19, 22, 19);
+        p.line(7, 9, 7, 12); p.line(17, 9, 17, 12); p.line(7, 12, 9.5f, 12); p.line(14.5f, 12, 17, 12);
+        p.line(9.5f, 12, 9.5f, 19); p.line(14.5f, 12, 14.5f, 19);
+        p.line(12, 3, 12, 7); p.line(10.5f, 5.5f, 12, 7); p.line(13.5f, 5.5f, 12, 7);
+        break;
     case Icon::Params:
         // a little table: names on the left, values on the right
         p.rect(3, 4, 18, 16); p.line(10, 4, 10, 20); p.line(3, 9.3f, 21, 9.3f); p.line(3, 14.6f, 21, 14.6f);

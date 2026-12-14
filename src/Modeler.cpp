@@ -299,6 +299,38 @@ static Manifold makeLoft(const Feature& f, const Feature& skA, const Feature& sk
     return m;
 }
 
+// ---------------------------------------------------------------------------
+// Hole: a drilled hole at a sketch circle, optionally with a counterbore or countersink.
+// ---------------------------------------------------------------------------
+static Manifold makeHole(const Feature& f, const Feature& sk, std::string& error) {
+    const Shape* c = nullptr;
+    for (const Shape& s : sk.shapes)
+        if (s.id == f.shapeId) c = &s;
+    if (!c) { error = "Its circle is gone"; return Manifold(); }
+    if (c->type != ShapeType::Circle) { error = "A hole needs a circle"; return Manifold(); }
+    double r = c->diameter / 2;
+    if (r <= 0.01) { error = "The circle is too small"; return Manifold(); }
+    double depth = f.holeThrough ? 20000.0 : std::fabs(f.distance);
+    if (depth < 1e-3) { error = "Depth is zero"; return Manifold(); }
+    const int seg = 64;
+    const double lift = 0.05;  // start just above the face so it cuts cleanly
+    // Built along +z (the drilling direction), from z = -lift.
+    Manifold m = Manifold::Cylinder(depth + lift, r, r, seg).Translate({0, 0, -lift});
+    double r2 = std::max((double)f.holeD2 / 2, r);
+    if (f.holeType == 1 && f.holeDepth2 > 0) {
+        double d2 = std::min((double)f.holeDepth2, depth);
+        m = m + Manifold::Cylinder(d2 + lift, r2, r2, seg).Translate({0, 0, -lift});
+    } else if (f.holeType == 2 && r2 > r) {
+        double h = r2 - r;  // 90 degree countersink
+        m = m + Manifold::Cylinder(h + lift, r2 + lift, r, seg).Translate({0, 0, -lift});
+    }
+    m = m.Translate({c->pos.x, c->pos.y, 0});
+    // Drill against the sketch normal (into the face it sits on), unless flipped.
+    if (!f.holeFlip) m = m.Mirror({0, 0, 1});
+    const SketchPlane& p = sk.plane;
+    return m.Transform(frame(p.u, p.v, p.n, p.origin));
+}
+
 static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error) {
     Polygon2 outer;
     std::vector<Polygon2> holes;
@@ -498,15 +530,16 @@ BuildResult buildModel(const Document& doc) {
             }
             solid = makeLoft(f, doc.features[si], doc.features[si2], error);
         } else {
-            solid = makeSolid(f, doc.features[si], error);
+            solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], error) : makeSolid(f, doc.features[si], error);
         }
         if (!error.empty()) { r.errors[i] = error; continue; }
         if (solid.Status() != Manifold::Error::NoError || solid.IsEmpty()) {
             r.errors[i] = "Could not make a solid from this shape";
             continue;
         }
-        solids[f.id] = {solid, f.cut};
-        if (f.cut) {
+        bool cut = f.cut || f.type == FeatureType::Hole;
+        solids[f.id] = {solid, cut};
+        if (cut) {
             if (part.IsEmpty()) { r.errors[i] = "Nothing to cut yet"; continue; }
             part = part - solid;
         } else {

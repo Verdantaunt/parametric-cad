@@ -78,7 +78,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole };
 
 struct Feature {
     int         id = 0;
@@ -112,6 +112,12 @@ struct Feature {
     bool  shell     = false;  // hollow it out
     float wall      = 2.0f;   // shell wall thickness
     bool  shellOpenEnd = true;  // leave the far end open (a box), else closed (a hollow block)
+    // Hole (made from a sketch circle; depth in `distance`)
+    int   holeType = 0;         // 0 simple, 1 counterbore, 2 countersink
+    bool  holeThrough = true;   // through everything instead of a set depth
+    float holeD2 = 12;          // counterbore / countersink diameter
+    float holeDepth2 = 4;       // counterbore depth
+    bool  holeFlip = false;     // drill along the sketch normal instead of against it
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern
     // Pattern / Mirror: copy another feature's material

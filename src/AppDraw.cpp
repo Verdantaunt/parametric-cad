@@ -812,6 +812,8 @@ void App::drawToolbar() {
         if (tool(42, Icon::Revolve, "Revolve", "Revolve  (V)\nSpin a shape around a sketch axis.", rev)) startFeature(FeatureType::Revolve);
         bool loft = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft;
         if (tool(52, Icon::Loft, "Loft", "Loft\nA smooth skin between two shapes on different planes,\nlike a square base turning into a round top.", loft)) startFeature(FeatureType::Loft);
+        bool holeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Hole;
+        if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE");
@@ -1068,7 +1070,7 @@ void App::drawTimelineStrip() {
         if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, col::error);
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
-                : f.type == FeatureType::Loft ? Icon::Loft : Icon::Mirror;
+                : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1375,7 +1377,14 @@ void App::drawPropertiesBody(float x) {
     }
     case Mode::PickProfile: {
         beginPanel(x, kToolbarH, kPanelW, m_newFeatureType == FeatureType::Extrude ? "Extrude"
-                                          : m_newFeatureType == FeatureType::Loft ? "Loft" : "Revolve");
+                                          : m_newFeatureType == FeatureType::Loft ? "Loft"
+                                          : m_newFeatureType == FeatureType::Hole ? "Hole" : "Revolve");
+        if (m_newFeatureType == FeatureType::Hole) {
+            panelText("Click a circle in a sketch. The hole gets the circle's size and goes where the circle is.", kText);
+            panelText("Tip: sketch on the face you want to drill, draw a circle, then press H.", kSubtle);
+            if (panelButton("Cancel")) enterModel();
+            break;
+        }
         if (m_newFeatureType == FeatureType::Loft) {
             panelText(m_loftFirstSketch < 0 ? "Click the first shape." : "Now click the second shape, in another sketch.", kText);
             panelText("Tip: make a sketch, set its Plane offset (in the sketch dialog) to put it above the first one.", kSubtle);
@@ -1425,6 +1434,16 @@ void App::drawPropertiesBody(float x) {
             std::string t = "From " + (a ? a->name : std::string("?")) + " to " + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+        } else if (f->type == FeatureType::Hole) {
+            int thr = f->holeThrough ? 1 : 0;
+            if (panelToggle("Extent", "Depth", "Through", thr)) { f->holeThrough = thr == 1; rebuild(); }
+            if (!f->holeThrough) panelNumber(1, "Depth (mm)", f->distance);
+            int ht = f->holeType;
+            if (panelChoice("Type", {"Simple", "C-bore", "C-sink"}, ht)) { f->holeType = ht; rebuild(); }
+            if (f->holeType != 0) panelNumber(2, f->holeType == 1 ? "  Bore diameter" : "  Sink diameter", f->holeD2);
+            if (f->holeType == 1) panelNumber(3, "  Bore depth", f->holeDepth2);
+            if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
+            panelText("The hole size comes from the circle: change the circle to change the hole.", kSubtle);
         } else if (f->type == FeatureType::Extrude) {
             panelNumber(1, "Distance (mm)", f->distance);
             int sym = f->symmetric ? 1 : 0;
@@ -1438,7 +1457,7 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Axis", "X axis", "Y axis", axis)) f->axis = axis;
         }
         int op = f->cut ? 1 : 0;
-        if (panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
+        if (f->type != FeatureType::Hole && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
         if (f->type == FeatureType::Extrude) {
             DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
             m_panelY += 8;
@@ -1637,7 +1656,7 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else {
             const Feature* sk = m_doc.find(f->sketchId);
-            std::string t = std::string(f->type == FeatureType::Extrude ? "Extrude " : f->type == FeatureType::Loft ? "Loft " : "Revolve ") +
+            std::string t = std::string(f->type == FeatureType::Extrude ? "Extrude " : f->type == FeatureType::Loft ? "Loft " : f->type == FeatureType::Hole ? "Hole " : "Revolve ") +
                             (f->cut ? "(cut)" : "(join)") + " from " + (sk ? sk->name : "?");
             panelText(t.c_str(), kSubtle);
         }

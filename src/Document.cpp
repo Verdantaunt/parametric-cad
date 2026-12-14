@@ -302,7 +302,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -416,6 +416,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("planeOffset", f.planeOffset);
+    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2);
 }
 
 static void visitNumbers(Shape& s, const NumberVisitor& fn) {
@@ -551,12 +552,14 @@ std::string saveDocument(const Document& doc) {
             jf["shapes"] = shapes;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : "mirror";
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
             jf["taper"] = f.taper; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd;
+            jf["holeType"] = f.holeType; jf["holeThrough"] = f.holeThrough;
+            jf["holeD2"] = f.holeD2; jf["holeDepth2"] = f.holeDepth2; jf["holeFlip"] = f.holeFlip;
             jf["sourceId"]  = f.sourceId;
             jf["circular"]  = f.circular;
             jf["count"]     = f.count;
@@ -634,7 +637,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : FeatureType::Extrude;
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
                 f.taper = jf.value("taper", 0.0f);
@@ -642,6 +645,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.startEdge = jf.value("startEdge", 0); f.startSize = jf.value("startSize", 2.0f);
                 f.shell = jf.value("shell", false); f.wall = jf.value("wall", 2.0f);
                 f.shellOpenEnd = jf.value("shellOpenEnd", true);
+                f.holeType = jf.value("holeType", 0); f.holeThrough = jf.value("holeThrough", true);
+                f.holeD2 = jf.value("holeD2", 12.0f); f.holeDepth2 = jf.value("holeDepth2", 4.0f);
+                f.holeFlip = jf.value("holeFlip", false);
                 f.sourceId  = jf.value("sourceId", -1);
                 f.circular  = jf.value("circular", false);
                 f.count     = jf.value("count", 3);
