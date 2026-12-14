@@ -177,6 +177,12 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Line:
         p.line(4, 19, 20, 5); p.fillCircle(4, 19, 2.2f); p.fillCircle(20, 5, 2.2f);
         break;
+    case Icon::Loft:
+        // square at the bottom blending into a circle on top
+        p.line(4, 15, 12, 19); p.line(12, 19, 20, 15); p.line(4, 15, 12, 12); p.line(12, 12, 20, 15);
+        p.circle(12, 6, 5);
+        p.line(4, 15, 7, 6); p.line(20, 15, 17, 6);
+        break;
     case Icon::Arc:
         p.arc(12, 19, 9, 200, 340);
         p.fillCircle(12 + 9 * std::cos(200 * DEG2RAD), 19 + 9 * std::sin(200 * DEG2RAD), 2);

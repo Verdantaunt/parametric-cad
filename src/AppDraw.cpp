@@ -567,6 +567,8 @@ void App::drawToolbar() {
         bool rev  = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Revolve;
         if (tool(41, Icon::Extrude, "Extrude", "Extrude  (E)\nPull a closed shape into a solid, or cut with it.", extr)) startFeature(FeatureType::Extrude);
         if (tool(42, Icon::Revolve, "Revolve", "Revolve  (V)\nSpin a shape around a sketch axis.", rev)) startFeature(FeatureType::Revolve);
+        bool loft = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft;
+        if (tool(45, Icon::Loft, "Loft", "Loft\nA smooth skin between two shapes on different planes,\nlike a square base turning into a round top.", loft)) startFeature(FeatureType::Loft);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE");
@@ -727,7 +729,8 @@ void App::drawTimelineStrip() {
         DrawRectangleRounded(r, 0.2f, 6, bg);
         DrawRectangleRoundedLinesEx(r, 0.2f, 6, sel ? 2.0f : 1.0f, err ? col::error : sel ? col::accent : col::border);
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
-                : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern : Icon::Mirror;
+                : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
+                : f.type == FeatureType::Loft ? Icon::Loft : Icon::Mirror;
         icon(ic, {r.x + 5, r.y + 5, 24, 24}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -902,7 +905,14 @@ void App::drawPropertiesBody(float x) {
         break;
     }
     case Mode::PickProfile: {
-        beginPanel(x, kToolbarH, kPanelW, m_newFeatureType == FeatureType::Extrude ? "Extrude" : "Revolve");
+        beginPanel(x, kToolbarH, kPanelW, m_newFeatureType == FeatureType::Extrude ? "Extrude"
+                                          : m_newFeatureType == FeatureType::Loft ? "Loft" : "Revolve");
+        if (m_newFeatureType == FeatureType::Loft) {
+            panelText(m_loftFirstSketch < 0 ? "Click the first shape." : "Now click the second shape, in another sketch.", kText);
+            panelText("Tip: make a sketch, set its Plane offset (in the sketch dialog) to put it above the first one.", kSubtle);
+            if (panelButton("Cancel")) enterModel();
+            break;
+        }
         panelText("Click inside a closed shape of a sketch. Shapes drawn inside it become holes.", kSubtle);
         if (m_newFeatureType == FeatureType::Revolve)
             panelText("Revolve spins the shape around the sketch's X or Y axis (the red/green lines through its origin).", kSubtle);
@@ -940,7 +950,13 @@ void App::drawPropertiesBody(float x) {
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
-        if (f->type == FeatureType::Extrude) {
+        if (f->type == FeatureType::Loft) {
+            const Feature* a = m_doc.find(f->sketchId);
+            const Feature* b = m_doc.find(f->sketchId2);
+            std::string t = "From " + (a ? a->name : std::string("?")) + " to " + (b ? b->name : std::string("?"));
+            panelText(t.c_str(), kSubtle);
+            panelText("Holes in the shapes are ignored.", kSubtle);
+        } else if (f->type == FeatureType::Extrude) {
             panelNumber(1, "Distance (mm)", f->distance);
             int sym = f->symmetric ? 1 : 0;
             if (panelToggle("Side", "One", "Both", sym)) f->symmetric = sym == 1;
@@ -1052,6 +1068,13 @@ void App::drawPropertiesBody(float x) {
         } else {
             panelText("Draw with Line (L), Rectangle (R), Circle (C), Slot (O) or Polygon (P). While drawing, type numbers for exact sizes.", kSubtle);
             panelText("Use Select (S): click a shape to change its numbers, or drag it to move it. Changes update the part right away.", kSubtle);
+            float off = sk->planeOffset;
+            if (panelNumber(15, "Plane offset (mm)", off)) {
+                // Slide the whole sketch along its normal (for lofts, or sketching above something).
+                sk->plane.origin = Vector3Add(sk->plane.origin, Vector3Scale(sk->plane.n, off - sk->planeOffset));
+                sk->planeOffset = off;
+                rebuild();
+            }
         }
         m_panelY += 8;
         if (panelButton("Look at sketch")) lookAt(sk->plane);
@@ -1083,7 +1106,7 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else {
             const Feature* sk = m_doc.find(f->sketchId);
-            std::string t = std::string(f->type == FeatureType::Extrude ? "Extrude " : "Revolve ") +
+            std::string t = std::string(f->type == FeatureType::Extrude ? "Extrude " : f->type == FeatureType::Loft ? "Loft " : "Revolve ") +
                             (f->cut ? "(cut)" : "(join)") + " from " + (sk ? sk->name : "?");
             panelText(t.c_str(), kSubtle);
         }
@@ -1214,6 +1237,8 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }
+    if (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft && m_loftFirstSketch >= 0)
+        if (const Feature* f = m_doc.find(m_loftFirstSketch)) drawRegionFill(*f, m_loftFirstShape, {40, 120, 220, 110});
     if (m_mode == Mode::PickProfile && m_hoverSketch >= 0)
         if (const Feature* f = m_doc.find(m_hoverSketch)) {
             bool multi = false;
@@ -1327,7 +1352,7 @@ void App::draw() {
                     c = Vector2Scale(c, 1.0f / outer.size());
                     if (f->type == FeatureType::Extrude)
                         drawLabel(sk->plane.to3D(c, f->symmetric ? std::fabs(f->distance) : f->distance), fmt(f->distance) + " mm");
-                    else
+                    else if (f->type == FeatureType::Revolve)
                         drawLabel(sk->plane.to3D(c), fmt(f->angle) + " deg");
                 }
             }
