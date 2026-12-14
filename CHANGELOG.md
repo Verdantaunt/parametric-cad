@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.30.0
+
+**Joints: put bodies together**
+
+- New **Joint** tool (SOLID → MODIFY). Click a flat face on the body you want to move, then a face on another body: the first body jumps over, face to face, with the two face centres lined up. Great for stacking a lid on a box or putting a knob on a panel without doing any maths.
+- **Gap** keeps the faces apart (or pushes one into the other with a negative number), **Turn** spins the body around the face, and **Turn 90°** does quarter turns with one click.
+- Click a third time to start over and pick new faces.
+- Joints sit in the timeline like everything else. They remember where the faces were, so if you resize a body afterwards, edit the joint and click the faces again.
+
 ## v0.29.0
 
 **Import SVG drawings**

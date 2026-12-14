@@ -101,7 +101,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint };
 
 struct Feature {
     int         id = 0;
@@ -155,6 +155,8 @@ struct Feature {
     int     moveAxis = 1;
     // Bodies: the body this feature adds to or changes (1, 2, ...). Cuts may use 0 = every body.
     int     body = 1;
+    // Joint: moves body `body` so face edges[0] (a = centre, n1 = normal) sits on face edges[1],
+    // `distance` apart, turned `angle` degrees about the face normal.
     // Combine: join (0), cut (1) or intersect (2) the tool body `sourceId` into `body`
     int     combineOp = 0;
     bool    keepTool = false;

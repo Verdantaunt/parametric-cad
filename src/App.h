@@ -157,6 +157,9 @@ private:
     void    startBodyShell();
     void    startMove();
     void    startCombine();
+    void    startJoint();
+    bool    editingJoint() const;
+    static Vector3 faceCentre(const BuildResult& b, int tri);
     int     currentBody() const;
     int     maxBody(int exceptId) const;
     static int bodyOfTri(const BuildResult& b, int tri);

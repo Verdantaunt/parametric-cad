@@ -1022,6 +1022,8 @@ void App::drawToolbar() {
             startMove();
         if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.\n(Make a second body with Body: New body.)", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Combine, m_build.bodyIds.size() > 1))
             startCombine();
+        if (tool(60, Icon::Joint, "Joint", "Joint\nSnap one body onto a face of another:\nclick a face of each. Set a gap and a turn.", editingJoint(), m_build.bodyIds.size() > 1))
+            startJoint();
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::EditFeature) finishFeature(true);
             enterModel();
@@ -1279,7 +1281,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1647,6 +1649,24 @@ void App::drawPropertiesBody(float x) {
             if (maxBody(f->id) > 1) panelBody(*f, "Body", f->body, false, false);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
+                panelText(m_build.errors[idx].c_str(), kError);
+            m_panelY += 8;
+            panelText("Enter = OK, Esc = Cancel", kSubtle);
+            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("Cancel")) { finishFeature(false); return; }
+            break;
+        }
+        if (f->type == FeatureType::Joint) {
+            std::string step = f->edges.empty() ? "1. Click a flat face of the body to move."
+                             : f->edges.size() == 1 ? "2. Click the face (on another body) it should sit on."
+                                                    : "Body" + std::to_string(f->body) + " sits on Body" + std::to_string(f->sourceId) + ". Click again to pick new faces.";
+            panelText(step.c_str(), f->edges.size() < 2 ? kText : kSubtle);
+            panelNumber(1, "Gap (mm)", f->distance);
+            panelNumber(2, "Turn (deg)", f->angle);
+            if (panelButton("Turn 90\xC2\xB0")) { f->angle = std::fmod(f->angle + 90, 360.0f); f->exprs.erase("angle"); m_dirty = true; rebuild(); }
+            panelText("Face centres are lined up and the faces turned to touch. Gap moves the body away along the face.", kSubtle);
+            int idx = m_doc.indexOf(f->id);
+            if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && f->edges.size() >= 2)
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
@@ -2025,6 +2045,9 @@ void App::drawPropertiesBody(float x) {
             std::string t = std::string(f->edgeChamfer ? "Chamfer " : "Fillet ") + std::to_string(f->edges.size()) + " edge(s), " +
                             fmt(f->edgeSize) + " mm";
             panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Joint) {
+            std::string t = "Body" + std::to_string(f->body) + " onto Body" + std::to_string(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0";
+            panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Combine) {
             const char* ops[3] = {"Join", "Cut", "Intersect"};
             std::string t = std::string(ops[std::clamp(f->combineOp, 0, 2)]) + " Body" + std::to_string(f->sourceId) + " into Body" + std::to_string(f->body);
@@ -2039,7 +2062,7 @@ void App::drawPropertiesBody(float x) {
                             (f->cut ? "(cut)" : "(join)") + " from " + (sk ? sk->name : "?");
             panelText(t.c_str(), kSubtle);
         }
-        if (f->type != FeatureType::Sketch && f->type != FeatureType::Combine && maxBody(-1) > 1) {
+        if (f->type != FeatureType::Sketch && f->type != FeatureType::Combine && f->type != FeatureType::Joint && maxBody(-1) > 1) {
             std::string t = f->body == 0 ? std::string("In: all bodies") : "In: Body" + std::to_string(f->body);
             panelText(t.c_str(), kSubtle);
         }
@@ -2070,7 +2093,8 @@ void App::drawStatus() {
     case Mode::PickPlane:   hint = "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
-        hint = editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
+        hint = editingJoint() ? "Click a flat face of the body to move, then the face it should sit on. Enter: OK, Esc: cancel."
+             : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
         break;
@@ -2265,7 +2289,7 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }
-    if (editingFaces()) {
+    if (editingFaces() || editingJoint()) {
         // open faces in blue, the face under the mouse in orange (drawn on the part as it was before the shell)
         rlDrawRenderBatchActive();
         const Feature* f = m_doc.find(m_featureId);

@@ -788,6 +788,51 @@ static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& e
     return Manifold::BatchBoolean(parts, manifold::OpType::Add);
 }
 
+// Rotation by `deg` degrees about unit axis `k` (Rodrigues), as rows.
+static void axisRotation(Vector3 k, double deg, double R[3][3]) {
+    double a = deg * PI / 180, c = std::cos(a), s = std::sin(a), t = 1 - c;
+    double x = k.x, y = k.y, z = k.z;
+    double M[3][3] = {{t * x * x + c, t * x * y - s * z, t * x * z + s * y},
+                      {t * x * y + s * z, t * y * y + c, t * y * z - s * x},
+                      {t * x * z - s * y, t * y * z + s * x, t * z * z + c}};
+    for (int r = 0; r < 3; r++)
+        for (int q = 0; q < 3; q++) R[r][q] = M[r][q];
+}
+
+// Joint: turn face 1's normal to point against face 2's, spin about it, then slide face 1's centre
+// onto face 2's centre (plus the gap).
+static manifold::mat3x4 jointTransform(const Feature& f) {
+    Vector3 p1 = f.edges[0].a, n1 = Vector3Normalize(f.edges[0].n1);
+    Vector3 p2 = f.edges[1].a, n2 = Vector3Normalize(f.edges[1].n1);
+    Vector3 want = Vector3Negate(n2);
+    double R1[3][3];
+    Vector3 axis = Vector3CrossProduct(n1, want);
+    float dot = Vector3DotProduct(n1, want);
+    if (Vector3Length(axis) < 1e-6f) {
+        if (dot > 0) axisRotation({1, 0, 0}, 0, R1);
+        else {  // opposite: turn half a turn about any axis square to n1
+            Vector3 any = std::fabs(n1.x) < 0.9f ? Vector3{1, 0, 0} : Vector3{0, 1, 0};
+            axisRotation(Vector3Normalize(Vector3CrossProduct(n1, any)), 180, R1);
+        }
+    } else {
+        axisRotation(Vector3Normalize(axis), std::acos(std::clamp(dot, -1.0f, 1.0f)) * 180 / PI, R1);
+    }
+    double R2[3][3], R[3][3];
+    axisRotation(n2, f.angle, R2);
+    for (int r = 0; r < 3; r++)
+        for (int q = 0; q < 3; q++) R[r][q] = R2[r][0] * R1[0][q] + R2[r][1] * R1[1][q] + R2[r][2] * R1[2][q];
+    double rp[3] = {R[0][0] * p1.x + R[0][1] * p1.y + R[0][2] * p1.z, R[1][0] * p1.x + R[1][1] * p1.y + R[1][2] * p1.z,
+                    R[2][0] * p1.x + R[2][1] * p1.y + R[2][2] * p1.z};
+    Vector3 goal = Vector3Add(p2, Vector3Scale(n2, f.distance));
+    manifold::mat3x4 m;
+    for (int q = 0; q < 3; q++)
+        for (int r = 0; r < 3; r++) m[q][r] = R[r][q];  // la::mat is column-major: m[column][row]
+    m[3][0] = goal.x - rp[0];
+    m[3][1] = goal.y - rp[1];
+    m[3][2] = goal.z - rp[2];
+    return m;
+}
+
 BuildResult buildModelBefore(const Document& doc, int beforeId) {
     Document d = doc;
     int idx = d.indexOf(beforeId);
@@ -872,6 +917,13 @@ BuildResult buildModel(const Document& doc) {
             else t->second = t->second + tool;
             if (t->second.IsEmpty()) r.errors[i] = "Nothing is left of the target body";
             if (!f.keepTool) bodies.erase(s);
+            continue;
+        }
+        if (f.type == FeatureType::Joint) {
+            if (f.edges.size() < 2) { r.errors[i] = "Click a face of the body to move, then the face it goes onto"; continue; }
+            auto b = bodies.find(std::max(1, f.body));
+            if (b == bodies.end() || b->second.IsEmpty()) { r.errors[i] = "The body to move is missing"; continue; }
+            b->second = b->second.Transform(jointTransform(f));
             continue;
         }
         Manifold& part = bodies[std::max(1, f.body)];

@@ -38,6 +38,7 @@ Change any number later and everything after it rebuilds.
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
 | Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
 | Combine | ribbon, MODIFY | Join, cut or intersect one body with another, and keep or use up the tool body. |
+| Joint | ribbon, MODIFY | Click a flat face of one body, then a face of another: the first body snaps onto it, centred, faces touching. Set a gap and a turn. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
@@ -117,7 +118,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.27: spline curves in sketches
 - [x] v0.28: more than one body, combine bodies
 - [x] v0.29: SVG import
-- [ ] Assemblies (joints between bodies)
+- [x] v0.30: joints (snap a body onto another's face)
+- [ ] Moving joints (hinges, sliders) and motion
 - [ ] Slicer
 
 ## Making a new release

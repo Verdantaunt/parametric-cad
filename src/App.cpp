@@ -745,7 +745,7 @@ void App::startCopy(FeatureType type) {
     if (m_mode == Mode::Sketch) finishSketch();
     const Feature* src = m_doc.find(m_selectedFeature);
     int srcId = 0;  // 0 = the whole part
-    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell && src->type != FeatureType::Move && src->type != FeatureType::Thread) srcId = src->id;
+    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell && src->type != FeatureType::Move && src->type != FeatureType::Thread && src->type != FeatureType::Combine && src->type != FeatureType::Joint) srcId = src->id;
     else if (m_build.empty) {
         message("Make a solid first, then Pattern or Mirror copies it");
         return;
@@ -905,6 +905,61 @@ bool App::editingFaces() const {
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::BodyShell;
 }
 
+bool App::editingJoint() const {
+    const Feature* f = m_doc.find(m_featureId);
+    return m_mode == Mode::EditFeature && f && f->type == FeatureType::Joint;
+}
+
+// The centre of the flat face that triangle `tri` of `b` is part of (area-weighted, connected
+// triangles on the same plane only).
+Vector3 App::faceCentre(const BuildResult& b, int tri) {
+    const auto& T = b.tris;
+    Vector3 n = T[tri].normal;
+    float off = Vector3DotProduct(T[tri].a, n);
+    auto key = [](Vector3 p) { return std::make_tuple(std::lround(p.x * 1000), std::lround(p.y * 1000), std::lround(p.z * 1000)); };
+    std::map<std::tuple<long, long, long>, std::vector<int>> byVert;
+    for (size_t k = 0; k < T.size(); k++)
+        if (Vector3DotProduct(T[k].normal, n) > 0.999f && std::fabs(Vector3DotProduct(T[k].a, n) - off) < 1e-3f)
+            for (Vector3 v : {T[k].a, T[k].b, T[k].c}) byVert[key(v)].push_back((int)k);
+    std::set<int> seen = {tri};
+    std::vector<int> todo = {tri};
+    Vector3 sum = {0, 0, 0};
+    float area = 0;
+    while (!todo.empty()) {
+        int k = todo.back();
+        todo.pop_back();
+        const Triangle3& t = T[k];
+        float a = 0.5f * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
+        sum = Vector3Add(sum, Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), a / 3));
+        area += a;
+        for (Vector3 v : {t.a, t.b, t.c})
+            for (int o : byVert[key(v)])
+                if (seen.insert(o).second) todo.push_back(o);
+    }
+    return area > 0 ? Vector3Scale(sum, 1 / area) : T[tri].a;
+}
+
+void App::startJoint() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.bodyIds.size() < 2) { message("A joint needs two bodies. Extrude with Body set to New body first"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id       = m_doc.nextId++;
+    f.type     = FeatureType::Joint;
+    f.name     = m_doc.newName(f.type);
+    f.distance = 0;
+    f.angle    = 0;
+    m_doc.features.push_back(f);
+    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+}
+
 bool App::sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const {
     return Vector3DotProduct(f.n1, n) > 0.999f && std::fabs(Vector3DotProduct(Vector3Subtract(p, f.a), f.n1)) < 1e-3f;
 }
@@ -1060,7 +1115,7 @@ void App::editFeature(int id) {
     Feature* f = m_doc.find(id);
     if (!f) return;
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell) m_edgeBuild = buildModelBefore(m_doc, id);
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint) m_edgeBuild = buildModelBefore(m_doc, id);
     enterModel();
     m_undo.push_back(m_doc);  // so Cancel can restore
     m_redo.clear();
@@ -1783,7 +1838,7 @@ void App::updateHover() {
     case Mode::EditFeature:
         m_hoverEdge = -1;
         m_hoverFace = -1;
-        if (editingFaces()) {
+        if (editingFaces() || editingJoint()) {
             Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
             float best = 1e30f;
             for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
@@ -1952,6 +2007,25 @@ void App::handleViewportClick() {
         m_measurePts.push_back(m_measureHover);
         break;
     case Mode::EditFeature: {
+        if (editingJoint()) {
+            if (m_hoverFace < 0) break;
+            Feature* f = m_doc.find(m_featureId);
+            const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
+            int body = bodyOfTri(m_edgeBuild, m_hoverFace);
+            EdgeRef face{faceCentre(m_edgeBuild, m_hoverFace), {0, 0, 0}, t.normal, {0, 0, 0}};
+            if (f->edges.size() >= 2) f->edges.clear();  // a third click starts over
+            if (f->edges.empty()) {
+                f->body = body;
+                f->edges.push_back(face);
+            } else {
+                if (body == f->body) { message("Now click a face on another body"); break; }
+                f->sourceId = body;
+                f->edges.push_back(face);
+            }
+            m_dirty = true;
+            rebuild();
+            break;
+        }
         if (editingFaces()) {
             if (m_hoverFace < 0) break;
             const Triangle3& t = m_edgeBuild.tris[m_hoverFace];

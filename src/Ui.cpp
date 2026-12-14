@@ -539,6 +539,16 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(12, 3, 7, 10); p.line(12, 3, 17, 10); p.arc(12, 11, 5, 0, 180);
         break;
     }
+    case Icon::Joint: {
+        // a block lowered onto another, with the meeting point in blue
+        p.rect(4, 14, 16, 7);
+        p.rect(8, 3, 8, 6);
+        p.line(12, 9, 12, 12);
+        p.line(10, 10, 12, 12); p.line(14, 10, 12, 12);
+        Pen b = p; b.c = blue;
+        b.fillCircle(12, 14, 1.8f);
+        break;
+    }
     case Icon::Combine: {
         // two overlapping boxes, the shared part in blue
         p.rect(3, 3, 12, 12);
