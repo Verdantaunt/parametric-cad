@@ -9,17 +9,22 @@
 #include <string>
 #include <vector>
 
-// Screen layout (pixels)
+// Screen layout (pixels). Some of these depend on the theme: see applyLayout().
 constexpr int kAppBarH    = 34;   // dark bar: quick-access icons + file name
 constexpr int kTabH       = 28;   // SOLID / SKETCH tabs
-constexpr int kRibbonH    = 80;   // grouped tool icons
-constexpr int kToolbarH   = kAppBarH + kTabH + kRibbonH;
+inline int    kRibbonH    = 80;   // grouped tool icons (smaller in the compact theme)
+inline int    kToolbarH   = kAppBarH + kTabH + kRibbonH;
 constexpr int kStripH     = 46;   // timeline strip at the bottom
 constexpr int kStatusBarH = 26;
 constexpr int kStatusH    = kStripH + kStatusBarH;
-constexpr int kTimelineW  = 250;  // browser panel on the left
+constexpr int kTimelineW  = 250;  // browser width
+inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 constexpr int kPanelW     = 300;  // floating dialog
 constexpr int kCubeSize   = 110;  // view cube
+
+// Switch theme (colours + layout) at runtime.
+void applyLayout();
+int  loadThemeSetting();
 
 // The solid part, ready for the GPU.
 struct PartMesh {
@@ -198,6 +203,15 @@ private:
     Rectangle       m_tipRect{};
     std::string     m_tipTitle, m_tipBody;
     bool            m_partHidden = false;
+    bool            m_showGrid = true;
+    bool            m_showEdges = true;
+    bool            m_browserOpen = true;
+    float           m_browserH = 400;
+    Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
+    Rectangle       m_navRect{};       // floating view toolbar
+    void            drawNavBar();
+    void            setTheme(int index);
+    void            cycleTheme();
 
     std::string m_message;
     double      m_messageTime = -100;

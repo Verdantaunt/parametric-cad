@@ -67,3 +67,8 @@ void OrbitCamera::setView(Vector3 target, float yawDeg, float pitchDeg, float di
     m_distance = Clamp(distance, 5.0f, 5000.0f);
     recalculatePosition();
 }
+
+void OrbitCamera::zoom(float factor) {
+    m_distance = Clamp(m_distance * factor, 5.0f, 5000.0f);
+    recalculatePosition();
+}

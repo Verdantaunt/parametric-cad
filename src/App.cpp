@@ -89,12 +89,15 @@ static Shape makeCircle(int id, Vector2 c, float d) {
 // ---------------------------------------------------------------------------
 App::App(int argc, char** argv) {
     bool demo = false, demo2 = false, demo3 = false;
+    int themeArg = -1, editArg = 0;
     std::string openPath;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--demo")) demo = true;
         else if (!std::strcmp(argv[i], "--demo2")) demo2 = true;
         else if (!std::strcmp(argv[i], "--demo3")) demo3 = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
+        else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
     }
@@ -106,6 +109,7 @@ App::App(int argc, char** argv) {
     rlSetClipPlanes(0.5, 50000.0);
 
     ui::loadFonts();
+    setTheme(themeArg >= 0 ? themeArg : loadThemeSetting());
     m_cube = LoadRenderTexture(kCubeSize * 2, kCubeSize * 2);
     SetTextureFilter(m_cube.texture, TEXTURE_FILTER_BILINEAR);
     m_shader     = LoadShaderFromMemory(kVertexShader, kFragmentShader);
@@ -216,6 +220,12 @@ App::App(int argc, char** argv) {
     rebuild();
     if (!m_build.empty) fitView();
     updateTitle();
+    // --edit N: open feature number N (1 = first) for editing, handy for screenshots
+    if (editArg > 0 && editArg <= (int)m_doc.features.size()) {
+        const Feature& f = m_doc.features[editArg - 1];
+        if (f.type == FeatureType::Sketch) editSketch(f.id);
+        else editFeature(f.id);
+    }
 }
 
 App::~App() {
@@ -253,14 +263,46 @@ void App::message(const std::string& text) {
     m_messageTime = GetTime();
 }
 
+// ---------------------------------------------------------------------------
+// Theme: remembered in a small text file next to the program
+// ---------------------------------------------------------------------------
+static std::string themeSettingPath() { return std::string(GetApplicationDirectory()) + "theme.txt"; }
+
+int loadThemeSetting() {
+    std::ifstream in(themeSettingPath());
+    int t = 0;
+    if (in >> t) return t;
+    return 0;
+}
+
+void applyLayout() {
+    kRibbonH  = ui::theme.compactRibbon ? 52 : 80;
+    kToolbarH = kAppBarH + kTabH + kRibbonH;
+    kViewLeft = ui::theme.floatingBrowser ? 0 : kTimelineW;
+}
+
+void App::setTheme(int index) {
+    ui::applyTheme(index);
+    applyLayout();
+}
+
+void App::cycleTheme() {
+    setTheme((ui::currentTheme() + 1) % ui::themeCount());
+    std::ofstream out(themeSettingPath());
+    if (out) out << ui::currentTheme() << "\n";
+    message(std::string("Theme: ") + ui::themeName(ui::currentTheme()));
+}
+
 bool App::panelVisible() const {
     return m_mode != Mode::Model || m_selectedFeature >= 0;
 }
 
 bool App::mouseInViewport() const {
     Vector2 m = GetMousePosition();
-    if (!(m.x > kTimelineW && m.x < GetScreenWidth() && m.y > kToolbarH && m.y < GetScreenHeight() - kStatusH)) return false;
+    if (!(m.x > kViewLeft && m.x < GetScreenWidth() && m.y > kToolbarH && m.y < GetScreenHeight() - kStatusH)) return false;
     if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
+    if (ui::theme.floatingBrowser && CheckCollisionPointRec(m, m_browserRect)) return false;
+    if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
     Rectangle cube = cubeRect();
     cube.height += 22;
     return !CheckCollisionPointRec(m, cube);

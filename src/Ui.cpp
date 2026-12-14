@@ -62,6 +62,171 @@ void textCentered(const std::string& s, Rectangle r, int size, Color c, Weight w
 }
 
 // ---------------------------------------------------------------------------
+// Themes
+// ---------------------------------------------------------------------------
+namespace {
+int g_theme = 0;
+
+void lightColors() {
+    col::appBar      = {58, 62, 70, 255};
+    col::appBarText  = {228, 231, 236, 255};
+    col::appBarFaint = {120, 126, 136, 255};
+    col::appBarHover = {84, 90, 100, 255};
+    col::tabBar      = {234, 235, 237, 255};
+    col::ribbon      = {248, 248, 249, 255};
+    col::ribbonLine  = {216, 218, 222, 255};
+    col::tabActive   = {255, 255, 255, 255};
+    col::panel       = {252, 252, 253, 255};
+    col::panelHeader = {241, 242, 244, 255};
+    col::border      = {208, 211, 217, 255};
+    col::borderHover = {168, 176, 190, 255};
+    col::text        = {36, 39, 46, 255};
+    col::subtle      = {108, 113, 124, 255};
+    col::faint       = {172, 176, 184, 255};
+    col::accent      = {6, 118, 214, 255};
+    col::accentSoft  = {219, 234, 250, 255};
+    col::hover       = {232, 236, 242, 255};
+    col::error       = {210, 60, 50, 255};
+    col::ok          = {40, 150, 80, 255};
+    col::sketch      = {28, 84, 200, 255};
+    col::highlight   = {245, 130, 20, 255};
+    col::bgTop       = {255, 255, 255, 255};
+    col::bgBottom    = {206, 212, 220, 255};
+    col::dialog      = {255, 255, 255, 255};
+    col::field       = {255, 255, 255, 255};
+    col::fieldSelect = {200, 220, 245, 255};
+    col::tooltip     = {255, 255, 252, 255};
+    col::strip       = {240, 241, 243, 255};
+    col::chip        = {252, 252, 253, 255};
+    col::overlay     = {255, 255, 255, 236};
+    col::shadow      = {0, 0, 0, 34};
+    col::gridMinor   = {222, 225, 230, 255};
+    col::gridMajor   = {192, 197, 205, 255};
+    col::part        = {168, 174, 184, 255};
+    col::partSketch  = {200, 206, 216, 255};
+    col::edge        = {40, 44, 52, 255};
+    col::openLine    = {120, 120, 130, 255};
+    col::cubeFace    = {242, 244, 247, 255};
+    col::cubeHover   = {168, 205, 242, 255};
+    col::cubeEdge    = {128, 134, 146, 255};
+    col::cubeText    = {50, 54, 62, 255};
+    col::label       = {255, 255, 255, 228};
+    col::labelBorder = {150, 160, 175, 255};
+}
+
+void darkColors() {
+    col::appBar      = {30, 31, 34, 255};
+    col::appBarText  = {222, 224, 228, 255};
+    col::appBarFaint = {100, 104, 112, 255};
+    col::appBarHover = {58, 60, 66, 255};
+    col::tabBar      = {38, 39, 43, 255};
+    col::ribbon      = {50, 51, 56, 255};
+    col::ribbonLine  = {68, 70, 76, 255};
+    col::tabActive   = {50, 51, 56, 255};
+    col::panel       = {46, 47, 52, 255};
+    col::panelHeader = {40, 41, 46, 255};
+    col::border      = {72, 74, 82, 255};
+    col::borderHover = {110, 114, 124, 255};
+    col::text        = {222, 224, 228, 255};
+    col::subtle      = {156, 160, 168, 255};
+    col::faint       = {98, 102, 110, 255};
+    col::accent      = {54, 150, 240, 255};
+    col::accentSoft  = {36, 66, 104, 255};
+    col::hover       = {64, 66, 73, 255};
+    col::error       = {236, 92, 80, 255};
+    col::ok          = {70, 190, 110, 255};
+    col::sketch      = {110, 170, 255, 255};
+    col::highlight   = {255, 150, 40, 255};
+    col::bgTop       = {74, 78, 86, 255};
+    col::bgBottom    = {36, 38, 42, 255};
+    col::dialog      = {48, 49, 54, 255};
+    col::field       = {34, 35, 39, 255};
+    col::fieldSelect = {40, 90, 150, 255};
+    col::tooltip     = {58, 60, 66, 255};
+    col::strip       = {40, 41, 46, 255};
+    col::chip        = {56, 58, 64, 255};
+    col::overlay     = {46, 47, 52, 236};
+    col::shadow      = {0, 0, 0, 80};
+    col::gridMinor   = {72, 76, 84, 255};
+    col::gridMajor   = {96, 100, 110, 255};
+    col::part        = {150, 156, 166, 255};
+    col::partSketch  = {110, 116, 126, 255};
+    col::edge        = {24, 25, 28, 255};
+    col::openLine    = {160, 160, 170, 255};
+    col::cubeFace    = {104, 108, 118, 255};
+    col::cubeHover   = {60, 120, 190, 255};
+    col::cubeEdge    = {150, 154, 164, 255};
+    col::cubeText    = {236, 238, 242, 255};
+    col::label       = {40, 41, 46, 228};
+    col::labelBorder = {90, 94, 102, 255};
+}
+
+struct Preset {
+    const char* name;
+    bool dark, floating, colorIcons, compact, navBar;
+};
+const Preset kPresets[] = {
+    {"Light", false, true, true, false, true},
+    {"Dark", true, true, true, false, true},
+    {"Compact", false, true, false, true, true},
+    {"Graphite", true, false, true, false, true},
+};
+}  // namespace
+
+int themeCount() { return (int)(sizeof(kPresets) / sizeof(kPresets[0])); }
+const char* themeName(int index) { return kPresets[index].name; }
+int currentTheme() { return g_theme; }
+
+void applyTheme(int index) {
+    if (index < 0 || index >= themeCount()) index = 0;
+    g_theme = index;
+    const Preset& p = kPresets[index];
+    theme.name = p.name;
+    theme.dark = p.dark;
+    theme.floatingBrowser = p.floating;
+    theme.colorIcons = p.colorIcons;
+    theme.compactRibbon = p.compact;
+    theme.navBar = p.navBar;
+    if (p.dark) darkColors();
+    else lightColors();
+    if (index == 3) {  // Graphite: dark chrome around a light 3D view
+        col::bgTop = {246, 247, 249, 255};
+        col::bgBottom = {196, 202, 210, 255};
+        col::gridMinor = {220, 223, 228, 255};
+        col::gridMajor = {188, 193, 201, 255};
+        col::part = {164, 170, 180, 255};
+        col::partSketch = {200, 206, 216, 255};
+        col::edge = {40, 44, 52, 255};
+        col::cubeFace = {242, 244, 247, 255};
+        col::cubeHover = {168, 205, 242, 255};
+        col::cubeEdge = {128, 134, 146, 255};
+        col::cubeText = {50, 54, 62, 255};
+        col::sketch = {28, 84, 200, 255};
+        col::openLine = {120, 120, 130, 255};
+    }
+}
+
+Color iconTint(int which) {
+    switch ((Icon)which) {
+    case Icon::Sketch: case Icon::Line: case Icon::Rect: case Icon::Circle: case Icon::Slot:
+    case Icon::Polygon: case Icon::LookAt:
+        return {242, 146, 32, 255};    // sketch: amber
+    case Icon::Extrude: case Icon::Revolve: case Icon::Pattern: case Icon::Mirror: case Icon::Body:
+        return {64, 140, 232, 255};    // create: blue
+    case Icon::Fillet: case Icon::Chamfer: case Icon::Shell:
+        return {38, 170, 150, 255};    // modify: teal
+    case Icon::Cut: case Icon::Delete:
+        return {226, 82, 70, 255};     // remove: red
+    case Icon::Measure:
+        return {238, 196, 40, 255};    // inspect: yellow
+    case Icon::Export: case Icon::Save:
+        return {80, 170, 110, 255};
+    default:
+        return {120, 150, 190, 255};
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Icons: simple line drawings on a 24x24 grid, scaled into the rectangle.
 // ---------------------------------------------------------------------------
 namespace {
@@ -101,8 +266,12 @@ void icon(Icon which, Rectangle r, Color c) {
     float s = std::min(r.width, r.height) / 24.0f;
     Rectangle sq = {r.x + (r.width - 24 * s) / 2, r.y + (r.height - 24 * s) / 2, 24 * s, 24 * s};
     Pen p{sq, c, s, std::max(1.4f, 1.6f * s)};
-    Color soft = Fade(c, 0.18f);
-    Color blue = {0, 120, 212, 255};
+    // Disabled icons come in faint: keep those flat and grey.
+    bool tinted = theme.colorIcons && !(c.r == col::faint.r && c.g == col::faint.g && c.b == col::faint.b);
+    Color tint = iconTint((int)which);
+    Color soft = tinted ? Fade(tint, theme.dark ? 0.55f : 0.42f) : Fade(c, 0.18f);
+    Color blue = tinted ? tint : (c.r == col::faint.r && c.g == col::faint.g ? c : col::accent);
+    if (tinted && (which == Icon::Extrude || which == Icon::Revolve)) blue = col::accent;
 
     switch (which) {
     case Icon::New:
@@ -114,6 +283,7 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(3, 6, 3, 19); p.line(3, 19, 18, 19); p.line(18, 19, 21, 11); p.line(21, 11, 6, 11); p.line(6, 11, 3, 19);
         break;
     case Icon::Save:
+        if (tinted) p.fillRect(4, 4, 16, 16, Fade(soft, 0.5f));
         p.line(4, 4, 17, 4); p.line(17, 4, 20, 7); p.line(20, 7, 20, 20); p.line(20, 20, 4, 20); p.line(4, 20, 4, 4);
         p.rect(8, 4, 8, 5); p.rect(7, 13, 10, 7);
         break;
@@ -130,6 +300,7 @@ void icon(Icon which, Rectangle r, Color c) {
         p.arrowHead(19, 12, 0.4f, 1);
         break;
     case Icon::Sketch:
+        if (tinted) p.fillRect(3, 6, 13, 13, Fade(soft, 0.6f));
         p.rect(3, 6, 13, 13);
         p.line(10, 15, 20, 5); p.line(20, 5, 22, 7); p.line(22, 7, 12, 17); p.line(12, 17, 9, 18); p.line(9, 18, 10, 15);
         break;
@@ -157,11 +328,16 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(3, 19, 21, 19); p.arrowHead(22, 19, 1, 0);
         break;
     case Icon::Mirror:
+        if (tinted) { DrawTriangle(p.p(21, 18), p.p(14, 7), p.p(14, 18), soft); DrawTriangle(p.p(21, 18), p.p(14, 18), p.p(14, 7), soft); }
         for (int i = 0; i < 6; i++) p.line(12, 2 + i * 3.6f, 12, 3.8f + i * 3.6f);
         p.tri(3, 18, 10, 18, 10, 7);
         p.line(21, 18, 14, 18); p.line(14, 18, 14, 7); p.line(14, 7, 21, 18);
         break;
     case Icon::Measure:
+        if (tinted) {
+            DrawTriangle(p.p(3, 16), p.p(9, 22), p.p(21, 10), soft);
+            DrawTriangle(p.p(3, 16), p.p(21, 10), p.p(15, 4), soft);
+        }
         p.line(3, 16, 15, 4); p.line(15, 4, 21, 10); p.line(21, 10, 9, 22); p.line(9, 22, 3, 16);
         p.line(7, 12, 9, 14); p.line(10, 9, 13, 12); p.line(13, 6, 15, 8);
         break;
@@ -178,9 +354,11 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(4, 19, 20, 5); p.fillCircle(4, 19, 2.2f); p.fillCircle(20, 5, 2.2f);
         break;
     case Icon::Rect:
+        if (tinted) p.fillRect(3, 6, 18, 12, soft);
         p.rect(3, 6, 18, 12); p.fillCircle(3, 6, 2); p.fillCircle(21, 18, 2);
         break;
     case Icon::Circle:
+        if (tinted) DrawCircleV(p.p(12, 12), 8.5f * s, soft);
         p.circle(12, 12, 8.5f); p.fillCircle(12, 12, 1.8f);
         break;
     case Icon::Slot:
@@ -189,6 +367,7 @@ void icon(Icon which, Rectangle r, Color c) {
         p.fillCircle(7, 12, 1.5f); p.fillCircle(17, 12, 1.5f);
         break;
     case Icon::Polygon: {
+        if (tinted) DrawPoly(p.p(12, 12), 6, 9 * s, 30, soft);
         for (int i = 0; i < 6; i++) {
             float a0 = (90 + i * 60) * DEG2RAD, a1 = (90 + (i + 1) * 60) * DEG2RAD;
             p.line(12 + 9 * std::cos(a0), 12 + 9 * std::sin(a0), 12 + 9 * std::cos(a1), 12 + 9 * std::sin(a1));
@@ -233,12 +412,14 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(21, 19, 3, 19); p.line(3, 19, 3, 6);
         break;
     case Icon::Fillet: {
+        if (tinted) { p.fillRect(4, 12, 16, 8, soft); p.fillRect(12, 4, 8, 8, soft); DrawCircleSector(p.p(12, 12), 8 * s, 180, 270, 16, soft); }
         p.line(4, 20, 4, 12); p.line(12, 4, 20, 4); p.line(4, 20, 20, 20); p.line(20, 20, 20, 4);
         Pen b = p; b.c = blue;
         b.arc(12, 12, 8, 180, 270);
         break;
     }
     case Icon::Chamfer: {
+        if (tinted) { p.fillRect(4, 11, 16, 9, soft); p.fillRect(13, 4, 7, 7, soft); DrawTriangle(p.p(4, 11), p.p(13, 11), p.p(13, 4), soft); }
         p.line(4, 20, 4, 11); p.line(13, 4, 20, 4); p.line(4, 20, 20, 20); p.line(20, 20, 20, 4);
         Pen b = p; b.c = blue;
         b.line(4, 11, 13, 4);
@@ -250,7 +431,39 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(3, 6, 6, 6); p.line(18, 6, 21, 6);
         p.fillRect(3, 17, 18, 3, soft);
         break;
+    case Icon::Orbit: {
+        p.arc(12, 12, 9, 200, 340);
+        p.arc(12, 12, 9, 20, 160);
+        p.arrowHead(20.5f, 9, 0.3f, 1);
+        p.arrowHead(3.5f, 15, -0.3f, -1);
+        p.fillCircle(12, 12, 2.2f);
+        break;
+    }
+    case Icon::ZoomIn:
+    case Icon::ZoomOut:
+        if (tinted) DrawCircleV(p.p(10, 10), 6.5f * s, Fade(col::accent, 0.15f));
+        p.circle(10, 10, 6.5f);
+        p.line(15, 15, 21, 21);
+        p.line(7, 10, 13, 10);
+        if (which == Icon::ZoomIn) p.line(10, 7, 10, 13);
+        break;
+    case Icon::Grid:
+        p.rect(3, 3, 18, 18);
+        p.line(9, 3, 9, 21); p.line(15, 3, 15, 21);
+        p.line(3, 9, 21, 9); p.line(3, 15, 21, 15);
+        break;
+    case Icon::Edges:
+        p.fillRect(5, 9, 11, 11, tinted ? Fade(col::accent, 0.25f) : soft);
+        p.rect(5, 9, 11, 11);
+        p.line(5, 9, 9, 5); p.line(16, 9, 20, 5); p.line(9, 5, 20, 5); p.line(20, 5, 20, 16); p.line(16, 20, 20, 16);
+        break;
+    case Icon::Theme: {
+        p.circle(12, 12, 9);
+        DrawCircleSector(p.p(12, 12), 9 * s, 0, 180, 24, c);
+        break;
+    }
     case Icon::Cut:
+        if (tinted) p.fillRect(4, 4, 16, 16, Fade(tint, 0.18f));
         p.rect(4, 4, 16, 16);
         { Pen rr = p; rr.c = {210, 60, 50, 255}; rr.line(8, 12, 16, 12); }
         break;

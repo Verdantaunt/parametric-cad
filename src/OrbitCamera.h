@@ -31,6 +31,9 @@ public:
     void setView(Vector3 target, float yawDeg, float pitchDeg, float distance);
     Vector3 target() const { return m_target; }
 
+    // Zoom by a factor (<1 moves closer), keeping the direction.
+    void zoom(float factor);
+
 private:
     void recalculatePosition();
 
