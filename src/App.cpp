@@ -495,6 +495,7 @@ void App::beginChange() {
 void App::rebuild() {
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
+    g_previewShell = editingFaces() ? m_featureId : -1;
     m_build = buildModel(m_doc);
     uploadPart(m_part, m_build.tris, m_shader);
 }
@@ -685,7 +686,7 @@ void App::startCopy(FeatureType type) {
     if (m_mode == Mode::Sketch) finishSketch();
     const Feature* src = m_doc.find(m_selectedFeature);
     int srcId = 0;  // 0 = the whole part
-    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet) srcId = src->id;
+    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell) srcId = src->id;
     else if (m_build.empty) {
         message("Make a solid first, then Pattern or Mirror copies it");
         return;
@@ -783,12 +784,13 @@ void App::createFeature(int sketchId, int shapeId) {
 
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
-    if (f.type == FeatureType::EdgeFillet) {
+    if (f.type == FeatureType::EdgeFillet || f.type == FeatureType::BodyShell) {
+        bool shell = f.type == FeatureType::BodyShell;
         m_focusField = 1;
         char buf[32];
-        std::snprintf(buf, sizeof(buf), "%g", f.edgeSize);
+        std::snprintf(buf, sizeof(buf), "%g", shell ? f.wall : f.edgeSize);
         m_fieldBuf   = buf;
-        if (auto it = f.exprs.find("edgeSize"); it != f.exprs.end()) m_fieldBuf = it->second;
+        if (auto it = f.exprs.find(shell ? "wall" : "edgeSize"); it != f.exprs.end()) m_fieldBuf = it->second;
         m_fieldFresh = true;
         m_focusFrame = m_frame;
         return;
@@ -811,6 +813,36 @@ void App::focusMainField(const Feature& f) {
 bool App::editingEdges() const {
     const Feature* f = m_doc.find(m_featureId);
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::EdgeFillet;
+}
+
+bool App::editingFaces() const {
+    const Feature* f = m_doc.find(m_featureId);
+    return m_mode == Mode::EditFeature && f && f->type == FeatureType::BodyShell;
+}
+
+bool App::sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const {
+    return Vector3DotProduct(f.n1, n) > 0.999f && std::fabs(Vector3DotProduct(Vector3Subtract(p, f.a), f.n1)) < 1e-3f;
+}
+
+void App::startBodyShell() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.empty) { message("Make a solid first, then hollow it out"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id   = m_doc.nextId++;
+    f.type = FeatureType::BodyShell;
+    f.name = m_doc.newName(f.type);
+    f.wall = 2;
+    m_doc.features.push_back(f);
+    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    focusMainField(f);
 }
 
 void App::startEdgeFillet(bool chamfer) {
@@ -878,7 +910,7 @@ void App::editFeature(int id) {
     Feature* f = m_doc.find(id);
     if (!f) return;
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
-    if (f->type == FeatureType::EdgeFillet) m_edgeBuild = buildModelBefore(m_doc, id);
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell) m_edgeBuild = buildModelBefore(m_doc, id);
     enterModel();
     m_undo.push_back(m_doc);  // so Cancel can restore
     m_redo.clear();
@@ -900,8 +932,10 @@ void App::finishFeature(bool keep) {
         updateTitle();
     }
     int id = m_featureId;
+    bool wasShell = editingFaces();
     enterModel();
     m_selectedFeature = keep ? id : -1;
+    if (keep && wasShell) rebuild();  // the shell was a rough preview while editing; build it properly
 }
 
 void App::deleteFeature(int id) {
@@ -1284,6 +1318,17 @@ void App::updateHover() {
         break;
     case Mode::EditFeature:
         m_hoverEdge = -1;
+        m_hoverFace = -1;
+        if (editingFaces()) {
+            Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+            float best = 1e30f;
+            for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
+                const Triangle3& t = m_edgeBuild.tris[k];
+                RayCollision hit = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
+                if (!hit.hit) hit = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
+                if (hit.hit && hit.distance < best) { best = hit.distance; m_hoverFace = (int)k; }
+            }
+        }
         if (editingEdges()) {
             // nearest edge on screen, within a few pixels
             Vector2 mouse = GetMousePosition();
@@ -1373,6 +1418,19 @@ void App::handleViewportClick() {
         m_measurePts.push_back(m_measureHover);
         break;
     case Mode::EditFeature: {
+        if (editingFaces()) {
+            if (m_hoverFace < 0) break;
+            const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
+            Feature* f = m_doc.find(m_featureId);
+            bool removed = false;
+            for (size_t i = 0; i < f->edges.size(); i++)
+                if (sameFace(f->edges[i], t.a, t.normal)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
+            if (!removed) f->edges.push_back({t.a, t.a, t.normal, {0, 0, 0}});
+            m_dirty = true;
+            rebuild();
+            focusMainField(*f);
+            break;
+        }
         if (!editingEdges() || m_hoverEdge < 0) break;
         if (Vector3Length(m_edgeBuild.edgeNormals[m_hoverEdge].first) < 0.5f) break;
         if (!m_edgeBuild.edgeConvex[m_hoverEdge]) { message("Only outside edges can be rounded for now"); break; }

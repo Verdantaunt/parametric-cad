@@ -865,7 +865,8 @@ void App::drawToolbar() {
             extOk ? modifyExtrude(0) : startEdgeFillet(false);
         if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel edges: click the straight edges of the part.\n(With an extrude selected: bevel its ends.)", chamferOn, partOk))
             extOk ? modifyExtrude(1) : startEdgeFillet(true);
-        if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the selected extrude.", false, extOk)) modifyExtrude(2);
+        if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the part: pick faces to leave open.\n(With an extrude selected: shell only that.)", editingFaces(), partOk))
+            extOk ? modifyExtrude(2) : startBodyShell();
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::EditFeature) finishFeature(true);
             enterModel();
@@ -1103,7 +1104,8 @@ void App::drawTimelineStrip() {
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
-                : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet) : Icon::Mirror;
+                : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
+                : f.type == FeatureType::BodyShell ? Icon::Shell : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1476,6 +1478,12 @@ void App::drawPropertiesBody(float x) {
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+        } else if (f->type == FeatureType::BodyShell) {
+            panelNumber(1, "Wall (mm)", f->wall);
+            std::string t = std::to_string(f->edges.size()) + (f->edges.size() == 1 ? " open face" : " open faces") +
+                            ". Click flat faces of the part to leave them open (click again to close). No faces: a closed hollow part.";
+            panelText(t.c_str(), kSubtle);
+            if (!f->edges.empty() && panelButton("Close all faces")) { f->edges.clear(); rebuild(); }
         } else if (f->type == FeatureType::EdgeFillet) {
             panelNumber(1, f->edgeChamfer ? "Distance (mm)" : "Radius (mm)", f->edgeSize);
             int ch = f->edgeChamfer ? 1 : 0;
@@ -1507,7 +1515,7 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Axis", "X axis", "Y axis", axis)) f->axis = axis;
         }
         int op = f->cut ? 1 : 0;
-        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
+        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
         if (f->type == FeatureType::Extrude) {
             DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
             m_panelY += 8;
@@ -1704,6 +1712,9 @@ void App::drawPropertiesBody(float x) {
         if (f->type == FeatureType::Sketch) {
             std::string t = "Sketch on " + f->planeName + ", " + std::to_string(f->shapes.size()) + " shape(s)";
             panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::BodyShell) {
+            std::string t = "Shell, " + fmt(f->wall) + " mm wall, " + std::to_string(f->edges.size()) + " open face(s)";
+            panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::EdgeFillet) {
             std::string t = std::string(f->edgeChamfer ? "Chamfer " : "Fillet ") + std::to_string(f->edges.size()) + " edge(s), " +
                             fmt(f->edgeSize) + " mm";
@@ -1745,7 +1756,8 @@ void App::drawStatus() {
     case Mode::PickPlane:   hint = "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
-        hint = editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
+        hint = editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
+             : editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
         break;
     case Mode::Measure:     hint = "Click two points. Esc: done."; break;
@@ -1866,6 +1878,25 @@ void App::draw() {
     else if (m_showGrid) drawGrid(topPlane(), 200, false);
 
     if (!m_partHidden) drawPart();
+    if (editingFaces()) {
+        // open faces in blue, the face under the mouse in orange (drawn on the part as it was before the shell)
+        rlDrawRenderBatchActive();
+        const Feature* f = m_doc.find(m_featureId);
+        const Triangle3* hov = m_hoverFace >= 0 && m_hoverFace < (int)m_edgeBuild.tris.size() ? &m_edgeBuild.tris[m_hoverFace] : nullptr;
+        EdgeRef hf = hov ? EdgeRef{hov->a, hov->a, hov->normal, {}} : EdgeRef{};
+        for (const Triangle3& t : m_edgeBuild.tris) {
+            bool picked = false;
+            if (f) for (const EdgeRef& e : f->edges) if (sameFace(e, t.a, t.normal)) picked = true;
+            bool hovered = hov && sameFace(hf, t.a, t.normal);
+            if (!picked && !hovered) continue;
+            Color c = hovered ? Color{kHighlight.r, kHighlight.g, kHighlight.b, 110} : Color{40, 140, 255, 90};
+            Vector3 lift = Vector3Scale(t.normal, pixelSize() * 0.5f);
+            Vector3 a = Vector3Add(t.a, lift), b = Vector3Add(t.b, lift), cc = Vector3Add(t.c, lift);
+            DrawTriangle3D(a, b, cc, c);
+            DrawTriangle3D(a, cc, b, c);
+        }
+        rlDrawRenderBatchActive();
+    }
     if (editingEdges()) {
         // picked edges in blue, the one under the mouse in orange
         rlDrawRenderBatchActive();

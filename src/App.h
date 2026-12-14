@@ -149,6 +149,9 @@ private:
     void    startEdgeFillet(bool chamfer);
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
     bool    editingEdges() const;
+    void    startBodyShell();
+    bool    editingFaces() const;                // picking open faces for a shell
+    bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
     void renameParameter(const std::string& from, const std::string& to);
     void beginPanel(float x, float y, float w, const char* title);
     bool panelNumber(int id, const char* label, float& value);
@@ -194,6 +197,7 @@ private:
     std::vector<SketchConstraint> m_lineCons;
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;
+    int                  m_hoverFace = -1;   // triangle of m_edgeBuild under the mouse
     int                  m_relShape = -1, m_relSeg = -1;     // equal/parallel: first line picked
     ConstraintType       m_relType = ConstraintType::Equal;  // rules picked up while drawing (typed lengths, flat/upright lines)
     bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through

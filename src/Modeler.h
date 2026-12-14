@@ -18,5 +18,7 @@ struct BuildResult {
 };
 
 BuildResult buildModel(const Document& doc);
+// The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
+extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges).
 BuildResult buildModelBefore(const Document& doc, int beforeId);

@@ -703,6 +703,49 @@ BuildResult buildModelBefore(const Document& doc, int beforeId) {
     return buildModel(d);
 }
 
+int g_previewShell = -1;
+
+// The hollow to cut out of `part` for a shell. Shrinking a whole part (Minkowski difference with a
+// ball) takes seconds on bigger parts, so the last few results are kept and reused while the part
+// in front of the shell stays the same.
+static Manifold shellCutter(const Manifold& part, float wall, const std::vector<EdgeRef>& faces, int segs, std::string& error) {
+    struct Entry {
+        std::vector<double> key;
+        Manifold            cut;
+    };
+    static std::vector<Entry> cache;
+    manifold::Box bb = part.BoundingBox();
+    std::vector<double> key = {(double)part.NumVert(), (double)part.NumTri(), part.Volume(), part.SurfaceArea(),
+                               bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z, wall, (double)segs};
+    for (const EdgeRef& e : faces)
+        for (double v : {e.a.x, e.a.y, e.a.z, e.n1.x, e.n1.y, e.n1.z}) key.push_back(v);
+    for (const Entry& c : cache)
+        if (c.key == key) return c.cut;
+
+    // The inside is the part shrunk by the wall thickness.
+    Manifold inner = part.MinkowskiDifference(Manifold::Sphere(wall, segs));
+    if (inner.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
+    // Open faces: push the inside out through each picked face, so the face is removed.
+    manifold::vec3 diag = bb.max - bb.min;
+    double reach = std::sqrt(diag.x * diag.x + diag.y * diag.y + diag.z * diag.z) + wall * 2;
+    std::vector<Manifold> cuts{inner};
+    for (const EdgeRef& face : faces) {  // for shells, edges hold open faces: a = point, n1 = normal
+        Vector3 n = face.n1;
+        if (Vector3Length(n) < 0.5f) continue;
+        n = Vector3Normalize(n);
+        // a thin rod along n, swept over the inside
+        Vector3 x = std::fabs(n.x) < 0.9f ? Vector3{1, 0, 0} : Vector3{0, 1, 0};
+        x = Vector3Normalize(Vector3CrossProduct(x, n));
+        Vector3 y = Vector3CrossProduct(n, x);
+        Manifold rod = Manifold::Cylinder(reach, wall * 0.01, wall * 0.01, 4).Transform(frame(x, y, n, Vector3{0, 0, 0}));
+        cuts.push_back(inner.MinkowskiSum(rod));
+    }
+    Manifold cut = Manifold::BatchBoolean(cuts, manifold::OpType::Add);
+    cache.push_back({key, cut});
+    if (cache.size() > 6) cache.erase(cache.begin());
+    return cut;
+}
+
 BuildResult buildModel(const Document& doc) {
     BuildResult r;
     r.errors.resize(doc.features.size());
@@ -729,6 +772,17 @@ BuildResult buildModel(const Document& doc) {
             solids[f.id] = {copies, it->second.cut};
             if (it->second.cut) part = part - copies;
             else part = part + copies;
+            continue;
+        }
+        if (f.type == FeatureType::BodyShell) {
+            if (part.IsEmpty()) { r.errors[i] = "Nothing to hollow out yet"; continue; }
+            float wall = std::max(0.05f, f.wall);
+            int segs = f.id == g_previewShell ? 8 : 16;  // rougher (faster) while its dialog is open
+            std::string error;
+            Manifold cut = shellCutter(part, wall, f.edges, segs, error);
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            solids[f.id] = {cut, true};
+            part = part - cut;
             continue;
         }
         if (f.type == FeatureType::EdgeFillet) {

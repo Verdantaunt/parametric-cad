@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.15.0
+
+**Shell any part**
+
+- **Shell** (SOLID → MODIFY) now hollows out the whole part, whatever shape it is: lofts, sweeps, fillets, text and all. Click Shell with nothing selected, type the wall thickness, and click the flat faces you want to leave open (they light up blue; click again to close one). With no faces picked you get a closed, hollow part.
+  - Good for boxes, cups and enclosures: make the outside shape, round the edges, then shell it from the top face.
+  - Inside corners come out rounded by the wall thickness, outside corners stay as they are.
+  - Big parts can take a few seconds to shell. While the dialog is open it uses a quicker, rougher preview, and the full version is built when you press OK. Results are remembered, so later edits further down the timeline stay fast.
+- With an extrude selected, Shell still shells only that extrude, like before.
+
 ## v0.14.0
 
 **Copy the whole part, and tangent arcs**
