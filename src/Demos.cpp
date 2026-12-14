@@ -3,8 +3,10 @@
 
 #include "Demos.h"
 #include "Modeler.h"
+#include "SketchEdit.h"
 
 #include <cmath>
+#include <cstdio>
 
 Shape makeRect(int id, Vector2 pos, float w, float h, float r) {
     Shape s;
@@ -311,6 +313,41 @@ Document makeDemo(int n) {
         }
         doc.features.push_back(f);
         doc.features.push_back(g);
+    }
+    if (n == 11) {
+        // A tab with a round end, made the way you would by hand: a rectangle and a circle, trimmed
+        // where they overlap, so the leftover lines and arc close one outline. Then extruded.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top";
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-30, -10}, 40, 20));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {10, 0}, 24));
+        auto trim = [&](int id, Vector2 p) {
+            TrimResult t = trimAt(s1, id, p);
+            if (!t.ok) return;
+            for (size_t i = 0; i < s1.shapes.size(); i++)
+                if (s1.shapes[i].id == id) { s1.shapes.erase(s1.shapes.begin() + i); break; }
+            for (size_t k = 0; k < t.keep.size(); k++) {
+                Shape s = t.keep[k];
+                if (k > 0) s.id = s1.nextShapeId++;
+                s1.shapes.push_back(s);
+            }
+        };
+        trim(1, {10, 0});   // the rectangle's right side, inside the circle
+        trim(1, {8, 10});   // the ends of its top and bottom inside the circle
+        trim(1, {8, -10});
+        trim(2, {-2, 0});   // the circle's left part, inside the rectangle
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {10, 0}, 8));  // and a hole in the round end
+        doc.features.push_back(s1);
+        const auto& regs = sketchRegions(s1);
+        int biggest = -1;
+        float area = 0;
+        for (const SketchRegion& r : regs)
+            if (std::fabs(signedArea(r.shape.pts)) > area) { area = std::fabs(signedArea(r.shape.pts)); biggest = r.shape.id; }
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
+        e1.sketchId = s1.id; e1.shapeId = biggest; e1.distance = 6;
+        doc.features.push_back(e1);
     }
     return doc;
 }

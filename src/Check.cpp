@@ -1,4 +1,5 @@
 #include "Check.h"
+#include "SketchEdit.h"
 #include "Demos.h"
 #include "MeshImport.h"
 #include "Modeler.h"
@@ -376,6 +377,81 @@ int checkPressPull() {
     return ok ? 0 : 1;
 }
 
+// Sketch regions and trim.
+int checkRegionsAndTrim() {
+    int fails = 0;
+    auto line = [](int id, Vector2 a, Vector2 b) { Shape s; s.id = id; s.pts = {a, b}; return s; };
+    auto report = [&](bool ok, const char* name, const std::string& what) {
+        std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", name, what.c_str());
+        if (!ok) fails++;
+    };
+    char buf[200];
+    {   // four separate lines make a 20 x 10 box; extrude it 5 mm
+        Document doc;
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+        sk.shapes = {line(1, {0, 0}, {20, 0}), line(2, {20, 0}, {20, 10}), line(3, {20, 10}, {0, 10}), line(4, {-3, 10}, {0, -3})};
+        sk.shapes[3].pts = {{0, 13}, {0, -3}};  // sticks out past both corners
+        sk.nextShapeId = 5;
+        const auto& regs = sketchRegions(sk);
+        float area = regs.size() == 1 ? std::fabs(signedArea(regs[0].shape.pts)) : 0;
+        int rid = regs.size() == 1 ? regs[0].shape.id : -1;
+        doc.features.push_back(sk);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = sk.id; e.shapeId = rid; e.distance = 5;
+        doc.features.push_back(e);
+        Stats st = measure(doc);
+        std::snprintf(buf, sizeof buf, "%zu region(s), area %.1f, extruded %.1f mm3 (want 1, 200, 1000)", regs.size(), area, st.volume);
+        report(regs.size() == 1 && std::fabs(area - 200) < 0.01f && std::fabs(st.volume - 1000) < 0.1 && st.errors.empty() && st.openEdges == 0, "region-from-lines", buf);
+    }
+    {   // a line across a closed rectangle splits it in two
+        Feature sk;
+        sk.id = 7; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {makeRect(1, {0, 0}, 20, 20), line(2, {10, -5}, {10, 25})};
+        const auto& regs = sketchRegions(sk);
+        float a0 = regs.size() == 2 ? std::fabs(signedArea(regs[0].shape.pts)) : 0, a1 = regs.size() == 2 ? std::fabs(signedArea(regs[1].shape.pts)) : 0;
+        Polygon2 outer; std::vector<Polygon2> holes;
+        bool rectOk = regionFor(sk, 1, outer, holes) && holes.empty();
+        std::snprintf(buf, sizeof buf, "%zu region(s), %.1f + %.1f, rectangle has %zu hole(s) (want 2, 200 + 200, 0)", regs.size(), a0, a1, holes.size());
+        report(regs.size() == 2 && std::fabs(a0 - 200) < 0.01f && std::fabs(a1 - 200) < 0.01f && rectOk, "region-split-rect", buf);
+    }
+    {   // trim the top half off a circle crossed by a line: a half circle region is left
+        Feature sk;
+        sk.id = 8; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {makeCircle(1, {0, 0}, 20), line(2, {-15, 0}, {15, 0})};
+        sk.nextShapeId = 3;
+        TrimResult t = trimAt(sk, 1, {0, 10});
+        bool ok = t.ok && t.keep.size() == 1 && t.keep[0].pts.size() >= 2;
+        if (ok) {
+            sk.shapes[0] = t.keep[0];
+            Vector2 a = t.keep[0].pts.front(), b = t.keep[0].pts.back();
+            ok = std::fabs(std::fabs(a.x) - 10) < 0.05f && std::fabs(a.y) < 0.05f && std::fabs(std::fabs(b.x) - 10) < 0.05f && std::fabs(b.y) < 0.05f;
+        }
+        const auto& regs = sketchRegions(sk);
+        float area = regs.size() == 1 ? std::fabs(signedArea(regs[0].shape.pts)) : 0;
+        std::snprintf(buf, sizeof buf, "kept %zu piece(s), half circle region %.1f (want 1, 157.1)", t.keep.size(), area);
+        report(ok && regs.size() == 1 && std::fabs(area - 157.08f) < 0.5f, "trim-circle", buf);
+        // and trim the line ends that stick out
+        TrimResult t2 = trimAt(sk, 2, {-13, 0});
+        float len = 0;
+        for (const Shape& s : t2.keep) len += Vector2Distance(s.pts.front(), s.pts.back());
+        std::snprintf(buf, sizeof buf, "kept %zu piece(s), %.2f mm of line (want 1, 25)", t2.keep.size(), len);
+        report(t2.ok && t2.keep.size() == 1 && std::fabs(len - 25) < 0.01f, "trim-line-end", buf);
+    }
+    {   // trim one side off a rectangle with nothing crossing it: three sides stay
+        Feature sk;
+        sk.id = 9; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {makeRect(1, {0, 0}, 20, 10)};
+        TrimResult t = trimAt(sk, 1, {10, 0});
+        float len = 0;
+        if (t.keep.size() == 1)
+            for (size_t i = 0; i + 1 < t.keep[0].pts.size(); i++) len += Vector2Distance(t.keep[0].pts[i], t.keep[0].pts[i + 1]);
+        std::snprintf(buf, sizeof buf, "kept %zu piece(s), %.1f mm long (want 1, 40)", t.keep.size(), len);
+        report(t.ok && t.keep.size() == 1 && !t.keep[0].closed && std::fabs(len - 40) < 0.01f, "trim-rect-side", buf);
+    }
+    return fails;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -475,6 +551,7 @@ int runCheck(int argc, char** argv) {
     failures += checkCurvedFillet();
     failures += checkLayFlat();
     failures += checkPressPull();
+    failures += checkRegionsAndTrim();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

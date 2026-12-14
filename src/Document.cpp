@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "SketchEdit.h"
 #include "MeshImport.h"
 #include "raymath.h"
 #include "TextOutline.h"
@@ -616,10 +617,24 @@ void updateAttachedPlanes(Document& doc) {
     }
 }
 
+// Inside and not touching: every point of `inner` is inside `outer` and clear of its sides.
+static bool strictlyInside(const Polygon2& inner, const Polygon2& outer) {
+    if (!polygonInsidePolygon(inner, outer)) return false;
+    for (Vector2 p : inner)
+        for (size_t k = 0; k < outer.size(); k++) {
+            Vector2 a = outer[k], ab = Vector2Subtract(outer[(k + 1) % outer.size()], a);
+            float t = Clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-12f), 0, 1);
+            if (Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))) < 2e-3f) return false;
+        }
+    return true;
+}
+
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes) {
     const Shape* target = nullptr;
     for (const Shape& s : sketch.shapes)
         if (s.id == shapeId) target = &s;
+    const SketchRegion* region = target ? nullptr : findRegion(sketch, shapeId);
+    if (region) target = &region->shape;
     if (!target || !isProfile(*target)) return false;
     holes.clear();
     if (target->type == ShapeType::Text) {
@@ -659,7 +674,12 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
             continue;
         }
         Polygon2 o = shapeOutline(s);
-        if (polygonInsidePolygon(o, outer)) inside.push_back(o);
+        if (region ? strictlyInside(o, outer) : polygonInsidePolygon(o, outer)) inside.push_back(o);
+    }
+    // Areas closed by separate lines count too, when they sit clear inside (not sharing a side).
+    for (const SketchRegion& r : sketchRegions(sketch)) {
+        if (r.shape.id == shapeId || (!region && !r.openOnly)) continue;
+        if (strictlyInside(r.shape.pts, outer)) inside.push_back(r.shape.pts);
     }
     for (size_t j = 0; j < inside.size(); j++) {
         bool nested = false;

@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "SketchEdit.h"
 #include "Demos.h"
 #include "MeshImport.h"
 #include "SvgImport.h"
@@ -334,6 +335,12 @@ int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
         float a = std::fabs(signedArea(o));
         if (a < bestArea) { bestArea = a; best = s.id; }
     }
+    if (profilesOnly)  // areas closed by separate lines and arcs
+        for (const SketchRegion& r : sketchRegions(sketch)) {
+            if (!pointInPolygon(p, r.shape.pts)) continue;
+            float a = std::fabs(signedArea(r.shape.pts));
+            if (a < bestArea - 1e-4f) { bestArea = a; best = r.shape.id; }
+        }
     if (best >= 0) return best;
     float tol = pixelSize() * 6.0f;
     for (const Shape& s : sketch.shapes) {
@@ -362,6 +369,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         bool closed = false;
         for (const Shape& s : f.shapes)
             if (s.id == id) closed = isProfile(s);
+        if (id >= kRegionIdBase) closed = true;
         bool pathPick = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_loftFirstSketch >= 0;
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
@@ -606,6 +614,7 @@ void App::startFeature(FeatureType type) {
             int closedCount = 0;
             for (const Shape& sh : s->shapes)
                 if (isProfile(sh)) { closedCount++; shapeId = sh.id; }
+            for (const SketchRegion& r : sketchRegions(*s)) { closedCount++; shapeId = r.shape.id; }
             if (closedCount == 1) sketchId = s->id;
         }
     }
@@ -1720,6 +1729,33 @@ void App::sketchCommit(bool fromEnter) {
         rebuild();
         return;
     }
+    case SketchTool::Trim: {
+        if (fromEnter) return;
+        if (m_trimShape < 0) { message("Click the piece of a line, arc or circle to cut away"); return; }
+        TrimResult t = trimAt(*sk, m_trimShape, m_mouseRaw2D);
+        if (!t.ok) { message("That shape can't be trimmed"); return; }
+        beginChange();
+        sk = currentSketch();
+        int id = m_trimShape;
+        size_t at = 0;
+        for (size_t i = 0; i < sk->shapes.size(); i++)
+            if (sk->shapes[i].id == id) { at = i; sk->shapes.erase(sk->shapes.begin() + i); break; }
+        for (size_t k = 0; k < t.keep.size(); k++) {
+            Shape s = t.keep[k];
+            if (k > 0) s.id = sk->nextShapeId++;
+            sk->shapes.insert(sk->shapes.begin() + std::min(at + k, sk->shapes.size()), s);
+        }
+        for (size_t i = 0; i < sk->dims.size();)  // its points moved: dimensions on it go
+            if (sk->dims[i].shapeA == id || sk->dims[i].shapeB == id) sk->dims.erase(sk->dims.begin() + i);
+            else i++;
+        if (m_selectedShape == id) m_selectedShape = -1;
+        m_trimShape = -1;
+        m_trimPreview.clear();
+        m_dirty = true;
+        rebuild();
+        message(t.keep.empty() ? "Removed the whole shape (nothing crosses it)" : "Trimmed");
+        return;
+    }
     case SketchTool::Fillet: {
         if (fromEnter) return;
         Shape* s = nullptr;
@@ -1939,6 +1975,18 @@ void App::updateHover() {
     case Mode::Sketch:
         if (m_tool == SketchTool::Select)
             if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouseRaw2D);
+        if (m_tool == SketchTool::Trim) {
+            m_trimShape = -1;
+            m_trimPreview.clear();
+            if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) {
+                m_trimShape = trimPick(*sk, m_mouseRaw2D, pixelSize() * 8);
+                if (m_trimShape >= 0) {
+                    TrimResult t = trimAt(*sk, m_trimShape, m_mouseRaw2D);
+                    if (t.ok) m_trimPreview = t.removed;
+                    else m_trimShape = -1;
+                }
+            }
+        }
         if (m_tool == SketchTool::Fillet) {
             m_cornerShape = m_cornerVertex = -1;
             if (Feature* sk = currentSketch()) {
@@ -2238,6 +2286,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Text);
         if (IsKeyPressed(KEY_J)) setSketchTool(SketchTool::Project);
         if (IsKeyPressed(KEY_D)) setSketchTool(SketchTool::Fillet);
+        if (IsKeyPressed(KEY_Y)) setSketchTool(SketchTool::Trim);
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_X)) toggleConstruction();
         if (IsKeyPressed(KEY_I)) startSketchMirror();

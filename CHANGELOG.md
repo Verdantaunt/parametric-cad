@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.42.0
+
+**Trim, and outlines from separate lines**
+
+- New **Trim** tool in the sketch (**Y**, under MODIFY). Hover over a piece of a line, arc, circle or rectangle: the part that would go turns red, from where the mouse is to the nearest points where other shapes cross it (or to the next corner). Click to cut it away. A shape nothing crosses goes completely.
+- Separate lines, arcs and curves that meet or cross now make closed areas you can extrude, revolve or cut, just like a rectangle or circle. Draw four lines that meet at the corners, or a line across a circle, and click the area you want.
+- Together that is the normal CAD way to draw odd outlines: draw a rectangle and a circle overlapping, trim the bits inside each other, and extrude the shape that is left. A line across a rectangle splits it into two areas you can pick one by one.
+- New example: `--demo11`, a tab with a round end drawn exactly like that.
+
 ## v0.41.0
 
 **Press pull**

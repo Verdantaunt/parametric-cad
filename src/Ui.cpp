@@ -558,6 +558,15 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(16.5f, 5.5f, 1, 0.4f);
         break;
     }
+    case Icon::Trim: {
+        // two crossing lines, one end beyond the crossing cut away (dashed, blue scissors cut)
+        p.line(3, 20, 21, 4);
+        p.line(3, 8, 12, 12);
+        Pen b = p; b.c = blue;
+        b.line(14, 13, 16, 14); b.line(18, 15, 20, 16);
+        b.line(15, 18, 19, 11);
+        break;
+    }
     case Icon::PressPull: {
         // a block with its top face lifted, a blue arrow pulling it up
         p.line(3, 14, 11, 18); p.line(11, 18, 19, 14); p.line(3, 14, 3, 19); p.line(19, 14, 19, 19);

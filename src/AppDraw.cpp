@@ -1,6 +1,7 @@
 // Drawing: the 3D view, the toolbar, the timeline, the properties panel and small widgets.
 
 #include "App.h"
+#include "SketchEdit.h"
 #include "Ui.h"
 
 #include "raymath.h"
@@ -1121,6 +1122,8 @@ void App::drawToolbar() {
         if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, m_selectedShape >= 0 || m_tool == SketchTool::Pattern))
             startSketchPattern();
         if (tool(26, Icon::Delete, "Delete", "Delete the selected shape  (Del)", false, m_selectedShape >= 0)) deleteSelectedShape();
+        if (tool(72, Icon::Trim, "Trim", "Trim  (Y)\nClick a piece of a line, arc or circle to cut it\nback to where it crosses other shapes.\nAreas closed by separate lines can be extruded.", m_tool == SketchTool::Trim))
+            setSketchTool(SketchTool::Trim);
         groupEnd(g, "MODIFY");
         g = groupStart();
         if (tool(27, Icon::Extrude, "Extrude", "Extrude  (E)", false)) startFeature(FeatureType::Extrude);
@@ -2446,6 +2449,9 @@ void App::drawStatus() {
         case SketchTool::Project:
             hint = "Click a flat face of the part: its outline (and holes) become shapes in this sketch.";
             break;
+        case SketchTool::Trim:
+            hint = "Click the piece of a line, arc or circle to cut away (shown in red). It stops where other shapes cross it.";
+            break;
         case SketchTool::Fillet:
             hint = "Click a corner of a line shape to round it. Set the radius in the panel.";
             break;
@@ -2550,6 +2556,15 @@ void App::draw() {
     else if (m_showGrid) drawGrid(topPlane(), 200, false);
 
     drawPart();
+    if (m_mode == Mode::Sketch && m_tool == SketchTool::Trim && m_trimPreview.size() >= 2)
+        if (const Feature* sk = currentSketch()) {
+            rlDrawRenderBatchActive();
+            rlDisableDepthTest();
+            for (size_t i = 0; i + 1 < m_trimPreview.size(); i++)
+                DrawCylinderEx(sk->plane.to3D(m_trimPreview[i]), sk->plane.to3D(m_trimPreview[i + 1]), pixelSize() * 2.0f, pixelSize() * 2.0f, 4, Color{230, 40, 40, 255});
+            rlDrawRenderBatchActive();
+            rlEnableDepthTest();
+        }
     if (m_mode == Mode::Sketch && m_tool == SketchTool::Fillet && m_cornerShape >= 0)
         if (const Feature* sk = currentSketch())
             for (const Shape& s : sk->shapes)
