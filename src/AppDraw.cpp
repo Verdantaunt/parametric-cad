@@ -299,14 +299,20 @@ void App::polylineConstraints(Shape& s) {
         }
         float bx = fr.x + fr.width + 4;
         struct Rule { ConstraintType t; const char* label; const char* tip; float w; };
-        Rule rules[5] = {{ConstraintType::Horizontal, "H", "Horizontal: keep this line flat", 22},
+        Rule rules[6] = {{ConstraintType::Horizontal, "H", "Horizontal: keep this line flat", 22},
                          {ConstraintType::Vertical, "V", "Vertical: keep this line upright", 22},
                          {ConstraintType::Perpendicular, "90\xC2\xB0", "Square to the line before it", 30},
                          {ConstraintType::Equal, "=", "Equal length: click here, then = on another line", 22},
-                         {ConstraintType::Parallel, "//", "Parallel: click here, then // on another line", 22}};
+                         {ConstraintType::Parallel, "//", "Parallel: click here, then // on another line", 22},
+                         {ConstraintType::Tangent, "T", "Tangent: bend the arc so it flows smoothly\nfrom the segment before it", 20}};
         for (const Rule& r : rules) {
             bool relation = r.t == ConstraintType::Equal || r.t == ConstraintType::Parallel;
-            bool enabled = r.t != ConstraintType::Perpendicular || seg > 0 || s.closed;
+            bool enabled = (r.t != ConstraintType::Perpendicular && r.t != ConstraintType::Tangent) || seg > 0 || s.closed;
+            if (r.t == ConstraintType::Tangent && enabled) {
+                int prev = seg > 0 ? seg - 1 : nseg - 1;
+                auto bulgeAt = [&](int k) { return k < (int)s.bulges.size() ? s.bulges[k] : 0.0f; };
+                enabled = bulgeAt(seg) != 0.0f || bulgeAt(prev) != 0.0f;  // needs an arc on one side
+            }
             SketchConstraint* c = nullptr;
             for (SketchConstraint& o : s.cons)
                 if (o.type == r.t && (o.seg == seg || (relation && o.seg2 == seg))) c = &o;
@@ -335,7 +341,7 @@ void App::polylineConstraints(Shape& s) {
                 } else {
                     // H and V on one line can't both hold
                     ConstraintType other = r.t == ConstraintType::Horizontal ? ConstraintType::Vertical : ConstraintType::Horizontal;
-                    if (r.t != ConstraintType::Perpendicular)
+                    if (r.t != ConstraintType::Perpendicular && r.t != ConstraintType::Tangent)
                         for (size_t i = 0; i < s.cons.size(); i++)
                             if (s.cons[i].type == other && s.cons[i].seg == seg) { s.cons.erase(s.cons.begin() + i); break; }
                     s.cons.push_back({r.t, seg, 0});
@@ -820,8 +826,7 @@ void App::drawToolbar() {
         if (tool(30, Icon::Finish, "Finish Sketch", "Finish Sketch  (Enter)", false)) finishSketch();
         groupEnd(g, "FINISH");
     } else {
-        bool copyOk = m_selectedFeature >= 0 && m_doc.find(m_selectedFeature) &&
-                      m_doc.find(m_selectedFeature)->type != FeatureType::Sketch;
+        bool copyOk = !m_build.empty;
         float g = groupStart();
         if (tool(40, Icon::Sketch, "Sketch", "Create Sketch  (K)\nPick a plane or a flat face.", m_mode == Mode::PickPlane)) startSketch();
         groupEnd(g, "SKETCH");
@@ -836,8 +841,8 @@ void App::drawToolbar() {
         if (tool(55, Icon::Sweep, "Sweep", "Sweep\nSlide a shape along a path: pipes, handles, rails.\nClick the shape, then the path (a line or arcs).", sweepOn)) startFeature(FeatureType::Sweep);
         bool holeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Hole;
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
-        if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Pattern);
-        if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Mirror);
+        if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Pattern);
+        if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE");
         g = groupStart();
         const Feature* selF = m_doc.find(m_selectedFeature);
@@ -1438,8 +1443,9 @@ void App::drawPropertiesBody(float x) {
         beginPanel(x, kToolbarH, kPanelW, f->name.c_str());
         if (f->type == FeatureType::Pattern || f->type == FeatureType::Mirror) {
             const Feature* src = m_doc.find(f->sourceId);
-            std::string t = std::string("Copies ") + (src ? src->name : "?");
+            std::string t = f->sourceId == 0 ? std::string("Copies the whole part") : std::string("Copies ") + (src ? src->name : "?");
             panelText(t.c_str(), kSubtle);
+            if (f->sourceId == 0) panelText("Tip: select a feature in the timeline first to copy only that one.", kSubtle);
             if (f->type == FeatureType::Pattern) {
                 float cnt = (float)f->count;
                 if (panelNumber(1, "Count", cnt)) { f->count = std::max(1, (int)std::lround(cnt)); rebuild(); }
@@ -1704,7 +1710,7 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Pattern || f->type == FeatureType::Mirror) {
             const Feature* src = m_doc.find(f->sourceId);
-            std::string t = std::string(f->type == FeatureType::Pattern ? "Pattern of " : "Mirror of ") + (src ? src->name : "?");
+            std::string t = std::string(f->type == FeatureType::Pattern ? "Pattern of " : "Mirror of ") + (f->sourceId == 0 ? std::string("the whole part") : src ? src->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
         } else {
             const Feature* sk = m_doc.find(f->sketchId);
@@ -2002,8 +2008,8 @@ void App::draw() {
                     }
                 }
                 for (const SketchConstraint& c : s.cons)
-                    if (c.type == ConstraintType::Perpendicular && c.seg < (int)s.pts.size())
-                        drawLabel(p.to3D(s.pts[c.seg]), "90\xC2\xB0");
+                    if ((c.type == ConstraintType::Perpendicular || c.type == ConstraintType::Tangent) && c.seg < (int)s.pts.size())
+                        drawLabel(p.to3D(s.pts[c.seg]), c.type == ConstraintType::Tangent ? "T" : "90\xC2\xB0");
                 break;
             }
         }

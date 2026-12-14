@@ -684,12 +684,12 @@ void App::startCopy(FeatureType type) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_mode == Mode::Sketch) finishSketch();
     const Feature* src = m_doc.find(m_selectedFeature);
-    if (!src || src->type == FeatureType::Sketch) {
-        message(type == FeatureType::Pattern ? "Select an extrude or revolve in the timeline, then press Pattern"
-                                             : "Select an extrude or revolve in the timeline, then press Mirror");
+    int srcId = 0;  // 0 = the whole part
+    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet) srcId = src->id;
+    else if (m_build.empty) {
+        message("Make a solid first, then Pattern or Mirror copies it");
         return;
     }
-    int srcId = src->id;
     enterModel();
     beginChange();
     Feature f;

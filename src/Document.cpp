@@ -229,6 +229,7 @@ bool solveConstraints(Shape& s) {
                 turn(a2, b2, l2, Vector2DotProduct(d1, d2) < 0);
                 break;
             }
+            case ConstraintType::Tangent: break;  // handled after the point rules
             case ConstraintType::Perpendicular: {
                 // to the segment before it, around their shared corner a
                 int prev = c.seg - 1;
@@ -245,6 +246,27 @@ bool solveConstraints(Shape& s) {
                 b = Vector2Lerp(b, target, 0.5f);
                 break;
             }
+            }
+        }
+        // Tangent: bend an arc so it flows smoothly out of (or into) the segment before it.
+        // Only arcs change shape here, so this never fights the point rules above.
+        for (const SketchConstraint& c : s.cons) {
+            if (c.type != ConstraintType::Tangent || c.seg < 0 || c.seg >= nseg) continue;
+            int prev = c.seg - 1;
+            if (prev < 0) { if (!s.closed) continue; prev = nseg - 1; }
+            if (s.bulges.size() < (size_t)nseg) s.bulges.resize(nseg, 0.0f);
+            float& bThis = s.bulges[c.seg];
+            float& bPrev = s.bulges[prev];
+            if (bThis != 0.0f) {
+                Vector2 t = arcEndTangent(A(prev), B(prev), bPrev);
+                float nb = tangentBulge(t, A(c.seg), B(c.seg));
+                if (std::fabs(nb) > 1e-5f) bThis = nb;
+            } else if (bPrev != 0.0f) {
+                Vector2 d = Vector2Subtract(B(c.seg), A(c.seg));
+                if (Vector2Length(d) < 1e-6f) continue;
+                Vector2 back = Vector2Negate(Vector2Normalize(d));
+                float nb = -tangentBulge(back, B(prev), A(prev));
+                if (std::fabs(nb) > 1e-5f) bPrev = nb;
             }
         }
         // Keep point 1 where it was: the shape moves only when you drag it.

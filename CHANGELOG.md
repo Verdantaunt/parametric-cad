@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.14.0
+
+**Copy the whole part, and tangent arcs**
+
+- **Pattern** and **Mirror** no longer need a feature selected. With nothing selected they copy the whole part as it is at that point in the timeline, fillets and holes included. Select a feature in the timeline first if you only want to copy that one, like before.
+- New **T** (tangent) constraint for line shapes with arcs. Click **T** on an arc's row and the arc bends so it flows smoothly out of the segment before it, with no kink. Click **T** on a line that comes right after an arc to make the arc end smoothly into that line. The corner shows a small **T** label in the sketch.
+- The T button is greyed out on rows where there is no arc on either side.
+
 ## v0.13.0
 
 **Fillet and Chamfer on any edge**

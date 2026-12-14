@@ -29,7 +29,7 @@ Change any number later and everything after it rebuilds.
 | Text | `T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
 | Offset | `G` | Select a closed shape, press `G`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
 | Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
-| Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). **=** and **//** make two lines equal or parallel: click it on one line, then on the other. Typed lengths and flat/upright lines become rules automatically while you draw. |
+| Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). **=** and **//** make two lines equal or parallel: click it on one line, then on the other. **T** makes an arc flow smoothly from the segment before it. Typed lengths and flat/upright lines become rules automatically while you draw. |
 
 `Enter` or `Esc` (with nothing selected) finishes the sketch.
 
@@ -43,8 +43,8 @@ Change any number later and everything after it rebuilds.
 | Loft | ribbon, CREATE | Click one shape, then a shape in another sketch: makes a smooth skin between them (square base to round top, and so on). To get a sketch above another one, set **Plane offset** in the sketch dialog. |
 | Sweep | ribbon, CREATE | Click a closed shape, then a path (line, arcs, outline) in another sketch: the shape slides along it. Pipes, handles, rails. |
 | Hole | `H` | Sketch a circle where the hole goes, press `H`, click the circle. Through or to a depth; simple, counterbore or countersink. |
-| Pattern | `A` | Select an extrude/revolve in the timeline first. Copies it in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
-| Mirror | `I` | Select a feature first. Mirrors it across the Top, Front or Right plane. |
+| Pattern | `A` | Copies the whole part, or only the feature selected in the timeline, in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
+| Mirror | `I` | Mirrors the whole part (or the feature selected in the timeline) across the Top, Front or Right plane. |
 | Parameters | ribbon, MODIFY | Make named numbers (like `wall = 2`). Type a name or a formula (`wall * 2`, `40/2 + 3`) in any number box; a small **fx** shows it comes from a formula. Change the parameter and everything follows. |
 
 **3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click the view cube faces (top right) to look from that side. Sketches drawn on a face move along when that face moves.
@@ -86,7 +86,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.11: hole tool (through/depth, counterbore, countersink)
 - [x] v0.12: sweep, equal and parallel constraints
 - [x] v0.13: fillet and chamfer on any straight edge
-- [ ] Shells on any body, mirror/pattern of bodies, tangent constraints
+- [x] v0.14: pattern/mirror of the whole part, tangent constraints
+- [ ] Shells on any body, concave-edge fillets
 - [ ] Slicer
 
 ## Making a new release

@@ -712,6 +712,15 @@ BuildResult buildModel(const Document& doc) {
         const Feature& f = doc.features[i];
         if (f.type == FeatureType::Sketch) continue;
         if (f.type == FeatureType::Pattern || f.type == FeatureType::Mirror) {
+            if (f.sourceId == 0) {  // copy the whole part built so far
+                if (part.IsEmpty()) { r.errors[i] = "Nothing to copy yet"; continue; }
+                std::string error;
+                Manifold copies = makeCopies(f, part, error);
+                if (!error.empty()) { r.errors[i] = error; continue; }
+                part = part + copies;
+                solids[f.id] = {copies, false};
+                continue;
+            }
             auto it = solids.find(f.sourceId);
             if (it == solids.end()) { r.errors[i] = "The feature it copies is missing or broken"; continue; }
             std::string error;
