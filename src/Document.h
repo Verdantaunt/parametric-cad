@@ -33,6 +33,7 @@ struct Shape {
     // Polyline
     std::vector<Vector2> pts;
     bool                 closed = false;
+    std::vector<float>   bulges;  // per segment: 0 = straight line, otherwise an arc (see Geometry.h)
     // Rect: corner + size. Circle/Polygon: centre in pos. Slot: the two end centres pos, pos2.
     Vector2 pos{};
     Vector2 pos2{};
@@ -52,6 +53,7 @@ bool                 shapeClosed(const Shape& s);
 Polygon2             shapeOutline(const Shape& s);  // closed outline (fillets applied) or open polyline
 // All loops of a shape: one for most shapes, many for text and some offsets. Needs the sketch for offsets.
 std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all);
+bool                 hasArcs(const Shape& s);
 bool                 isMultiLoop(const Shape& s);
 std::vector<Vector2> shapeKeyPoints(const Shape& s);
 const char*          shapeTypeName(ShapeType t);

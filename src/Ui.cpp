@@ -353,6 +353,11 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Line:
         p.line(4, 19, 20, 5); p.fillCircle(4, 19, 2.2f); p.fillCircle(20, 5, 2.2f);
         break;
+    case Icon::Arc:
+        p.arc(12, 19, 9, 200, 340);
+        p.fillCircle(12 + 9 * std::cos(200 * DEG2RAD), 19 + 9 * std::sin(200 * DEG2RAD), 2);
+        p.fillCircle(12 + 9 * std::cos(340 * DEG2RAD), 19 + 9 * std::sin(340 * DEG2RAD), 2);
+        break;
     case Icon::Rect:
         if (tinted) p.fillRect(3, 6, 18, 12, soft);
         p.rect(3, 6, 18, 12); p.fillCircle(3, 6, 2); p.fillCircle(21, 18, 2);

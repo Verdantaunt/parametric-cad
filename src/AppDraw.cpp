@@ -381,9 +381,10 @@ void App::drawInProgress() {
     Vector2 cur = sketchPoint();
     bool hasA, hasB;
     float a = typed(0, hasA), b = typed(1, hasB);
-    if (m_tool == SketchTool::Line && !m_linePts.empty()) {
-        for (size_t i = 0; i + 1 < m_linePts.size(); i++) DrawLine3D(p.to3D(m_linePts[i], 0.05f), p.to3D(m_linePts[i + 1], 0.05f), kHighlight);
-        DrawLine3D(p.to3D(m_linePts.back(), 0.05f), p.to3D(cur, 0.05f), kHighlight);
+    if ((m_tool == SketchTool::Line || m_tool == SketchTool::Arc) && !m_linePts.empty()) {
+        Polygon2 chain = chainPreview(cur);
+        for (size_t i = 0; i + 1 < chain.size(); i++) DrawLine3D(p.to3D(chain[i], 0.05f), p.to3D(chain[i + 1], 0.05f), kHighlight);
+        if (m_arcPending) DrawSphere(p.to3D(m_arcEnd, 0.05f), pixelSize() * 3, kHighlight);
     }
     if (m_tool == SketchTool::Rect && m_started) {
         Vector2 d = Vector2Subtract(m_mouse2D, m_start);
@@ -629,6 +630,7 @@ void App::drawToolbar() {
     if (sketching) {
         float g = groupStart();
         if (tool(20, Icon::Line, "Line", "Line  (L)\nClick point after point. Type a length + Enter.", m_tool == SketchTool::Line)) setSketchTool(SketchTool::Line);
+        if (tool(33, Icon::Arc, "Arc", "Arc  (A)\nContinues a line with a smooth curve.\nOn its own: start, end, then a point on the arc.", m_tool == SketchTool::Arc)) setSketchTool(SketchTool::Arc);
         if (tool(21, Icon::Rect, "Rectangle", "Rectangle  (R)\nTwo corners, or type width Tab height.", m_tool == SketchTool::Rect)) setSketchTool(SketchTool::Rect);
         if (tool(22, Icon::Circle, "Circle", "Circle  (C)\nCentre, then size. Type a diameter.", m_tool == SketchTool::Circle)) setSketchTool(SketchTool::Circle);
         if (tool(23, Icon::Slot, "Slot", "Slot  (O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
@@ -1305,7 +1307,7 @@ void App::drawPropertiesBody(float x) {
                 panelText("Positive = outward, negative = inward. Follows the original shape when it changes.", kSubtle);
                 break;
             case ShapeType::Polyline: {
-                if (s->closed) panelNumber(14, "Corner radius", s->radius);
+                if (s->closed && !hasArcs(*s)) panelNumber(14, "Corner radius", s->radius);
                 size_t shown = std::min<size_t>(s->pts.size(), 8);
                 for (size_t i = 0; i < shown; i++) {
                     std::string lx = "Point " + std::to_string(i + 1) + " X";
@@ -1387,6 +1389,12 @@ void App::drawStatus() {
     case Mode::Sketch:
         switch (m_tool) {
         case SketchTool::Select: hint = "Click a shape to edit its numbers, drag to move it. Del: delete. L/R/C/O/P: draw. Enter or Esc: finish sketch."; break;
+        case SketchTool::Arc:
+            hint = m_linePts.empty() ? "Click where the arc starts (or keep going from a line)."
+                 : m_arcPending ? "Click a point the arc should pass through."
+                 : m_linePts.size() == 1 ? "Click where the arc ends."
+                 : "Click where the arc ends; it follows on smoothly. L: back to lines. Click the start point to close. Esc: stop.";
+            break;
         case SketchTool::Line:
             hint = m_linePts.empty() ? "Click to start a line." : "Click the next point or type a length + Enter. Click the start point to close. Esc: stop.";
             if (!m_linePts.empty()) fields = {"Length"};
@@ -1519,6 +1527,15 @@ void App::draw() {
         bool hasA, hasB;
         float a = typed(0, hasA), b = typed(1, hasB);
         const SketchPlane& p = active->plane;
+        if (m_tool == SketchTool::Arc && !m_linePts.empty()) {
+            Vector2 a = m_linePts.back(), b = m_arcPending ? m_arcEnd : cur;
+            float bulge = pendingBulge(cur);
+            if (std::fabs(bulge) > 1e-5f) {
+                float sweep = 4.0f * std::atan(bulge);
+                float r = Vector2Distance(a, b) / (2.0f * std::fabs(std::sin(sweep / 2)));
+                drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), "R " + fmt(r) + " mm");
+            }
+        }
         if (m_tool == SketchTool::Line && !m_linePts.empty()) {
             Vector2 last = m_linePts.back();
             drawLabel(p.to3D(Vector2Scale(Vector2Add(last, cur), 0.5f)), fmt(Vector2Distance(last, cur)) + " mm");
@@ -1558,7 +1575,16 @@ void App::draw() {
             case ShapeType::Polyline:
                 for (size_t i = 0; i + 1 < s.pts.size() + (s.closed ? 1 : 0); i++) {
                     Vector2 a = s.pts[i], b = s.pts[(i + 1) % s.pts.size()];
-                    drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), fmt(Vector2Distance(a, b)));
+                    float bulge = i < s.bulges.size() ? s.bulges[i] : 0.0f;
+                    if (std::fabs(bulge) > 1e-5f) {
+                        // Label an arc with its radius, at the middle of the curve.
+                        Polygon2 arc = arcPoints(a, b, bulge);
+                        float sweep = 4.0f * std::atan(bulge);
+                        float r = Vector2Distance(a, b) / (2.0f * std::fabs(std::sin(sweep / 2)));
+                        drawLabel(p.to3D(arc[arc.size() / 2]), "R " + fmt(r));
+                    } else {
+                        drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), fmt(Vector2Distance(a, b)));
+                    }
                 }
                 break;
             }

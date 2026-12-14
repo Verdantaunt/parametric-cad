@@ -425,8 +425,9 @@ int App::pickShape(const Feature& sketch, Vector2 p) const {
     float tol = pixelSize() * 6.0f;
     for (const Shape& s : sketch.shapes) {
         if (shapeClosed(s)) continue;
-        for (size_t k = 0; k + 1 < s.pts.size(); k++) {
-            Vector2 a = s.pts[k], b = s.pts[k + 1], ab = Vector2Subtract(b, a);
+        Polygon2 o = shapeOutline(s);
+        for (size_t k = 0; k + 1 < o.size(); k++) {
+            Vector2 a = o[k], b = o[k + 1], ab = Vector2Subtract(b, a);
             float t = Clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-9f), 0, 1);
             if (Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))) < tol) return s.id;
         }
@@ -614,6 +615,13 @@ void App::finishSketch() {
 }
 
 void App::setSketchTool(SketchTool t) {
+    bool chain = (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) && (t == SketchTool::Line || t == SketchTool::Arc);
+    if (chain && !m_linePts.empty()) {
+        // Switching between line and arc keeps the chain going.
+        m_arcPending = false;
+        m_tool = t;
+        return;
+    }
     sketchCancel();
     m_tool = t;
     if (t != SketchTool::Select) m_selectedShape = -1;
@@ -801,6 +809,28 @@ Vector2 App::snap(Vector2 raw, bool& snapped) const {
     return {std::round(raw.x / step) * step, std::round(raw.y / step) * step};
 }
 
+float App::pendingBulge(Vector2 p) const {
+    if (m_tool != SketchTool::Arc || m_linePts.empty()) return 0.0f;
+    if (m_arcPending) return threePointBulge(m_linePts.back(), m_arcEnd, p);
+    size_t n = m_linePts.size();
+    if (n < 2) return 0.0f;
+    Vector2 t = arcEndTangent(m_linePts[n - 2], m_linePts[n - 1], m_lineBulges[n - 2]);
+    return tangentBulge(t, m_linePts[n - 1], p);
+}
+
+Polygon2 App::chainPreview(Vector2 p) const {
+    Polygon2 pts = m_linePts;
+    std::vector<float> b = m_lineBulges;
+    if (m_tool == SketchTool::Arc && m_linePts.size() == 1 && !m_arcPending) {
+        pts.push_back(p);  // first arc point not picked yet: just a straight hint
+        b.push_back(0.0f);
+    } else {
+        b.push_back(pendingBulge(p));
+        pts.push_back(m_arcPending ? m_arcEnd : p);
+    }
+    return expandBulges(pts, b, false);
+}
+
 Vector2 App::sketchPoint() {
     Vector2 p = m_mouse2D;
     if (m_tool == SketchTool::Line && !m_linePts.empty()) {
@@ -819,17 +849,20 @@ Vector2 App::sketchPoint() {
 }
 
 void App::sketchCancel() {
-    if (m_mode == Mode::Sketch && m_tool == SketchTool::Line && m_linePts.size() >= 2) {
+    if (m_mode == Mode::Sketch && (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) && m_linePts.size() >= 2) {
         if (Feature* sk = currentSketch()) {
             beginChange();
             sk = currentSketch();
             Shape s;
             s.id  = sk->nextShapeId++;
             s.pts = m_linePts;
+            s.bulges = m_lineBulges;
             sk->shapes.push_back(s);
         }
     }
     m_linePts.clear();
+    m_lineBulges.clear();
+    m_arcPending = false;
     m_started = false;
     m_fields[0].clear();
     m_fields[1].clear();
@@ -868,22 +901,42 @@ void App::sketchCommit(bool fromEnter) {
     };
 
     switch (m_tool) {
-    case SketchTool::Line: {
+    case SketchTool::Line:
+    case SketchTool::Arc: {
         if (m_linePts.empty()) {
             if (!fromEnter) m_linePts.push_back(m_mouse2D);
             return;
         }
         if (fromEnter && !hasA) { sketchCancel(); return; }
         Vector2 p = sketchPoint();
+        float bulge = 0.0f;
+        if (m_tool == SketchTool::Arc) {
+            if (m_linePts.size() == 1 && !m_arcPending) {
+                // No direction to continue from yet: pick the end, then a point the arc passes through.
+                if (fromEnter || Vector2Distance(p, m_linePts.back()) < 1e-4f) return;
+                m_arcEnd = p;
+                m_arcPending = true;
+                return;
+            }
+            bulge = pendingBulge(p);
+            if (m_arcPending) { p = m_arcEnd; m_arcPending = false; }
+        }
         if (Vector2Distance(p, m_linePts.back()) < 1e-4f) return;
-        if (m_linePts.size() >= 3 && Vector2Distance(p, m_linePts.front()) < 1e-4f) {
+        bool curved = std::fabs(bulge) > 1e-5f;
+        for (float b : m_lineBulges) curved = curved || std::fabs(b) > 1e-5f;
+        // Closing needs 3 corners, or 2 if an arc gives it some area (like a D shape).
+        if (Vector2Distance(p, m_linePts.front()) < 1e-4f && (m_linePts.size() >= 3 || (m_linePts.size() == 2 && curved))) {
             Shape s;
             s.pts    = m_linePts;
+            s.bulges = m_lineBulges;
+            s.bulges.push_back(bulge);
             s.closed = true;
             m_linePts.clear();
+            m_lineBulges.clear();
             addShape(s);
         } else {
             m_linePts.push_back(p);
+            m_lineBulges.push_back(bulge);
         }
         m_fields[0].clear();
         return;
@@ -1157,6 +1210,11 @@ void App::handleShortcuts() {
         if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_fields[m_activeField].empty())
             m_fields[m_activeField].pop_back();
         if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Rect || m_tool == SketchTool::Slot)) m_activeField = 1 - m_activeField;
+        if (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) {
+            // Switch between straight and curved without breaking the chain.
+            if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
+            if (IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
+        }
         if (enter) sketchCommit(true);
         if (esc) sketchCancel();
         return;
@@ -1182,6 +1240,7 @@ void App::handleShortcuts() {
 
     if (m_mode == Mode::Sketch) {
         if (IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
+        if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
         if (IsKeyPressed(KEY_R)) setSketchTool(SketchTool::Rect);
         if (IsKeyPressed(KEY_C)) setSketchTool(SketchTool::Circle);
         if (IsKeyPressed(KEY_S)) setSketchTool(SketchTool::Select);

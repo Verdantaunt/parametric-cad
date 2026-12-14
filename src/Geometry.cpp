@@ -202,3 +202,74 @@ Polygon2 roundCorners(const Polygon2& polyIn, float r) {
     }
     return cleaned(out);
 }
+
+// ---------------------------------------------------------------------------
+// Arcs (bulge segments)
+// ---------------------------------------------------------------------------
+static Vector2 rotate2(Vector2 v, float ang) {
+    float c = std::cos(ang), s = std::sin(ang);
+    return {v.x * c - v.y * s, v.x * s + v.y * c};
+}
+
+Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge) {
+    if (std::fabs(bulge) < 1e-5f) return {b};
+    float sweep = 4.0f * std::atan(bulge);
+    Vector2 c = {b.x - a.x, b.y - a.y};
+    float len = std::sqrt(c.x * c.x + c.y * c.y);
+    if (len < 1e-6f) return {b};
+    Vector2 mid = {(a.x + b.x) / 2, (a.y + b.y) / 2};
+    Vector2 left = {-c.y / len, c.x / len};
+    float d = (len / 2) / std::tan(sweep / 2);
+    Vector2 center = {mid.x + left.x * d, mid.y + left.y * d};
+    int n = std::max(2, (int)std::ceil(std::fabs(sweep) / (2 * PI) * 72));
+    Polygon2 out;
+    Vector2 r0 = {a.x - center.x, a.y - center.y};
+    for (int k = 1; k < n; k++) {
+        Vector2 r = rotate2(r0, sweep * k / n);
+        out.push_back({center.x + r.x, center.y + r.y});
+    }
+    out.push_back(b);
+    return out;
+}
+
+Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, bool closed) {
+    if (pts.empty()) return pts;
+    bool any = false;
+    for (float b : bulges) if (std::fabs(b) > 1e-5f) any = true;
+    if (!any) return pts;
+    Polygon2 out{pts[0]};
+    size_t segs = closed ? pts.size() : pts.size() - 1;
+    for (size_t i = 0; i < segs; i++) {
+        float b = i < bulges.size() ? bulges[i] : 0.0f;
+        Polygon2 seg = arcPoints(pts[i], pts[(i + 1) % pts.size()], b);
+        out.insert(out.end(), seg.begin(), seg.end());
+    }
+    if (closed) out.pop_back();  // the last point is the first again
+    return out;
+}
+
+Vector2 arcEndTangent(Vector2 a, Vector2 b, float bulge) {
+    Vector2 c = {b.x - a.x, b.y - a.y};
+    float len = std::sqrt(c.x * c.x + c.y * c.y);
+    if (len < 1e-6f) return {1, 0};
+    c = {c.x / len, c.y / len};
+    return rotate2(c, 2.0f * std::atan(bulge));  // chord turned by half the sweep
+}
+
+float tangentBulge(Vector2 t, Vector2 a, Vector2 b) {
+    Vector2 c = {b.x - a.x, b.y - a.y};
+    float phi = std::atan2(t.x * c.y - t.y * c.x, t.x * c.x + t.y * c.y);  // angle from tangent to chord
+    phi = std::max(-PI * 0.97f, std::min(PI * 0.97f, phi));
+    return std::tan(phi / 2);
+}
+
+float threePointBulge(Vector2 a, Vector2 b, Vector2 m) {
+    Vector2 ma = {a.x - m.x, a.y - m.y}, mb = {b.x - m.x, b.y - m.y};
+    float cross = (b.x - a.x) * (m.y - a.y) - (b.y - a.y) * (m.x - a.x);
+    if (std::fabs(cross) < 1e-6f) return 0.0f;
+    float inscribed = std::fabs(std::atan2(ma.x * mb.y - ma.y * mb.x, ma.x * mb.x + ma.y * mb.y));
+    float sweep = 2 * PI - 2 * inscribed;
+    sweep = std::min(sweep, 2 * PI * 0.97f);
+    float bulge = std::tan(sweep / 4);
+    return cross < 0 ? bulge : -bulge;  // a point to the right of the chord means counter-clockwise
+}
