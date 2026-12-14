@@ -462,6 +462,16 @@ void icon(Icon which, Rectangle r, Color c) {
         DrawCircleSector(p.p(12, 12), 9 * s, 0, 180, 24, c);
         break;
     }
+    case Icon::Text:
+        p.line(5, 5, 19, 5); p.line(12, 5, 12, 20); p.line(9, 20, 15, 20); p.line(5, 5, 5, 8); p.line(19, 5, 19, 8);
+        break;
+    case Icon::Offset: {
+        p.rect(8, 8, 8, 8);
+        Pen b = p; b.c = blue;
+        b.arc(8, 8, 4, 180, 270); b.arc(16, 8, 4, 270, 360); b.arc(16, 16, 4, 0, 90); b.arc(8, 16, 4, 90, 180);
+        b.line(8, 4, 16, 4); b.line(20, 8, 20, 16); b.line(16, 20, 8, 20); b.line(4, 16, 4, 8);
+        break;
+    }
     case Icon::Cut:
         if (tinted) p.fillRect(4, 4, 16, 16, Fade(tint, 0.18f));
         p.rect(4, 4, 16, 16);

@@ -183,6 +183,15 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
         if (std::fabs(f.distance) < 1e-4f) { error = "Distance is zero"; return Manifold(); }
         double h = std::fabs(f.distance);
         bool fancy = f.taper != 0.0f || f.endEdge != 0 || f.startEdge != 0;
+        bool multi = false;
+        for (const Shape& s : sketch.shapes)
+            if (s.id == f.shapeId && isMultiLoop(s)) multi = true;
+        if (fancy && (multi || holes.size() > 0)) {
+            // The lofted extrude needs one clean outline with simple holes.
+            for (const Polygon2& hh : holes)
+                if (!polygonInsidePolygon(hh, outer)) multi = true;
+            if (multi) { error = "Taper/rounded edges don't work on text or offsets yet"; return Manifold(); }
+        }
         Manifold m;
         if (fancy) {
             // Built along +z from 0 (sketch) to the far end; flipped afterwards for negative distances.

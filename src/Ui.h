@@ -51,7 +51,7 @@ enum class Icon {
     New, Open, Save, Export, Undo, Redo,
     Sketch, Extrude, Revolve, Pattern, Mirror, Measure, Fit, Home,
     Line, Rect, Circle, Slot, Polygon, Select, Delete, LookAt, Finish,
-    Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell,
+    Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset,
     Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme,
 };
 
