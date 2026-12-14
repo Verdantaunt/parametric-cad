@@ -102,7 +102,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import, Split, Scale };
 
 struct Feature {
     int         id = 0;
@@ -168,6 +168,9 @@ struct Feature {
     std::string           meshFile;       // the file's name, for showing
     float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
     bool                  meshPlace = true;  // centre it on the origin and stand it on the ground
+    // Split: cut body `body` with a plane square to world axis `moveAxis` (0 X, 1 Y up, 2 Z) at
+    // `distance`. The side the axis points to stays; the other goes to body `sourceId` (combineOp 0)
+    // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.
     int     motion = 0;
     float   motionMin = 0, motionMax = 90;
     bool    keepTool = false;

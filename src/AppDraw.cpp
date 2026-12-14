@@ -1002,6 +1002,15 @@ void App::drawToolbar() {
         }
         return r;
     };
+    // A tool that is only in its group's drop-down list (no button on the ribbon).
+    auto listTool = [&](int id, Icon ic, const char* label, bool active, bool enabled = true) {
+        items.push_back({id, ic, label, "", enabled, active});
+        if (m_menuPick == id) {
+            m_menuPick = -1;
+            return enabled;
+        }
+        return false;
+    };
 
     if (sketching) {
         float g = groupStart();
@@ -1063,7 +1072,7 @@ void App::drawToolbar() {
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Mirror);
-        if (tool(44, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
+        if (tool(61, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
         groupEnd(g, "CREATE");
         g = groupStart();
         const Feature* selF = m_doc.find(m_selectedFeature);
@@ -1094,6 +1103,9 @@ void App::drawToolbar() {
             startCombine();
         if (tool(60, Icon::Joint, "Joint", "Joint\nSnap one body onto a face of another:\nclick a face of each. Set a gap and a turn.", editingJoint(), m_build.bodyIds.size() > 1))
             startJoint();
+        auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
+        if (listTool(64, Icon::Split, "Split body", editing(FeatureType::Split), partOk)) startSplitScale(FeatureType::Split);
+        if (listTool(65, Icon::Scale, "Scale body", editing(FeatureType::Scale), partOk)) startSplitScale(FeatureType::Scale);
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::EditFeature) finishFeature(true);
             enterModel();
@@ -1110,20 +1122,20 @@ void App::drawToolbar() {
         for (const Feature& f : m_doc.features)
             if (f.type == FeatureType::Joint && f.motion) anyMotion = true;
         bool allPlaying = m_motionPlaying && m_motionOnly < 0;
-        if (tool(48, Icon::Motion, "Motion", "Motion\nPlay every joint that turns or slides,\nback and forth. Click again to stop.\n(Only the view: the model is untouched.)", allPlaying, anyMotion)) {
+        if (tool(62, Icon::Motion, "Motion", "Motion\nPlay every joint that turns or slides,\nback and forth. Click again to stop.\n(Only the view: the model is untouched.)", allPlaying, anyMotion)) {
             m_motionPlaying = !allPlaying;
             m_motionOnly = -1;
             m_motionStart = GetTime();
         }
-        if (tool(56, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
+        if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
         }
         if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.\n(Only the view: saving and STL are untouched.)", m_section)) m_section = !m_section;
         groupEnd(g, "INSPECT");
         g = groupStart();
-        if (tool(46, Icon::Fit, "Fit", "Fit the part in view  (F)", false)) fitView();
-        if (tool(47, Icon::Home, "Home", "Home view  (0)", false)) setStandardView(0);
+        if (tool(66, Icon::Fit, "Fit", "Fit the part in view  (F)", false)) fitView();
+        if (tool(67, Icon::Home, "Home", "Home view  (0)", false)) setStandardView(0);
         groupEnd(g, "VIEW");
         g = groupStart();
         if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer.", false, !m_build.empty)) exportStl();
@@ -1364,7 +1376,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1845,6 +1857,36 @@ void App::drawPropertiesBody(float x) {
             if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
             panelText(f->threadInside ? "The nut thread is cut a little larger (clearance) so a printed bolt fits. 0.2 mm suits most printers."
                                       : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
+        } else if (f->type == FeatureType::Split) {
+            panelBody(*f, "Body", f->body, false, false);
+            int ax = f->moveAxis;
+            if (panelChoice("Cut across", {"X", "Y (up)", "Z"}, ax)) { f->moveAxis = ax; m_dirty = true; rebuild(); }
+            panelNumber(1, "Position (mm)", f->distance);
+            if (panelButton("Middle of the body")) {
+                // put the plane halfway through the body as it is before this split
+                BuildResult before = buildModelBefore(m_doc, f->id);
+                float lo = 1e30f, hi = -1e30f;
+                for (size_t b = 0; b < before.bodyIds.size(); b++) {
+                    if (before.bodyIds[b] != std::max(1, f->body)) continue;
+                    for (size_t t = before.bodyTris[b].first; t < before.bodyTris[b].second; t++)
+                        for (Vector3 v : {before.tris[t].a, before.tris[t].b, before.tris[t].c}) {
+                            float c = f->moveAxis == 0 ? v.x : f->moveAxis == 1 ? v.y : v.z;
+                            lo = std::min(lo, c); hi = std::max(hi, c);
+                        }
+                }
+                if (lo <= hi) { f->distance = (lo + hi) / 2; f->exprs.erase("distance"); m_dirty = true; rebuild(); }
+            }
+            int keep = f->combineOp;
+            if (panelToggle("Other half", "New body", "Throw away", keep)) { f->combineOp = keep; m_dirty = true; rebuild(); }
+            if (panelButton("Swap halves")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
+            panelText(f->combineOp == 0 ? "Cuts the body in two: print big parts in pieces, or flat side down. The other half becomes its own body."
+                                        : "Cuts the body and keeps one side only.", kSubtle);
+        } else if (f->type == FeatureType::Scale) {
+            panelBody(*f, "Body", f->body, false, false);
+            panelNumber(1, "Scale", f->scale);
+            float pct = f->scale * 100;
+            if (panelNumber(2, "Scale (%)", pct) && pct > 0) { f->scale = pct / 100; f->exprs.erase("scale"); m_dirty = true; rebuild(); }
+            panelText("Grows or shrinks the body from the middle of its bottom, so it stays on the ground. Holes and threads scale too.", kSubtle);
         } else if (f->type == FeatureType::Move) {
             panelText("Moves the whole part built so far. Turning happens first, around the origin.", kSubtle);
             panelNumber(1, "Move X (mm)", f->move.x);
@@ -1894,14 +1936,14 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Axis", "X axis", "Y axis", axis)) f->axis = axis;
         }
         int op = f->cut ? 1 : 0;
-        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Move && f->type != FeatureType::Thread && panelToggle("Operation", "Join", "Cut", op)) {
+        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Move && f->type != FeatureType::Thread && f->type != FeatureType::Split && f->type != FeatureType::Scale && panelToggle("Operation", "Join", "Cut", op)) {
             f->cut = op == 1;
             if (!f->cut && f->body == 0) f->body = 1;
         }
         {
             bool cuts = f->cut || f->type == FeatureType::Hole || (f->type == FeatureType::Thread && f->threadInside);
             bool adds = !cuts && (f->type == FeatureType::Extrude || f->type == FeatureType::Revolve || f->type == FeatureType::Loft || f->type == FeatureType::Sweep);
-            if (cuts || adds || maxBody(f->id) > 1) panelBody(*f, "Body", f->body, cuts, adds);
+            if ((cuts || adds || maxBody(f->id) > 1) && f->type != FeatureType::Split && f->type != FeatureType::Scale) panelBody(*f, "Body", f->body, cuts, adds);
         }
         if (f->type == FeatureType::Extrude) {
             DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
@@ -2173,6 +2215,14 @@ void App::drawPropertiesBody(float x) {
         } else if (f->type == FeatureType::EdgeFillet) {
             std::string t = std::string(f->edgeChamfer ? "Chamfer " : "Fillet ") + std::to_string(f->edges.size()) + " edge(s), " +
                             fmt(f->edgeSize) + " mm";
+            panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Split) {
+            const char* axes[3] = {"X", "Y", "Z"};
+            std::string t = "Split Body" + std::to_string(std::max(1, f->body)) + " across " + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm" +
+                            (f->combineOp == 0 ? ", other half to Body" + std::to_string(f->sourceId) : std::string(", other half removed"));
+            panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Scale) {
+            std::string t = "Scale Body" + std::to_string(std::max(1, f->body)) + " by " + fmt(f->scale);
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Import) {
             std::string t = "Mesh " + f->meshFile + (f->cut ? " cut from " : " in ") + (f->body == 0 ? std::string("all bodies") : "Body" + std::to_string(f->body)) +

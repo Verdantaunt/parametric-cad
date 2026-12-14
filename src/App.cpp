@@ -98,6 +98,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
+        else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_motionStart = -1.3; }  // screenshots: mid-swing
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
@@ -746,6 +747,16 @@ void App::focusMainField(const Feature& f) {
         m_focusFrame = m_frame;
         return;
     }
+    if (f.type == FeatureType::Scale || f.type == FeatureType::Import) {
+        m_focusField = 1;
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%g", f.scale);
+        m_fieldBuf   = buf;
+        if (auto it = f.exprs.find("scale"); it != f.exprs.end()) m_fieldBuf = it->second;
+        m_fieldFresh = true;
+        m_focusFrame = m_frame;
+        return;
+    }
     if (f.type == FeatureType::EdgeFillet || f.type == FeatureType::BodyShell) {
         bool shell = f.type == FeatureType::BodyShell;
         m_focusField = 1;
@@ -762,11 +773,11 @@ void App::focusMainField(const Feature& f) {
         return;
     }
     char buf[32];
-    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;
@@ -902,6 +913,42 @@ void App::startCombine() {
     m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
+}
+
+// Split a body in two with a plane, or scale it. Works on the current body.
+void App::startSplitScale(FeatureType type) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.empty) { message(type == FeatureType::Split ? "Make a solid first, then split it" : "Make a solid first, then scale it"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id   = m_doc.nextId++;
+    f.type = type;
+    f.name = m_doc.newName(f.type);
+    f.body = currentBody();
+    if (type == FeatureType::Split) {
+        f.moveAxis = 1;
+        f.sourceId = maxBody(-1) + 1;
+        f.combineOp = 0;
+        // start halfway up the body
+        for (size_t b = 0; b < m_build.bodyIds.size(); b++) {
+            if (m_build.bodyIds[b] != f.body) continue;
+            float lo = 1e30f, hi = -1e30f;
+            for (size_t t = m_build.bodyTris[b].first; t < m_build.bodyTris[b].second; t++)
+                for (Vector3 v : {m_build.tris[t].a, m_build.tris[t].b, m_build.tris[t].c}) { lo = std::min(lo, v.y); hi = std::max(hi, v.y); }
+            f.distance = std::round((lo + hi) / 2 * 100) / 100;
+        }
+    } else {
+        f.scale = 1;
+    }
+    m_doc.features.push_back(f);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    focusMainField(f);
 }
 
 // Insert an STL or OBJ mesh as a body (a new one when the part already has material).

@@ -4,6 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.36.0
+
+**Split and scale bodies**
+
+- New **Split body** (SOLID → MODIFY list). Cut a body in two with a flat cut across X, Y (up) or Z at the position you type, or press **Middle of the body**. The other half becomes its own body, or is thrown away if you pick **Throw away**. **Swap halves** changes which side keeps the body. Great for printing a part too tall for your printer in two pieces, or cutting a round part flat so it prints without supports.
+- New **Scale body** (same list). Grow or shrink a body by a factor or a percentage. It grows from the middle of its bottom, so it stays on the ground.
+- Both sit in the timeline, so you can change the numbers later.
+- Both live in the **MODIFY** drop-down list (click the word MODIFY under the buttons), to keep the ribbon short.
+
+**Fixed**
+
+- Picking **Fit** or **Home** from the VIEW drop-down list turned on the section view or opened the colour picker instead.
+
 ## v0.35.0
 
 **Insert STL and OBJ meshes as bodies**

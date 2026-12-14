@@ -549,6 +549,23 @@ void icon(Icon which, Rectangle r, Color c) {
         b.fillCircle(12, 14, 1.8f);
         break;
     }
+    case Icon::Split: {
+        // a block with a blue cut line through it and the halves pulled apart
+        p.rect(3, 4, 18, 6);
+        p.rect(3, 14, 18, 6);
+        Pen b = p; b.c = blue;
+        b.line(1, 12, 23, 12);
+        break;
+    }
+    case Icon::Scale: {
+        // a small box and a big box from the same corner, a blue arrow between them
+        p.rect(3, 13, 8, 8);
+        p.rect(3, 3, 18, 18);
+        Pen b = p; b.c = blue;
+        b.line(11, 13, 18, 6);
+        b.arrowHead(18, 6, 1, -1);
+        break;
+    }
     case Icon::Mesh: {
         // a faceted dome made of triangles, one facet in blue
         p.line(3, 20, 21, 20);

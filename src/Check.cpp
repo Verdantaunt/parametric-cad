@@ -5,6 +5,7 @@
 #include "StlExport.h"
 #include "raymath.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -212,6 +213,39 @@ int checkMeshImport() {
     return ok ? 0 : 1;
 }
 
+// Split demo 1 at 10 mm up: body 1 keeps the top, body 2 gets the bottom, nothing is lost.
+// Then scale body 2 by 2: its volume grows 8 times and it stays on the ground.
+int checkSplitScale() {
+    Document doc = makeDemo(1);
+    double whole = measure(doc).volume;
+    Feature s;
+    s.id = doc.nextId++; s.type = FeatureType::Split; s.name = "Split1";
+    s.body = 1; s.moveAxis = 1; s.distance = 10; s.sourceId = 2; s.combineOp = 0;
+    doc.features.push_back(s);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    double vol[3] = {0, 0, 0};
+    for (size_t b = 0; b < r.bodyIds.size(); b++) {
+        int id = std::clamp(r.bodyIds[b], 0, 2);
+        for (size_t t = r.bodyTris[b].first; t < r.bodyTris[b].second; t++) {
+            const Triangle3& tr = r.tris[t];
+            for (Vector3 v : {tr.a, tr.b, tr.c}) { lo[id] = std::min(lo[id], v.y); hi[id] = std::max(hi[id], v.y); }
+            vol[id] += (tr.a.x * (tr.b.y * tr.c.z - tr.b.z * tr.c.y) - tr.a.y * (tr.b.x * tr.c.z - tr.b.z * tr.c.x) + tr.a.z * (tr.b.x * tr.c.y - tr.b.y * tr.c.x)) / 6.0;
+        }
+    }
+    bool ok1 = r.bodyIds.size() == 2 && std::fabs(lo[1] - 10) < 1e-3f && std::fabs(hi[2] - 10) < 1e-3f && std::fabs(vol[1] + vol[2] - whole) < 0.5;
+    std::printf("%s %-24s top from %.2f, bottom to %.2f, %.1f + %.1f = %.1f mm3 (want 10, 10, %.1f)\n", ok1 ? "ok  " : "FAIL",
+                "split", lo[1], hi[2], vol[1], vol[2], vol[1] + vol[2], whole);
+    Feature k;
+    k.id = doc.nextId++; k.type = FeatureType::Scale; k.name = "Scale1"; k.body = 2; k.scale = 2;
+    doc.features.push_back(k);
+    double after = measure(doc).volume;
+    bool ok2 = std::fabs(after - (vol[1] + 8 * vol[2])) < 1;
+    std::printf("%s %-24s %.1f mm3 (want %.1f)\n", ok2 ? "ok  " : "FAIL", "scale", after, vol[1] + 8 * vol[2]);
+    return (ok1 ? 0 : 1) + (ok2 ? 0 : 1);
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -306,6 +340,7 @@ int runCheck(int argc, char** argv) {
     failures += checkJointMotion();
     failures += checkInterference();
     failures += checkMeshImport();
+    failures += checkSplitScale();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

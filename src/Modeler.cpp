@@ -1185,6 +1185,29 @@ BuildResult buildModel(const Document& original) {
             else part = part + copies;
             continue;
         }
+        if (f.type == FeatureType::Split) {
+            if (part.IsEmpty()) { r.errors[i] = "Nothing to split yet"; continue; }
+            int ax = std::clamp(f.moveAxis, 0, 2);
+            double sgn = f.holeFlip ? -1 : 1;
+            vec3 n = {ax == 0 ? sgn : 0, ax == 1 ? sgn : 0, ax == 2 ? sgn : 0};
+            auto [keep, other] = part.SplitByPlane(n, sgn * f.distance);
+            if (keep.IsEmpty() || other.IsEmpty()) { r.errors[i] = "The cut plane misses the body: change the position"; continue; }
+            part = keep;
+            if (f.combineOp == 0) {
+                if (f.sourceId < 1 || f.sourceId == std::max(1, f.body)) { r.errors[i] = "Pick a body for the other half"; continue; }
+                Manifold& to = bodies[f.sourceId];
+                to = to + other;
+            }
+            continue;
+        }
+        if (f.type == FeatureType::Scale) {
+            if (part.IsEmpty()) { r.errors[i] = "Nothing to scale yet"; continue; }
+            if (!(f.scale > 0)) { r.errors[i] = "The scale must be more than 0"; continue; }
+            auto box = part.BoundingBox();  // grow from the middle of its bottom, so it stays on the ground
+            vec3 c = {(box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2};
+            part = part.Translate(-c).Scale({f.scale, f.scale, f.scale}).Translate(c);
+            continue;
+        }
         if (f.type == FeatureType::Move) {
             if (part.IsEmpty()) { r.errors[i] = "Nothing to move yet"; continue; }
             double a = std::fmod(f.angle, 360.0);
