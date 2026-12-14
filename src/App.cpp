@@ -88,7 +88,7 @@ static Shape makeCircle(int id, Vector2 c, float d) {
 // Setup
 // ---------------------------------------------------------------------------
 App::App(int argc, char** argv) {
-    bool demo = false, demo2 = false, demo3 = false, demo4 = false;
+    bool demo = false, demo2 = false, demo3 = false, demo4 = false, demo5 = false;
     int themeArg = -1, editArg = 0;
     std::string openPath;
     for (int i = 1; i < argc; i++) {
@@ -96,6 +96,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--demo2")) demo2 = true;
         else if (!std::strcmp(argv[i], "--demo3")) demo3 = true;
         else if (!std::strcmp(argv[i], "--demo4")) demo4 = true;
+        else if (!std::strcmp(argv[i], "--demo5")) demo5 = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
@@ -232,6 +233,24 @@ App::App(int argc, char** argv) {
         Feature e3 = e1;
         e3.id = m_doc.nextId++; e3.name = "Letters"; e3.shapeId = 3; e3.distance = 6;
         m_doc.features.push_back(e3);
+        m_dirty = false;
+    }
+    if (demo5) {
+        // A loft from a square base to a round top, on a plate.
+        Feature s1;
+        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-20, -20}, 40, 40, 0));
+        m_doc.features.push_back(s1);
+        Feature s2 = s1;
+        s2.id = m_doc.nextId++; s2.name = "Sketch2"; s2.shapes.clear(); s2.nextShapeId = 1;
+        s2.planeOffset = 40; s2.plane.origin = {0, 40, 0};
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 15));
+        m_doc.features.push_back(s2);
+        Feature l1;
+        l1.id = m_doc.nextId++; l1.type = FeatureType::Loft; l1.name = "Loft1";
+        l1.sketchId = s1.id; l1.shapeId = 1; l1.sketchId2 = s2.id; l1.shapeId2 = 1;
+        m_doc.features.push_back(l1);
         m_dirty = false;
     }
     if (!openPath.empty()) {
@@ -647,6 +666,13 @@ void App::startFeature(FeatureType type) {
     }
     enterModel();
     m_newFeatureType = type;
+    m_loftFirstSketch = m_loftFirstShape = -1;
+    if (type == FeatureType::Loft) {
+        // A loft needs two shapes: a selected one counts as the first.
+        if (sketchId >= 0) { m_loftFirstSketch = sketchId; m_loftFirstShape = shapeId; }
+        m_mode = Mode::PickProfile;
+        return;
+    }
     if (sketchId >= 0) { createFeature(sketchId, shapeId); return; }
     m_mode = Mode::PickProfile;
 }
@@ -699,6 +725,13 @@ void App::createFeature(int sketchId, int shapeId) {
     f.name     = m_doc.newName(f.type);
     f.sketchId = sketchId;
     f.shapeId  = shapeId;
+    if (f.type == FeatureType::Loft) {
+        f.sketchId  = m_loftFirstSketch;
+        f.shapeId   = m_loftFirstShape;
+        f.sketchId2 = sketchId;
+        f.shapeId2  = shapeId;
+        if (Feature* s = m_doc.find(m_loftFirstSketch)) s->hidden = true;
+    }
     f.distance = 10.0f;
     f.angle    = 360.0f;
     // Sketching on a face and pulling inward usually means cutting a pocket; we start with adding.
@@ -725,7 +758,7 @@ void App::createFeature(int sketchId, int shapeId) {
 
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
-    if (f.type == FeatureType::Mirror) { m_focusField = -1; return; }
+    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft) { m_focusField = -1; return; }
     char buf[32];
     float v = f.type == FeatureType::Extrude ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
@@ -773,7 +806,7 @@ void App::deleteFeature(int id) {
     if (isSketch) {
         // Features built from this sketch can't exist without it.
         for (size_t i = 0; i < m_doc.features.size();)
-            if (m_doc.features[i].sketchId == id) m_doc.features.erase(m_doc.features.begin() + i);
+            if (m_doc.features[i].sketchId == id || m_doc.features[i].sketchId2 == id) m_doc.features.erase(m_doc.features.begin() + i);
             else i++;
     }
     m_selectedFeature = -1;
@@ -1157,8 +1190,17 @@ void App::handleViewportClick() {
         if (m_mouseOnPlane) sketchClick();
         break;
     case Mode::PickProfile:
-        if (m_hoverSketch >= 0) createFeature(m_hoverSketch, m_hoverProfile);
-        else message("Click inside a closed shape");
+        if (m_hoverSketch < 0) { message("Click inside a closed shape"); break; }
+        if (m_newFeatureType == FeatureType::Loft && m_loftFirstSketch < 0) {
+            m_loftFirstSketch = m_hoverSketch;
+            m_loftFirstShape  = m_hoverProfile;
+            break;
+        }
+        if (m_newFeatureType == FeatureType::Loft && m_hoverSketch == m_loftFirstSketch) {
+            message("Pick the second shape in a different sketch");
+            break;
+        }
+        createFeature(m_hoverSketch, m_hoverProfile);
         break;
     case Mode::Measure:
         if (!m_measureHoverValid) break;

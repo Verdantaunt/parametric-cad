@@ -217,7 +217,8 @@ const Feature* Document::find(int id) const {
 
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
-                     : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern" : "Mirror";
+                     : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
+                     : t == FeatureType::Loft ? "Loft" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -255,7 +256,7 @@ void updateAttachedPlanes(Document& doc) {
         float lo, hi;
         capRange(*f, lo, hi);
         Vector3 point = Vector3Add(base->plane.origin, Vector3Scale(base->plane.n, s.attachCap ? hi : lo));
-        s.plane.origin = Vector3Scale(s.plane.n, Vector3DotProduct(point, s.plane.n));
+        s.plane.origin = Vector3Scale(s.plane.n, Vector3DotProduct(point, s.plane.n) + s.planeOffset);
     }
 }
 
@@ -344,6 +345,7 @@ std::string saveDocument(const Document& doc) {
         if (f.type == FeatureType::Sketch) {
             jf["type"]  = "sketch";
             jf["planeName"] = f.planeName;
+            jf["planeOffset"] = f.planeOffset;
             jf["plane"] = {{"origin", vec3(f.plane.origin)}, {"u", vec3(f.plane.u)}, {"v", vec3(f.plane.v)}, {"n", vec3(f.plane.n)}};
             jf["nextShapeId"] = f.nextShapeId;
             jf["attachFeature"] = f.attachFeature;
@@ -371,7 +373,9 @@ std::string saveDocument(const Document& doc) {
             jf["shapes"] = shapes;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : "mirror";
+            jf["sketchId2"] = f.sketchId2;
+            jf["shapeId2"]  = f.shapeId2;
             jf["taper"] = f.taper; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd;
@@ -409,6 +413,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             if (type == "sketch") {
                 f.type = FeatureType::Sketch;
                 f.planeName = jf.value("planeName", "");
+                f.planeOffset = jf.value("planeOffset", 0.0f);
                 const json& p = jf.at("plane");
                 f.plane = {toVec3(p.at("origin")), toVec3(p.at("u")), toVec3(p.at("v")), toVec3(p.at("n"))};
                 f.nextShapeId = jf.value("nextShapeId", 1);
@@ -436,7 +441,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : FeatureType::Extrude;
+                f.sketchId2 = jf.value("sketchId2", -1);
+                f.shapeId2  = jf.value("shapeId2", -1);
                 f.taper = jf.value("taper", 0.0f);
                 f.endEdge = jf.value("endEdge", 0); f.endSize = jf.value("endSize", 2.0f);
                 f.startEdge = jf.value("startEdge", 0); f.startSize = jf.value("startSize", 2.0f);

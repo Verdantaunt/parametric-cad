@@ -178,6 +178,7 @@ private:
 
     // drawing in progress
     std::vector<Vector2> m_linePts;
+    int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment
     bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through
     Vector2              m_arcEnd{};

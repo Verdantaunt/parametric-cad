@@ -39,6 +39,7 @@ Change any number later and everything after it rebuilds.
 | Extrude | `E` | Click a closed shape, type a distance, `Enter`. Shapes drawn inside it become holes. Choose **Join** or **Cut**, one side or both. |
 | Revolve | `V` | Click a closed shape; it spins around the sketch's X or Y axis (the red/green line). Great for round things. |
 | Fillet / Chamfer / Shell | ribbon, MODIFY | Select an extrude first. Rounds or bevels its end/start edges, or hollows it out with a wall thickness (open or closed). The extrude dialog also has **Taper** (draft angle). |
+| Loft | ribbon, CREATE | Click one shape, then a shape in another sketch: makes a smooth skin between them (square base to round top, and so on). To get a sketch above another one, set **Plane offset** in the sketch dialog. |
 | Pattern | `A` | Select an extrude/revolve in the timeline first. Copies it in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
 | Mirror | `I` | Select a feature first. Mirrors it across the Top, Front or Right plane. |
 
@@ -74,7 +75,9 @@ Change any number later and everything after it rebuilds.
 - [x] v0.6: fillet/chamfer on extrude edges, shell (hollow), taper
 - [x] v0.7: text (emboss/engrave), sketch offsets
 - [x] v0.7.1: arcs (tangent and 3-point)
-- [ ] Sketch constraints and dimensions
+- [x] v0.7.2: loft, sketch plane offset
+- [x] v0.8: engineer-style dark interface: workspace menu, tool groups with drop-down lists, tree browser, property-grid dialogs, axis triad, coordinate read-out, view toolbar; light theme via the button top right
+- [ ] Named parameters, sketch constraints
 - [ ] Slicer
 
 ## Making a new release

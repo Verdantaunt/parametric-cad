@@ -62,7 +62,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft };
 
 struct Feature {
     int         id = 0;
@@ -71,6 +71,7 @@ struct Feature {
     bool        hidden = false;
     // Sketch
     SketchPlane        plane;
+    float              planeOffset = 0;  // sketch slid this far along its normal
     std::string        planeName;
     std::vector<Shape> shapes;
     int                nextShapeId = 1;
@@ -79,6 +80,9 @@ struct Feature {
     // Extrude / Revolve
     int   sketchId = -1;
     int   shapeId  = -1;
+    // Loft: the second profile
+    int   sketchId2 = -1;
+    int   shapeId2  = -1;
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
