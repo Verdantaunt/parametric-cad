@@ -29,6 +29,7 @@ Change any number later and everything after it rebuilds.
 | Text | `T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
 | Offset | `G` | Select a closed shape, press `G`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
 | Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
+| Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). Typed lengths and flat/upright lines become rules automatically while you draw. |
 
 `Enter` or `Esc` (with nothing selected) finishes the sketch.
 
@@ -79,7 +80,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.7.2: loft, sketch plane offset
 - [x] v0.8: engineer-style dark interface: workspace menu, tool groups with drop-down lists, tree browser, property-grid dialogs, axis triad, coordinate read-out, view toolbar; light theme via the button top right
 - [x] v0.9: named parameters and formulas in every number box
-- [ ] Sketch constraints
+- [x] v0.10: sketch constraints (locked lengths, horizontal, vertical, perpendicular)
+- [ ] More constraints (equal, parallel, tangent), sweep, holes
 - [ ] Slicer
 
 ## Making a new release

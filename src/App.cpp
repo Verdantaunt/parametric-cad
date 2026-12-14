@@ -894,11 +894,13 @@ void App::sketchCancel() {
             s.id  = sk->nextShapeId++;
             s.pts = m_linePts;
             s.bulges = m_lineBulges;
+            s.cons = m_lineCons;
             sk->shapes.push_back(s);
         }
     }
     m_linePts.clear();
     m_lineBulges.clear();
+    m_lineCons.clear();
     m_arcPending = false;
     m_started = false;
     m_fields[0].clear();
@@ -959,6 +961,14 @@ void App::sketchCommit(bool fromEnter) {
             if (m_arcPending) { p = m_arcEnd; m_arcPending = false; }
         }
         if (Vector2Distance(p, m_linePts.back()) < 1e-4f) return;
+        if (std::fabs(bulge) < 1e-5f) {
+            // Like Fusion: a typed length and a flat or upright line become rules of the shape.
+            int seg = (int)m_linePts.size() - 1;
+            Vector2 last = m_linePts.back();
+            if (hasA) m_lineCons.push_back({ConstraintType::Length, seg, Vector2Distance(p, last)});
+            if (std::fabs(p.y - last.y) < 1e-5f) m_lineCons.push_back({ConstraintType::Horizontal, seg, 0});
+            else if (std::fabs(p.x - last.x) < 1e-5f) m_lineCons.push_back({ConstraintType::Vertical, seg, 0});
+        }
         bool curved = std::fabs(bulge) > 1e-5f;
         for (float b : m_lineBulges) curved = curved || std::fabs(b) > 1e-5f;
         // Closing needs 3 corners, or 2 if an arc gives it some area (like a D shape).
@@ -967,9 +977,11 @@ void App::sketchCommit(bool fromEnter) {
             s.pts    = m_linePts;
             s.bulges = m_lineBulges;
             s.bulges.push_back(bulge);
+            s.cons = m_lineCons;
             s.closed = true;
             m_linePts.clear();
             m_lineBulges.clear();
+            m_lineCons.clear();
             addShape(s);
         } else {
             m_linePts.push_back(p);

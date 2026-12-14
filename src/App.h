@@ -145,6 +145,7 @@ private:
     bool textField(int id, Rectangle r, std::string& value);
     bool panelTextField(int id, const char* label, std::string& value);
     void offsetSelectedShape();
+    void polylineConstraints(Shape& s);
     void renameParameter(const std::string& from, const std::string& to);
     void beginPanel(float x, float y, float w, const char* title);
     bool panelNumber(int id, const char* label, float& value);
@@ -187,6 +188,7 @@ private:
     std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment
+    std::vector<SketchConstraint> m_lineCons;  // rules picked up while drawing (typed lengths, flat/upright lines)
     bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through
     Vector2              m_arcEnd{};
     bool                 m_started = false;

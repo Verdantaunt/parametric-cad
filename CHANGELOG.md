@@ -4,6 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.10.0
+
+**Sketch constraints**
+
+- Lines drawn with the Line tool now follow rules, like in Fusion. When you select a line shape, the dialog lists each of its lines:
+  - **Type a length** to lock it. A locked length shows a small lock, and `|40|` in the sketch. Click **x** to unlock it.
+  - **H** keeps a line flat and **V** keeps it upright.
+  - **90°** keeps a line square to the line before it.
+- Rules are picked up while you draw: a length you type is locked, and lines that come out flat or upright get **H** or **V**. Four lines drawn on the grid make a real rectangle: change one side and the shape stays square.
+- Locked lengths accept formulas and parameters too (`width - 2 * wall`).
+- The first point stays where it is, and the rest of the shape moves to meet the rules.
+- If the rules can't all be met (two locked sides that disagree, say), the sketch dialog says so.
+
 ## v0.9.0
 
 **Named parameters and formulas**

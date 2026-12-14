@@ -28,13 +28,22 @@ SketchPlane planeFromFace(Vector3 point, Vector3 normal);
 
 enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset };
 
+// A rule on one line segment of a polyline (segment i runs from point i to point i+1).
+enum class ConstraintType { Length, Horizontal, Vertical, Perpendicular };
+struct SketchConstraint {
+    ConstraintType type = ConstraintType::Length;
+    int            seg = 0;
+    float          value = 0;  // Length: the length
+};
+
 struct Shape {
     int       id = 0;
     ShapeType type = ShapeType::Polyline;
     // Polyline
     std::vector<Vector2> pts;
     bool                 closed = false;
-    std::vector<float>   bulges;  // per segment: 0 = straight line, otherwise an arc (see Geometry.h)
+    std::vector<float>   bulges;
+    std::vector<SketchConstraint> cons;  // rules the points are moved to satisfy  // per segment: 0 = straight line, otherwise an arc (see Geometry.h)
     // Rect: corner + size. Circle/Polygon: centre in pos. Slot: the two end centres pos, pos2.
     Vector2 pos{};
     Vector2 pos2{};
@@ -57,6 +66,10 @@ Polygon2             shapeOutline(const Shape& s);  // closed outline (fillets a
 // All loops of a shape: one for most shapes, many for text and some offsets. Needs the sketch for offsets.
 std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all);
 bool                 hasArcs(const Shape& s);
+int                  segmentCount(const Shape& s);
+// Move the points of a polyline until its constraints hold (point 1 stays put). False if they can't all hold.
+bool                 solveConstraints(Shape& s);
+SketchConstraint*    findConstraint(Shape& s, ConstraintType t, int seg);
 bool                 isMultiLoop(const Shape& s);
 std::vector<Vector2> shapeKeyPoints(const Shape& s);
 const char*          shapeTypeName(ShapeType t);

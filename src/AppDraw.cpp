@@ -259,6 +259,91 @@ bool App::panelNumber(int id, const char* label, float& value) {
     return changed;
 }
 
+// One row per line of a polyline: its length (type a number to lock it) and H / V / 90° rules.
+void App::polylineConstraints(Shape& s) {
+    int nseg = std::min(segmentCount(s), 12);
+    if (nseg == 0) return;
+    uiDrawText("Lines: type a length to lock it", (int)m_panelX, (int)m_panelY + 2, 16, kSubtle);
+    m_panelY += 24;
+    size_t n = s.pts.size();
+    for (int seg = 0; seg < nseg; seg++) {
+        std::string label = std::to_string(seg + 1);
+        uiDrawText(label.c_str(), (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+        SketchConstraint* lc = findConstraint(s, ConstraintType::Length, seg);
+        float len = Vector2Distance(s.pts[seg], s.pts[(seg + 1) % n]);
+        float tmp = lc ? lc->value : len;
+        m_fieldTarget = lc ? &lc->value : nullptr;
+        Rectangle fr = {m_panelX + 22, m_panelY, 86, 24};
+        bool changed = numberField(600 + seg, fr, tmp);
+        m_fieldTarget = nullptr;
+        if (lc) {
+            // a small lock: this length is a rule now
+            DrawRectangleLinesEx({fr.x + fr.width - 15, fr.y + 11, 9, 7}, 1.0f, kAccent);
+            DrawRing({fr.x + fr.width - 10.5f, fr.y + 11}, 2.0f, 3.2f, 180, 360, 8, kAccent);
+        }
+        if (changed) {
+            if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+            m_dirty = true;
+            if (!lc) { s.cons.push_back({ConstraintType::Length, seg, tmp}); lc = &s.cons.back(); }
+            lc->value = tmp;
+            if (m_hasPendingExpr) {
+                std::string key = "len" + std::to_string(seg);
+                if (m_pendingExpr.empty()) s.exprs.erase(key);
+                else s.exprs[key] = m_pendingExpr;
+                m_hasPendingExpr = false;
+            }
+            rebuild();
+        }
+        float bx = fr.x + fr.width + 6;
+        struct Rule { ConstraintType t; const char* label; const char* tip; };
+        Rule rules[3] = {{ConstraintType::Horizontal, "H", "Horizontal: keep this line flat"},
+                         {ConstraintType::Vertical, "V", "Vertical: keep this line upright"},
+                         {ConstraintType::Perpendicular, "90\xC2\xB0", "Square to the line before it"}};
+        for (const Rule& r : rules) {
+            bool canPerp = seg > 0 || s.closed;
+            bool enabled = r.t != ConstraintType::Perpendicular || canPerp;
+            SketchConstraint* c = findConstraint(s, r.t, seg);
+            float w = r.t == ConstraintType::Perpendicular ? 34.0f : 26.0f;
+            Rectangle br = {bx, m_panelY, w, 24};
+            if (CheckCollisionPointRec(GetMousePosition(), br)) setTip(700 + seg * 4 + (int)r.t, br, r.tip, nullptr);
+            if (button(br, r.label, c != nullptr, enabled)) {
+                beginChange();
+                if (c) {
+                    for (size_t i = 0; i < s.cons.size(); i++)
+                        if (&s.cons[i] == c) { s.cons.erase(s.cons.begin() + i); break; }
+                } else {
+                    // H and V on one line can't both hold
+                    ConstraintType other = r.t == ConstraintType::Horizontal ? ConstraintType::Vertical : ConstraintType::Horizontal;
+                    if (r.t != ConstraintType::Perpendicular)
+                        for (size_t i = 0; i < s.cons.size(); i++)
+                            if (s.cons[i].type == other && s.cons[i].seg == seg) { s.cons.erase(s.cons.begin() + i); break; }
+                    s.cons.push_back({r.t, seg, 0});
+                }
+                rebuild();
+                m_mouseUsed = true;
+                return;  // the constraint list changed under us; redraw next frame
+            }
+            bx += w + 3;
+        }
+        if (lc) {
+            Rectangle ur = {bx, m_panelY, 24, 24};
+            if (CheckCollisionPointRec(GetMousePosition(), ur)) setTip(760 + seg, ur, "Unlock the length", nullptr);
+            if (button(ur, "x", false, true)) {
+                beginChange();
+                for (size_t i = 0; i < s.cons.size(); i++)
+                    if (&s.cons[i] == lc) { s.cons.erase(s.cons.begin() + i); break; }
+                s.exprs.erase("len" + std::to_string(seg));
+                rebuild();
+                m_mouseUsed = true;
+                return;
+            }
+        }
+        m_panelY += 28;
+    }
+    m_panelY += 2;
+    rowLine();
+}
+
 bool App::panelToggle(const char* label, const char* a, const char* b, int& value) {
     uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
     float bw = 80;
@@ -1437,6 +1522,7 @@ void App::drawPropertiesBody(float x) {
                 break;
             case ShapeType::Polyline: {
                 if (s->closed && !hasArcs(*s)) panelNumber(14, "Corner radius", s->radius);
+                polylineConstraints(*s);
                 size_t shown = std::min<size_t>(s->pts.size(), 8);
                 for (size_t i = 0; i < shown; i++) {
                     std::string lx = "Point " + std::to_string(i + 1) + " X";
@@ -1448,6 +1534,7 @@ void App::drawPropertiesBody(float x) {
                 break;
             }
             }
+            if (!m_paramError.empty()) panelText(m_paramError.c_str(), kError);
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
             panelText("Draw with Line (L), Rectangle (R), Circle (C), Slot (O) or Polygon (P). While drawing, type numbers for exact sizes.", kSubtle);
@@ -1803,9 +1890,24 @@ void App::draw() {
                         float r = Vector2Distance(a, b) / (2.0f * std::fabs(std::sin(sweep / 2)));
                         drawLabel(p.to3D(arc[arc.size() / 2]), "R " + fmt(r));
                     } else {
-                        drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), fmt(Vector2Distance(a, b)));
+                        // Rules show next to the length: |40| = locked length, H / V = flat / upright.
+                        std::string t = fmt(Vector2Distance(a, b));
+                        bool locked = false, hz = false, vt = false;
+                        for (const SketchConstraint& c : s.cons) {
+                            if (c.seg != (int)i) continue;
+                            locked |= c.type == ConstraintType::Length;
+                            hz |= c.type == ConstraintType::Horizontal;
+                            vt |= c.type == ConstraintType::Vertical;
+                        }
+                        if (locked) t = "|" + t + "|";
+                        if (hz) t += "  H";
+                        if (vt) t += "  V";
+                        drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), t);
                     }
                 }
+                for (const SketchConstraint& c : s.cons)
+                    if (c.type == ConstraintType::Perpendicular && c.seg < (int)s.pts.size())
+                        drawLabel(p.to3D(s.pts[c.seg]), "90\xC2\xB0");
                 break;
             }
         }

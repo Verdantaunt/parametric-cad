@@ -131,6 +131,81 @@ bool hasArcs(const Shape& s) {
     return false;
 }
 
+int segmentCount(const Shape& s) {
+    if (s.type != ShapeType::Polyline || s.pts.size() < 2) return 0;
+    return (int)(s.closed ? s.pts.size() : s.pts.size() - 1);
+}
+
+SketchConstraint* findConstraint(Shape& s, ConstraintType t, int seg) {
+    for (SketchConstraint& c : s.cons)
+        if (c.type == t && c.seg == seg) return &c;
+    return nullptr;
+}
+
+bool solveConstraints(Shape& s) {
+    int nseg = segmentCount(s);
+    if (s.cons.empty() || nseg == 0) return true;
+    size_t n = s.pts.size();
+    Vector2 anchor = s.pts[0];
+    auto A = [&](int seg) -> Vector2& { return s.pts[seg]; };
+    auto B = [&](int seg) -> Vector2& { return s.pts[(seg + 1) % n]; };
+    float worst = 0;
+    for (int iter = 0; iter < 400; iter++) {
+        worst = 0;
+        for (const SketchConstraint& c : s.cons) {
+            if (c.seg < 0 || c.seg >= nseg) continue;
+            Vector2& a = A(c.seg);
+            Vector2& b = B(c.seg);
+            switch (c.type) {
+            case ConstraintType::Horizontal: {
+                float m = (a.y + b.y) / 2, e = std::fabs(a.y - b.y);
+                a.y = b.y = m;
+                worst = std::max(worst, e);
+                break;
+            }
+            case ConstraintType::Vertical: {
+                float m = (a.x + b.x) / 2, e = std::fabs(a.x - b.x);
+                a.x = b.x = m;
+                worst = std::max(worst, e);
+                break;
+            }
+            case ConstraintType::Length: {
+                float want = std::max(0.01f, c.value);
+                Vector2 d = Vector2Subtract(b, a);
+                float len = Vector2Length(d);
+                Vector2 dir = len > 1e-6f ? Vector2Scale(d, 1.0f / len) : Vector2{1, 0};
+                float e = (len - want) / 2;
+                a = Vector2Add(a, Vector2Scale(dir, e));
+                b = Vector2Subtract(b, Vector2Scale(dir, e));
+                worst = std::max(worst, std::fabs(len - want));
+                break;
+            }
+            case ConstraintType::Perpendicular: {
+                // to the segment before it, around their shared corner a
+                int prev = c.seg - 1;
+                if (prev < 0) { if (!s.closed) break; prev = nseg - 1; }
+                Vector2 p = A(prev);
+                Vector2 u = Vector2Subtract(p, a), v = Vector2Subtract(b, a);
+                float lu = Vector2Length(u), lv = Vector2Length(v);
+                if (lu < 1e-6f || lv < 1e-6f) break;
+                // turn v halfway toward the nearest direction square to u
+                Vector2 perp = {-u.y / lu, u.x / lu};
+                if (Vector2DotProduct(perp, v) < 0) perp = Vector2Negate(perp);
+                Vector2 target = Vector2Add(a, Vector2Scale(perp, lv));
+                worst = std::max(worst, std::fabs(Vector2DotProduct(u, v)) / lu);
+                b = Vector2Lerp(b, target, 0.5f);
+                break;
+            }
+            }
+        }
+        // Keep point 1 where it was: the shape moves only when you drag it.
+        Vector2 shift = Vector2Subtract(anchor, s.pts[0]);
+        for (Vector2& p : s.pts) p = Vector2Add(p, shift);
+        if (worst < 1e-4f) break;
+    }
+    return worst < 1e-2f;
+}
+
 bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type == ShapeType::Offset; }
 
 std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) {
@@ -346,6 +421,8 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
 static void visitNumbers(Shape& s, const NumberVisitor& fn) {
     fn("x", s.pos.x); fn("y", s.pos.y); fn("x2", s.pos2.x); fn("y2", s.pos2.y);
     fn("w", s.w); fn("h", s.h); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
+    for (SketchConstraint& c : s.cons)
+        if (c.type == ConstraintType::Length) fn("len" + std::to_string(c.seg), c.value);
     for (size_t i = 0; i < s.pts.size(); i++) {
         fn("p" + std::to_string(i) + "x", s.pts[i].x);
         fn("p" + std::to_string(i) + "y", s.pts[i].y);
@@ -394,8 +471,11 @@ std::string applyParameters(Document& doc) {
             if (f.type == FeatureType::Sketch && f.planeOffset != oldOffset)
                 f.plane.origin = Vector3Add(f.plane.origin, Vector3Scale(f.plane.n, f.planeOffset - oldOffset));
         }
-        for (Shape& s : f.shapes)
+        for (Shape& s : f.shapes) {
             if (!s.exprs.empty()) visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
+            if (!s.cons.empty() && !solveConstraints(s) && first.empty())
+                first = f.name + ": its constraints can't all be met";
+        }
     }
     return first;
 }
@@ -461,6 +541,11 @@ std::string saveDocument(const Document& doc) {
                 js["pts"] = pts;
                 if (hasArcs(s)) js["bulges"] = s.bulges;
                 if (!s.exprs.empty()) js["exprs"] = s.exprs;
+                if (!s.cons.empty()) {
+                    json cs = json::array();
+                    for (const SketchConstraint& c : s.cons) cs.push_back({{"type", (int)c.type}, {"seg", c.seg}, {"value", c.value}});
+                    js["cons"] = cs;
+                }
                 shapes.push_back(js);
             }
             jf["shapes"] = shapes;
@@ -542,6 +627,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
                     if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
                     if (js.contains("exprs")) s.exprs = js.at("exprs").get<std::map<std::string, std::string>>();
+                    if (js.contains("cons"))
+                        for (const json& jc : js.at("cons"))
+                            s.cons.push_back({(ConstraintType)jc.value("type", 0), jc.value("seg", 0), jc.value("value", 0.0f)});
                     f.shapes.push_back(s);
                 }
             } else {
