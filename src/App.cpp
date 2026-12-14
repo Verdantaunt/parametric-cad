@@ -97,6 +97,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
+        else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_motionStart = -1.3; }  // screenshots: mid-swing
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
@@ -178,6 +179,14 @@ void App::run() {
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
+// Interference: look for bodies that share space, now and while joints move. Shown until the next
+// change to the part (rebuild) or until the panel is closed.
+void App::runInterference() {
+    m_overlaps = findOverlaps(m_build);
+    m_motionHits = findMotionHits(m_doc, m_build);
+    m_interference = true;
+}
+
 void App::message(const std::string& text) {
     m_message     = text;
     m_messageTime = GetTime();
@@ -372,6 +381,7 @@ void App::rebuild() {
     updateAttachedPlanes(m_doc);
     g_previewShell = editingFaces() ? m_featureId : -1;
     m_build = buildModel(m_doc);
+    if (m_interference) runInterference();  // keep the interference results up to date
     for (auto& [id, plane] : m_build.sketchPlanes)
         if (Feature* s = m_doc.find(id)) s->plane = plane;
     // Joints follow their faces: remember where the faces are now, so the next change starts from there.

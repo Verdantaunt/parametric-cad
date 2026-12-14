@@ -967,6 +967,79 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     return cut;
 }
 
+struct BodySolids {
+    std::map<int, Manifold> bodies;
+};
+
+static Manifold placed(const Manifold& m, const Matrix& t) {
+    mat3x4 x;
+    x[0] = {t.m0, t.m1, t.m2};
+    x[1] = {t.m4, t.m5, t.m6};
+    x[2] = {t.m8, t.m9, t.m10};
+    x[3] = {t.m12, t.m13, t.m14};
+    return m.Transform(x);
+}
+
+static std::vector<Triangle3> trianglesOf(const Manifold& m) {
+    std::vector<Triangle3> out;
+    manifold::MeshGL mesh = m.GetMeshGL();
+    for (size_t t = 0; t + 2 < mesh.triVerts.size(); t += 3) {
+        Vector3 p[3];
+        for (int k = 0; k < 3; k++) {
+            uint32_t i = mesh.triVerts[t + k];
+            p[k] = {mesh.vertProperties[i * mesh.numProp], mesh.vertProperties[i * mesh.numProp + 1], mesh.vertProperties[i * mesh.numProp + 2]};
+        }
+        out.push_back({p[0], p[1], p[2], Vector3Normalize(Vector3CrossProduct(Vector3Subtract(p[1], p[0]), Vector3Subtract(p[2], p[0])))});
+    }
+    return out;
+}
+
+// Volumes this small count as touching, not overlapping (faces placed exactly on each other).
+static constexpr double kTouch = 1e-3;
+
+std::vector<Overlap> findOverlaps(const BuildResult& r) {
+    std::vector<Overlap> out;
+    if (!r.solids) return out;
+    const auto& b = r.solids->bodies;
+    for (auto i = b.begin(); i != b.end(); ++i)
+        for (auto j = std::next(i); j != b.end(); ++j) {
+            if (i->second.IsEmpty() || j->second.IsEmpty()) continue;
+            Manifold both = i->second ^ j->second;
+            double v = both.Volume();
+            if (v <= kTouch) continue;
+            out.push_back({i->first, j->first, v, trianglesOf(both)});
+        }
+    return out;
+}
+
+std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r, int steps) {
+    std::vector<MotionHit> out;
+    if (!r.solids) return out;
+    const auto& bodies = r.solids->bodies;
+    std::map<int, const Feature*> lastJoint;  // the joint that places each body last
+    for (const Feature& f : doc.features)
+        if (f.type == FeatureType::Joint && f.edges.size() >= 2) lastJoint[f.body] = &f;
+    for (auto& [body, jp] : lastJoint) {
+        const Feature& j = *jp;
+        if (!j.motion) continue;
+        auto self = bodies.find(body);
+        if (self == bodies.end() || self->second.IsEmpty()) continue;
+        Feature g = j;
+        if (auto it = r.jointFaces.find(j.id); it != r.jointFaces.end()) g.edges[1].a = it->second.second;
+        bool hit = false;
+        for (int s = 0; s <= steps && !hit; s++) {
+            float v = j.motionMin + (j.motionMax - j.motionMin) * s / (float)steps;
+            Manifold moved = placed(self->second, jointMotion(g, v));
+            for (auto& [other, solid] : bodies) {
+                if (other == body || solid.IsEmpty()) continue;
+                double vol = (moved ^ solid).Volume();
+                if (vol > kTouch) { out.push_back({j.id, other, v, vol}); hit = true; break; }
+            }
+        }
+    }
+    return out;
+}
+
 BuildResult buildModel(const Document& original) {
     Document doc = original;  // a copy: sketches on faces are moved along with their faces below
     BuildResult r;
@@ -1155,5 +1228,9 @@ BuildResult buildModel(const Document& original) {
         }
     }
     for (auto& [id, b] : bodies) finish(b, r, id);
+    auto kept = std::make_shared<BodySolids>();
+    for (auto& [id, b] : bodies)
+        if (!b.IsEmpty()) kept->bodies[id] = b;
+    r.solids = kept;
     return r;
 }

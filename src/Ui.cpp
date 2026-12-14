@@ -549,6 +549,13 @@ void icon(Icon which, Rectangle r, Color c) {
         b.fillCircle(12, 14, 1.8f);
         break;
     }
+    case Icon::Interference: {
+        // two overlapping boxes, the part they share filled in red
+        p.rect(3, 4, 12, 12);
+        p.rect(9, 9, 12, 12);
+        p.fillRect(9.8f, 9.8f, 4.4f, 5.4f, Color{214, 64, 52, 255});
+        break;
+    }
     case Icon::Motion: {
         // a hinge: a fixed plate and a swinging plate, the swing shown by a blue arc with an arrow
         p.line(4, 20, 20, 20);

@@ -584,6 +584,17 @@ void App::drawPart() const {
         DrawModel(m, {0, 0, 0}, 1.0f, c);
     }
     if (m_section) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
+    if (m_interference && !m_overlaps.empty()) {
+        // the shared lumps, drawn see-through on top so they show inside the bodies
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        rlDisableBackfaceCulling();
+        for (const Overlap& o : m_overlaps)
+            for (const Triangle3& t : o.tris) DrawTriangle3D(t.a, t.b, t.c, Color{230, 50, 40, 110});
+        rlDrawRenderBatchActive();
+        rlEnableBackfaceCulling();
+        rlEnableDepthTest();
+    }
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.002f)); };
     auto hidden = [&](Vector3 p) { return m_section && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
@@ -643,6 +654,37 @@ void App::drawColorPicker() {
     }
     // a click anywhere else closes it
     if (!inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && mouse.y > m_colorAnchor.y) m_colorPicker = false;
+}
+
+void App::drawInterferencePanel() {
+    if (!m_interference) return;
+    std::vector<std::pair<std::string, Color>> lines;
+    if (m_build.bodyIds.size() < 2) lines.push_back({"Only one body: nothing to collide with.", kSubtle});
+    else if (m_overlaps.empty() && m_motionHits.empty()) lines.push_back({"No bodies overlap.", kText});
+    for (const Overlap& o : m_overlaps)
+        lines.push_back({"Body" + std::to_string(o.bodyA) + " and Body" + std::to_string(o.bodyB) + " overlap: " + fmt((float)o.volume) + " mm\xC2\xB3 (red)", kError});
+    bool anyMotion = false;
+    for (const Feature& f : m_doc.features)
+        if (f.type == FeatureType::Joint && f.motion) anyMotion = true;
+    for (const MotionHit& h : m_motionHits) {
+        const Feature* j = m_doc.find(h.jointId);
+        if (!j) continue;
+        bool already = false;  // overlapping where it stands: the line above says so already
+        for (const Overlap& o : m_overlaps)
+            if ((o.bodyA == j->body && o.bodyB == h.otherBody) || (o.bodyB == j->body && o.bodyA == h.otherBody)) already = true;
+        if (already) continue;
+        lines.push_back({j->name + " hits Body" + std::to_string(h.otherBody) + " at " + fmt(h.value) + (j->motion == 1 ? "\xC2\xB0" : " mm"), kError});
+    }
+    if (anyMotion && m_motionHits.empty() && m_build.bodyIds.size() > 1) lines.push_back({"Moving joints run free, all the way.", kText});
+    float w = 380, lh = 22, h = 40 + lh * lines.size();
+    float x = kViewLeft + 12, y = (float)kToolbarH + 12;
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    uiDrawText("Interference", (int)x + 8, (int)y + 9, 16, kText);
+    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
+    for (size_t i = 0; i < lines.size(); i++) uiDrawText(lines[i].first.c_str(), (int)x + 10, (int)(y + 36 + lh * i), 15, lines[i].second);
 }
 
 void App::drawSectionPanel() {
@@ -1071,6 +1113,10 @@ void App::drawToolbar() {
             m_motionPlaying = !allPlaying;
             m_motionOnly = -1;
             m_motionStart = GetTime();
+        }
+        if (tool(56, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
+            if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
+            else runInterference();
         }
         if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.\n(Only the view: saving and STL are untouched.)", m_section)) m_section = !m_section;
         groupEnd(g, "INSPECT");
@@ -2575,6 +2621,7 @@ void App::draw() {
     drawAxisTriad();
     drawNavBar();
     drawSectionPanel();
+    drawInterferencePanel();
     drawColorPicker();
     drawToolbar();
     drawTimeline();

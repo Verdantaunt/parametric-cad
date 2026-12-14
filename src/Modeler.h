@@ -3,9 +3,12 @@
 
 #include "Document.h"
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+
+struct BodySolids;  // the bodies as solids (Modeler.cpp), for checks like interference
 
 struct BuildResult {
     std::vector<Triangle3>                    tris;
@@ -19,11 +22,27 @@ struct BuildResult {
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
     std::map<int, SketchPlane>                 sketchPlanes; // sketches on faces that moved with their face
     std::map<int, std::pair<Vector3, Vector3>> jointFaces; // joint id -> where its two face centres are now
+    std::shared_ptr<const BodySolids>          solids;
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
 };
 
 BuildResult buildModel(const Document& doc);
+// Interference: where two bodies take up the same space.
+struct Overlap {
+    int                    bodyA = 0, bodyB = 0;
+    double                 volume = 0;   // mm^3
+    std::vector<Triangle3> tris;         // the shared lump, to show it
+};
+std::vector<Overlap> findOverlaps(const BuildResult& r);
+// Collisions during joint motion: each moving joint is stepped from its From to its To value and
+// its body tested against the others. One entry per joint that hits something.
+struct MotionHit {
+    int    jointId = 0, otherBody = 0;
+    float  value = 0;    // first turn (deg) or gap (mm) where they touch
+    double volume = 0;
+};
+std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r, int steps = 72);
 // For a joint with motion: how its body moves from where the model puts it to turn (or gap) `value`.
 Matrix jointMotion(const Feature& joint, float value);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.

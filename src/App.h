@@ -278,6 +278,11 @@ private:
     int             m_selectedBody = 1;  // the body the Colour tool paints
     bool            m_showGrid = true;
     bool            m_showEdges = true;
+    bool            m_interference = false;   // the interference panel is open
+    std::vector<Overlap>   m_overlaps;        // found by runInterference, shown in red
+    std::vector<MotionHit> m_motionHits;
+    void            runInterference();
+    void            drawInterferencePanel();
     bool            m_motionPlaying = false;  // joints with motion swing back and forth on screen
     double          m_motionStart = 0;
     int             m_motionOnly = -1;        // play just this joint (its dialog), -1 = all moving joints

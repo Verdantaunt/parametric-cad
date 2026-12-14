@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.34.0
+
+**Interference check**
+
+- New **Interference** tool (SOLID → INSPECT). It finds bodies that take up the same space and shows the shared lump in see-through red, with how big it is in mm³. Use it before printing parts that have to fit together, like a lid in a box or a bolt in a nut.
+- It also runs every moving joint (Turn or Slide) from its From to its To value and tells you where it first bumps into another body, for example "Joint1 hits Body1 at 135°". So you can see whether a lid can open all the way before you print it.
+- Faces that only touch (a lid resting on a box) don't count as overlapping.
+- The panel stays open and updates as you change the part. Close it with **x** or click the tool again.
+
 ## v0.33.0
 
 **Joints that move**

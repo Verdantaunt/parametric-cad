@@ -163,6 +163,24 @@ int checkJointMotion() {
     return ok ? 0 : 1;
 }
 
+// Interference: the plug of demo 8 sits 8 mm into the box (20 x 20 x 8 = 3200 mm^3 shared), and
+// sliding it down from 5 mm above the box must hit the box just below 0.
+int checkInterference() {
+    Document doc = makeDemo(8);
+    doc.features.resize(doc.indexOf(doc.features.back().id) - 1);  // drop Combine and Move
+    BuildResult r = buildModel(doc);
+    std::vector<Overlap> o = findOverlaps(r);
+    bool ok1 = o.size() == 1 && std::fabs(o[0].volume - 3200) < 1 && !o[0].tris.empty();
+    std::printf("%s %-24s %zu overlap(s), %.1f mm3 (want 1, 3200)\n", ok1 ? "ok  " : "FAIL", "interference", o.size(), o.empty() ? 0.0 : o[0].volume);
+    Feature& j = doc.features.back();
+    j.distance = 5; j.motion = 2; j.motionMin = 5; j.motionMax = -5;
+    BuildResult r2 = buildModel(doc);
+    std::vector<MotionHit> h = findMotionHits(doc, r2);
+    bool ok2 = findOverlaps(r2).empty() && h.size() == 1 && h[0].value < 0 && h[0].value > -0.2f;
+    std::printf("%s %-24s %zu hit(s), first at %.3f mm (want 1, just below 0)\n", ok2 ? "ok  " : "FAIL", "motion-collision", h.size(), h.empty() ? 0.0f : h[0].value);
+    return (ok1 ? 0 : 1) + (ok2 ? 0 : 1);
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -255,6 +273,7 @@ int runCheck(int argc, char** argv) {
     failures += checkJointFollows();
     failures += checkSketchFollows();
     failures += checkJointMotion();
+    failures += checkInterference();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }
