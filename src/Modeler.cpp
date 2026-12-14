@@ -1127,6 +1127,44 @@ BuildResult buildModel(const Document& original) {
             continue;
         }
         Manifold& part = bodies[std::max(1, f.body)];
+        if (f.type == FeatureType::Import) {
+            if (f.meshTris.empty()) { r.errors[i] = "The mesh is empty"; continue; }
+            float s = f.scale > 0 ? f.scale : 1;
+            manifold::MeshGL mg;
+            mg.numProp = 3;
+            mg.vertProperties.reserve(f.meshVerts.size());
+            for (size_t k = 0; k + 2 < f.meshVerts.size(); k += 3) {  // files are Z-up, our world is Y-up
+                mg.vertProperties.push_back(f.meshVerts[k] * s);
+                mg.vertProperties.push_back(f.meshVerts[k + 2] * s);
+                mg.vertProperties.push_back(-f.meshVerts[k + 1] * s);
+            }
+            mg.triVerts = f.meshTris;
+            Manifold m(mg);
+            if (m.Status() != Manifold::Error::NoError) {
+                mg.Merge();  // corners that are only nearly the same
+                m = Manifold(mg);
+            }
+            if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) {
+                r.errors[i] = "The mesh is not a closed solid (it has holes or loose edges), so it can't become a body. Repair it first, for example in your slicer.";
+                continue;
+            }
+            if (m.Volume() < 0) {  // triangles wound inside out: turn them round
+                for (size_t k = 0; k + 2 < mg.triVerts.size(); k += 3) std::swap(mg.triVerts[k + 1], mg.triVerts[k + 2]);
+                m = Manifold(mg);
+            }
+            if (f.meshPlace) {
+                auto box = m.BoundingBox();
+                m = m.Translate({-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2});
+            }
+            solids[f.id] = {m, f.cut};
+            if (f.cut) {
+                if (f.body == 0 ? !anyBody() : part.IsEmpty()) { r.errors[i] = "Nothing to cut yet"; continue; }
+                cutFrom(f, m);
+            } else {
+                part = part + m;
+            }
+            continue;
+        }
         if (f.type == FeatureType::Pattern || f.type == FeatureType::Mirror) {
             if (f.sourceId == 0) {  // copy the whole part built so far
                 if (part.IsEmpty()) { r.errors[i] = "Nothing to copy yet"; continue; }

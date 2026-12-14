@@ -1063,6 +1063,7 @@ void App::drawToolbar() {
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Mirror);
+        if (tool(44, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
         groupEnd(g, "CREATE");
         g = groupStart();
         const Feature* selF = m_doc.find(m_selectedFeature);
@@ -1363,7 +1364,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1775,6 +1776,33 @@ void App::drawPropertiesBody(float x) {
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
+        if (f->type == FeatureType::Import) {
+            std::string t = f->meshFile + ", " + std::to_string(f->meshTris.size() / 3) + " triangles";
+            panelText(t.c_str(), kSubtle);
+            panelBody(*f, "Body", f->body, f->cut, !f->cut);
+            int op = f->cut ? 1 : 0;
+            if (panelToggle("Operation", "Join", "Cut", op)) {
+                f->cut = op == 1;
+                if (!f->cut && f->body == 0) f->body = 1;
+                rebuild();
+            }
+            panelNumber(1, "Scale", f->scale);
+            float before = f->scale;
+            int unit = f->scale == 1 ? 0 : f->scale == 10 ? 1 : std::fabs(f->scale - 25.4f) < 1e-4f ? 2 : -1;
+            if (panelChoice("File units", {"mm", "cm", "inch"}, unit)) f->scale = unit == 0 ? 1.0f : unit == 1 ? 10.0f : 25.4f;
+            if (f->scale != before) { f->exprs.erase("scale"); m_dirty = true; rebuild(); }
+            int place = f->meshPlace ? 1 : 0;
+            if (panelToggle("Position", "As in file", "On ground", place)) { f->meshPlace = place == 1; m_dirty = true; rebuild(); }
+            panelText("The mesh becomes a solid body you can cut, join, fillet edges of, joint and export. It has to be closed (watertight).", kSubtle);
+            int idx = m_doc.indexOf(f->id);
+            if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
+                panelText(m_build.errors[idx].c_str(), kError);
+            m_panelY += 8;
+            panelText("Enter = OK, Esc = Cancel", kSubtle);
+            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("Cancel")) { finishFeature(false); return; }
+            break;
+        }
         if (f->type == FeatureType::Combine) {
             panelBody(*f, "Target", f->body, false, false);
             panelBody(*f, "Tool", f->sourceId, false, false);
@@ -2145,6 +2173,10 @@ void App::drawPropertiesBody(float x) {
         } else if (f->type == FeatureType::EdgeFillet) {
             std::string t = std::string(f->edgeChamfer ? "Chamfer " : "Fillet ") + std::to_string(f->edges.size()) + " edge(s), " +
                             fmt(f->edgeSize) + " mm";
+            panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Import) {
+            std::string t = "Mesh " + f->meshFile + (f->cut ? " cut from " : " in ") + (f->body == 0 ? std::string("all bodies") : "Body" + std::to_string(f->body)) +
+                            (f->scale != 1 ? ", scale " + fmt(f->scale) : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Joint) {
             std::string t = "Body" + std::to_string(f->body) + " onto Body" + std::to_string(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0" +

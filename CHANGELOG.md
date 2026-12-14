@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.35.0
+
+**Insert STL and OBJ meshes as bodies**
+
+- New **Mesh** tool (SOLID → CREATE). Pick an .stl or .obj file, for example something from Printables or Thingiverse, and it comes in as a solid body. Then you can cut holes in it, join things onto it, combine it with your own bodies, put it on a joint, check interference and export it again.
+- The dialog lets you pick the **Body** (a new one by default), **Join** or **Cut** (use a mesh as a cutting tool, for example to make a mould or a socket that fits it), the **Scale**, and the **File units**: mm, cm or inch. Files that look like they were saved in inches or metres are scaled for you, and the message says so.
+- **Position**: **On ground** puts it in the middle, standing on the ground; **As in file** keeps the file's own coordinates.
+- The mesh is stored inside your .pcad file, so the project still works if the STL is moved or deleted.
+- The mesh has to be closed (watertight). If it isn't, the feature turns red and says so. Most slicers can repair a mesh for you.
+- The self-check now exports a part to STL, inserts it again and checks that nothing was lost.
+
 ## v0.34.0
 
 **Interference check**

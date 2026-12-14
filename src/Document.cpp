@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "MeshImport.h"
 #include "raymath.h"
 #include "TextOutline.h"
 #include "Expr.h"
@@ -573,7 +574,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -690,7 +691,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("edgeSize", f.edgeSize);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance);
-    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax);
+    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("scale", f.scale);
 }
 
 static void visitNumbers(Shape& s, const NumberVisitor& fn) {
@@ -835,7 +836,7 @@ std::string saveDocument(const Document& doc) {
             }
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : "mirror";
             if (!f.edges.empty()) {
                 json es = json::array();
                 for (const EdgeRef& e : f.edges) {
@@ -850,6 +851,13 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; }
             if (f.body != 1) jf["body"] = f.body;
             if (f.type == FeatureType::Combine) { jf["combineOp"] = f.combineOp; jf["keepTool"] = f.keepTool; }
+            if (f.type == FeatureType::Import) {
+                jf["meshFile"] = f.meshFile;
+                jf["meshVerts"] = meshToText(f.meshVerts);
+                jf["meshTris"] = meshToText(f.meshTris);
+                jf["scale"] = f.scale;
+                jf["meshPlace"] = f.meshPlace;
+            }
             if (f.type == FeatureType::Joint && f.motion) { jf["motion"] = f.motion; jf["motionMin"] = f.motionMin; jf["motionMax"] = f.motionMax; }
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
@@ -954,7 +962,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : FeatureType::Extrude;
                 if (jf.contains("edges"))
                     for (const json& je : jf.at("edges"))
                         f.edges.push_back({toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()});
@@ -965,6 +973,15 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.body = jf.value("body", 1);
                 f.combineOp = jf.value("combineOp", 0);
                 f.keepTool = jf.value("keepTool", false);
+                if (f.type == FeatureType::Import) {
+                    f.meshFile = jf.value("meshFile", std::string());
+                    if (!meshFromText(jf.value("meshVerts", std::string()), f.meshVerts) || !meshFromText(jf.value("meshTris", std::string()), f.meshTris)) {
+                        error = "The mesh in " + f.name + " is damaged";
+                        return false;
+                    }
+                    f.scale = jf.value("scale", 1.0f);
+                    f.meshPlace = jf.value("meshPlace", true);
+                }
                 f.motion = jf.value("motion", 0);
                 f.motionMin = jf.value("motionMin", 0.0f);
                 f.motionMax = jf.value("motionMax", 90.0f);

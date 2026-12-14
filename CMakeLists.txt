@@ -47,6 +47,7 @@ add_executable(ParametricCAD
     src/App.cpp
     src/Demos.cpp
     src/Check.cpp
+    src/MeshImport.cpp
     src/Console.cpp
     src/AppDraw.cpp
     src/Document.cpp

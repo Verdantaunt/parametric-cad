@@ -549,6 +549,15 @@ void icon(Icon which, Rectangle r, Color c) {
         b.fillCircle(12, 14, 1.8f);
         break;
     }
+    case Icon::Mesh: {
+        // a faceted dome made of triangles, one facet in blue
+        p.line(3, 20, 21, 20);
+        p.line(3, 20, 7, 9); p.line(7, 9, 12, 4); p.line(12, 4, 17, 9); p.line(17, 9, 21, 20);
+        p.line(7, 9, 17, 9); p.line(3, 20, 12, 9); p.line(12, 9, 21, 20); p.line(12, 4, 12, 9);
+        Pen b = p; b.c = blue;
+        b.tri(12, 9, 3, 20, 21, 20);
+        break;
+    }
     case Icon::Interference: {
         // two overlapping boxes, the part they share filled in red
         p.rect(3, 4, 12, 12);

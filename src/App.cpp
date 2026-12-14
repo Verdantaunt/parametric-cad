@@ -2,6 +2,7 @@
 
 #include "App.h"
 #include "Demos.h"
+#include "MeshImport.h"
 #include "SvgImport.h"
 #include "FileDialog.h"
 #include "StlExport.h"
@@ -100,6 +101,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_motionStart = -1.3; }  // screenshots: mid-swing
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
+        else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
     }
@@ -154,6 +156,10 @@ void App::run() {
         if (WindowShouldClose()) {
             if (m_dirty && askSaveChanges()) saveDocument(false);
             break;
+        }
+        if (!m_scriptMesh.empty() && m_frame == 1) {  // testing: import a mesh as a body
+            startImport(m_scriptMesh);
+            m_scriptMesh.clear();
         }
         if (!m_scriptSvg.empty() && m_frame == 1) {  // testing: import into a new sketch on the Top plane
             createSketch(topPlane(), "Top");
@@ -896,6 +902,45 @@ void App::startCombine() {
     m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
+}
+
+// Insert an STL or OBJ mesh as a body (a new one when the part already has material).
+void App::startImport(const std::string& given) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    std::string path = given.empty() ? openFileDialog("Mesh (STL or OBJ)", "stl;*.obj") : given;
+    if (path.empty()) return;
+    ImportedMesh mesh;
+    std::string error;
+    if (!readMeshFile(path, mesh, error)) { message(error); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id        = m_doc.nextId++;
+    f.type      = FeatureType::Import;
+    f.name      = m_doc.newName(f.type);
+    f.meshVerts = std::move(mesh.verts);
+    f.meshTris  = std::move(mesh.tris);
+    f.meshFile  = path.substr(path.find_last_of("/\\") + 1);
+    f.body      = m_build.empty ? 1 : maxBody(-1) + 1;
+    // Most files are in mm. A part smaller than 3 mm across was most likely saved in inches or metres.
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    for (size_t k = 0; k < f.meshVerts.size(); k++) {
+        lo[k % 3] = std::min(lo[k % 3], f.meshVerts[k]);
+        hi[k % 3] = std::max(hi[k % 3], f.meshVerts[k]);
+    }
+    float span = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    std::string note;
+    if (span > 0 && span < 0.5f) { f.scale = 1000; note = " (looked like metres: scaled by 1000)"; }
+    else if (span > 0 && span < 3) { f.scale = 25.4f; note = " (looked like inches: scaled by 25.4)"; }
+    m_doc.features.push_back(f);
+    rebuild();
+    if (!m_build.empty) fitView();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    message("Inserted " + f.meshFile + ", " + std::to_string(f.meshTris.size() / 3) + " triangles" + note);
 }
 
 void App::startBodyShell() {

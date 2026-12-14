@@ -5,6 +5,7 @@
 
 #include "Geometry.h"
 #include "raylib.h"
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -101,7 +102,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import };
 
 struct Feature {
     int         id = 0;
@@ -161,6 +162,12 @@ struct Feature {
     int     combineOp = 0;
     // Joint motion: 0 fixed, 1 turns about the face normal, 2 slides along it. When playing, the turn
     // (degrees) or gap (mm) runs from motionMin to motionMax and back. Only the view moves.
+    // Import: a triangle mesh read from an STL/OBJ file, kept in the document (file units, Z up)
+    std::vector<float>    meshVerts;
+    std::vector<uint32_t> meshTris;
+    std::string           meshFile;       // the file's name, for showing
+    float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
+    bool                  meshPlace = true;  // centre it on the origin and stand it on the ground
     int     motion = 0;
     float   motionMin = 0, motionMax = 90;
     bool    keepTool = false;

@@ -123,6 +123,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.32: joints follow their faces when bodies change size
 - [x] v0.33: moving joints (turn, slide) with motion playback; sketches on any flat face follow the face
 - [x] v0.34: interference check (overlapping bodies, collisions during joint motion)
+- [x] v0.35: insert STL/OBJ meshes as bodies
 - [ ] Slicer
 
 ## Making a new release

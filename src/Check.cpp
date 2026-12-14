@@ -1,6 +1,8 @@
 #include "Check.h"
 #include "Demos.h"
+#include "MeshImport.h"
 #include "Modeler.h"
+#include "StlExport.h"
 #include "raymath.h"
 
 #include <cmath>
@@ -181,6 +183,35 @@ int checkInterference() {
     return (ok1 ? 0 : 1) + (ok2 ? 0 : 1);
 }
 
+// STL round trip: export a part, insert the file as a mesh body, and the volume must match.
+int checkMeshImport() {
+    Document src = makeDemo(6);
+    updateAttachedPlanes(src);
+    BuildResult a = buildModel(src);
+    std::string path = "check-mesh.stl";
+    bool ok = writeStl(path, a.tris);
+    ImportedMesh mesh;
+    std::string err;
+    ok = ok && readMeshFile(path, mesh, err);
+    std::remove(path.c_str());
+    double want = measure(src).volume, got = 0;
+    if (ok) {
+        Document doc;
+        Feature f;
+        f.id = doc.nextId++; f.type = FeatureType::Import; f.name = "Mesh1";
+        f.meshVerts = mesh.verts; f.meshTris = mesh.tris; f.meshFile = "check.stl"; f.meshPlace = false;
+        doc.features.push_back(f);
+        Stats st = measure(doc);
+        Document again;  // and through a saved file
+        ok = st.errors.empty() && loadDocument(saveDocument(doc), again, err) && std::fabs(measure(again).volume - st.volume) < 1e-3;
+        got = st.volume;
+    }
+    ok = ok && std::fabs(got - want) < 0.01;
+    std::printf("%s %-24s %.1f mm3 back from STL (want %.1f)%s\n", ok ? "ok  " : "FAIL", "mesh-import", got, want,
+                err.empty() ? "" : (" - " + err).c_str());
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -274,6 +305,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSketchFollows();
     failures += checkJointMotion();
     failures += checkInterference();
+    failures += checkMeshImport();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

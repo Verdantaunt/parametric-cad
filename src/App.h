@@ -157,6 +157,7 @@ private:
     void    startBodyShell();
     void    startMove();
     void    startCombine();
+    void    startImport(const std::string& given = "");
     void    startJoint();
     bool    editingJoint() const;
     static Vector3 faceCentre(const BuildResult& b, int tri);
@@ -182,6 +183,7 @@ private:
     Document              m_doc;
     std::vector<Document> m_undo, m_redo;
     BuildResult           m_build;
+    std::string           m_scriptMesh;  // --mesh: import this mesh at start
     std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
     std::vector<PartMesh> m_parts;  // one mesh per body, in m_build.bodyIds order
     std::string           m_path;
