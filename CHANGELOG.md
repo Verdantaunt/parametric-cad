@@ -4,6 +4,18 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.13.0
+
+**Fillet and Chamfer on any edge**
+
+- **Fillet** and **Chamfer** (SOLID → MODIFY) now work on any straight outside edge of the part, not just extrude ends. Click Fillet with nothing selected, hover the part (the edge under the mouse lights up orange), and click edges to pick them (blue). Click a picked edge again to drop it.
+  - Type the radius (or chamfer distance) right away: the number field stays ready while you pick edges. Formulas and named parameters work here too.
+  - Edges that continue in a straight line are picked together, so a long edge split by the mesh counts as one.
+  - Switch between Round and Bevel in the dialog, or clear all edges and start over.
+  - Inside (concave) edges are refused for now, with a message.
+- With an extrude selected, Fillet and Chamfer still round its end edges like before.
+- The panel for a selected feature now says what it is (for example "Fillet 2 edge(s), 4 mm" or "Mirror of Extrude1") instead of a wrong "Revolve" label.
+
 ## v0.12.0
 
 **Sweep, plus equal and parallel lines**

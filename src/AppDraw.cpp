@@ -853,8 +853,13 @@ void App::drawToolbar() {
             m_focusField = -1;
             rebuild();
         };
-        if (tool(49, Icon::Fillet, "Fillet", "Fillet  \nRound the edges of the selected extrude.", false, extOk)) modifyExtrude(0);
-        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel the edges of the selected extrude.", false, extOk)) modifyExtrude(1);
+        bool partOk = !m_build.empty;
+        bool filletOn = editingEdges() && m_doc.find(m_featureId) && !m_doc.find(m_featureId)->edgeChamfer;
+        bool chamferOn = editingEdges() && m_doc.find(m_featureId) && m_doc.find(m_featureId)->edgeChamfer;
+        if (tool(49, Icon::Fillet, "Fillet", "Fillet\nRound edges: click the straight edges of the part.\n(With an extrude selected: round its ends.)", filletOn, partOk))
+            extOk ? modifyExtrude(0) : startEdgeFillet(false);
+        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel edges: click the straight edges of the part.\n(With an extrude selected: bevel its ends.)", chamferOn, partOk))
+            extOk ? modifyExtrude(1) : startEdgeFillet(true);
         if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the selected extrude.", false, extOk)) modifyExtrude(2);
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::EditFeature) finishFeature(true);
@@ -1092,7 +1097,8 @@ void App::drawTimelineStrip() {
         if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, col::error);
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
-                : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep : Icon::Mirror;
+                : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
+                : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet) : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1464,6 +1470,14 @@ void App::drawPropertiesBody(float x) {
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+        } else if (f->type == FeatureType::EdgeFillet) {
+            panelNumber(1, f->edgeChamfer ? "Distance (mm)" : "Radius (mm)", f->edgeSize);
+            int ch = f->edgeChamfer ? 1 : 0;
+            if (panelToggle("Style", "Round", "Bevel", ch)) { f->edgeChamfer = ch == 1; rebuild(); }
+            std::string t = std::to_string(f->edges.size()) + (f->edges.size() == 1 ? " edge" : " edges") +
+                            " picked. Click straight edges of the part to add or remove them.";
+            panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
+            if (!f->edges.empty() && panelButton("Clear edges")) { f->edges.clear(); rebuild(); }
         } else if (f->type == FeatureType::Hole) {
             int thr = f->holeThrough ? 1 : 0;
             if (panelToggle("Extent", "Depth", "Through", thr)) { f->holeThrough = thr == 1; rebuild(); }
@@ -1487,7 +1501,7 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Axis", "X axis", "Y axis", axis)) f->axis = axis;
         }
         int op = f->cut ? 1 : 0;
-        if (f->type != FeatureType::Hole && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
+        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
         if (f->type == FeatureType::Extrude) {
             DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
             m_panelY += 8;
@@ -1684,6 +1698,14 @@ void App::drawPropertiesBody(float x) {
         if (f->type == FeatureType::Sketch) {
             std::string t = "Sketch on " + f->planeName + ", " + std::to_string(f->shapes.size()) + " shape(s)";
             panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::EdgeFillet) {
+            std::string t = std::string(f->edgeChamfer ? "Chamfer " : "Fillet ") + std::to_string(f->edges.size()) + " edge(s), " +
+                            fmt(f->edgeSize) + " mm";
+            panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Pattern || f->type == FeatureType::Mirror) {
+            const Feature* src = m_doc.find(f->sourceId);
+            std::string t = std::string(f->type == FeatureType::Pattern ? "Pattern of " : "Mirror of ") + (src ? src->name : "?");
+            panelText(t.c_str(), kSubtle);
         } else {
             const Feature* sk = m_doc.find(f->sketchId);
             std::string t = std::string(f->type == FeatureType::Extrude ? "Extrude " : f->type == FeatureType::Loft ? "Loft " : f->type == FeatureType::Hole ? "Hole " : f->type == FeatureType::Sweep ? "Sweep " : "Revolve ") +
@@ -1716,7 +1738,10 @@ void App::drawStatus() {
         break;
     case Mode::PickPlane:   hint = "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
-    case Mode::EditFeature: hint = "Type a number. Enter: OK, Esc: cancel."; break;
+    case Mode::EditFeature:
+        hint = editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
+                              : "Type a number. Enter: OK, Esc: cancel.";
+        break;
     case Mode::Measure:     hint = "Click two points. Esc: done."; break;
     case Mode::Parameters:  hint = "Name = value or formula. Use the names in any number box. Esc: done."; break;
     case Mode::Sketch:
@@ -1835,6 +1860,22 @@ void App::draw() {
     else if (m_showGrid) drawGrid(topPlane(), 200, false);
 
     if (!m_partHidden) drawPart();
+    if (editingEdges()) {
+        // picked edges in blue, the one under the mouse in orange
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        if (const Feature* f = m_doc.find(m_featureId))
+            for (const EdgeRef& e : f->edges) {
+                DrawCylinderEx(e.a, e.b, pixelSize() * 2, pixelSize() * 2, 6, {40, 140, 255, 255});
+            }
+        if (m_hoverEdge >= 0) {
+            EdgeRef e = edgeChain(m_hoverEdge);
+            bool ok = m_edgeBuild.edgeConvex[m_hoverEdge];
+            DrawCylinderEx(e.a, e.b, pixelSize() * 2.5f, pixelSize() * 2.5f, 6, ok ? kHighlight : Color{200, 60, 60, 255});
+        }
+        rlDrawRenderBatchActive();
+        rlEnableDepthTest();
+    }
 
     for (const Feature& f : m_doc.features) {
         if (f.type != FeatureType::Sketch) continue;

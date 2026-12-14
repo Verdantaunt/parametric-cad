@@ -146,6 +146,9 @@ private:
     bool panelTextField(int id, const char* label, std::string& value);
     void offsetSelectedShape();
     void polylineConstraints(Shape& s);
+    void    startEdgeFillet(bool chamfer);
+    EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
+    bool    editingEdges() const;
     void renameParameter(const std::string& from, const std::string& to);
     void beginPanel(float x, float y, float w, const char* title);
     bool panelNumber(int id, const char* label, float& value);
@@ -189,6 +192,8 @@ private:
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment
     std::vector<SketchConstraint> m_lineCons;
+    BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
+    int                  m_hoverEdge = -1;
     int                  m_relShape = -1, m_relSeg = -1;     // equal/parallel: first line picked
     ConstraintType       m_relType = ConstraintType::Equal;  // rules picked up while drawing (typed lengths, flat/upright lines)
     bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through

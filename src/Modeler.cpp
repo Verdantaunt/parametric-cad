@@ -459,6 +459,64 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
     return result;
 }
 
+// ---------------------------------------------------------------------------
+// Edge fillet / chamfer: cut a rounded (or bevelled) strip off a straight outside edge.
+// ---------------------------------------------------------------------------
+static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error) {
+    Vector3 n1 = Vector3Normalize(e.n1), n2 = Vector3Normalize(e.n2);
+    Vector3 d = Vector3Subtract(e.b, e.a);
+    float len = Vector3Length(d);
+    if (len < 1e-4f) { error = "An edge is too short"; return Manifold(); }
+    float c12 = Vector3DotProduct(n1, n2);
+    if (c12 > 0.995f || c12 < -0.995f) { error = "An edge is flat (no corner to round)"; return Manifold(); }
+    // Local frame: x = n1, y = n2 made square to n1, z along the edge
+    Vector3 x = n1;
+    Vector3 y = Vector3Normalize(Vector3Subtract(n2, Vector3Scale(n1, c12)));
+    // In this frame face 1 lies along -y from the edge (x = 0), face 2 along the direction f2.
+    Vector2 N1 = {1, 0}, N2 = {c12, std::sqrt(std::max(0.0f, 1 - c12 * c12))};
+    Vector2 F1 = {0, -1};                       // into face 1, away from the edge
+    Vector2 F2 = {N2.y, -N2.x};                 // into face 2 (square to its normal)
+    if (F2.x * N1.x + F2.y * N1.y > 0) F2 = {-F2.x, -F2.y};
+    // Outside edge? Then face 2 runs away from face 1's outside.
+    if (Vector2DotProduct(F2, N1) > 1e-3f || Vector2DotProduct(F1, N2) > 1e-3f) {
+        error = "Only outside edges can be rounded for now";
+        return Manifold();
+    }
+    const float eps = 0.02f;
+    Polygon2 poly;
+    if (chamfer) {
+        Vector2 t1 = Vector2Scale(F1, size), t2 = Vector2Scale(F2, size);
+        poly = {t1, Vector2Add(t1, Vector2Scale(N1, eps)), Vector2Scale(Vector2Add(N1, N2), eps * 2),
+                Vector2Add(t2, Vector2Scale(N2, eps)), t2};
+    } else {
+        // circle centre: inside, at distance `size` from both faces
+        Vector2 c = Vector2Scale(Vector2Add(N1, N2), -size / (1 + c12));
+        Vector2 t1 = Vector2Add(c, Vector2Scale(N1, size)), t2 = Vector2Add(c, Vector2Scale(N2, size));
+        poly.push_back(Vector2Add(t1, Vector2Scale(N1, eps)));
+        poly.push_back(Vector2Scale(Vector2Add(N1, N2), eps * 2));
+        poly.push_back(Vector2Add(t2, Vector2Scale(N2, eps)));
+        // arc back from t2 to t1 around c, bulging toward the edge
+        float a1 = std::atan2(N1.y, N1.x), a2 = std::atan2(N2.y, N2.x);
+        float sweep = a1 - a2;
+        while (sweep > PI) sweep -= 2 * PI;
+        while (sweep < -PI) sweep += 2 * PI;
+        const int steps = 24;
+        for (int k = 0; k <= steps; k++) {
+            float a = a2 + sweep * k / steps;
+            poly.push_back({c.x + size * std::cos(a), c.y + size * std::sin(a)});
+        }
+    }
+    if (signedArea(poly) < 0) std::reverse(poly.begin(), poly.end());
+    Polygons ps;
+    SimplePolygon sp;
+    for (Vector2 p : poly) sp.push_back({p.x, p.y});
+    ps.push_back(sp);
+    const float ext = 0.02f;
+    Manifold m = Manifold::Extrude(ps, len + 2 * ext).Translate({0, 0, -ext});
+    // Local z runs from a to b (a mirrored frame is fine: Manifold keeps the solid the right way out).
+    return m.Transform(frame(x, y, Vector3Normalize(d), e.a));
+}
+
 static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error) {
     Polygon2 outer;
     std::vector<Polygon2> holes;
@@ -585,6 +643,20 @@ static void finish(const Manifold& part, BuildResult& r) {
         bool sharp = tris.size() != 2 || Vector3DotProduct(normals[tris[0]], normals[tris[1]]) < 0.9f;
         if (!sharp) continue;
         r.edges.push_back({vert(edge.first), vert(edge.second)});
+        bool convex = false;
+        if (tris.size() == 2) {
+            r.edgeNormals.push_back({normals[tris[0]], normals[tris[1]]});
+            // outside corner: the second triangle's far corner sits below the first triangle's plane
+            size_t t1 = tris[1];
+            for (int k = 0; k < 3; k++) {
+                uint32_t v = mesh.triVerts[3 * t1 + k];
+                if (v == edge.first || v == edge.second) continue;
+                convex = Vector3DotProduct(normals[tris[0]], Vector3Subtract(vert(v), vert(edge.first))) < 0;
+            }
+        } else {
+            r.edgeNormals.push_back({Vector3{0, 0, 0}, Vector3{0, 0, 0}});
+        }
+        r.edgeConvex.push_back(convex);
         sharpCount[edge.first]++;
         sharpCount[edge.second]++;
     }
@@ -624,6 +696,13 @@ static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& e
     return Manifold::BatchBoolean(parts, manifold::OpType::Add);
 }
 
+BuildResult buildModelBefore(const Document& doc, int beforeId) {
+    Document d = doc;
+    int idx = d.indexOf(beforeId);
+    if (idx >= 0) d.features.resize(idx);
+    return buildModel(d);
+}
+
 BuildResult buildModel(const Document& doc) {
     BuildResult r;
     r.errors.resize(doc.features.size());
@@ -641,6 +720,22 @@ BuildResult buildModel(const Document& doc) {
             solids[f.id] = {copies, it->second.cut};
             if (it->second.cut) part = part - copies;
             else part = part + copies;
+            continue;
+        }
+        if (f.type == FeatureType::EdgeFillet) {
+            if (part.IsEmpty()) { r.errors[i] = "Nothing to round yet"; continue; }
+            if (f.edges.empty()) { r.errors[i] = "Pick one or more edges"; continue; }
+            std::vector<Manifold> cutters;
+            std::string error;
+            for (const EdgeRef& e : f.edges) {
+                Manifold c = edgeCutter(e, std::max(0.01f, f.edgeSize), f.edgeChamfer, error);
+                if (!error.empty()) break;
+                cutters.push_back(c);
+            }
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            Manifold cut = Manifold::BatchBoolean(cutters, manifold::OpType::Add);
+            solids[f.id] = {cut, true};
+            part = part - cut;
             continue;
         }
         int si = doc.indexOf(f.sketchId);

@@ -351,7 +351,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -465,7 +465,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("planeOffset", f.planeOffset);
-    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2);
+    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("edgeSize", f.edgeSize);
 }
 
 static void visitNumbers(Shape& s, const NumberVisitor& fn) {
@@ -602,7 +602,14 @@ std::string saveDocument(const Document& doc) {
             jf["shapes"] = shapes;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : "mirror";
+            if (!f.edges.empty()) {
+                json es = json::array();
+                for (const EdgeRef& e : f.edges) es.push_back({vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)});
+                jf["edges"] = es;
+            }
+            jf["edgeSize"] = f.edgeSize;
+            jf["edgeChamfer"] = f.edgeChamfer;
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
             jf["taper"] = f.taper; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
@@ -687,7 +694,12 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : FeatureType::Extrude;
+                if (jf.contains("edges"))
+                    for (const json& je : jf.at("edges"))
+                        f.edges.push_back({toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3])});
+                f.edgeSize = jf.value("edgeSize", 2.0f);
+                f.edgeChamfer = jf.value("edgeChamfer", false);
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
                 f.taper = jf.value("taper", 0.0f);

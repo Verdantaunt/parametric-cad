@@ -783,6 +783,16 @@ void App::createFeature(int sketchId, int shapeId) {
 
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
+    if (f.type == FeatureType::EdgeFillet) {
+        m_focusField = 1;
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%g", f.edgeSize);
+        m_fieldBuf   = buf;
+        if (auto it = f.exprs.find("edgeSize"); it != f.exprs.end()) m_fieldBuf = it->second;
+        m_fieldFresh = true;
+        m_focusFrame = m_frame;
+        return;
+    }
     if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft || f.type == FeatureType::Sweep || (f.type == FeatureType::Hole && f.holeThrough)) {
         m_focusField = -1;
         return;
@@ -798,10 +808,77 @@ void App::focusMainField(const Feature& f) {
     m_focusFrame = m_frame;
 }
 
+bool App::editingEdges() const {
+    const Feature* f = m_doc.find(m_featureId);
+    return m_mode == Mode::EditFeature && f && f->type == FeatureType::EdgeFillet;
+}
+
+void App::startEdgeFillet(bool chamfer) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.empty) { message("Make a solid first, then round its edges"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id          = m_doc.nextId++;
+    f.type        = FeatureType::EdgeFillet;
+    f.name        = m_doc.newName(f.type);
+    f.edgeChamfer = chamfer;
+    f.edgeSize    = 2;
+    if (chamfer) {
+        int n = 1;
+        for (const Feature& o : m_doc.features)
+            if (o.type == FeatureType::EdgeFillet && o.edgeChamfer) n++;
+        f.name = "Chamfer" + std::to_string(n);
+    }
+    m_doc.features.push_back(f);
+    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    focusMainField(f);
+}
+
+EdgeRef App::edgeChain(int seg) const {
+    // Grow the picked segment along straight, matching neighbours (a box edge may be split in pieces).
+    const auto& E = m_edgeBuild.edges;
+    const auto& N = m_edgeBuild.edgeNormals;
+    Vector3 a = E[seg].first, b = E[seg].second;
+    Vector3 dir = Vector3Normalize(Vector3Subtract(b, a));
+    Vector3 n1 = N[seg].first, n2 = N[seg].second;
+    auto sameFaces = [&](size_t k) {
+        Vector3 m1 = N[k].first, m2 = N[k].second;
+        return (Vector3DotProduct(m1, n1) > 0.999f && Vector3DotProduct(m2, n2) > 0.999f) ||
+               (Vector3DotProduct(m1, n2) > 0.999f && Vector3DotProduct(m2, n1) > 0.999f);
+    };
+    bool grew = true;
+    std::vector<bool> used(E.size(), false);
+    used[seg] = true;
+    while (grew) {
+        grew = false;
+        for (size_t k = 0; k < E.size(); k++) {
+            if (used[k] || !sameFaces(k)) continue;
+            Vector3 p = E[k].first, q = E[k].second;
+            Vector3 dk = Vector3Normalize(Vector3Subtract(q, p));
+            if (std::fabs(Vector3DotProduct(dk, dir)) < 0.9999f) continue;
+            auto near = [](Vector3 u, Vector3 v) { return Vector3Distance(u, v) < 1e-3f; };
+            if (near(p, b)) { b = q; } else if (near(q, b)) { b = p; }
+            else if (near(p, a)) { a = q; } else if (near(q, a)) { a = p; }
+            else continue;
+            used[k] = true;
+            grew = true;
+        }
+    }
+    return {a, b, n1, n2};
+}
+
 void App::editFeature(int id) {
     Feature* f = m_doc.find(id);
     if (!f) return;
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
+    if (f->type == FeatureType::EdgeFillet) m_edgeBuild = buildModelBefore(m_doc, id);
     enterModel();
     m_undo.push_back(m_doc);  // so Cancel can restore
     m_redo.clear();
@@ -1205,6 +1282,22 @@ void App::updateHover() {
     case Mode::PickProfile:
         pickProfileUnderMouse(m_hoverSketch, m_hoverProfile);
         break;
+    case Mode::EditFeature:
+        m_hoverEdge = -1;
+        if (editingEdges()) {
+            // nearest edge on screen, within a few pixels
+            Vector2 mouse = GetMousePosition();
+            float best = 9.0f;
+            for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
+                Vector2 a = GetWorldToScreen(m_edgeBuild.edges[k].first, m_orbit.camera());
+                Vector2 b = GetWorldToScreen(m_edgeBuild.edges[k].second, m_orbit.camera());
+                Vector2 ab = Vector2Subtract(b, a);
+                float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
+                float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
+                if (d < best) { best = d; m_hoverEdge = (int)k; }
+            }
+        }
+        break;
     case Mode::Sketch:
         if (m_tool == SketchTool::Select)
             if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouseRaw2D);
@@ -1279,8 +1372,28 @@ void App::handleViewportClick() {
         if (m_measurePts.size() >= 2) m_measurePts.clear();
         m_measurePts.push_back(m_measureHover);
         break;
-    case Mode::EditFeature:
+    case Mode::EditFeature: {
+        if (!editingEdges() || m_hoverEdge < 0) break;
+        if (Vector3Length(m_edgeBuild.edgeNormals[m_hoverEdge].first) < 0.5f) break;
+        if (!m_edgeBuild.edgeConvex[m_hoverEdge]) { message("Only outside edges can be rounded for now"); break; }
+        EdgeRef e = edgeChain(m_hoverEdge);
+        Feature* f = m_doc.find(m_featureId);
+        bool removed = false;
+        auto near = [](Vector3 u, Vector3 v) { return Vector3Distance(u, v) < 1e-3f; };
+        for (size_t i = 0; i < f->edges.size(); i++) {
+            const EdgeRef& o = f->edges[i];
+            if ((near(o.a, e.a) && near(o.b, e.b)) || (near(o.a, e.b) && near(o.b, e.a))) {
+                f->edges.erase(f->edges.begin() + i);
+                removed = true;
+                break;
+            }
+        }
+        if (!removed) f->edges.push_back(e);
+        m_dirty = true;
+        rebuild();
+        focusMainField(*f);  // keep the radius ready for typing
         break;
+    }
     }
 }
 

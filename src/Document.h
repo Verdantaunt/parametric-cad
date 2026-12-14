@@ -37,6 +37,11 @@ struct SketchConstraint {
     int            seg2 = -1;  // Equal / Parallel: the other line
 };
 
+// A straight edge of the part: its ends and the outward normals of the two faces meeting there.
+struct EdgeRef {
+    Vector3 a{}, b{}, n1{}, n2{};
+};
+
 struct Shape {
     int       id = 0;
     ShapeType type = ShapeType::Polyline;
@@ -79,7 +84,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet };
 
 struct Feature {
     int         id = 0;
@@ -119,6 +124,10 @@ struct Feature {
     float holeD2 = 12;          // counterbore / countersink diameter
     float holeDepth2 = 4;       // counterbore depth
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
+    // Edge fillet / chamfer on picked edges of the part
+    std::vector<EdgeRef> edges;
+    float edgeSize = 2;         // radius (round) or distance (chamfer)
+    bool  edgeChamfer = false;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern
     // Pattern / Mirror: copy another feature's material

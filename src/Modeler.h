@@ -9,6 +9,8 @@
 struct BuildResult {
     std::vector<Triangle3>                    tris;
     std::vector<std::pair<Vector3, Vector3>> edges;   // sharp edges, for drawing outlines
+    std::vector<std::pair<Vector3, Vector3>> edgeNormals; // the two face normals beside each edge (0 if odd)
+    std::vector<bool>                         edgeConvex;  // outside corner (can be rounded by cutting)
     std::vector<Vector3>                      vertices; // corner points (for measuring/snapping)
     std::vector<std::string>                  errors;   // one per feature, "" when fine
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
@@ -16,3 +18,5 @@ struct BuildResult {
 };
 
 BuildResult buildModel(const Document& doc);
+// The part as it was just before feature `beforeId` (for picking its edges).
+BuildResult buildModelBefore(const Document& doc, int beforeId);
