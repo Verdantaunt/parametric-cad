@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.29.0
+
+**Import SVG drawings**
+
+- New **Import SVG** button in the sketch ribbon. Pick an .svg file and its outlines land in the open sketch, centred on the origin, ready to extrude. Great for logos, name tags, cookie cutters and stencils.
+- Reads paths (lines, curves, arcs), rectangles, circles, ellipses, polygons and lines, including moved, scaled and rotated groups. Hidden layers are skipped.
+- Sizes: a file saved in mm, cm or inches (Inkscape does this) comes in at its real size. Icons without units (like a 24 px icon) are scaled to 50 mm across.
+- Shapes inside other shapes become holes, as with anything else you draw.
+- Text has to be turned into paths first (in Inkscape: Path → Object to Path).
+
 ## v0.28.0
 
 **More than one body**

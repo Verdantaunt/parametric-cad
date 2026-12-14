@@ -29,6 +29,7 @@ Change any number later and everything after it rebuilds.
 | Polygon | `P` | Click the centre, then the size (6 sides; change sides and rotation in the panel). |
 | Text | `T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
 | Offset | `G` | Select a closed shape, press `G`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
+| Import SVG | ribbon, SKETCH | Brings the outlines of an SVG file (a logo, an Inkscape drawing, an icon) into the open sketch, centred on the origin. Real sizes (mm, cm, in) are kept; unitless icons are scaled to 50 mm. Convert text to paths first. |
 | Construction | `X` | Select a shape and press X: it becomes a dashed helper that never turns into solid (no profile, no hole). X again to undo. |
 | Sketch mirror | `I` (in a sketch) | Select a shape, press I, click a straight line or an axis: a mirrored copy appears on the other side. |
 | Sketch pattern | ribbon | Select a shape, press Pattern, set count and step (row) or count and angle (circle around the origin), then Apply. |
@@ -115,6 +116,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.26: metric screw threads (bolt and nut)
 - [x] v0.27: spline curves in sketches
 - [x] v0.28: more than one body, combine bodies
+- [x] v0.29: SVG import
 - [ ] Assemblies (joints between bodies)
 - [ ] Slicer
 

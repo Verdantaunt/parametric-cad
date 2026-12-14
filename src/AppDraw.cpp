@@ -945,6 +945,7 @@ void App::drawToolbar() {
         if (tool(23, Icon::Slot, "Slot", "Slot  (O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
         if (tool(24, Icon::Polygon, "Polygon", "Polygon  (P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
+        if (tool(40, Icon::Open, "Import SVG", "Import SVG\nBring the outlines of an SVG drawing (a logo,\nan Inkscape shape) into this sketch, centred.", false)) importSvg("");
         if (tool(34, Icon::Project, "Project", "Project  (J)\nClick a flat face of the part to copy its outline\n(and holes) into this sketch.", m_tool == SketchTool::Project, !m_build.empty))
             setSketchTool(SketchTool::Project);
         if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet  (D)\nClick a corner of a line shape to round it.\nSet the radius in the dialog.", m_tool == SketchTool::Fillet))

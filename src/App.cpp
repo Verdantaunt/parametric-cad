@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "SvgImport.h"
 #include "FileDialog.h"
 #include "StlExport.h"
 #include "ThreeMfExport.h"
@@ -111,6 +112,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
+        else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
     }
 
@@ -298,6 +300,11 @@ void App::run() {
         if (WindowShouldClose()) {
             if (m_dirty && askSaveChanges()) saveDocument(false);
             break;
+        }
+        if (!m_scriptSvg.empty() && m_frame == 1) {  // testing: import into a new sketch on the Top plane
+            createSketch(topPlane(), "Top");
+            importSvg(m_scriptSvg);
+            m_scriptSvg.clear();
         }
         frame();
         m_frame++;
@@ -1647,6 +1654,54 @@ void App::renameParameter(const std::string& from, const std::string& to) {
         for (Shape& s : f.shapes)
             for (auto& [k, e] : s.exprs) e = replaceName(e, from, to);
     }
+}
+
+// Bring the outlines of an SVG drawing (a logo, a shape from Inkscape) into the open sketch.
+void App::importSvg(const std::string& given) {
+    if (!currentSketch()) { message("Open a sketch first, then import the SVG into it"); return; }
+    std::string path = given.empty() ? openFileDialog("SVG drawing", "svg") : given;
+    if (path.empty()) return;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { message("Could not open " + path); return; }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    std::vector<SvgLoop> loops;
+    std::string error;
+    bool realUnits = false;
+    if (!readSvg(ss.str(), loops, error, &realUnits)) { message(error); return; }
+    // Icons without real units (24 px and so on) come in tiny, some drawings huge: bring those to 50 mm across.
+    float lo = 1e30f, hi = -1e30f, loY = 1e30f, hiY = -1e30f;
+    for (const SvgLoop& l : loops)
+        for (Vector2 p : l.pts) { lo = std::min(lo, p.x); hi = std::max(hi, p.x); loY = std::min(loY, p.y); hiY = std::max(hiY, p.y); }
+    float span = std::max(hi - lo, hiY - loY);
+    std::string note;
+    if (span > 0 && ((!realUnits && span < 20) || span > 1000)) {
+        float k = 50 / span;
+        for (SvgLoop& l : loops)
+            for (Vector2& p : l.pts) p = Vector2Scale(p, k);
+        note = " (scaled to fit 50 mm)";
+    }
+    beginChange();
+    Feature* sk = currentSketch();
+    float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
+    for (const SvgLoop& l : loops) {
+        Shape s;
+        s.id     = sk->nextShapeId++;
+        s.type   = ShapeType::Polyline;
+        s.pts    = l.pts;
+        s.closed = l.closed;
+        sk->shapes.push_back(s);
+        for (Vector2 p : l.pts) {
+            minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
+            minY = std::min(minY, p.y); maxY = std::max(maxY, p.y);
+        }
+    }
+    m_selectedShape = -1;
+    m_tool = SketchTool::Select;
+    rebuild();
+    char size[64];
+    std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
+    message("Imported " + std::to_string(loops.size()) + " shape(s), " + size + note);
 }
 
 void App::offsetSelectedShape() {

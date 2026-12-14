@@ -79,6 +79,7 @@ private:
     void saveDocument(bool saveAs);
     void exportStl();
     void export3mf();
+    void importSvg(const std::string& path);
     std::vector<MfBody> mfBodies() const;
 
     // ---- modes ----
@@ -178,6 +179,7 @@ private:
     Document              m_doc;
     std::vector<Document> m_undo, m_redo;
     BuildResult           m_build;
+    std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
     std::vector<PartMesh> m_parts;  // one mesh per body, in m_build.bodyIds order
     std::string           m_path;
     bool                  m_dirty = false;
