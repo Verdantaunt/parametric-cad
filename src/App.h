@@ -100,7 +100,7 @@ private:
     float   pendingBulge(Vector2 p) const;  // arc for the next segment of the line/arc chain
     Polygon2 chainPreview(Vector2 p) const; // the chain so far plus the segment to p
     Vector2 snap(Vector2 raw, bool& snapped) const;
-    int     pickShape(const Feature& sketch, Vector2 p) const;
+    int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
     void    deleteSelectedShape();
     Feature* currentSketch();
 
@@ -203,6 +203,7 @@ private:
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
     std::vector<std::vector<Vector3>> faceLoops(int tri) const;
     void                 projectFace();
+    void                 toggleConstruction();
     int                  m_hoverFace = -1;   // triangle of m_edgeBuild under the mouse
     int                  m_relShape = -1, m_relSeg = -1;     // equal/parallel: first line picked
     ConstraintType       m_relType = ConstraintType::Equal;  // rules picked up while drawing (typed lengths, flat/upright lines)

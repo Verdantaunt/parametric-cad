@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.19.0
+
+**Construction lines**
+
+- Any sketch shape can now be a **construction** shape: a helper you draw to line things up, which never becomes part of the solid. Select a shape and press **X**, or pick **Construction** under "Use" in the shape panel. Construction shapes are drawn dashed.
+  - A construction circle inside a rectangle does not make a hole, and clicking inside it while extruding picks the shape around it.
+  - Handy for centre lines, guide circles for hole patterns, or keeping an old outline around for reference.
+  - Press **X** again (or pick **Normal**) to turn it back into a regular shape.
+
 ## v0.18.0
 
 **Sketch fillet**

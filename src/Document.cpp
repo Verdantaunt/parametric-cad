@@ -58,6 +58,8 @@ bool shapeClosed(const Shape& s) {
     return s.type != ShapeType::Polyline || (s.closed && s.pts.size() >= 3);
 }
 
+bool isProfile(const Shape& s) { return shapeClosed(s) && !s.construction; }
+
 const char* shapeTypeName(ShapeType t) {
     switch (t) {
     case ShapeType::Rect:   return "Rectangle";
@@ -486,7 +488,7 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
     const Shape* target = nullptr;
     for (const Shape& s : sketch.shapes)
         if (s.id == shapeId) target = &s;
-    if (!target || !shapeClosed(*target)) return false;
+    if (!target || !isProfile(*target)) return false;
     holes.clear();
     if (target->type == ShapeType::Text) {
         // Text: all its loops, filled even-odd.
@@ -513,7 +515,7 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
     std::vector<Polygon2> inside;
     std::vector<std::vector<Polygon2>> texts;
     for (const Shape& s : sketch.shapes) {
-        if (s.id == shapeId || !shapeClosed(s)) continue;
+        if (s.id == shapeId || !isProfile(s)) continue;
         if (isMultiLoop(s)) {
             std::vector<Polygon2> loops = shapeLoops(s, sketch.shapes);
             bool all = !loops.empty();
@@ -675,6 +677,7 @@ std::string saveDocument(const Document& doc) {
                 js["rotation"] = s.rotation;
                 js["w"] = s.w; js["h"] = s.h; js["diameter"] = s.diameter; js["radius"] = s.radius;
                 js["closed"] = s.closed;
+                if (s.construction) js["construction"] = true;
                 json pts = json::array();
                 for (Vector2 p : s.pts) pts.push_back(vec2(p));
                 js["pts"] = pts;
@@ -777,6 +780,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.w = js.value("w", 0.0f); s.h = js.value("h", 0.0f);
                     s.diameter = js.value("diameter", 0.0f); s.radius = js.value("radius", 0.0f);
                     s.closed = js.value("closed", false);
+                    s.construction = js.value("construction", false);
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
                     if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
                     if (js.contains("exprs")) s.exprs = js.at("exprs").get<std::map<std::string, std::string>>();

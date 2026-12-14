@@ -21,6 +21,7 @@ static const Color& kSubtle    = col::subtle;
 static const Color& kAccent    = col::accent;
 static const Color& kSketch    = col::sketch;
 static const Color& kOpenLine  = col::openLine;
+static const Color  kConstruction = {190, 140, 80, 255};  // dashed helper lines
 static const Color& kHighlight = col::highlight;
 static const Color& kPartColor = col::part;
 static const Color& kEdgeColor = col::edge;
@@ -483,17 +484,32 @@ void App::drawSketch(const Feature& sk, bool active) const {
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.001f)); };
     for (const Shape& s : sk.shapes) {
         bool sel = active && (s.id == m_selectedShape || s.id == m_hoverShape);
-        Color c = sel ? kHighlight : shapeClosed(s) ? kSketch : kOpenLine;
+        Color c = sel ? kHighlight : s.construction ? kConstruction : shapeClosed(s) ? kSketch : kOpenLine;
         if (!active && m_mode == Mode::Sketch) c = Fade(c, 0.35f);
+        float dash = pixelSize() * 6;  // construction lines are dashed, a few pixels per dash
+        float run = 0;                 // distance along the outline, so dashes carry over short segments
+        auto seg = [&](Vector2 a, Vector2 b) {
+            if (!s.construction) { DrawLine3D(nudge(sk.plane.to3D(a, 0.05f)), nudge(sk.plane.to3D(b, 0.05f)), c); return; }
+            float len = Vector2Distance(a, b), t = 0;
+            while (t < len - 1e-6f) {
+                float pos = run + t;
+                float step = std::min(len - t, dash - std::fmod(pos, dash));
+                if ((int)(pos / dash) % 2 == 0)
+                    DrawLine3D(nudge(sk.plane.to3D(Vector2Lerp(a, b, t / len), 0.05f)),
+                               nudge(sk.plane.to3D(Vector2Lerp(a, b, (t + step) / len), 0.05f)), c);
+                t += step;
+            }
+            run += len;
+        };
         for (const Polygon2& o : shapeLoops(s, sk.shapes)) {
             size_t n = o.size();
-            for (size_t i = 0; i + 1 < n; i++) DrawLine3D(nudge(sk.plane.to3D(o[i], 0.05f)), nudge(sk.plane.to3D(o[i + 1], 0.05f)), c);
-            if (shapeClosed(s) && n > 2) DrawLine3D(nudge(sk.plane.to3D(o[n - 1], 0.05f)), nudge(sk.plane.to3D(o[0], 0.05f)), c);
+            for (size_t i = 0; i + 1 < n; i++) seg(o[i], o[i + 1]);
+            if (shapeClosed(s) && n > 2) seg(o[n - 1], o[0]);
         }
     }
     if (active && m_selectedShape >= 0) {
         for (const Shape& s : sk.shapes)
-            if (s.id == m_selectedShape && shapeClosed(s) && !isMultiLoop(s)) drawRegionFill(sk, s.id, {235, 120, 20, 50});
+            if (s.id == m_selectedShape && isProfile(s) && !isMultiLoop(s)) drawRegionFill(sk, s.id, {235, 120, 20, 50});
     }
 }
 
@@ -1558,6 +1574,13 @@ void App::drawPropertiesBody(float x) {
         if (s) {
             std::string head = std::string(shapeTypeName(s->type)) + (s->type == ShapeType::Polyline && s->closed ? " (closed)" : "");
             panelText(head.c_str(), kText);
+            int kind = s->construction ? 1 : 0;
+            if (panelToggle("Use  (X)", "Normal", "Construction", kind)) {
+                beginChange();
+                s->construction = kind == 1;
+                m_dirty = true;
+                rebuild();
+            }
             switch (s->type) {
             case ShapeType::Rect:
                 panelNumber(10, "X", s->pos.x);

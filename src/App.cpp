@@ -418,11 +418,11 @@ bool App::pickPart(Vector3& point, Vector3& normal, float& distance) const {
     return hit;
 }
 
-int App::pickShape(const Feature& sketch, Vector2 p) const {
+int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
     int   best = -1;
     float bestArea = 1e30f;
     for (const Shape& s : sketch.shapes) {
-        if (!shapeClosed(s)) continue;
+        if (!shapeClosed(s) || (profilesOnly && s.construction)) continue;
         if (isMultiLoop(s)) {
             // Text: anywhere in its box. Offsets: inside an odd number of its loops.
             std::vector<Polygon2> loops = shapeLoops(s, sketch.shapes);
@@ -467,11 +467,11 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         Vector2 p;
         float dist;
         if (!f.plane.intersect(ray, p, &dist)) continue;
-        int id = pickShape(f, p);
+        int id = pickShape(f, p, true);
         if (id < 0) continue;
         bool closed = false;
         for (const Shape& s : f.shapes)
-            if (s.id == id) closed = shapeClosed(s);
+            if (s.id == id) closed = isProfile(s);
         bool pathPick = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_loftFirstSketch >= 0;
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
@@ -662,14 +662,14 @@ void App::startFeature(FeatureType type) {
     if (m_mode == Mode::Sketch && m_selectedShape >= 0) {
         if (Feature* s = currentSketch())
             for (const Shape& sh : s->shapes)
-                if (sh.id == m_selectedShape && shapeClosed(sh)) { sketchId = s->id; shapeId = sh.id; }
+                if (sh.id == m_selectedShape && isProfile(sh)) { sketchId = s->id; shapeId = sh.id; }
     }
     if (m_mode == Mode::Sketch && sketchId < 0) {
         // A sketch with exactly one closed shape: no need to click it.
         if (Feature* s = currentSketch()) {
             int closedCount = 0;
             for (const Shape& sh : s->shapes)
-                if (shapeClosed(sh)) { closedCount++; shapeId = sh.id; }
+                if (isProfile(sh)) { closedCount++; shapeId = sh.id; }
             if (closedCount == 1) sketchId = s->id;
         }
     }
@@ -1127,6 +1127,19 @@ std::vector<std::vector<Vector3>> App::faceLoops(int tri) const {
     }
     std::sort(loops.begin(), loops.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
     return loops;
+}
+
+void App::toggleConstruction() {
+    Feature* sk = currentSketch();
+    if (!sk || m_selectedShape < 0) { message("Select a shape first, then press X to make it a construction line"); return; }
+    for (Shape& s : sk->shapes)
+        if (s.id == m_selectedShape) {
+            beginChange();
+            s.construction = !s.construction;
+            m_dirty = true;
+            message(s.construction ? "Construction: a helper, never part of the solid" : "Normal shape again");
+            rebuild();
+        }
 }
 
 void App::projectFace() {
@@ -1686,6 +1699,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_J)) setSketchTool(SketchTool::Project);
         if (IsKeyPressed(KEY_D)) setSketchTool(SketchTool::Fillet);
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
+        if (IsKeyPressed(KEY_X)) toggleConstruction();
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter) finishSketch();
     } else {
