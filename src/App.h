@@ -89,6 +89,7 @@ private:
     // ---- helpers ----
     bool  mouseInViewport() const;
     bool  panelVisible() const;
+    Rectangle cubeRect() const;  // where the view cube sits (left of the dialog when one is open)
     float pixelSize() const;
     float typed(int field, bool& has) const;
     void  message(const std::string& text);

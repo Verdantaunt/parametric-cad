@@ -73,6 +73,15 @@ struct Feature {
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
+    // Extrude finishing
+    float taper     = 0.0f;   // draft angle in degrees (positive narrows toward the end)
+    int   endEdge   = 0;      // 0 none, 1 round (fillet), 2 chamfer: edges at the far end
+    float endSize   = 2.0f;
+    int   startEdge = 0;      // same, at the sketch end
+    float startSize = 2.0f;
+    bool  shell     = false;  // hollow it out
+    float wall      = 2.0f;   // shell wall thickness
+    bool  shellOpenEnd = true;  // leave the far end open (a box), else closed (a hollow block)
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern
     // Pattern / Mirror: copy another feature's material

@@ -88,11 +88,12 @@ static Shape makeCircle(int id, Vector2 c, float d) {
 // Setup
 // ---------------------------------------------------------------------------
 App::App(int argc, char** argv) {
-    bool demo = false, demo2 = false;
+    bool demo = false, demo2 = false, demo3 = false;
     std::string openPath;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--demo")) demo = true;
         else if (!std::strcmp(argv[i], "--demo2")) demo2 = true;
+        else if (!std::strcmp(argv[i], "--demo3")) demo3 = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
@@ -182,6 +183,28 @@ App::App(int argc, char** argv) {
         m_doc.features.push_back(m1);
         m_dirty = false;
     }
+    if (demo3) {
+        // A rounded, tapered, hollow box with a chamfered lid lip.
+        Feature s1;
+        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-40, -25}, 80, 50, 10));
+        m_doc.features.push_back(s1);
+        Feature e1;
+        e1.id = m_doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 30;
+        e1.startEdge = 1; e1.startSize = 4; e1.taper = 3; e1.shell = true; e1.wall = 2;
+        m_doc.features.push_back(e1);
+        Feature s2 = s1;
+        s2.id = m_doc.nextId++; s2.name = "Sketch2"; s2.shapes.clear(); s2.nextShapeId = 1;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {80, 0}, 30));
+        m_doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = m_doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.distance = 15;
+        e2.startEdge = 2; e2.startSize = 2; e2.endEdge = 1; e2.endSize = 5; e2.taper = 0; e2.shell = false;
+        m_doc.features.push_back(e2);
+        m_dirty = false;
+    }
     if (!openPath.empty()) {
         std::ifstream in(openPath, std::ios::binary);
         std::stringstream ss;
@@ -238,8 +261,14 @@ bool App::mouseInViewport() const {
     Vector2 m = GetMousePosition();
     if (!(m.x > kTimelineW && m.x < GetScreenWidth() && m.y > kToolbarH && m.y < GetScreenHeight() - kStatusH)) return false;
     if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
-    Rectangle cube = {(float)GetScreenWidth() - kCubeSize - 14, (float)kToolbarH + 8, (float)kCubeSize, (float)kCubeSize + 22};
+    Rectangle cube = cubeRect();
+    cube.height += 22;
     return !CheckCollisionPointRec(m, cube);
+}
+
+Rectangle App::cubeRect() const {
+    float x = (float)GetScreenWidth() - kCubeSize - 14 - (panelVisible() ? kPanelW + 14 : 0);
+    return {x, (float)kToolbarH + 8, (float)kCubeSize, (float)kCubeSize};
 }
 
 float App::pixelSize() const {

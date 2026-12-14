@@ -275,6 +275,9 @@ std::string saveDocument(const Document& doc) {
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
                             : f.type == FeatureType::Pattern ? "pattern" : "mirror";
+            jf["taper"] = f.taper; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
+            jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
+            jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd;
             jf["sourceId"]  = f.sourceId;
             jf["circular"]  = f.circular;
             jf["count"]     = f.count;
@@ -333,6 +336,11 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
                             : type == "mirror" ? FeatureType::Mirror : FeatureType::Extrude;
+                f.taper = jf.value("taper", 0.0f);
+                f.endEdge = jf.value("endEdge", 0); f.endSize = jf.value("endSize", 2.0f);
+                f.startEdge = jf.value("startEdge", 0); f.startSize = jf.value("startSize", 2.0f);
+                f.shell = jf.value("shell", false); f.wall = jf.value("wall", 2.0f);
+                f.shellOpenEnd = jf.value("shellOpenEnd", true);
                 f.sourceId  = jf.value("sourceId", -1);
                 f.circular  = jf.value("circular", false);
                 f.count     = jf.value("count", 3);

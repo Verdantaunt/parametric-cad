@@ -232,6 +232,24 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(3, 6, 9, 6); p.line(9, 6, 11, 8); p.line(11, 8, 21, 8); p.line(21, 8, 21, 19);
         p.line(21, 19, 3, 19); p.line(3, 19, 3, 6);
         break;
+    case Icon::Fillet: {
+        p.line(4, 20, 4, 12); p.line(12, 4, 20, 4); p.line(4, 20, 20, 20); p.line(20, 20, 20, 4);
+        Pen b = p; b.c = blue;
+        b.arc(12, 12, 8, 180, 270);
+        break;
+    }
+    case Icon::Chamfer: {
+        p.line(4, 20, 4, 11); p.line(13, 4, 20, 4); p.line(4, 20, 20, 20); p.line(20, 20, 20, 4);
+        Pen b = p; b.c = blue;
+        b.line(4, 11, 13, 4);
+        break;
+    }
+    case Icon::Shell:
+        p.line(3, 6, 3, 20); p.line(3, 20, 21, 20); p.line(21, 20, 21, 6);
+        p.line(6, 6, 6, 17); p.line(6, 17, 18, 17); p.line(18, 17, 18, 6);
+        p.line(3, 6, 6, 6); p.line(18, 6, 21, 6);
+        p.fillRect(3, 17, 18, 3, soft);
+        break;
     case Icon::Cut:
         p.rect(4, 4, 16, 16);
         { Pen rr = p; rr.c = {210, 60, 50, 255}; rr.line(8, 12, 16, 12); }

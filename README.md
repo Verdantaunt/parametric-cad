@@ -35,6 +35,7 @@ Change any number later and everything after it rebuilds.
 | --- | --- | --- |
 | Extrude | `E` | Click a closed shape, type a distance, `Enter`. Shapes drawn inside it become holes. Choose **Join** or **Cut**, one side or both. |
 | Revolve | `V` | Click a closed shape; it spins around the sketch's X or Y axis (the red/green line). Great for round things. |
+| Fillet / Chamfer / Shell | ribbon, MODIFY | Select an extrude first. Rounds or bevels its end/start edges, or hollows it out with a wall thickness (open or closed). The extrude dialog also has **Taper** (draft angle). |
 | Pattern | `A` | Select an extrude/revolve in the timeline first. Copies it in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
 | Mirror | `I` | Select a feature first. Mirrors it across the Top, Front or Right plane. |
 
@@ -67,7 +68,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.3: parametric timeline, edit anything, sketch on faces, cut, revolve, rounded corners, measure, save/open, redo
 - [x] v0.4: slots, polygons, drag shapes, pattern (line/circle), mirror, standard views
 - [x] v0.5: new interface: ribbon toolbar with icons and tooltips, browser, timeline strip, view cube, dialogs, Inter font
-- [ ] Arcs, sketch offsets, 3D fillets/chamfers
+- [x] v0.6: fillet/chamfer on extrude edges, shell (hollow), taper
+- [ ] Arcs, sketch offsets, sketch constraints
 - [ ] Slicer
 
 ## Making a new release

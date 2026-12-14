@@ -502,6 +502,24 @@ void App::drawToolbar() {
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE");
         g = groupStart();
+        const Feature* selF = m_doc.find(m_selectedFeature);
+        bool extOk = selF && selF->type == FeatureType::Extrude;
+        auto modifyExtrude = [&](int which) {
+            int id = m_selectedFeature;
+            editFeature(id);
+            Feature* f = m_doc.find(id);
+            if (!f) return;
+            if (which == 0 && f->endEdge == 0) f->endEdge = 1;
+            if (which == 1 && f->endEdge == 0) f->endEdge = 2;
+            if (which == 2) f->shell = true;
+            m_focusField = -1;
+            rebuild();
+        };
+        if (tool(49, Icon::Fillet, "Fillet", "Fillet  \nRound the edges of the selected extrude.", false, extOk)) modifyExtrude(0);
+        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel the edges of the selected extrude.", false, extOk)) modifyExtrude(1);
+        if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the selected extrude.", false, extOk)) modifyExtrude(2);
+        groupEnd(g, "MODIFY");
+        g = groupStart();
         if (tool(45, Icon::Measure, "Measure", "Measure  (M)\nDistance between two points.", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
         groupEnd(g, "INSPECT");
         g = groupStart();
@@ -676,7 +694,8 @@ void App::drawTimelineStrip() {
 // ---------------------------------------------------------------------------
 void App::drawViewCube() {
     int W = GetScreenWidth();
-    Rectangle area = {(float)W - kCubeSize - 14, (float)kToolbarH + 8, (float)kCubeSize, (float)kCubeSize};
+    (void)W;
+    Rectangle area = cubeRect();
     Camera3D main = m_orbit.camera();
     Vector3 dir = Vector3Normalize(Vector3Subtract(main.position, main.target));
     Camera3D cam{};
@@ -787,7 +806,7 @@ void App::drawTooltip() {
 void App::drawProperties() {
     if (!panelVisible()) return;
     int W = GetScreenWidth();
-    float x = (float)(W - kPanelW - 14), y = (float)kToolbarH + kCubeSize + 34;
+    float x = (float)(W - kPanelW - 14), y = (float)kToolbarH + 10;
     m_dialogRect = {x, y, (float)kPanelW, m_dialogH};
     DrawRectangleRounded({x + 2, y + 4, (float)kPanelW, m_dialogH}, 0.04f, 6, {0, 0, 0, 30});
     DrawRectangleRounded(m_dialogRect, 0.04f, 6, WHITE);
@@ -866,6 +885,24 @@ void App::drawPropertiesBody(float x) {
         }
         int op = f->cut ? 1 : 0;
         if (panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
+        if (f->type == FeatureType::Extrude) {
+            DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
+            m_panelY += 8;
+            panelNumber(3, "Taper (deg)", f->taper);
+            int ee = f->endEdge;
+            if (panelChoice("End edges", {"None", "Round", "Bevel"}, ee)) { f->endEdge = ee; rebuild(); }
+            if (f->endEdge) panelNumber(4, f->endEdge == 1 ? "  Radius" : "  Size", f->endSize);
+            int se = f->startEdge;
+            if (panelChoice("Start edges", {"None", "Round", "Bevel"}, se)) { f->startEdge = se; rebuild(); }
+            if (f->startEdge) panelNumber(5, f->startEdge == 1 ? "  Radius" : "  Size", f->startSize);
+            int sh = f->shell ? 1 : 0;
+            if (panelToggle("Shell", "Solid", "Hollow", sh)) { f->shell = sh == 1; rebuild(); }
+            if (f->shell) {
+                panelNumber(6, "  Wall", f->wall);
+                int open = f->shellOpenEnd ? 0 : 1;
+                if (panelToggle("  End", "Open", "Closed", open)) { f->shellOpenEnd = open == 0; rebuild(); }
+            }
+        }
         int idx = m_doc.indexOf(f->id);
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
             panelText(m_build.errors[idx].c_str(), kError);
@@ -1175,7 +1212,7 @@ void App::draw() {
     // View cube
     {
         Rectangle src = {0, 0, (float)m_cube.texture.width, -(float)m_cube.texture.height};
-        Rectangle dst = {(float)GetScreenWidth() - kCubeSize - 14, (float)kToolbarH + 8, (float)kCubeSize, (float)kCubeSize};
+        Rectangle dst = cubeRect();
         DrawTexturePro(m_cube.texture, src, dst, {0, 0}, 0, WHITE);
         Rectangle home = {dst.x - 4, dst.y + dst.height - 4, 24, 24};
         bool hh = CheckCollisionPointRec(GetMousePosition(), home);
