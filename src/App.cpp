@@ -903,7 +903,7 @@ EdgeRef App::edgeChain(int seg) const {
             grew = true;
         }
     }
-    return {a, b, n1, n2};
+    return {a, b, n1, n2, !m_edgeBuild.edgeConvex[seg]};
 }
 
 void App::editFeature(int id) {
@@ -1433,7 +1433,6 @@ void App::handleViewportClick() {
         }
         if (!editingEdges() || m_hoverEdge < 0) break;
         if (Vector3Length(m_edgeBuild.edgeNormals[m_hoverEdge].first) < 0.5f) break;
-        if (!m_edgeBuild.edgeConvex[m_hoverEdge]) { message("Only outside edges can be rounded for now"); break; }
         EdgeRef e = edgeChain(m_hoverEdge);
         Feature* f = m_doc.find(m_featureId);
         bool removed = false;

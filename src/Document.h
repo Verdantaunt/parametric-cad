@@ -40,6 +40,7 @@ struct SketchConstraint {
 // A straight edge of the part: its ends and the outward normals of the two faces meeting there.
 struct EdgeRef {
     Vector3 a{}, b{}, n1{}, n2{};
+    bool    concave = false;  // inside corner: rounding adds material instead of cutting it
 };
 
 struct Shape {

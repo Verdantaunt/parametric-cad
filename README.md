@@ -39,7 +39,7 @@ Change any number later and everything after it rebuilds.
 | --- | --- | --- |
 | Extrude | `E` | Click a closed shape, type a distance, `Enter`. Shapes drawn inside it become holes. Choose **Join** or **Cut**, one side or both. |
 | Revolve | `V` | Click a closed shape; it spins around the sketch's X or Y axis (the red/green line). Great for round things. |
-| Fillet / Chamfer / Shell | ribbon, MODIFY | With nothing selected, Fillet/Chamfer lets you click any straight outside edge of the part and type a radius, and Shell hollows the whole part (click faces to leave them open). With an extrude selected, rounds or bevels its end/start edges, or hollows it out with a wall thickness (open or closed). The extrude dialog also has **Taper** (draft angle). |
+| Fillet / Chamfer / Shell | ribbon, MODIFY | With nothing selected, Fillet/Chamfer lets you click any straight edge of the part (inside or outside) and type a radius, and Shell hollows the whole part (click faces to leave them open). With an extrude selected, rounds or bevels its end/start edges, or hollows it out with a wall thickness (open or closed). The extrude dialog also has **Taper** (draft angle). |
 | Loft | ribbon, CREATE | Click one shape, then a shape in another sketch: makes a smooth skin between them (square base to round top, and so on). To get a sketch above another one, set **Plane offset** in the sketch dialog. |
 | Sweep | ribbon, CREATE | Click a closed shape, then a path (line, arcs, outline) in another sketch: the shape slides along it. Pipes, handles, rails. |
 | Hole | `H` | Sketch a circle where the hole goes, press `H`, click the circle. Through or to a depth; simple, counterbore or countersink. |
@@ -88,7 +88,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.13: fillet and chamfer on any straight edge
 - [x] v0.14: pattern/mirror of the whole part, tangent constraints
 - [x] v0.15: shell any part, with open faces
-- [ ] Inside-edge fillets, sketch on any flat face
+- [x] v0.16: fillets and chamfers on inside edges
+- [ ] Sketch on any flat face, project edges into sketches
 - [ ] Slicer
 
 ## Making a new release

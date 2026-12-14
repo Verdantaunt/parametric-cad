@@ -462,8 +462,19 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
 // ---------------------------------------------------------------------------
 // Edge fillet / chamfer: cut a rounded (or bevelled) strip off a straight outside edge.
 // ---------------------------------------------------------------------------
-static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error) {
+static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip = false);
+
+// The piece for one rounded edge: material to cut away at an outside edge, or to add at an inside
+// edge. An inside corner is an outside corner of the empty space, so it uses the same shape with the
+// face normals turned around.
+static Manifold edgePiece(const EdgeRef& e, float size, bool chamfer, std::string& error, bool& concave) {
+    concave = e.concave;
+    return edgeCutter(e, size, chamfer, error, e.concave);
+}
+
+static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip) {
     Vector3 n1 = Vector3Normalize(e.n1), n2 = Vector3Normalize(e.n2);
+    if (flip) { n1 = Vector3Negate(n1); n2 = Vector3Negate(n2); }
     Vector3 d = Vector3Subtract(e.b, e.a);
     float len = Vector3Length(d);
     if (len < 1e-4f) { error = "An edge is too short"; return Manifold(); }
@@ -511,7 +522,7 @@ static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::stri
     SimplePolygon sp;
     for (Vector2 p : poly) sp.push_back({p.x, p.y});
     ps.push_back(sp);
-    const float ext = 0.02f;
+    const float ext = flip ? 0.0f : 0.02f;  // pieces that add material must not stick out past the ends
     Manifold m = Manifold::Extrude(ps, len + 2 * ext).Translate({0, 0, -ext});
     // Local z runs from a to b (a mirrored frame is fine: Manifold keeps the solid the right way out).
     return m.Transform(frame(x, y, Vector3Normalize(d), e.a));
@@ -788,17 +799,20 @@ BuildResult buildModel(const Document& doc) {
         if (f.type == FeatureType::EdgeFillet) {
             if (part.IsEmpty()) { r.errors[i] = "Nothing to round yet"; continue; }
             if (f.edges.empty()) { r.errors[i] = "Pick one or more edges"; continue; }
-            std::vector<Manifold> cutters;
+            std::vector<Manifold> cutters, fillers;
             std::string error;
             for (const EdgeRef& e : f.edges) {
-                Manifold c = edgeCutter(e, std::max(0.01f, f.edgeSize), f.edgeChamfer, error);
+                bool concave = false;
+                Manifold c = edgePiece(e, std::max(0.01f, f.edgeSize), f.edgeChamfer, error, concave);
                 if (!error.empty()) break;
-                cutters.push_back(c);
+                (concave ? fillers : cutters).push_back(c);
             }
             if (!error.empty()) { r.errors[i] = error; continue; }
             Manifold cut = Manifold::BatchBoolean(cutters, manifold::OpType::Add);
+            Manifold fill = Manifold::BatchBoolean(fillers, manifold::OpType::Add);
             solids[f.id] = {cut, true};
-            part = part - cut;
+            if (!fillers.empty()) part = part + fill;
+            if (!cutters.empty()) part = part - cut;
             continue;
         }
         int si = doc.indexOf(f.sketchId);

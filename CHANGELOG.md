@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.16.0
+
+**Fillet and chamfer inside corners**
+
+- **Fillet** and **Chamfer** now work on inside (concave) edges too, like the corner where the two arms of an L meet. On an inside edge they add material instead of cutting it, so the corner gets a smooth curve (or a flat bevel). This makes parts stronger and is what you want where a wall meets a floor.
+- You can mix inside and outside edges in one fillet.
+- Inside edges no longer show up red or get refused when you hover them.
+
 ## v0.15.0
 
 **Shell any part**

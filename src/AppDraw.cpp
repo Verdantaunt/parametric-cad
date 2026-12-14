@@ -1907,8 +1907,7 @@ void App::draw() {
             }
         if (m_hoverEdge >= 0) {
             EdgeRef e = edgeChain(m_hoverEdge);
-            bool ok = m_edgeBuild.edgeConvex[m_hoverEdge];
-            DrawCylinderEx(e.a, e.b, pixelSize() * 2.5f, pixelSize() * 2.5f, 6, ok ? kHighlight : Color{200, 60, 60, 255});
+            DrawCylinderEx(e.a, e.b, pixelSize() * 2.5f, pixelSize() * 2.5f, 6, kHighlight);
         }
         rlDrawRenderBatchActive();
         rlEnableDepthTest();

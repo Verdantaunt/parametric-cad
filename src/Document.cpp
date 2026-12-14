@@ -627,7 +627,11 @@ std::string saveDocument(const Document& doc) {
                             : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : "mirror";
             if (!f.edges.empty()) {
                 json es = json::array();
-                for (const EdgeRef& e : f.edges) es.push_back({vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)});
+                for (const EdgeRef& e : f.edges) {
+                    json je = {vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)};
+                    if (e.concave) je.push_back(true);
+                    es.push_back(je);
+                }
                 jf["edges"] = es;
             }
             jf["edgeSize"] = f.edgeSize;
@@ -719,7 +723,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                             : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : FeatureType::Extrude;
                 if (jf.contains("edges"))
                     for (const json& je : jf.at("edges"))
-                        f.edges.push_back({toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3])});
+                        f.edges.push_back({toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()});
                 f.edgeSize = jf.value("edgeSize", 2.0f);
                 f.edgeChamfer = jf.value("edgeChamfer", false);
                 f.sketchId2 = jf.value("sketchId2", -1);
