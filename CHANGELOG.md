@@ -1,0 +1,105 @@
+# Changelog
+
+What changed in each release, written for people using the program.
+The release workflow copies the section for a version into its GitHub release page,
+so **add a section here before releasing a new version**.
+
+## v0.9.0
+
+**Named parameters and formulas**
+
+- New **Parameters** tool (SOLID tab, MODIFY group). It makes named numbers like `wall = 2` or `width = 40 + wall * 2`. Parameters can use the ones listed above them.
+- Every number box accepts formulas: `40/2 + 3`, `width * 2`, `sqrt(a^2 + b^2)`, `sin(30)` (in degrees). You can add `mm` or `deg` after a number.
+- A number that comes from a parameter shows a small **fx**. Hover over it to see the formula. Change the parameter and every number that uses it updates.
+- If you rename a parameter, the formulas that use it are renamed too.
+- A formula with a mistake shows a red border, and the old value is kept.
+- If you drag a shape by hand, its position formula is replaced by the new position. Size formulas are kept.
+- Parameters and formulas are saved in `.pcad` files.
+
+## v0.8.0
+
+**New interface: engineer style**
+
+- The default look is now dark grey: square, bevelled controls and classic tabs.
+- A workspace menu and a document tab at the top.
+- Tool groups have drop-down lists.
+- The tree browser has check boxes to show or hide things.
+- Dialogs use property grids.
+- An axis triad sits in the corner, with a coordinate read-out and a view toolbar at the bottom.
+- A light theme is available from the button at the top right.
+
+## v0.7.2
+
+**Loft**
+
+- New **Loft** tool: click one shape, then a shape in another sketch. It makes a smooth skin between them, for example a square base turning into a round top. It can join or cut.
+- Sketches have a **Plane offset**, set in the sketch dialog. It moves the sketch up from its plane, so you can stack sketches for a loft.
+
+## v0.7.1
+
+**Arcs**
+
+- New **Arc** tool (`A`). While you draw lines, press `A` and the next segment curves on smoothly from the last one. Press `L` to go back to straight lines.
+- On its own, the Arc tool works with three clicks: the start, the end, then a point the arc passes through.
+- Arc segments show their radius (`R 16`) when the shape is selected.
+- A line plus an arc can close into a shape (like a D) and be extruded.
+
+## v0.7.0
+
+**Text and offsets**
+
+- New **Text** tool (`T`). Click where the text starts, then type it in the dialog, where you can also set the height and rotation. Extrude the text to raise the letters, or put it inside another shape to cut the letters into it.
+- New **Offset** (`G`). Select a closed shape, press `G` and type a distance (negative goes inward). The offset follows the original shape when that shape changes. The ring between them is its own profile, which is handy for rims and walls.
+
+## v0.6.0
+
+**Fillet, chamfer, shell, taper**
+
+- **Fillet** and **Chamfer** round or bevel the top and/or bottom edges of an extrude.
+- **Shell** hollows an extrude out with a wall thickness. The top can be left open or closed.
+- **Taper** gives an extrude a draft angle.
+
+## v0.5.0
+
+**New interface**
+
+- A ribbon toolbar with icons and tooltips.
+- The browser on the left, the timeline strip at the bottom and the view cube at the top right.
+- Floating dialogs and the Inter font.
+
+## v0.4.0
+
+**More sketch shapes, copying features**
+
+- **Slot** (`O`) and **Polygon** (`P`) shapes.
+- Drag shapes to move them.
+- **Pattern** (`A`) copies a feature in a line or a circle.
+- **Mirror** (`I`) copies a feature across the Top, Front or Right plane.
+- Standard views on the number keys: `0` iso, `1` front, `2` top, `3` right.
+
+## v0.3.0
+
+**A real parametric modeller**
+
+- A timeline: double-click any feature to change it, and everything after it updates.
+- Sketch on the face of a part. The sketch moves along when that face moves.
+- Extrudes can **Cut** as well as join.
+- **Revolve** (`V`) spins a shape around an axis.
+- Rounded corners on shapes.
+- Measure two points (`M`).
+- Save and open projects (`.pcad` files), undo and redo.
+
+## v0.2.0
+
+**Sketch and extrude**
+
+- Draw lines, rectangles and circles on the ground plane, and type exact sizes.
+- Extrude a closed shape into a solid. Shapes drawn inside it become holes.
+- Export STL for your slicer (`Ctrl+E`).
+
+## v0.1.0
+
+**First window**
+
+- A 3D window with a grid, axes and a cube.
+- An orbit camera: right drag to orbit, middle drag to pan, wheel to zoom.

@@ -84,7 +84,10 @@ Change any number later and everything after it rebuilds.
 
 ## Making a new release
 
-**Actions** tab → **Release** → **Run workflow** → type a version like `v0.3.0`. GitHub builds the exe and publishes it.
+1. Add a `## vX.Y.Z` section to [CHANGELOG.md](CHANGELOG.md) saying what changed. It becomes the text of the release page, and the release stops if it's missing.
+2. **Actions** tab → **Release** → **Run workflow** → type the version. GitHub builds the exe and publishes it.
+
+To fix the text of releases already out: edit CHANGELOG.md, then run the workflow with **notes_only** ticked.
 
 ## Building it yourself (optional)
 

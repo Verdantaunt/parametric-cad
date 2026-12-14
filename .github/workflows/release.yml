@@ -1,6 +1,8 @@
 # Builds ParametricCAD.exe and publishes it as a GitHub Release.
 # Runs when a tag like v0.2.0 is pushed, or by hand:
 # Actions tab -> Release -> Run workflow -> type a version like v0.2.0.
+# The release text comes from that version's section in CHANGELOG.md (required).
+# Tick "notes_only" to skip building and just copy CHANGELOG.md onto every existing release.
 name: Release
 
 on:
@@ -11,16 +13,45 @@ on:
       version:
         description: "Version to release, e.g. v0.2.0"
         required: true
+      notes_only:
+        description: "Only refresh release notes of all existing releases from CHANGELOG.md (no build)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # needed to create the release
 
 jobs:
+  refresh-notes:
+    if: ${{ inputs.notes_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy CHANGELOG.md onto every release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in $(gh release list --limit 200 --json tagName --jq '.[].tagName'); do
+            if scripts/release-notes.sh "$tag" > notes.md 2>/dev/null; then
+              gh release edit "$tag" --notes-file notes.md
+              echo "updated $tag"
+            else
+              echo "no CHANGELOG section for $tag, left as is"
+            fi
+          done
+
   windows-exe:
+    if: ${{ !inputs.notes_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check release notes exist
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: scripts/release-notes.sh "$VERSION" > notes.md
 
       - name: Install MinGW-w64 (Windows cross-compiler)
         timeout-minutes: 10
@@ -45,4 +76,4 @@ jobs:
           gh release create "$VERSION" build-win/ParametricCAD.exe \
             --target "$GITHUB_SHA" \
             --title "$VERSION" \
-            --notes "Download ParametricCAD.exe and double-click it. If Windows SmartScreen warns, click More info -> Run anyway (the exe isn't signed). Controls: right drag = orbit, middle drag = pan, wheel = zoom."
+            --notes-file notes.md
