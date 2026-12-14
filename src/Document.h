@@ -79,7 +79,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep };
 
 struct Feature {
     int         id = 0;
@@ -98,7 +98,7 @@ struct Feature {
     int   sketchId = -1;
     int   shapeId  = -1;
     std::map<std::string, std::string> exprs;  // see Shape::exprs
-    // Loft: the second profile
+    // Loft: the second profile. Sweep: the path.
     int   sketchId2 = -1;
     int   shapeId2  = -1;
     float distance = 10.0f;   // extrude

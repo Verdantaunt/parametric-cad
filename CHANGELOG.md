@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.12.0
+
+**Sweep, plus equal and parallel lines**
+
+- New **Sweep** tool (SOLID → CREATE). Click a closed shape, then a path: a line, a chain of lines and arcs, or any outline in another sketch. The shape slides along the path, which is good for pipes, handles, rails and wires. Draw the shape on a plane that crosses the start of the path (for example, the path on Top and a circle on Front at the path's first point).
+  - Sharp corners in the path are mitred so the wall keeps its thickness. Smooth corners (tangent arcs) give round bends.
+  - A closed path (like a rectangle) makes a ring with no ends.
+  - It can join or cut, so you can also cut grooves along a path.
+- New constraints for lines: **=** (equal length) and **//** (parallel). Click the button on one line, then the same button on another. A locked length on either line wins.
+- When a line shape is selected, the sketch numbers its lines (`1: 40  H  =3`), so you can match them up with the rows in the dialog.
+
 ## v0.11.0
 
 **Hole tool**

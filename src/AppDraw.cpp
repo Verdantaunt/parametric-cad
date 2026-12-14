@@ -832,6 +832,8 @@ void App::drawToolbar() {
         if (tool(42, Icon::Revolve, "Revolve", "Revolve  (V)\nSpin a shape around a sketch axis.", rev)) startFeature(FeatureType::Revolve);
         bool loft = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft;
         if (tool(52, Icon::Loft, "Loft", "Loft\nA smooth skin between two shapes on different planes,\nlike a square base turning into a round top.", loft)) startFeature(FeatureType::Loft);
+        bool sweepOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep;
+        if (tool(55, Icon::Sweep, "Sweep", "Sweep\nSlide a shape along a path: pipes, handles, rails.\nClick the shape, then the path (a line or arcs).", sweepOn)) startFeature(FeatureType::Sweep);
         bool holeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Hole;
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nSelect a feature in the timeline first.", false, copyOk)) startCopy(FeatureType::Pattern);
@@ -1090,7 +1092,7 @@ void App::drawTimelineStrip() {
         if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, col::error);
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
-                : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : Icon::Mirror;
+                : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1398,7 +1400,14 @@ void App::drawPropertiesBody(float x) {
     case Mode::PickProfile: {
         beginPanel(x, kToolbarH, kPanelW, m_newFeatureType == FeatureType::Extrude ? "Extrude"
                                           : m_newFeatureType == FeatureType::Loft ? "Loft"
-                                          : m_newFeatureType == FeatureType::Hole ? "Hole" : "Revolve");
+                                          : m_newFeatureType == FeatureType::Hole ? "Hole"
+                                          : m_newFeatureType == FeatureType::Sweep ? "Sweep" : "Revolve");
+        if (m_newFeatureType == FeatureType::Sweep) {
+            panelText(m_loftFirstSketch < 0 ? "Click the shape to sweep (a closed shape)." : "Now click the path: a line, arcs or an outline in another sketch.", kText);
+            panelText("Tip: draw the shape on a plane across the start of the path, e.g. the path on Top and a circle on Front at the path's first point.", kSubtle);
+            if (panelButton("Cancel")) enterModel();
+            break;
+        }
         if (m_newFeatureType == FeatureType::Hole) {
             panelText("Click a circle in a sketch. The hole gets the circle's size and goes where the circle is.", kText);
             panelText("Tip: sketch on the face you want to drill, draw a circle, then press H.", kSubtle);
@@ -1448,10 +1457,11 @@ void App::drawPropertiesBody(float x) {
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
-        if (f->type == FeatureType::Loft) {
+        if (f->type == FeatureType::Loft || f->type == FeatureType::Sweep) {
             const Feature* a = m_doc.find(f->sketchId);
             const Feature* b = m_doc.find(f->sketchId2);
-            std::string t = "From " + (a ? a->name : std::string("?")) + " to " + (b ? b->name : std::string("?"));
+            std::string t = (f->type == FeatureType::Sweep ? "Shape from " : "From ") + (a ? a->name : std::string("?")) +
+                            (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
         } else if (f->type == FeatureType::Hole) {
@@ -1676,7 +1686,7 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else {
             const Feature* sk = m_doc.find(f->sketchId);
-            std::string t = std::string(f->type == FeatureType::Extrude ? "Extrude " : f->type == FeatureType::Loft ? "Loft " : f->type == FeatureType::Hole ? "Hole " : "Revolve ") +
+            std::string t = std::string(f->type == FeatureType::Extrude ? "Extrude " : f->type == FeatureType::Loft ? "Loft " : f->type == FeatureType::Hole ? "Hole " : f->type == FeatureType::Sweep ? "Sweep " : "Revolve ") +
                             (f->cut ? "(cut)" : "(join)") + " from " + (sk ? sk->name : "?");
             panelText(t.c_str(), kSubtle);
         }
@@ -1841,7 +1851,7 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }
-    if (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft && m_loftFirstSketch >= 0)
+    if (m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && m_loftFirstSketch >= 0)
         if (const Feature* f = m_doc.find(m_loftFirstSketch)) drawRegionFill(*f, m_loftFirstShape, {40, 120, 220, 110});
     if (m_mode == Mode::PickProfile && m_hoverSketch >= 0)
         if (const Feature* f = m_doc.find(m_hoverSketch)) {

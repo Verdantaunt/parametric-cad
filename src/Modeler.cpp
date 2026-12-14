@@ -331,6 +331,134 @@ static Manifold makeHole(const Feature& f, const Feature& sk, std::string& error
     return m.Transform(frame(p.u, p.v, p.n, p.origin));
 }
 
+// ---------------------------------------------------------------------------
+// Sweep: slide a closed shape along a path (a line, arcs, or any outline).
+// ---------------------------------------------------------------------------
+static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error) {
+    Polygon2 prof;
+    std::vector<Polygon2> holes;
+    if (!regionFor(skP, f.shapeId, prof, holes)) { error = "Its shape is gone or not closed"; return Manifold(); }
+    const Shape* pathShape = nullptr;
+    for (const Shape& s : skPath.shapes)
+        if (s.id == f.shapeId2) pathShape = &s;
+    if (!pathShape) { error = "Its path is gone"; return Manifold(); }
+    bool closedPath = shapeClosed(*pathShape);
+    Polygon2 path2 = shapeOutline(*pathShape);
+    // Path points in 3D, without repeats
+    std::vector<Vector3> P;
+    for (Vector2 q : path2) {
+        Vector3 v = skPath.plane.to3D(q);
+        if (P.empty() || Vector3Distance(P.back(), v) > 1e-4f) P.push_back(v);
+    }
+    if (closedPath && P.size() > 2 && Vector3Distance(P.front(), P.back()) < 1e-4f) P.pop_back();
+    if (P.size() < 2) { error = "The path is too short"; return Manifold(); }
+    size_t n = P.size();
+    // Segment directions
+    std::vector<Vector3> seg;
+    size_t nseg = closedPath ? n : n - 1;
+    for (size_t i = 0; i < nseg; i++) seg.push_back(Vector3Normalize(Vector3Subtract(P[(i + 1) % n], P[i])));
+    // Tangent at each point: average of the segments meeting there
+    std::vector<Vector3> T(n);
+    for (size_t i = 0; i < n; i++) {
+        bool hasPrev = closedPath || i > 0, hasNext = closedPath || i + 1 < n;
+        Vector3 a = hasPrev ? seg[(i + nseg - 1) % nseg] : seg[i];
+        Vector3 b = hasNext ? seg[i % nseg] : a;
+        Vector3 t = Vector3Add(a, b);
+        T[i] = Vector3Length(t) < 1e-6f ? b : Vector3Normalize(t);
+    }
+    // The shape is placed relative to the path start: its plane should cross the path there.
+    Vector3 start = P[0];
+    Vector3 N0 = Vector3Subtract(skP.plane.u, Vector3Scale(T[0], Vector3DotProduct(skP.plane.u, T[0])));
+    if (Vector3Length(N0) < 1e-3f) {
+        N0 = Vector3Subtract(skP.plane.v, Vector3Scale(T[0], Vector3DotProduct(skP.plane.v, T[0])));
+    }
+    N0 = Vector3Normalize(N0);
+    if (std::fabs(Vector3DotProduct(skP.plane.n, T[0])) < 0.2f) {
+        error = "Draw the shape on a plane that crosses the start of the path";
+        return Manifold();
+    }
+    Vector3 B0 = Vector3CrossProduct(T[0], N0);
+    // Shape coordinates in that start frame
+    Polygon2 local;
+    for (Vector2 q : orient(prof, true)) {
+        Vector3 d = Vector3Subtract(skP.plane.to3D(q), start);
+        local.push_back({Vector3DotProduct(d, N0), Vector3DotProduct(d, B0)});
+    }
+    if (signedArea(local) < 0) {  // keep the rings turning the same way as the path
+        std::reverse(local.begin(), local.end());
+    }
+    size_t m = local.size();
+    // Carry the frame along the path without twisting (rotate it from one tangent to the next).
+    std::vector<Vector3> N(n), Bv(n);
+    N[0] = N0;
+    for (size_t i = 1; i < n; i++) {
+        Vector3 axis = Vector3CrossProduct(T[i - 1], T[i]);
+        float s = Vector3Length(axis), c = Vector3DotProduct(T[i - 1], T[i]);
+        Vector3 nn = N[i - 1];
+        if (s > 1e-6f) nn = Vector3RotateByAxisAngle(nn, Vector3Scale(axis, 1.0f / s), std::atan2(s, c));
+        nn = Vector3Normalize(Vector3Subtract(nn, Vector3Scale(T[i], Vector3DotProduct(nn, T[i]))));
+        N[i] = nn;
+    }
+    for (size_t i = 0; i < n; i++) Bv[i] = Vector3CrossProduct(T[i], N[i]);
+    manifold::MeshGL mesh;
+    mesh.numProp = 3;
+    for (size_t i = 0; i < n; i++) {
+        // At a corner, stretch the shape across the bend so the walls stay their thickness.
+        Vector3 segOut = seg[std::min(i, nseg - 1)];
+        float k = std::max(0.3f, Vector3DotProduct(T[i], segOut));
+        Vector3 bend = Vector3Subtract(segOut, Vector3Scale(T[i], Vector3DotProduct(segOut, T[i])));
+        bool bent = Vector3Length(bend) > 1e-5f;
+        if (bent) bend = Vector3Normalize(bend);
+        for (Vector2 q : local) {
+            Vector3 off = Vector3Add(Vector3Scale(N[i], q.x), Vector3Scale(Bv[i], q.y));
+            if (bent) off = Vector3Add(off, Vector3Scale(bend, Vector3DotProduct(off, bend) * (1.0f / k - 1.0f)));
+            Vector3 v = Vector3Add(P[i], off);
+            mesh.vertProperties.push_back(v.x);
+            mesh.vertProperties.push_back(v.y);
+            mesh.vertProperties.push_back(v.z);
+        }
+    }
+    auto tri = [&](uint32_t a, uint32_t b, uint32_t c) {
+        mesh.triVerts.push_back(a); mesh.triVerts.push_back(b); mesh.triVerts.push_back(c);
+    };
+    size_t rings = closedPath ? n : n - 1;
+    for (size_t k = 0; k < rings; k++) {
+        uint32_t a0 = (uint32_t)(k * m), b0 = (uint32_t)(((k + 1) % n) * m);
+        for (uint32_t i = 0; i < (uint32_t)m; i++) {
+            uint32_t j = (i + 1) % m;
+            tri(a0 + i, a0 + j, b0 + j);
+            tri(a0 + i, b0 + j, b0 + i);
+        }
+    }
+    if (!closedPath) {
+        std::vector<Vector2> t = triangulate(local, {});
+        auto indexOf = [&](Vector2 p) -> int64_t {
+            for (size_t i = 0; i < m; i++)
+                if (local[i].x == p.x && local[i].y == p.y) return (int64_t)i;
+            return -1;
+        };
+        uint32_t last = (uint32_t)((n - 1) * m);
+        for (size_t i = 0; i + 2 < t.size(); i += 3) {
+            int64_t x = indexOf(t[i]), y = indexOf(t[i + 1]), z = indexOf(t[i + 2]);
+            if (x < 0 || y < 0 || z < 0) continue;
+            tri((uint32_t)x, (uint32_t)z, (uint32_t)y);                     // start cap faces back
+            tri(last + (uint32_t)x, last + (uint32_t)y, last + (uint32_t)z); // end cap faces forward
+        }
+    }
+    Manifold result(mesh);
+    if (result.Status() != Manifold::Error::NoError || result.IsEmpty()) {
+        error = "Could not sweep along this path (sharp corners? try arcs)";
+        return Manifold();
+    }
+    if (result.Volume() < 0) {
+        // the rings ran the other way round: flip every triangle
+        for (size_t i = 0; i < mesh.triVerts.size(); i += 3) std::swap(mesh.triVerts[i + 1], mesh.triVerts[i + 2]);
+        result = Manifold(mesh);
+    }
+    if (!holes.empty()) error.clear();
+    return result;
+}
+
 static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error) {
     Polygon2 outer;
     std::vector<Polygon2> holes;
@@ -522,13 +650,14 @@ BuildResult buildModel(const Document& doc) {
         }
         std::string error;
         Manifold solid;
-        if (f.type == FeatureType::Loft) {
+        if (f.type == FeatureType::Loft || f.type == FeatureType::Sweep) {
             int si2 = doc.indexOf(f.sketchId2);
             if (si2 < 0 || si2 >= (int)i || doc.features[si2].type != FeatureType::Sketch) {
                 r.errors[i] = "Its second sketch is missing";
                 continue;
             }
-            solid = makeLoft(f, doc.features[si], doc.features[si2], error);
+            solid = f.type == FeatureType::Loft ? makeLoft(f, doc.features[si], doc.features[si2], error)
+                                                : makeSweep(f, doc.features[si], doc.features[si2], error);
         } else {
             solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], error) : makeSolid(f, doc.features[si], error);
         }

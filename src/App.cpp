@@ -469,7 +469,8 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         bool closed = false;
         for (const Shape& s : f.shapes)
             if (s.id == id) closed = shapeClosed(s);
-        if (!closed) continue;
+        bool pathPick = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_loftFirstSketch >= 0;
+        if (!closed && !pathPick) continue;  // a sweep path may be an open line
         if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
     }
     return sketchId >= 0;
@@ -669,8 +670,8 @@ void App::startFeature(FeatureType type) {
     enterModel();
     m_newFeatureType = type;
     m_loftFirstSketch = m_loftFirstShape = -1;
-    if (type == FeatureType::Loft) {
-        // A loft needs two shapes: a selected one counts as the first.
+    if (type == FeatureType::Loft || type == FeatureType::Sweep) {
+        // A loft (or sweep) needs two shapes: a selected one counts as the first.
         if (sketchId >= 0) { m_loftFirstSketch = sketchId; m_loftFirstShape = shapeId; }
         m_mode = Mode::PickProfile;
         return;
@@ -743,7 +744,7 @@ void App::createFeature(int sketchId, int shapeId) {
     f.name     = m_doc.newName(f.type);
     f.sketchId = sketchId;
     f.shapeId  = shapeId;
-    if (f.type == FeatureType::Loft) {
+    if (f.type == FeatureType::Loft || f.type == FeatureType::Sweep) {
         f.sketchId  = m_loftFirstSketch;
         f.shapeId   = m_loftFirstShape;
         f.sketchId2 = sketchId;
@@ -782,7 +783,7 @@ void App::createFeature(int sketchId, int shapeId) {
 
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
-    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft || (f.type == FeatureType::Hole && f.holeThrough)) {
+    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft || f.type == FeatureType::Sweep || (f.type == FeatureType::Hole && f.holeThrough)) {
         m_focusField = -1;
         return;
     }
@@ -1256,19 +1257,21 @@ void App::handleViewportClick() {
     case Mode::Sketch:
         if (m_mouseOnPlane) sketchClick();
         break;
-    case Mode::PickProfile:
+    case Mode::PickProfile: {
         if (m_hoverSketch < 0) { message("Click inside a closed shape"); break; }
-        if (m_newFeatureType == FeatureType::Loft && m_loftFirstSketch < 0) {
+        bool twoPicks = m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep;
+        if (twoPicks && m_loftFirstSketch < 0) {
             m_loftFirstSketch = m_hoverSketch;
             m_loftFirstShape  = m_hoverProfile;
             break;
         }
-        if (m_newFeatureType == FeatureType::Loft && m_hoverSketch == m_loftFirstSketch) {
-            message("Pick the second shape in a different sketch");
+        if (twoPicks && m_hoverSketch == m_loftFirstSketch) {
+            message(m_newFeatureType == FeatureType::Sweep ? "Pick the path in a different sketch" : "Pick the second shape in a different sketch");
             break;
         }
         createFeature(m_hoverSketch, m_hoverProfile);
         break;
+    }
     case Mode::Parameters:
         break;
     case Mode::Measure:

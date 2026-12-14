@@ -379,6 +379,11 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Line:
         p.line(4, 19, 20, 5); p.fillCircle(4, 19, 2.2f); p.fillCircle(20, 5, 2.2f);
         break;
+    case Icon::Sweep:
+        // a pipe bending along a path, with its round end
+        p.arc(4, 4, 14, 0, 90); p.arc(4, 4, 8, 0, 90);
+        p.circle(6, 19, 3);
+        break;
     case Icon::Hole:
         // a plate seen at an angle with a drilled, counterbored hole
         p.line(2, 9, 22, 9); p.line(2, 9, 2, 19); p.line(22, 9, 22, 19); p.line(2, 19, 22, 19);
