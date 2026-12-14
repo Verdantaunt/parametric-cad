@@ -967,6 +967,24 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     return cut;
 }
 
+std::vector<BodyStats> bodyStats(const BuildResult& r) {
+    std::vector<BodyStats> out;
+    for (size_t b = 0; b < r.bodyIds.size(); b++) {
+        BodyStats s;
+        s.body = r.bodyIds[b];
+        s.lo = {1e30f, 1e30f, 1e30f};
+        s.hi = {-1e30f, -1e30f, -1e30f};
+        for (size_t k = r.bodyTris[b].first; k < r.bodyTris[b].second; k++) {
+            const Triangle3& t = r.tris[k];
+            s.volume += Vector3DotProduct(t.a, Vector3CrossProduct(t.b, t.c)) / 6.0;
+            s.area += 0.5 * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
+            for (Vector3 v : {t.a, t.b, t.c}) { s.lo = Vector3Min(s.lo, v); s.hi = Vector3Max(s.hi, v); }
+        }
+        out.push_back(s);
+    }
+    return out;
+}
+
 bool isOverhang(const Triangle3& t, float angle, float bedY) {
     float limit = -std::sin(std::clamp(angle, 0.0f, 89.0f) * DEG2RAD);
     if (t.normal.y >= limit) return false;

@@ -99,6 +99,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
+        else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_motionStart = -1.3; }  // screenshots: mid-swing

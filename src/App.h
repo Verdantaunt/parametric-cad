@@ -281,6 +281,10 @@ private:
     int             m_selectedBody = 1;  // the body the Colour tool paints
     bool            m_showGrid = true;
     bool            m_showEdges = true;
+    bool            m_massPanel = false;      // the Properties panel: size, volume, weight
+    int             m_material = 0;           // PLA, PETG, ABS, TPU
+    float           m_infill = 20;            // % for the weight estimate
+    void            drawMassPanel();
     bool            m_overhang = false;       // colour faces that need support when printed
     float           m_overhangAngle = 45;     // degrees from upright a face may lean before it needs support
     void            drawOverhangPanel();

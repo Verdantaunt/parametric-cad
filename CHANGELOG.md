@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.38.0
+
+**Properties: size, volume and printed weight**
+
+- New **Properties** panel (click **INSPECT** under the buttons, then **Properties**). For every body it shows the size (X × Y × Z, Z up like your printer), the volume and surface area, and roughly how many grams and metres of filament it takes to print.
+- Pick the material (**PLA**, **PETG**, **ABS** or **TPU**) and the **Infill** percentage. The guess counts about 1.2 mm of solid walls all round plus the infill inside, so it lands close to what a slicer says for normal settings.
+
+**Changed**
+
+- The toolbar was getting too wide for smaller screens. **Play motion** and **Properties** live in the **INSPECT** drop-down list instead of having their own buttons.
+
 ## v0.37.0
 
 **Overhang view for 3D printing**

@@ -28,6 +28,14 @@ struct BuildResult {
 };
 
 BuildResult buildModel(const Document& doc);
+// Size and weight of each body, for the Properties panel.
+struct BodyStats {
+    int     body = 0;
+    double  volume = 0;  // mm^3
+    double  area = 0;    // mm^2
+    Vector3 lo{0, 0, 0}, hi{0, 0, 0};
+};
+std::vector<BodyStats> bodyStats(const BuildResult& r);
 // 3D printing: does triangle t point down more steeply than `angle` degrees past upright (and
 // isn't lying on the bed, the lowest level of the part)? overhangArea adds up those triangles.
 bool   isOverhang(const Triangle3& t, float angle, float bedY);

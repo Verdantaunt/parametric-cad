@@ -126,6 +126,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.35: insert STL/OBJ meshes as bodies
 - [x] v0.36: split a body with a plane, scale bodies
 - [x] v0.37: overhang view for 3D printing
+- [x] v0.38: properties panel: size, volume, printed weight
 - [ ] Slicer
 
 ## Making a new release

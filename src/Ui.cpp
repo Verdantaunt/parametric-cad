@@ -549,6 +549,16 @@ void icon(Icon which, Rectangle r, Color c) {
         b.fillCircle(12, 14, 1.8f);
         break;
     }
+    case Icon::Mass: {
+        // a weight with a handle, "g" in blue
+        p.line(7, 8, 17, 8); p.line(7, 8, 4, 21); p.line(17, 8, 20, 21); p.line(4, 21, 20, 21);
+        p.circle(12, 5, 2.5f);
+        Pen b = p; b.c = blue;
+        b.circle(12, 14.5f, 2.6f);
+        b.line(14.6f, 13, 14.6f, 18.5f);
+        b.arc(12, 18.5f, 2.6f, 0, 180);
+        break;
+    }
     case Icon::Overhang: {
         // a mushroom-shaped part on the bed, its overhanging underside in orange
         p.line(2, 21, 22, 21);

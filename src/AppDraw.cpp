@@ -671,6 +671,49 @@ void App::drawColorPicker() {
     if (!inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && mouse.y > m_colorAnchor.y) m_colorPicker = false;
 }
 
+// Properties: size, volume and an estimate of the printed weight of each body.
+void App::drawMassPanel() {
+    if (!m_massPanel) return;
+    static const char* names[4] = {"PLA", "PETG", "ABS", "TPU"};
+    static const float density[4] = {1.24f, 1.27f, 1.04f, 1.21f};  // g/cm^3
+    std::vector<BodyStats> st = bodyStats(m_build);
+    float lh = 21, w = 420;
+    float h = 104 + lh * 3 * std::max<size_t>(1, st.size());
+    float x = kViewLeft + 12, y = (float)kToolbarH + 12;
+    if (m_interference) y += 60 + 22 * (m_overlaps.size() + m_motionHits.size() + 1) + 8;  // below the interference panel
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    uiDrawText("Properties", (int)x + 8, (int)y + 9, 16, kText);
+    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) m_massPanel = false;
+    float bx = x + 10, by = y + 36;
+    for (int i = 0; i < 4; i++)
+        if (button({bx + i * 54, by, 50, 24}, names[i], m_material == i, true)) m_material = i;
+    uiDrawText("Infill", (int)(bx + 226), (int)by + 4, 15, kSubtle);
+    numberField(852, {bx + 270, by, 50, 24}, m_infill);
+    m_infill = std::clamp(m_infill, 0.0f, 100.0f);
+    uiDrawText("%", (int)(bx + 324), (int)by + 4, 15, kSubtle);
+    float ty = by + 34;
+    if (st.empty()) uiDrawText("No solid yet.", (int)bx, (int)ty, 15, kSubtle);
+    for (const BodyStats& s : st) {
+        // A printed part is its walls (about 1.2 mm all round: 3 lines of 0.4 mm) plus infill inside.
+        double shell = std::min(s.volume, s.area * 1.2);
+        double printed = shell + (s.volume - shell) * m_infill / 100.0;
+        double grams = printed / 1000.0 * density[m_material];
+        double metres = printed / (PI * 0.875 * 0.875) / 1000.0;  // 1.75 mm filament
+        Vector3 d = Vector3Subtract(s.hi, s.lo);
+        std::string l1 = "Body" + std::to_string(s.body) + ":  " + fmt(d.x) + " x " + fmt(-0.0f + d.z) + " x " + fmt(d.y) + " mm (X, Y, Z up)";
+        std::string l2 = "  Volume " + fmt((float)(s.volume / 1000.0)) + " cm\xC2\xB3, surface " + fmt((float)(s.area / 100.0)) + " cm\xC2\xB2";
+        std::string l3 = "  About " + fmt((float)std::round(grams * 10) / 10) + " g of " + names[m_material] + ", " + fmt((float)std::round(metres * 100) / 100) + " m of filament";
+        uiDrawText(l1.c_str(), (int)bx, (int)ty, 15, kText);
+        uiDrawText(l2.c_str(), (int)bx, (int)(ty + lh), 15, kSubtle);
+        uiDrawText(l3.c_str(), (int)bx, (int)(ty + 2 * lh), 15, kSubtle);
+        ty += 3 * lh;
+    }
+    uiDrawText("Weight is a guess: 1.2 mm walls plus infill. Your slicer knows better.", (int)bx, (int)(ty + 4), 13, kSubtle);
+}
+
 void App::drawOverhangPanel() {
     if (!m_overhang) return;
     // area that needs support, for the read-out
@@ -1161,11 +1204,13 @@ void App::drawToolbar() {
         for (const Feature& f : m_doc.features)
             if (f.type == FeatureType::Joint && f.motion) anyMotion = true;
         bool allPlaying = m_motionPlaying && m_motionOnly < 0;
-        if (tool(62, Icon::Motion, "Motion", "Motion\nPlay every joint that turns or slides,\nback and forth. Click again to stop.\n(Only the view: the model is untouched.)", allPlaying, anyMotion)) {
+        if (listTool(62, Icon::Motion, "Play motion (all moving joints)", allPlaying, anyMotion)) {
             m_motionPlaying = !allPlaying;
             m_motionOnly = -1;
             m_motionStart = GetTime();
         }
+        if (listTool(69, Icon::Mass, "Properties (size, weight)", m_massPanel, !m_build.empty))
+            m_massPanel = !m_massPanel;
         if (tool(68, Icon::Overhang, "Overhang", "Overhang\nShow in orange the faces that point down too steeply\nto print without support (45\xC2\xB0 by default).", m_overhang, !m_build.empty))
             m_overhang = !m_overhang;
         if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
@@ -2746,6 +2791,7 @@ void App::draw() {
     drawSectionPanel();
     drawInterferencePanel();
     drawOverhangPanel();
+    drawMassPanel();
     drawColorPicker();
     drawToolbar();
     drawTimeline();
