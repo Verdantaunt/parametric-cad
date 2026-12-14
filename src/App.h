@@ -188,7 +188,9 @@ private:
     std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment
-    std::vector<SketchConstraint> m_lineCons;  // rules picked up while drawing (typed lengths, flat/upright lines)
+    std::vector<SketchConstraint> m_lineCons;
+    int                  m_relShape = -1, m_relSeg = -1;     // equal/parallel: first line picked
+    ConstraintType       m_relType = ConstraintType::Equal;  // rules picked up while drawing (typed lengths, flat/upright lines)
     bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through
     Vector2              m_arcEnd{};
     bool                 m_started = false;

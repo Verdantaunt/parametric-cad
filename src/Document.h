@@ -29,11 +29,12 @@ SketchPlane planeFromFace(Vector3 point, Vector3 normal);
 enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset };
 
 // A rule on one line segment of a polyline (segment i runs from point i to point i+1).
-enum class ConstraintType { Length, Horizontal, Vertical, Perpendicular };
+enum class ConstraintType { Length, Horizontal, Vertical, Perpendicular, Equal, Parallel };
 struct SketchConstraint {
     ConstraintType type = ConstraintType::Length;
     int            seg = 0;
     float          value = 0;  // Length: the length
+    int            seg2 = -1;  // Equal / Parallel: the other line
 };
 
 struct Shape {

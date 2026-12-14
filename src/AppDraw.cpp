@@ -263,7 +263,10 @@ bool App::panelNumber(int id, const char* label, float& value) {
 void App::polylineConstraints(Shape& s) {
     int nseg = std::min(segmentCount(s), 12);
     if (nseg == 0) return;
-    uiDrawText("Lines: type a length to lock it", (int)m_panelX, (int)m_panelY + 2, 16, kSubtle);
+    bool picking = m_relShape == s.id && m_relSeg >= 0;
+    uiDrawText(picking ? (m_relType == ConstraintType::Equal ? "Now click = on the other line" : "Now click // on the other line")
+                       : "Lines: type a length to lock it",
+               (int)m_panelX, (int)m_panelY + 2, 16, picking ? kAccent : kSubtle);
     m_panelY += 24;
     size_t n = s.pts.size();
     for (int seg = 0; seg < nseg; seg++) {
@@ -273,7 +276,7 @@ void App::polylineConstraints(Shape& s) {
         float len = Vector2Distance(s.pts[seg], s.pts[(seg + 1) % n]);
         float tmp = lc ? lc->value : len;
         m_fieldTarget = lc ? &lc->value : nullptr;
-        Rectangle fr = {m_panelX + 22, m_panelY, 86, 24};
+        Rectangle fr = {m_panelX + 18, m_panelY, 66, 24};
         bool changed = numberField(600 + seg, fr, tmp);
         m_fieldTarget = nullptr;
         if (lc) {
@@ -294,19 +297,37 @@ void App::polylineConstraints(Shape& s) {
             }
             rebuild();
         }
-        float bx = fr.x + fr.width + 6;
-        struct Rule { ConstraintType t; const char* label; const char* tip; };
-        Rule rules[3] = {{ConstraintType::Horizontal, "H", "Horizontal: keep this line flat"},
-                         {ConstraintType::Vertical, "V", "Vertical: keep this line upright"},
-                         {ConstraintType::Perpendicular, "90\xC2\xB0", "Square to the line before it"}};
+        float bx = fr.x + fr.width + 4;
+        struct Rule { ConstraintType t; const char* label; const char* tip; float w; };
+        Rule rules[5] = {{ConstraintType::Horizontal, "H", "Horizontal: keep this line flat", 22},
+                         {ConstraintType::Vertical, "V", "Vertical: keep this line upright", 22},
+                         {ConstraintType::Perpendicular, "90\xC2\xB0", "Square to the line before it", 30},
+                         {ConstraintType::Equal, "=", "Equal length: click here, then = on another line", 22},
+                         {ConstraintType::Parallel, "//", "Parallel: click here, then // on another line", 22}};
         for (const Rule& r : rules) {
-            bool canPerp = seg > 0 || s.closed;
-            bool enabled = r.t != ConstraintType::Perpendicular || canPerp;
-            SketchConstraint* c = findConstraint(s, r.t, seg);
-            float w = r.t == ConstraintType::Perpendicular ? 34.0f : 26.0f;
-            Rectangle br = {bx, m_panelY, w, 24};
-            if (CheckCollisionPointRec(GetMousePosition(), br)) setTip(700 + seg * 4 + (int)r.t, br, r.tip, nullptr);
-            if (button(br, r.label, c != nullptr, enabled)) {
+            bool relation = r.t == ConstraintType::Equal || r.t == ConstraintType::Parallel;
+            bool enabled = r.t != ConstraintType::Perpendicular || seg > 0 || s.closed;
+            SketchConstraint* c = nullptr;
+            for (SketchConstraint& o : s.cons)
+                if (o.type == r.t && (o.seg == seg || (relation && o.seg2 == seg))) c = &o;
+            bool pendingHere = relation && m_relShape == s.id && m_relSeg == seg && m_relType == r.t;
+            Rectangle br = {bx, m_panelY, r.w, 24};
+            if (CheckCollisionPointRec(GetMousePosition(), br)) setTip(700 + seg * 8 + (int)r.t, br, r.tip, nullptr);
+            if (button(br, r.label, c != nullptr || pendingHere, enabled)) {
+                m_mouseUsed = true;
+                if (relation && !c) {
+                    if (m_relShape == s.id && m_relType == r.t && m_relSeg >= 0 && m_relSeg != seg) {
+                        beginChange();
+                        s.cons.push_back({r.t, m_relSeg, 0, seg});
+                        m_relShape = m_relSeg = -1;
+                        rebuild();
+                        return;
+                    }
+                    // first of the two lines: remember it, wait for the second click
+                    if (pendingHere) m_relShape = m_relSeg = -1;
+                    else { m_relShape = s.id; m_relSeg = seg; m_relType = r.t; }
+                    return;
+                }
                 beginChange();
                 if (c) {
                     for (size_t i = 0; i < s.cons.size(); i++)
@@ -320,13 +341,12 @@ void App::polylineConstraints(Shape& s) {
                     s.cons.push_back({r.t, seg, 0});
                 }
                 rebuild();
-                m_mouseUsed = true;
                 return;  // the constraint list changed under us; redraw next frame
             }
-            bx += w + 3;
+            bx += r.w + 2;
         }
         if (lc) {
-            Rectangle ur = {bx, m_panelY, 24, 24};
+            Rectangle ur = {bx, m_panelY, 18, 24};
             if (CheckCollisionPointRec(GetMousePosition(), ur)) setTip(760 + seg, ur, "Unlock the length", nullptr);
             if (button(ur, "x", false, true)) {
                 beginChange();
@@ -1919,8 +1939,14 @@ void App::draw() {
                             vt |= c.type == ConstraintType::Vertical;
                         }
                         if (locked) t = "|" + t + "|";
+                        t = std::to_string(i + 1) + ": " + t;
                         if (hz) t += "  H";
                         if (vt) t += "  V";
+                        for (const SketchConstraint& c : s.cons) {
+                            if (c.type != ConstraintType::Equal && c.type != ConstraintType::Parallel) continue;
+                            int other = c.seg == (int)i ? c.seg2 : c.seg2 == (int)i ? c.seg : -1;
+                            if (other >= 0) t += std::string(c.type == ConstraintType::Equal ? "  =" : "  //") + std::to_string(other + 1);
+                        }
                         drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), t);
                     }
                 }

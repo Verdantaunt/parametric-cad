@@ -180,6 +180,55 @@ bool solveConstraints(Shape& s) {
                 worst = std::max(worst, std::fabs(len - want));
                 break;
             }
+            case ConstraintType::Equal: {
+                if (c.seg2 < 0 || c.seg2 >= nseg || c.seg2 == c.seg) break;
+                Vector2& a2 = A(c.seg2);
+                Vector2& b2 = B(c.seg2);
+                float l1 = Vector2Distance(a, b), l2 = Vector2Distance(a2, b2);
+                // a locked length on either line wins; otherwise meet in the middle
+                const SketchConstraint* lock1 = nullptr;
+                const SketchConstraint* lock2 = nullptr;
+                for (const SketchConstraint& o : s.cons) {
+                    if (o.type != ConstraintType::Length) continue;
+                    if (o.seg == c.seg) lock1 = &o;
+                    if (o.seg == c.seg2) lock2 = &o;
+                }
+                float want = lock1 ? lock1->value : lock2 ? lock2->value : (l1 + l2) / 2;
+                auto resize = [&](Vector2& p, Vector2& q, float len) {
+                    Vector2 d = Vector2Subtract(q, p);
+                    float l = Vector2Length(d);
+                    Vector2 dir = l > 1e-6f ? Vector2Scale(d, 1.0f / l) : Vector2{1, 0};
+                    float e = (l - len) / 2;
+                    p = Vector2Add(p, Vector2Scale(dir, e));
+                    q = Vector2Subtract(q, Vector2Scale(dir, e));
+                };
+                resize(a, b, want);
+                resize(a2, b2, want);
+                worst = std::max(worst, std::fabs(l1 - l2));
+                break;
+            }
+            case ConstraintType::Parallel: {
+                if (c.seg2 < 0 || c.seg2 >= nseg || c.seg2 == c.seg) break;
+                Vector2& a2 = A(c.seg2);
+                Vector2& b2 = B(c.seg2);
+                Vector2 d1 = Vector2Subtract(b, a), d2 = Vector2Subtract(b2, a2);
+                float l1 = Vector2Length(d1), l2 = Vector2Length(d2);
+                if (l1 < 1e-6f || l2 < 1e-6f) break;
+                Vector2 u1 = Vector2Scale(d1, 1.0f / l1), u2 = Vector2Scale(d2, 1.0f / l2);
+                if (Vector2DotProduct(u1, u2) < 0) u2 = Vector2Negate(u2);
+                Vector2 avg = Vector2Normalize(Vector2Add(u1, u2));
+                worst = std::max(worst, std::fabs(u1.x * u2.y - u1.y * u2.x) * std::max(l1, l2));
+                // turn both lines toward their average direction, around their middles
+                auto turn = [&](Vector2& p, Vector2& q, float l, bool flip) {
+                    Vector2 m = Vector2Scale(Vector2Add(p, q), 0.5f);
+                    Vector2 d = Vector2Scale(flip ? Vector2Negate(avg) : avg, l / 2);
+                    p = Vector2Lerp(p, Vector2Subtract(m, d), 0.5f);
+                    q = Vector2Lerp(q, Vector2Add(m, d), 0.5f);
+                };
+                turn(a, b, l1, false);
+                turn(a2, b2, l2, Vector2DotProduct(d1, d2) < 0);
+                break;
+            }
             case ConstraintType::Perpendicular: {
                 // to the segment before it, around their shared corner a
                 int prev = c.seg - 1;
@@ -544,7 +593,8 @@ std::string saveDocument(const Document& doc) {
                 if (!s.exprs.empty()) js["exprs"] = s.exprs;
                 if (!s.cons.empty()) {
                     json cs = json::array();
-                    for (const SketchConstraint& c : s.cons) cs.push_back({{"type", (int)c.type}, {"seg", c.seg}, {"value", c.value}});
+                    for (const SketchConstraint& c : s.cons)
+                        cs.push_back({{"type", (int)c.type}, {"seg", c.seg}, {"value", c.value}, {"seg2", c.seg2}});
                     js["cons"] = cs;
                 }
                 shapes.push_back(js);
@@ -632,7 +682,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     if (js.contains("exprs")) s.exprs = js.at("exprs").get<std::map<std::string, std::string>>();
                     if (js.contains("cons"))
                         for (const json& jc : js.at("cons"))
-                            s.cons.push_back({(ConstraintType)jc.value("type", 0), jc.value("seg", 0), jc.value("value", 0.0f)});
+                            s.cons.push_back({(ConstraintType)jc.value("type", 0), jc.value("seg", 0), jc.value("value", 0.0f), jc.value("seg2", -1)});
                     f.shapes.push_back(s);
                 }
             } else {
