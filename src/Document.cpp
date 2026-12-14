@@ -1,5 +1,7 @@
 #include "Document.h"
 #include "raymath.h"
+#include "TextOutline.h"
+#include <manifold/cross_section.h>
 #include <nlohmann/json.hpp>
 #include <cmath>
 
@@ -56,6 +58,8 @@ const char* shapeTypeName(ShapeType t) {
     case ShapeType::Rect:   return "Rectangle";
     case ShapeType::Circle: return "Circle";
     case ShapeType::Slot:    return "Slot";
+    case ShapeType::Text:    return "Text";
+    case ShapeType::Offset:  return "Offset";
     case ShapeType::Polygon: return "Polygon";
     default:                return "Line";
     }
@@ -105,11 +109,51 @@ Polygon2 shapeOutline(const Shape& s) {
         }
         return roundCorners(p, s.radius);
     }
+    case ShapeType::Text:
+    case ShapeType::Offset: {
+        std::vector<Polygon2> loops = shapeLoops(s, {});
+        return loops.empty() ? Polygon2{} : loops[0];
+    }
     case ShapeType::Polyline:
         if (shapeClosed(s)) return roundCorners(s.pts, s.radius);
         return s.pts;
     }
     return {};
+}
+
+bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type == ShapeType::Offset; }
+
+std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) {
+    if (s.type == ShapeType::Text) {
+        std::vector<Polygon2> loops = textOutline(s.text, std::max(0.1f, s.h));
+        float a = s.rotation * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
+        for (Polygon2& l : loops)
+            for (Vector2& p : l) p = {s.pos.x + p.x * ca - p.y * sa, s.pos.y + p.x * sa + p.y * ca};
+        return loops;
+    }
+    if (s.type == ShapeType::Offset) {
+        const Shape* src = nullptr;
+        for (const Shape& o : all)
+            if (o.id == s.sourceShape) src = &o;
+        if (!src || src->type == ShapeType::Offset || !shapeClosed(*src)) return {};
+        manifold::Polygons polys;
+        for (const Polygon2& l : shapeLoops(*src, all)) {
+            manifold::SimplePolygon sp;
+            for (Vector2 p : l) sp.push_back({p.x, p.y});
+            polys.push_back(sp);
+        }
+        manifold::CrossSection cs(polys, manifold::CrossSection::FillRule::EvenOdd);
+        cs = cs.Offset(s.w, manifold::CrossSection::JoinType::Round, 2.0, 64);
+        std::vector<Polygon2> out;
+        for (const auto& sp : cs.ToPolygons()) {
+            Polygon2 p;
+            for (auto v : sp) p.push_back({(float)v.x, (float)v.y});
+            if (p.size() >= 3) out.push_back(p);
+        }
+        return out;
+    }
+    if (!shapeClosed(s) && s.type == ShapeType::Polyline) return {s.pts};
+    return {shapeOutline(s)};
 }
 
 void translateShape(Shape& s, Vector2 d) {
@@ -131,6 +175,8 @@ std::vector<Vector2> shapeKeyPoints(const Shape& s) {
                 {s.pos.x + s.w / 2, s.pos.y + s.h / 2}};
     case ShapeType::Circle: return {s.pos};
     case ShapeType::Slot:   return {s.pos, s.pos2};
+    case ShapeType::Text:   return {s.pos};
+    case ShapeType::Offset: return {};
     case ShapeType::Polygon: {
         Shape t = s;
         t.radius = 0;
@@ -211,11 +257,43 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
     for (const Shape& s : sketch.shapes)
         if (s.id == shapeId) target = &s;
     if (!target || !shapeClosed(*target)) return false;
-    outer = shapeOutline(*target);
     holes.clear();
+    if (target->type == ShapeType::Text) {
+        // Text: all its loops, filled even-odd.
+        std::vector<Polygon2> loops = shapeLoops(*target, sketch.shapes);
+        if (loops.empty()) return false;
+        outer = loops[0];
+        holes.assign(loops.begin() + 1, loops.end());
+        return true;
+    }
+    if (target->type == ShapeType::Offset) {
+        // An offset behaves like any closed curve: whatever lies inside it (like the shape it came from) is a hole.
+        std::vector<Polygon2> loops = shapeLoops(*target, sketch.shapes);
+        if (loops.empty()) return false;
+        size_t big = 0;
+        for (size_t i = 1; i < loops.size(); i++)
+            if (std::fabs(signedArea(loops[i])) > std::fabs(signedArea(loops[big]))) big = i;
+        outer = loops[big];
+        for (size_t i = 0; i < loops.size(); i++)
+            if (i != big) holes.push_back(loops[i]);
+    } else {
+        outer = shapeOutline(*target);
+    }
+    // Shapes inside become holes; text inside becomes letter-shaped holes.
     std::vector<Polygon2> inside;
+    std::vector<std::vector<Polygon2>> texts;
     for (const Shape& s : sketch.shapes) {
         if (s.id == shapeId || !shapeClosed(s)) continue;
+        if (isMultiLoop(s)) {
+            std::vector<Polygon2> loops = shapeLoops(s, sketch.shapes);
+            bool all = !loops.empty();
+            for (const Polygon2& l : loops)
+                if (!polygonInsidePolygon(l, outer)) all = false;
+            if (!all) continue;
+            if (s.type == ShapeType::Offset && loops.size() == 1) inside.push_back(loops[0]);
+            else texts.push_back(loops);
+            continue;
+        }
         Polygon2 o = shapeOutline(s);
         if (polygonInsidePolygon(o, outer)) inside.push_back(o);
     }
@@ -223,7 +301,16 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
         bool nested = false;
         for (size_t k = 0; k < inside.size(); k++)
             if (k != j && polygonInsidePolygon(inside[j], inside[k])) nested = true;
+        for (const Polygon2& h : holes)
+            if (polygonInsidePolygon(inside[j], h)) nested = true;
         if (!nested) holes.push_back(inside[j]);
+    }
+    // Text sitting inside one of the holes is already cut away with it.
+    for (const auto& loops : texts) {
+        bool nested = false;
+        for (const Polygon2& h : holes)
+            if (polygonInsidePolygon(loops[0], h)) nested = true;
+        if (!nested) holes.insert(holes.end(), loops.begin(), loops.end());
     }
     return outer.size() >= 3;
 }
@@ -258,8 +345,10 @@ std::string saveDocument(const Document& doc) {
             for (const Shape& s : f.shapes) {
                 json js;
                 js["id"] = s.id;
-                js["type"] = s.type == ShapeType::Rect ? "rect" : s.type == ShapeType::Circle ? "circle"
-                           : s.type == ShapeType::Slot ? "slot" : s.type == ShapeType::Polygon ? "polygon" : "polyline";
+                const char* names[] = {"polyline", "rect", "circle", "slot", "polygon", "text", "offset"};
+                js["type"] = names[(int)s.type];
+                js["text"] = s.text;
+                js["sourceShape"] = s.sourceShape;
                 js["pos"] = vec2(s.pos);
                 js["pos2"] = vec2(s.pos2);
                 js["sides"] = s.sides;
@@ -322,7 +411,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.id = js.at("id").get<int>();
                     std::string st = js.at("type").get<std::string>();
                     s.type = st == "rect" ? ShapeType::Rect : st == "circle" ? ShapeType::Circle
-                           : st == "slot" ? ShapeType::Slot : st == "polygon" ? ShapeType::Polygon : ShapeType::Polyline;
+                           : st == "slot" ? ShapeType::Slot : st == "polygon" ? ShapeType::Polygon
+                           : st == "text" ? ShapeType::Text : st == "offset" ? ShapeType::Offset : ShapeType::Polyline;
+                    s.text = js.value("text", "");
+                    s.sourceShape = js.value("sourceShape", -1);
                     s.pos = toVec2(js.at("pos"));
                     if (js.contains("pos2")) s.pos2 = toVec2(js.at("pos2"));
                     s.sides = js.value("sides", 6);

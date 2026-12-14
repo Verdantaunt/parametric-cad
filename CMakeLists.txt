@@ -53,6 +53,7 @@ add_executable(ParametricCAD
     src/StlExport.cpp
     src/FileDialog.cpp
     src/Ui.cpp
+    src/TextOutline.cpp
     ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
 )

@@ -25,7 +25,7 @@ SketchPlane frontPlane();
 SketchPlane rightPlane();
 SketchPlane planeFromFace(Vector3 point, Vector3 normal);
 
-enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon };
+enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset };
 
 struct Shape {
     int       id = 0;
@@ -42,10 +42,17 @@ struct Shape {
     float   rotation = 0;  // polygon, degrees
     // Rounded corners (rect and closed polyline)
     float radius = 0;
+    // Text: the letters (height in `h`, rotation in `rotation`, baseline start in `pos`)
+    std::string text;
+    // Offset: an outline at distance `w` (positive = outward) around shape `sourceShape`
+    int sourceShape = -1;
 };
 
 bool                 shapeClosed(const Shape& s);
 Polygon2             shapeOutline(const Shape& s);  // closed outline (fillets applied) or open polyline
+// All loops of a shape: one for most shapes, many for text and some offsets. Needs the sketch for offsets.
+std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all);
+bool                 isMultiLoop(const Shape& s);
 std::vector<Vector2> shapeKeyPoints(const Shape& s);
 const char*          shapeTypeName(ShapeType t);
 void                 translateShape(Shape& s, Vector2 d);

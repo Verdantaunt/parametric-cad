@@ -88,12 +88,13 @@ static Shape makeCircle(int id, Vector2 c, float d) {
 // Setup
 // ---------------------------------------------------------------------------
 App::App(int argc, char** argv) {
-    bool demo = false, demo2 = false, demo3 = false;
+    bool demo = false, demo2 = false, demo3 = false, demo4 = false;
     std::string openPath;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--demo")) demo = true;
         else if (!std::strcmp(argv[i], "--demo2")) demo2 = true;
         else if (!std::strcmp(argv[i], "--demo3")) demo3 = true;
+        else if (!std::strcmp(argv[i], "--demo4")) demo4 = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
@@ -203,6 +204,29 @@ App::App(int argc, char** argv) {
         e2.id = m_doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.distance = 15;
         e2.startEdge = 2; e2.startSize = 2; e2.endEdge = 1; e2.endSize = 5; e2.taper = 0; e2.shell = false;
         m_doc.features.push_back(e2);
+        m_dirty = false;
+    }
+    if (demo4) {
+        // A name tag: plate, a raised rim made with an offset, engraved and embossed text.
+        Feature s1;
+        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-45, -15}, 90, 30, 5));
+        Shape off; off.id = s1.nextShapeId++; off.type = ShapeType::Offset; off.sourceShape = 1; off.w = 3;
+        s1.shapes.push_back(off);
+        Shape t; t.id = s1.nextShapeId++; t.type = ShapeType::Text; t.text = "Leander"; t.h = 12; t.pos = {-30, -5};
+        s1.shapes.push_back(t);
+        m_doc.features.push_back(s1);
+        Feature e1;
+        e1.id = m_doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Plate";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 4;
+        m_doc.features.push_back(e1);
+        Feature e2 = e1;
+        e2.id = m_doc.nextId++; e2.name = "Rim"; e2.shapeId = 2; e2.distance = 6;
+        m_doc.features.push_back(e2);
+        Feature e3 = e1;
+        e3.id = m_doc.nextId++; e3.name = "Letters"; e3.shapeId = 3; e3.distance = 6;
+        m_doc.features.push_back(e3);
         m_dirty = false;
     }
     if (!openPath.empty()) {
@@ -332,6 +356,22 @@ int App::pickShape(const Feature& sketch, Vector2 p) const {
     float bestArea = 1e30f;
     for (const Shape& s : sketch.shapes) {
         if (!shapeClosed(s)) continue;
+        if (isMultiLoop(s)) {
+            // Text: anywhere in its box. Offsets: inside an odd number of its loops.
+            std::vector<Polygon2> loops = shapeLoops(s, sketch.shapes);
+            if (loops.empty()) continue;
+            float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f, area = 0;
+            int inside = 0;
+            for (const Polygon2& l : loops) {
+                for (Vector2 v : l) { x0 = std::min(x0, v.x); y0 = std::min(y0, v.y); x1 = std::max(x1, v.x); y1 = std::max(y1, v.y); }
+                if (pointInPolygon(p, l)) inside++;
+                area += std::fabs(signedArea(l));
+            }
+            bool hit = s.type == ShapeType::Text ? (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) : (inside % 2 == 1);
+            if (s.type == ShapeType::Text) area = (x1 - x0) * (y1 - y0);
+            if (hit && area < bestArea) { bestArea = area; best = s.id; }
+            continue;
+        }
         Polygon2 o = shapeOutline(s);
         if (!pointInPolygon(p, o)) continue;
         float a = std::fabs(signedArea(o));
@@ -871,9 +911,55 @@ void App::sketchCommit(bool fromEnter) {
         addShape(s);
         return;
     }
+    case SketchTool::Text: {
+        if (fromEnter) return;
+        Shape s;
+        s.type = ShapeType::Text;
+        s.pos = m_mouse2D;
+        s.h = 10;
+        s.text = "Text";
+        addShape(s);
+        // Select it and put the cursor in the text box so the user can type right away.
+        if (Feature* t = currentSketch()) m_selectedShape = t->shapes.back().id;
+        m_tool = SketchTool::Select;
+        m_focusField = 90;
+        m_fieldBuf = "Text";
+        m_fieldFresh = true;
+        m_focusFrame = m_frame;
+        m_fieldUndoTaken = false;
+        return;
+    }
     case SketchTool::Select:
         return;
     }
+}
+
+void App::offsetSelectedShape() {
+    Feature* sk = currentSketch();
+    if (!sk) return;
+    const Shape* src = nullptr;
+    for (const Shape& s : sk->shapes)
+        if (s.id == m_selectedShape) src = &s;
+    if (!src || !shapeClosed(*src) || src->type == ShapeType::Offset) {
+        message("Select a closed shape first, then Offset");
+        return;
+    }
+    int srcId = src->id;
+    beginChange();
+    sk = currentSketch();
+    Shape s;
+    s.id = sk->nextShapeId++;
+    s.type = ShapeType::Offset;
+    s.sourceShape = srcId;
+    s.w = 2.0f;
+    sk->shapes.push_back(s);
+    m_selectedShape = s.id;
+    rebuild();
+    m_focusField = 91;
+    m_fieldBuf = "2";
+    m_fieldFresh = true;
+    m_focusFrame = m_frame;
+    m_fieldUndoTaken = true;
 }
 
 void App::deleteSelectedShape() {
@@ -1057,6 +1143,8 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_S)) setSketchTool(SketchTool::Select);
         if (IsKeyPressed(KEY_O)) setSketchTool(SketchTool::Slot);
         if (IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Polygon);
+        if (IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Text);
+        if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter) finishSketch();
     } else {

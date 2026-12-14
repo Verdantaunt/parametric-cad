@@ -117,6 +117,70 @@ bool App::numberField(int id, Rectangle r, float& value) {
     return changed;
 }
 
+bool App::textField(int id, Rectangle r, std::string& value) {
+    Vector2 m = GetMousePosition();
+    bool hover = CheckCollisionPointRec(m, r);
+    bool changed = false;
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (hover) {
+            if (m_focusField != id) {
+                m_focusField = id;
+                m_fieldBuf = value;
+                m_fieldFresh = true;
+                m_fieldUndoTaken = false;
+            }
+            m_mouseUsed = true;
+        } else if (m_focusField == id && m_frame != m_focusFrame) {
+            m_focusField = -1;
+        }
+    }
+    bool focused = m_focusField == id;
+    if (focused) {
+        for (int ch : m_chars) {
+            if (ch < 32) continue;
+            if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
+            int len = 0;
+            const char* utf8 = CodepointToUTF8(ch, &len);
+            m_fieldBuf.append(utf8, len);
+        }
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) {
+            if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
+            else {
+                while (!m_fieldBuf.empty() && (m_fieldBuf.back() & 0xC0) == 0x80) m_fieldBuf.pop_back();
+                if (!m_fieldBuf.empty()) m_fieldBuf.pop_back();
+            }
+        }
+        if (m_fieldBuf != value) { value = m_fieldBuf; changed = true; }
+    }
+    DrawRectangleRec(r, WHITE);
+    DrawRectangleLinesEx(r, focused ? 2.0f : 1.0f, focused ? kAccent : (hover ? kSubtle : kBorder));
+    std::string shown = focused ? m_fieldBuf : value;
+    if (focused && m_fieldFresh) {
+        float tw = textWidth(shown, 14);
+        DrawRectangle((int)r.x + 5, (int)r.y + 5, (int)tw + 4, (int)r.height - 10, {200, 215, 240, 255});
+    }
+    text(shown, r.x + 7, r.y + (r.height - 14) / 2 - 1, 14, BLACK);
+    if (focused && !m_fieldFresh && std::fmod(GetTime(), 1.0) < 0.5) {
+        float tw = textWidth(shown, 14);
+        DrawLine((int)(r.x + 9 + tw), (int)r.y + 6, (int)(r.x + 9 + tw), (int)(r.y + r.height - 6), BLACK);
+    }
+    return changed;
+}
+
+bool App::panelTextField(int id, const char* label, std::string& value) {
+    uiDrawText(label, (int)m_panelX, (int)m_panelY + 6, 18, kSubtle);
+    std::string tmp = value;
+    bool changed = textField(id, {m_panelX + m_panelW - 170, m_panelY, 170, 30}, tmp);
+    m_panelY += 38;
+    if (changed) {
+        if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+        m_dirty = true;
+        value = tmp;
+        rebuild();
+    }
+    return changed;
+}
+
 void App::beginPanel(float x, float y, float w, const char* title) {
     (void)x; (void)y; (void)w;
     // The card itself is drawn by drawProperties(); this fills in its header.
@@ -260,14 +324,15 @@ void App::drawSketch(const Feature& sk, bool active) const {
         bool sel = active && (s.id == m_selectedShape || s.id == m_hoverShape);
         Color c = sel ? kHighlight : shapeClosed(s) ? kSketch : kOpenLine;
         if (!active && m_mode == Mode::Sketch) c = Fade(c, 0.35f);
-        Polygon2 o = shapeOutline(s);
-        size_t n = o.size();
-        for (size_t i = 0; i + 1 < n; i++) DrawLine3D(nudge(sk.plane.to3D(o[i], 0.05f)), nudge(sk.plane.to3D(o[i + 1], 0.05f)), c);
-        if (shapeClosed(s) && n > 2) DrawLine3D(nudge(sk.plane.to3D(o[n - 1], 0.05f)), nudge(sk.plane.to3D(o[0], 0.05f)), c);
+        for (const Polygon2& o : shapeLoops(s, sk.shapes)) {
+            size_t n = o.size();
+            for (size_t i = 0; i + 1 < n; i++) DrawLine3D(nudge(sk.plane.to3D(o[i], 0.05f)), nudge(sk.plane.to3D(o[i + 1], 0.05f)), c);
+            if (shapeClosed(s) && n > 2) DrawLine3D(nudge(sk.plane.to3D(o[n - 1], 0.05f)), nudge(sk.plane.to3D(o[0], 0.05f)), c);
+        }
     }
     if (active && m_selectedShape >= 0) {
         for (const Shape& s : sk.shapes)
-            if (s.id == m_selectedShape && shapeClosed(s)) drawRegionFill(sk, s.id, {235, 120, 20, 50});
+            if (s.id == m_selectedShape && shapeClosed(s) && !isMultiLoop(s)) drawRegionFill(sk, s.id, {235, 120, 20, 50});
     }
 }
 
@@ -468,9 +533,11 @@ void App::drawToolbar() {
         if (tool(22, Icon::Circle, "Circle", "Circle  (C)\nCentre, then size. Type a diameter.", m_tool == SketchTool::Circle)) setSketchTool(SketchTool::Circle);
         if (tool(23, Icon::Slot, "Slot", "Slot  (O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
         if (tool(24, Icon::Polygon, "Polygon", "Polygon  (P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
+        if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
         groupEnd(g, "CREATE");
         g = groupStart();
         if (tool(25, Icon::Select, "Select", "Select / move  (S)\nClick a shape to edit its numbers, drag to move.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
+        if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape.", false, m_selectedShape >= 0)) offsetSelectedShape();
         if (tool(26, Icon::Delete, "Delete", "Delete the selected shape  (Del)", false, m_selectedShape >= 0)) deleteSelectedShape();
         groupEnd(g, "MODIFY");
         g = groupStart();
@@ -954,6 +1021,18 @@ void App::drawPropertiesBody(float x) {
                 panelNumber(14, "Corner radius", s->radius);
                 break;
             }
+            case ShapeType::Text:
+                panelTextField(90, "Text", s->text);
+                panelNumber(12, "Height", s->h);
+                panelNumber(10, "X", s->pos.x);
+                panelNumber(11, "Y", s->pos.y);
+                panelNumber(15, "Rotation (deg)", s->rotation);
+                panelText("Extrude the text to emboss it. Draw it inside another shape to engrave it (or extrude it as Cut).", kSubtle);
+                break;
+            case ShapeType::Offset:
+                panelNumber(91, "Distance", s->w);
+                panelText("Positive = outward, negative = inward. Follows the original shape when it changes.", kSubtle);
+                break;
             case ShapeType::Polyline: {
                 if (s->closed) panelNumber(14, "Corner radius", s->radius);
                 size_t shown = std::min<size_t>(s->pts.size(), 8);
@@ -1052,6 +1131,9 @@ void App::drawStatus() {
             hint = m_started ? "Click the other end, or type length, Tab, width, Enter." : "Click the first end of the slot.";
             if (m_started) fields = {"Length", "Width"};
             break;
+        case SketchTool::Text:
+            hint = "Click where the text should start (bottom left).";
+            break;
         case SketchTool::Polygon:
             hint = m_started ? "Click to set size and rotation, or type a diameter + Enter. Change sides in the panel." : "Click the centre.";
             if (m_started) fields = {"Diameter"};
@@ -1125,7 +1207,20 @@ void App::draw() {
         rlEnableDepthTest();
     }
     if (m_mode == Mode::PickProfile && m_hoverSketch >= 0)
-        if (const Feature* f = m_doc.find(m_hoverSketch)) drawRegionFill(*f, m_hoverProfile, {235, 120, 20, 90});
+        if (const Feature* f = m_doc.find(m_hoverSketch)) {
+            bool multi = false;
+            for (const Shape& s : f->shapes)
+                if (s.id == m_hoverProfile && isMultiLoop(s)) multi = true;
+            if (multi) {
+                for (const Shape& s : f->shapes)
+                    if (s.id == m_hoverProfile)
+                        for (const Polygon2& l : shapeLoops(s, f->shapes))
+                            for (size_t i = 0; i < l.size(); i++)
+                                DrawLine3D(f->plane.to3D(l[i], 0.1f), f->plane.to3D(l[(i + 1) % l.size()], 0.1f), kHighlight);
+            } else {
+                drawRegionFill(*f, m_hoverProfile, {235, 120, 20, 90});
+            }
+        }
     if (m_mode == Mode::PickPlane) {
         drawOriginPlanes();
     }
@@ -1173,6 +1268,9 @@ void App::draw() {
             case ShapeType::Slot:
                 drawLabel(p.to3D(Vector2Scale(Vector2Add(s.pos, s.pos2), 0.5f)),
                           fmt(Vector2Distance(s.pos, s.pos2)) + " x " + fmt(s.diameter));
+                break;
+            case ShapeType::Text:
+            case ShapeType::Offset:
                 break;
             case ShapeType::Polyline:
                 for (size_t i = 0; i + 1 < s.pts.size() + (s.closed ? 1 : 0); i++) {

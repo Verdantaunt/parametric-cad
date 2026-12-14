@@ -36,7 +36,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Rect, Circle, Slot, Polygon };
+enum class SketchTool { Select, Line, Rect, Circle, Slot, Polygon, Text };
 
 class App {
 public:
@@ -124,6 +124,9 @@ private:
     // ---- immediate-mode widgets (AppDraw.cpp) ----
     bool button(Rectangle r, const char* label, bool active = false, bool enabled = true);
     bool numberField(int id, Rectangle r, float& value);
+    bool textField(int id, Rectangle r, std::string& value);
+    bool panelTextField(int id, const char* label, std::string& value);
+    void offsetSelectedShape();
     void beginPanel(float x, float y, float w, const char* title);
     bool panelNumber(int id, const char* label, float& value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);

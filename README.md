@@ -25,6 +25,8 @@ Change any number later and everything after it rebuilds.
 | Circle | `C` | Click the centre, then the size. Or type a diameter + `Enter`. |
 | Slot | `O` | Click one end, then the other. Or type length, `Tab`, width, `Enter`. |
 | Polygon | `P` | Click the centre, then the size (6 sides; change sides and rotation in the panel). |
+| Text | `T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
+| Offset | `G` | Select a closed shape, press `G`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
 | Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
 
 `Enter` or `Esc` (with nothing selected) finishes the sketch.
@@ -69,7 +71,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.4: slots, polygons, drag shapes, pattern (line/circle), mirror, standard views
 - [x] v0.5: new interface: ribbon toolbar with icons and tooltips, browser, timeline strip, view cube, dialogs, Inter font
 - [x] v0.6: fillet/chamfer on extrude edges, shell (hollow), taper
-- [ ] Arcs, sketch offsets, sketch constraints
+- [x] v0.7: text (emboss/engrave), sketch offsets
+- [ ] Arcs, sketch constraints
 - [ ] Slicer
 
 ## Making a new release
