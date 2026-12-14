@@ -52,7 +52,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror };
 
 class App {
 public:
@@ -199,6 +199,10 @@ private:
     int                  m_hoverEdge = -1;
     int                  m_cornerShape = -1, m_cornerVertex = -1;  // sketch Fillet: corner under the mouse
     float                m_cornerRadius = 3.0f;
+    int                  m_mirrorSource = -1;        // sketch Mirror: the shape to copy
+    bool                 m_mirrorHover = false;      // ...and the line under the mouse
+    Vector2              m_mirrorA{}, m_mirrorB{};
+    void                 startSketchMirror();
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
     std::vector<std::vector<Vector3>> faceLoops(int tri) const;

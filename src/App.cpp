@@ -1129,6 +1129,13 @@ std::vector<std::vector<Vector3>> App::faceLoops(int tri) const {
     return loops;
 }
 
+void App::startSketchMirror() {
+    if (m_selectedShape < 0) { message("Select a shape first, then Mirror and click the line to mirror across"); return; }
+    int src = m_selectedShape;
+    setSketchTool(SketchTool::Mirror);
+    m_mirrorSource = src;
+}
+
 void App::toggleConstruction() {
     Feature* sk = currentSketch();
     if (!sk || m_selectedShape < 0) { message("Select a shape first, then press X to make it a construction line"); return; }
@@ -1313,6 +1320,26 @@ void App::sketchCommit(bool fromEnter) {
     case SketchTool::Project:
         if (!fromEnter) projectFace();
         return;
+    case SketchTool::Mirror: {
+        if (fromEnter) return;
+        const Shape* src = nullptr;
+        for (const Shape& o : sk->shapes)
+            if (o.id == m_mirrorSource) src = &o;
+        if (!src) { m_tool = SketchTool::Select; return; }
+        if (!m_mirrorHover) { message("Click a straight line (or the red/green axis) to mirror across"); return; }
+        std::string err;
+        Shape m = mirrorShape(*src, m_mirrorA, Vector2Subtract(m_mirrorB, m_mirrorA), err);
+        if (!err.empty()) { message(err); return; }
+        beginChange();
+        m.id = sk->nextShapeId++;
+        sk->shapes.push_back(m);
+        m_selectedShape = m.id;
+        m_tool = SketchTool::Select;
+        m_mirrorSource = -1;
+        m_dirty = true;
+        rebuild();
+        return;
+    }
     case SketchTool::Fillet: {
         if (fromEnter) return;
         Shape* s = nullptr;
@@ -1495,6 +1522,29 @@ void App::updateHover() {
                         if (d < best) { best = d; m_cornerShape = s.id; m_cornerVertex = i; }
                     }
                 }
+            }
+        }
+        if (m_tool == SketchTool::Mirror) {
+            m_mirrorHover = false;
+            if (Feature* sk = currentSketch()) {
+                Vector2 mouse = GetMousePosition();
+                float best = 10.0f;
+                auto consider = [&](Vector2 a, Vector2 b) {
+                    Vector2 sa = GetWorldToScreen(sk->plane.to3D(a), m_orbit.camera());
+                    Vector2 sb = GetWorldToScreen(sk->plane.to3D(b), m_orbit.camera());
+                    Vector2 ab = Vector2Subtract(sb, sa);
+                    float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, sa), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
+                    float dd = Vector2Distance(mouse, Vector2Add(sa, Vector2Scale(ab, t)));
+                    if (dd < best) { best = dd; m_mirrorHover = true; m_mirrorA = a; m_mirrorB = b; }
+                };
+                for (const Shape& s : sk->shapes) {
+                    if (s.type != ShapeType::Polyline || s.id == m_mirrorSource) continue;
+                    int nseg = segmentCount(s);
+                    for (int k = 0; k < nseg; k++)
+                        if (k >= (int)s.bulges.size() || s.bulges[k] == 0.0f) consider(s.pts[k], s.pts[(k + 1) % s.pts.size()]);
+                }
+                consider({-100, 0}, {100, 0});  // the sketch's own X and Y axes (short: far points can land behind the camera)
+                consider({0, -100}, {0, 100});
             }
         }
         if (m_tool == SketchTool::Project) {
@@ -1700,6 +1750,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_D)) setSketchTool(SketchTool::Fillet);
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_X)) toggleConstruction();
+        if (IsKeyPressed(KEY_I)) startSketchMirror();
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter) finishSketch();
     } else {

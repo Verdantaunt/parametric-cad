@@ -832,6 +832,8 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(25, Icon::Select, "Select", "Select / move  (S)\nClick a shape to edit its numbers, drag to move.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
         if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape.", false, m_selectedShape >= 0)) offsetSelectedShape();
+        if (tool(36, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, m_selectedShape >= 0 || m_tool == SketchTool::Mirror))
+            startSketchMirror();
         if (tool(26, Icon::Delete, "Delete", "Delete the selected shape  (Del)", false, m_selectedShape >= 0)) deleteSelectedShape();
         groupEnd(g, "MODIFY");
         g = groupStart();
@@ -1828,6 +1830,9 @@ void App::drawStatus() {
         case SketchTool::Fillet:
             hint = "Click a corner of a line shape to round it. Set the radius in the panel.";
             break;
+        case SketchTool::Mirror:
+            hint = "Click a straight line, or the red or green axis, to mirror the shape across it. Esc: cancel.";
+            break;
         case SketchTool::Polygon:
             hint = m_started ? "Click to set size and rotation, or type a diameter + Enter. Change sides in the panel." : "Click the centre.";
             if (m_started) fields = {"Diameter"};
@@ -1926,6 +1931,27 @@ void App::draw() {
                     rlDrawRenderBatchActive();
                     rlEnableDepthTest();
                 }
+    if (m_mode == Mode::Sketch && m_tool == SketchTool::Mirror && m_mirrorHover)
+        if (const Feature* sk = currentSketch()) {
+            rlDrawRenderBatchActive();
+            rlDisableDepthTest();
+            Vector2 a = m_mirrorA, b = m_mirrorB;
+            
+            DrawCylinderEx(sk->plane.to3D(a), sk->plane.to3D(b), pixelSize() * 1.5f, pixelSize() * 1.5f, 4, kHighlight);
+            // a preview of the copy
+            for (const Shape& s : sk->shapes)
+                if (s.id == m_mirrorSource) {
+                    std::string err;
+                    Shape m = mirrorShape(s, m_mirrorA, Vector2Subtract(m_mirrorB, m_mirrorA), err);
+                    if (err.empty())
+                        for (const Polygon2& o : shapeLoops(m, sk->shapes))
+                            for (size_t i = 0; i < o.size(); i++)
+                                if (i + 1 < o.size() || shapeClosed(m))
+                                    DrawLine3D(sk->plane.to3D(o[i], 0.05f), sk->plane.to3D(o[(i + 1) % o.size()], 0.05f), Fade(kHighlight, 0.6f));
+                }
+            rlDrawRenderBatchActive();
+            rlEnableDepthTest();
+        }
     if (m_mode == Mode::Sketch && m_tool == SketchTool::Project && !m_projLoops.empty()) {
         // the face outline that Project would copy, in orange
         rlDrawRenderBatchActive();

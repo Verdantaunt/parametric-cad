@@ -29,6 +29,7 @@ Change any number later and everything after it rebuilds.
 | Text | `T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
 | Offset | `G` | Select a closed shape, press `G`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
 | Construction | `X` | Select a shape and press X: it becomes a dashed helper that never turns into solid (no profile, no hole). X again to undo. |
+| Sketch mirror | `I` (in a sketch) | Select a shape, press I, click a straight line or an axis: a mirrored copy appears on the other side. |
 | Sketch fillet | `D` | Set a radius in the panel, then click corners of line shapes to round them. |
 | Project | `J` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. |
 | Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
@@ -95,7 +96,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.17: project a face outline into a sketch
 - [x] v0.18: sketch fillet (round corners of line shapes)
 - [x] v0.19: construction shapes
-- [ ] Dimensions between shapes, sketch mirror
+- [x] v0.20: sketch mirror
+- [ ] Dimensions between shapes, sketch patterns
 - [ ] Slicer
 
 ## Making a new release

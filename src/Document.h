@@ -80,6 +80,8 @@ int                  segmentCount(const Shape& s);
 bool                 solveConstraints(Shape& s);
 // Round corner `vertex` of a line shape with an arc. Both sides must be straight. "" or why it can't.
 std::string          filletCorner(Shape& s, int vertex, float radius);
+// A mirrored copy of `s` across the line through `o` along `d`. "" in error when it worked.
+Shape                mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error);
 SketchConstraint*    findConstraint(Shape& s, ConstraintType t, int seg);
 bool                 isMultiLoop(const Shape& s);
 std::vector<Vector2> shapeKeyPoints(const Shape& s);

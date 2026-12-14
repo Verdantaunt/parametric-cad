@@ -346,6 +346,55 @@ std::string filletCorner(Shape& s, int vertex, float radius) {
     return "";
 }
 
+Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
+    error.clear();
+    d = Vector2Normalize(d);
+    auto R = [&](Vector2 p) {
+        Vector2 v = Vector2Subtract(p, o);
+        return Vector2Add(o, Vector2Subtract(Vector2Scale(d, 2 * Vector2DotProduct(v, d)), v));
+    };
+    bool axisAligned = std::fabs(d.x) < 1e-5f || std::fabs(d.y) < 1e-5f;
+    Shape m = s;
+    m.exprs.clear();  // formulas described the original's position
+    switch (s.type) {
+    case ShapeType::Text:   error = "Text can't be mirrored (it would read backwards)"; return s;
+    case ShapeType::Offset: error = "Mirror the original shape, then offset the copy"; return s;
+    case ShapeType::Circle: m.pos = R(s.pos); break;
+    case ShapeType::Slot:   m.pos = R(s.pos); m.pos2 = R(s.pos2); break;
+    case ShapeType::Polygon: {
+        m.pos = R(s.pos);
+        float phi = std::atan2(d.y, d.x) * RAD2DEG;
+        m.rotation = 2 * phi - s.rotation;
+        break;
+    }
+    case ShapeType::Rect: {
+        Vector2 a = R(s.pos), b = R({s.pos.x + s.w, s.pos.y + s.h});
+        if (axisAligned) {
+            m.pos = {std::min(a.x, b.x), std::min(a.y, b.y)};
+            m.w = std::fabs(b.x - a.x);
+            m.h = std::fabs(b.y - a.y);
+        } else {  // a tilted mirror line gives a tilted rectangle: keep it as four lines
+            m.type = ShapeType::Polyline;
+            m.closed = true;
+            m.pts = {a, R({s.pos.x + s.w, s.pos.y}), b, R({s.pos.x, s.pos.y + s.h})};
+        }
+        break;
+    }
+    case ShapeType::Polyline: {
+        for (Vector2& p : m.pts) p = R(p);
+        for (float& b : m.bulges) b = -b;  // a mirror turns every arc the other way
+        if (!axisAligned) {
+            std::vector<SketchConstraint> kept;
+            for (const SketchConstraint& c : m.cons)
+                if (c.type != ConstraintType::Horizontal && c.type != ConstraintType::Vertical) kept.push_back(c);
+            m.cons = kept;
+        }
+        break;
+    }
+    }
+    return m;
+}
+
 bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type == ShapeType::Offset; }
 
 std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) {

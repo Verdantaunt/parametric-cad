@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.20.0
+
+**Sketch mirror**
+
+- New **Mirror** tool in the sketch ribbon (shortcut **I** while sketching). Select a shape, press Mirror, then click a straight line in the sketch, or the red or green axis, to drop a mirrored copy on the other side. A faint preview shows where the copy will land before you click.
+  - Works for lines (arcs flip the right way), rectangles, circles, slots and polygons.
+  - Draw a construction line as the mirror line if you don't want it in the solid.
+  - Text and offset shapes can't be mirrored (mirror the original and offset the copy instead).
+
 ## v0.19.0
 
 **Construction lines**
