@@ -498,6 +498,36 @@ Vector3 userAxis(int axis) {
     return {0, 1, 0};
 }
 
+bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out) {
+    if (shapeId == 0) { out = {0, 0}; return true; }
+    for (const Shape& s : sketch.shapes)
+        if (s.id == shapeId) {
+            std::vector<Vector2> k = shapeKeyPoints(s);
+            if (pt < 0 || pt >= (int)k.size()) return false;
+            out = k[pt];
+            return true;
+        }
+    return false;
+}
+
+void applySketchDims(Feature& sketch) {
+    for (const SketchDim& d : sketch.dims) {
+        Vector2 a, b;
+        if (!dimPoint(sketch, d.shapeA, d.ptA, a) || !dimPoint(sketch, d.shapeB, d.ptB, b)) continue;
+        Vector2 want = {a.x + d.dx, a.y + d.dy};
+        Vector2 move = Vector2Subtract(want, b);
+        if (Vector2Length(move) < 1e-6f) continue;
+        for (Shape& s : sketch.shapes)
+            if (s.id == d.shapeB) {
+                // a plain shift, keeping the shape's own formulas for sizes
+                switch (s.type) {
+                case ShapeType::Polyline: for (Vector2& p : s.pts) p = Vector2Add(p, move); break;
+                default: s.pos = Vector2Add(s.pos, move); s.pos2 = Vector2Add(s.pos2, move); break;
+                }
+            }
+    }
+}
+
 std::vector<Vector2> shapeKeyPoints(const Shape& s) {
     switch (s.type) {
     case ShapeType::Rect:
@@ -716,6 +746,7 @@ std::string applyParameters(Document& doc) {
             if (!s.cons.empty() && !solveConstraints(s) && first.empty())
                 first = f.name + ": its constraints can't all be met";
         }
+        if (f.type == FeatureType::Sketch && !f.dims.empty()) applySketchDims(f);
     }
     return first;
 }
@@ -791,6 +822,11 @@ std::string saveDocument(const Document& doc) {
                 shapes.push_back(js);
             }
             jf["shapes"] = shapes;
+            if (!f.dims.empty()) {
+                json ds = json::array();
+                for (const SketchDim& d : f.dims) ds.push_back({d.shapeA, d.ptA, d.shapeB, d.ptB, d.dx, d.dy});
+                jf["dims"] = ds;
+            }
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
                             : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : "mirror";
@@ -863,6 +899,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.nextShapeId = jf.value("nextShapeId", 1);
                 f.attachFeature = jf.value("attachFeature", -1);
                 f.attachCap = jf.value("attachCap", 1);
+                if (jf.contains("dims"))
+                    for (const json& jd : jf.at("dims"))
+                        f.dims.push_back({jd[0].get<int>(), jd[1].get<int>(), jd[2].get<int>(), jd[3].get<int>(), jd[4].get<float>(), jd[5].get<float>()});
                 for (const json& js : jf.at("shapes")) {
                     Shape s;
                     s.id = js.at("id").get<int>();

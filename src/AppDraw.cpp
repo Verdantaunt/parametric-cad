@@ -834,6 +834,8 @@ void App::drawToolbar() {
         if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape.", false, m_selectedShape >= 0)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, m_selectedShape >= 0 || m_tool == SketchTool::Mirror))
             startSketchMirror();
+        if (tool(38, Icon::Measure, "Dimension", "Sketch dimension  (B)\nClick a point, then a point on another shape:\nthe second shape stays at that distance (X and Y).", m_tool == SketchTool::Dimension))
+            setSketchTool(SketchTool::Dimension);
         if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, m_selectedShape >= 0 || m_tool == SketchTool::Pattern))
             startSketchPattern();
         if (tool(26, Icon::Delete, "Delete", "Delete the selected shape  (Del)", false, m_selectedShape >= 0)) deleteSelectedShape();
@@ -1645,6 +1647,36 @@ void App::drawPropertiesBody(float x) {
             if (!m_paramError.empty()) panelText(m_paramError.c_str(), kError);
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
+            if (m_tool == SketchTool::Dimension || !sk->dims.empty()) {
+                panelText(sk->dims.empty() ? "Dimensions: click two points to place one shape from another."
+                                           : "Dimensions (the second shape follows the first):", m_tool == SketchTool::Dimension ? kText : kSubtle);
+                for (size_t i = 0; i < sk->dims.size() && i < 10; i++) {
+                    SketchDim& d = sk->dims[i];
+                    std::string label = std::to_string(i + 1);
+                    uiDrawText(label.c_str(), (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+                    float w = (m_panelW - 18 - 22 - 8) / 2;
+                    bool ch = false;
+                    uiDrawText("X", (int)m_panelX + 16, (int)m_panelY + 4, 16, kSubtle);
+                    ch |= numberField(800 + (int)i * 2, {m_panelX + 28, m_panelY, w - 14, 24}, d.dx);
+                    uiDrawText("Y", (int)(m_panelX + 30 + w), (int)m_panelY + 4, 16, kSubtle);
+                    ch |= numberField(801 + (int)i * 2, {m_panelX + 42 + w, m_panelY, w - 14, 24}, d.dy);
+                    if (ch) {
+                        if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                        m_dirty = true;
+                        rebuild();
+                    }
+                    Rectangle xr = {m_panelX + m_panelW - 20, m_panelY, 20, 24};
+                    if (button(xr, "x", false, true)) {
+                        beginChange();
+                        sk = currentSketch();
+                        sk->dims.erase(sk->dims.begin() + i);
+                        rebuild();
+                        return;
+                    }
+                    m_panelY += 30;
+                }
+                m_panelY += 6;
+            }
             if (m_tool == SketchTool::Pattern) {
                 panelText("Pattern copies of the selected shape", kText);
                 if (panelToggle("Type", "Row", "Circle", m_spCircular)) {}
@@ -1847,6 +1879,10 @@ void App::drawStatus() {
             break;
         case SketchTool::Fillet:
             hint = "Click a corner of a line shape to round it. Set the radius in the panel.";
+            break;
+        case SketchTool::Dimension:
+            hint = m_dimFirstShape < 0 ? "Click the first point (a corner, end, centre, or the origin)."
+                                       : "Now click a point on the shape to place. Then type the X and Y distances in the panel.";
             break;
         case SketchTool::Pattern:
             hint = "Set the count and spacing in the panel, then Apply (or Enter). Esc: cancel.";
@@ -2101,6 +2137,28 @@ void App::draw() {
         if (m_tool == SketchTool::Circle && m_started) {
             float d = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_mouse2D);
             drawLabel(p.to3D(m_start), "D " + fmt(d) + " mm");
+        }
+    }
+    if (m_mode == Mode::Sketch && active) {
+        // dimensions: a dotted line between the two points, with the X and Y distances
+        for (size_t i = 0; i < active->dims.size(); i++) {
+            const SketchDim& d = active->dims[i];
+            Vector2 a, b;
+            if (!dimPoint(*active, d.shapeA, d.ptA, a) || !dimPoint(*active, d.shapeB, d.ptB, b)) continue;
+            Vector2 sa = GetWorldToScreen(active->plane.to3D(a), m_orbit.camera());
+            Vector2 sb = GetWorldToScreen(active->plane.to3D(b), m_orbit.camera());
+            float len = Vector2Distance(sa, sb);
+            for (float t = 0; t < len; t += 8)
+                DrawLineEx(Vector2Lerp(sa, sb, t / len), Vector2Lerp(sa, sb, std::min(len, t + 4) / len), 1.5f, kAccent);
+            drawLabel(active->plane.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), fmt(d.dx) + ", " + fmt(d.dy));
+        }
+        if (m_tool == SketchTool::Dimension) {
+            auto mark = [&](int shape, int pt, Color c) {
+                Vector2 p;
+                if (shape >= 0 && dimPoint(*active, shape, pt, p)) DrawCircleV(GetWorldToScreen(active->plane.to3D(p), m_orbit.camera()), 5, c);
+            };
+            mark(m_dimFirstShape, m_dimFirstPt, kAccent);
+            mark(m_dimHoverShape, m_dimHoverPt, kHighlight);
         }
     }
     if (m_mode == Mode::Sketch && active && m_selectedShape >= 0) {

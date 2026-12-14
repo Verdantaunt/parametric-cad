@@ -31,6 +31,7 @@ Change any number later and everything after it rebuilds.
 | Construction | `X` | Select a shape and press X: it becomes a dashed helper that never turns into solid (no profile, no hole). X again to undo. |
 | Sketch mirror | `I` (in a sketch) | Select a shape, press I, click a straight line or an axis: a mirrored copy appears on the other side. |
 | Sketch pattern | ribbon | Select a shape, press Pattern, set count and step (row) or count and angle (circle around the origin), then Apply. |
+| Dimension | `B` | Click a point, then a point on another shape: that shape stays at the typed X/Y distance from the first (or from the origin). |
 | Sketch fillet | `D` | Set a radius in the panel, then click corners of line shapes to round them. |
 | Project | `J` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. |
 | Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
@@ -99,7 +100,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.19: construction shapes
 - [x] v0.20: sketch mirror
 - [x] v0.21: sketch pattern (row or circle)
-- [ ] Dimensions between shapes
+- [x] v0.22: dimensions between shapes
+- [ ] Move/rotate bodies, section view
 - [ ] Slicer
 
 ## Making a new release

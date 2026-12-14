@@ -651,6 +651,7 @@ void App::setSketchTool(SketchTool t) {
         return;
     }
     sketchCancel();
+    m_dimFirstShape = -1;
     m_tool = t;
     if (t != SketchTool::Select) m_selectedShape = -1;
 }
@@ -1375,6 +1376,35 @@ void App::sketchCommit(bool fromEnter) {
         return;
     case SketchTool::Pattern:
         return;  // set up in the panel, applied with its button or Enter
+    case SketchTool::Dimension: {
+        if (fromEnter) return;
+        if (m_dimHoverShape < 0) { message("Click a corner, end or centre point of a shape (or the origin)"); return; }
+        if (m_dimFirstShape < 0) {
+            m_dimFirstShape = m_dimHoverShape;
+            m_dimFirstPt = m_dimHoverPt;
+            return;
+        }
+        if (m_dimHoverShape == m_dimFirstShape) { message("Pick a point on another shape (the shape's own sizes are in its panel)"); return; }
+        if (m_dimHoverShape == 0) { message("The origin can't move: click the origin first, then the shape"); return; }
+        for (const SketchDim& d : sk->dims)
+            if (d.shapeB == m_dimHoverShape) { message("That shape is already placed by a dimension: change that one in the panel"); return; }
+        Vector2 a, b;
+        if (!dimPoint(*sk, m_dimFirstShape, m_dimFirstPt, a) || !dimPoint(*sk, m_dimHoverShape, m_dimHoverPt, b)) return;
+        beginChange();
+        sk = currentSketch();
+        auto tidy = [](float v) { return std::round(v * 100) / 100; };
+        sk->dims.push_back({m_dimFirstShape, m_dimFirstPt, m_dimHoverShape, m_dimHoverPt, tidy(b.x - a.x), tidy(b.y - a.y)});
+        m_dimFirstShape = -1;
+        m_dirty = true;
+        rebuild();
+        // put the cursor in the new dimension's X so it can be typed right away
+        m_focusField = 800 + 2 * ((int)sk->dims.size() - 1);
+        m_fieldBuf = std::to_string(sk->dims.back().dx);
+        m_fieldFresh = true;
+        m_focusFrame = m_frame;
+        m_fieldUndoTaken = true;
+        return;
+    }
     case SketchTool::Mirror: {
         if (fromEnter) return;
         const Shape* src = nullptr;
@@ -1495,6 +1525,9 @@ void App::deleteSelectedShape() {
     sk = currentSketch();
     for (size_t i = 0; i < sk->shapes.size(); i++)
         if (sk->shapes[i].id == m_selectedShape) { sk->shapes.erase(sk->shapes.begin() + i); break; }
+    for (size_t i = 0; i < sk->dims.size();)  // dimensions to or from it go too
+        if (sk->dims[i].shapeA == m_selectedShape || sk->dims[i].shapeB == m_selectedShape) sk->dims.erase(sk->dims.begin() + i);
+        else i++;
     m_selectedShape = -1;
     rebuild();
 }
@@ -1577,6 +1610,23 @@ void App::updateHover() {
                         if (d < best) { best = d; m_cornerShape = s.id; m_cornerVertex = i; }
                     }
                 }
+            }
+        }
+        if (m_tool == SketchTool::Dimension) {
+            m_dimHoverShape = -1;
+            if (Feature* sk = currentSketch()) {
+                Vector2 mouse = GetMousePosition();
+                float best = 12.0f;
+                auto consider = [&](int shape, int pt, Vector2 p) {
+                    if (m_dimFirstShape >= 0 && shape == m_dimFirstShape) return;  // the second point is on another shape
+                    float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(p), m_orbit.camera()), mouse);
+                    if (d < best) { best = d; m_dimHoverShape = shape; m_dimHoverPt = pt; }
+                };
+                for (const Shape& s : sk->shapes) {
+                    std::vector<Vector2> k = shapeKeyPoints(s);
+                    for (size_t i = 0; i < k.size(); i++) consider(s.id, (int)i, k[i]);
+                }
+                consider(0, 0, {0, 0});  // the sketch origin (last: a shape's point on top of it wins)
             }
         }
         if (m_tool == SketchTool::Mirror) {
@@ -1806,6 +1856,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_X)) toggleConstruction();
         if (IsKeyPressed(KEY_I)) startSketchMirror();
+        if (IsKeyPressed(KEY_B)) setSketchTool(SketchTool::Dimension);
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
         else if (enter) finishSketch();

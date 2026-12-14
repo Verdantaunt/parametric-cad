@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.22.0
+
+**Dimensions between shapes**
+
+- New **Dimension** tool in the sketch ribbon (shortcut **B**). Click a point (a corner, line end, centre, or the sketch origin), then a point on another shape. The second shape is now placed at that X and Y distance from the first, and the cursor jumps to the X box so you can type the exact number.
+  - Change the numbers any time in the sketch panel, or remove a dimension with **x**. Formulas and parameters work in these boxes too.
+  - Move or resize the first shape and the second follows it. A hole stays 8 mm from the corner of its plate, wherever the plate goes.
+  - Dimensions show in the sketch as dotted lines with their X, Y distances.
+  - A shape can only be placed by one dimension, and a dimensioned shape snaps back if you drag it (change its numbers instead).
+
 ## v0.21.0
 
 **Sketch pattern**

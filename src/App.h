@@ -52,7 +52,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension };
 
 class App {
 public:
@@ -207,6 +207,8 @@ private:
     int                  m_spCircular = 0;
     float                m_spCount = 4, m_spDx = 20, m_spDy = 0, m_spAngle = 360;
     void                 startSketchPattern();
+    int                  m_dimHoverShape = -1, m_dimHoverPt = 0;   // sketch Dimension: point under the mouse
+    int                  m_dimFirstShape = -1, m_dimFirstPt = 0;   // ...and the first point clicked
     std::vector<Shape>   sketchPatternCopies(std::string& error) const;
     void                 applySketchPattern();
     int                  m_projTri = -1;                    // Project tool: face under the mouse

@@ -38,6 +38,13 @@ struct SketchConstraint {
 };
 
 // A straight edge of the part: its ends and the outward normals of the two faces meeting there.
+// A sketch dimension: point `ptB` of shape `shapeB` sits at (dx, dy) from point `ptA` of shape
+// `shapeA` (shapeA 0 = the sketch origin). Shape B is moved to keep it true.
+struct SketchDim {
+    int   shapeA = 0, ptA = 0, shapeB = 0, ptB = 0;
+    float dx = 0, dy = 0;
+};
+
 struct EdgeRef {
     Vector3 a{}, b{}, n1{}, n2{};
     bool    concave = false;  // inside corner: rounding adds material instead of cutting it
@@ -108,6 +115,7 @@ struct Feature {
     int                nextShapeId = 1;
     int                attachFeature = -1;  // sketch sits on an end face of this extrude...
     int                attachCap = 1;       // ...0 = the low end, 1 = the high end (moves with it)
+    std::vector<SketchDim> dims;            // positions of shapes relative to each other
     // Extrude / Revolve
     int   sketchId = -1;
     int   shapeId  = -1;
@@ -172,6 +180,9 @@ void updateAttachedPlanes(Document& doc);
 int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
 
 // The region a shape encloses in its sketch: the shape minus closed shapes directly inside it.
+// Move shapes so the sketch's dimensions hold (in order: a shape can follow one that follows another).
+void applySketchDims(Feature& sketch);
+bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out);
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
 
 // Parameters and formulas: evaluate params, then put every formula's result into its number.
