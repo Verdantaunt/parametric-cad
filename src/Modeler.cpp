@@ -801,6 +801,79 @@ static void axisRotation(Vector3 k, double deg, double R[3][3]) {
 
 // Joint: turn face 1's normal to point against face 2's, spin about it, then slide face 1's centre
 // onto face 2's centre (plus the gap).
+// --- Finding a flat face again after the part changed -------------------------------------------
+// Joints remember the faces they were made on by a point (the face centre) and the face's normal.
+// When an earlier feature changes size, the face moves. refindFace looks through the flat faces of
+// the solid that point the same way and picks the one the old centre still lies over (the nearest
+// such plane), or else the one whose centre is closest. Its current centre is returned in `p`.
+static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n) {
+    manifold::MeshGL mesh = solid.GetMeshGL();
+    size_t nTri = mesh.triVerts.size() / 3;
+    auto vert = [&](uint32_t i) {
+        return Vector3{mesh.vertProperties[i * mesh.numProp], mesh.vertProperties[i * mesh.numProp + 1],
+                       mesh.vertProperties[i * mesh.numProp + 2]};
+    };
+    n = Vector3Normalize(n);
+    // triangles facing the same way, grouped into faces by shared corners on one plane
+    std::vector<size_t> facing;
+    for (size_t t = 0; t < nTri; t++) {
+        Vector3 a = vert(mesh.triVerts[3 * t]), b = vert(mesh.triVerts[3 * t + 1]), c = vert(mesh.triVerts[3 * t + 2]);
+        Vector3 tn = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
+        if (Vector3Length(tn) < 1e-12f) continue;
+        if (Vector3DotProduct(Vector3Normalize(tn), n) > 0.999f) facing.push_back(t);
+    }
+    if (facing.empty()) return false;
+    std::vector<int> group(facing.size(), -1);
+    std::map<uint32_t, std::vector<size_t>> byVert;  // vertex -> indices into `facing`
+    for (size_t k = 0; k < facing.size(); k++)
+        for (int j = 0; j < 3; j++) byVert[mesh.triVerts[3 * facing[k] + j]].push_back(k);
+    struct Face { Vector3 sum{0, 0, 0}; float area = 0, offset = 0; bool over = false; };
+    std::vector<Face> faces;
+    for (size_t s = 0; s < facing.size(); s++) {
+        if (group[s] >= 0) continue;
+        int g = (int)faces.size();
+        faces.push_back({});
+        float off = Vector3DotProduct(vert(mesh.triVerts[3 * facing[s]]), n);
+        faces[g].offset = off;
+        std::vector<size_t> todo = {s};
+        group[s] = g;
+        while (!todo.empty()) {
+            size_t k = todo.back();
+            todo.pop_back();
+            size_t t = facing[k];
+            Vector3 a = vert(mesh.triVerts[3 * t]), b = vert(mesh.triVerts[3 * t + 1]), c = vert(mesh.triVerts[3 * t + 2]);
+            float area = 0.5f * Vector3Length(Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a)));
+            faces[g].sum = Vector3Add(faces[g].sum, Vector3Scale(Vector3Add(Vector3Add(a, b), c), area / 3));
+            faces[g].area += area;
+            // does the remembered point, moved straight onto this plane, land inside the triangle?
+            Vector3 q = Vector3Subtract(p, Vector3Scale(n, Vector3DotProduct(Vector3Subtract(p, a), n)));
+            auto side = [&](Vector3 u, Vector3 v) {
+                return Vector3DotProduct(Vector3CrossProduct(Vector3Subtract(v, u), Vector3Subtract(q, u)), n);
+            };
+            float eps = -1e-4f * std::max(1.0f, area);
+            if (side(a, b) >= eps && side(b, c) >= eps && side(c, a) >= eps) faces[g].over = true;
+            for (int j = 0; j < 3; j++)
+                for (size_t o : byVert[mesh.triVerts[3 * t + j]])
+                    if (group[o] < 0 && std::fabs(Vector3DotProduct(vert(mesh.triVerts[3 * facing[o]]), n) - off) < 1e-3f) {
+                        group[o] = g;
+                        todo.push_back(o);
+                    }
+        }
+    }
+    int best = -1;
+    float bestScore = 0;
+    for (size_t g = 0; g < faces.size(); g++) {
+        if (faces[g].area <= 0) continue;
+        Vector3 c = Vector3Scale(faces[g].sum, 1 / faces[g].area);
+        // a face the point lies over always beats one it doesn't
+        float score = faces[g].over ? std::fabs(Vector3DotProduct(p, n) - faces[g].offset) : 1e6f + Vector3Distance(p, c);
+        if (best < 0 || score < bestScore) { best = (int)g; bestScore = score; }
+    }
+    if (best < 0) return false;
+    p = Vector3Scale(faces[best].sum, 1 / faces[best].area);
+    return true;
+}
+
 static manifold::mat3x4 jointTransform(const Feature& f) {
     Vector3 p1 = f.edges[0].a, n1 = Vector3Normalize(f.edges[0].n1);
     Vector3 p2 = f.edges[1].a, n2 = Vector3Normalize(f.edges[1].n1);
@@ -923,7 +996,26 @@ BuildResult buildModel(const Document& doc) {
             if (f.edges.size() < 2) { r.errors[i] = "Click a face of the body to move, then the face it goes onto"; continue; }
             auto b = bodies.find(std::max(1, f.body));
             if (b == bodies.end() || b->second.IsEmpty()) { r.errors[i] = "The body to move is missing"; continue; }
-            b->second = b->second.Transform(jointTransform(f));
+            // Find both faces again where they are now (earlier features may have resized the bodies).
+            Feature g = f;
+            bool found = refindFace(b->second, g.edges[0].a, g.edges[0].n1);
+            auto target = bodies.find(f.sourceId);
+            if (found && target != bodies.end() && target != b && !target->second.IsEmpty()) {
+                found = refindFace(target->second, g.edges[1].a, g.edges[1].n1);
+            } else if (found) {  // older files don't say which body the second face is on: try them all
+                found = false;
+                for (auto& [id, body] : bodies) {
+                    if (id == b->first || body.IsEmpty()) continue;
+                    Vector3 q = f.edges[1].a;
+                    if (refindFace(body, q, f.edges[1].n1) && (!found || Vector3Distance(q, f.edges[1].a) < Vector3Distance(g.edges[1].a, f.edges[1].a))) {
+                        g.edges[1].a = q;
+                        found = true;
+                    }
+                }
+            }
+            if (!found) { r.errors[i] = "One of its faces is gone. Edit the joint and click the faces again"; continue; }
+            r.jointFaces[f.id] = {g.edges[0].a, g.edges[1].a};
+            b->second = b->second.Transform(jointTransform(g));
             continue;
         }
         Manifold& part = bodies[std::max(1, f.body)];

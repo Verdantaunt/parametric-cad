@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.32.0
+
+**Joints follow their faces**
+
+- A joint now finds its two faces again every time the part is rebuilt. Make the box taller, wider or longer, and the lid that is jointed onto it moves with the top face instead of floating where the old face used to be. No more editing the joint and clicking the faces again.
+- It looks for a flat face pointing the same way, under the spot where the old face centre was. If the face is really gone (for example you cut it away), the joint turns red and says so.
+- The self-check now also makes a jointed box bigger and checks that the part on top follows.
+
 ## v0.31.0
 
 **Self-check, so updates stop breaking things**
@@ -28,7 +36,7 @@ Anything that breaks or feels wrong goes to the top of the list.
 - New **Joint** tool (SOLID → MODIFY). Click a flat face on the body you want to move, then a face on another body: the first body jumps over, face to face, with the two face centres lined up. Great for stacking a lid on a box or putting a knob on a panel without doing any maths.
 - **Gap** keeps the faces apart (or pushes one into the other with a negative number), **Turn** spins the body around the face, and **Turn 90°** does quarter turns with one click.
 - Click a third time to start over and pick new faces.
-- Joints sit in the timeline like everything else. They remember where the faces were, so if you resize a body afterwards, edit the joint and click the faces again.
+- Joints sit in the timeline like everything else, so you can edit or delete them later.
 
 ## v0.29.0
 

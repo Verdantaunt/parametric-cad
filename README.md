@@ -120,6 +120,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.29: SVG import
 - [x] v0.30: joints (snap a body onto another's face)
 - [x] v0.31: self-check of example parts on every push (`--check`)
+- [x] v0.32: joints follow their faces when bodies change size
 - [ ] Moving joints (hinges, sliders) and motion
 - [ ] Slicer
 

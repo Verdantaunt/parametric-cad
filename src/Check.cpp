@@ -70,6 +70,34 @@ bool readFile(const std::string& path, std::string& out) {
     return true;
 }
 
+// A joint must follow its faces when an earlier feature changes size: make the box of demo 8
+// taller and wider, and the plug (body 2) must still sit 8 mm into the middle of its top.
+int checkJointFollows() {
+    Document doc = makeDemo(8);
+    doc.features.resize(doc.indexOf(doc.features.back().id) - 1);  // drop Combine and Move
+    for (Feature& f : doc.features)
+        if (f.name == "Box") f.distance = 35;
+    for (Feature& f : doc.features)
+        if (f.type == FeatureType::Sketch) f.shapes[0].w = 60;  // box 60 wide instead of 40
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    float minY = 1e9f, minX = 1e9f, maxX = -1e9f;
+    for (size_t b = 0; b < r.bodyIds.size(); b++) {
+        if (r.bodyIds[b] != 2) continue;
+        for (size_t t = r.bodyTris[b].first; t < r.bodyTris[b].second; t++)
+            for (Vector3 v : {r.tris[t].a, r.tris[t].b, r.tris[t].c}) {
+                minY = std::min(minY, v.y);
+                minX = std::min(minX, v.x);
+                maxX = std::max(maxX, v.x);
+            }
+    }
+    // box now runs x -20..40, so its top centre is x = 10; the plug is 20 wide
+    bool ok = std::fabs(minY - 27) < 0.01f && std::fabs((minX + maxX) / 2 - 10) < 0.01f;
+    std::printf("%s %-24s plug bottom at %.2f (want 27), centre x %.2f (want 10)\n", ok ? "ok  " : "FAIL",
+                "joint-follows-resize", minY, (minX + maxX) / 2);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -159,6 +187,7 @@ int runCheck(int argc, char** argv) {
         out << newExpected.str();
         std::printf("wrote %s\n", expectedPath.c_str());
     }
+    failures += checkJointFollows();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

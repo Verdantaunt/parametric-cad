@@ -2,6 +2,7 @@
 // Rebuilds the solid part from the document's features, in order.
 
 #include "Document.h"
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,6 +17,7 @@ struct BuildResult {
     std::vector<std::string>                  errors;   // one per feature, "" when fine
     std::vector<int>                          bodyIds;  // the bodies that have material, in number order
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
+    std::map<int, std::pair<Vector3, Vector3>> jointFaces; // joint id -> where its two face centres are now
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
 };

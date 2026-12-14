@@ -371,6 +371,12 @@ void App::rebuild() {
     updateAttachedPlanes(m_doc);
     g_previewShell = editingFaces() ? m_featureId : -1;
     m_build = buildModel(m_doc);
+    // Joints follow their faces: remember where the faces are now, so the next change starts from there.
+    for (auto& [id, faces] : m_build.jointFaces)
+        if (Feature* j = m_doc.find(id); j && j->edges.size() >= 2) {
+            j->edges[0].a = faces.first;
+            j->edges[1].a = faces.second;
+        }
     m_projTri = -1;  // triangle numbers change with the mesh
     m_projLoops.clear();
     for (PartMesh& p : m_parts)
