@@ -539,6 +539,14 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(12, 3, 7, 10); p.line(12, 3, 17, 10); p.arc(12, 11, 5, 0, 180);
         break;
     }
+    case Icon::Combine: {
+        // two overlapping boxes, the shared part in blue
+        p.rect(3, 3, 12, 12);
+        Pen b = p; b.c = blue;
+        b.rect(9, 9, 12, 12);
+        b.fillRect(9, 9, 6, 6, Fade(blue, 0.5f));
+        break;
+    }
     case Icon::Move: {
         // four arrows out of a centre
         p.line(12, 3, 12, 21); p.line(3, 12, 21, 12);

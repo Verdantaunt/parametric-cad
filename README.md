@@ -35,6 +35,8 @@ Change any number later and everything after it rebuilds.
 | Dimension | `B` | Click a point, then a point on another shape: that shape stays at the typed X/Y distance from the first (or from the origin). |
 | Move | ribbon, MODIFY | Shift and turn the whole part. **Drop onto the ground** puts its lowest point at height 0 for printing. |
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
+| Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
+| Combine | ribbon, MODIFY | Join, cut or intersect one body with another, and keep or use up the tool body. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
@@ -112,7 +114,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.25: part colour, 3MF export
 - [x] v0.26: metric screw threads (bolt and nut)
 - [x] v0.27: spline curves in sketches
-- [ ] More than one body, assemblies
+- [x] v0.28: more than one body, combine bodies
+- [ ] Assemblies (joints between bodies)
 - [ ] Slicer
 
 ## Making a new release

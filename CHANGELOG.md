@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.28.0
+
+**More than one body**
+
+- A part can now be made of several separate **bodies**, like in big CAD programs. Handy for a lid and a box in one file, a mould and its part, or anything you want to print as separate pieces.
+- Every extrude, revolve, loft and sweep has a **Body** row: leave it on the current body, or step it to **New body** to start a separate one. Fillets, shells, moves, patterns and threads work on one body. A shell or fillet picks the body you click on.
+- Cuts and holes can hit one body or **All bodies**.
+- New **Combine** tool (SOLID → MODIFY): **Join**, **Cut** or **Intersect** one body with another. **Keep** the tool body (for example to cut a socket that fits a plug exactly) or **use it up**.
+- The browser lists every body. The eye hides or shows a body; clicking a body picks it for **Colour**, so each body can have its own colour.
+- **3MF** export writes each body as its own object with its own colour, so slicers see separate parts. STL export puts all bodies in one file.
+
 ## v0.27.0
 
 **Spline curves**

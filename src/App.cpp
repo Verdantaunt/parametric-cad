@@ -60,7 +60,6 @@ void main() {
 )";
 
 static void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
-    if (part.loaded) UnloadModel(part.model);
     part = PartMesh{};
     if (tris.empty()) return;
     Mesh mesh{};
@@ -286,7 +285,8 @@ App::App(int argc, char** argv) {
 }
 
 App::~App() {
-    if (m_part.loaded) UnloadModel(m_part.model);
+    for (PartMesh& p : m_parts)
+        if (p.loaded) UnloadModel(p.model);
     UnloadShader(m_shader);
     UnloadRenderTexture(m_cube);
     ui::unloadFonts();
@@ -303,7 +303,7 @@ void App::run() {
         m_frame++;
         if (!m_scriptExport.empty() && m_frame == 2) {
             if (m_scriptExport.size() > 4 && m_scriptExport.substr(m_scriptExport.size() - 4) == ".3mf")
-                write3mf(m_scriptExport, m_build.tris, m_doc.color.a ? m_doc.color : Color{200, 200, 205, 255});
+                write3mf(m_scriptExport, mfBodies());
             else
                 writeStl(m_scriptExport, m_build.tris);
             if (m_screenshot.empty()) break;
@@ -514,7 +514,14 @@ void App::rebuild() {
     m_build = buildModel(m_doc);
     m_projTri = -1;  // triangle numbers change with the mesh
     m_projLoops.clear();
-    uploadPart(m_part, m_build.tris, m_shader);
+    for (PartMesh& p : m_parts)
+        if (p.loaded) UnloadModel(p.model);
+    m_parts.assign(m_build.bodyIds.size(), PartMesh{});
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
+        auto [a, b] = m_build.bodyTris[i];
+        std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
+        uploadPart(m_parts[i], tris, m_shader);
+    }
 }
 
 void App::undo() {
@@ -589,6 +596,18 @@ void App::saveDocument(bool saveAs) {
     message("Saved " + path);
 }
 
+std::vector<MfBody> App::mfBodies() const {
+    std::vector<MfBody> out;
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
+        int id = m_build.bodyIds[i];
+        Color c = m_doc.bodyColor(id);
+        auto [a, b] = m_build.bodyTris[i];
+        out.push_back({"Body" + std::to_string(id), std::vector<Triangle3>(m_build.tris.begin() + a, m_build.tris.begin() + b),
+                       c.a ? c : Color{200, 200, 205, 255}});
+    }
+    return out;
+}
+
 void App::export3mf() {
     if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string def = "part.3mf";
@@ -600,7 +619,7 @@ void App::export3mf() {
     }
     std::string path = saveFileDialog("3MF file", "3mf", def);
     if (path.empty()) return;
-    if (write3mf(path, m_build.tris, m_doc.color.a ? m_doc.color : Color{200, 200, 205, 255})) message("Exported " + path);
+    if (write3mf(path, mfBodies())) message("Exported " + path);
     else message("Could not write " + path);
 }
 
@@ -735,6 +754,7 @@ void App::startCopy(FeatureType type) {
     f.spacing  = 20.0f;
     f.angle    = 360.0f;
     f.direction = type == FeatureType::Mirror ? 2 : 0;
+    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     m_doc.features.push_back(f);
     rebuild();
     m_mode            = Mode::EditFeature;
@@ -818,6 +838,7 @@ void App::createFeature(int sketchId, int shapeId) {
             f.axis = (minX >= -1e-4f || maxX <= 1e-4f) ? 1 : 0;
         }
     }
+    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     m_doc.features.push_back(f);
     if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
     rebuild();
@@ -891,6 +912,7 @@ void App::startMove() {
     f.type  = FeatureType::Move;
     f.name  = m_doc.newName(f.type);
     f.angle = 0;
+    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     m_doc.features.push_back(f);
     rebuild();
     m_mode            = Mode::EditFeature;
@@ -899,6 +921,48 @@ void App::startMove() {
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
+}
+
+// The body new features go into: the one the last feature worked on.
+int App::currentBody() const {
+    for (auto it = m_doc.features.rbegin(); it != m_doc.features.rend(); ++it)
+        if (it->type != FeatureType::Sketch) return std::max(1, it->body);
+    return 1;
+}
+
+// The highest body number used by any feature except `exceptId`.
+int App::maxBody(int exceptId) const {
+    int m = 1;
+    for (const Feature& f : m_doc.features)
+        if (f.id != exceptId && f.type != FeatureType::Sketch) m = std::max(m, f.body);
+    return m;
+}
+
+int App::bodyOfTri(const BuildResult& b, int tri) {
+    for (size_t i = 0; i < b.bodyTris.size(); i++)
+        if (tri >= (int)b.bodyTris[i].first && tri < (int)b.bodyTris[i].second) return b.bodyIds[i];
+    return 1;
+}
+
+void App::startCombine() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.bodyIds.size() < 2) { message("Combine needs two bodies. Extrude with Body set to New body first"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id        = m_doc.nextId++;
+    f.type      = FeatureType::Combine;
+    f.name      = m_doc.newName(f.type);
+    f.body      = m_build.bodyIds.front();
+    f.sourceId  = m_build.bodyIds.back();
+    f.combineOp = 1;
+    m_doc.features.push_back(f);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
 }
 
 void App::startBodyShell() {
@@ -911,6 +975,7 @@ void App::startBodyShell() {
     f.type = FeatureType::BodyShell;
     f.name = m_doc.newName(f.type);
     f.wall = 2;
+    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     m_doc.features.push_back(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id);
     rebuild();
@@ -939,6 +1004,7 @@ void App::startEdgeFillet(bool chamfer) {
             if (o.type == FeatureType::EdgeFillet && o.edgeChamfer) n++;
         f.name = "Chamfer" + std::to_string(n);
     }
+    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     m_doc.features.push_back(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id);
     rebuild();
@@ -1838,7 +1904,10 @@ void App::handleViewportClick() {
             bool removed = false;
             for (size_t i = 0; i < f->edges.size(); i++)
                 if (sameFace(f->edges[i], t.a, t.normal)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
-            if (!removed) f->edges.push_back({t.a, t.a, t.normal, {0, 0, 0}});
+            if (!removed) {
+                if (f->edges.empty()) f->body = bodyOfTri(m_edgeBuild, m_hoverFace);
+                f->edges.push_back({t.a, t.a, t.normal, {0, 0, 0}});
+            }
             m_dirty = true;
             rebuild();
             focusMainField(*f);
@@ -1858,7 +1927,10 @@ void App::handleViewportClick() {
                 break;
             }
         }
-        if (!removed) f->edges.push_back(e);
+        if (!removed) {
+            if (f->edges.empty() && m_hoverEdge < (int)m_edgeBuild.edgeBody.size()) f->body = m_edgeBuild.edgeBody[m_hoverEdge];
+            f->edges.push_back(e);
+        }
         m_dirty = true;
         rebuild();
         focusMainField(*f);  // keep the radius ready for typing

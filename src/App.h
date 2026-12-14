@@ -4,10 +4,12 @@
 #include "Document.h"
 #include "Expr.h"
 #include "Modeler.h"
+#include "ThreeMfExport.h"
 #include "OrbitCamera.h"
 #include "raylib.h"
 #include "Ui.h"
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -77,6 +79,7 @@ private:
     void saveDocument(bool saveAs);
     void exportStl();
     void export3mf();
+    std::vector<MfBody> mfBodies() const;
 
     // ---- modes ----
     void enterModel();
@@ -152,6 +155,11 @@ private:
     bool    editingEdges() const;
     void    startBodyShell();
     void    startMove();
+    void    startCombine();
+    int     currentBody() const;
+    int     maxBody(int exceptId) const;
+    static int bodyOfTri(const BuildResult& b, int tri);
+    void    panelBody(Feature& f, const char* label, int& value, bool allowAll, bool allowNew);
     bool    editingFaces() const;                // picking open faces for a shell
     bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
     void renameParameter(const std::string& from, const std::string& to);
@@ -170,7 +178,7 @@ private:
     Document              m_doc;
     std::vector<Document> m_undo, m_redo;
     BuildResult           m_build;
-    PartMesh              m_part;
+    std::vector<PartMesh> m_parts;  // one mesh per body, in m_build.bodyIds order
     std::string           m_path;
     bool                  m_dirty = false;
 
@@ -261,7 +269,8 @@ private:
     double          m_tipStart = 0;
     Rectangle       m_tipRect{};
     std::string     m_tipTitle, m_tipBody;
-    bool            m_partHidden = false;
+    std::set<int>   m_hiddenBodies;
+    int             m_selectedBody = 1;  // the body the Colour tool paints
     bool            m_showGrid = true;
     bool            m_showEdges = true;
     bool            m_section = false;      // section view: cut the part open on screen (export is untouched)

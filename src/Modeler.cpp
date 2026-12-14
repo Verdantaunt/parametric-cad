@@ -700,11 +700,14 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
     return m.Transform(frame(radial, third, axial, p.origin));
 }
 
-static void finish(const Manifold& part, BuildResult& r) {
+static void finish(const Manifold& part, BuildResult& r, int bodyId) {
     manifold::MeshGL mesh = part.GetMeshGL();
     size_t nTri = mesh.triVerts.size() / 3;
     if (nTri == 0) return;
+    bool first = r.empty;
     r.empty = false;
+    r.bodyIds.push_back(bodyId);
+    r.bodyTris.push_back({r.tris.size(), r.tris.size() + nTri});
     auto vert = [&](uint32_t i) {
         return Vector3{mesh.vertProperties[i * mesh.numProp], mesh.vertProperties[i * mesh.numProp + 1],
                        mesh.vertProperties[i * mesh.numProp + 2]};
@@ -743,6 +746,7 @@ static void finish(const Manifold& part, BuildResult& r) {
             r.edgeNormals.push_back({Vector3{0, 0, 0}, Vector3{0, 0, 0}});
         }
         r.edgeConvex.push_back(convex);
+        r.edgeBody.push_back(bodyId);
         sharpCount[edge.first]++;
         sharpCount[edge.second]++;
     }
@@ -751,8 +755,10 @@ static void finish(const Manifold& part, BuildResult& r) {
         if (sharpCount[i] >= 2) r.vertices.push_back(vert((uint32_t)i));
 
     manifold::Box box = part.BoundingBox();
-    r.boundsMin = {(float)box.min.x, (float)box.min.y, (float)box.min.z};
-    r.boundsMax = {(float)box.max.x, (float)box.max.y, (float)box.max.z};
+    Vector3 lo = {(float)box.min.x, (float)box.min.y, (float)box.min.z};
+    Vector3 hi = {(float)box.max.x, (float)box.max.y, (float)box.max.z};
+    r.boundsMin = first ? lo : Vector3Min(r.boundsMin, lo);
+    r.boundsMax = first ? hi : Vector3Max(r.boundsMax, hi);
 }
 
 struct FeatureSolid {
@@ -835,11 +841,40 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
 BuildResult buildModel(const Document& doc) {
     BuildResult r;
     r.errors.resize(doc.features.size());
-    Manifold part;
+    std::map<int, Manifold> bodies;  // body number -> its solid
     std::map<int, FeatureSolid> solids;
+    // Cut material out of the feature's body, or out of every body (body 0).
+    auto cutFrom = [&](const Feature& f, const Manifold& m) {
+        if (f.body == 0) {
+            for (auto& [id, b] : bodies)
+                if (!b.IsEmpty()) b = b - m;
+        } else {
+            bodies[f.body] = bodies[f.body] - m;
+        }
+    };
+    auto anyBody = [&]() {
+        for (auto& [id, b] : bodies)
+            if (!b.IsEmpty()) return true;
+        return false;
+    };
     for (size_t i = 0; i < doc.features.size(); i++) {
         const Feature& f = doc.features[i];
         if (f.type == FeatureType::Sketch) continue;
+        if (f.type == FeatureType::Combine) {
+            auto t = bodies.find(std::max(1, f.body));
+            auto s = bodies.find(f.sourceId);
+            if (t == bodies.end() || t->second.IsEmpty()) { r.errors[i] = "The target body is missing"; continue; }
+            if (s == bodies.end() || s->second.IsEmpty()) { r.errors[i] = "The tool body is missing"; continue; }
+            if (t == s) { r.errors[i] = "Pick two different bodies"; continue; }
+            Manifold tool = s->second;
+            if (f.combineOp == 1) t->second = t->second - tool;
+            else if (f.combineOp == 2) t->second = t->second ^ tool;
+            else t->second = t->second + tool;
+            if (t->second.IsEmpty()) r.errors[i] = "Nothing is left of the target body";
+            if (!f.keepTool) bodies.erase(s);
+            continue;
+        }
+        Manifold& part = bodies[std::max(1, f.body)];
         if (f.type == FeatureType::Pattern || f.type == FeatureType::Mirror) {
             if (f.sourceId == 0) {  // copy the whole part built so far
                 if (part.IsEmpty()) { r.errors[i] = "Nothing to copy yet"; continue; }
@@ -856,7 +891,7 @@ BuildResult buildModel(const Document& doc) {
             Manifold copies = makeCopies(f, it->second.solid, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
             solids[f.id] = {copies, it->second.cut};
-            if (it->second.cut) part = part - copies;
+            if (it->second.cut) cutFrom(f, copies);
             else part = part + copies;
             continue;
         }
@@ -934,12 +969,12 @@ BuildResult buildModel(const Document& doc) {
         bool cut = f.cut || f.type == FeatureType::Hole || f.type == FeatureType::Thread;
         solids[f.id] = {solid, cut};
         if (cut) {
-            if (part.IsEmpty()) { r.errors[i] = "Nothing to cut yet"; continue; }
-            part = part - solid;
+            if (f.body == 0 ? !anyBody() : part.IsEmpty()) { r.errors[i] = "Nothing to cut yet"; continue; }
+            cutFrom(f, solid);
         } else {
             part = part + solid;
         }
     }
-    finish(part, r);
+    for (auto& [id, b] : bodies) finish(b, r, id);
     return r;
 }

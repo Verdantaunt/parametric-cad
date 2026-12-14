@@ -101,7 +101,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine };
 
 struct Feature {
     int         id = 0;
@@ -153,6 +153,11 @@ struct Feature {
     bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
     float   clearance = 0.2f;      // extra room in nut threads so printed parts fit
     int     moveAxis = 1;
+    // Bodies: the body this feature adds to or changes (1, 2, ...). Cuts may use 0 = every body.
+    int     body = 1;
+    // Combine: join (0), cut (1) or intersect (2) the tool body `sourceId` into `body`
+    int     combineOp = 0;
+    bool    keepTool = false;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern
     // Pattern / Mirror: copy another feature's material
@@ -176,6 +181,12 @@ struct Document {
     std::vector<Param>   params;
     int                  nextId = 1;
     Color                color{0, 0, 0, 0};  // the part's colour; alpha 0 = the theme's grey
+    std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
+    Color bodyColor(int body) const {
+        if (body <= 1) return color;
+        auto it = bodyColors.find(body);
+        return it == bodyColors.end() ? Color{0, 0, 0, 0} : it->second;
+    }
 
     int            indexOf(int id) const;
     Feature*       find(int id);

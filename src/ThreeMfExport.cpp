@@ -61,40 +61,52 @@ std::string zipStore(const std::vector<ZipEntry>& entries) {
 }  // namespace
 
 bool write3mf(const std::string& path, const std::vector<Triangle3>& triangles, Color color) {
-    // Share corner points between triangles (3MF wants an indexed mesh). Our world is Y-up and
-    // 3MF is Z-up: (x, y, z) -> (x, -z, y), the same turn as the STL export.
-    std::map<std::tuple<long, long, long>, int> index;
-    std::vector<Vector3> verts;
-    std::vector<std::array<int, 3>> tris;
-    auto id = [&](Vector3 p) {
-        Vector3 q = {p.x, -p.z, p.y};
-        auto key = std::make_tuple(std::lround(q.x * 1e4), std::lround(q.y * 1e4), std::lround(q.z * 1e4));
-        auto it = index.find(key);
-        if (it != index.end()) return it->second;
-        index[key] = (int)verts.size();
-        verts.push_back(q);
-        return (int)verts.size() - 1;
-    };
-    for (const Triangle3& t : triangles) {
-        std::array<int, 3> v = {id(t.a), id(t.b), id(t.c)};
-        if (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]) continue;  // collapsed by the rounding
-        tris.push_back(v);
-    }
+    return write3mf(path, std::vector<MfBody>{{"Part", triangles, color}});
+}
 
-    char hex[16];
-    std::snprintf(hex, sizeof(hex), "#%02X%02X%02XFF", color.r, color.g, color.b);
+bool write3mf(const std::string& path, const std::vector<MfBody>& bodies) {
     std::ostringstream m;
     m.imbue(std::locale::classic());
     m << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
       << "<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n"
       << " <metadata name=\"Application\">ParametricCAD</metadata>\n"
-      << " <resources>\n"
-      << "  <basematerials id=\"1\"><base name=\"Part\" displaycolor=\"" << hex << "\"/></basematerials>\n"
-      << "  <object id=\"2\" type=\"model\" pid=\"1\" pindex=\"0\" name=\"Part\">\n   <mesh>\n    <vertices>\n";
-    for (Vector3 v : verts) m << "     <vertex x=\"" << v.x << "\" y=\"" << v.y << "\" z=\"" << v.z << "\"/>\n";
-    m << "    </vertices>\n    <triangles>\n";
-    for (const auto& t : tris) m << "     <triangle v1=\"" << t[0] << "\" v2=\"" << t[1] << "\" v3=\"" << t[2] << "\"/>\n";
-    m << "    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build><item objectid=\"2\"/></build>\n</model>\n";
+      << " <resources>\n  <basematerials id=\"1\">";
+    for (const MfBody& b : bodies) {
+        char hex[16];
+        std::snprintf(hex, sizeof(hex), "#%02X%02X%02XFF", b.color.r, b.color.g, b.color.b);
+        m << "<base name=\"" << b.name << "\" displaycolor=\"" << hex << "\"/>";
+    }
+    m << "</basematerials>\n";
+    // One object per body. Share corner points between triangles (3MF wants an indexed mesh). Our
+    // world is Y-up and 3MF is Z-up: (x, y, z) -> (x, -z, y), the same turn as the STL export.
+    for (size_t bi = 0; bi < bodies.size(); bi++) {
+        std::map<std::tuple<long, long, long>, int> index;
+        std::vector<Vector3> verts;
+        std::vector<std::array<int, 3>> tris;
+        auto id = [&](Vector3 p) {
+            Vector3 q = {p.x, -p.z, p.y};
+            auto key = std::make_tuple(std::lround(q.x * 1e4), std::lround(q.y * 1e4), std::lround(q.z * 1e4));
+            auto it = index.find(key);
+            if (it != index.end()) return it->second;
+            index[key] = (int)verts.size();
+            verts.push_back(q);
+            return (int)verts.size() - 1;
+        };
+        for (const Triangle3& t : bodies[bi].tris) {
+            std::array<int, 3> v = {id(t.a), id(t.b), id(t.c)};
+            if (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]) continue;  // collapsed by the rounding
+            tris.push_back(v);
+        }
+        m << "  <object id=\"" << bi + 2 << "\" type=\"model\" pid=\"1\" pindex=\"" << bi << "\" name=\"" << bodies[bi].name
+          << "\">\n   <mesh>\n    <vertices>\n";
+        for (Vector3 v : verts) m << "     <vertex x=\"" << v.x << "\" y=\"" << v.y << "\" z=\"" << v.z << "\"/>\n";
+        m << "    </vertices>\n    <triangles>\n";
+        for (const auto& t : tris) m << "     <triangle v1=\"" << t[0] << "\" v2=\"" << t[1] << "\" v3=\"" << t[2] << "\"/>\n";
+        m << "    </triangles>\n   </mesh>\n  </object>\n";
+    }
+    m << " </resources>\n <build>";
+    for (size_t bi = 0; bi < bodies.size(); bi++) m << "<item objectid=\"" << bi + 2 << "\"/>";
+    m << "</build>\n</model>\n";
 
     std::vector<ZipEntry> entries = {
         {"[Content_Types].xml",
