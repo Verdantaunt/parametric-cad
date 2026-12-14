@@ -68,12 +68,12 @@ namespace {
 int g_theme = 0;
 
 void lightColors() {
-    col::appBar      = {58, 62, 70, 255};
-    col::appBarText  = {228, 231, 236, 255};
-    col::appBarFaint = {120, 126, 136, 255};
-    col::appBarHover = {84, 90, 100, 255};
+    col::appBar      = {233, 234, 236, 255};
+    col::appBarText  = {62, 66, 74, 255};
+    col::appBarFaint = {150, 154, 162, 255};
+    col::appBarHover = {214, 217, 222, 255};
     col::tabBar      = {234, 235, 237, 255};
-    col::ribbon      = {248, 248, 249, 255};
+    col::ribbon      = {252, 252, 252, 255};
     col::ribbonLine  = {216, 218, 222, 255};
     col::tabActive   = {255, 255, 255, 255};
     col::panel       = {252, 252, 253, 255};
@@ -90,19 +90,21 @@ void lightColors() {
     col::ok          = {40, 150, 80, 255};
     col::sketch      = {28, 84, 200, 255};
     col::highlight   = {245, 130, 20, 255};
-    col::bgTop       = {255, 255, 255, 255};
-    col::bgBottom    = {206, 212, 220, 255};
-    col::dialog      = {255, 255, 255, 255};
+    col::bgTop       = {252, 253, 254, 255};
+    col::bgBottom    = {212, 219, 228, 255};
+    col::dialog      = {247, 247, 248, 255};
+    col::dialogHeader = {72, 75, 82, 255};
+    col::dialogTitle = {245, 246, 248, 255};
     col::field       = {255, 255, 255, 255};
     col::fieldSelect = {200, 220, 245, 255};
     col::tooltip     = {255, 255, 252, 255};
-    col::strip       = {240, 241, 243, 255};
+    col::strip       = {246, 246, 247, 255};
     col::chip        = {252, 252, 253, 255};
     col::overlay     = {255, 255, 255, 236};
     col::shadow      = {0, 0, 0, 34};
     col::gridMinor   = {222, 225, 230, 255};
     col::gridMajor   = {192, 197, 205, 255};
-    col::part        = {168, 174, 184, 255};
+    col::part        = {214, 218, 224, 255};
     col::partSketch  = {200, 206, 216, 255};
     col::edge        = {40, 44, 52, 255};
     col::openLine    = {120, 120, 130, 255};
@@ -140,6 +142,8 @@ void darkColors() {
     col::bgTop       = {74, 78, 86, 255};
     col::bgBottom    = {36, 38, 42, 255};
     col::dialog      = {48, 49, 54, 255};
+    col::dialogHeader = {30, 31, 34, 255};
+    col::dialogTitle = {232, 234, 238, 255};
     col::field       = {34, 35, 39, 255};
     col::fieldSelect = {40, 90, 150, 255};
     col::tooltip     = {58, 60, 66, 255};
@@ -149,7 +153,7 @@ void darkColors() {
     col::shadow      = {0, 0, 0, 80};
     col::gridMinor   = {72, 76, 84, 255};
     col::gridMajor   = {96, 100, 110, 255};
-    col::part        = {150, 156, 166, 255};
+    col::part        = {176, 181, 189, 255};
     col::partSketch  = {110, 116, 126, 255};
     col::edge        = {24, 25, 28, 255};
     col::openLine    = {160, 160, 170, 255};
@@ -168,8 +172,6 @@ struct Preset {
 const Preset kPresets[] = {
     {"Light", false, true, true, false, true},
     {"Dark", true, true, true, false, true},
-    {"Compact", false, true, false, true, true},
-    {"Graphite", true, false, true, false, true},
 };
 }  // namespace
 
@@ -189,21 +191,19 @@ void applyTheme(int index) {
     theme.navBar = p.navBar;
     if (p.dark) darkColors();
     else lightColors();
-    if (index == 3) {  // Graphite: dark chrome around a light 3D view
-        col::bgTop = {246, 247, 249, 255};
-        col::bgBottom = {196, 202, 210, 255};
-        col::gridMinor = {220, 223, 228, 255};
-        col::gridMajor = {188, 193, 201, 255};
-        col::part = {164, 170, 180, 255};
-        col::partSketch = {200, 206, 216, 255};
-        col::edge = {40, 44, 52, 255};
-        col::cubeFace = {242, 244, 247, 255};
-        col::cubeHover = {168, 205, 242, 255};
-        col::cubeEdge = {128, 134, 146, 255};
-        col::cubeText = {50, 54, 62, 255};
-        col::sketch = {28, 84, 200, 255};
-        col::openLine = {120, 120, 130, 255};
-    }
+}
+
+static float roundness(Rectangle r, float radius) {
+    float m = std::min(r.width, r.height);
+    return m <= 0 ? 0 : std::min(1.0f, 2 * radius / m);
+}
+void box(Rectangle r, float radius, Color c) {
+    if (radius <= 0.5f) DrawRectangleRec(r, c);
+    else DrawRectangleRounded(r, roundness(r, radius), 4, c);
+}
+void boxLines(Rectangle r, float radius, float thick, Color c) {
+    if (radius <= 0.5f) DrawRectangleLinesEx(r, thick, c);
+    else DrawRectangleRoundedLinesEx(r, roundness(r, radius), 4, thick, c);
 }
 
 Color iconTint(int which) {
@@ -470,6 +470,15 @@ void icon(Icon which, Rectangle r, Color c) {
         Pen b = p; b.c = blue;
         b.arc(8, 8, 4, 180, 270); b.arc(16, 8, 4, 270, 360); b.arc(16, 16, 4, 0, 90); b.arc(8, 16, 4, 90, 180);
         b.line(8, 4, 16, 4); b.line(20, 8, 20, 16); b.line(16, 20, 8, 20); b.line(4, 16, 4, 8);
+        break;
+    }
+    case Icon::Bulb:
+    case Icon::BulbOff: {
+        // a light bulb: glass, collar and base; lit bulbs get a warm fill
+        if (which == Icon::Bulb && tinted) DrawCircleV(p.p(12, 10), 6.5f * s, Color{255, 206, 70, 255});
+        p.arc(12, 10, 6.5f, 135, 405);
+        p.line(7.4f, 14.6f, 9, 17); p.line(16.6f, 14.6f, 15, 17);
+        p.line(9, 17, 15, 17); p.line(9.5f, 19.5f, 14.5f, 19.5f); p.line(10.5f, 22, 13.5f, 22);
         break;
     }
     case Icon::Cut:

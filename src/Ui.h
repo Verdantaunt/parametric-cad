@@ -39,10 +39,14 @@ inline Color text, subtle, faint;
 inline Color accent, accentSoft, hover;
 inline Color error, ok, sketch, highlight;
 inline Color bgTop, bgBottom;
-inline Color dialog, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
+inline Color dialog, dialogHeader, dialogTitle, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
 inline Color gridMinor, gridMajor, part, partSketch, edge, openLine;
 inline Color cubeFace, cubeHover, cubeEdge, cubeText, label, labelBorder;
 }  // namespace col
+
+// Rectangles with a small corner radius given in pixels (the look is mostly square).
+void box(Rectangle r, float radius, Color c);
+void boxLines(Rectangle r, float radius, float thick, Color c);
 
 // Fill colour for the coloured parts of an icon (by tool family).
 Color iconTint(int which);
@@ -52,7 +56,7 @@ enum class Icon {
     Sketch, Extrude, Revolve, Pattern, Mirror, Measure, Fit, Home,
     Line, Rect, Circle, Slot, Polygon, Select, Delete, LookAt, Finish,
     Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset,
-    Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme,
+    Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff,
 };
 
 // Draw an icon inside r (square works best).

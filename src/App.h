@@ -5,26 +5,35 @@
 #include "Modeler.h"
 #include "OrbitCamera.h"
 #include "raylib.h"
+#include "Ui.h"
 
 #include <string>
 #include <vector>
 
 // Screen layout (pixels). Some of these depend on the theme: see applyLayout().
-constexpr int kAppBarH    = 34;   // dark bar: quick-access icons + file name
-constexpr int kTabH       = 28;   // SOLID / SKETCH tabs
-inline int    kRibbonH    = 80;   // grouped tool icons (smaller in the compact theme)
+constexpr int kAppBarH    = 36;   // dark bar: quick-access icons + file name
+constexpr int kTabH       = 26;   // SOLID / SKETCH tabs
+inline int    kRibbonH    = 68;   // grouped tool icons (smaller in the compact theme)
 inline int    kToolbarH   = kAppBarH + kTabH + kRibbonH;
-constexpr int kStripH     = 46;   // timeline strip at the bottom
-constexpr int kStatusBarH = 26;
+constexpr int kStripH     = 40;   // timeline strip at the bottom
+constexpr int kStatusBarH = 24;
 constexpr int kStatusH    = kStripH + kStatusBarH;
 constexpr int kTimelineW  = 250;  // browser width
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 constexpr int kPanelW     = 300;  // floating dialog
-constexpr int kCubeSize   = 110;  // view cube
+constexpr int kCubeSize   = 128;  // view cube
 
 // Switch theme (colours + layout) at runtime.
 void applyLayout();
 int  loadThemeSetting();
+
+// One entry of a toolbar drop-down menu.
+struct MenuItem {
+    int         id;
+    ui::Icon    icon;
+    std::string label, shortcut;
+    bool        enabled, active;
+};
 
 // The solid part, ready for the GPU.
 struct PartMesh {
@@ -213,6 +222,12 @@ private:
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
     Rectangle       m_navRect{};       // floating view toolbar
     void            drawNavBar();
+    void            drawMenu();
+    int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group
+    int             m_menuPick = -1;   // tool id picked from a menu, run on the next frame
+    Rectangle       m_menuRect{};
+    bool            m_menuClickTaken = false;
+    std::vector<MenuItem> m_menuItems;
     void            setTheme(int index);
     void            cycleTheme();
 

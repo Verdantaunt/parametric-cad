@@ -98,6 +98,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--demo4")) demo4 = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
@@ -300,7 +301,7 @@ int loadThemeSetting() {
 }
 
 void applyLayout() {
-    kRibbonH  = ui::theme.compactRibbon ? 52 : 80;
+    kRibbonH  = 68;
     kToolbarH = kAppBarH + kTabH + kRibbonH;
     kViewLeft = ui::theme.floatingBrowser ? 0 : kTimelineW;
 }
@@ -327,6 +328,7 @@ bool App::mouseInViewport() const {
     if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
     if (ui::theme.floatingBrowser && CheckCollisionPointRec(m, m_browserRect)) return false;
     if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
+    if (m_menuOpen >= 0) return false;  // a click closes the menu first
     Rectangle cube = cubeRect();
     cube.height += 22;
     return !CheckCollisionPointRec(m, cube);

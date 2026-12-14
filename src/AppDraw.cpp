@@ -6,6 +6,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -52,8 +53,8 @@ bool App::button(Rectangle r, const char* label, bool active, bool enabled) {
     bool hover = enabled && CheckCollisionPointRec(m, r);
     Color bg = active ? kAccent : hover ? col::hover : col::chip;
     if (!enabled) bg = col::panelHeader;
-    DrawRectangleRounded(r, 0.2f, 6, bg);
-    if (!active) DrawRectangleRoundedLinesEx(r, 0.2f, 6, 1.0f, hover ? col::borderHover : col::border);
+    box(r, 3, bg);
+    if (!active) boxLines(r, 3, 1.0f, hover ? col::borderHover : col::border);
     Color tc = active ? WHITE : enabled ? kText : col::faint;
     textCentered(label, r, 14, tc, active ? Weight::Bold : Weight::Regular);
     if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -184,10 +185,11 @@ void App::beginPanel(float x, float y, float w, const char* title) {
     (void)x; (void)y; (void)w;
     // The card itself is drawn by drawProperties(); this fills in its header.
     Rectangle r = m_dialogRect;
-    DrawRectangleRounded({r.x, r.y, r.width, 38}, 0.25f, 6, col::panelHeader);
-    DrawRectangle((int)r.x, (int)r.y + 24, (int)r.width, 14, col::panelHeader);
-    DrawLine((int)r.x, (int)r.y + 38, (int)(r.x + r.width), (int)r.y + 38, col::border);
-    text(title, r.x + 14, r.y + 11, 16, col::text, Weight::Bold);
+    // Dark title bar, upper-case title, like a CAD command dialog
+    DrawRectangleRec({r.x, r.y, r.width, 34}, col::dialogHeader);
+    std::string t = title;
+    for (char& ch : t) ch = (char)std::toupper((unsigned char)ch);
+    text(t, r.x + 14, r.y + 10, 13, col::dialogTitle, Weight::Bold);
     m_panelX = r.x + 14;
     m_panelW = r.width - 28;
     m_panelY = r.y + 50;
@@ -443,9 +445,9 @@ void App::setTip(int id, Rectangle r, const char* title, const char* body) {
 bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const char* tip, bool active, bool enabled) {
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
-    if (active) DrawRectangleRounded(r, 0.18f, 6, col::accentSoft);
-    else if (hover) DrawRectangleRounded(r, 0.18f, 6, col::hover);
-    if (active) DrawRectangleRoundedLinesEx(r, 0.18f, 6, 1.0f, Fade(col::accent, 0.5f));
+    if (active) box(r, 3, col::accentSoft);
+    else if (hover) box(r, 3, col::hover);
+    if (active) boxLines(r, 3, 1.0f, Fade(col::accent, 0.5f));
     Color ic = enabled ? col::text : col::faint;
     if (label && label[0] && !theme.compactRibbon) {
         icon((Icon)iconId, {r.x + (r.width - 30) / 2, r.y + 5, 30, 30}, ic);
@@ -464,86 +466,163 @@ bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const c
 
 void App::drawToolbar() {
     int W = GetScreenWidth();
-    // App bar
+    Vector2 mouse = GetMousePosition();
+    bool sketching = m_mode == Mode::Sketch;
+
+    // ---- Application bar: file buttons, document tab, help ----
     DrawRectangle(0, 0, W, kAppBarH, col::appBar);
-    float x = 10;
+    DrawLine(0, kAppBarH - 1, W, kAppBarH - 1, col::ribbonLine);
+    float x = 8;
     auto quick = [&](int id, Icon ic, const char* tip, bool enabled = true) {
-        Rectangle r = {x, 4, 28, 26};
-        Vector2 m = GetMousePosition();
-        bool hover = enabled && CheckCollisionPointRec(m, r);
-        if (hover) DrawRectangleRounded(r, 0.2f, 6, col::appBarHover);
-        bool keepTheme = theme.colorIcons;
-        theme.colorIcons = false;  // plain icons on the dark bar
-        icon(ic, {r.x + 4, r.y + 3, 20, 20}, enabled ? col::appBarText : col::appBarFaint);
-        theme.colorIcons = keepTheme;
+        Rectangle r = {x, 5, 28, 26};
+        bool hover = enabled && CheckCollisionPointRec(mouse, r);
+        if (hover) DrawRectangleRec(r, col::appBarHover);
+        bool keep = theme.colorIcons;
+        theme.colorIcons = false;
+        icon(ic, {r.x + 5, r.y + 4, 18, 18}, enabled ? col::appBarText : col::appBarFaint);
+        theme.colorIcons = keep;
         if (hover) setTip(id, r, tip, nullptr);
-        x += 32;
+        x += 30;
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_mouseUsed = true; return true; }
         return false;
     };
-    if (quick(1, Icon::New, "New project  (Ctrl+N)")) newDocument();
-    if (quick(2, Icon::Open, "Open project  (Ctrl+O)")) openDocument();
-    if (quick(3, Icon::Save, "Save project  (Ctrl+S)")) saveDocument(false);
-    if (quick(4, Icon::Export, "Export STL for your slicer  (Ctrl+E)")) exportStl();
-    x += 10;
+    if (quick(1, Icon::New, "New design  (Ctrl+N)")) newDocument();
+    if (quick(2, Icon::Open, "Open  (Ctrl+O)")) openDocument();
+    if (quick(3, Icon::Save, "Save  (Ctrl+S)")) saveDocument(false);
+    DrawLine((int)x + 3, 10, (int)x + 3, kAppBarH - 10, col::ribbonLine);
+    x += 8;
     if (quick(5, Icon::Undo, "Undo  (Ctrl+Z)", !m_undo.empty())) undo();
     if (quick(6, Icon::Redo, "Redo  (Ctrl+Y)", !m_redo.empty())) redo();
 
-    std::string name = m_path.empty() ? "Untitled" : m_path.substr(m_path.find_last_of("/\\") + 1);
-    if (m_dirty) name += "  *";
-    textCentered(name, {0, 0, (float)W, (float)kAppBarH}, 15, col::appBarText, Weight::Bold);
-    float brandW = textWidth("ParametricCAD", 13);
-    text("ParametricCAD", (float)W - brandW - 14, 10, 13, col::appBarFaint);
+    // Document tab, like a browser tab
     {
-        // Theme switch, left of the program name
-        Rectangle r = {(float)W - brandW - 50, 4, 28, 26};
-        bool hover = CheckCollisionPointRec(GetMousePosition(), r);
-        if (hover) DrawRectangleRounded(r, 0.2f, 6, col::appBarHover);
-        bool keepTheme = theme.colorIcons;
+        std::string name = m_path.empty() ? "Untitled" : m_path.substr(m_path.find_last_of("/\\") + 1);
+        if (m_dirty) name += " *";
+        float tw = std::max(150.0f, textWidth(name, 13, Weight::Bold) + 56);
+        Rectangle tab = {x + 24, 6, tw, (float)kAppBarH - 6};
+        DrawRectangleRec(tab, col::ribbon);
+        DrawLine((int)tab.x, (int)tab.y, (int)tab.x, kAppBarH, col::ribbonLine);
+        DrawLine((int)(tab.x + tab.width), (int)tab.y, (int)(tab.x + tab.width), kAppBarH, col::ribbonLine);
+        DrawLine((int)tab.x, (int)tab.y, (int)(tab.x + tab.width), (int)tab.y, col::ribbonLine);
+        DrawRectangle((int)tab.x, kAppBarH - 1, (int)tab.width, 1, col::ribbon);
+        icon(Icon::Body, {tab.x + 10, tab.y + 6, 18, 18}, col::subtle);
+        text(name, tab.x + 34, tab.y + 8, 13, col::text, Weight::Bold);
+    }
+
+    // Right side: theme switch and the program name
+    float brandW = textWidth("ParametricCAD", 12, Weight::Bold);
+    text("ParametricCAD", (float)W - brandW - 14, 11, 12, col::appBarFaint, Weight::Bold);
+    {
+        Rectangle r = {(float)W - brandW - 50, 5, 28, 26};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        if (hover) DrawRectangleRec(r, col::appBarHover);
+        bool keep = theme.colorIcons;
         theme.colorIcons = false;
         icon(Icon::Theme, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
-        theme.colorIcons = keepTheme;
+        theme.colorIcons = keep;
         static std::string s_tip;
-        s_tip = std::string("Theme: ") + themeName(currentTheme()) + "  (click to switch)";
-        if (hover) setTip(7, r, s_tip.c_str(), "Light, Dark, Compact or Graphite");
+        s_tip = std::string("Theme: ") + themeName(currentTheme());
+        if (hover) setTip(7, r, s_tip.c_str(), "Click to switch between light and dark");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_mouseUsed = true; cycleTheme(); }
     }
 
-    // Tabs
+    // ---- Toolbar: workspace menu on the left, tabs, then icon groups ----
     float ty = kAppBarH;
-    DrawRectangle(0, (int)ty, W, kTabH, col::tabBar);
-    bool sketching = m_mode == Mode::Sketch;
-    auto tab = [&](float tx, const char* label, bool activeTab, Color accent) {
-        float w = textWidth(label, 13, Weight::Bold) + 32;
-        Rectangle r = {tx, ty + 4, w, (float)kTabH - 4};
-        if (activeTab) {
-            DrawRectangleRec(r, col::ribbon);
-            DrawRectangle((int)r.x, (int)r.y, (int)r.width, 3, accent);
-        }
-        textCentered(label, {r.x, r.y + 1, r.width, r.height}, 13, activeTab ? col::text : col::subtle, Weight::Bold);
-        return tx + w + 2;
-    };
-    float tx = tab(12, "SOLID", !sketching, col::accent);
-    if (sketching) tab(tx, "SKETCH", true, col::ok);
-
-    // Ribbon
-    float ry = (float)kAppBarH + kTabH;
-    DrawRectangle(0, (int)ry, W, kRibbonH, col::ribbon);
+    DrawRectangle(0, (int)ty, W, kTabH + kRibbonH, col::ribbon);
     DrawLine(0, kToolbarH, W, kToolbarH, col::ribbonLine);
-    x = 14;
-    const bool compact = theme.compactRibbon;
-    const float bw = compact ? 36 : 62, bh = compact ? 32 : 56;
-    auto groupStart = [&]() { return x; };
+
+    // Workspace switcher
+    const float wsW = 112;
+    {
+        Rectangle r = {0, ty, wsW, (float)kTabH + kRibbonH};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        bool open = m_menuOpen == 0;
+        if (hover || open) DrawRectangleRec(r, col::hover);
+        DrawLine((int)wsW, (int)ty + 6, (int)wsW, kToolbarH - 6, col::ribbonLine);
+        icon(Icon::Body, {r.x + (wsW - 40) / 2, ty + 18, 40, 40}, col::text);
+        textCentered("DESIGN", {r.x, ty + 64, wsW - 12, 16}, 13, col::text, Weight::Bold);
+        float cx = r.x + wsW / 2 + textWidth("DESIGN", 13, Weight::Bold) / 2 - 2, cy = ty + 73;
+        DrawTriangle({cx, cy - 2}, {cx + 4, cy + 3}, {cx + 8, cy - 2}, col::subtle);
+        if (hover) setTip(8, r, "Workspace", "Design: sketches and solids.\nThe slicer workspace comes later.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (open) m_menuOpen = -1;
+            else {
+                m_menuOpen = 0;
+                m_menuRect.x = 4;
+                m_menuItems.clear();
+                m_menuItems.push_back({-2, Icon::Body, "Design", "", true, true});
+                m_menuItems.push_back({-3, Icon::Export, "Slicer (coming later)", "", false, false});
+            }
+        }
+    }
+
+    // Tabs
+    auto tab = [&](float tx, const char* label, bool activeTab) {
+        float w = textWidth(label, 12, Weight::Bold) + 28;
+        Rectangle r = {tx, ty, w, (float)kTabH};
+        Color tc = activeTab ? col::accent : col::subtle;
+        textCentered(label, {r.x, r.y + 3, r.width, r.height}, 12, tc, Weight::Bold);
+        if (activeTab) DrawRectangle((int)r.x + 8, (int)(r.y + r.height - 3), (int)r.width - 16, 3, col::accent);
+        return tx + w;
+    };
+    float tx = tab(wsW + 8, "SOLID", !sketching);
+    if (sketching) tab(tx, "SKETCH", true);
+    DrawLine((int)wsW + 1, (int)(ty + kTabH), W, (int)(ty + kTabH), col::ribbonLine);
+
+    // Icon groups. Each group's title opens a menu with its tools by name.
+    float ry = ty + kTabH;
+    x = wsW + 14;
+    const float bw = 40, bh = 40;
+    int groupIndex = 0;
+    std::vector<MenuItem> items;
+    auto groupStart = [&]() {
+        items.clear();
+        groupIndex++;
+        return x;
+    };
     auto groupEnd = [&](float start, const char* title) {
-        float need = textWidth(title, 11, Weight::Bold) + 10;
+        float need = textWidth(title, 11, Weight::Bold) + 22;
         if (x - start < need) x = start + need;
-        textCentered(title, {start, ry + bh + (compact ? 4 : 6), x - start - 4, 16}, 11, col::subtle, Weight::Bold);
-        DrawLine((int)x + 4, (int)ry + 8, (int)x + 4, (int)(ry + kRibbonH - 8), col::ribbonLine);
-        x += 14;
+        Rectangle lr = {start - 4, ry + bh + 4, x - start + 4, 18};
+        bool open = m_menuOpen == groupIndex;
+        bool hover = CheckCollisionPointRec(mouse, lr);
+        if (hover || open) DrawRectangleRec(lr, open ? col::accentSoft : col::hover);
+        float tw = textWidth(title, 11, Weight::Bold);
+        float lx = lr.x + (lr.width - tw - 12) / 2;
+        text(title, lx, lr.y + 3, 11, hover || open ? col::text : col::subtle, Weight::Bold);
+        float cx = lx + tw + 5, cy = lr.y + 9;
+        DrawTriangle({cx, cy - 2}, {cx + 3.5f, cy + 2.5f}, {cx + 7, cy - 2}, col::subtle);
+        if (open) {
+            m_menuItems = items;  // keep enabled/active states live
+            m_menuRect.x = lr.x;
+        }
+        if (hover) setTip(100 + groupIndex, lr, title, "Click for the full list with names and shortcuts");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (open) m_menuOpen = -1;
+            else {
+                m_menuOpen = groupIndex;
+                m_menuItems = items;
+                m_menuRect.x = lr.x;
+            }
+        }
+        DrawLine((int)x + 6, (int)ry + 6, (int)x + 6, (int)(ry + kRibbonH - 6), col::ribbonLine);
+        x += 16;
     };
     auto tool = [&](int id, Icon ic, const char* label, const char* tip, bool active, bool enabled = true) {
-        bool r = iconButton(id, {x, ry + 4, bw, bh}, (int)ic, label, tip, active, enabled);
+        // Shortcut: the "(K)" part of the tooltip's first line
+        std::string t = tip ? tip : "", sc;
+        std::string first = t.substr(0, t.find('\n'));
+        size_t o = first.rfind('('), c = first.rfind(')');
+        if (o != std::string::npos && c != std::string::npos && c > o) sc = first.substr(o + 1, c - o - 1);
+        items.push_back({id, ic, label, sc, enabled, active});
+        bool r = iconButton(id, {x, ry + 3, bw, bh}, (int)ic, nullptr, tip, active, enabled);
         x += bw + 2;
+        if (m_menuPick == id) {
+            m_menuPick = -1;
+            return enabled;
+        }
         return r;
     };
 
@@ -570,10 +649,7 @@ void App::drawToolbar() {
             if (Feature* sk = currentSketch()) lookAt(sk->plane);
         groupEnd(g, "VIEW");
         g = groupStart();
-        float fw = compact ? 36 : 86;
-        Rectangle fr = {x, ry + 4, fw, bh};
-        if (iconButton(30, fr, (int)Icon::Finish, "Finish Sketch", "Finish the sketch  (Enter)", false)) finishSketch();
-        x += fw + 2;
+        if (tool(30, Icon::Finish, "Finish Sketch", "Finish Sketch  (Enter)", false)) finishSketch();
         groupEnd(g, "FINISH");
     } else {
         bool copyOk = m_selectedFeature >= 0 && m_doc.find(m_selectedFeature) &&
@@ -633,11 +709,11 @@ void App::drawTimeline() {
     if (floating) {
         float h = m_browserOpen ? std::min(m_browserH, bottom - top - 60) : 30.0f;
         m_browserRect = {L, top, BW, h};
-        DrawRectangleRounded({L + 1, top + 3, BW, h}, 0.04f, 6, col::shadow);
-        DrawRectangleRounded(m_browserRect, m_browserOpen ? 0.04f : 0.2f, 6, Fade(col::panel, 0.96f));
-        DrawRectangleRounded({L, top, BW, 30}, 0.2f, 6, col::panelHeader);
+        box({L + 1, top + 3, BW, h}, 3, col::shadow);
+        box(m_browserRect, 3, Fade(col::panel, 0.96f));
+        box({L, top, BW, 30}, 3, col::panelHeader);
         if (m_browserOpen) DrawRectangle((int)L, (int)top + 20, (int)BW, 10, col::panelHeader);
-        DrawRectangleRoundedLinesEx(m_browserRect, m_browserOpen ? 0.04f : 0.2f, 6, 1.0f, col::border);
+        boxLines(m_browserRect, 3, 1.0f, col::border);
     } else {
         m_browserRect = {0, top, BW, bottom - top};
         DrawRectangle(0, (int)top, (int)BW, (int)(bottom - top), col::panel);
@@ -663,34 +739,43 @@ void App::drawTimeline() {
 
     Vector2 m = GetMousePosition();
     float y = top + 38;
-    auto row = [&](int depth, Icon ic, const std::string& label, bool selected, Color tc) {
-        Rectangle r = {L + 4, y, BW - 8, 26};
+    // Tree rows: [arrow] [light bulb] [icon] name, like a CAD browser
+    const float rowH = 24;
+    Rectangle bulbRect{};
+    auto row = [&](int depth, Icon ic, const std::string& label, bool selected, Color tc, int bulb = -1) {
+        Rectangle r = {L + 1, y, BW - 2, rowH};
         bool hover = CheckCollisionPointRec(m, r);
-        if (selected) DrawRectangleRounded(r, 0.2f, 6, col::accentSoft);
-        else if (hover) DrawRectangleRounded(r, 0.2f, 6, col::hover);
-        float x = L + 12 + depth * 16.0f;
-        icon(ic, {x, y + 4, 18, 18}, col::subtle);
-        text(label, x + 24, y + 5, 14, tc);
-        y += 28;
+        if (selected) DrawRectangleRec(r, col::accentSoft);
+        else if (hover) DrawRectangleRec(r, col::hover);
+        float x = L + 10 + depth * 14.0f + 12;
+        bulbRect = {x - 1, y + 2, 20, 20};
+        if (bulb >= 0) {
+            bool bh = CheckCollisionPointRec(m, bulbRect);
+            icon(bulb ? Icon::Bulb : Icon::BulbOff, {x, y + 3, 18, 18}, bh ? col::text : bulb ? col::subtle : col::faint);
+        }
+        icon(ic, {x + 20, y + 3, 18, 18}, col::subtle);
+        text(label, x + 44, y + 5, 13, tc);
+        y += rowH;
         return hover;
     };
-    auto header = [&](int depth, const std::string& label) {
-        float x = L + 12 + depth * 16.0f;
-        DrawTriangle({x + 2, y + 9}, {x + 7, y + 16}, {x + 12, y + 9}, col::subtle);
-        icon(Icon::Folder, {x + 16, y + 4, 18, 18}, col::subtle);
-        text(label, x + 40, y + 5, 14, col::text, Weight::Bold);
-        y += 28;
+    auto header = [&](int depth, const std::string& label, Icon ic = Icon::Folder) {
+        float x = L + 10 + depth * 14.0f;
+        DrawTriangle({x + 1, y + 9}, {x + 5, y + 14}, {x + 9, y + 9}, col::subtle);
+        icon(Icon::Bulb, {x + 12, y + 3, 18, 18}, col::faint);
+        icon(ic, {x + 32, y + 3, 18, 18}, col::subtle);
+        text(label, x + 56, y + 5, 13, col::text, depth == 0 ? Weight::Bold : Weight::Regular);
+        y += rowH;
     };
 
     std::string docName = m_path.empty() ? "Untitled" : m_path.substr(m_path.find_last_of("/\\") + 1);
-    header(0, docName);
+    header(0, docName + "  v1", Icon::Body);
     header(1, "Origin");
     const char* planeNames[3] = {"Top plane", "Front plane", "Right plane"};
     SketchPlane planes[3] = {topPlane(), frontPlane(), rightPlane()};
     const char* planeShort[3] = {"Top", "Front", "Right"};
     for (int i = 0; i < 3; i++) {
         bool hover = row(2, Icon::Plane, planeNames[i], false, col::text);
-        if (hover) setTip(200 + i, {L + 4, y - 28, BW - 8, 26}, "Click to start a sketch on this plane", nullptr);
+        if (hover) setTip(200 + i, {L + 4, y - rowH, BW - 8, rowH}, "Click to start a sketch on this plane", nullptr);
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
             if (m_mode == Mode::Sketch) finishSketch();
@@ -703,11 +788,9 @@ void App::drawTimeline() {
     for (Feature& f : m_doc.features) {
         if (f.type != FeatureType::Sketch) continue;
         bool sel = f.id == m_selectedFeature || f.id == m_sketchId;
-        float rowY = y;
-        bool hover = row(2, Icon::Sketch, f.name + "  (" + f.planeName + ")", sel, f.hidden ? col::subtle : col::text);
-        Rectangle eye = {L + BW - 34, rowY + 3, 22, 20};
+        bool hover = row(2, Icon::Sketch, f.name + "  (" + f.planeName + ")", sel, f.hidden ? col::subtle : col::text, f.hidden ? 0 : 1);
+        Rectangle eye = bulbRect;
         bool eh = CheckCollisionPointRec(m, eye);
-        icon(f.hidden ? Icon::EyeOff : Icon::Eye, eye, eh ? col::text : col::faint);
         if (eh) setTip(300 + f.id, eye, f.hidden ? "Show sketch" : "Hide sketch", nullptr);
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             if (eh) {
@@ -732,15 +815,14 @@ void App::drawTimeline() {
     }
     header(1, "Bodies");
     if (!m_build.empty) {
-        float rowY = y;
-        row(2, Icon::Body, "Body1", false, m_partHidden ? col::subtle : col::text);
-        Rectangle eye = {L + BW - 34, rowY + 3, 22, 20};
+        row(2, Icon::Body, "Body1", false, m_partHidden ? col::subtle : col::text, m_partHidden ? 0 : 1);
+        Rectangle eye = bulbRect;
         bool eh = CheckCollisionPointRec(m, eye);
-        icon(m_partHidden ? Icon::EyeOff : Icon::Eye, eye, eh ? col::text : col::faint);
+        if (eh) setTip(299, eye, m_partHidden ? "Show body" : "Hide body", nullptr);
         if (eh && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_partHidden = !m_partHidden; m_mouseUsed = true; }
     } else {
-        text("(nothing yet)", L + 60, y + 5, 13, col::faint);
-        y += 28;
+        text("(nothing yet)", L + 76, y + 5, 13, col::faint);
+        y += rowH;
     }
 
     // Part info: at the bottom of the docked column, or at the end of the card
@@ -773,11 +855,11 @@ void App::drawTimelineStrip() {
         if (m_doc.features[i].id == m_selectedFeature) selIndex = (int)i;
     int n = (int)m_doc.features.size();
     for (int b = 0; b < 4; b++) {
-        Rectangle r = {x, y + 11, 24, 24};
+        Rectangle r = {x, y + 8, 24, 24};
         int target = b == 0 ? 0 : b == 1 ? (selIndex < 0 ? n - 1 : selIndex - 1) : b == 2 ? (selIndex < 0 ? 0 : selIndex + 1) : n - 1;
         bool enabled = n > 0 && target >= 0 && target < n;
         bool hover = enabled && CheckCollisionPointRec(m, r);
-        if (hover) DrawRectangleRounded(r, 0.25f, 6, col::hover);
+        if (hover) box(r, 3, col::hover);
         Color c = enabled ? (hover ? col::accent : col::subtle) : col::faint;
         float cx = r.x + 12, cy = r.y + 12;
         bool left = b < 2;
@@ -802,16 +884,16 @@ void App::drawTimelineStrip() {
     DrawLine((int)x - 10, (int)y + 8, (int)x - 10, (int)y + kStripH - 8, col::border);
     for (size_t i = 0; i < m_doc.features.size(); i++) {
         const Feature& f = m_doc.features[i];
-        Rectangle r = {x, y + 6, 34, 34};
+        Rectangle r = {x, y + 5, 30, 30};
         bool hover = CheckCollisionPointRec(m, r);
         bool sel = f.id == m_selectedFeature || f.id == m_featureId || f.id == m_sketchId;
         bool err = i < m_build.errors.size() && !m_build.errors[i].empty();
-        Color bg = sel ? col::accentSoft : hover ? col::hover : col::chip;
-        DrawRectangleRounded(r, 0.2f, 6, bg);
-        DrawRectangleRoundedLinesEx(r, 0.2f, 6, sel ? 2.0f : 1.0f, err ? col::error : sel ? col::accent : col::border);
+        if (sel) { DrawRectangleRec(r, col::accentSoft); DrawRectangleLinesEx(r, 1.0f, col::accent); }
+        else if (hover) DrawRectangleRec(r, col::hover);
+        if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, col::error);
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern : Icon::Mirror;
-        icon(ic, {r.x + 5, r.y + 5, 24, 24}, err ? col::error : col::text);
+        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
             if (f.type == FeatureType::Extrude) tipBody = (f.cut ? "Cut, " : "Join, ") + fmt(f.distance) + " mm";
@@ -836,9 +918,55 @@ void App::drawTimelineStrip() {
             m_selectedFeature = f.id;
             return;
         }
-        x += 40;
+        x += 31;
     }
-    if (m_doc.features.empty()) text("Your features will line up here.", x, y + 16, 13, col::faint);
+    if (m_doc.features.empty()) text("Your features will line up here.", x, y + 13, 13, col::faint);
+    else {
+        // End-of-history marker
+        float mx = x + 3;
+        DrawRectangle((int)mx, (int)y + 6, 3, kStripH - 12, col::subtle);
+        DrawTriangle({mx - 4, y + 4}, {mx + 1.5f, y + 10}, {mx + 7, y + 4}, col::subtle);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drop-down menu under a toolbar group title
+// ---------------------------------------------------------------------------
+void App::drawMenu() {
+    if (m_menuOpen < 0) return;
+    if (IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }
+    const float rowH = 30, w = 250;
+    float h = m_menuItems.size() * rowH + 8;
+    Rectangle r = {m_menuRect.x, (float)kToolbarH - 1, w, h};
+    if (r.x + w > GetScreenWidth() - 4) r.x = GetScreenWidth() - 4 - w;
+    m_menuRect = r;
+    DrawRectangle((int)r.x + 2, (int)r.y + 3, (int)w, (int)h, col::shadow);
+    DrawRectangleRec(r, col::dialog);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    Vector2 m = GetMousePosition();
+    float y = r.y + 4;
+    bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken;
+    for (const MenuItem& it : m_menuItems) {
+        Rectangle row = {r.x + 1, y, w - 2, rowH};
+        bool hover = it.enabled && CheckCollisionPointRec(m, row);
+        if (hover) DrawRectangleRec(row, col::accentSoft);
+        else if (it.active) DrawRectangleRec(row, col::hover);
+        icon(it.icon, {row.x + 10, y + 5, 20, 20}, it.enabled ? col::text : col::faint);
+        text(it.label, row.x + 40, y + 8, 13, it.enabled ? col::text : col::faint);
+        if (!it.shortcut.empty()) {
+            float sw = textWidth(it.shortcut, 12);
+            text(it.shortcut, row.x + row.width - sw - 12, y + 9, 12, col::faint);
+        }
+        if (hover && clicked) {  // (normally handled at the start of draw())
+            m_menuPick = it.id;
+            m_menuOpen = -1;
+            m_mouseUsed = true;
+            return;
+        }
+        y += rowH;
+    }
+    // A click anywhere else closes it (the toolbar handles clicks on its own titles).
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed && !CheckCollisionPointRec(m, r)) m_menuOpen = -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -853,9 +981,9 @@ void App::drawNavBar() {
     float w = count * (bs + gap) + 2 * sep + 12;
     float x = kViewLeft + (W - kViewLeft - w) / 2.0f, y = (float)H - kStatusH - 46;
     m_navRect = {x, y, w, bs + 8};
-    DrawRectangleRounded({x + 1, y + 3, w, bs + 8}, 0.3f, 8, col::shadow);
-    DrawRectangleRounded(m_navRect, 0.3f, 8, col::overlay);
-    DrawRectangleRoundedLinesEx(m_navRect, 0.3f, 8, 1.0f, col::border);
+    box({x + 1, y + 3, w, bs + 8}, 3, col::shadow);
+    box(m_navRect, 3, col::overlay);
+    boxLines(m_navRect, 3, 1.0f, col::border);
     x += 6;
     auto btn = [&](int id, Icon ic, const char* tip, bool active) {
         bool r = iconButton(id, {x, y + 4, bs, bs}, (int)ic, nullptr, tip, active);
@@ -890,7 +1018,7 @@ void App::drawViewCube() {
     Camera3D main = m_orbit.camera();
     Vector3 dir = Vector3Normalize(Vector3Subtract(main.position, main.target));
     Camera3D cam{};
-    cam.position = Vector3Scale(dir, 6.6f);
+    cam.position = Vector3Scale(dir, 7.8f);
     cam.target = {0, 0, 0};
     cam.up = {0, 1, 0};
     cam.fovy = 30;
@@ -955,13 +1083,31 @@ void App::drawViewCube() {
         Color ec = col::cubeEdge;
         DrawLine3D(a, b, ec); DrawLine3D(b, cc, ec); DrawLine3D(cc, d, ec); DrawLine3D(d, a, ec);
     }
+    // Compass ring around the base of the cube
+    {
+        rlDisableBackfaceCulling();
+        Color rc = Fade(col::cubeEdge, theme.dark ? 0.8f : 0.4f);
+        const int seg = 64;
+        for (int k = 0; k < seg; k++) {
+            float a0 = k * 2 * PI / seg, a1 = (k + 1) * 2 * PI / seg;
+            float r0 = 1.72f, r1 = 1.9f, yy = -1.0f;
+            Vector3 p0 = {std::cos(a0) * r0, yy, std::sin(a0) * r0}, p1 = {std::cos(a1) * r0, yy, std::sin(a1) * r0};
+            Vector3 q0 = {std::cos(a0) * r1, yy, std::sin(a0) * r1}, q1 = {std::cos(a1) * r1, yy, std::sin(a1) * r1};
+            DrawTriangle3D(p0, q0, q1, rc);
+            DrawTriangle3D(p0, q1, p1, rc);
+        }
+        // a pointer on the front (+Z) side
+        DrawTriangle3D({-0.2f, -1.0f, 1.9f}, {0.2f, -1.0f, 1.9f}, {0, -1.0f, 2.25f}, col::accent);
+        rlDrawRenderBatchActive();
+        rlEnableBackfaceCulling();
+    }
     EndMode3D();
     // Labels on faces that point at us
     for (int i = 0; i < 6; i++) {
         float facing = Vector3DotProduct(faces[i].n, dir);
         if (facing < 0.25f) continue;
         Vector2 s = GetWorldToScreenEx(faces[i].n, cam, kCubeSize * 2, kCubeSize * 2);
-        int size = 26;
+        int size = 22;
         float tw = textWidth(faces[i].label, size, Weight::Bold);
         text(faces[i].label, s.x - tw / 2, s.y - size / 2.0f, size, Fade(col::cubeText, std::min(1.0f, (facing - 0.25f) * 2.5f)), Weight::Bold);
     }
@@ -988,9 +1134,9 @@ void App::drawTooltip() {
     float x = m_tipRect.x, y = m_tipRect.y + m_tipRect.height + 6;
     if (x + w + 20 > GetScreenWidth()) x = GetScreenWidth() - w - 24;
     if (y + h > GetScreenHeight()) y = m_tipRect.y - h - 6;
-    DrawRectangleRounded({x + 2, y + 3, w + 20, h}, 0.15f, 6, col::shadow);
-    DrawRectangleRounded({x, y, w + 20, h}, 0.15f, 6, col::tooltip);
-    DrawRectangleRoundedLinesEx({x, y, w + 20, h}, 0.15f, 6, 1.0f, col::border);
+    box({x + 2, y + 3, w + 20, h}, 3, col::shadow);
+    box({x, y, w + 20, h}, 3, col::tooltip);
+    boxLines({x, y, w + 20, h}, 3, 1.0f, col::border);
     for (size_t i = 0; i < lines.size(); i++)
         text(lines[i], x + 10, y + 6 + i * 18.0f, 13, i == 0 ? col::text : col::subtle, i == 0 ? Weight::Bold : Weight::Regular);
 }
@@ -1000,9 +1146,9 @@ void App::drawProperties() {
     int W = GetScreenWidth();
     float x = (float)(W - kPanelW - 14), y = (float)kToolbarH + 10;
     m_dialogRect = {x, y, (float)kPanelW, m_dialogH};
-    DrawRectangleRounded({x + 2, y + 4, (float)kPanelW, m_dialogH}, 0.04f, 6, col::shadow);
-    DrawRectangleRounded(m_dialogRect, 0.04f, 6, col::dialog);
-    DrawRectangleRoundedLinesEx(m_dialogRect, 0.04f, 6, 1.0f, col::border);
+    box({x + 2, y + 4, (float)kPanelW, m_dialogH}, 3, col::shadow);
+    box(m_dialogRect, 3, col::dialog);
+    boxLines(m_dialogRect, 3, 1.0f, col::border);
     m_panelY = y + 40;
     drawPropertiesBody(x);
     float h = m_panelY - y + 6;
@@ -1225,7 +1371,8 @@ void App::drawPropertiesBody(float x) {
 
 void App::drawStatus() {
     int h = GetScreenHeight(), w = GetScreenWidth();
-    DrawRectangle(0, h - kStatusBarH, w, kStatusBarH, col::appBar);
+    DrawRectangle(0, h - kStatusBarH, w, kStatusBarH, col::strip);
+    DrawLine(0, h - kStatusBarH, w, h - kStatusBarH, col::ribbonLine);
 
     std::string hint;
     std::vector<std::string> fields;
@@ -1267,15 +1414,15 @@ void App::drawStatus() {
         break;
     }
 
-    text(hint, 12, (float)h - kStatusBarH + 6, 13, col::appBarText);
+    text(hint, 12, (float)h - kStatusBarH + 5, 12, col::subtle);
 
     // Typed dimensions while drawing: a floating input box near the bottom of the view.
     if (!fields.empty()) {
         float bw = 0;
         for (auto& f : fields) bw += textWidth(f + ":", 14) + 120;
         float bx = kViewLeft + (w - kViewLeft - bw) / 2.0f, by = (float)h - kStatusH - (theme.navBar ? 104 : 56);
-        DrawRectangleRounded({bx - 10, by - 8, bw + 20, 44}, 0.2f, 6, col::overlay);
-        DrawRectangleRoundedLinesEx({bx - 10, by - 8, bw + 20, 44}, 0.2f, 6, 1.0f, col::border);
+        box({bx - 10, by - 8, bw + 20, 44}, 3, col::overlay);
+        boxLines({bx - 10, by - 8, bw + 20, 44}, 3, 1.0f, col::border);
         float x = bx;
         for (size_t i = 0; i < fields.size(); i++) {
             std::string label = fields[i] + ":";
@@ -1294,13 +1441,24 @@ void App::drawStatus() {
         float mw = textWidth(m_message, 15);
         float cx = kViewLeft + (w - kViewLeft) / 2.0f;
         Rectangle r = {cx - mw / 2.0f - 16, kToolbarH + 14.0f, mw + 32, 34};
-        DrawRectangleRounded(r, 0.4f, 8, {40, 45, 58, 235});
+        box(r, 3, {40, 45, 58, 235});
         textCentered(m_message, r, 15, WHITE);
     }
 }
 
 void App::draw() {
     m_tipId = -1;
+    // An open menu sits on top of everything, so it gets the click before the widgets under it.
+    m_menuClickTaken = false;
+    if (m_menuOpen >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), m_menuRect)) {
+        int row = (int)((GetMousePosition().y - m_menuRect.y - 4) / 30);
+        if (row >= 0 && row < (int)m_menuItems.size() && m_menuItems[row].enabled) {
+            m_menuPick = m_menuItems[row].id;
+            m_menuOpen = -1;
+        }
+        m_mouseUsed = true;
+        m_menuClickTaken = true;
+    }
     drawViewCube();  // renders into its own texture, before the main frame
     BeginDrawing();
     ClearBackground(col::bgTop);
@@ -1437,7 +1595,7 @@ void App::draw() {
         Rectangle src = {0, 0, (float)m_cube.texture.width, -(float)m_cube.texture.height};
         Rectangle dst = cubeRect();
         DrawTexturePro(m_cube.texture, src, dst, {0, 0}, 0, WHITE);
-        Rectangle home = {dst.x - 4, dst.y + dst.height - 4, 24, 24};
+        Rectangle home = {dst.x - 6, dst.y + 2, 22, 22};
         bool hh = CheckCollisionPointRec(GetMousePosition(), home);
         icon(Icon::Home, home, hh ? col::accent : col::subtle);
         if (hh) setTip(600, home, "Home view  (0)", nullptr);
@@ -1450,6 +1608,7 @@ void App::draw() {
     drawTimelineStrip();
     drawProperties();
     drawStatus();
+    drawMenu();
     drawTooltip();
     EndDrawing();
 }
