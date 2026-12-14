@@ -908,6 +908,15 @@ static manifold::mat3x4 jointTransform(const Feature& f) {
     return m;
 }
 
+Matrix jointMotion(const Feature& j, float value) {
+    if (j.edges.size() < 2 || !j.motion) return MatrixIdentity();
+    Vector3 n = Vector3Normalize(j.edges[1].n1);
+    if (j.motion == 2) return MatrixTranslate(n.x * (value - j.distance), n.y * (value - j.distance), n.z * (value - j.distance));
+    Vector3 pivot = Vector3Add(j.edges[1].a, Vector3Scale(n, j.distance));
+    return MatrixMultiply(MatrixMultiply(MatrixTranslate(-pivot.x, -pivot.y, -pivot.z), MatrixRotate(n, (value - j.angle) * DEG2RAD)),
+                          MatrixTranslate(pivot.x, pivot.y, pivot.z));
+}
+
 BuildResult buildModelBefore(const Document& doc, int beforeId) {
     Document d = doc;
     int idx = d.indexOf(beforeId);

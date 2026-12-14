@@ -544,6 +544,26 @@ Vector4 App::sectionPlane() const {
     return {n.x, n.y, n.z, m_sectionFlip ? -m_sectionOffset : m_sectionOffset};
 }
 
+// Joint motion: the turn or gap swings from motionMin to motionMax and back every 4 seconds.
+float App::motionValue(const Feature& j) const {
+    double t = GetTime() - m_motionStart;
+    float s = 0.5f - 0.5f * (float)std::cos(t * 2 * PI / 4.0);
+    return j.motionMin + (j.motionMax - j.motionMin) * s;
+}
+
+// How far to move a body from where the model puts it, while motion plays. Uses the last joint
+// that places the body; the body is turned about (or slid along) the face it sits on.
+Matrix App::motionMatrix(int body) const {
+    if (!m_motionPlaying) return MatrixIdentity();
+    const Feature* j = nullptr;
+    for (const Feature& f : m_doc.features)
+        if (f.type == FeatureType::Joint && f.body == body && f.edges.size() >= 2) j = &f;
+    if (!j || !j->motion || (m_motionOnly >= 0 && j->id != m_motionOnly)) return MatrixIdentity();
+    int idx = m_doc.indexOf(j->id);
+    if (idx < 0 || idx >= (int)m_build.errors.size() || !m_build.errors[idx].empty()) return MatrixIdentity();
+    return jointMotion(*j, motionValue(*j));
+}
+
 void App::drawPart() const {
     if (m_parts.empty()) return;
     int on = m_section ? 1 : 0;
@@ -559,7 +579,9 @@ void App::drawPart() const {
         Color bc = m_doc.bodyColor(id);
         Color c = bc.a ? bc : kPartColor;
         if (m_mode == Mode::Sketch) c = bc.a ? Fade(bc, 0.85f) : col::partSketch;
-        DrawModel(m_parts[i].model, {0, 0, 0}, 1.0f, c);
+        Model m = m_parts[i].model;
+        m.transform = motionMatrix(id);
+        DrawModel(m, {0, 0, 0}, 1.0f, c);
     }
     if (m_section) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
     Vector3 cam = m_orbit.camera().position;
@@ -571,6 +593,11 @@ void App::drawPart() const {
             if (k < m_build.edgeBody.size() && m_hiddenBodies.count(m_build.edgeBody[k])) continue;
             if (hidden(e.first) && hidden(e.second)) continue;
             Vector3 a = e.first, b = e.second;
+            if (m_motionPlaying && k < m_build.edgeBody.size()) {
+                Matrix mm = motionMatrix(m_build.edgeBody[k]);
+                a = Vector3Transform(a, mm);
+                b = Vector3Transform(b, mm);
+            }
             if (hidden(a) || hidden(b)) {  // trim the edge where it crosses the cut
                 float da = a.x * pl.x + a.y * pl.y + a.z * pl.z - pl.w, db = b.x * pl.x + b.y * pl.y + b.z * pl.z - pl.w;
                 Vector3 m = Vector3Lerp(a, b, da / (da - db));
@@ -1036,6 +1063,15 @@ void App::drawToolbar() {
         if (tool(47, Icon::Paint, "Colour", "Colour\nPick a colour for the part, or for the body\nselected in the browser (saved in the file).", m_colorPicker))
             m_colorPicker = !m_colorPicker;
         m_colorAnchor = {colorX, ry + 2 + bh, 0, 0};
+        bool anyMotion = false;
+        for (const Feature& f : m_doc.features)
+            if (f.type == FeatureType::Joint && f.motion) anyMotion = true;
+        bool allPlaying = m_motionPlaying && m_motionOnly < 0;
+        if (tool(48, Icon::Motion, "Motion", "Motion\nPlay every joint that turns or slides,\nback and forth. Click again to stop.\n(Only the view: the model is untouched.)", allPlaying, anyMotion)) {
+            m_motionPlaying = !allPlaying;
+            m_motionOnly = -1;
+            m_motionStart = GetTime();
+        }
         if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.\n(Only the view: saving and STL are untouched.)", m_section)) m_section = !m_section;
         groupEnd(g, "INSPECT");
         g = groupStart();
@@ -1664,6 +1700,25 @@ void App::drawPropertiesBody(float x) {
             panelNumber(1, "Gap (mm)", f->distance);
             panelNumber(2, "Turn (deg)", f->angle);
             if (panelButton("Turn 90\xC2\xB0")) { f->angle = std::fmod(f->angle + 90, 360.0f); f->exprs.erase("angle"); m_dirty = true; rebuild(); }
+            int motion = f->motion;
+            if (panelChoice("Motion", {"Fixed", "Turn", "Slide"}, motion)) {
+                f->motion = motion;
+                if (motion == 1) { f->motionMin = f->angle; f->motionMax = f->angle + 90; }
+                if (motion == 2) { f->motionMin = f->distance; f->motionMax = f->distance + 20; }
+                m_dirty = true;
+            }
+            if (f->motion) {
+                panelNumber(3, f->motion == 1 ? "From (deg)" : "From (mm)", f->motionMin);
+                panelNumber(4, f->motion == 1 ? "To (deg)" : "To (mm)", f->motionMax);
+                bool playing = m_motionPlaying && m_motionOnly == f->id;
+                if (panelButton(playing ? "Stop" : "Play")) {
+                    m_motionPlaying = !playing;
+                    m_motionOnly = f->id;
+                    m_motionStart = GetTime();
+                }
+                panelText(f->motion == 1 ? "Turns the body about the face it sits on, like a knob or a lid on a turntable."
+                                         : "Slides the body along the face normal, like a drawer or a piston.", kSubtle);
+            }
             panelText("Face centres are lined up and the faces turned to touch. Gap moves the body away along the face.", kSubtle);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && f->edges.size() >= 2)
@@ -2046,7 +2101,9 @@ void App::drawPropertiesBody(float x) {
                             fmt(f->edgeSize) + " mm";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Joint) {
-            std::string t = "Body" + std::to_string(f->body) + " onto Body" + std::to_string(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0";
+            std::string t = "Body" + std::to_string(f->body) + " onto Body" + std::to_string(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0" +
+                            (f->motion == 1 ? ", turns " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + "\xC2\xB0"
+                             : f->motion == 2 ? ", slides " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + " mm" : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Combine) {
             const char* ops[3] = {"Join", "Cut", "Intersect"};

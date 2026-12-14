@@ -1,6 +1,7 @@
 #include "Check.h"
 #include "Demos.h"
 #include "Modeler.h"
+#include "raymath.h"
 
 #include <cmath>
 #include <cstdio>
@@ -133,6 +134,35 @@ int checkSketchFollows() {
     return ok ? 0 : 1;
 }
 
+// Playing a joint's motion must put the body where the model would put it at that turn or gap.
+int checkJointMotion() {
+    Document doc = makeDemo(8);
+    doc.features.resize(doc.indexOf(doc.features.back().id) - 1);  // drop Combine and Move
+    Feature& j = doc.features.back();
+    j.angle = 10;
+    j.edges[0].a = {45, 0, 0};  // off-centre, so turning really moves it
+    float worst = 0;
+    for (int motion : {1, 2}) {
+        j.motion = motion;
+        float value = motion == 1 ? 55.0f : 3.5f;
+        BuildResult at = buildModel(doc);
+        Document moved = doc;
+        (motion == 1 ? moved.features.back().angle : moved.features.back().distance) = value;
+        BuildResult want = buildModel(moved);
+        Matrix m = jointMotion(at.jointFaces.count(j.id) ? [&] { Feature g = j; g.edges[1].a = at.jointFaces[j.id].second; return g; }() : j, value);
+        for (size_t b = 0; b < at.bodyIds.size(); b++) {
+            if (at.bodyIds[b] != 2) continue;
+            for (size_t t = at.bodyTris[b].first; t < at.bodyTris[b].second; t++) {
+                Vector3 p = Vector3Transform(at.tris[t].a, m), q = want.tris[want.bodyTris[b].first + (t - at.bodyTris[b].first)].a;
+                worst = std::max(worst, Vector3Distance(p, q));
+            }
+        }
+    }
+    bool ok = worst < 0.01f;
+    std::printf("%s %-24s furthest off %.4f mm\n", ok ? "ok  " : "FAIL", "joint-motion", worst);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -224,6 +254,7 @@ int runCheck(int argc, char** argv) {
     }
     failures += checkJointFollows();
     failures += checkSketchFollows();
+    failures += checkJointMotion();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

@@ -690,6 +690,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("edgeSize", f.edgeSize);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance);
+    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax);
 }
 
 static void visitNumbers(Shape& s, const NumberVisitor& fn) {
@@ -849,6 +850,7 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; }
             if (f.body != 1) jf["body"] = f.body;
             if (f.type == FeatureType::Combine) { jf["combineOp"] = f.combineOp; jf["keepTool"] = f.keepTool; }
+            if (f.type == FeatureType::Joint && f.motion) { jf["motion"] = f.motion; jf["motionMin"] = f.motionMin; jf["motionMax"] = f.motionMax; }
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
@@ -963,6 +965,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.body = jf.value("body", 1);
                 f.combineOp = jf.value("combineOp", 0);
                 f.keepTool = jf.value("keepTool", false);
+                f.motion = jf.value("motion", 0);
+                f.motionMin = jf.value("motionMin", 0.0f);
+                f.motionMax = jf.value("motionMax", 90.0f);
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);

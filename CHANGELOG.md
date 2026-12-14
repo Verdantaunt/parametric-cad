@@ -4,6 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.34.0
+
+**Joints that move**
+
+- A joint can now **Turn** or **Slide** instead of being fixed. Pick it under **Motion** in the joint dialog and set where it goes **From** and **To**: degrees for a knob or a turntable lid, millimetres for a drawer or a piston.
+- Press **Play** in the dialog to watch the body swing back and forth, or use the new **Motion** button (SOLID → INSPECT) to play every moving joint at once. Click again to stop. It only moves the view: saving, STL and 3MF keep the joint where you set it.
+- Turning happens about the face the body sits on, through the face centre; sliding goes along that face's normal.
+- New example: `--demo9` is a box with a knob that turns 270°.
+
+**Fixed**
+
+- Editing a joint and pressing Enter could set the **Gap** to the joint's turn (often 360 mm), throwing the body far away. The cursor now starts in the Gap box with the gap in it.
+
 ## v0.33.0
 
 **Sketches on any flat face follow it**

@@ -35,7 +35,7 @@ out vec3 fragPos;
 out vec3 fragNormal;
 void main() {
     fragPos = vec3(matModel * vec4(vertexPosition, 1.0));
-    fragNormal = vertexNormal;
+    fragNormal = mat3(matModel) * vertexNormal;  // bodies only ever turn and move (joint motion)
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 }
 )";
@@ -97,6 +97,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
+        else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_motionStart = -1.3; }  // screenshots: mid-swing
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
@@ -745,11 +746,11 @@ void App::focusMainField(const Feature& f) {
         return;
     }
     char buf[32];
-    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;
@@ -988,6 +989,7 @@ void App::editFeature(int id) {
 }
 
 void App::finishFeature(bool keep) {
+    if (m_motionOnly >= 0) m_motionPlaying = false;  // the joint dialog's Play ends with the dialog
     if (!keep && !m_undo.empty()) {
         m_doc = m_undo.back();
         m_undo.pop_back();

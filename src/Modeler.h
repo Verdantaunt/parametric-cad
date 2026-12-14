@@ -24,6 +24,8 @@ struct BuildResult {
 };
 
 BuildResult buildModel(const Document& doc);
+// For a joint with motion: how its body moves from where the model puts it to turn (or gap) `value`.
+Matrix jointMotion(const Feature& joint, float value);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges).

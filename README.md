@@ -122,7 +122,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.31: self-check of example parts on every push (`--check`)
 - [x] v0.32: joints follow their faces when bodies change size
 - [x] v0.33: sketches on any flat face follow the face
-- [ ] Moving joints (hinges, sliders) and motion
+- [x] v0.34: moving joints (turn, slide) and motion playback
 - [ ] Slicer
 
 ## Making a new release

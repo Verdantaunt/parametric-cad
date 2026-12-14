@@ -159,6 +159,10 @@ struct Feature {
     // `distance` apart, turned `angle` degrees about the face normal.
     // Combine: join (0), cut (1) or intersect (2) the tool body `sourceId` into `body`
     int     combineOp = 0;
+    // Joint motion: 0 fixed, 1 turns about the face normal, 2 slides along it. When playing, the turn
+    // (degrees) or gap (mm) runs from motionMin to motionMax and back. Only the view moves.
+    int     motion = 0;
+    float   motionMin = 0, motionMax = 90;
     bool    keepTool = false;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern

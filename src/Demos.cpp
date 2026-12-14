@@ -228,7 +228,7 @@ Document makeDemo(int n) {
         e2.id = doc.nextId++; e2.name = "Plug"; e2.shapeId = 2; e2.distance = 30; e2.body = 2;
         doc.features.push_back(e2);
         Feature j1;
-        j1.id = doc.nextId++; j1.type = FeatureType::Joint; j1.name = "Joint1"; j1.body = 2; j1.distance = -8;
+        j1.id = doc.nextId++; j1.type = FeatureType::Joint; j1.name = "Joint1"; j1.body = 2; j1.distance = -8; j1.angle = 0;
         j1.edges.push_back({{50, 0, 0}, {}, {0, -1, 0}, {}, false});   // the plug's bottom face
         j1.edges.push_back({{0, 20, 0}, {}, {0, 1, 0}, {}, false});    // the box's top face
         doc.features.push_back(j1);
@@ -240,6 +240,37 @@ Document makeDemo(int n) {
         m1.id = doc.nextId++; m1.type = FeatureType::Move; m1.name = "Move1"; m1.body = 1;
         m1.moveAxis = 1; m1.angle = 90; m1.move = {0, 0, 0};
         doc.features.push_back(m1);
+    }
+    if (n == 9) {
+        // A control box with a knob (body 2) jointed onto its top; the knob turns 0 to 270 degrees.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-30, -20}, 60, 40, 5));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {70, 0}, 24));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Box";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 25;
+        doc.features.push_back(e1);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Knob"; e2.shapeId = 2; e2.distance = 12; e2.body = 2;
+        doc.features.push_back(e2);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({70, 12, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true;
+        s2.attachFeature = e2.id;
+        s2.shapes.push_back(makeRect(s2.nextShapeId++, {68, -11}, 4, 14, 0));  // face sketches use world X/Z
+        doc.features.push_back(s2);
+        Feature e3 = e1;
+        e3.id = doc.nextId++; e3.name = "Pointer"; e3.sketchId = s2.id; e3.shapeId = 1; e3.distance = 3; e3.body = 2;
+        doc.features.push_back(e3);
+        Feature j1;
+        j1.id = doc.nextId++; j1.type = FeatureType::Joint; j1.name = "Joint1"; j1.body = 2; j1.sourceId = 1; j1.distance = 0; j1.angle = 0;
+        j1.edges.push_back({{70, 0, 0}, {}, {0, -1, 0}, {}, false});
+        j1.edges.push_back({{-10, 25, 0}, {}, {0, 1, 0}, {}, false});
+        j1.motion = 1; j1.motionMin = 0; j1.motionMax = 270;
+        doc.features.push_back(j1);
     }
     return doc;
 }
