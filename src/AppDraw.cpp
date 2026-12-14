@@ -51,12 +51,15 @@ static std::string fmt(float v) {
 bool App::button(Rectangle r, const char* label, bool active, bool enabled) {
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
-    Color bg = active ? kAccent : hover ? col::hover : col::chip;
-    if (!enabled) bg = col::panelHeader;
-    box(r, 3, bg);
-    if (!active) boxLines(r, 3, 1.0f, hover ? col::borderHover : col::border);
-    Color tc = active ? WHITE : enabled ? kText : col::faint;
-    textCentered(label, r, 14, tc, active ? Weight::Bold : Weight::Regular);
+    // Old-school push button: gradient face, bevel, dark outline. Pressed/active = sunken.
+    if (active) DrawRectangleRec(r, col::accentSoft);
+    else if (!enabled) DrawRectangleRec(r, col::panel);
+    else DrawRectangleGradientV((int)r.x, (int)r.y, (int)r.width, (int)r.height,
+                                hover ? col::hover : col::buttonTop, col::buttonBottom);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    bevel({r.x + 1, r.y + 1, r.width - 2, r.height - 2}, active);
+    Color tc = enabled ? kText : col::faint;
+    textCentered(label, r, 13, tc, active ? Weight::Bold : Weight::Regular);
     if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         m_mouseUsed = true;
         return true;
@@ -167,11 +170,18 @@ bool App::textField(int id, Rectangle r, std::string& value) {
     return changed;
 }
 
+// Thin separator under a dialog row (property-grid look)
+void App::rowLine() {
+    float y = m_panelY - 4;
+    DrawLine((int)m_dialogRect.x + 1, (int)y, (int)(m_dialogRect.x + m_dialogRect.width - 1), (int)y, col::ribbonLine);
+}
+
 bool App::panelTextField(int id, const char* label, std::string& value) {
-    uiDrawText(label, (int)m_panelX, (int)m_panelY + 6, 18, kSubtle);
+    uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
     std::string tmp = value;
-    bool changed = textField(id, {m_panelX + m_panelW - 170, m_panelY, 170, 30}, tmp);
-    m_panelY += 38;
+    bool changed = textField(id, {m_panelX + m_panelW - 170, m_panelY, 170, 24}, tmp);
+    m_panelY += 30;
+    rowLine();
     if (changed) {
         if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
         m_dirty = true;
@@ -185,21 +195,19 @@ void App::beginPanel(float x, float y, float w, const char* title) {
     (void)x; (void)y; (void)w;
     // The card itself is drawn by drawProperties(); this fills in its header.
     Rectangle r = m_dialogRect;
-    // Dark title bar, upper-case title, like a CAD command dialog
-    DrawRectangleRec({r.x, r.y, r.width, 34}, col::dialogHeader);
-    std::string t = title;
-    for (char& ch : t) ch = (char)std::toupper((unsigned char)ch);
-    text(t, r.x + 14, r.y + 10, 13, col::dialogTitle, Weight::Bold);
-    m_panelX = r.x + 14;
-    m_panelW = r.width - 28;
-    m_panelY = r.y + 50;
+    // Title bar with a slight vertical gradient, like an old-school tool window
+    titleBar({r.x + 1, r.y + 1, r.width - 2, 24}, title);
+    m_panelX = r.x + 12;
+    m_panelW = r.width - 24;
+    m_panelY = r.y + 34;
 }
 
 bool App::panelNumber(int id, const char* label, float& value) {
-    uiDrawText(label, (int)m_panelX, (int)m_panelY + 6, 18, kSubtle);
+    uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
     float tmp = value;
-    bool changed = numberField(id, {m_panelX + m_panelW - 120, m_panelY, 120, 30}, tmp);
-    m_panelY += 38;
+    bool changed = numberField(id, {m_panelX + m_panelW - 120, m_panelY, 120, 24}, tmp);
+    m_panelY += 30;
+    rowLine();
     if (changed) {
         if (!m_fieldUndoTaken) {
             beginChange();
@@ -213,12 +221,13 @@ bool App::panelNumber(int id, const char* label, float& value) {
 }
 
 bool App::panelToggle(const char* label, const char* a, const char* b, int& value) {
-    uiDrawText(label, (int)m_panelX, (int)m_panelY + 6, 18, kSubtle);
+    uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
     float bw = 80;
     bool changed = false;
-    if (button({m_panelX + m_panelW - 2 * bw - 4, m_panelY, bw, 30}, a, value == 0) && value != 0) { value = 0; changed = true; }
-    if (button({m_panelX + m_panelW - bw, m_panelY, bw, 30}, b, value == 1) && value != 1) { value = 1; changed = true; }
-    m_panelY += 38;
+    if (button({m_panelX + m_panelW - 2 * bw - 4, m_panelY, bw, 24}, a, value == 0) && value != 0) { value = 0; changed = true; }
+    if (button({m_panelX + m_panelW - bw, m_panelY, bw, 24}, b, value == 1) && value != 1) { value = 1; changed = true; }
+    m_panelY += 30;
+    rowLine();
     if (changed) {
         m_dirty = true;
         rebuild();
@@ -227,16 +236,17 @@ bool App::panelToggle(const char* label, const char* a, const char* b, int& valu
 }
 
 bool App::panelChoice(const char* label, const std::vector<const char*>& options, int& value) {
-    uiDrawText(label, (int)m_panelX, (int)m_panelY + 6, 18, kSubtle);
+    uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
     float total = 170, gap = 4;
     float bw = (total - gap * (options.size() - 1)) / options.size();
     float x = m_panelX + m_panelW - total;
     bool changed = false;
     for (size_t i = 0; i < options.size(); i++) {
-        if (button({x, m_panelY, bw, 30}, options[i], value == (int)i) && value != (int)i) { value = (int)i; changed = true; }
+        if (button({x, m_panelY, bw, 24}, options[i], value == (int)i) && value != (int)i) { value = (int)i; changed = true; }
         x += bw + gap;
     }
-    m_panelY += 38;
+    m_panelY += 30;
+    rowLine();
     if (changed) {
         m_dirty = true;
         rebuild();
@@ -245,8 +255,8 @@ bool App::panelChoice(const char* label, const std::vector<const char*>& options
 }
 
 bool App::panelButton(const char* label) {
-    bool r = button({m_panelX, m_panelY, m_panelW, 32}, label);
-    m_panelY += 40;
+    bool r = button({m_panelX, m_panelY, m_panelW, 26}, label);
+    m_panelY += 32;
     return r;
 }
 
@@ -446,13 +456,14 @@ void App::setTip(int id, Rectangle r, const char* title, const char* body) {
 bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const char* tip, bool active, bool enabled) {
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
-    if (active) box(r, 3, col::accentSoft);
-    else if (hover) box(r, 3, col::hover);
-    if (active) boxLines(r, 3, 1.0f, Fade(col::accent, 0.5f));
+    // Flat until hovered (raised) or active (sunken), like a classic toolbar
+    if (active) { DrawRectangleRec(r, col::accentSoft); bevel(r, true); }
+    else if (hover) { DrawRectangleRec(r, col::hover); bevel(r, false); }
     Color ic = enabled ? col::text : col::faint;
     if (label && label[0] && !theme.compactRibbon) {
-        icon((Icon)iconId, {r.x + (r.width - 30) / 2, r.y + 5, 30, 30}, ic);
-        textCentered(label, {r.x, r.y + r.height - 19, r.width, 16}, 12, enabled ? col::text : col::faint);
+        float is = std::min(30.0f, r.height - 22);
+        icon((Icon)iconId, {r.x + (r.width - is) / 2, r.y + 4, is, is}, ic);
+        textCentered(label, {r.x, r.y + r.height - 17, r.width, 14}, 11, enabled ? col::text : col::faint);
     } else {
         float s = std::min(r.width, r.height) - 8;
         icon((Icon)iconId, {r.x + (r.width - s) / 2, r.y + (r.height - s) / 2, s, s}, ic);
@@ -529,7 +540,9 @@ void App::drawToolbar() {
 
     // ---- Toolbar: workspace menu on the left, tabs, then icon groups ----
     float ty = kAppBarH;
-    DrawRectangle(0, (int)ty, W, kTabH + kRibbonH, col::ribbon);
+    DrawRectangle(0, (int)ty, W, kTabH, col::tabBar);
+    DrawRectangle(0, (int)ty + kTabH, W, kRibbonH, col::ribbon);
+    DrawLine(0, (int)ty + kTabH, W, (int)ty + kTabH, col::bevelHi);
     DrawLine(0, kToolbarH, W, kToolbarH, col::ribbonLine);
 
     // Workspace switcher
@@ -538,8 +551,8 @@ void App::drawToolbar() {
         Rectangle r = {0, ty, wsW, (float)kTabH + kRibbonH};
         bool hover = CheckCollisionPointRec(mouse, r);
         bool open = m_menuOpen == 0;
-        if (hover || open) DrawRectangleRec(r, col::hover);
-        DrawLine((int)wsW, (int)ty + 6, (int)wsW, kToolbarH - 6, col::ribbonLine);
+        DrawRectangleRec(r, hover || open ? col::hover : col::ribbon);
+        bevel({r.x + 2, r.y + 2, r.width - 4, r.height - 4}, open);
         icon(Icon::Body, {r.x + (wsW - 40) / 2, ty + 18, 40, 40}, col::text);
         textCentered("DESIGN", {r.x, ty + 64, wsW - 12, 16}, 13, col::text, Weight::Bold);
         float cx = r.x + wsW / 2 + textWidth("DESIGN", 13, Weight::Bold) / 2 - 2, cy = ty + 73;
@@ -560,21 +573,25 @@ void App::drawToolbar() {
 
     // Tabs
     auto tab = [&](float tx, const char* label, bool activeTab) {
+        // Classic raised tab: the active one joins the toolbar below it
         float w = textWidth(label, 12, Weight::Bold) + 28;
-        Rectangle r = {tx, ty, w, (float)kTabH};
-        Color tc = activeTab ? col::accent : col::subtle;
-        textCentered(label, {r.x, r.y + 3, r.width, r.height}, 12, tc, Weight::Bold);
-        if (activeTab) DrawRectangle((int)r.x + 8, (int)(r.y + r.height - 3), (int)r.width - 16, 3, col::accent);
-        return tx + w;
+        Rectangle r = {tx, ty + (activeTab ? 3.0f : 5.0f), w, (float)kTabH - (activeTab ? 3.0f : 5.0f)};
+        DrawRectangleRec(r, activeTab ? col::ribbon : col::tabBar);
+        DrawLine((int)r.x, (int)r.y, (int)(r.x + r.width), (int)r.y, col::bevelHi);
+        DrawLine((int)r.x, (int)r.y, (int)r.x, (int)(r.y + r.height), col::bevelHi);
+        DrawLine((int)(r.x + r.width), (int)r.y, (int)(r.x + r.width), (int)(r.y + r.height), col::bevelLo);
+        if (activeTab) DrawRectangle((int)r.x + 1, (int)r.y + 1, (int)r.width - 1, 2, col::accent);
+        textCentered(label, {r.x, r.y + 1, r.width, r.height}, 12, activeTab ? col::text : col::subtle, Weight::Bold);
+        return tx + w + 1;
     };
     float tx = tab(wsW + 8, "SOLID", !sketching);
     if (sketching) tab(tx, "SKETCH", true);
-    DrawLine((int)wsW + 1, (int)(ty + kTabH), W, (int)(ty + kTabH), col::ribbonLine);
+
 
     // Icon groups. Each group's title opens a menu with its tools by name.
     float ry = ty + kTabH;
     x = wsW + 14;
-    const float bw = 40, bh = 40;
+    const float bh = 46;
     int groupIndex = 0;
     std::vector<MenuItem> items;
     auto groupStart = [&]() {
@@ -583,16 +600,17 @@ void App::drawToolbar() {
         return x;
     };
     auto groupEnd = [&](float start, const char* title) {
-        float need = textWidth(title, 11, Weight::Bold) + 22;
+        float need = textWidth(title, 11) + 22;
         if (x - start < need) x = start + need;
-        Rectangle lr = {start - 4, ry + bh + 4, x - start + 4, 18};
+        Rectangle lr = {start - 4, ry + bh + 3, x - start + 4, 16};
         bool open = m_menuOpen == groupIndex;
         bool hover = CheckCollisionPointRec(mouse, lr);
         if (hover || open) DrawRectangleRec(lr, open ? col::accentSoft : col::hover);
-        float tw = textWidth(title, 11, Weight::Bold);
+        if (hover || open) bevel(lr, open);
+        float tw = textWidth(title, 11);
         float lx = lr.x + (lr.width - tw - 12) / 2;
-        text(title, lx, lr.y + 3, 11, hover || open ? col::text : col::subtle, Weight::Bold);
-        float cx = lx + tw + 5, cy = lr.y + 9;
+        text(title, lx, lr.y + 2, 11, hover || open ? col::text : col::subtle);
+        float cx = lx + tw + 5, cy = lr.y + 8;
         DrawTriangle({cx, cy - 2}, {cx + 3.5f, cy + 2.5f}, {cx + 7, cy - 2}, col::subtle);
         if (open) {
             m_menuItems = items;  // keep enabled/active states live
@@ -608,8 +626,10 @@ void App::drawToolbar() {
                 m_menuRect.x = lr.x;
             }
         }
-        DrawLine((int)x + 6, (int)ry + 6, (int)x + 6, (int)(ry + kRibbonH - 6), col::ribbonLine);
-        x += 16;
+        // Etched separator: dark line with a light one next to it
+        DrawLine((int)x + 6, (int)ry + 4, (int)x + 6, (int)(ry + kRibbonH - 4), col::bevelLo);
+        DrawLine((int)x + 7, (int)ry + 4, (int)x + 7, (int)(ry + kRibbonH - 4), col::bevelHi);
+        x += 14;
     };
     auto tool = [&](int id, Icon ic, const char* label, const char* tip, bool active, bool enabled = true) {
         // Shortcut: the "(K)" part of the tooltip's first line
@@ -618,8 +638,10 @@ void App::drawToolbar() {
         size_t o = first.rfind('('), c = first.rfind(')');
         if (o != std::string::npos && c != std::string::npos && c > o) sc = first.substr(o + 1, c - o - 1);
         items.push_back({id, ic, label, sc, enabled, active});
-        bool r = iconButton(id, {x, ry + 3, bw, bh}, (int)ic, nullptr, tip, active, enabled);
-        x += bw + 2;
+        // Icon with a small caption underneath; wide enough for the caption
+        float bw = std::max(44.0f, textWidth(label, 11) + 10);
+        bool r = iconButton(id, {x, ry + 2, bw, bh}, (int)ic, label, tip, active, enabled);
+        x += bw + 1;
         if (m_menuPick == id) {
             m_menuPick = -1;
             return enabled;
@@ -708,69 +730,89 @@ void App::drawTimeline() {
     const float L = floating ? 10.0f : 0.0f;
     const float BW = floating ? 236.0f : (float)kTimelineW;
     float top = (float)kToolbarH + (floating ? 10 : 1), bottom = (float)H - kStatusH;
+    const float headH = 24;
     if (floating) {
-        float h = m_browserOpen ? std::min(m_browserH, bottom - top - 60) : 30.0f;
+        float h = m_browserOpen ? std::min(m_browserH, bottom - top - 60) : headH;
         m_browserRect = {L, top, BW, h};
-        box({L + 1, top + 3, BW, h}, 3, col::shadow);
-        box(m_browserRect, 3, Fade(col::panel, 0.96f));
-        box({L, top, BW, 30}, 3, col::panelHeader);
-        if (m_browserOpen) DrawRectangle((int)L, (int)top + 20, (int)BW, 10, col::panelHeader);
-        boxLines(m_browserRect, 3, 1.0f, col::border);
+        DrawRectangleRec(m_browserRect, col::panel);
+        DrawRectangleLinesEx(m_browserRect, 1.0f, col::border);
     } else {
         m_browserRect = {0, top, BW, bottom - top};
         DrawRectangle(0, (int)top, (int)BW, (int)(bottom - top), col::panel);
         DrawLine((int)BW, (int)top, (int)BW, (int)bottom, col::border);
-        DrawRectangle(0, (int)top, (int)BW, 30, col::panelHeader);
     }
     {
-        // Header with a collapse arrow
-        float hx = L + 12, hy = top + 11;
+        // Title bar; click it to fold the tree away
+        titleBar({L + 1, top, BW - 2, headH}, "Model Browser");
+        float hx = L + BW - 20, hy = top + 9;
         if (m_browserOpen) DrawTriangle({hx, hy}, {hx + 4, hy + 6}, {hx + 8, hy}, col::subtle);
-        else DrawTriangle({hx + 1, hy - 1}, {hx + 1, hy + 8}, {hx + 7, hy + 3.5f}, col::subtle);
-        text("BROWSER", L + 26, top + 8, 12, col::subtle, Weight::Bold);
-        Rectangle hr = {L, top, BW, 30};
+        else DrawTriangle({hx + 1, hy - 2}, {hx + 1, hy + 7}, {hx + 7, hy + 2.5f}, col::subtle);
+        Rectangle hr = {L, top, BW, headH};
         if (CheckCollisionPointRec(GetMousePosition(), hr) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_browserOpen = !m_browserOpen;
             m_mouseUsed = true;
         }
         if (!m_browserOpen) {
-            if (!floating) m_browserRect.height = 30;
+            if (!floating) m_browserRect.height = headH;
             return;
         }
     }
 
     Vector2 m = GetMousePosition();
-    float y = top + 38;
-    // Tree rows: [arrow] [light bulb] [icon] name, like a CAD browser
-    const float rowH = 24;
+    float y = top + headH + 6;
+    // Classic tree view: dotted connector lines, [-] boxes, a visibility check box, icon, name
+    const float rowH = 22;
     Rectangle bulbRect{};
+    auto dotted = [&](float x0, float y0, float x1, float y1) {
+        if (x0 == x1) for (float yy = y0; yy < y1; yy += 2) DrawPixel((int)x0, (int)yy, col::faint);
+        else for (float xx = x0; xx < x1; xx += 2) DrawPixel((int)xx, (int)y0, col::faint);
+    };
+    auto connector = [&](int depth) {
+        if (depth == 0) return;
+        float px = L + 12 + (depth - 1) * 16.0f + 4;  // parent's expander centre
+        float mid = y + rowH / 2;
+        dotted(px, y - rowH / 2 + 5, px, mid);
+        dotted(px, mid, px + 12, mid);
+    };
+    auto checkBox = [&](float x, int on) {
+        Rectangle cb = {x, y + (rowH - 11) / 2, 11, 11};
+        DrawRectangleRec(cb, col::field);
+        bevel(cb, true);
+        if (on) {
+            DrawLineEx({cb.x + 2.5f, cb.y + 5.5f}, {cb.x + 4.5f, cb.y + 8}, 1.6f, col::text);
+            DrawLineEx({cb.x + 4.5f, cb.y + 8}, {cb.x + 8.5f, cb.y + 2.5f}, 1.6f, col::text);
+        }
+        return Rectangle{cb.x - 3, cb.y - 3, 17, 17};
+    };
     auto row = [&](int depth, Icon ic, const std::string& label, bool selected, Color tc, int bulb = -1) {
         Rectangle r = {L + 1, y, BW - 2, rowH};
         bool hover = CheckCollisionPointRec(m, r);
-        if (selected) DrawRectangleRec(r, col::accentSoft);
-        else if (hover) DrawRectangleRec(r, col::hover);
-        float x = L + 10 + depth * 14.0f + 12;
-        bulbRect = {x - 1, y + 2, 20, 20};
-        if (bulb >= 0) {
-            bool bh = CheckCollisionPointRec(m, bulbRect);
-            icon(bulb ? Icon::Bulb : Icon::BulbOff, {x, y + 3, 18, 18}, bh ? col::text : bulb ? col::subtle : col::faint);
-        }
-        icon(ic, {x + 20, y + 3, 18, 18}, col::subtle);
-        text(label, x + 44, y + 5, 13, tc);
+        float x = L + 12 + depth * 16.0f;
+        connector(depth);
+        float ix = x + 2;
+        if (bulb >= 0) { bulbRect = checkBox(ix, bulb); ix += 16; }
+        icon(ic, {ix, y + 3, 16, 16}, col::subtle);
+        Rectangle lr = {ix + 19, y + 2, textWidth(label, 13) + 6, rowH - 4};
+        if (selected) { DrawRectangleRec(lr, col::accent); }
+        else if (hover) DrawRectangleLinesEx(lr, 1.0f, col::faint);
+        text(label, lr.x + 3, y + 4, 13, selected ? WHITE : tc);
         y += rowH;
         return hover;
     };
     auto header = [&](int depth, const std::string& label, Icon ic = Icon::Folder) {
-        float x = L + 10 + depth * 14.0f;
-        DrawTriangle({x + 1, y + 9}, {x + 5, y + 14}, {x + 9, y + 9}, col::subtle);
-        icon(Icon::Bulb, {x + 12, y + 3, 18, 18}, col::faint);
-        icon(ic, {x + 32, y + 3, 18, 18}, col::subtle);
-        text(label, x + 56, y + 5, 13, col::text, depth == 0 ? Weight::Bold : Weight::Regular);
+        float x = L + 12 + depth * 16.0f;
+        connector(depth);
+        Rectangle eb = {x, y + (rowH - 9) / 2, 9, 9};
+        DrawRectangleRec(eb, col::field);
+        DrawRectangleLinesEx(eb, 1.0f, col::subtle);
+        DrawLine((int)eb.x + 2, (int)eb.y + 4, (int)eb.x + 7, (int)eb.y + 4, col::text);  // "-"
+        icon(ic, {x + 14, y + 3, 16, 16}, col::subtle);
+        text(label, x + 35, y + 4, 13, col::text, depth == 0 ? Weight::Bold : Weight::Regular);
         y += rowH;
     };
 
     std::string docName = m_path.empty() ? "Untitled" : m_path.substr(m_path.find_last_of("/\\") + 1);
-    header(0, docName + "  v1", Icon::Body);
+    header(0, docName, Icon::Body);
     header(1, "Origin");
     const char* planeNames[3] = {"Top plane", "Front plane", "Right plane"};
     SketchPlane planes[3] = {topPlane(), frontPlane(), rightPlane()};
@@ -823,7 +865,7 @@ void App::drawTimeline() {
         if (eh) setTip(299, eye, m_partHidden ? "Show body" : "Hide body", nullptr);
         if (eh && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_partHidden = !m_partHidden; m_mouseUsed = true; }
     } else {
-        text("(nothing yet)", L + 76, y + 5, 13, col::faint);
+        text("(nothing yet)", L + 62, y + 4, 13, col::faint);
         y += rowH;
     }
 
@@ -945,6 +987,7 @@ void App::drawMenu() {
     DrawRectangle((int)r.x + 2, (int)r.y + 3, (int)w, (int)h, col::shadow);
     DrawRectangleRec(r, col::dialog);
     DrawRectangleLinesEx(r, 1.0f, col::border);
+    bevel({r.x + 1, r.y + 1, r.width - 2, r.height - 2}, false);
     Vector2 m = GetMousePosition();
     float y = r.y + 4;
     bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken;
@@ -972,6 +1015,31 @@ void App::drawMenu() {
 }
 
 // ---------------------------------------------------------------------------
+// Small XYZ axis triad in the lower-left corner of the 3D view
+// ---------------------------------------------------------------------------
+void App::drawAxisTriad() {
+    const Camera3D& cam = m_orbit.camera();
+    Vector3 f = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    Vector3 r = Vector3Normalize(Vector3CrossProduct(f, cam.up));
+    Vector3 u = Vector3CrossProduct(r, f);
+    Vector2 o = {(float)kViewLeft + 48, (float)GetScreenHeight() - kStatusH - 48};
+    struct Ax { Vector3 d; const char* name; Color c; };
+    Ax axes[3] = {{{1, 0, 0}, "X", {220, 70, 60, 255}}, {{0, 1, 0}, "Y", {90, 190, 80, 255}}, {{0, 0, 1}, "Z", {70, 130, 230, 255}}};
+    // Draw the ones pointing away first so the near ones sit on top
+    int order[3] = {0, 1, 2};
+    for (int i = 0; i < 3; i++)
+        for (int j = i + 1; j < 3; j++)
+            if (Vector3DotProduct(axes[order[j]].d, f) > Vector3DotProduct(axes[order[i]].d, f)) std::swap(order[i], order[j]);
+    for (int k : order) {
+        Vector2 e = {o.x + Vector3DotProduct(axes[k].d, r) * 32, o.y - Vector3DotProduct(axes[k].d, u) * 32};
+        DrawLineEx(o, e, 2.0f, axes[k].c);
+        Vector2 lp = {o.x + (e.x - o.x) * 1.3f - 4, o.y + (e.y - o.y) * 1.3f - 7};
+        text(axes[k].name, lp.x, lp.y, 12, axes[k].c, Weight::Bold);
+    }
+    DrawCircleV(o, 2.5f, col::subtle);
+}
+
+// ---------------------------------------------------------------------------
 // Bottom of the 3D view: a small floating toolbar for the view
 // ---------------------------------------------------------------------------
 void App::drawNavBar() {
@@ -986,6 +1054,7 @@ void App::drawNavBar() {
     box({x + 1, y + 3, w, bs + 8}, 3, col::shadow);
     box(m_navRect, 3, col::overlay);
     boxLines(m_navRect, 3, 1.0f, col::border);
+    bevel({m_navRect.x + 1, m_navRect.y + 1, m_navRect.width - 2, m_navRect.height - 2}, false);
     x += 6;
     auto btn = [&](int id, Icon ic, const char* tip, bool active) {
         bool r = iconButton(id, {x, y + 4, bs, bs}, (int)ic, nullptr, tip, active);
@@ -1136,11 +1205,10 @@ void App::drawTooltip() {
     float x = m_tipRect.x, y = m_tipRect.y + m_tipRect.height + 6;
     if (x + w + 20 > GetScreenWidth()) x = GetScreenWidth() - w - 24;
     if (y + h > GetScreenHeight()) y = m_tipRect.y - h - 6;
-    box({x + 2, y + 3, w + 20, h}, 3, col::shadow);
-    box({x, y, w + 20, h}, 3, col::tooltip);
-    boxLines({x, y, w + 20, h}, 3, 1.0f, col::border);
+    DrawRectangleRec({x, y, w + 20, h}, col::tooltip);
+    DrawRectangleLinesEx({x, y, w + 20, h}, 1.0f, {0, 0, 0, 255});
     for (size_t i = 0; i < lines.size(); i++)
-        text(lines[i], x + 10, y + 6 + i * 18.0f, 13, i == 0 ? col::text : col::subtle, i == 0 ? Weight::Bold : Weight::Regular);
+        text(lines[i], x + 10, y + 6 + i * 18.0f, 13, col::tooltipText, i == 0 ? Weight::Bold : Weight::Regular);
 }
 
 void App::drawProperties() {
@@ -1151,6 +1219,7 @@ void App::drawProperties() {
     box({x + 2, y + 4, (float)kPanelW, m_dialogH}, 3, col::shadow);
     box(m_dialogRect, 3, col::dialog);
     boxLines(m_dialogRect, 3, 1.0f, col::border);
+    bevel({x + 1, y + 1, (float)kPanelW - 2, m_dialogH - 2}, false);
     m_panelY = y + 40;
     drawPropertiesBody(x);
     float h = m_panelY - y + 6;
@@ -1424,6 +1493,27 @@ void App::drawStatus() {
 
     text(hint, 12, (float)h - kStatusBarH + 5, 12, col::subtle);
 
+    // Right side: read-outs in fixed cells, like an engineering status bar
+    {
+        std::vector<std::string> cells;
+        if (m_mode == Mode::Sketch && m_mouseOnPlane) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "X %8.2f", m_mouse2D.x); cells.push_back(buf);
+            std::snprintf(buf, sizeof(buf), "Y %8.2f", m_mouse2D.y); cells.push_back(buf);
+        }
+        cells.push_back(m_build.empty ? "No body" : std::to_string(m_build.tris.size()) + " tri");
+        cells.push_back("mm");
+        float cx = (float)w - 4;
+        for (int i = (int)cells.size() - 1; i >= 0; i--) {
+            float cw = std::max(54.0f, textWidth(cells[i], 12) + 16);
+            cx -= cw;
+            Rectangle cr = {cx, (float)h - kStatusBarH + 3, cw - 2, (float)kStatusBarH - 6};
+            DrawRectangleRec(cr, col::panel);
+            bevel(cr, true);
+            text(cells[i], cr.x + 8, cr.y + 3, 12, col::text);
+        }
+    }
+
     // Typed dimensions while drawing: a floating input box near the bottom of the view.
     if (!fields.empty()) {
         float bw = 0;
@@ -1628,6 +1718,7 @@ void App::draw() {
         if (hh && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { setStandardView(0); m_mouseUsed = true; }
     }
 
+    drawAxisTriad();
     drawNavBar();
     drawToolbar();
     drawTimeline();

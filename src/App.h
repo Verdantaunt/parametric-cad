@@ -228,6 +228,8 @@ private:
     Rectangle       m_navRect{};       // floating view toolbar
     void            drawNavBar();
     void            drawMenu();
+    void            rowLine();
+    void            drawAxisTriad();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group
     int             m_menuPick = -1;   // tool id picked from a menu, run on the next frame
     Rectangle       m_menuRect{};

@@ -97,11 +97,11 @@ void lightColors() {
     col::dialogTitle = {245, 246, 248, 255};
     col::field       = {255, 255, 255, 255};
     col::fieldSelect = {200, 220, 245, 255};
-    col::tooltip     = {255, 255, 252, 255};
+    col::tooltip     = {255, 255, 225, 255};
     col::strip       = {246, 246, 247, 255};
     col::chip        = {252, 252, 253, 255};
     col::overlay     = {255, 255, 255, 236};
-    col::shadow      = {0, 0, 0, 34};
+    col::shadow      = {0, 0, 0, 0};
     col::gridMinor   = {222, 225, 230, 255};
     col::gridMajor   = {192, 197, 205, 255};
     col::part        = {214, 218, 224, 255};
@@ -113,56 +113,71 @@ void lightColors() {
     col::cubeEdge    = {128, 134, 146, 255};
     col::cubeText    = {50, 54, 62, 255};
     col::label       = {255, 255, 255, 228};
+    col::bevelHi     = {255, 255, 255, 255};
+    col::bevelLo     = {150, 152, 158, 255};
+    col::titleTop    = {236, 237, 240, 255};
+    col::titleBottom = {214, 216, 221, 255};
+    col::tooltipText = {20, 20, 20, 255};
+    col::buttonTop   = {250, 250, 251, 255};
+    col::buttonBottom = {226, 228, 232, 255};
     col::labelBorder = {150, 160, 175, 255};
 }
 
 void darkColors() {
-    col::appBar      = {30, 31, 34, 255};
-    col::appBarText  = {222, 224, 228, 255};
-    col::appBarFaint = {100, 104, 112, 255};
-    col::appBarHover = {58, 60, 66, 255};
-    col::tabBar      = {38, 39, 43, 255};
-    col::ribbon      = {50, 51, 56, 255};
-    col::ribbonLine  = {68, 70, 76, 255};
-    col::tabActive   = {50, 51, 56, 255};
-    col::panel       = {46, 47, 52, 255};
-    col::panelHeader = {40, 41, 46, 255};
-    col::border      = {72, 74, 82, 255};
-    col::borderHover = {110, 114, 124, 255};
-    col::text        = {222, 224, 228, 255};
-    col::subtle      = {156, 160, 168, 255};
-    col::faint       = {98, 102, 110, 255};
-    col::accent      = {54, 150, 240, 255};
-    col::accentSoft  = {36, 66, 104, 255};
-    col::hover       = {64, 66, 73, 255};
-    col::error       = {236, 92, 80, 255};
-    col::ok          = {70, 190, 110, 255};
-    col::sketch      = {110, 170, 255, 255};
-    col::highlight   = {255, 150, 40, 255};
-    col::bgTop       = {74, 78, 86, 255};
-    col::bgBottom    = {36, 38, 42, 255};
-    col::dialog      = {48, 49, 54, 255};
-    col::dialogHeader = {30, 31, 34, 255};
-    col::dialogTitle = {232, 234, 238, 255};
-    col::field       = {34, 35, 39, 255};
-    col::fieldSelect = {40, 90, 150, 255};
-    col::tooltip     = {58, 60, 66, 255};
-    col::strip       = {40, 41, 46, 255};
-    col::chip        = {56, 58, 64, 255};
-    col::overlay     = {46, 47, 52, 236};
-    col::shadow      = {0, 0, 0, 80};
-    col::gridMinor   = {72, 76, 84, 255};
-    col::gridMajor   = {96, 100, 110, 255};
-    col::part        = {176, 181, 189, 255};
-    col::partSketch  = {110, 116, 126, 255};
-    col::edge        = {24, 25, 28, 255};
-    col::openLine    = {160, 160, 170, 255};
-    col::cubeFace    = {104, 108, 118, 255};
-    col::cubeHover   = {60, 120, 190, 255};
-    col::cubeEdge    = {150, 154, 164, 255};
-    col::cubeText    = {236, 238, 242, 255};
-    col::label       = {40, 41, 46, 228};
-    col::labelBorder = {90, 94, 102, 255};
+    // Engineering-software grey: dense, flat, bevelled, nothing shiny.
+    col::appBar      = {44, 44, 47, 255};
+    col::appBarText  = {205, 205, 205, 255};
+    col::appBarFaint = {112, 112, 116, 255};
+    col::appBarHover = {66, 66, 71, 255};
+    col::tabBar      = {50, 50, 54, 255};
+    col::ribbon      = {58, 58, 62, 255};
+    col::ribbonLine  = {34, 34, 37, 255};
+    col::tabActive   = {58, 58, 62, 255};
+    col::panel       = {52, 52, 56, 255};
+    col::panelHeader = {64, 64, 69, 255};
+    col::border      = {24, 24, 26, 255};
+    col::borderHover = {120, 120, 126, 255};
+    col::text        = {218, 218, 218, 255};
+    col::subtle      = {160, 160, 164, 255};
+    col::faint       = {100, 100, 105, 255};
+    col::accent      = {70, 132, 196, 255};
+    col::accentSoft  = {46, 70, 100, 255};
+    col::hover       = {72, 72, 78, 255};
+    col::error       = {226, 86, 72, 255};
+    col::ok          = {96, 186, 96, 255};
+    col::sketch      = {120, 180, 255, 255};
+    col::highlight   = {255, 170, 40, 255};
+    col::bgTop       = {92, 98, 108, 255};
+    col::bgBottom    = {34, 36, 40, 255};
+    col::dialog      = {56, 56, 60, 255};
+    col::dialogHeader = {70, 70, 76, 255};
+    col::dialogTitle = {230, 230, 230, 255};
+    col::field       = {32, 32, 34, 255};
+    col::fieldSelect = {50, 90, 140, 255};
+    col::tooltip     = {255, 255, 225, 255};
+    col::tooltipText = {20, 20, 20, 255};
+    col::strip       = {50, 50, 54, 255};
+    col::chip        = {66, 66, 71, 255};
+    col::overlay     = {56, 56, 60, 245};
+    col::shadow      = {0, 0, 0, 0};
+    col::gridMinor   = {70, 74, 80, 255};
+    col::gridMajor   = {98, 102, 110, 255};
+    col::part        = {178, 182, 188, 255};
+    col::partSketch  = {118, 122, 130, 255};
+    col::edge        = {8, 8, 10, 255};
+    col::openLine    = {170, 170, 176, 255};
+    col::cubeFace    = {150, 154, 160, 255};
+    col::cubeHover   = {90, 140, 200, 255};
+    col::cubeEdge    = {30, 30, 32, 255};
+    col::cubeText    = {24, 24, 26, 255};
+    col::label       = {32, 32, 34, 235};
+    col::labelBorder = {110, 110, 116, 255};
+    col::bevelHi     = {86, 86, 92, 255};
+    col::bevelLo     = {28, 28, 30, 255};
+    col::titleTop    = {80, 80, 86, 255};
+    col::titleBottom = {62, 62, 67, 255};
+    col::buttonTop   = {78, 78, 84, 255};
+    col::buttonBottom = {60, 60, 65, 255};
 }
 
 struct Preset {
@@ -170,8 +185,8 @@ struct Preset {
     bool dark, floating, colorIcons, compact, navBar;
 };
 const Preset kPresets[] = {
-    {"Light", false, true, true, false, true},
-    {"Dark", true, true, true, false, true},
+    {"Dark", true, false, false, false, true},
+    {"Light", false, false, false, false, true},
 };
 }  // namespace
 
@@ -193,17 +208,28 @@ void applyTheme(int index) {
     else lightColors();
 }
 
-static float roundness(Rectangle r, float radius) {
-    float m = std::min(r.width, r.height);
-    return m <= 0 ? 0 : std::min(1.0f, 2 * radius / m);
-}
+// The look is square on purpose: radius is kept in the signature for later themes.
 void box(Rectangle r, float radius, Color c) {
-    if (radius <= 0.5f) DrawRectangleRec(r, c);
-    else DrawRectangleRounded(r, roundness(r, radius), 4, c);
+    (void)radius;
+    DrawRectangleRec(r, c);
 }
 void boxLines(Rectangle r, float radius, float thick, Color c) {
-    if (radius <= 0.5f) DrawRectangleLinesEx(r, thick, c);
-    else DrawRectangleRoundedLinesEx(r, roundness(r, radius), 4, thick, c);
+    (void)radius;
+    DrawRectangleLinesEx(r, thick, c);
+}
+void bevel(Rectangle r, bool sunken) {
+    Color a = sunken ? col::bevelLo : col::bevelHi, b = sunken ? col::bevelHi : col::bevelLo;
+    int x0 = (int)r.x, y0 = (int)r.y, x1 = (int)(r.x + r.width) - 1, y1 = (int)(r.y + r.height) - 1;
+    DrawRectangle(x0, y0, x1 - x0, 1, a);
+    DrawRectangle(x0, y0, 1, y1 - y0, a);
+    DrawRectangle(x0, y1, x1 - x0 + 1, 1, b);
+    DrawRectangle(x1, y0, 1, y1 - y0 + 1, b);
+}
+void titleBar(Rectangle r, const std::string& title) {
+    DrawRectangleGradientV((int)r.x, (int)r.y, (int)r.width, (int)r.height, col::titleTop, col::titleBottom);
+    DrawRectangle((int)r.x, (int)(r.y + r.height) - 1, (int)r.width, 1, col::border);
+    DrawRectangle((int)r.x, (int)r.y, (int)r.width, 1, col::bevelHi);
+    text(title, r.x + 8, r.y + (r.height - 13) / 2 - 1, 13, col::text, Weight::Bold);
 }
 
 Color iconTint(int which) {
