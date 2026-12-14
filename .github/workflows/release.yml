@@ -1,10 +1,16 @@
 # Builds ParametricCAD.exe and publishes it as a GitHub Release.
-# Runs whenever a tag like v0.2.0 is pushed.
+# Runs when a tag like v0.2.0 is pushed, or by hand:
+# Actions tab -> Release -> Run workflow -> type a version like v0.2.0.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. v0.2.0"
+        required: true
 
 permissions:
   contents: write   # needed to create the release
@@ -30,7 +36,9 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || github.ref_name }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build-win/ParametricCAD.exe \
-            --title "$GITHUB_REF_NAME" \
+          gh release create "$VERSION" build-win/ParametricCAD.exe \
+            --target "$GITHUB_SHA" \
+            --title "$VERSION" \
             --notes "Download ParametricCAD.exe and double-click it. If Windows SmartScreen warns, click More info -> Run anyway (the exe isn't signed). Controls: right drag = orbit, middle drag = pan, wheel = zoom."

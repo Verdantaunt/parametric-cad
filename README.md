@@ -66,4 +66,4 @@ If something goes wrong, copy the red text from the **Output** or **Error List**
 ## Just want to run it?
 
 Grab `ParametricCAD.exe` from the [latest release](https://github.com/Verdantaunt/parametric-cad/releases/latest). No install needed.
-New releases are built automatically by GitHub Actions whenever a version tag (like `v0.2.0`) is pushed.
+To make a new release: **Actions** tab → **Release** → **Run workflow** → type a version like `v0.2.0`. GitHub builds the exe and publishes it.
