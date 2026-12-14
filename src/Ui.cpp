@@ -518,6 +518,13 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Text:
         p.line(5, 5, 19, 5); p.line(12, 5, 12, 20); p.line(9, 20, 15, 20); p.line(5, 5, 5, 8); p.line(19, 5, 19, 8);
         break;
+    case Icon::Thread: {
+        // a bolt: slanted thread lines between two upright sides
+        p.line(7, 3, 7, 21); p.line(17, 3, 17, 21);
+        Pen b = p; b.c = blue;
+        for (int k = 0; k < 4; k++) b.line(7, 6.0f + k * 4, 17, 4.0f + k * 4);
+        break;
+    }
     case Icon::Paint: {
         // a paint drop over a swatch
         Pen b = p; b.c = blue;

@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.26.0
+
+**Screw threads**
+
+- New **Thread** tool (SOLID → CREATE). Click a circle in a sketch and you get a real, printable metric screw thread (60 degree profile). The circle's diameter is the thread size, so a circle of 8 gives M8, and the standard coarse pitch is filled in for you (M8 x 1.25, M10 x 1.5 and so on). You can change the pitch.
+  - **Outside** makes a bolt. Extrude the circle into a rod first, then thread it: the rod's surface is replaced by the thread for the length you set.
+  - **Inside** makes a nut. Draw the circle on solid material without a hole: the thread cuts its own hole. **Clearance** (0.2 mm by default) makes the nut a little larger so printed bolts actually screw in.
+  - **Flip direction** if the thread goes the wrong way from the sketch.
+- Threads are right-handed.
+
 ## v0.25.0
 
 **Part colour and 3MF export**

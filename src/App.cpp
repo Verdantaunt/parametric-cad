@@ -719,7 +719,7 @@ void App::startCopy(FeatureType type) {
     if (m_mode == Mode::Sketch) finishSketch();
     const Feature* src = m_doc.find(m_selectedFeature);
     int srcId = 0;  // 0 = the whole part
-    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell && src->type != FeatureType::Move) srcId = src->id;
+    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell && src->type != FeatureType::Move && src->type != FeatureType::Thread) srcId = src->id;
     else if (m_build.empty) {
         message("Make a solid first, then Pattern or Mirror copies it");
         return;
@@ -756,11 +756,11 @@ void App::setStandardView(int which) {
 
 void App::createFeature(int sketchId, int shapeId) {
     const Shape* circle = nullptr;
-    if (m_newFeatureType == FeatureType::Hole) {
+    if (m_newFeatureType == FeatureType::Hole || m_newFeatureType == FeatureType::Thread) {
         if (const Feature* sk = m_doc.find(sketchId))
             for (const Shape& s : sk->shapes)
                 if (s.id == shapeId && s.type == ShapeType::Circle) circle = &s;
-        if (!circle) { message("Click a circle: the hole goes where the circle is"); return; }
+        if (!circle) { message(m_newFeatureType == FeatureType::Hole ? "Click a circle: the hole goes where the circle is" : "Click a circle: the thread gets its size and place"); return; }
     }
     float holeD = circle ? circle->diameter : 0.0f;
     bool holeFlip = false;
@@ -787,6 +787,20 @@ void App::createFeature(int sketchId, int shapeId) {
     }
     f.distance = 10.0f;
     f.angle    = 360.0f;
+    if (f.type == FeatureType::Thread) {
+        f.holeFlip = holeFlip;
+        // ISO coarse pitch for the nearest metric size
+        static const float sizes[][2] = {{2, 0.4f}, {2.5f, 0.45f}, {3, 0.5f}, {4, 0.7f}, {5, 0.8f}, {6, 1.0f}, {8, 1.25f},
+                                         {10, 1.5f}, {12, 1.75f}, {14, 2.0f}, {16, 2.0f}, {20, 2.5f}, {24, 3.0f}, {30, 3.5f}};
+        f.pitch = 0.5f;
+        float best = 1e9f;
+        for (auto& sz : sizes)
+            if (std::fabs(sz[0] - holeD) < best) { best = std::fabs(sz[0] - holeD); f.pitch = sz[1]; }
+        if (holeD > 30) f.pitch = 3.5f;
+        f.distance = 10.0f;
+        // Inside (nut) when the circle sits in solid material seen from above, outside (bolt) when there is a rod
+        f.threadInside = false;
+    }
     if (f.type == FeatureType::Hole) {
         f.cut        = true;
         f.holeFlip   = holeFlip;
@@ -843,11 +857,11 @@ void App::focusMainField(const Feature& f) {
         return;
     }
     char buf[32];
-    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;

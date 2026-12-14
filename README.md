@@ -35,6 +35,7 @@ Change any number later and everything after it rebuilds.
 | Move | ribbon, MODIFY | Shift and turn the whole part. **Drop onto the ground** puts its lowest point at height 0 for printing. |
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
+| Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
 | Sketch fillet | `D` | Set a radius in the panel, then click corners of line shapes to round them. |
 | Project | `J` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. |
@@ -108,7 +109,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.23: section view
 - [x] v0.24: move and turn the part, drop onto the ground
 - [x] v0.25: part colour, 3MF export
-- [ ] Threads, more than one body
+- [x] v0.26: metric screw threads (bolt and nut)
+- [ ] More than one body, assemblies
 - [ ] Slicer
 
 ## Making a new release

@@ -100,7 +100,7 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread };
 
 struct Feature {
     int         id = 0;
@@ -147,6 +147,10 @@ struct Feature {
     bool  edgeChamfer = false;
     // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z), then shift it
     Vector3 move{0, 0, 0};
+    // Thread: a screw thread at a sketch circle (length in `distance`, direction from holeFlip)
+    float   pitch = 1.25f;
+    bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
+    float   clearance = 0.2f;      // extra room in nut threads so printed parts fit
     int     moveAxis = 1;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern

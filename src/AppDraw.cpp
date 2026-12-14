@@ -949,6 +949,9 @@ void App::drawToolbar() {
         bool sweepOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep;
         if (tool(55, Icon::Sweep, "Sweep", "Sweep\nSlide a shape along a path: pipes, handles, rails.\nClick the shape, then the path (a line or arcs).", sweepOn)) startFeature(FeatureType::Sweep);
         bool holeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Hole;
+        bool threadOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Thread;
+        if (tool(58, Icon::Thread, "Thread", "Thread\nA metric screw thread at a sketch circle:\noutside (bolt) on a rod, or inside (nut).", threadOn))
+            startFeature(FeatureType::Thread);
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Mirror);
@@ -1222,7 +1225,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1532,10 +1535,17 @@ void App::drawPropertiesBody(float x) {
         beginPanel(x, kToolbarH, kPanelW, m_newFeatureType == FeatureType::Extrude ? "Extrude"
                                           : m_newFeatureType == FeatureType::Loft ? "Loft"
                                           : m_newFeatureType == FeatureType::Hole ? "Hole"
+                                          : m_newFeatureType == FeatureType::Thread ? "Thread"
                                           : m_newFeatureType == FeatureType::Sweep ? "Sweep" : "Revolve");
         if (m_newFeatureType == FeatureType::Sweep) {
             panelText(m_loftFirstSketch < 0 ? "Click the shape to sweep (a closed shape)." : "Now click the path: a line, arcs or an outline in another sketch.", kText);
             panelText("Tip: draw the shape on a plane across the start of the path, e.g. the path on Top and a circle on Front at the path's first point.", kSubtle);
+            if (panelButton("Cancel")) enterModel();
+            break;
+        }
+        if (m_newFeatureType == FeatureType::Thread) {
+            panelText("Click a circle in a sketch. Its diameter is the thread size (8 = M8).", kText);
+            panelText("Bolt: extrude the circle into a rod first, then thread it. Nut: draw the circle on solid material (no hole needed): the thread cuts its own hole.", kSubtle);
             if (panelButton("Cancel")) enterModel();
             break;
         }
@@ -1596,6 +1606,22 @@ void App::drawPropertiesBody(float x) {
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+        } else if (f->type == FeatureType::Thread) {
+            const Feature* sk = m_doc.find(f->sketchId);
+            float dia = 0;
+            if (sk)
+                for (const Shape& s : sk->shapes)
+                    if (s.id == f->shapeId) dia = s.diameter;
+            std::string t = "M" + fmt(dia) + " x " + fmt(f->pitch) + (f->threadInside ? "  (nut)" : "  (bolt)");
+            panelText(t.c_str(), kText);
+            int in = f->threadInside ? 1 : 0;
+            if (panelToggle("Kind", "Outside", "Inside", in)) { f->threadInside = in == 1; m_dirty = true; rebuild(); }
+            panelNumber(1, "Length (mm)", f->distance);
+            panelNumber(2, "Pitch (mm)", f->pitch);
+            if (f->threadInside) panelNumber(3, "Clearance (mm)", f->clearance);
+            if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
+            panelText(f->threadInside ? "The nut thread is cut a little larger (clearance) so a printed bolt fits. 0.2 mm suits most printers."
+                                      : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
         } else if (f->type == FeatureType::Move) {
             panelText("Moves the whole part built so far. Turning happens first, around the origin.", kSubtle);
             panelNumber(1, "Move X (mm)", f->move.x);
@@ -1645,7 +1671,7 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Axis", "X axis", "Y axis", axis)) f->axis = axis;
         }
         int op = f->cut ? 1 : 0;
-        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Move && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
+        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Move && f->type != FeatureType::Thread && panelToggle("Operation", "Join", "Cut", op)) f->cut = op == 1;
         if (f->type == FeatureType::Extrude) {
             DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
             m_panelY += 8;
@@ -1899,6 +1925,9 @@ void App::drawPropertiesBody(float x) {
         int idx = m_doc.indexOf(f->id);
         if (f->type == FeatureType::Sketch) {
             std::string t = "Sketch on " + f->planeName + ", " + std::to_string(f->shapes.size()) + " shape(s)";
+            panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Thread) {
+            std::string t = std::string(f->threadInside ? "Nut thread, pitch " : "Bolt thread, pitch ") + fmt(f->pitch) + " mm, " + fmt(f->distance) + " mm long";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Move) {
             std::string t = "Move " + fmt(f->move.x) + ", " + fmt(f->move.y) + ", " + fmt(f->move.z) + " mm, turn " + fmt(f->angle) + "\xC2\xB0";

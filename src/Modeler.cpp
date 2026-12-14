@@ -332,6 +332,81 @@ static Manifold makeHole(const Feature& f, const Feature& sk, std::string& error
 }
 
 // ---------------------------------------------------------------------------
+// Thread: a metric (60 degree) screw thread, built as a ring-by-ring mesh around the z axis.
+// ---------------------------------------------------------------------------
+static Manifold threadRod(double rMajor, double pitch, double length) {
+    const int seg = 64;                                    // points per turn
+    const double depth = 0.5413 * pitch;                   // 5/8 of the sharp-V height: 60 degree flanks
+    const double rMinor = rMajor - depth;
+    int rings = std::max(2, (int)std::ceil(length / (pitch / 16)) + 1);
+    // Profile across one pitch: flat crest (1/8 P), flank, flat root (1/4 P), flank.
+    auto radius = [&](double u) {
+        double w = std::min(u, 1.0 - u);                    // distance from the crest's middle, in pitches
+        if (w <= 1.0 / 16) return rMajor;
+        if (w >= 3.0 / 8) return rMinor;
+        return rMajor - depth * (w - 1.0 / 16) / (5.0 / 16);
+    };
+    manifold::MeshGL mesh;
+    mesh.numProp = 3;
+    for (int k = 0; k < rings; k++) {
+        double z = length * k / (rings - 1);
+        for (int i = 0; i < seg; i++) {
+            double th = 2 * PI * i / seg;
+            double u = z / pitch - (double)i / seg;           // right-hand: the crest climbs as we go round
+            u -= std::floor(u);
+            double r = radius(u);
+            mesh.vertProperties.insert(mesh.vertProperties.end(), {(float)(r * std::cos(th)), (float)(r * std::sin(th)), (float)z});
+        }
+    }
+    uint32_t bottom = (uint32_t)(mesh.vertProperties.size() / 3);
+    mesh.vertProperties.insert(mesh.vertProperties.end(), {0.0f, 0.0f, 0.0f});
+    uint32_t top = bottom + 1;
+    mesh.vertProperties.insert(mesh.vertProperties.end(), {0.0f, 0.0f, (float)length});
+    auto tri = [&](uint32_t a, uint32_t b, uint32_t c) { mesh.triVerts.insert(mesh.triVerts.end(), {a, b, c}); };
+    for (int k = 0; k + 1 < rings; k++)
+        for (int i = 0; i < seg; i++) {
+            uint32_t a = k * seg + i, b = k * seg + (i + 1) % seg, c = (k + 1) * seg + (i + 1) % seg, d = (k + 1) * seg + i;
+            tri(a, b, c);
+            tri(a, c, d);
+        }
+    for (int i = 0; i < seg; i++) {
+        tri(bottom, (i + 1) % seg, i);
+        uint32_t base = (rings - 1) * seg;
+        tri(top, base + i, base + (i + 1) % seg);
+    }
+    return Manifold(mesh);
+}
+
+static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearOut, std::string& error) {
+    const Shape* c = nullptr;
+    for (const Shape& s : sk.shapes)
+        if (s.id == f.shapeId) c = &s;
+    if (!c) { error = "Its circle is gone"; return Manifold(); }
+    if (c->type != ShapeType::Circle) { error = "A thread needs a circle"; return Manifold(); }
+    double r = c->diameter / 2, len = std::fabs(f.distance), pitch = f.pitch;
+    if (r < 0.5) { error = "The circle is too small for a thread"; return Manifold(); }
+    if (pitch < 0.2) { error = "Pitch must be at least 0.2 mm"; return Manifold(); }
+    if (pitch * 0.55 > r * 0.8) { error = "The pitch is too big for this diameter"; return Manifold(); }
+    if (len < pitch) { error = "Make the thread at least one pitch long"; return Manifold(); }
+    Manifold rod;
+    if (f.threadInside) {
+        // a cutter shaped like a bolt, a bit larger so the printed nut fits
+        rod = threadRod(r + std::max(0.0f, f.clearance), pitch, len + 0.1).Translate({0, 0, -0.05});
+    } else {
+        rod = threadRod(r, pitch, len);
+        clearOut = Manifold::Cylinder(len, r + 0.01, r + 0.01, 96);  // the plain rod it replaces
+    }
+    auto place = [&](Manifold m) {
+        m = m.Translate({c->pos.x, c->pos.y, 0});
+        if (!f.holeFlip) m = m.Mirror({0, 0, 1});
+        const SketchPlane& p = sk.plane;
+        return m.Transform(frame(p.u, p.v, p.n, p.origin));
+    };
+    if (!clearOut.IsEmpty()) clearOut = place(clearOut);
+    return place(rod);
+}
+
+// ---------------------------------------------------------------------------
 // Sweep: slide a closed shape along a path (a line, arcs, or any outline).
 // ---------------------------------------------------------------------------
 static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error) {
@@ -838,14 +913,25 @@ BuildResult buildModel(const Document& doc) {
             solid = f.type == FeatureType::Loft ? makeLoft(f, doc.features[si], doc.features[si2], error)
                                                 : makeSweep(f, doc.features[si], doc.features[si2], error);
         } else {
-            solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], error) : makeSolid(f, doc.features[si], error);
+            if (f.type == FeatureType::Thread) {
+                Manifold clear;
+                solid = makeThread(f, doc.features[si], clear, error);
+                if (error.empty() && !f.threadInside) {
+                    if (part.IsEmpty()) { r.errors[i] = "Make the rod first (extrude the circle), then thread it"; continue; }
+                    part = part - clear + solid;
+                    solids[f.id] = {solid, false};
+                    continue;
+                }
+            } else {
+                solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], error) : makeSolid(f, doc.features[si], error);
+            }
         }
         if (!error.empty()) { r.errors[i] = error; continue; }
         if (solid.Status() != Manifold::Error::NoError || solid.IsEmpty()) {
             r.errors[i] = "Could not make a solid from this shape";
             continue;
         }
-        bool cut = f.cut || f.type == FeatureType::Hole;
+        bool cut = f.cut || f.type == FeatureType::Hole || f.type == FeatureType::Thread;
         solids[f.id] = {solid, cut};
         if (cut) {
             if (part.IsEmpty()) { r.errors[i] = "Nothing to cut yet"; continue; }
