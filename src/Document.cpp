@@ -115,10 +115,17 @@ Polygon2 shapeOutline(const Shape& s) {
         return loops.empty() ? Polygon2{} : loops[0];
     }
     case ShapeType::Polyline:
+        if (hasArcs(s)) return expandBulges(s.pts, s.bulges, shapeClosed(s));
         if (shapeClosed(s)) return roundCorners(s.pts, s.radius);
         return s.pts;
     }
     return {};
+}
+
+bool hasArcs(const Shape& s) {
+    for (float b : s.bulges)
+        if (std::fabs(b) > 1e-5f) return true;
+    return false;
 }
 
 bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type == ShapeType::Offset; }
@@ -152,7 +159,7 @@ std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) 
         }
         return out;
     }
-    if (!shapeClosed(s) && s.type == ShapeType::Polyline) return {s.pts};
+    if (!shapeClosed(s) && s.type == ShapeType::Polyline) return {shapeOutline(s)};
     return {shapeOutline(s)};
 }
 
@@ -358,6 +365,7 @@ std::string saveDocument(const Document& doc) {
                 json pts = json::array();
                 for (Vector2 p : s.pts) pts.push_back(vec2(p));
                 js["pts"] = pts;
+                if (hasArcs(s)) js["bulges"] = s.bulges;
                 shapes.push_back(js);
             }
             jf["shapes"] = shapes;
@@ -423,6 +431,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.diameter = js.value("diameter", 0.0f); s.radius = js.value("radius", 0.0f);
                     s.closed = js.value("closed", false);
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
+                    if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
                     f.shapes.push_back(s);
                 }
             } else {

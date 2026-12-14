@@ -20,3 +20,11 @@ std::vector<Vector2> triangulate(const Polygon2& outer, const std::vector<Polygo
 
 // Round every corner of a closed polygon with radius r (a "sketch fillet").
 Polygon2 roundCorners(const Polygon2& poly, float r);
+
+// Arcs in a polyline are stored as a "bulge" per segment: tan(sweep / 4).
+// 0 = straight, 1 = half circle, positive = counter-clockwise from start to end.
+Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge);  // points after a, up to and including b
+Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, bool closed);
+Vector2  arcEndTangent(Vector2 a, Vector2 b, float bulge);       // direction of travel at b
+float    tangentBulge(Vector2 tangent, Vector2 a, Vector2 b);    // arc leaving a along tangent, ending at b
+float    threePointBulge(Vector2 a, Vector2 b, Vector2 through); // arc from a to b passing through a point

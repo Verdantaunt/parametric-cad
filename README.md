@@ -21,6 +21,7 @@ Change any number later and everything after it rebuilds.
 | Tool | Key | How |
 | --- | --- | --- |
 | Line | `L` | Click point after point, or type a length + `Enter`. Click the start point to close the shape. |
+| Arc | `A` | While drawing lines, press `A`: the next segment curves on smoothly from the last one (`L` goes back to straight). On its own: click the start, the end, then a point the arc passes through. |
 | Rectangle | `R` | Click a corner, then the opposite corner. Or type width, `Tab`, height, `Enter`. |
 | Circle | `C` | Click the centre, then the size. Or type a diameter + `Enter`. |
 | Slot | `O` | Click one end, then the other. Or type length, `Tab`, width, `Enter`. |
@@ -72,7 +73,8 @@ Change any number later and everything after it rebuilds.
 - [x] v0.5: new interface: ribbon toolbar with icons and tooltips, browser, timeline strip, view cube, dialogs, Inter font
 - [x] v0.6: fillet/chamfer on extrude edges, shell (hollow), taper
 - [x] v0.7: text (emboss/engrave), sketch offsets
-- [ ] Arcs, sketch constraints
+- [x] v0.7.1: arcs (tangent and 3-point)
+- [ ] Sketch constraints and dimensions
 - [ ] Slicer
 
 ## Making a new release

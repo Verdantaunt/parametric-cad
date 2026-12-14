@@ -36,7 +36,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Rect, Circle, Slot, Polygon, Text };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text };
 
 class App {
 public:
@@ -81,6 +81,8 @@ private:
     void    sketchCommit(bool fromEnter);
     void    sketchCancel();
     Vector2 sketchPoint();  // where the next point would go (snap + typed length)
+    float   pendingBulge(Vector2 p) const;  // arc for the next segment of the line/arc chain
+    Polygon2 chainPreview(Vector2 p) const; // the chain so far plus the segment to p
     Vector2 snap(Vector2 raw, bool& snapped) const;
     int     pickShape(const Feature& sketch, Vector2 p) const;
     void    deleteSelectedShape();
@@ -162,6 +164,9 @@ private:
 
     // drawing in progress
     std::vector<Vector2> m_linePts;
+    std::vector<float>   m_lineBulges;      // one per finished segment
+    bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through
+    Vector2              m_arcEnd{};
     bool                 m_started = false;
     Vector2              m_start{};
     std::string          m_fields[2];
