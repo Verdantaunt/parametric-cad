@@ -934,7 +934,8 @@ static void axisRotation(Vector3 k, double deg, double R[3][3]) {
 // When an earlier feature changes size, the face moves. refindFace looks through the flat faces of
 // the solid that point the same way and picks the one the old centre still lies over (the nearest
 // such plane), or else the one whose centre is closest. Its current centre is returned in `p`.
-static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n, float* offsetOut = nullptr, float* scoreOut = nullptr) {
+static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n, float* offsetOut = nullptr, float* scoreOut = nullptr,
+                       std::vector<std::array<Vector3, 3>>* trisOut = nullptr) {
     manifold::MeshGL mesh = solid.GetMeshGL();
     size_t nTri = mesh.triVerts.size() / 3;
     auto vert = [&](uint32_t i) {
@@ -1001,6 +1002,14 @@ static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n, float* offs
     p = Vector3Scale(faces[best].sum, 1 / faces[best].area);
     if (offsetOut) *offsetOut = faces[best].offset;
     if (scoreOut) *scoreOut = bestScore;
+    if (trisOut) {
+        trisOut->clear();
+        for (size_t k = 0; k < facing.size(); k++)
+            if (group[k] == best) {
+                size_t t = facing[k];
+                trisOut->push_back({vert(mesh.triVerts[3 * t]), vert(mesh.triVerts[3 * t + 1]), vert(mesh.triVerts[3 * t + 2])});
+            }
+    }
     return true;
 }
 
@@ -1359,6 +1368,46 @@ BuildResult buildModel(const Document& original) {
                 Manifold& to = bodies[f.sourceId];
                 to = to + other;
             }
+            continue;
+        }
+        if (f.type == FeatureType::PressPull) {
+            // Push or pull one flat face: grow a prism out of it (adds) or sink one into it (cuts).
+            if (part.IsEmpty()) { r.errors[i] = "Nothing to push or pull yet"; continue; }
+            if (f.edges.empty()) { r.errors[i] = "Click a flat face to push or pull"; continue; }
+            Vector3 p = f.edges[0].a, n = Vector3Normalize(f.edges[0].n1);
+            std::vector<std::array<Vector3, 3>> tris;
+            float off = 0;
+            if (!refindFace(part, p, n, &off, nullptr, &tris) || tris.empty()) { r.errors[i] = "The face is gone: pick it again"; continue; }
+            if (std::fabs(f.distance) < 1e-6f) continue;
+            r.jointFaces[f.id] = {p, p};  // follow the face as earlier features change
+            // a frame on the face: u, v across it, n out of it
+            Vector3 u = std::fabs(n.y) < 0.9f ? Vector3Normalize(Vector3CrossProduct({0, 1, 0}, n)) : Vector3Normalize(Vector3CrossProduct({1, 0, 0}, n));
+            Vector3 v = Vector3CrossProduct(n, u);
+            Vector3 o = Vector3Scale(n, off);
+            manifold::Polygons polys;
+            for (const auto& t : tris) {
+                manifold::SimplePolygon sp;
+                for (const Vector3& q : t) {
+                    Vector3 d = Vector3Subtract(q, o);
+                    sp.push_back({Vector3DotProduct(d, u), Vector3DotProduct(d, v)});
+                }
+                double area = (sp[1].x - sp[0].x) * (sp[2].y - sp[0].y) - (sp[2].x - sp[0].x) * (sp[1].y - sp[0].y);
+                if (std::fabs(area) < 1e-12) continue;
+                if (area < 0) std::swap(sp[1], sp[2]);
+                polys.push_back(sp);
+            }
+            manifold::CrossSection face(polys, manifold::CrossSection::FillRule::Positive);
+            face = face.Simplify(1e-5);
+            if (face.IsEmpty()) { r.errors[i] = "The face is too small"; continue; }
+            float d = f.distance;
+            float eps = 0.01f;
+            // pulling: from the face outwards; pushing: from just above the face down into the part
+            float z0 = d > 0 ? -eps : d, z1 = d > 0 ? d : eps;
+            Manifold prism = Manifold::Extrude(face.ToPolygons(), z1 - z0).Translate({0, 0, z0});
+            manifold::mat3x4 m({u.x, u.y, u.z}, {v.x, v.y, v.z}, {n.x, n.y, n.z}, {o.x, o.y, o.z});
+            prism = prism.Transform(m);
+            part = d > 0 ? part + prism : part - prism;
+            if (part.IsEmpty()) r.errors[i] = "Pushed right through the body: nothing is left";
             continue;
         }
         if (f.type == FeatureType::LayFlat) {

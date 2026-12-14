@@ -1188,6 +1188,7 @@ void App::drawToolbar() {
         auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
         if (listTool(64, Icon::Split, "Split body", editing(FeatureType::Split), partOk)) startSplitScale(FeatureType::Split);
         if (listTool(65, Icon::Scale, "Scale body", editing(FeatureType::Scale), partOk)) startSplitScale(FeatureType::Scale);
+        if (listTool(71, Icon::PressPull, "Press pull face  (Q)", editing(FeatureType::PressPull), partOk)) startPressPull();
         if (listTool(70, Icon::LayFlat, "Lay flat on face", editing(FeatureType::LayFlat), partOk)) startLayFlat();
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::EditFeature) finishFeature(true);
@@ -1463,7 +1464,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1831,6 +1832,20 @@ void App::drawPropertiesBody(float x) {
             if (maxBody(f->id) > 1) panelBody(*f, "Body", f->body, false, false);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
+                panelText(m_build.errors[idx].c_str(), kError);
+            m_panelY += 8;
+            panelText("Enter = OK, Esc = Cancel", kSubtle);
+            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("Cancel")) { finishFeature(false); return; }
+            break;
+        }
+        if (f->type == FeatureType::PressPull) {
+            panelText(f->edges.empty() ? "Click a flat face of the part to push or pull." : "Click another face to move that one instead.",
+                      f->edges.empty() ? kText : kSubtle);
+            panelNumber(1, "Distance (mm)", f->distance);
+            panelText("More than 0 pulls the face out (adds material), less than 0 pushes it in (cuts).", kSubtle);
+            int idx = m_doc.indexOf(f->id);
+            if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !f->edges.empty())
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
@@ -2328,6 +2343,9 @@ void App::drawPropertiesBody(float x) {
             std::string t = "Split Body" + std::to_string(std::max(1, f->body)) + " across " + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm" +
                             (f->combineOp == 0 ? ", other half to Body" + std::to_string(f->sourceId) : std::string(", other half removed"));
             panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::PressPull) {
+            std::string t = std::string(f->distance >= 0 ? "Pull a face of Body" : "Push a face of Body") + std::to_string(std::max(1, f->body)) + " " + fmt(std::fabs(f->distance)) + " mm";
+            panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::LayFlat) {
             std::string t = "Body" + std::to_string(std::max(1, f->body)) + " laid flat on a face" + (f->angle != 0 && f->angle != 360 ? ", turned " + fmt(f->angle) + "\xC2\xB0" : std::string());
             panelText(t.c_str(), kSubtle);
@@ -2388,7 +2406,8 @@ void App::drawStatus() {
     case Mode::PickPlane:   hint = "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
-        hint = editingLayFlat() ? "Click the face that should lie on the print bed. Enter: OK, Esc: cancel."
+        hint = editingPressPull() ? "Click a flat face, type how far to pull it out (below 0 pushes it in). Enter: OK, Esc: cancel."
+             : editingLayFlat() ? "Click the face that should lie on the print bed. Enter: OK, Esc: cancel."
              : editingJoint() ? "Click a flat face of the body to move, then the face it should sit on. Enter: OK, Esc: cancel."
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
@@ -2585,7 +2604,7 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }
-    if (editingFaces() || editingJoint() || editingLayFlat()) {
+    if (pickingFace()) {
         // open faces in blue, the face under the mouse in orange (drawn on the part as it was before the shell)
         rlDrawRenderBatchActive();
         const Feature* f = m_doc.find(m_featureId);

@@ -351,6 +351,31 @@ int checkLayFlat() {
     return ok ? 0 : 1;
 }
 
+// Press pull: pull the -X side of demo 6's plate out 10 mm, then push it in 5 mm. The part grows 10 mm
+// in X, and pulling 10 adds twice what pushing 5 takes away.
+int checkPressPull() {
+    Document base = makeDemo(6);
+    double v0 = measure(base).volume;
+    BuildResult r0 = buildModel(base);
+    auto run = [&](float d, BuildResult* out) {
+        Document doc = base;
+        Feature f;
+        f.id = doc.nextId++; f.type = FeatureType::PressPull; f.name = "PressPull1"; f.distance = d;
+        f.edges = {{{r0.boundsMin.x, r0.boundsMin.y + 1, 0}, {}, {-1, 0, 0}, {}, false}};
+        doc.features.push_back(f);
+        if (out) *out = buildModel(doc);
+        return measure(doc);
+    };
+    BuildResult r1;
+    Stats pull = run(10, &r1), push = run(-5, nullptr);
+    double added = pull.volume - v0, taken = v0 - push.volume;
+    bool ok = added > 1 && std::fabs(added - 2 * taken) < added * 0.01 && std::fabs((r0.boundsMin.x - r1.boundsMin.x) - 10) < 0.01f &&
+              pull.errors.empty() && push.errors.empty() && pull.openEdges == 0 && push.openEdges == 0;
+    std::printf("%s %-24s added %.1f mm3, took off %.1f mm3, grew %.2f mm (want 2:1, 10)\n", ok ? "ok  " : "FAIL", "press-pull", added, taken,
+                r0.boundsMin.x - r1.boundsMin.x);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -449,6 +474,7 @@ int runCheck(int argc, char** argv) {
     failures += checkOverhang();
     failures += checkCurvedFillet();
     failures += checkLayFlat();
+    failures += checkPressPull();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

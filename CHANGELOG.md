@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.41.0
+
+**Press pull**
+
+- New **Press pull face** tool: press **Q**, or click **MODIFY** under the buttons and pick **Press pull face**. Click any flat face and type a distance: above 0 pulls the face straight out and adds material, below 0 pushes it in and cuts.
+- Quick fixes without going back to a sketch: make a plate thicker, push a pocket into a face, lengthen a peg.
+- It is saved in the timeline like everything else, and follows its face when earlier features change size.
+
 ## v0.40.0
 
 **Lay flat on face**

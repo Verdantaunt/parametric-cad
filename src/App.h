@@ -163,6 +163,9 @@ private:
     void    startSplitScale(FeatureType type);
     void    startLayFlat();
     bool    editingLayFlat() const;
+    void    startPressPull();
+    bool    editingPressPull() const;
+    bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || editingPressPull(); }
     void    startJoint();
     bool    editingJoint() const;
     static Vector3 faceCentre(const BuildResult& b, int tri);

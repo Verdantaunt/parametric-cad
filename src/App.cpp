@@ -398,6 +398,8 @@ void App::rebuild() {
         if (Feature* j = m_doc.find(id); j && j->edges.size() >= 2) {
             j->edges[0].a = faces.first;
             j->edges[1].a = faces.second;
+        } else if (j && j->edges.size() == 1) {
+            j->edges[0].a = faces.first;  // press pull: one face
         }
     m_projTri = -1;  // triangle numbers change with the mesh
     m_projLoops.clear();
@@ -775,11 +777,11 @@ void App::focusMainField(const Feature& f) {
         return;
     }
     char buf[32];
-    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;
@@ -793,6 +795,11 @@ bool App::editingEdges() const {
 bool App::editingFaces() const {
     const Feature* f = m_doc.find(m_featureId);
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::BodyShell;
+}
+
+bool App::editingPressPull() const {
+    const Feature* f = m_doc.find(m_featureId);
+    return m_mode == Mode::EditFeature && f && f->type == FeatureType::PressPull;
 }
 
 bool App::editingLayFlat() const {
@@ -943,6 +950,29 @@ void App::startLayFlat() {
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     m_focusField      = -1;
+}
+
+// Press pull: click a flat face, then type how far to pull it out (or push it in, below 0).
+void App::startPressPull() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.empty) { message("Make a solid first"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id       = m_doc.nextId++;
+    f.type     = FeatureType::PressPull;
+    f.name     = m_doc.newName(f.type);
+    f.body     = currentBody();
+    f.distance = 5;
+    m_doc.features.push_back(f);
+    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    rebuild();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    focusMainField(f);
 }
 
 // Split a body in two with a plane, or scale it. Works on the current body.
@@ -1158,7 +1188,7 @@ void App::editFeature(int id) {
     Feature* f = m_doc.find(id);
     if (!f) return;
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat) m_edgeBuild = buildModelBefore(m_doc, id);
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id);
     enterModel();
     m_undo.push_back(m_doc);  // so Cancel can restore
     m_redo.clear();
@@ -1882,7 +1912,7 @@ void App::updateHover() {
     case Mode::EditFeature:
         m_hoverEdge = -1;
         m_hoverFace = -1;
-        if (editingFaces() || editingJoint() || editingLayFlat()) {
+        if (pickingFace()) {
             Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
             float best = 1e30f;
             for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
@@ -2051,6 +2081,16 @@ void App::handleViewportClick() {
         m_measurePts.push_back(m_measureHover);
         break;
     case Mode::EditFeature: {
+        if (editingPressPull()) {
+            if (m_hoverFace < 0) break;
+            Feature* f = m_doc.find(m_featureId);
+            const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
+            f->body  = bodyOfTri(m_edgeBuild, m_hoverFace);
+            f->edges = {{faceCentre(m_edgeBuild, m_hoverFace), {0, 0, 0}, t.normal, {0, 0, 0}}};
+            m_dirty = true;
+            rebuild();
+            break;
+        }
         if (editingLayFlat()) {
             if (m_hoverFace < 0) break;
             Feature* f = m_doc.find(m_featureId);
@@ -2214,6 +2254,7 @@ void App::handleShortcuts() {
     if (IsKeyPressed(KEY_E)) startFeature(FeatureType::Extrude);
     if (IsKeyPressed(KEY_V)) startFeature(FeatureType::Revolve);
     if (IsKeyPressed(KEY_H)) startFeature(FeatureType::Hole);
+    if (IsKeyPressed(KEY_Q)) startPressPull();
     if (IsKeyPressed(KEY_M)) { enterModel(); m_mode = Mode::Measure; }
     if (m_mode == Mode::Model) {
         if (IsKeyPressed(KEY_A)) startCopy(FeatureType::Pattern);

@@ -558,6 +558,16 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(16.5f, 5.5f, 1, 0.4f);
         break;
     }
+    case Icon::PressPull: {
+        // a block with its top face lifted, a blue arrow pulling it up
+        p.line(3, 14, 11, 18); p.line(11, 18, 19, 14); p.line(3, 14, 3, 19); p.line(19, 14, 19, 19);
+        p.line(3, 19, 11, 23); p.line(11, 23, 19, 19); p.line(11, 18, 11, 23);
+        Pen b = p; b.c = blue;
+        b.line(3, 11, 11, 7); b.line(11, 7, 19, 11); b.line(19, 11, 11, 15); b.line(11, 15, 3, 11);
+        b.line(11, 11, 11, 1);
+        b.arrowHead(11, 1, 0, -1);
+        break;
+    }
     case Icon::Mass: {
         // a weight with a handle, "g" in blue
         p.line(7, 8, 17, 8); p.line(7, 8, 4, 21); p.line(17, 8, 20, 21); p.line(4, 21, 20, 21);
