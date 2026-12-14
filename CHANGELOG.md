@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.23.0
+
+**Section view**
+
+- New **Section** tool (SOLID → INSPECT, and a button in the view bar at the bottom). It cuts the part open on screen so you can see inside: walls of a shell, depth of holes, how a counterbore really looks. The cut faces show in orange.
+  - Pick the cut direction (**X**, **Y** or **Z**), **Flip** which half is hidden, and slide the cut with **-** / **+** or type a position in mm.
+  - It only changes the view. Saving and STL export always use the whole part.
+  - Close it with **x** on the section bar, or click Section again.
+
 ## v0.22.0
 
 **Dimensions between shapes**

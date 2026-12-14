@@ -518,6 +518,15 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Text:
         p.line(5, 5, 19, 5); p.line(12, 5, 12, 20); p.line(9, 20, 15, 20); p.line(5, 5, 5, 8); p.line(19, 5, 19, 8);
         break;
+    case Icon::Section: {
+        // a box cut in half, the cut face in blue
+        p.line(4, 9, 12, 5); p.line(12, 5, 20, 9); p.line(4, 9, 4, 18); p.line(4, 18, 12, 22);
+        p.line(12, 22, 12, 13); p.line(4, 9, 12, 13);
+        Pen b = p; b.c = blue;
+        b.line(12, 13, 20, 9); b.line(20, 9, 20, 18); b.line(20, 18, 12, 22); b.line(12, 13, 12, 22);
+        b.line(12, 17, 20, 13);
+        break;
+    }
     case Icon::Project: {
         // a face up high, dropped (arrows) onto the sketch line below
         p.line(5, 6, 19, 6); p.line(5, 6, 8, 3); p.line(19, 6, 22, 3); p.line(8, 3, 22, 3);

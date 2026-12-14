@@ -262,6 +262,13 @@ private:
     bool            m_partHidden = false;
     bool            m_showGrid = true;
     bool            m_showEdges = true;
+    bool            m_section = false;      // section view: cut the part open on screen (export is untouched)
+    int             m_sectionAxis = 0;      // 0 X, 1 Y, 2 Z
+    bool            m_sectionFlip = false;
+    float           m_sectionOffset = 0;
+    int             m_clipPlaneLoc = -1, m_clipOnLoc = -1, m_cutColorLoc = -1;
+    Vector4         sectionPlane() const;   // normal xyz, offset w
+    void            drawSectionPanel();
     bool            m_browserOpen = true;
     float           m_browserH = 400;
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks

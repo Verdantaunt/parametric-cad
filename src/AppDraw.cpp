@@ -513,15 +513,64 @@ void App::drawSketch(const Feature& sk, bool active) const {
     }
 }
 
+Vector4 App::sectionPlane() const {
+    Vector3 n = m_sectionAxis == 0 ? Vector3{1, 0, 0} : m_sectionAxis == 1 ? Vector3{0, 1, 0} : Vector3{0, 0, 1};
+    if (m_sectionFlip) n = Vector3Negate(n);
+    return {n.x, n.y, n.z, m_sectionFlip ? -m_sectionOffset : m_sectionOffset};
+}
+
 void App::drawPart() const {
     if (!m_part.loaded) return;
     Color c = kPartColor;
     if (m_mode == Mode::Sketch) c = col::partSketch;
+    int on = m_section ? 1 : 0;
+    Vector4 pl = sectionPlane();
+    Vector3 cut = {0.86f, 0.52f, 0.25f};
+    SetShaderValue(m_shader, m_clipOnLoc, &on, SHADER_UNIFORM_INT);
+    SetShaderValue(m_shader, m_clipPlaneLoc, &pl, SHADER_UNIFORM_VEC4);
+    SetShaderValue(m_shader, m_cutColorLoc, &cut, SHADER_UNIFORM_VEC3);
+    if (m_section) { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
     DrawModel(m_part.model, {0, 0, 0}, 1.0f, c);
+    if (m_section) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.002f)); };
+    auto hidden = [&](Vector3 p) { return m_section && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
     if (m_showEdges)
-        for (const auto& e : m_build.edges) DrawLine3D(nudge(e.first), nudge(e.second), kEdgeColor);
+        for (const auto& e : m_build.edges) {
+            if (hidden(e.first) && hidden(e.second)) continue;
+            Vector3 a = e.first, b = e.second;
+            if (hidden(a) || hidden(b)) {  // trim the edge where it crosses the cut
+                float da = a.x * pl.x + a.y * pl.y + a.z * pl.z - pl.w, db = b.x * pl.x + b.y * pl.y + b.z * pl.z - pl.w;
+                Vector3 m = Vector3Lerp(a, b, da / (da - db));
+                if (hidden(a)) a = m; else b = m;
+            }
+            DrawLine3D(nudge(a), nudge(b), kEdgeColor);
+        }
+}
+
+void App::drawSectionPanel() {
+    if (!m_section) return;
+    // a small floating box at the bottom left of the view
+    float w = 360, h = 40;
+    float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;  // right of the axis triad
+    if (!theme.navBar) y += 46;
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    uiDrawText("Section", (int)x + 8, (int)y + 11, 16, kText);
+    float bx = x + 72;
+    const char* names[3] = {"X", "Y", "Z"};
+    for (int i = 0; i < 3; i++) {
+        if (button({bx, y + 8, 24, 24}, names[i], m_sectionAxis == i, true)) { m_sectionAxis = i; m_sectionOffset = 0; }
+        bx += 26;
+    }
+    if (button({bx + 4, y + 8, 40, 24}, "Flip", m_sectionFlip, true)) m_sectionFlip = !m_sectionFlip;
+    bx += 50;
+    if (button({bx, y + 8, 22, 24}, "-", false, true)) m_sectionOffset -= 1;
+    numberField(850, {bx + 24, y + 8, 64, 24}, m_sectionOffset);
+    if (button({bx + 90, y + 8, 22, 24}, "+", false, true)) m_sectionOffset += 1;
+    if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_section = false;
 }
 
 void App::drawOriginPlanes() const {
@@ -901,6 +950,7 @@ void App::drawToolbar() {
         groupEnd(g, "MODIFY");
         g = groupStart();
         if (tool(45, Icon::Measure, "Measure", "Measure  (M)\nDistance between two points.", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
+        if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.\n(Only the view: saving and STL are untouched.)", m_section)) m_section = !m_section;
         groupEnd(g, "INSPECT");
         g = groupStart();
         if (tool(46, Icon::Fit, "Fit", "Fit the part in view  (F)", false)) fitView();
@@ -1241,7 +1291,7 @@ void App::drawNavBar() {
     if (!theme.navBar) { m_navRect = {}; return; }
     int W = GetScreenWidth(), H = GetScreenHeight();
     bool sketching = m_mode == Mode::Sketch;
-    int count = sketching ? 8 : 7;
+    int count = sketching ? 9 : 8;
     float bs = 30, gap = 2, sep = 12;
     float w = count * (bs + gap) + 2 * sep + 12;
     float x = kViewLeft + (W - kViewLeft - w) / 2.0f, y = (float)H - kStatusH - 46;
@@ -1272,6 +1322,7 @@ void App::drawNavBar() {
     separator();
     if (btn(806, Icon::Grid, m_showGrid ? "Hide the grid" : "Show the grid", m_showGrid)) m_showGrid = !m_showGrid;
     if (btn(807, Icon::Edges, m_showEdges ? "Shaded without edges" : "Shaded with edges", m_showEdges)) m_showEdges = !m_showEdges;
+    if (btn(808, Icon::Section, m_section ? "Close the section view" : "Section view\nCut the part open on screen to see inside.", m_section)) m_section = !m_section;
 }
 
 // ---------------------------------------------------------------------------
@@ -2260,6 +2311,7 @@ void App::draw() {
 
     drawAxisTriad();
     drawNavBar();
+    drawSectionPanel();
     drawToolbar();
     drawTimeline();
     drawTimelineStrip();

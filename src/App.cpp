@@ -43,8 +43,13 @@ in vec3 fragPos;
 in vec3 fragNormal;
 uniform vec4 colDiffuse;
 uniform vec3 viewPos;
+uniform vec4 clipPlane;   // section view: hide everything on the + side of this plane
+uniform int  clipOn;
+uniform vec3 cutColor;    // the inside of the part, seen through the cut
 out vec4 finalColor;
 void main() {
+    if (clipOn == 1 && dot(fragPos, clipPlane.xyz) > clipPlane.w) discard;
+    if (clipOn == 1 && !gl_FrontFacing) { finalColor = vec4(cutColor, 1.0); return; }
     vec3 n = normalize(fragNormal);
     vec3 toCam = normalize(viewPos - fragPos);
     vec3 key = normalize(vec3(0.3, 1.0, 0.5));
@@ -121,6 +126,9 @@ App::App(int argc, char** argv) {
     SetTextureFilter(m_cube.texture, TEXTURE_FILTER_BILINEAR);
     m_shader     = LoadShaderFromMemory(kVertexShader, kFragmentShader);
     m_viewPosLoc = GetShaderLocation(m_shader, "viewPos");
+    m_clipPlaneLoc = GetShaderLocation(m_shader, "clipPlane");
+    m_clipOnLoc    = GetShaderLocation(m_shader, "clipOn");
+    m_cutColorLoc  = GetShaderLocation(m_shader, "cutColor");
 
     if (demo) {
         // A plate with rounded corners and two holes, a boss on top, and a hole through the boss.
