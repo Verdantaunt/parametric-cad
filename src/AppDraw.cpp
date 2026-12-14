@@ -584,6 +584,21 @@ void App::drawPart() const {
         DrawModel(m, {0, 0, 0}, 1.0f, c);
     }
     if (m_section) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
+    if (m_overhang && !m_build.empty) {
+        // Overhangs: faces that point down more steeply than the angle allows, except on the bed.
+        Color oc = {236, 140, 40, 255};
+        for (size_t b = 0; b < m_build.bodyIds.size(); b++) {
+            if (m_hiddenBodies.count(m_build.bodyIds[b])) continue;
+            Matrix mm = motionMatrix(m_build.bodyIds[b]);
+            for (size_t k = m_build.bodyTris[b].first; k < m_build.bodyTris[b].second; k++) {
+                const Triangle3& t = m_build.tris[k];
+                if (!isOverhang(t, m_overhangAngle, m_build.boundsMin.y)) continue;
+                Vector3 a = Vector3Transform(t.a, mm), bb = Vector3Transform(t.b, mm), c = Vector3Transform(t.c, mm);
+                auto lift = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(t.normal, 0.02f)); };
+                DrawTriangle3D(lift(a), lift(bb), lift(c), oc);
+            }
+        }
+    }
     if (m_interference && !m_overlaps.empty()) {
         // the shared lumps, drawn see-through on top so they show inside the bodies
         rlDrawRenderBatchActive();
@@ -654,6 +669,30 @@ void App::drawColorPicker() {
     }
     // a click anywhere else closes it
     if (!inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && mouse.y > m_colorAnchor.y) m_colorPicker = false;
+}
+
+void App::drawOverhangPanel() {
+    if (!m_overhang) return;
+    // area that needs support, for the read-out
+    double area = overhangArea(m_build, m_overhangAngle);
+    float w = 470, h = 40;
+    float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;
+    if (!theme.navBar) y += 46;
+    if (m_section) y -= h + 6;  // sit above the section bar
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    uiDrawText("Overhang", (int)x + 8, (int)y + 11, 16, kText);
+    float bx = x + 86;
+    if (button({bx, y + 8, 22, 24}, "-", false, true)) m_overhangAngle = std::max(0.0f, m_overhangAngle - 5);
+    numberField(851, {bx + 24, y + 8, 50, 24}, m_overhangAngle);
+    if (button({bx + 76, y + 8, 22, 24}, "+", false, true)) m_overhangAngle = std::min(89.0f, m_overhangAngle + 5);
+    m_overhangAngle = std::clamp(m_overhangAngle, 0.0f, 89.0f);
+    uiDrawText("\xC2\xB0", (int)(bx + 100), (int)y + 11, 16, kSubtle);
+    std::string t = area < 0.5 ? std::string("no support needed") : fmt((float)std::round(area)) + " mm\xC2\xB2 needs support";
+    uiDrawText(t.c_str(), (int)(bx + 116), (int)y + 12, 15, area < 0.5 ? kText : Color{236, 140, 40, 255});
+    if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_overhang = false;
 }
 
 void App::drawInterferencePanel() {
@@ -1127,6 +1166,8 @@ void App::drawToolbar() {
             m_motionOnly = -1;
             m_motionStart = GetTime();
         }
+        if (tool(68, Icon::Overhang, "Overhang", "Overhang\nShow in orange the faces that point down too steeply\nto print without support (45\xC2\xB0 by default).", m_overhang, !m_build.empty))
+            m_overhang = !m_overhang;
         if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
@@ -2704,6 +2745,7 @@ void App::draw() {
     drawNavBar();
     drawSectionPanel();
     drawInterferencePanel();
+    drawOverhangPanel();
     drawColorPicker();
     drawToolbar();
     drawTimeline();

@@ -246,6 +246,18 @@ int checkSplitScale() {
     return (ok1 ? 0 : 1) + (ok2 ? 0 : 1);
 }
 
+// Overhang: the spool of demo 6 has one face that needs support at 45 degrees, the underside of
+// its top flange (a ring 30 mm across with a 16 mm hole); its bottom flange stands on the plate.
+int checkOverhang() {
+    Document doc = makeDemo(6);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    double got = overhangArea(r, 45), want = PI * (15 * 15 - 8 * 8);
+    bool ok = std::fabs(got - want) < want * 0.01;  // the circles are polygons
+    std::printf("%s %-24s %.1f mm2 (want about %.1f)\n", ok ? "ok  " : "FAIL", "overhang", got, want);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -341,6 +353,7 @@ int runCheck(int argc, char** argv) {
     failures += checkInterference();
     failures += checkMeshImport();
     failures += checkSplitScale();
+    failures += checkOverhang();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

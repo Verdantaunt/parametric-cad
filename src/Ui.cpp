@@ -549,6 +549,15 @@ void icon(Icon which, Rectangle r, Color c) {
         b.fillCircle(12, 14, 1.8f);
         break;
     }
+    case Icon::Overhang: {
+        // a mushroom-shaped part on the bed, its overhanging underside in orange
+        p.line(2, 21, 22, 21);
+        p.line(9, 21, 9, 12); p.line(15, 21, 15, 12);
+        p.line(3, 12, 21, 12); p.line(3, 12, 3, 6); p.line(21, 12, 21, 6); p.line(3, 6, 21, 6);
+        Pen o = p; o.c = Color{236, 140, 40, 255}; o.w = p.w * 1.8f;
+        o.line(3, 12, 9, 12); o.line(15, 12, 21, 12);
+        break;
+    }
     case Icon::Split: {
         // a block with a blue cut line through it and the halves pulled apart
         p.rect(3, 4, 18, 6);

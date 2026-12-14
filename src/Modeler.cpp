@@ -967,6 +967,21 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     return cut;
 }
 
+bool isOverhang(const Triangle3& t, float angle, float bedY) {
+    float limit = -std::sin(std::clamp(angle, 0.0f, 89.0f) * DEG2RAD);
+    if (t.normal.y >= limit) return false;
+    float bed = bedY + 0.01f;
+    return !(t.a.y < bed && t.b.y < bed && t.c.y < bed);
+}
+
+double overhangArea(const BuildResult& r, float angle) {
+    double area = 0;
+    for (const Triangle3& t : r.tris)
+        if (isOverhang(t, angle, r.boundsMin.y))
+            area += 0.5 * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
+    return area;
+}
+
 struct BodySolids {
     std::map<int, Manifold> bodies;
 };

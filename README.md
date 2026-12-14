@@ -125,6 +125,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.34: interference check (overlapping bodies, collisions during joint motion)
 - [x] v0.35: insert STL/OBJ meshes as bodies
 - [x] v0.36: split a body with a plane, scale bodies
+- [x] v0.37: overhang view for 3D printing
 - [ ] Slicer
 
 ## Making a new release

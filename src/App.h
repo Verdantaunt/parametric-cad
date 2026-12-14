@@ -281,6 +281,9 @@ private:
     int             m_selectedBody = 1;  // the body the Colour tool paints
     bool            m_showGrid = true;
     bool            m_showEdges = true;
+    bool            m_overhang = false;       // colour faces that need support when printed
+    float           m_overhangAngle = 45;     // degrees from upright a face may lean before it needs support
+    void            drawOverhangPanel();
     bool            m_interference = false;   // the interference panel is open
     std::vector<Overlap>   m_overlaps;        // found by runInterference, shown in red
     std::vector<MotionHit> m_motionHits;

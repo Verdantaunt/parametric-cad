@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.37.0
+
+**Overhang view for 3D printing**
+
+- New **Overhang** tool (SOLID → INSPECT). It colours orange every face that points down too steeply to print without support, so you can see before slicing where supports will go.
+- The angle is 45° by default (what most printers manage). Change it with **-** / **+** or type a number in the bar at the bottom of the view. The bar also says how much area needs support, or "no support needed".
+- Faces lying flat on the bed don't count. Turn the part with **Move** (or **Split** it) and watch the orange shrink.
+
 ## v0.36.0
 
 **Split and scale bodies**

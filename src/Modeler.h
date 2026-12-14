@@ -28,6 +28,10 @@ struct BuildResult {
 };
 
 BuildResult buildModel(const Document& doc);
+// 3D printing: does triangle t point down more steeply than `angle` degrees past upright (and
+// isn't lying on the bed, the lowest level of the part)? overhangArea adds up those triangles.
+bool   isOverhang(const Triangle3& t, float angle, float bedY);
+double overhangArea(const BuildResult& r, float angle);
 // Interference: where two bodies take up the same space.
 struct Overlap {
     int                    bodyA = 0, bodyB = 0;
