@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "Demos.h"
 #include "SvgImport.h"
 #include "FileDialog.h"
 #include "StlExport.h"
@@ -82,31 +83,16 @@ static void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shade
     part.loaded = true;
 }
 
-static Shape makeRect(int id, Vector2 pos, float w, float h, float r = 0) {
-    Shape s;
-    s.id = id; s.type = ShapeType::Rect; s.pos = pos; s.w = w; s.h = h; s.radius = r;
-    return s;
-}
-
-static Shape makeCircle(int id, Vector2 c, float d) {
-    Shape s;
-    s.id = id; s.type = ShapeType::Circle; s.pos = c; s.diameter = d;
-    return s;
-}
 
 // ---------------------------------------------------------------------------
 // Setup
 // ---------------------------------------------------------------------------
 App::App(int argc, char** argv) {
-    bool demo = false, demo2 = false, demo3 = false, demo4 = false, demo5 = false;
+    int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
     int themeArg = -1, editArg = 0;
     std::string openPath;
     for (int i = 1; i < argc; i++) {
-        if (!std::strcmp(argv[i], "--demo")) demo = true;
-        else if (!std::strcmp(argv[i], "--demo2")) demo2 = true;
-        else if (!std::strcmp(argv[i], "--demo3")) demo3 = true;
-        else if (!std::strcmp(argv[i], "--demo4")) demo4 = true;
-        else if (!std::strcmp(argv[i], "--demo5")) demo5 = true;
+        if (!std::strncmp(argv[i], "--demo", 6)) demoNo = argv[i][6] ? std::atoi(argv[i] + 6) : 1;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
@@ -132,141 +118,7 @@ App::App(int argc, char** argv) {
     m_clipOnLoc    = GetShaderLocation(m_shader, "clipOn");
     m_cutColorLoc  = GetShaderLocation(m_shader, "cutColor");
 
-    if (demo) {
-        // A plate with rounded corners and two holes, a boss on top, and a hole through the boss.
-        Feature s1;
-        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
-        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
-        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-45, -30}, 90, 60, 8));
-        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {-32, -17}, 6));
-        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {32, 17}, 6));
-        m_doc.features.push_back(s1);
-        Feature e1;
-        e1.id = m_doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
-        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 6;
-        m_doc.features.push_back(e1);
-        Feature s2;
-        s2.id = m_doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
-        s2.plane = planeFromFace({0, 6, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true;
-        s2.attachFeature = e1.id;
-        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 30));
-        m_doc.features.push_back(s2);
-        Feature e2 = e1;
-        e2.id = m_doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.shapeId = 1; e2.distance = 14;
-        m_doc.features.push_back(e2);
-        Feature s3;
-        s3.id = m_doc.nextId++; s3.type = FeatureType::Sketch; s3.name = "Sketch3";
-        s3.plane = planeFromFace({0, 20, 0}, {0, 1, 0}); s3.planeName = "Face"; s3.hidden = true;
-        s3.attachFeature = e2.id;
-        s3.shapes.push_back(makeCircle(s3.nextShapeId++, {0, 0}, 16));
-        m_doc.features.push_back(s3);
-        Feature e3 = e1;
-        e3.id = m_doc.nextId++; e3.name = "Extrude3"; e3.sketchId = s3.id; e3.shapeId = 1; e3.distance = -12; e3.cut = true;
-        m_doc.features.push_back(e3);
-        m_dirty = false;
-    }
-    if (demo2) {
-        // Flange: a hex plate, a slot cut, a ring of holes (circular pattern), mirrored lugs.
-        Feature s1;
-        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
-        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
-        Shape hex; hex.id = s1.nextShapeId++; hex.type = ShapeType::Polygon; hex.diameter = 80; hex.sides = 6; hex.radius = 4;
-        s1.shapes.push_back(hex);
-        Shape slot; slot.id = s1.nextShapeId++; slot.type = ShapeType::Slot; slot.pos = {-12, 0}; slot.pos2 = {12, 0}; slot.diameter = 10;
-        s1.shapes.push_back(slot);
-        m_doc.features.push_back(s1);
-        Feature e1;
-        e1.id = m_doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
-        e1.sketchId = s1.id; e1.shapeId = hex.id; e1.distance = 8;
-        m_doc.features.push_back(e1);
-        Feature s2;
-        s2.id = m_doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
-        s2.plane = planeFromFace({0, 8, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true; s2.attachFeature = e1.id;
-        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 26}, 6));
-        m_doc.features.push_back(s2);
-        Feature e2 = e1;
-        e2.id = m_doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.shapeId = 1; e2.distance = -8; e2.cut = true;
-        m_doc.features.push_back(e2);
-        Feature p1;
-        p1.id = m_doc.nextId++; p1.type = FeatureType::Pattern; p1.name = "Pattern1";
-        p1.sourceId = e2.id; p1.circular = true; p1.count = 6; p1.angle = 360; p1.direction = 2;
-        m_doc.features.push_back(p1);
-        Feature s3;
-        s3.id = m_doc.nextId++; s3.type = FeatureType::Sketch; s3.name = "Sketch3";
-        s3.plane = topPlane(); s3.planeName = "Top"; s3.hidden = true;
-        s3.shapes.push_back(makeRect(s3.nextShapeId++, {30, -8}, 24, 16, 3));
-        m_doc.features.push_back(s3);
-        Feature e3 = e1;
-        e3.id = m_doc.nextId++; e3.name = "Extrude3"; e3.sketchId = s3.id; e3.shapeId = 1; e3.distance = 4;
-        m_doc.features.push_back(e3);
-        Feature m1;
-        m1.id = m_doc.nextId++; m1.type = FeatureType::Mirror; m1.name = "Mirror1"; m1.sourceId = e3.id; m1.direction = 2;
-        m_doc.features.push_back(m1);
-        m_dirty = false;
-    }
-    if (demo3) {
-        // A rounded, tapered, hollow box with a chamfered lid lip.
-        Feature s1;
-        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
-        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
-        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-40, -25}, 80, 50, 10));
-        m_doc.features.push_back(s1);
-        Feature e1;
-        e1.id = m_doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
-        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 30;
-        e1.startEdge = 1; e1.startSize = 4; e1.taper = 3; e1.shell = true; e1.wall = 2;
-        m_doc.features.push_back(e1);
-        Feature s2 = s1;
-        s2.id = m_doc.nextId++; s2.name = "Sketch2"; s2.shapes.clear(); s2.nextShapeId = 1;
-        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {80, 0}, 30));
-        m_doc.features.push_back(s2);
-        Feature e2 = e1;
-        e2.id = m_doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.distance = 15;
-        e2.startEdge = 2; e2.startSize = 2; e2.endEdge = 1; e2.endSize = 5; e2.taper = 0; e2.shell = false;
-        m_doc.features.push_back(e2);
-        m_dirty = false;
-    }
-    if (demo4) {
-        // A name tag: plate, a raised rim made with an offset, engraved and embossed text.
-        Feature s1;
-        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
-        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
-        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-45, -15}, 90, 30, 5));
-        Shape off; off.id = s1.nextShapeId++; off.type = ShapeType::Offset; off.sourceShape = 1; off.w = 3;
-        s1.shapes.push_back(off);
-        Shape t; t.id = s1.nextShapeId++; t.type = ShapeType::Text; t.text = "Leander"; t.h = 12; t.pos = {-30, -5};
-        s1.shapes.push_back(t);
-        m_doc.features.push_back(s1);
-        Feature e1;
-        e1.id = m_doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Plate";
-        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 4;
-        m_doc.features.push_back(e1);
-        Feature e2 = e1;
-        e2.id = m_doc.nextId++; e2.name = "Rim"; e2.shapeId = 2; e2.distance = 6;
-        m_doc.features.push_back(e2);
-        Feature e3 = e1;
-        e3.id = m_doc.nextId++; e3.name = "Letters"; e3.shapeId = 3; e3.distance = 6;
-        m_doc.features.push_back(e3);
-        m_dirty = false;
-    }
-    if (demo5) {
-        // A loft from a square base to a round top, on a plate.
-        Feature s1;
-        s1.id = m_doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
-        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
-        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-20, -20}, 40, 40, 0));
-        m_doc.features.push_back(s1);
-        Feature s2 = s1;
-        s2.id = m_doc.nextId++; s2.name = "Sketch2"; s2.shapes.clear(); s2.nextShapeId = 1;
-        s2.planeOffset = 40; s2.plane.origin = {0, 40, 0};
-        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 15));
-        m_doc.features.push_back(s2);
-        Feature l1;
-        l1.id = m_doc.nextId++; l1.type = FeatureType::Loft; l1.name = "Loft1";
-        l1.sketchId = s1.id; l1.shapeId = 1; l1.sketchId2 = s2.id; l1.shapeId2 = 1;
-        m_doc.features.push_back(l1);
-        m_dirty = false;
-    }
+    if (demoNo) { m_doc = makeDemo(demoNo); m_dirty = false; }
     if (!openPath.empty()) {
         std::ifstream in(openPath, std::ios::binary);
         std::stringstream ss;

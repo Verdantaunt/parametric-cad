@@ -1,0 +1,245 @@
+// Built-in example parts. Used for screenshots (--demo, --demo2 ...) and by the self-check (--check),
+// which builds every one of them and compares the result with tests/expected.txt.
+
+#include "Demos.h"
+
+Shape makeRect(int id, Vector2 pos, float w, float h, float r) {
+    Shape s;
+    s.id = id; s.type = ShapeType::Rect; s.pos = pos; s.w = w; s.h = h; s.radius = r;
+    return s;
+}
+
+Shape makeCircle(int id, Vector2 c, float d) {
+    Shape s;
+    s.id = id; s.type = ShapeType::Circle; s.pos = c; s.diameter = d;
+    return s;
+}
+
+Document makeDemo(int n) {
+    Document doc;
+    if (n == 1) {
+        // A plate with rounded corners and two holes, a boss on top, and a hole through the boss.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-45, -30}, 90, 60, 8));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {-32, -17}, 6));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {32, 17}, 6));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 6;
+        doc.features.push_back(e1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 6, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true;
+        s2.attachFeature = e1.id;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 30));
+        doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.shapeId = 1; e2.distance = 14;
+        doc.features.push_back(e2);
+        Feature s3;
+        s3.id = doc.nextId++; s3.type = FeatureType::Sketch; s3.name = "Sketch3";
+        s3.plane = planeFromFace({0, 20, 0}, {0, 1, 0}); s3.planeName = "Face"; s3.hidden = true;
+        s3.attachFeature = e2.id;
+        s3.shapes.push_back(makeCircle(s3.nextShapeId++, {0, 0}, 16));
+        doc.features.push_back(s3);
+        Feature e3 = e1;
+        e3.id = doc.nextId++; e3.name = "Extrude3"; e3.sketchId = s3.id; e3.shapeId = 1; e3.distance = -12; e3.cut = true;
+        doc.features.push_back(e3);
+    }
+    if (n == 2) {
+        // Flange: a hex plate, a slot cut, a ring of holes (circular pattern), mirrored lugs.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        Shape hex; hex.id = s1.nextShapeId++; hex.type = ShapeType::Polygon; hex.diameter = 80; hex.sides = 6; hex.radius = 4;
+        s1.shapes.push_back(hex);
+        Shape slot; slot.id = s1.nextShapeId++; slot.type = ShapeType::Slot; slot.pos = {-12, 0}; slot.pos2 = {12, 0}; slot.diameter = 10;
+        s1.shapes.push_back(slot);
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
+        e1.sketchId = s1.id; e1.shapeId = hex.id; e1.distance = 8;
+        doc.features.push_back(e1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 8, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true; s2.attachFeature = e1.id;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 26}, 6));
+        doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.shapeId = 1; e2.distance = -8; e2.cut = true;
+        doc.features.push_back(e2);
+        Feature p1;
+        p1.id = doc.nextId++; p1.type = FeatureType::Pattern; p1.name = "Pattern1";
+        p1.sourceId = e2.id; p1.circular = true; p1.count = 6; p1.angle = 360; p1.direction = 2;
+        doc.features.push_back(p1);
+        Feature s3;
+        s3.id = doc.nextId++; s3.type = FeatureType::Sketch; s3.name = "Sketch3";
+        s3.plane = topPlane(); s3.planeName = "Top"; s3.hidden = true;
+        s3.shapes.push_back(makeRect(s3.nextShapeId++, {30, -8}, 24, 16, 3));
+        doc.features.push_back(s3);
+        Feature e3 = e1;
+        e3.id = doc.nextId++; e3.name = "Extrude3"; e3.sketchId = s3.id; e3.shapeId = 1; e3.distance = 4;
+        doc.features.push_back(e3);
+        Feature m1;
+        m1.id = doc.nextId++; m1.type = FeatureType::Mirror; m1.name = "Mirror1"; m1.sourceId = e3.id; m1.direction = 2;
+        doc.features.push_back(m1);
+    }
+    if (n == 3) {
+        // A rounded, tapered, hollow box with a chamfered lid lip.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-40, -25}, 80, 50, 10));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Extrude1";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 30;
+        e1.startEdge = 1; e1.startSize = 4; e1.taper = 3; e1.shell = true; e1.wall = 2;
+        doc.features.push_back(e1);
+        Feature s2 = s1;
+        s2.id = doc.nextId++; s2.name = "Sketch2"; s2.shapes.clear(); s2.nextShapeId = 1;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {80, 0}, 30));
+        doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Extrude2"; e2.sketchId = s2.id; e2.distance = 15;
+        e2.startEdge = 2; e2.startSize = 2; e2.endEdge = 1; e2.endSize = 5; e2.taper = 0; e2.shell = false;
+        doc.features.push_back(e2);
+    }
+    if (n == 4) {
+        // A name tag: plate, a raised rim made with an offset, engraved and embossed text.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-45, -15}, 90, 30, 5));
+        Shape off; off.id = s1.nextShapeId++; off.type = ShapeType::Offset; off.sourceShape = 1; off.w = 3;
+        s1.shapes.push_back(off);
+        Shape t; t.id = s1.nextShapeId++; t.type = ShapeType::Text; t.text = "Leander"; t.h = 12; t.pos = {-30, -5};
+        s1.shapes.push_back(t);
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Plate";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 4;
+        doc.features.push_back(e1);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Rim"; e2.shapeId = 2; e2.distance = 6;
+        doc.features.push_back(e2);
+        Feature e3 = e1;
+        e3.id = doc.nextId++; e3.name = "Letters"; e3.shapeId = 3; e3.distance = 6;
+        doc.features.push_back(e3);
+    }
+    if (n == 5) {
+        // A loft from a square base to a round top, on a plate.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-20, -20}, 40, 40, 0));
+        doc.features.push_back(s1);
+        Feature s2 = s1;
+        s2.id = doc.nextId++; s2.name = "Sketch2"; s2.shapes.clear(); s2.nextShapeId = 1;
+        s2.planeOffset = 40; s2.plane.origin = {0, 40, 0};
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 15));
+        doc.features.push_back(s2);
+        Feature l1;
+        l1.id = doc.nextId++; l1.type = FeatureType::Loft; l1.name = "Loft1";
+        l1.sketchId = s1.id; l1.shapeId = 1; l1.sketchId2 = s2.id; l1.shapeId2 = 1;
+        doc.features.push_back(l1);
+    }
+    if (n == 6) {
+        // A turned spool (revolve) on a plate with a counterbored hole and rounded top edges.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-30, -30}, 60, 60, 0));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Plate";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 10;
+        doc.features.push_back(e1);
+        Feature f1;
+        f1.id = doc.nextId++; f1.type = FeatureType::EdgeFillet; f1.name = "Fillet1"; f1.edgeSize = 3;
+        f1.edges.push_back({{-30, 10, 30}, {30, 10, 30}, {0, 1, 0}, {0, 0, 1}, false});
+        f1.edges.push_back({{-30, 10, -30}, {30, 10, -30}, {0, 1, 0}, {0, 0, -1}, false});
+        doc.features.push_back(f1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 10, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true;
+        s2.attachFeature = e1.id;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {18, 18}, 6));
+        doc.features.push_back(s2);
+        Feature h1;
+        h1.id = doc.nextId++; h1.type = FeatureType::Hole; h1.name = "Hole1";
+        h1.sketchId = s2.id; h1.shapeId = 1; h1.holeType = 1; h1.holeD2 = 11; h1.holeDepth2 = 4;
+        doc.features.push_back(h1);
+        Feature s3;
+        s3.id = doc.nextId++; s3.type = FeatureType::Sketch; s3.name = "Sketch3";
+        s3.plane = frontPlane(); s3.planeName = "Front"; s3.hidden = true;
+        Shape prof; prof.id = s3.nextShapeId++; prof.type = ShapeType::Polyline; prof.closed = true;
+        prof.pts = {{5, 10}, {15, 10}, {15, 14}, {8, 14}, {8, 30}, {15, 30}, {15, 34}, {5, 34}};
+        prof.bulges.assign(prof.pts.size(), 0.0f);
+        s3.shapes.push_back(prof);
+        doc.features.push_back(s3);
+        Feature r1;
+        r1.id = doc.nextId++; r1.type = FeatureType::Revolve; r1.name = "Revolve1";
+        r1.sketchId = s3.id; r1.shapeId = 1; r1.axis = 1; r1.angle = 360;
+        doc.features.push_back(r1);
+    }
+    if (n == 7) {
+        // A threaded M8 bolt and a nut as a second body.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {0, 0}, 8));
+        Shape hex; hex.id = s1.nextShapeId++; hex.type = ShapeType::Polygon; hex.pos = {25, 0}; hex.diameter = 15; hex.sides = 6;
+        s1.shapes.push_back(hex);
+        Shape hole = makeCircle(s1.nextShapeId++, {25, 0}, 8); hole.construction = true;
+        s1.shapes.push_back(hole);
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Rod";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 20;
+        doc.features.push_back(e1);
+        Feature t1;
+        t1.id = doc.nextId++; t1.type = FeatureType::Thread; t1.name = "Thread1";
+        t1.sketchId = s1.id; t1.shapeId = 1; t1.distance = 16; t1.pitch = 1.25f; t1.holeFlip = true;
+        doc.features.push_back(t1);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Nut"; e2.shapeId = 2; e2.distance = 6.5f; e2.body = 2;
+        doc.features.push_back(e2);
+        Feature t2 = t1;
+        t2.id = doc.nextId++; t2.name = "Thread2"; t2.shapeId = 3; t2.distance = 6.5f; t2.threadInside = true; t2.body = 2;
+        doc.features.push_back(t2);
+    }
+    if (n == 8) {
+        // Two bodies: a socket cut with a kept plug (Combine), and a lid joined onto a box (Joint), then moved.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-20, -15}, 40, 30, 4));
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {40, -10}, 20, 20, 0));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Box";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 20;
+        doc.features.push_back(e1);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Plug"; e2.shapeId = 2; e2.distance = 30; e2.body = 2;
+        doc.features.push_back(e2);
+        Feature j1;
+        j1.id = doc.nextId++; j1.type = FeatureType::Joint; j1.name = "Joint1"; j1.body = 2; j1.distance = -8;
+        j1.edges.push_back({{50, 0, 0}, {}, {0, -1, 0}, {}, false});   // the plug's bottom face
+        j1.edges.push_back({{0, 20, 0}, {}, {0, 1, 0}, {}, false});    // the box's top face
+        doc.features.push_back(j1);
+        Feature c1;
+        c1.id = doc.nextId++; c1.type = FeatureType::Combine; c1.name = "Combine1";
+        c1.body = 1; c1.sourceId = 2; c1.combineOp = 1; c1.keepTool = true;
+        doc.features.push_back(c1);
+        Feature m1;
+        m1.id = doc.nextId++; m1.type = FeatureType::Move; m1.name = "Move1"; m1.body = 1;
+        m1.moveAxis = 1; m1.angle = 90; m1.move = {0, 0, 0};
+        doc.features.push_back(m1);
+    }
+    return doc;
+}

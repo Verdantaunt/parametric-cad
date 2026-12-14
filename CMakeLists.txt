@@ -45,6 +45,9 @@ embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/Inter-SemiBold.ttf font_semibold ${C
 add_executable(ParametricCAD
     src/main.cpp
     src/App.cpp
+    src/Demos.cpp
+    src/Check.cpp
+    src/Console.cpp
     src/AppDraw.cpp
     src/Document.cpp
     src/Modeler.cpp

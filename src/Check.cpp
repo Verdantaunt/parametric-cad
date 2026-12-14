@@ -1,0 +1,164 @@
+#include "Check.h"
+#include "Demos.h"
+#include "Modeler.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace {
+
+struct Stats {
+    double volume = 0;
+    size_t tris = 0;
+    int    bodies = 0;
+    int    openEdges = 0;      // edges used by an odd number of triangles (0 = watertight)
+    int    touchingEdges = 0;  // edges where two pieces of the solid touch (allowed, but noted)
+    std::vector<std::string> errors;
+};
+
+Stats measure(Document doc) {
+    Stats st;
+    std::string perr = applyParameters(doc);
+    if (!perr.empty()) st.errors.push_back("parameters: " + perr);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    for (size_t i = 0; i < r.errors.size(); i++)
+        if (!r.errors[i].empty()) st.errors.push_back(doc.features[i].name + ": " + r.errors[i]);
+    st.tris = r.tris.size();
+    st.bodies = (int)r.bodyIds.size();
+    // Join corners that sit at exactly the same spot, then count how many triangles use each edge.
+    // Bodies are welded separately: two bodies may touch without being one solid.
+    for (size_t b = 0; b < r.bodyTris.size(); b++) {
+        std::map<std::tuple<float, float, float>, int> ids;
+        std::map<std::pair<int, int>, int> edgeUse;
+        auto id = [&](Vector3 p) {
+            auto key = std::make_tuple(p.x, p.y, p.z);  // the mesh shares corners exactly
+            auto it = ids.find(key);
+            if (it != ids.end()) return it->second;
+            int n = (int)ids.size();
+            ids[key] = n;
+            return n;
+        };
+        for (size_t t = r.bodyTris[b].first; t < r.bodyTris[b].second; t++) {
+            const Triangle3& tr = r.tris[t];
+            Vector3 a = tr.a, c = tr.b, d = tr.c;
+            st.volume += (a.x * (c.y * d.z - c.z * d.y) - a.y * (c.x * d.z - c.z * d.x) + a.z * (c.x * d.y - c.y * d.x)) / 6.0;
+            int i0 = id(a), i1 = id(c), i2 = id(d);
+            for (auto [u, v] : {std::pair{i0, i1}, std::pair{i1, i2}, std::pair{i2, i0}})
+                if (u != v) edgeUse[{std::min(u, v), std::max(u, v)}]++;
+        }
+        for (auto& [e, n] : edgeUse)
+            if (n % 2) st.openEdges++;          // a hole in the surface
+            else if (n > 2) st.touchingEdges++;  // two pieces touch along an edge: still a closed solid
+    }
+    return st;
+}
+
+bool readFile(const std::string& path, std::string& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+}  // namespace
+
+void attachParentConsole();  // Console.cpp
+
+int runCheck(int argc, char** argv) {
+    bool check = false, update = false;
+    std::string expectedPath = "tests/expected.txt";
+    std::vector<std::string> files;
+    for (int i = 1; i < argc; i++) {
+        if (!std::strcmp(argv[i], "--check")) check = true;
+        else if (!std::strcmp(argv[i], "--update")) update = true;
+        else if (!std::strcmp(argv[i], "--expected") && i + 1 < argc) expectedPath = argv[++i];
+        else if (argv[i][0] != '-') files.push_back(argv[i]);
+    }
+    if (!check) return -1;
+    attachParentConsole();
+
+    // expected.txt: one "name volume" per line; '#' starts a comment
+    std::map<std::string, double> expected;
+    {
+        std::string text;
+        if (readFile(expectedPath, text)) {
+            std::istringstream in(text);
+            std::string line;
+            while (std::getline(in, line)) {
+                if (line.empty() || line[0] == '#') continue;
+                std::istringstream ls(line);
+                std::string name;
+                double v;
+                if (ls >> name >> v) expected[name] = v;
+            }
+        } else if (!update) {
+            std::printf("note: %s not found, volumes are not compared\n", expectedPath.c_str());
+        }
+    }
+
+    std::vector<std::pair<std::string, Document>> parts;
+    for (int n = 1; n <= kDemoCount; n++) parts.push_back({"demo" + std::to_string(n), makeDemo(n)});
+    int failures = 0;
+    for (const std::string& f : files) {
+        std::string text, err;
+        Document d;
+        std::string name = f.substr(f.find_last_of("/\\") + 1);
+        if (!readFile(f, text) || !loadDocument(text, d, err)) {
+            std::printf("FAIL %-24s could not open: %s\n", name.c_str(), err.empty() ? "no such file" : err.c_str());
+            failures++;
+            continue;
+        }
+        parts.push_back({name, d});
+    }
+
+    std::ostringstream newExpected;
+    newExpected << "# Volumes (mm^3) of the parts checked by `ParametricCAD --check`.\n"
+                   "# Made by `ParametricCAD --check --update`; re-run that when a change is meant to alter a part.\n";
+    for (auto& [name, doc] : parts) {
+        Stats st = measure(doc);
+        std::vector<std::string> problems = st.errors;
+        if (st.tris == 0) problems.push_back("the part is empty");
+        if (st.openEdges) problems.push_back(std::to_string(st.openEdges) + " open edges (not watertight)");
+        {  // save and open again: the file must give the same part
+            Document again;
+            std::string err;
+            if (!loadDocument(saveDocument(doc), again, err)) problems.push_back("could not open its own saved file: " + err);
+            else if (std::fabs(measure(again).volume - st.volume) > 1e-3 * std::max(1.0, std::fabs(st.volume)))
+                problems.push_back("saving and opening again changes the part");
+        }
+        auto it = expected.find(name);
+        if (!update && it != expected.end()) {
+            double tol = std::max(0.5, std::fabs(it->second) * 0.005);
+            if (std::fabs(st.volume - it->second) > tol) {
+                char buf[128];
+                std::snprintf(buf, sizeof buf, "volume %.1f, expected %.1f", st.volume, it->second);
+                problems.push_back(buf);
+            }
+        }
+        std::printf("%s %-24s %2d bodies %8zu triangles %12.1f mm3\n", problems.empty() ? "ok  " : "FAIL",
+                    name.c_str(), st.bodies, st.tris, st.volume);
+        for (const std::string& p : problems) std::printf("       - %s\n", p.c_str());
+        if (st.touchingEdges) std::printf("       note: %d edges where two pieces touch\n", st.touchingEdges);
+        if (!problems.empty()) failures++;
+        char line[160];
+        std::snprintf(line, sizeof line, "%s %.2f\n", name.c_str(), st.volume);
+        newExpected << line;
+    }
+    if (update) {
+        std::ofstream out(expectedPath, std::ios::binary);
+        out << newExpected.str();
+        std::printf("wrote %s\n", expectedPath.c_str());
+    }
+    std::printf("%d of %zu parts failed\n", failures, parts.size());
+    return failures ? 1 : 0;
+}

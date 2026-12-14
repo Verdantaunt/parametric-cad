@@ -1,0 +1,10 @@
+# Volumes (mm^3) of the parts checked by `ParametricCAD --check`.
+# Made by `ParametricCAD --check --update`; re-run that when a change is meant to alter a part.
+demo1 39204.51
+demo2 31756.45
+demo3 29843.47
+demo4 15258.73
+demo5 30887.80
+demo6 42200.64
+demo7 1512.75
+demo8 32521.36

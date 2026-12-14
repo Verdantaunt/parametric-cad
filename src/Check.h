@@ -1,0 +1,8 @@
+#pragma once
+// Self-check without a window: builds the built-in example parts and any .pcad files given, and
+// checks that every feature builds, every body is watertight and the volumes match tests/expected.txt.
+//
+//   ParametricCAD --check [--expected FILE] [--update] [part.pcad ...]
+//
+// Returns the exit code (0 = all fine), or -1 when the arguments don't ask for a check.
+int runCheck(int argc, char** argv);

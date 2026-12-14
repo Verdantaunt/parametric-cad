@@ -41,8 +41,13 @@ jobs:
             fi
           done
 
+  check:
+    if: ${{ !inputs.notes_only }}
+    uses: ./.github/workflows/check.yml
+
   windows-exe:
     if: ${{ !inputs.notes_only }}
+    needs: check   # no release if the self-check fails
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

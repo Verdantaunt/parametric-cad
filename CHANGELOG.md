@@ -4,6 +4,23 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.31.0
+
+**Self-check, so updates stop breaking things**
+
+- Nothing new to click this time. Instead, every change to the program is now tested automatically on GitHub before a release is built: eight example parts (plates with holes, a flange, a hollow box, a name tag, a loft, a spool with a counterbored hole and fillets, a bolt with a nut, and two bodies joined and combined) are built from scratch, checked for leaks and compared with their known volume. Saving and opening each one again must give exactly the same part. If anything is off, there is no release.
+- You can run it yourself from a command prompt: `ParametricCAD.exe --check`. Add your own .pcad files to the end of that line to check them too.
+- More example parts to open from the command line: `--demo6`, `--demo7` and `--demo8`.
+
+**Try this (15 minutes)**
+
+1. Open the program, draw a rectangle (`R`) with a circle inside (`C`), extrude it (`E`) and export STL (`Ctrl+E`). Open the STL in your slicer.
+2. Put a sketch on the top face, draw a circle and use **Thread** on it (after extruding it into a rod).
+3. Make a second body (Body → New body in the extrude dialog), then use **Joint** to snap it onto the first one.
+4. Save, close and open the file again. Change a number in the timeline and see that everything follows.
+
+Anything that breaks or feels wrong goes to the top of the list.
+
 ## v0.30.0
 
 **Joints: put bodies together**
