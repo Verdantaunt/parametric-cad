@@ -371,6 +371,8 @@ void App::rebuild() {
     updateAttachedPlanes(m_doc);
     g_previewShell = editingFaces() ? m_featureId : -1;
     m_build = buildModel(m_doc);
+    for (auto& [id, plane] : m_build.sketchPlanes)
+        if (Feature* s = m_doc.find(id)) s->plane = plane;
     // Joints follow their faces: remember where the faces are now, so the next change starts from there.
     for (auto& [id, faces] : m_build.jointFaces)
         if (Feature* j = m_doc.find(id); j && j->edges.size() >= 2) {

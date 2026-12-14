@@ -806,7 +806,7 @@ static void axisRotation(Vector3 k, double deg, double R[3][3]) {
 // When an earlier feature changes size, the face moves. refindFace looks through the flat faces of
 // the solid that point the same way and picks the one the old centre still lies over (the nearest
 // such plane), or else the one whose centre is closest. Its current centre is returned in `p`.
-static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n) {
+static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n, float* offsetOut = nullptr, float* scoreOut = nullptr) {
     manifold::MeshGL mesh = solid.GetMeshGL();
     size_t nTri = mesh.triVerts.size() / 3;
     auto vert = [&](uint32_t i) {
@@ -871,6 +871,8 @@ static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n) {
     }
     if (best < 0) return false;
     p = Vector3Scale(faces[best].sum, 1 / faces[best].area);
+    if (offsetOut) *offsetOut = faces[best].offset;
+    if (scoreOut) *scoreOut = bestScore;
     return true;
 }
 
@@ -956,7 +958,8 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     return cut;
 }
 
-BuildResult buildModel(const Document& doc) {
+BuildResult buildModel(const Document& original) {
+    Document doc = original;  // a copy: sketches on faces are moved along with their faces below
     BuildResult r;
     r.errors.resize(doc.features.size());
     std::map<int, Manifold> bodies;  // body number -> its solid
@@ -977,7 +980,30 @@ BuildResult buildModel(const Document& doc) {
     };
     for (size_t i = 0; i < doc.features.size(); i++) {
         const Feature& f = doc.features[i];
-        if (f.type == FeatureType::Sketch) continue;
+        if (f.type == FeatureType::Sketch) {
+            // A sketch on a flat face that isn't an extrude end follows that face when it moves
+            // (for example a side face of a box that got wider): slide the sketch along its normal.
+            if (f.planeName != "Face" || f.attachFeature >= 0) continue;
+            Feature& sk = doc.features[i];
+            Vector3 n = Vector3Normalize(sk.plane.n);
+            Vector3 onFace = Vector3Subtract(sk.plane.origin, Vector3Scale(n, sk.planeOffset));
+            float bestScore = 0, bestOffset = 0;
+            bool found = false;
+            for (auto& [id, body] : bodies) {
+                if (body.IsEmpty()) continue;
+                Vector3 q = onFace;
+                float off = 0, score = 0;
+                if (refindFace(body, q, n, &off, &score) && (!found || score < bestScore)) {
+                    found = true; bestScore = score; bestOffset = off;
+                }
+            }
+            if (!found || bestScore >= 1e6f) continue;  // the face isn't under the sketch any more: leave it
+            float shift = bestOffset - Vector3DotProduct(onFace, n);
+            if (std::fabs(shift) < 1e-5f) continue;
+            sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(n, shift));
+            r.sketchPlanes[sk.id] = sk.plane;
+            continue;
+        }
         if (f.type == FeatureType::Combine) {
             auto t = bodies.find(std::max(1, f.body));
             auto s = bodies.find(f.sourceId);

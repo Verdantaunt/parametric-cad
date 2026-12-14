@@ -98,6 +98,41 @@ int checkJointFollows() {
     return ok ? 0 : 1;
 }
 
+// A sketch on a side face must move with that face: a boss on the +X side of a box stays
+// attached (no gap, no overlap) when the box gets wider.
+int checkSketchFollows() {
+    auto make = [](float width) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-20, -20}, width, 40, 0));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Box";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 30;
+        doc.features.push_back(e1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({20, 15, 0}, {1, 0, 0}); s2.planeName = "Face"; s2.hidden = true;  // made when 40 wide
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 10));
+        doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Boss"; e2.sketchId = s2.id; e2.distance = 10;
+        doc.features.push_back(e2);
+        return doc;
+    };
+    Document doc = make(70);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    float maxX = -1e9f;
+    for (const Triangle3& tr : r.tris)
+        for (Vector3 v : {tr.a, tr.b, tr.c}) maxX = std::max(maxX, v.x);
+    bool ok = r.bodyIds.size() == 1 && std::fabs(maxX - 60) < 0.01f;  // box to x = 50, boss 10 more
+    std::printf("%s %-24s boss ends at x %.2f (want 60)\n", ok ? "ok  " : "FAIL", "sketch-follows-face", maxX);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -188,6 +223,7 @@ int runCheck(int argc, char** argv) {
         std::printf("wrote %s\n", expectedPath.c_str());
     }
     failures += checkJointFollows();
+    failures += checkSketchFollows();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }
