@@ -518,6 +518,15 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Text:
         p.line(5, 5, 19, 5); p.line(12, 5, 12, 20); p.line(9, 20, 15, 20); p.line(5, 5, 5, 8); p.line(19, 5, 19, 8);
         break;
+    case Icon::Project: {
+        // a face up high, dropped (arrows) onto the sketch line below
+        p.line(5, 6, 19, 6); p.line(5, 6, 8, 3); p.line(19, 6, 22, 3); p.line(8, 3, 22, 3);
+        Pen b = p; b.c = blue;
+        b.line(4, 20, 20, 20);
+        p.line(9, 9, 9, 16); p.line(7, 14, 9, 16); p.line(11, 14, 9, 16);
+        p.line(15, 9, 15, 16); p.line(13, 14, 15, 16); p.line(17, 14, 15, 16);
+        break;
+    }
     case Icon::Offset: {
         p.rect(8, 8, 8, 8);
         Pen b = p; b.c = blue;

@@ -52,7 +52,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project };
 
 class App {
 public:
@@ -197,6 +197,10 @@ private:
     std::vector<SketchConstraint> m_lineCons;
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;
+    int                  m_projTri = -1;                    // Project tool: face under the mouse
+    std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
+    std::vector<std::vector<Vector3>> faceLoops(int tri) const;
+    void                 projectFace();
     int                  m_hoverFace = -1;   // triangle of m_edgeBuild under the mouse
     int                  m_relShape = -1, m_relSeg = -1;     // equal/parallel: first line picked
     ConstraintType       m_relType = ConstraintType::Equal;  // rules picked up while drawing (typed lengths, flat/upright lines)

@@ -8,12 +8,15 @@
 #include "raymath.h"
 #include "rlgl.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <set>
 #include <sstream>
 
 // ---------------------------------------------------------------------------
@@ -497,6 +500,8 @@ void App::rebuild() {
     updateAttachedPlanes(m_doc);
     g_previewShell = editingFaces() ? m_featureId : -1;
     m_build = buildModel(m_doc);
+    m_projTri = -1;  // triangle numbers change with the mesh
+    m_projLoops.clear();
     uploadPart(m_part, m_build.tris, m_shader);
 }
 
@@ -1062,6 +1067,104 @@ void App::sketchClick() {
     sketchCommit(false);
 }
 
+// The outline of the flat face that triangle `tri` belongs to: every loop of edges that only one of
+// the face's triangles uses. The first loop is the outer one (the longest).
+std::vector<std::vector<Vector3>> App::faceLoops(int tri) const {
+    const auto& T = m_build.tris;
+    const Triangle3& seed = T[tri];
+    Vector3 n = seed.normal;
+    float off = Vector3DotProduct(seed.a, n);
+    auto key = [](Vector3 p) {
+        return std::to_string(std::lround(p.x * 1000)) + "," + std::to_string(std::lround(p.y * 1000)) + "," + std::to_string(std::lround(p.z * 1000));
+    };
+    // all triangles on the same plane...
+    std::vector<int> onPlane;
+    for (size_t k = 0; k < T.size(); k++)
+        if (Vector3DotProduct(T[k].normal, n) > 0.999f && std::fabs(Vector3DotProduct(T[k].a, n) - off) < 1e-3f) onPlane.push_back((int)k);
+    // ...that connect to the seed through shared edges
+    std::map<std::string, std::vector<int>> byEdge;
+    auto edgeKey = [&](Vector3 p, Vector3 q) { std::string a = key(p), b = key(q); return a < b ? a + "|" + b : b + "|" + a; };
+    for (int k : onPlane) {
+        const Triangle3& t = T[k];
+        byEdge[edgeKey(t.a, t.b)].push_back(k);
+        byEdge[edgeKey(t.b, t.c)].push_back(k);
+        byEdge[edgeKey(t.c, t.a)].push_back(k);
+    }
+    std::set<int> face{tri};
+    std::vector<int> todo{tri};
+    while (!todo.empty()) {
+        const Triangle3& t = T[todo.back()];
+        todo.pop_back();
+        for (auto [p, q] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}})
+            for (int o : byEdge[edgeKey(p, q)])
+                if (face.insert(o).second) todo.push_back(o);
+    }
+    // boundary edges, kept in the triangles' winding so loops chain head to tail
+    std::map<std::string, std::pair<Vector3, Vector3>> next;  // start point key -> edge
+    for (int k : face) {
+        const Triangle3& t = T[k];
+        for (auto [p, q] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}}) {
+            int users = 0;
+            for (int o : byEdge[edgeKey(p, q)]) users += face.count(o) ? 1 : 0;
+            if (users == 1) next[key(p)] = {p, q};
+        }
+    }
+    std::vector<std::vector<Vector3>> loops;
+    while (!next.empty()) {
+        std::vector<Vector3> loop;
+        auto it = next.begin();
+        std::string start = it->first;
+        std::string at = start;
+        for (size_t guard = 0; guard < 100000; guard++) {
+            auto e = next.find(at);
+            if (e == next.end()) break;
+            loop.push_back(e->second.first);
+            at = key(e->second.second);
+            next.erase(e);
+            if (at == start) break;
+        }
+        if (loop.size() >= 3) loops.push_back(loop);
+    }
+    std::sort(loops.begin(), loops.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
+    return loops;
+}
+
+void App::projectFace() {
+    Feature* sk = currentSketch();
+    if (!sk) return;
+    if (m_projTri < 0 || m_projLoops.empty()) { message("Click a flat face of the part to copy its outline"); return; }
+    beginChange();
+    int added = 0;
+    for (const auto& loop : m_projLoops) {
+        Polygon2 pts;
+        for (Vector3 p : loop) {
+            Vector2 q = sk->plane.to2D(p);
+            if (!pts.empty() && Vector2Distance(q, pts.back()) < 1e-3f) continue;
+            pts.push_back(q);
+        }
+        // drop points in the middle of straight runs
+        for (size_t i = 0; pts.size() > 3 && i < pts.size();) {
+            Vector2 a = pts[(i + pts.size() - 1) % pts.size()], b = pts[i], c = pts[(i + 1) % pts.size()];
+            Vector2 u = Vector2Subtract(b, a), v = Vector2Subtract(c, b);
+            float cross = u.x * v.y - u.y * v.x;
+            if (std::fabs(cross) < 1e-4f * Vector2Length(u) * Vector2Length(v) + 1e-9f && Vector2DotProduct(u, v) > 0) pts.erase(pts.begin() + i);
+            else i++;
+        }
+        if (pts.size() < 3 || std::fabs(signedArea(pts)) < 1e-4f) continue;  // the face is edge-on to the sketch
+        Shape s;
+        s.type   = ShapeType::Polyline;
+        s.closed = true;
+        s.pts    = pts;
+        s.id     = sk->nextShapeId++;
+        sk->shapes.push_back(s);
+        added++;
+    }
+    if (!added) { message("That face is edge-on to this sketch, so there is nothing to copy"); return; }
+    m_dirty = true;
+    rebuild();
+    message(added == 1 ? "Copied the face outline into the sketch" : "Copied the face outline (with its holes) into the sketch");
+}
+
 void App::sketchCommit(bool fromEnter) {
     Feature* sk = currentSketch();
     if (!sk) return;
@@ -1194,6 +1297,9 @@ void App::sketchCommit(bool fromEnter) {
         addShape(s);
         return;
     }
+    case SketchTool::Project:
+        if (!fromEnter) projectFace();
+        return;
     case SketchTool::Text: {
         if (fromEnter) return;
         Shape s;
@@ -1346,6 +1452,20 @@ void App::updateHover() {
     case Mode::Sketch:
         if (m_tool == SketchTool::Select)
             if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouseRaw2D);
+        if (m_tool == SketchTool::Project) {
+            int best = -1;
+            float bestD = 1e30f;
+            for (size_t k = 0; k < m_build.tris.size(); k++) {
+                const Triangle3& t = m_build.tris[k];
+                RayCollision c = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
+                if (!c.hit) c = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
+                if (c.hit && c.distance < bestD) { bestD = c.distance; best = (int)k; }
+            }
+            if (best != m_projTri) {
+                m_projTri = best;
+                m_projLoops = best >= 0 ? faceLoops(best) : std::vector<std::vector<Vector3>>{};
+            }
+        }
         break;
     case Mode::Measure: {
         Vector2 mouse = GetMousePosition();
@@ -1531,6 +1651,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_O)) setSketchTool(SketchTool::Slot);
         if (IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Polygon);
         if (IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Text);
+        if (IsKeyPressed(KEY_J)) setSketchTool(SketchTool::Project);
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter) finishSketch();

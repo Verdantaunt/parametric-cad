@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.17.0
+
+**Project: copy a face into your sketch**
+
+- New **Project** tool in the sketch ribbon (shortcut **J**). Hover the part and the outline of the flat face under the mouse lights up orange; click to copy that outline into the sketch as line shapes. Holes in the face come along as their own shapes.
+  - Use it to build on what is already there: draw a lid that matches a box, extrude a boss from the exact shape of a face, or cut a pocket that follows an edge.
+  - The copy is flattened onto the sketch plane, so you can project a face from any height. Faces seen edge-on are skipped.
+  - Curved edges come through as many short lines. The copied shapes are normal lines, so you can move or delete them like anything else.
+
 ## v0.16.0
 
 **Fillet and chamfer inside corners**
