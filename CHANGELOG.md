@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.27.0
+
+**Spline curves**
+
+- New **Spline** tool in the sketch (`W`, or SKETCH → CREATE). Click points and a smooth curve runs through every one of them, no tangent handles to fiddle with.
+  - Click the first point again to close the spline: it becomes a profile you can extrude, revolve, cut and so on, like any other closed shape.
+  - Press `Enter` to keep it open, for example as a sweep path.
+- Select a spline to move its points by typing numbers in the panel. Splines are saved in the .pcad file.
+- Sketch fillet and constraints skip splines (they are already smooth).
+
 ## v0.26.0
 
 **Screw threads**

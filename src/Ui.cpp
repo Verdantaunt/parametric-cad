@@ -518,6 +518,13 @@ void icon(Icon which, Rectangle r, Color c) {
     case Icon::Text:
         p.line(5, 5, 19, 5); p.line(12, 5, 12, 20); p.line(9, 20, 15, 20); p.line(5, 5, 5, 8); p.line(19, 5, 19, 8);
         break;
+    case Icon::Spline: {
+        // an S curve through three dots
+        p.arc(8, 12, 5, 180, 360); p.arc(16, 12, 5, 0, 180);
+        Pen b = p; b.c = blue;
+        b.rect(2, 11, 2, 2); b.rect(11, 11, 2, 2); b.rect(20, 11, 2, 2);
+        break;
+    }
     case Icon::Thread: {
         // a bolt: slanted thread lines between two upright sides
         p.line(7, 3, 7, 21); p.line(17, 3, 17, 21);

@@ -57,6 +57,7 @@ struct Shape {
     std::vector<Vector2> pts;
     bool                 closed = false;
     bool                 construction = false;  // a helper line: drawn dashed, never a profile or a hole
+    bool                 spline = false;        // a smooth curve through the points instead of straight lines
     std::vector<float>   bulges;
     std::vector<SketchConstraint> cons;  // rules the points are moved to satisfy  // per segment: 0 = straight line, otherwise an arc (see Geometry.h)
     // Rect: corner + size. Circle/Polygon: centre in pos. Slot: the two end centres pos, pos2.

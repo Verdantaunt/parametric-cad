@@ -273,3 +273,34 @@ float threePointBulge(Vector2 a, Vector2 b, Vector2 m) {
     float bulge = std::tan(sweep / 4);
     return cross < 0 ? bulge : -bulge;  // a point to the right of the chord means counter-clockwise
 }
+
+Polygon2 splinePoints(const Polygon2& pts, bool closed) {
+    size_t n = pts.size();
+    if (n < 3) return pts;
+    auto at = [&](long i) {
+        if (closed) return pts[((i % (long)n) + n) % n];
+        if (i < 0) return Vector2Add(pts[0], Vector2Subtract(pts[0], pts[1]));                  // mirror past the ends
+        if (i >= (long)n) return Vector2Add(pts[n - 1], Vector2Subtract(pts[n - 1], pts[n - 2]));
+        return pts[i];
+    };
+    const int steps = 16;
+    Polygon2 out;
+    long segs = closed ? (long)n : (long)n - 1;
+    for (long i = 0; i < segs; i++) {
+        Vector2 p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+        // centripetal parameterisation: no loops or cusps on uneven spacing
+        auto knot = [](Vector2 a, Vector2 b) { return std::max(1e-4f, std::sqrt(Vector2Distance(a, b))); };
+        float t0 = 0, t1 = t0 + knot(p0, p1), t2 = t1 + knot(p1, p2), t3 = t2 + knot(p2, p3);
+        for (int k = 0; k < steps; k++) {
+            float t = t1 + (t2 - t1) * k / steps;
+            auto lerp = [](Vector2 a, Vector2 b, float ta, float tb, float t) {
+                return Vector2Add(Vector2Scale(a, (tb - t) / (tb - ta)), Vector2Scale(b, (t - ta) / (tb - ta)));
+            };
+            Vector2 a1 = lerp(p0, p1, t0, t1, t), a2 = lerp(p1, p2, t1, t2, t), a3 = lerp(p2, p3, t2, t3, t);
+            Vector2 b1 = lerp(a1, a2, t0, t2, t), b2 = lerp(a2, a3, t1, t3, t);
+            out.push_back(lerp(b1, b2, t1, t2, t));
+        }
+    }
+    if (!closed) out.push_back(pts[n - 1]);
+    return out;
+}

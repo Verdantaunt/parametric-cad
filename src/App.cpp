@@ -1070,6 +1070,11 @@ float App::pendingBulge(Vector2 p) const {
 }
 
 Polygon2 App::chainPreview(Vector2 p) const {
+    if (m_tool == SketchTool::Spline) {
+        Polygon2 pts = m_linePts;
+        pts.push_back(p);
+        return splinePoints(pts, false);
+    }
     Polygon2 pts = m_linePts;
     std::vector<float> b = m_lineBulges;
     if (m_tool == SketchTool::Arc && m_linePts.size() == 1 && !m_arcPending) {
@@ -1100,13 +1105,14 @@ Vector2 App::sketchPoint() {
 }
 
 void App::sketchCancel() {
-    if (m_mode == Mode::Sketch && (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) && m_linePts.size() >= 2) {
+    if (m_mode == Mode::Sketch && (m_tool == SketchTool::Line || m_tool == SketchTool::Arc || m_tool == SketchTool::Spline) && m_linePts.size() >= 2) {
         if (Feature* sk = currentSketch()) {
             beginChange();
             sk = currentSketch();
             Shape s;
             s.id  = sk->nextShapeId++;
             s.pts = m_linePts;
+            s.spline = m_tool == SketchTool::Spline;
             s.bulges = m_lineBulges;
             s.cons = m_lineCons;
             sk->shapes.push_back(s);
@@ -1325,6 +1331,22 @@ void App::sketchCommit(bool fromEnter) {
     };
 
     switch (m_tool) {
+    case SketchTool::Spline: {
+        if (fromEnter) { sketchCancel(); return; }  // Enter: keep it as an open curve
+        Vector2 p = m_mouse2D;
+        if (!m_linePts.empty() && Vector2Distance(p, m_linePts.back()) < 1e-4f) return;
+        if (m_linePts.size() >= 3 && Vector2Distance(p, m_linePts.front()) < 1e-4f) {
+            Shape s;  // back at the start: a closed, smooth outline
+            s.pts = m_linePts;
+            s.spline = true;
+            s.closed = true;
+            m_linePts.clear();
+            addShape(s);
+            return;
+        }
+        m_linePts.push_back(p);
+        return;
+    }
     case SketchTool::Line:
     case SketchTool::Arc: {
         if (m_linePts.empty()) {
@@ -1928,6 +1950,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_X)) toggleConstruction();
         if (IsKeyPressed(KEY_I)) startSketchMirror();
         if (IsKeyPressed(KEY_B)) setSketchTool(SketchTool::Dimension);
+        if (IsKeyPressed(KEY_W)) setSketchTool(SketchTool::Spline);
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
         else if (enter) finishSketch();

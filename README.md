@@ -22,6 +22,7 @@ Change any number later and everything after it rebuilds.
 | --- | --- | --- |
 | Line | `L` | Click point after point, or type a length + `Enter`. Click the start point to close the shape. |
 | Arc | `A` | While drawing lines, press `A`: the next segment curves on smoothly from the last one (`L` goes back to straight). On its own: click the start, the end, then a point the arc passes through. |
+| Spline | `W` | Click points: a smooth curve goes through all of them. Click the first point to close it into a profile you can extrude, or press `Enter` to keep it open (for sweep paths). |
 | Rectangle | `R` | Click a corner, then the opposite corner. Or type width, `Tab`, height, `Enter`. |
 | Circle | `C` | Click the centre, then the size. Or type a diameter + `Enter`. |
 | Slot | `O` | Click one end, then the other. Or type length, `Tab`, width, `Enter`. |
@@ -110,6 +111,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.24: move and turn the part, drop onto the ground
 - [x] v0.25: part colour, 3MF export
 - [x] v0.26: metric screw threads (bolt and nut)
+- [x] v0.27: spline curves in sketches
 - [ ] More than one body, assemblies
 - [ ] Slicer
 

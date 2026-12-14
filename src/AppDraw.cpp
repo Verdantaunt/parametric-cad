@@ -640,7 +640,7 @@ void App::drawInProgress() {
     Vector2 cur = sketchPoint();
     bool hasA, hasB;
     float a = typed(0, hasA), b = typed(1, hasB);
-    if ((m_tool == SketchTool::Line || m_tool == SketchTool::Arc) && !m_linePts.empty()) {
+    if ((m_tool == SketchTool::Line || m_tool == SketchTool::Arc || m_tool == SketchTool::Spline) && !m_linePts.empty()) {
         Polygon2 chain = chainPreview(cur);
         for (size_t i = 0; i + 1 < chain.size(); i++) DrawLine3D(p.to3D(chain[i], 0.05f), p.to3D(chain[i + 1], 0.05f), kHighlight);
         if (m_arcPending) DrawSphere(p.to3D(m_arcEnd, 0.05f), pixelSize() * 3, kHighlight);
@@ -901,6 +901,8 @@ void App::drawToolbar() {
     if (sketching) {
         float g = groupStart();
         if (tool(20, Icon::Line, "Line", "Line  (L)\nClick point after point. Type a length + Enter.", m_tool == SketchTool::Line)) setSketchTool(SketchTool::Line);
+        if (tool(39, Icon::Spline, "Spline", "Spline  (W)\nA smooth curve through the points you click.\nClick the first point again to close it, Enter to stop.", m_tool == SketchTool::Spline))
+            setSketchTool(SketchTool::Spline);
         if (tool(33, Icon::Arc, "Arc", "Arc  (A)\nContinues a line with a smooth curve.\nOn its own: start, end, then a point on the arc.", m_tool == SketchTool::Arc)) setSketchTool(SketchTool::Arc);
         if (tool(21, Icon::Rect, "Rectangle", "Rectangle  (R)\nTwo corners, or type width Tab height.", m_tool == SketchTool::Rect)) setSketchTool(SketchTool::Rect);
         if (tool(22, Icon::Circle, "Circle", "Circle  (C)\nCentre, then size. Type a diameter.", m_tool == SketchTool::Circle)) setSketchTool(SketchTool::Circle);
@@ -1761,8 +1763,12 @@ void App::drawPropertiesBody(float x) {
                 panelText("Positive = outward, negative = inward. Follows the original shape when it changes.", kSubtle);
                 break;
             case ShapeType::Polyline: {
-                if (s->closed && !hasArcs(*s)) panelNumber(14, "Corner radius", s->radius);
-                polylineConstraints(*s);
+                if (s->spline) {
+                    panelText("Spline: a smooth curve through the points. Edit the points below.", kSubtle);
+                } else {
+                    if (s->closed && !hasArcs(*s)) panelNumber(14, "Corner radius", s->radius);
+                    polylineConstraints(*s);
+                }
                 size_t shown = std::min<size_t>(s->pts.size(), 8);
                 for (size_t i = 0; i < shown; i++) {
                     std::string lx = "Point " + std::to_string(i + 1) + " X";
@@ -2015,6 +2021,9 @@ void App::drawStatus() {
             break;
         case SketchTool::Fillet:
             hint = "Click a corner of a line shape to round it. Set the radius in the panel.";
+            break;
+        case SketchTool::Spline:
+            hint = m_linePts.empty() ? "Click where the curve starts." : "Click more points. Click the first point to close the curve, Enter to stop.";
             break;
         case SketchTool::Dimension:
             hint = m_dimFirstShape < 0 ? "Click the first point (a corner, end, centre, or the origin)."

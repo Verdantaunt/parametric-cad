@@ -122,6 +122,7 @@ Polygon2 shapeOutline(const Shape& s) {
         return loops.empty() ? Polygon2{} : loops[0];
     }
     case ShapeType::Polyline:
+        if (s.spline) return splinePoints(s.pts, shapeClosed(s));
         if (hasArcs(s)) return expandBulges(s.pts, s.bulges, shapeClosed(s));
         if (shapeClosed(s)) return roundCorners(s.pts, s.radius);
         return s.pts;
@@ -285,6 +286,7 @@ std::string filletCorner(Shape& s, int vertex, float radius) {
     int n = (int)s.pts.size();
     int nseg = segmentCount(s);
     if (s.type != ShapeType::Polyline || n < 3) return "Only line shapes have corners to round";
+    if (s.spline) return "A spline is already smooth";
     if (!s.closed && (vertex <= 0 || vertex >= n - 1)) return "The ends of an open line have no corner";
     int prevSeg = vertex > 0 ? vertex - 1 : nseg - 1;
     int nextSeg = vertex;
@@ -810,6 +812,7 @@ std::string saveDocument(const Document& doc) {
                 js["w"] = s.w; js["h"] = s.h; js["diameter"] = s.diameter; js["radius"] = s.radius;
                 js["closed"] = s.closed;
                 if (s.construction) js["construction"] = true;
+                if (s.spline) js["spline"] = true;
                 json pts = json::array();
                 for (Vector2 p : s.pts) pts.push_back(vec2(p));
                 js["pts"] = pts;
@@ -928,6 +931,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.diameter = js.value("diameter", 0.0f); s.radius = js.value("radius", 0.0f);
                     s.closed = js.value("closed", false);
                     s.construction = js.value("construction", false);
+                    s.spline = js.value("spline", false);
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
                     if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
                     if (js.contains("exprs")) s.exprs = js.at("exprs").get<std::map<std::string, std::string>>();

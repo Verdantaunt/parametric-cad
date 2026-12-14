@@ -27,4 +27,6 @@ Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge);  // points after a, up to
 Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, bool closed);
 Vector2  arcEndTangent(Vector2 a, Vector2 b, float bulge);       // direction of travel at b
 float    tangentBulge(Vector2 tangent, Vector2 a, Vector2 b);    // arc leaving a along tangent, ending at b
+// A smooth curve through the points (centripetal Catmull-Rom), as a dense polyline.
+Polygon2 splinePoints(const Polygon2& pts, bool closed);
 float    threePointBulge(Vector2 a, Vector2 b, Vector2 through); // arc from a to b passing through a point
