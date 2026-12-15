@@ -4,6 +4,12 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.6.0
+
+- **Drag arrow for extrudes**: while an extrude's dialog is open, a blue arrow sits on its end. Grab it
+  and drag to make the extrude longer or shorter, watching the part change as you go. Steps of 0.5 mm,
+  hold Shift for 0.1 mm. Typing a number still works too; dragging replaces a formula with a plain number.
+
 ## v1.5.0
 
 - **Hull** in Combine: wraps one tight skin round two bodies, like shrink-wrap. Two round bosses become a

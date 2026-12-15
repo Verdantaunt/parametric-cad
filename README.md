@@ -194,6 +194,7 @@ Change any number later and everything after it rebuilds.
 - [x] v1.3: snap-fit hook
 - [x] v1.4: STL laid out for printing
 - [x] v1.5: hull of two bodies
+- [x] v1.6: drag arrow for extrude distance
 - [ ] Slicer
 
 ## Making a new release

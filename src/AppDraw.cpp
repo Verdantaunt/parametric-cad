@@ -1046,6 +1046,33 @@ void App::drawOriginPlanes() const {
     rlEnableBackfaceCulling();
 }
 
+bool App::extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const {
+    if (m_mode != Mode::EditFeature) return false;
+    const Feature* f = m_doc.find(m_featureId);
+    if (!f || f->type != FeatureType::Extrude) return false;
+    const Feature* sk = m_doc.find(f->sketchId);
+    if (!sk) return false;
+    Polygon2 outer;
+    std::vector<Polygon2> holes;
+    if (!featureRegion(*sk, *f, outer, holes) || outer.empty()) return false;
+    Vector2 c{};
+    for (Vector2 q : outer) c = Vector2Add(c, q);
+    c = Vector2Scale(c, 1.0f / outer.size());
+    float d = f->symmetric ? std::fabs(f->distance) : f->distance;
+    float grow = f->symmetric && f->distance < 0 ? -1.0f : 1.0f;
+    Vector3 a = sk->plane.to3D(c, d), b = sk->plane.to3D(c, d + grow);
+    tip = GetWorldToScreen(a, m_orbit.camera());
+    Vector2 tb = GetWorldToScreen(b, m_orbit.camera());
+    Vector2 v = Vector2Subtract(tb, tip);
+    pxPerMm = Vector2Length(v);
+    if (pxPerMm < 0.05f) return false;  // looking straight down the arrow
+    dir = Vector2Scale(v, 1.0f / pxPerMm);
+    // the arrow always points the way the extrude grows (towards the far end)
+    float side = d >= 0 ? 1.0f : -1.0f;
+    handle = Vector2Add(tip, Vector2Scale(dir, 56 * side));
+    return true;
+}
+
 void App::drawLabel(Vector3 at, const std::string& text) const {
     Vector2 s = GetWorldToScreen(at, m_orbit.camera());
     int w = uiMeasure(text.c_str(), 18);
@@ -3885,8 +3912,22 @@ void App::draw() {
                     Vector2 c{};
                     for (Vector2 q : outer) c = Vector2Add(c, q);
                     c = Vector2Scale(c, 1.0f / outer.size());
-                    if (f->type == FeatureType::Extrude)
+                    if (f->type == FeatureType::Extrude) {
                         drawLabel(sk->plane.to3D(c, f->symmetric ? std::fabs(f->distance) : f->distance), fmt(f->distance) + " mm");
+                        Vector2 tip, handle, dir;
+                        float ppm;
+                        if (extrudeArrow(tip, handle, dir, ppm)) {
+                            bool hot = m_arrowDrag || Vector2Distance(GetMousePosition(), handle) < 12;
+                            Color ac = hot ? kHighlight : col::accent;
+                            Vector2 u = Vector2Normalize(Vector2Subtract(handle, tip)), n = {-u.y, u.x};
+                            DrawLineEx(tip, Vector2Subtract(handle, Vector2Scale(u, 10)), 2.0f, ac);
+                            DrawTriangle(handle, Vector2Add(Vector2Subtract(handle, Vector2Scale(u, 12)), Vector2Scale(n, 6)),
+                                         Vector2Subtract(Vector2Subtract(handle, Vector2Scale(u, 12)), Vector2Scale(n, 6)), ac);
+                            DrawTriangle(handle, Vector2Subtract(Vector2Subtract(handle, Vector2Scale(u, 12)), Vector2Scale(n, 6)),
+                                         Vector2Add(Vector2Subtract(handle, Vector2Scale(u, 12)), Vector2Scale(n, 6)), ac);
+                            DrawCircleV(tip, 3, ac);
+                        }
+                    }
                     else if (f->type == FeatureType::Revolve)
                         drawLabel(sk->plane.to3D(c), fmt(f->angle) + " deg");
                 }

@@ -3219,7 +3219,41 @@ void App::frame() {
 
     handleShortcuts();
     updateHover();
-    if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    // Dragging the extrude arrow
+    bool onArrow = false;
+    if (m_mode == Mode::EditFeature) {
+        Vector2 tip, handle, dir;
+        float ppm;
+        bool shown = extrudeArrow(tip, handle, dir, ppm);
+        Feature* f = m_doc.find(m_featureId);
+        if (m_arrowDrag && (!shown || !f || !IsMouseButtonDown(MOUSE_BUTTON_LEFT))) m_arrowDrag = false;
+        if (shown && f && !m_arrowDrag && inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            Vector2Distance(GetMousePosition(), handle) < 12) {
+            beginChange();
+            f->exprs.erase("distance");  // dragging replaces a formula with a plain number
+            m_arrowDrag = true;
+            m_focusField = -1;  // the typed field would fight the drag
+            m_arrowStartDist = f->distance;
+            m_arrowStartMouse = GetMousePosition();
+            onArrow = true;
+        }
+        if (m_arrowDrag && f) {
+            float along = Vector2DotProduct(Vector2Subtract(GetMousePosition(), m_arrowStartMouse), dir) / ppm;
+            float step = IsKeyDown(KEY_LEFT_SHIFT) ? 0.1f : 0.5f;  // Shift: fine steps
+            float sign = f->symmetric && m_arrowStartDist < 0 ? -1.0f : 1.0f;
+            float d = std::round((m_arrowStartDist + sign * along) / step) * step;
+            if (std::fabs(d) < step) d = d < 0 ? -step : step;
+            if (d != f->distance) {
+                f->distance = d;
+                m_dirty = true;
+                rebuild();
+            }
+            onArrow = true;
+        }
+    } else {
+        m_arrowDrag = false;
+    }
+    if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !onArrow) {
         if (m_focusField >= 0 && m_mode != Mode::EditFeature) m_focusField = -1;
         handleViewportClick();
     }

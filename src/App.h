@@ -153,6 +153,12 @@ private:
     void drawPart() const;
     void drawOriginPlanes() const;
     void drawLabel(Vector3 at, const std::string& text) const;
+    // Editing an extrude: an arrow at its end to drag the distance. Screen points of the end and the
+    // handle, the screen direction of growing, and pixels per mm along it. false when it can't be shown.
+    bool extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const;
+    bool  m_arrowDrag = false;
+    float m_arrowStartDist = 0;
+    Vector2 m_arrowStartMouse{};
     void drawInProgress();
     void drawToolbar();
     void drawTimeline();     // browser (left)
