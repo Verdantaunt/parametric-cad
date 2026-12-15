@@ -4,6 +4,12 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.12.1
+
+- **"Save changes before closing?" no longer hides behind the program** (issue #2). The question, the
+  "bring back unsaved work" question and the Open/Save file windows now belong to the program window, so
+  clicking the program while one is open brings the question to the front instead of hiding it.
+
 ## v1.12.0
 
 - **The UI no longer gets tiny in fullscreen.** Toolbar, browser, panels, text and icons now scale with
