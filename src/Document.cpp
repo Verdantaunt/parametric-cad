@@ -1,6 +1,9 @@
 #include "Document.h"
+#include "SketchEdit.h"
+#include "MeshImport.h"
 #include "raymath.h"
 #include "TextOutline.h"
+#include "Demos.h"
 #include "Expr.h"
 #include <algorithm>
 #include <cctype>
@@ -32,6 +35,12 @@ bool SketchPlane::intersect(Ray ray, Vector2& out, float* distance) const {
     out = to2D(Vector3Add(ray.position, Vector3Scale(ray.direction, t)));
     if (distance) *distance = t;
     return true;
+}
+
+void tiltPlane(SketchPlane& p, float deg) {
+    float a = deg * DEG2RAD;
+    p.v = Vector3Normalize(Vector3RotateByAxisAngle(p.v, p.u, a));
+    p.n = Vector3Normalize(Vector3RotateByAxisAngle(p.n, p.u, a));
 }
 
 SketchPlane topPlane()   { return {{0, 0, 0}, {1, 0, 0}, {0, 0, -1}, {0, 1, 0}}; }
@@ -68,6 +77,8 @@ const char* shapeTypeName(ShapeType t) {
     case ShapeType::Text:    return "Text";
     case ShapeType::Offset:  return "Offset";
     case ShapeType::Polygon: return "Polygon";
+    case ShapeType::Ellipse: return "Ellipse";
+    case ShapeType::Gear:    return "Gear";
     default:                return "Line";
     }
 }
@@ -106,13 +117,38 @@ Polygon2 shapeOutline(const Shape& s) {
         }
         return p;
     }
+    case ShapeType::Gear: {
+        std::vector<Shape> g = gearShapes({0, 0}, s.sides, s.w, 0, s.h);
+        Polygon2 p = g.empty() ? Polygon2{} : g[0].pts;
+        float a = s.rotation * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
+        for (Vector2& q : p) q = {s.pos.x + q.x * ca - q.y * sa, s.pos.y + q.x * sa + q.y * ca};
+        return p;
+    }
+    case ShapeType::Ellipse: {
+        Polygon2 p;
+        const int n = 96;
+        float a = s.rotation * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
+        float rx = std::fabs(s.w) / 2, ry = std::fabs(s.h) / 2;
+        for (int i = 0; i < n; i++) {
+            float t = i * 2.0f * PI / n;
+            float x = rx * std::cos(t), y = ry * std::sin(t);
+            p.push_back({s.pos.x + x * ca - y * sa, s.pos.y + x * sa + y * ca});
+        }
+        return p;
+    }
     case ShapeType::Polygon: {
         Polygon2 p;
         int n = std::max(3, std::min(s.sides, 64));
         float r = s.diameter / 2;
+        bool star = s.starInner > 0.01f;
+        float ri = r * std::min(s.starInner, 99.0f) / 100.0f;
         for (int i = 0; i < n; i++) {
             float a = (s.rotation + 90.0f) * DEG2RAD + i * 2.0f * PI / n;
             p.push_back({s.pos.x + r * std::cos(a), s.pos.y + r * std::sin(a)});
+            if (star) {
+                float b = a + PI / n;  // an inner point halfway to the next tip
+                p.push_back({s.pos.x + ri * std::cos(b), s.pos.y + ri * std::sin(b)});
+            }
         }
         return roundCorners(p, s.radius);
     }
@@ -251,6 +287,26 @@ bool solveConstraints(Shape& s) {
                 b = Vector2Lerp(b, target, 0.5f);
                 break;
             }
+            case ConstraintType::Angle: {
+                // the corner at a, between the segment before (towards p) and this one (towards b)
+                int prev = c.seg - 1;
+                if (prev < 0) { if (!s.closed) break; prev = nseg - 1; }
+                Vector2 p = A(prev);
+                Vector2 u = Vector2Subtract(p, a), v = Vector2Subtract(b, a);
+                float lu = Vector2Length(u), lv = Vector2Length(v);
+                if (lu < 1e-6f || lv < 1e-6f) break;
+                float want = std::clamp(c.value, 0.5f, 179.5f) * DEG2RAD;
+                Vector2 un = Vector2Scale(u, 1.0f / lu);
+                // two directions make that angle with u: keep the one on the side v is on now
+                float side = un.x * v.y - un.y * v.x >= 0 ? 1.0f : -1.0f;
+                float ca = std::cos(want), sa = std::sin(want) * side;
+                Vector2 dir = {un.x * ca - un.y * sa, un.x * sa + un.y * ca};
+                Vector2 target = Vector2Add(a, Vector2Scale(dir, lv));
+                float now = std::acos(std::clamp(Vector2DotProduct(un, Vector2Scale(v, 1.0f / lv)), -1.0f, 1.0f));
+                worst = std::max(worst, std::fabs(now - want) * lv);
+                b = Vector2Lerp(b, target, 0.5f);
+                break;
+            }
             }
         }
         // Tangent: bend an arc so it flows smoothly out of (or into) the segment before it.
@@ -282,7 +338,42 @@ bool solveConstraints(Shape& s) {
     return worst < 1e-2f;
 }
 
-std::string filletCorner(Shape& s, int vertex, float radius) {
+int joinLines(const Shape& a, int endA, const Shape& b, int endB, Shape& out) {
+    if (a.type != ShapeType::Polyline || b.type != ShapeType::Polyline || a.spline || b.spline || shapeClosed(a) || shapeClosed(b)) return -1;
+    if (a.pts.size() < 2 || b.pts.size() < 2) return -1;
+    auto pieces = [](const Shape& s, bool reverse, Polygon2& p, std::vector<float>& bu) {
+        p = s.pts;
+        bu = s.bulges;
+        bu.resize(p.size() - 1, 0.0f);
+        if (reverse) {
+            std::reverse(p.begin(), p.end());
+            std::reverse(bu.begin(), bu.end());
+            for (float& x : bu) x = -x;
+        }
+    };
+    Polygon2 pa, pb;
+    std::vector<float> ba, bb;
+    pieces(a, endA == 0, pa, ba);  // a ends at the shared point
+    pieces(b, endB == 1, pb, bb);  // b starts there
+    out = a;
+    out.cons.clear();
+    out.radius = 0;
+    out.pts = pa;
+    out.pts.insert(out.pts.end(), pb.begin() + 1, pb.end());
+    out.bulges = ba;
+    out.bulges.insert(out.bulges.end(), bb.begin(), bb.end());
+    int corner = (int)pa.size() - 1;
+    if (out.pts.size() > 3 && Vector2Distance(out.pts.front(), out.pts.back()) < 1e-3f) {  // the two make a loop
+        out.pts.pop_back();
+        out.closed = true;
+    }
+    bool arcs = false;
+    for (float x : out.bulges) arcs |= std::fabs(x) > 1e-6f;
+    if (!arcs) out.bulges.clear();
+    return corner;
+}
+
+std::string filletCorner(Shape& s, int vertex, float radius, bool chamfer) {
     int n = (int)s.pts.size();
     int nseg = segmentCount(s);
     if (s.type != ShapeType::Polyline || n < 3) return "Only line shapes have corners to round";
@@ -301,14 +392,14 @@ std::string filletCorner(Shape& s, int vertex, float radius) {
     v = Vector2Scale(v, 1.0f / lv);
     float theta = std::acos(std::clamp(Vector2DotProduct(u, v), -1.0f, 1.0f));  // the corner's inside angle
     if (theta < 1e-3f || theta > PI - 1e-3f) return "That corner is straight, there is nothing to round";
-    float d = radius / std::tan(theta / 2);  // from the corner to where the arc touches each line
-    if (d >= lu - 1e-4f || d >= lv - 1e-4f) return "The radius is too big for the lines at that corner";
+    float d = chamfer ? radius : radius / std::tan(theta / 2);  // from the corner to where the arc touches each line
+    if (d >= lu - 1e-4f || d >= lv - 1e-4f) return chamfer ? "The chamfer is too big for the lines at that corner" : "The radius is too big for the lines at that corner";
     Vector2 t1 = Vector2Add(c, Vector2Scale(u, d)), t2 = Vector2Add(c, Vector2Scale(v, d));
     // travel turns left (CCW) when the cross product of the two directions is positive
     Vector2 in = Vector2Negate(u);
     float turn = in.x * v.y - in.y * v.x;
     float sweep = PI - theta;
-    float bulge = std::tan(sweep / 4) * (turn > 0 ? 1.0f : -1.0f);
+    float bulge = chamfer ? 0.0f : std::tan(sweep / 4) * (turn > 0 ? 1.0f : -1.0f);
 
     // The corner becomes t1, t2 is inserted after it, and the arc is segment `vertex`.
     s.pts[vertex] = t1;
@@ -324,7 +415,7 @@ std::string filletCorner(Shape& s, int vertex, float radius) {
         if (k.seg2 >= 0) k.seg2 = shift(k.seg2);
         bool touches = k.seg == prevNew || k.seg == nextNew || k.seg2 == prevNew || k.seg2 == nextNew;
         if (touches && (k.type == ConstraintType::Length || k.type == ConstraintType::Equal)) continue;
-        if ((k.type == ConstraintType::Perpendicular || k.type == ConstraintType::Tangent) && k.seg == nextNew) continue;
+        if ((k.type == ConstraintType::Perpendicular || k.type == ConstraintType::Tangent || k.type == ConstraintType::Angle) && k.seg == nextNew) continue;
         kept.push_back(k);
     }
     s.cons = kept;
@@ -363,6 +454,8 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     case ShapeType::Offset: error = "Mirror the original shape, then offset the copy"; return s;
     case ShapeType::Circle: m.pos = R(s.pos); break;
     case ShapeType::Slot:   m.pos = R(s.pos); m.pos2 = R(s.pos2); break;
+    case ShapeType::Ellipse:
+    case ShapeType::Gear:
     case ShapeType::Polygon: {
         m.pos = R(s.pos);
         float phi = std::atan2(d.y, d.x) * RAD2DEG;
@@ -397,6 +490,25 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     return m;
 }
 
+Shape scaleShape(const Shape& s, Vector2 c, float k, std::string& error) {
+    error.clear();
+    if (k <= 1e-4f) { error = "The scale must be more than 0"; return s; }
+    if (s.type == ShapeType::Offset) { error = "Scale the original shape: the offset follows it"; return s; }
+    auto S = [&](Vector2 p) { return Vector2Add(c, Vector2Scale(Vector2Subtract(p, c), k)); };
+    Shape m = s;
+    m.exprs.clear();
+    m.pos = S(s.pos);
+    m.pos2 = S(s.pos2);
+    m.w = s.w * k;
+    m.h = s.h * k;
+    m.diameter = s.diameter * k;
+    m.radius = s.radius * k;
+    for (Vector2& p : m.pts) p = S(p);
+    for (SketchConstraint& q : m.cons)
+        if (q.type == ConstraintType::Length) q.value *= k;
+    return m;
+}
+
 Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) {
     error.clear();
     float a = degrees * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
@@ -413,6 +525,8 @@ Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) 
     case ShapeType::Circle: m.pos = R(s.pos); break;
     case ShapeType::Slot:   m.pos = R(s.pos); m.pos2 = R(s.pos2); break;
     case ShapeType::Polygon:
+    case ShapeType::Ellipse:
+    case ShapeType::Gear:
     case ShapeType::Text:   m.pos = R(s.pos); m.rotation = s.rotation + degrees; break;
     case ShapeType::Rect: {
         Vector2 p[4] = {R(s.pos), R({s.pos.x + s.w, s.pos.y}), R({s.pos.x + s.w, s.pos.y + s.h}), R({s.pos.x, s.pos.y + s.h})};
@@ -451,7 +565,64 @@ bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type ==
 
 std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) {
     if (s.type == ShapeType::Text) {
-        std::vector<Polygon2> loops = textOutline(s.text, std::max(0.1f, s.h));
+        std::vector<GlyphSpan> spans;
+        std::vector<Polygon2> loops = textOutline(s.text, std::max(0.1f, s.h), s.font, &spans);
+        const Shape* path = nullptr;
+        if (s.sourceShape >= 0)
+            for (const Shape& o : all)
+                if (o.id == s.sourceShape && o.id != s.id && o.type != ShapeType::Text && o.type != ShapeType::Offset) path = &o;
+        Polygon2 pl = path ? shapeOutline(*path) : Polygon2{};
+        if (pl.size() >= 2) {
+            // Text along a curve: every letter sits on the curve, centred at its distance along it and
+            // turned with it. Closed curves run clockwise so the letters stand on the outside;
+            // `closed` puts them on the other side.
+            bool ring = shapeClosed(*path);
+            if (ring) {
+                if (signedArea(pl) > 0) std::reverse(pl.begin(), pl.end());
+                pl.push_back(pl.front());
+            }
+            if (s.closed) std::reverse(pl.begin(), pl.end());
+            std::vector<float> len(pl.size(), 0.0f);
+            for (size_t i = 1; i < pl.size(); i++) len[i] = len[i - 1] + Vector2Distance(pl[i - 1], pl[i]);
+            float total = len.back();
+            if (total < 1e-4f) return {};
+            std::vector<Polygon2> out;
+            for (size_t g = 0; g < spans.size(); g++) {
+                int end = g + 1 < spans.size() ? spans[g + 1].firstLoop : (int)loops.size();
+                if (end <= spans[g].firstLoop) continue;  // a space
+                float mid = (spans[g].x0 + spans[g].x1) / 2, at = s.w + mid;
+                if (ring) at = std::fmod(std::fmod(at, total) + total, total);
+                else if (at < 0 || at > total) continue;  // runs off the end of the curve
+                size_t k = 1;
+                while (k + 1 < len.size() && len[k] < at) k++;
+                float segLen = len[k] - len[k - 1];
+                float t = segLen > 1e-6f ? (at - len[k - 1]) / segLen : 0.0f;
+                Vector2 base = Vector2Lerp(pl[k - 1], pl[k], t);
+                // a smoother direction: look a little way along both sides
+                auto pointAt = [&](float d) {
+                    if (ring) d = std::fmod(std::fmod(d, total) + total, total);
+                    d = std::max(0.0f, std::min(total, d));
+                    size_t j = 1;
+                    while (j + 1 < len.size() && len[j] < d) j++;
+                    float sl = len[j] - len[j - 1];
+                    return Vector2Lerp(pl[j - 1], pl[j], sl > 1e-6f ? (d - len[j - 1]) / sl : 0.0f);
+                };
+                float look = std::max(0.2f, (spans[g].x1 - spans[g].x0) * 0.5f);
+                Vector2 dir = Vector2Subtract(pointAt(at + look), pointAt(at - look));
+                if (Vector2Length(dir) < 1e-6f) dir = Vector2Subtract(pl[k], pl[k - 1]);
+                dir = Vector2Normalize(dir);
+                Vector2 up = {-dir.y, dir.x};
+                for (int li = spans[g].firstLoop; li < end; li++) {
+                    Polygon2 l = loops[li];
+                    for (Vector2& p : l) {
+                        float dx = p.x - mid, dy = p.y;
+                        p = {base.x + dir.x * dx + up.x * dy, base.y + dir.y * dx + up.y * dy};
+                    }
+                    out.push_back(l);
+                }
+            }
+            return out;
+        }
         float a = s.rotation * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
         for (Polygon2& l : loops)
             for (Vector2& p : l) p = {s.pos.x + p.x * ca - p.y * sa, s.pos.y + p.x * sa + p.y * ca};
@@ -461,7 +632,39 @@ std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) 
         const Shape* src = nullptr;
         for (const Shape& o : all)
             if (o.id == s.sourceShape) src = &o;
-        if (!src || src->type == ShapeType::Offset || !shapeClosed(*src)) return {};
+        if (!src || src->type == ShapeType::Offset || src->type == ShapeType::Text) return {};
+        if (!shapeClosed(*src)) {
+            // An open line: a wall s.w thick centred on it, flat ends, round at the bends.
+            Polygon2 line = shapeOutline(*src);
+            float h = std::fabs(s.w) / 2;
+            if (line.size() < 2 || h < 1e-4f) return {};
+            manifold::Polygons parts;
+            for (size_t i = 0; i + 1 < line.size(); i++) {
+                Vector2 a = line[i], b = line[i + 1], d = Vector2Subtract(b, a);
+                float len = Vector2Length(d);
+                if (len < 1e-6f) continue;
+                Vector2 n = {-d.y / len * h, d.x / len * h};
+                parts.push_back({{a.x - n.x, a.y - n.y}, {b.x - n.x, b.y - n.y}, {b.x + n.x, b.y + n.y}, {a.x + n.x, a.y + n.y}});
+                if (i > 0) {  // round joint
+                    manifold::SimplePolygon c;
+                    for (int k = 0; k < 32; k++) c.push_back({a.x + h * std::cos(2 * PI * k / 32), a.y + h * std::sin(2 * PI * k / 32)});
+                    parts.push_back(c);
+                }
+            }
+            for (auto& sp : parts) {  // all counter-clockwise, so they melt together
+                double area = 0;
+                for (size_t k = 0; k < sp.size(); k++) area += sp[k].x * sp[(k + 1) % sp.size()].y - sp[(k + 1) % sp.size()].x * sp[k].y;
+                if (area < 0) std::reverse(sp.begin(), sp.end());
+            }
+            manifold::CrossSection cs(parts, manifold::CrossSection::FillRule::Positive);
+            std::vector<Polygon2> out;
+            for (const auto& sp : cs.ToPolygons()) {
+                Polygon2 p;
+                for (auto v : sp) p.push_back({(float)v.x, (float)v.y});
+                if (p.size() >= 3) out.push_back(p);
+            }
+            return out;
+        }
         manifold::Polygons polys;
         for (const Polygon2& l : shapeLoops(*src, all)) {
             manifold::SimplePolygon sp;
@@ -546,6 +749,12 @@ std::vector<Vector2> shapeKeyPoints(const Shape& s) {
         pts.push_back(s.pos);
         return pts;
     }
+    case ShapeType::Gear: return {s.pos};
+    case ShapeType::Ellipse: {
+        float a = s.rotation * DEG2RAD;
+        Vector2 u = {std::cos(a) * s.w / 2, std::sin(a) * s.w / 2}, v = {-std::sin(a) * s.h / 2, std::cos(a) * s.h / 2};
+        return {s.pos, Vector2Add(s.pos, u), Vector2Subtract(s.pos, u), Vector2Add(s.pos, v), Vector2Subtract(s.pos, v)};
+    }
     case ShapeType::Polyline: return s.pts;
     }
     return {};
@@ -573,7 +782,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -603,7 +812,7 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap) {
 
 void updateAttachedPlanes(Document& doc) {
     for (Feature& s : doc.features) {
-        if (s.type != FeatureType::Sketch || s.attachFeature < 0) continue;
+        if (s.type != FeatureType::Sketch || s.attachFeature < 0 || s.planeTilt != 0) continue;
         const Feature* f = doc.find(s.attachFeature);
         if (!f || f->type != FeatureType::Extrude) continue;
         const Feature* base = doc.find(f->sketchId);
@@ -615,10 +824,87 @@ void updateAttachedPlanes(Document& doc) {
     }
 }
 
+// Inside and not touching: every point of `inner` is inside `outer` and clear of its sides.
+static bool strictlyInside(const Polygon2& inner, const Polygon2& outer) {
+    if (!polygonInsidePolygon(inner, outer)) return false;
+    for (Vector2 p : inner)
+        for (size_t k = 0; k < outer.size(); k++) {
+            Vector2 a = outer[k], ab = Vector2Subtract(outer[(k + 1) % outer.size()], a);
+            float t = Clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-12f), 0, 1);
+            if (Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))) < 2e-3f) return false;
+        }
+    return true;
+}
+
+std::string toBase64(const std::string& in) {
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < in.size(); i += 3) {
+        unsigned v = (unsigned char)in[i] << 16;
+        if (i + 1 < in.size()) v |= (unsigned char)in[i + 1] << 8;
+        if (i + 2 < in.size()) v |= (unsigned char)in[i + 2];
+        out.push_back(t[(v >> 18) & 63]);
+        out.push_back(t[(v >> 12) & 63]);
+        out.push_back(i + 1 < in.size() ? t[(v >> 6) & 63] : '=');
+        out.push_back(i + 2 < in.size() ? t[v & 63] : '=');
+    }
+    return out;
+}
+
+std::string fromBase64(const std::string& in) {
+    auto val = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    };
+    std::string out;
+    unsigned buf = 0;
+    int bits = 0;
+    for (char c : in) {
+        int v = val(c);
+        if (v < 0) continue;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back((char)((buf >> bits) & 0xFF));
+        }
+    }
+    return out;
+}
+
+// Screw holes sized for 3D printing (a little looser than machining tables): M2 .. M8.
+const char* const kScrewNames[kScrewCount] = {"M2", "M2.5", "M3", "M4", "M5", "M6", "M8"};
+static const float kFree[kScrewCount]      = {2.4f, 2.9f, 3.4f, 4.5f, 5.5f, 6.6f, 9.0f};    // clearance
+static const float kBoreD[kScrewCount]     = {4.4f, 5.1f, 6.2f, 7.8f, 9.4f, 11.0f, 14.0f};  // socket head + room
+static const float kBoreH[kScrewCount]     = {2.3f, 2.8f, 3.3f, 4.3f, 5.3f, 6.3f, 8.3f};
+static const float kSinkD[kScrewCount]     = {4.7f, 5.8f, 7.0f, 9.3f, 11.5f, 13.7f, 18.2f}; // flat head, 90 degrees
+static const float kInsertD[kScrewCount]   = {3.2f, 3.6f, 4.0f, 5.6f, 6.4f, 8.0f, 9.7f};    // heat-set inserts
+static const float kInsertH[kScrewCount]   = {4.5f, 5.1f, 6.2f, 8.6f, 10.0f, 13.2f, 13.2f};
+static const float kTap[kScrewCount]       = {1.7f, 2.1f, 2.5f, 3.3f, 4.2f, 5.0f, 6.8f};    // screw cuts its own thread
+
+void applyHolePreset(Feature& f, int screw, int kind) {
+    if (screw < 0 || screw >= kScrewCount) return;
+    f.holeScrew = screw;
+    f.holeKind  = kind;
+    f.holeType  = kind == 1 ? 1 : kind == 2 ? 2 : 0;
+    f.holeDia   = kind == 3 ? kInsertD[screw] : kind == 4 ? kTap[screw] : kFree[screw];
+    f.holeD2    = kind == 1 ? kBoreD[screw] : kind == 2 ? kSinkD[screw] : f.holeD2;
+    f.holeDepth2 = kind == 1 ? kBoreH[screw] : f.holeDepth2;
+    if (kind == 3) { f.holeThrough = false; f.distance = kInsertH[screw]; }
+    for (const char* k : {"holeDia", "holeD2", "holeDepth2", "distance"}) f.exprs.erase(k);
+}
+
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes) {
     const Shape* target = nullptr;
     for (const Shape& s : sketch.shapes)
         if (s.id == shapeId) target = &s;
+    const SketchRegion* region = target ? nullptr : findRegion(sketch, shapeId);
+    if (region) target = &region->shape;
     if (!target || !isProfile(*target)) return false;
     holes.clear();
     if (target->type == ShapeType::Text) {
@@ -658,7 +944,12 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
             continue;
         }
         Polygon2 o = shapeOutline(s);
-        if (polygonInsidePolygon(o, outer)) inside.push_back(o);
+        if (region ? strictlyInside(o, outer) : polygonInsidePolygon(o, outer)) inside.push_back(o);
+    }
+    // Areas closed by separate lines count too, when they sit clear inside (not sharing a side).
+    for (const SketchRegion& r : sketchRegions(sketch)) {
+        if (r.shape.id == shapeId || (!region && !r.openOnly)) continue;
+        if (strictlyInside(r.shape.pts, outer)) inside.push_back(r.shape.pts);
     }
     for (size_t j = 0; j < inside.size(); j++) {
         bool nested = false;
@@ -678,25 +969,79 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
     return outer.size() >= 3;
 }
 
+bool isOpenCurve(const Feature& sketch, int shapeId) {
+    for (const Shape& s : sketch.shapes)
+        if (s.id == shapeId) return s.type == ShapeType::Polyline && !s.closed && !s.construction && s.pts.size() >= 2;
+    return false;
+}
+
+bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes) {
+    if (!isOpenCurve(sketch, shapeId) || thickness <= 1e-4f) return false;
+    const Shape* s = nullptr;
+    for (const Shape& o : sketch.shapes)
+        if (o.id == shapeId) s = &o;
+    Polygon2 path = shapeOutline(*s);
+    if (path.size() < 2) return false;
+    double r = thickness / 2.0;
+    // One rectangle per segment (flat ends), a disc at each inner joint (round corners)
+    std::vector<manifold::CrossSection> parts;
+    for (size_t i = 0; i + 1 < path.size(); i++) {
+        Vector2 a = path[i], b = path[i + 1];
+        Vector2 d = Vector2Subtract(b, a);
+        float len = Vector2Length(d);
+        if (len < 1e-6f) continue;
+        Vector2 n = {-d.y / len * (float)r, d.x / len * (float)r};
+        manifold::SimplePolygon q = {{a.x + n.x, a.y + n.y}, {a.x - n.x, a.y - n.y}, {b.x - n.x, b.y - n.y}, {b.x + n.x, b.y + n.y}};
+        manifold::CrossSection c(q, manifold::CrossSection::FillRule::NonZero);
+        if (c.Area() < 0) c = manifold::CrossSection(manifold::SimplePolygon(q.rbegin(), q.rend()), manifold::CrossSection::FillRule::NonZero);
+        parts.push_back(c);
+        if (i > 0) parts.push_back(manifold::CrossSection::Circle(r, 48).Translate({a.x, a.y}));
+    }
+    if (parts.empty()) return false;
+    manifold::CrossSection cs = manifold::CrossSection::BatchBoolean(parts, manifold::OpType::Add);
+    std::vector<Polygon2> loops;
+    for (const auto& sp : cs.ToPolygons()) {
+        Polygon2 p;
+        for (auto v : sp) p.push_back({(float)v.x, (float)v.y});
+        if (p.size() >= 3) loops.push_back(p);
+    }
+    if (loops.empty()) return false;
+    size_t big = 0;
+    for (size_t i = 1; i < loops.size(); i++)
+        if (std::fabs(signedArea(loops[i])) > std::fabs(signedArea(loops[big]))) big = i;
+    outer = loops[big];
+    holes.clear();
+    for (size_t i = 0; i < loops.size(); i++)
+        if (i != big && signedArea(loops[i]) * signedArea(outer) < 0) holes.push_back(loops[i]);
+    return true;
+}
+
+bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std::vector<Polygon2>& holes) {
+    if (f.thin > 0 && isOpenCurve(sketch, f.shapeId)) return thinRegion(sketch, f.shapeId, f.thin, outer, holes);
+    return regionFor(sketch, f.shapeId, outer, holes);
+}
+
 // ---------------------------------------------------------------------------
 // Parameters and formulas
 // ---------------------------------------------------------------------------
 using NumberVisitor = std::function<void(const std::string& key, float& v)>;
 
 static void visitNumbers(Feature& f, const NumberVisitor& fn) {
-    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper);
+    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
-    fn("spacing", f.spacing); fn("planeOffset", f.planeOffset);
-    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("edgeSize", f.edgeSize);
+    fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
+    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
-    fn("pitch", f.pitch); fn("clearance", f.clearance);
+    fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
+    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("scale", f.scale);
 }
 
 static void visitNumbers(Shape& s, const NumberVisitor& fn) {
     fn("x", s.pos.x); fn("y", s.pos.y); fn("x2", s.pos2.x); fn("y2", s.pos2.y);
-    fn("w", s.w); fn("h", s.h); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
+    fn("w", s.w); fn("h", s.h); fn("starInner", s.starInner); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
     for (SketchConstraint& c : s.cons)
         if (c.type == ConstraintType::Length) fn("len" + std::to_string(c.seg), c.value);
+        else if (c.type == ConstraintType::Angle) fn("ang" + std::to_string(c.seg), c.value);
     for (size_t i = 0; i < s.pts.size(); i++) {
         fn("p" + std::to_string(i) + "x", s.pts[i].x);
         fn("p" + std::to_string(i) + "y", s.pts[i].y);
@@ -740,10 +1085,11 @@ std::string applyParameters(Document& doc) {
     };
     for (Feature& f : doc.features) {
         if (!f.exprs.empty()) {
-            float oldOffset = f.planeOffset;
+            float oldOffset = f.planeOffset, oldTilt = f.planeTilt;
             visitNumbers(f, [&](const std::string& k, float& v) { apply(f.exprs, k, v); });
             if (f.type == FeatureType::Sketch && f.planeOffset != oldOffset)
                 f.plane.origin = Vector3Add(f.plane.origin, Vector3Scale(f.plane.n, f.planeOffset - oldOffset));
+            if (f.type == FeatureType::Sketch && f.planeTilt != oldTilt) tiltPlane(f.plane, f.planeTilt - oldTilt);
         }
         for (Shape& s : f.shapes) {
             if (!s.exprs.empty()) visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
@@ -788,11 +1134,17 @@ std::string saveDocument(const Document& doc) {
         jf["id"]     = f.id;
         jf["name"]   = f.name;
         jf["hidden"] = f.hidden;
+        if (f.suppressed) jf["suppressed"] = true;
         if (!f.exprs.empty()) jf["exprs"] = f.exprs;
         if (f.type == FeatureType::Sketch) {
             jf["type"]  = "sketch";
             jf["planeName"] = f.planeName;
             jf["planeOffset"] = f.planeOffset;
+            if (f.planeTilt != 0) jf["planeTilt"] = f.planeTilt;
+            if (!f.canvasData.empty()) {
+                jf["canvasData"] = f.canvasData; jf["canvasExt"] = f.canvasExt; jf["canvasWidth"] = f.canvasWidth;
+                jf["canvasOpacity"] = f.canvasOpacity; jf["canvasX"] = f.canvasPos.x; jf["canvasY"] = f.canvasPos.y;
+            }
             jf["plane"] = {{"origin", vec3(f.plane.origin)}, {"u", vec3(f.plane.u)}, {"v", vec3(f.plane.v)}, {"n", vec3(f.plane.n)}};
             jf["nextShapeId"] = f.nextShapeId;
             jf["attachFeature"] = f.attachFeature;
@@ -801,13 +1153,15 @@ std::string saveDocument(const Document& doc) {
             for (const Shape& s : f.shapes) {
                 json js;
                 js["id"] = s.id;
-                const char* names[] = {"polyline", "rect", "circle", "slot", "polygon", "text", "offset"};
+                const char* names[] = {"polyline", "rect", "circle", "slot", "polygon", "text", "offset", "ellipse", "gear"};
                 js["type"] = names[(int)s.type];
                 js["text"] = s.text;
+                if (!s.font.empty()) js["font"] = s.font;
                 js["sourceShape"] = s.sourceShape;
                 js["pos"] = vec2(s.pos);
                 js["pos2"] = vec2(s.pos2);
                 js["sides"] = s.sides;
+                if (s.starInner > 0) js["starInner"] = s.starInner;
                 js["rotation"] = s.rotation;
                 js["w"] = s.w; js["h"] = s.h; js["diameter"] = s.diameter; js["radius"] = s.radius;
                 js["closed"] = s.closed;
@@ -834,7 +1188,7 @@ std::string saveDocument(const Document& doc) {
             }
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : "mirror";
             if (!f.edges.empty()) {
                 json es = json::array();
                 for (const EdgeRef& e : f.edges) {
@@ -846,22 +1200,45 @@ std::string saveDocument(const Document& doc) {
             }
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
-            if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; }
+            if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; }
+            if (f.type == FeatureType::Split) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
+            if (f.type == FeatureType::Scale) jf["scale"] = f.scale;
             if (f.body != 1) jf["body"] = f.body;
             if (f.type == FeatureType::Combine) { jf["combineOp"] = f.combineOp; jf["keepTool"] = f.keepTool; }
+            if (f.type == FeatureType::Import) {
+                jf["meshFile"] = f.meshFile;
+                if (!f.canvasData.empty()) {  // lithophane: the picture and its sizes, the mesh is made from them
+                    jf["canvasData"] = f.canvasData; jf["canvasExt"] = f.canvasExt; jf["canvasWidth"] = f.canvasWidth;
+                    jf["thin"] = f.thin; jf["holeFlip"] = f.holeFlip;
+                }
+                jf["meshVerts"] = meshToText(f.meshVerts);
+                jf["meshTris"] = meshToText(f.meshTris);
+                jf["scale"] = f.scale;
+                jf["meshPlace"] = f.meshPlace;
+            }
+            if (f.type == FeatureType::Joint && f.motion) { jf["motion"] = f.motion; jf["motionMin"] = f.motionMin; jf["motionMax"] = f.motionMax; }
+            if (f.type == FeatureType::Coil) { jf["pitch"] = f.pitch; jf["coilTurns"] = f.coilTurns; jf["coilWire"] = f.coilWire; jf["coilSquare"] = f.coilSquare; }
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
-            jf["taper"] = f.taper; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
+            if (f.pipeD > 0) { jf["pipeD"] = f.pipeD; jf["pipeWall"] = f.pipeWall; }
+            if (!f.loftMore.empty()) {
+                json lm = json::array();
+                for (auto [a, b] : f.loftMore) lm.push_back({a, b});
+                jf["loftMore"] = lm;
+            }
+            jf["taper"] = f.taper; if (f.twist != 0) jf["twist"] = f.twist; if (f.endScale != 100) jf["endScale"] = f.endScale; if (f.wrapRadius > 0) { jf["wrapRadius"] = f.wrapRadius; jf["wrapAxis"] = f.wrapAxis; } if (f.knurl > 0) { jf["knurl"] = f.knurl; jf["knurlStraight"] = f.knurlStraight; } if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
-            jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd;
+            jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd; if (f.shellOpenStart) jf["shellOpenStart"] = true;
             jf["holeType"] = f.holeType; jf["holeThrough"] = f.holeThrough;
-            jf["holeD2"] = f.holeD2; jf["holeDepth2"] = f.holeDepth2; jf["holeFlip"] = f.holeFlip;
+            jf["holeD2"] = f.holeD2; jf["holeDepth2"] = f.holeDepth2; jf["holeDia"] = f.holeDia; jf["holeScrew"] = f.holeScrew; jf["holeKind"] = f.holeKind; jf["holeFlip"] = f.holeFlip;
             jf["sourceId"]  = f.sourceId;
             jf["circular"]  = f.circular;
+            if (f.alongPath) { jf["alongPath"] = true; jf["pathTurn"] = f.pathTurn; }
             jf["count"]     = f.count;
             jf["spacing"]   = f.spacing;
             jf["direction"] = f.direction;
+            if (f.count2 > 1) { jf["count2"] = f.count2; jf["spacing2"] = f.spacing2; jf["direction2"] = f.direction2; }
             jf["sketchId"]  = f.sketchId;
             jf["shapeId"]   = f.shapeId;
             jf["distance"]  = f.distance;
@@ -876,7 +1253,13 @@ std::string saveDocument(const Document& doc) {
     json params = json::array();
     for (const Param& p : doc.params) params.push_back({{"name", p.name}, {"expr", p.expr}});
     root["params"] = params;
+    if (!doc.fonts.empty()) root["fonts"] = doc.fonts;
     if (doc.color.a) root["color"] = {doc.color.r, doc.color.g, doc.color.b};
+    if (!doc.bodyNames.empty()) {
+        json bn = json::object();
+        for (const auto& [b, n] : doc.bodyNames) bn[std::to_string(b)] = n;
+        root["bodyNames"] = bn;
+    }
     if (!doc.bodyColors.empty()) {
         json bc = json::object();
         for (const auto& [b, c] : doc.bodyColors) bc[std::to_string(b)] = {c.r, c.g, c.b};
@@ -895,9 +1278,16 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             const json& c = root.at("color");
             d.color = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
         }
+        if (root.contains("bodyNames"))
+            for (const auto& [k, n] : root.at("bodyNames").items()) d.bodyNames[std::stoi(k)] = n.get<std::string>();
         if (root.contains("bodyColors"))
             for (const auto& [k, c] : root.at("bodyColors").items())
                 d.bodyColors[std::stoi(k)] = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
+        if (root.contains("fonts"))
+            for (const auto& [name, data] : root.at("fonts").items()) {
+                d.fonts[name] = data.get<std::string>();
+                registerFont(name, fromBase64(d.fonts[name]));
+            }
         if (root.contains("params"))
             for (const json& jp : root.at("params")) {
                 Param p;
@@ -910,12 +1300,19 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             f.id     = jf.at("id").get<int>();
             f.name   = jf.value("name", "");
             f.hidden = jf.value("hidden", false);
+            f.suppressed = jf.value("suppressed", false);
             if (jf.contains("exprs")) f.exprs = jf.at("exprs").get<std::map<std::string, std::string>>();
             std::string type = jf.at("type").get<std::string>();
             if (type == "sketch") {
                 f.type = FeatureType::Sketch;
                 f.planeName = jf.value("planeName", "");
                 f.planeOffset = jf.value("planeOffset", 0.0f);
+                f.planeTilt = jf.value("planeTilt", 0.0f);
+                f.canvasData = jf.value("canvasData", std::string());
+                f.canvasExt = jf.value("canvasExt", std::string(".png"));
+                f.canvasWidth = jf.value("canvasWidth", 100.0f);
+                f.canvasOpacity = jf.value("canvasOpacity", 50.0f);
+                f.canvasPos = {jf.value("canvasX", 0.0f), jf.value("canvasY", 0.0f)};
                 const json& p = jf.at("plane");
                 f.plane = {toVec3(p.at("origin")), toVec3(p.at("u")), toVec3(p.at("v")), toVec3(p.at("n"))};
                 f.nextShapeId = jf.value("nextShapeId", 1);
@@ -930,12 +1327,14 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     std::string st = js.at("type").get<std::string>();
                     s.type = st == "rect" ? ShapeType::Rect : st == "circle" ? ShapeType::Circle
                            : st == "slot" ? ShapeType::Slot : st == "polygon" ? ShapeType::Polygon
-                           : st == "text" ? ShapeType::Text : st == "offset" ? ShapeType::Offset : ShapeType::Polyline;
+                           : st == "text" ? ShapeType::Text : st == "offset" ? ShapeType::Offset : st == "ellipse" ? ShapeType::Ellipse : st == "gear" ? ShapeType::Gear : ShapeType::Polyline;
                     s.text = js.value("text", "");
+                    s.font = js.value("font", "");
                     s.sourceShape = js.value("sourceShape", -1);
                     s.pos = toVec2(js.at("pos"));
                     if (js.contains("pos2")) s.pos2 = toVec2(js.at("pos2"));
                     s.sides = js.value("sides", 6);
+                    s.starInner = js.value("starInner", 0.0f);
                     s.rotation = js.value("rotation", 0.0f);
                     s.w = js.value("w", 0.0f); s.h = js.value("h", 0.0f);
                     s.diameter = js.value("diameter", 0.0f); s.radius = js.value("radius", 0.0f);
@@ -952,7 +1351,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : FeatureType::Extrude;
                 if (jf.contains("edges"))
                     for (const json& je : jf.at("edges"))
                         f.edges.push_back({toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()});
@@ -960,27 +1359,67 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.edgeChamfer = jf.value("edgeChamfer", false);
                 if (jf.contains("move")) f.move = toVec3(jf.at("move"));
                 f.moveAxis = jf.value("moveAxis", 1);
+                f.copyBody = jf.value("copyBody", 0);
                 f.body = jf.value("body", 1);
                 f.combineOp = jf.value("combineOp", 0);
                 f.keepTool = jf.value("keepTool", false);
+                if (f.type == FeatureType::Scale) f.scale = jf.value("scale", 1.0f);
+                if (f.type == FeatureType::Import) {
+                    f.meshFile = jf.value("meshFile", std::string());
+                    f.canvasData = jf.value("canvasData", std::string());
+                    f.canvasExt = jf.value("canvasExt", std::string(".png"));
+                    f.canvasWidth = jf.value("canvasWidth", 100.0f);
+                    f.thin = jf.value("thin", 0.8f);
+                    if (!meshFromText(jf.value("meshVerts", std::string()), f.meshVerts) || !meshFromText(jf.value("meshTris", std::string()), f.meshTris)) {
+                        error = "The mesh in " + f.name + " is damaged";
+                        return false;
+                    }
+                    f.scale = jf.value("scale", 1.0f);
+                    f.meshPlace = jf.value("meshPlace", true);
+                }
+                f.motion = jf.value("motion", 0);
+                f.motionMin = jf.value("motionMin", 0.0f);
+                f.motionMax = jf.value("motionMax", 90.0f);
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);
+                f.coilTurns = jf.value("coilTurns", 5.0f);
+                f.coilWire = jf.value("coilWire", 2.0f);
+                f.coilSquare = jf.value("coilSquare", false);
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
+                f.pipeD = jf.value("pipeD", 0.0f);
+                f.pipeWall = jf.value("pipeWall", 0.0f);
+                if (jf.contains("loftMore"))
+                    for (const auto& e : jf["loftMore"])
+                        if (e.is_array() && e.size() == 2) f.loftMore.push_back({e[0].get<int>(), e[1].get<int>()});
                 f.taper = jf.value("taper", 0.0f);
+                f.twist = jf.value("twist", 0.0f);
+                f.endScale = jf.value("endScale", 100.0f);
+                f.wrapRadius = jf.value("wrapRadius", 0.0f);
+                f.wrapAxis = jf.value("wrapAxis", 0);
+                f.knurl = jf.value("knurl", 0.0f);
+                f.knurlStraight = jf.value("knurlStraight", false);
+                f.thin = jf.value("thin", 0.0f);
                 f.endEdge = jf.value("endEdge", 0); f.endSize = jf.value("endSize", 2.0f);
                 f.startEdge = jf.value("startEdge", 0); f.startSize = jf.value("startSize", 2.0f);
                 f.shell = jf.value("shell", false); f.wall = jf.value("wall", 2.0f);
                 f.shellOpenEnd = jf.value("shellOpenEnd", true);
+                f.shellOpenStart = jf.value("shellOpenStart", false);
                 f.holeType = jf.value("holeType", 0); f.holeThrough = jf.value("holeThrough", true);
                 f.holeD2 = jf.value("holeD2", 12.0f); f.holeDepth2 = jf.value("holeDepth2", 4.0f);
+                f.holeDia = jf.value("holeDia", 0.0f); f.holeScrew = jf.value("holeScrew", -1); f.holeKind = jf.value("holeKind", 0);
                 f.holeFlip = jf.value("holeFlip", false);
                 f.sourceId  = jf.value("sourceId", -1);
                 f.circular  = jf.value("circular", false);
+                f.alongPath = jf.value("alongPath", false);
+                f.pathTurn  = jf.value("pathTurn", true);
                 f.count     = jf.value("count", 3);
                 f.spacing   = jf.value("spacing", 20.0f);
                 f.direction = jf.value("direction", 0);
+                f.count2     = jf.value("count2", 1);
+                f.spacing2   = jf.value("spacing2", 20.0f);
+                f.direction2 = jf.value("direction2", 2);
                 f.sketchId  = jf.value("sketchId", -1);
                 f.shapeId   = jf.value("shapeId", -1);
                 f.distance  = jf.value("distance", 10.0f);
@@ -997,4 +1436,297 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         error = std::string("Could not read file: ") + e.what();
         return false;
     }
+}
+
+// A metric M5 bolt (16 mm, hex head) or nut, with real printable threads.
+static int addFastener(Document& doc, bool nut, int body, int insertAt) {
+    const float af = 8, d = 5, pitch = 0.8f, head = 3.5f, len = 16, nutH = 4;
+    std::vector<Feature> fs;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = nut ? "Nut sketch" : "Head sketch";
+    sk.plane = topPlane(); sk.planeName = "Top"; sk.hidden = true;
+    Shape hex;
+    hex.id = sk.nextShapeId++; hex.type = ShapeType::Polygon; hex.sides = 6; hex.diameter = af / std::cos(PI / 6); hex.rotation = 30;
+    sk.shapes.push_back(hex);
+    Shape circ;
+    circ.id = sk.nextShapeId++; circ.type = ShapeType::Circle; circ.diameter = d; circ.construction = true;  // the thread's size and place
+    sk.shapes.push_back(circ);
+    fs.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = nut ? "Nut" + std::to_string(e.id) : "Head" + std::to_string(e.id);
+    e.sketchId = sk.id; e.shapeId = hex.id; e.distance = nut ? nutH : head; e.body = body;
+    fs.push_back(e);
+    if (nut) {
+        Feature t;
+        t.id = doc.nextId++; t.type = FeatureType::Thread; t.name = "Thread" + std::to_string(t.id);
+        t.sketchId = sk.id; t.shapeId = circ.id; t.distance = nutH; t.pitch = pitch; t.threadInside = true; t.holeFlip = true; t.cut = true; t.body = body;
+        fs.push_back(t);
+    } else {
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Shaft sketch";
+        s2.plane = topPlane(); s2.plane.origin = {0, head, 0}; s2.planeOffset = head; s2.planeName = "Top"; s2.hidden = true;
+        Shape sc;
+        sc.id = s2.nextShapeId++; sc.type = ShapeType::Circle; sc.diameter = d;
+        s2.shapes.push_back(sc);
+        fs.push_back(s2);
+        Feature shaft;
+        shaft.id = doc.nextId++; shaft.type = FeatureType::Extrude; shaft.name = "Shaft" + std::to_string(shaft.id);
+        shaft.sketchId = s2.id; shaft.shapeId = sc.id; shaft.distance = len; shaft.body = body;
+        fs.push_back(shaft);
+        Feature t;
+        t.id = doc.nextId++; t.type = FeatureType::Thread; t.name = "Thread" + std::to_string(t.id);
+        t.sketchId = s2.id; t.shapeId = sc.id; t.distance = len; t.pitch = pitch; t.holeFlip = true; t.body = body;
+        fs.push_back(t);
+    }
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    return fs.back().id;
+}
+
+// A box with a lid that pushes on, for electronics and odds and ends. Its sizes are parameters
+// (box_w, box_d, box_h, box_wall, box_play) so the whole thing resizes from the Parameters window.
+static int addEnclosure(Document& doc, int body, int insertAt) {
+    std::string pre = "box";
+    for (int n = 2; ; n++) {
+        bool taken = false;
+        for (const Param& p : doc.params) taken |= p.name == pre + "_w";
+        if (!taken) break;
+        pre = "box" + std::to_string(n);
+    }
+    const float W = 60, D = 40, H = 30, wall = 2, play = 0.2f, lipH = 4, lipWall = 1.5f, r = 3;
+    std::string w = pre + "_w", d = pre + "_d", h = pre + "_h", wl = pre + "_wall", pl = pre + "_play";
+    doc.params.push_back({w, "60", 0, ""});
+    doc.params.push_back({d, "40", 0, ""});
+    doc.params.push_back({h, "30", 0, ""});
+    doc.params.push_back({wl, "2", 0, ""});
+    doc.params.push_back({pl, "0.2", 0, ""});
+    int lidBody = body + 1;
+    for (const Feature& f : doc.features) lidBody = std::max(lidBody, f.body + 1);
+    std::vector<Feature> fs;
+    auto rect = [](int id, float x, float y, float rw, float rh, float rad) {
+        Shape s; s.id = id; s.type = ShapeType::Rect; s.pos = {x, y}; s.w = rw; s.h = rh; s.radius = rad; return s;
+    };
+    // the box
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Box sketch";
+    sk.plane = topPlane(); sk.planeName = "Top"; sk.hidden = true;
+    Shape b = rect(sk.nextShapeId++, -W / 2, -D / 2, W, D, r);
+    b.exprs = {{"x", "-" + w + " / 2"}, {"y", "-" + d + " / 2"}, {"w", w}, {"h", d}};
+    sk.shapes.push_back(b);
+    fs.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Box";
+    e.sketchId = sk.id; e.shapeId = b.id; e.distance = H; e.shell = true; e.wall = wall; e.shellOpenEnd = true; e.body = body;
+    e.exprs = {{"distance", h}, {"wall", wl}};
+    fs.push_back(e);
+    // the lid, lying next to the box ready to print: a plate and a lip that fits inside the box
+    Feature ls;
+    ls.id = doc.nextId++; ls.type = FeatureType::Sketch; ls.name = "Lid sketch";
+    ls.plane = topPlane(); ls.planeName = "Top"; ls.hidden = true;
+    Shape plate = rect(ls.nextShapeId++, W / 2 + 10, -D / 2, W, D, r);
+    plate.exprs = {{"x", w + " / 2 + 10"}, {"y", "-" + d + " / 2"}, {"w", w}, {"h", d}};
+    ls.shapes.push_back(plate);
+    fs.push_back(ls);
+    Feature le;
+    le.id = doc.nextId++; le.type = FeatureType::Extrude; le.name = "Lid";
+    le.sketchId = ls.id; le.shapeId = plate.id; le.distance = wall; le.body = lidBody;
+    le.exprs = {{"distance", wl}};
+    fs.push_back(le);
+    Feature lips;
+    lips.id = doc.nextId++; lips.type = FeatureType::Sketch; lips.name = "Lip sketch";
+    lips.plane = topPlane(); lips.plane.origin = {0, wall, 0}; lips.planeOffset = wall; lips.planeName = "Top"; lips.hidden = true;
+    lips.exprs = {{"planeOffset", wl}};
+    float in = wall + play;
+    Shape lip = rect(lips.nextShapeId++, W / 2 + 10 + in, -D / 2 + in, W - 2 * in, D - 2 * in, std::max(0.5f, r - in));
+    std::string inE = "(" + wl + " + " + pl + ")";
+    lip.exprs = {{"x", w + " / 2 + 10 + " + inE}, {"y", "-" + d + " / 2 + " + inE}, {"w", w + " - 2 * " + inE}, {"h", d + " - 2 * " + inE}};
+    lips.shapes.push_back(lip);
+    fs.push_back(lips);
+    Feature lipE;
+    lipE.id = doc.nextId++; lipE.type = FeatureType::Extrude; lipE.name = "Lip";
+    lipE.sketchId = lips.id; lipE.shapeId = lip.id; lipE.distance = lipH; lipE.shell = true; lipE.wall = lipWall; lipE.shellOpenEnd = true; lipE.body = lidBody;
+    fs.push_back(lipE);
+    bool used = false;
+    for (const Feature& f : doc.features) used |= f.body == body && f.type != FeatureType::Sketch;
+    if (!used && !doc.bodyNames.count(body)) doc.bodyNames[body] = "Box";
+    doc.bodyNames[lidBody] = "Lid";
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return e.id;
+}
+
+// A print-in-place hinge: two leaves lying flat, five knuckles round a pin, printed in one go and
+// free to turn. Sizes are parameters: hinge_l (length), hinge_w (leaf width), hinge_play (gaps).
+static int addHinge(Document& doc, int body, int insertAt) {
+    std::string pre = "hinge";
+    for (int n = 2; ; n++) {
+        bool taken = false;
+        for (const Param& p : doc.params) taken |= p.name == pre + "_l";
+        if (!taken) break;
+        pre = "hinge" + std::to_string(n);
+    }
+    std::string L = pre + "_l", W = pre + "_w", P = pre + "_play";
+    doc.params.push_back({L, "40", 0, ""});
+    doc.params.push_back({W, "15", 0, ""});
+    doc.params.push_back({P, "0.4", 0, ""});
+    const float D = 6, T = 3;  // knuckle diameter, leaf thickness (the knuckles sit on the ground)
+    int bodyA = body, bodyB = body + 1;
+    for (const Feature& f : doc.features) bodyB = std::max(bodyB, f.body + 1);
+    std::vector<Feature> fs;
+    auto sketch = [&](const std::string& name, bool right, const std::string& offsetExpr) {
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = name; sk.hidden = true;
+        sk.plane = right ? rightPlane() : topPlane(); sk.planeName = right ? "Right" : "Top";
+        if (!offsetExpr.empty()) sk.exprs["planeOffset"] = offsetExpr;
+        return sk;
+    };
+    auto extrude = [&](const std::string& name, const Feature& sk, int shapeId, int b, const std::string& distExpr, float dist, bool cut = false) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = name;
+        e.sketchId = sk.id; e.shapeId = shapeId; e.distance = dist; e.body = b; e.cut = cut;
+        if (!distExpr.empty()) e.exprs["distance"] = distExpr;
+        return e;
+    };
+    // knuckles: five pieces along X, A B A B A, each with a block joining it to its own leaf
+    std::string seg = "(" + L + " / 5)";
+    for (int k = 0; k < 5; k++) {
+        bool a = k % 2 == 0;
+        std::string start = "-" + L + " / 2 + " + std::to_string(k) + " * " + seg + (k > 0 ? " + " + P + " / 2" : "");
+        std::string len = seg + (k > 0 ? " - " + P + " / 2" : "") + (k < 4 ? " - " + P + " / 2" : "");
+        Feature sk = sketch("Knuckle " + std::to_string(k + 1), true, start);
+        Shape c = makeCircle(sk.nextShapeId++, {0, T}, D);
+        sk.shapes.push_back(c);
+        // the joining block: from the axis out to under the leaf (sketch X here is -Z in the world)
+        Shape blk = makeRect(sk.nextShapeId++, {a ? 0.0f : -(D / 2 + 1.0f), 0}, D / 2 + 1.0f, T);
+        sk.shapes.push_back(blk);
+        fs.push_back(sk);
+        fs.push_back(extrude("Knuckle " + std::to_string(k + 1), sk, c.id, a ? bodyA : bodyB, len, 8));
+        fs.push_back(extrude("Knuckle block " + std::to_string(k + 1), sk, blk.id, a ? bodyA : bodyB, len, 8));
+    }
+    // the leaves, clear of the other side's knuckles by the play
+    Feature ls = sketch("Leaves", false, "");
+    Shape la = makeRect(ls.nextShapeId++, {-20, D / 2 + 0.4f}, 40, 15);
+    la.exprs = {{"x", "-" + L + " / 2"}, {"y", std::to_string(D / 2) + " + " + P}, {"w", L}, {"h", W}};
+    Shape lb = makeRect(ls.nextShapeId++, {-20, -(D / 2 + 0.4f + 15)}, 40, 15);
+    lb.exprs = {{"x", "-" + L + " / 2"}, {"y", "-(" + std::to_string(D / 2) + " + " + P + " + " + W + ")"}, {"w", L}, {"h", W}};
+    ls.shapes = {la, lb};
+    fs.push_back(ls);
+    fs.push_back(extrude("Leaf A", ls, la.id, bodyA, "", T));
+    fs.push_back(extrude("Leaf B", ls, lb.id, bodyB, "", T));
+    // a hole through side B's knuckles, then the pin of side A through it
+    Feature hs = sketch("Pin hole", true, "-" + L + " / 2");
+    Shape hole = makeCircle(hs.nextShapeId++, {0, T}, 2.6f + 0.8f);
+    hole.exprs = {{"diameter", "2.6 + 2 * " + P}};
+    hs.shapes.push_back(hole);
+    fs.push_back(hs);
+    fs.push_back(extrude("Pin hole", hs, hole.id, bodyB, L, 40, true));
+    Feature ps = sketch("Pin", true, "-" + L + " / 2");
+    Shape pin = makeCircle(ps.nextShapeId++, {0, T}, 2.6f);
+    ps.shapes.push_back(pin);
+    fs.push_back(ps);
+    fs.push_back(extrude("Pin", ps, pin.id, bodyA, L, 40));
+    doc.bodyNames[bodyB] = "Leaf B";
+    bool used = false;
+    for (const Feature& f : doc.features) used |= f.body == bodyA && f.type != FeatureType::Sketch;
+    if (!used && !doc.bodyNames.count(bodyA)) doc.bodyNames[bodyA] = "Leaf A";
+    int first = fs[1].id;
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return first;
+}
+
+// A snap-fit hook standing on a small base: a springy beam with a catch at the top (flat back so it
+// holds, sloped front so it slides in). Length, thickness, catch and width are parameters.
+static int addSnapHook(Document& doc, int body, int insertAt) {
+    std::string pre = "snap";
+    for (int n = 2; ; n++) {
+        bool taken = false;
+        for (const Param& p : doc.params) taken |= p.name == pre + "_l";
+        if (!taken) break;
+        pre = "snap" + std::to_string(n);
+    }
+    std::string L = pre + "_l", T = pre + "_t", H = pre + "_catch", W = pre + "_w";
+    doc.params.push_back({L, "12", 0, ""});
+    doc.params.push_back({T, "1.6", 0, ""});
+    doc.params.push_back({H, "1", 0, ""});
+    doc.params.push_back({W, "6", 0, ""});
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Snap hook"; sk.hidden = true;
+    sk.plane = frontPlane(); sk.planeName = "Front";
+    Shape hook;
+    hook.id = sk.nextShapeId++; hook.type = ShapeType::Polyline; hook.closed = true;
+    hook.pts = {{0, 0}, {1.6f, 0}, {1.6f, 12}, {2.6f, 12}, {1.6f, 13.8f}, {0, 13.8f}};
+    hook.bulges = std::vector<float>(6, 0.0f);
+    std::string top = "(" + L + " + 1.8 * " + H + ")";
+    hook.exprs = {{"p1x", T}, {"p2x", T}, {"p2y", L}, {"p3x", T + " + " + H}, {"p3y", L}, {"p4x", T}, {"p4y", top}, {"p5y", top}};
+    Shape base = makeRect(sk.nextShapeId++, {-3, -3}, 7.6f, 3);
+    base.exprs = {{"w", T + " + 6"}};
+    sk.shapes = {hook, base};
+    std::vector<Feature> fs = {sk};
+    for (const Shape* sh : {&hook, &base}) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = sh == &hook ? "Snap beam" : "Snap base";
+        e.sketchId = sk.id; e.shapeId = sh->id; e.distance = 3; e.symmetric = true; e.body = body;
+        e.exprs["distance"] = W + " / 2";
+        fs.push_back(e);
+    }
+    int first = fs[1].id;
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return first;
+}
+
+int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
+    if (kind == 8) {  // a tube: a cylinder hollowed out with both ends open
+        int id = addPrimitiveFeatures(doc, 1, body, insertAt);
+        for (Feature& f : doc.features)
+            if (f.id == id) { f.shell = true; f.wall = 2; f.shellOpenEnd = true; f.shellOpenStart = true; f.name = "Tube" + std::to_string(id); }
+        return id;
+    }
+    if (kind == 9) return addSnapHook(doc, body, insertAt);
+    if (kind == 7) return addHinge(doc, body, insertAt);
+    if (kind == 6) return addEnclosure(doc, body, insertAt);
+    if (kind == 4 || kind == 5) return addFastener(doc, kind == 5, body, insertAt);
+    static const char* names[] = {"Box", "Cylinder", "Sphere", "Torus"};
+    Feature sk;
+    sk.id = doc.nextId++;
+    sk.type = FeatureType::Sketch;
+    sk.name = doc.newName(FeatureType::Sketch);
+    bool upright = kind >= 2;  // sphere and torus: a profile on the Front plane spun around the vertical axis
+    sk.plane = upright ? frontPlane() : topPlane();
+    sk.planeName = upright ? "Front" : "Top";
+    sk.hidden = true;
+    Shape s;
+    s.id = sk.nextShapeId++;
+    if (kind == 0) { s.type = ShapeType::Rect; s.pos = {-10, -10}; s.w = 20; s.h = 20; }
+    else if (kind == 1) { s.type = ShapeType::Circle; s.pos = {0, 0}; s.diameter = 20; }
+    else if (kind == 2) {  // half a circle, 20 across, resting on the ground
+        s.type = ShapeType::Polyline;
+        s.closed = true;
+        s.pts = {{0, 0}, {10, 10}, {0, 20}};
+        float q = std::tan(PI / 8);  // a quarter circle per segment
+        s.bulges = {q, q, 0};
+    } else { s.type = ShapeType::Circle; s.pos = {15, 3}; s.diameter = 6; }  // tube 6 across, 15 from the middle
+    sk.shapes = {s};
+    Feature f;
+    f.id = doc.nextId++;
+    f.type = kind <= 1 ? FeatureType::Extrude : FeatureType::Revolve;
+    f.name = std::string(names[kind]) + std::to_string(f.id);
+    f.sketchId = sk.id;
+    f.shapeId = s.id;
+    f.distance = 20;
+    f.angle = 360;
+    f.axis = 1;  // around the sketch's vertical axis
+    f.body = body;
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) {
+        doc.features.insert(doc.features.begin() + insertAt, f);
+        doc.features.insert(doc.features.begin() + insertAt, sk);
+    } else {
+        doc.features.push_back(sk);
+        doc.features.push_back(f);
+    }
+    return f.id;
 }

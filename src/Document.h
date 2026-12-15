@@ -5,6 +5,7 @@
 
 #include "Geometry.h"
 #include "raylib.h"
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -25,11 +26,16 @@ SketchPlane topPlane();
 SketchPlane frontPlane();
 SketchPlane rightPlane();
 SketchPlane planeFromFace(Vector3 point, Vector3 normal);
+// Tip the plane by `deg` degrees about its own X axis (u), through its origin.
+void        tiltPlane(SketchPlane& p, float deg);
 
-enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset };
+// Ellipse: centre pos, full sizes w x h, rotation. Gear: a spur gear, centre pos, teeth in `sides`, module in `w`,
+// play (backlash) in `h`, rotation.
+enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset, Ellipse, Gear };
 
 // A rule on one line segment of a polyline (segment i runs from point i to point i+1).
-enum class ConstraintType { Length, Horizontal, Vertical, Perpendicular, Equal, Parallel, Tangent };
+// Angle: the corner between this segment and the one before it, in degrees (value), like Perpendicular at any angle
+enum class ConstraintType { Length, Horizontal, Vertical, Perpendicular, Equal, Parallel, Tangent, Angle };
 struct SketchConstraint {
     ConstraintType type = ConstraintType::Length;
     int            seg = 0;
@@ -66,11 +72,13 @@ struct Shape {
     float   w = 0, h = 0;
     float   diameter = 0;  // circle, polygon (corner to corner); slot uses it as width
     int     sides = 6;     // polygon
+    float   starInner = 0; // polygon: > 0 makes a star, the inner points at this % of the outer size
     float   rotation = 0;  // polygon, degrees
     // Rounded corners (rect and closed polyline)
     float radius = 0;
     // Text: the letters (height in `h`, rotation in `rotation`, baseline start in `pos`)
     std::string text;
+    std::string font;  // text: a font kept in the document (Document::fonts), "" = built-in
     // Offset: an outline at distance `w` (positive = outward) around shape `sourceShape`
     int sourceShape = -1;
     // Numbers typed as formulas (key -> formula), like "w" -> "width * 2". Re-evaluated on every rebuild.
@@ -87,11 +95,15 @@ int                  segmentCount(const Shape& s);
 // Move the points of a polyline until its constraints hold (point 1 stays put). False if they can't all hold.
 bool                 solveConstraints(Shape& s);
 // Round corner `vertex` of a line shape with an arc. Both sides must be straight. "" or why it can't.
-std::string          filletCorner(Shape& s, int vertex, float radius);
+std::string          filletCorner(Shape& s, int vertex, float radius, bool chamfer = false);  // chamfer: radius = distance along each line
+// Join two open lines that share an end (end `endA` of a, `endB` of b: 0 = first point, 1 = last) into
+// one; returns the index of the shared corner in the result, or -1 if they can't be joined.
+int                  joinLines(const Shape& a, int endA, const Shape& b, int endB, Shape& out);
 // A mirrored copy of `s` across the line through `o` along `d`. "" in error when it worked.
 Shape                mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error);
 // A copy of `s` turned by `degrees` (counter-clockwise) around `c`. "" in error when it worked.
 Shape                rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error);
+Shape                scaleShape(const Shape& s, Vector2 c, float factor, std::string& error);  // grow or shrink about point c
 SketchConstraint*    findConstraint(Shape& s, ConstraintType t, int seg);
 bool                 isMultiLoop(const Shape& s);
 std::vector<Vector2> shapeKeyPoints(const Shape& s);
@@ -101,16 +113,23 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import, Split, Scale, LayFlat, PressPull, Coil, Rib };
 
 struct Feature {
     int         id = 0;
     FeatureType type = FeatureType::Sketch;
     std::string name;
     bool        hidden = false;
+    bool        suppressed = false;  // switched off: kept in the timeline but skipped when building
     // Sketch
     SketchPlane        plane;
     float              planeOffset = 0;  // sketch slid this far along its normal
+    float              planeTilt = 0;    // and tipped this many degrees about its X axis
+    // Canvas: a picture on the sketch plane to trace over (the file's bytes, base64), its width in mm,
+    // where its centre is, and how see-through it is (0..100 %)
+    std::string        canvasData, canvasExt;
+    float              canvasWidth = 100, canvasOpacity = 50;
+    Vector2            canvasPos{0, 0};
     std::string        planeName;
     std::vector<Shape> shapes;
     int                nextShapeId = 1;
@@ -124,23 +143,40 @@ struct Feature {
     // Loft: the second profile. Sweep: the path.
     int   sketchId2 = -1;
     int   shapeId2  = -1;
+    float pipeD = 0;     // sweep: a round pipe this wide along the path, no shape needed (0 = sweep the shape)
+    float pipeWall = 0;  // pipe: wall thickness for a hollow pipe (0 = solid rod)
+    std::vector<std::pair<int, int>> loftMore;  // loft: more shapes after the second (sketch id, shape id), in order
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
     // Extrude finishing
     float taper     = 0.0f;   // draft angle in degrees (positive narrows toward the end)
+    float twist     = 0.0f;   // extrude: turn the shape this many degrees from start to end, around its middle
+    float endScale  = 100.0f; // extrude: size of the far end in % of the sketch (grows or shrinks around the middle)
+    // extrude: bend the result around a cylinder of this radius (0 = flat). The sketch plane touches the
+    // cylinder along the sketch's Y axis (wrapAxis 0) or X axis (1); the cylinder lies behind the plane.
+    float wrapRadius = 0.0f;
+    int   wrapAxis   = 0;
+    // extrude of a round shape: grip pattern pressed into the round side, this deep (0 = smooth)
+    float knurl = 0.0f;
+    bool  knurlStraight = false;  // straight ribs instead of diamonds
     int   endEdge   = 0;      // 0 none, 1 round (fillet), 2 chamfer: edges at the far end
     float endSize   = 2.0f;
     int   startEdge = 0;      // same, at the sketch end
     float startSize = 2.0f;
     bool  shell     = false;  // hollow it out
     float wall      = 2.0f;   // shell wall thickness
+    float thin      = 0.0f;   // extrude of an open line: wall thickness around it (0 = a closed shape)
     bool  shellOpenEnd = true;  // leave the far end open (a box), else closed (a hollow block)
+    bool  shellOpenStart = false;  // leave the sketch end open too (a tube)
     // Hole (made from a sketch circle; depth in `distance`)
     int   holeType = 0;         // 0 simple, 1 counterbore, 2 countersink
     bool  holeThrough = true;   // through everything instead of a set depth
     float holeD2 = 12;          // counterbore / countersink diameter
     float holeDepth2 = 4;       // counterbore depth
+    float holeDia = 0;          // hole diameter; 0 = the circle's size
+    int   holeScrew = -1;       // screw size preset picked (index into the preset table), -1 none
+    int   holeKind = 0;         // preset kind: 0 free fit, 1 counterbore, 2 countersink, 3 heat-set insert, 4 tap
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
     // Edge fillet / chamfer on picked edges of the part
     std::vector<EdgeRef> edges;
@@ -148,10 +184,15 @@ struct Feature {
     bool  edgeChamfer = false;
     // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z), then shift it
     Vector3 move{0, 0, 0};
+    int     copyBody = 0;  // Move: 0 = move the body itself, else put a moved copy into this body and keep the original
     // Thread: a screw thread at a sketch circle (length in `distance`, direction from holeFlip)
     float   pitch = 1.25f;
     bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
     float   clearance = 0.2f;      // extra room in nut threads so printed parts fit
+    // Coil: a spring around a sketch circle (pitch in `pitch`, direction from holeFlip)
+    float   coilTurns = 5;
+    float   coilWire = 2;          // thickness of the wire
+    bool    coilSquare = false;    // square wire instead of round
     int     moveAxis = 1;
     // Bodies: the body this feature adds to or changes (1, 2, ...). Cuts may use 0 = every body.
     int     body = 1;
@@ -159,15 +200,34 @@ struct Feature {
     // `distance` apart, turned `angle` degrees about the face normal.
     // Combine: join (0), cut (1) or intersect (2) the tool body `sourceId` into `body`
     int     combineOp = 0;
+    // Joint motion: 0 fixed, 1 turns about the face normal, 2 slides along it. When playing, the turn
+    // (degrees) or gap (mm) runs from motionMin to motionMax and back. Only the view moves.
+    // Import: a triangle mesh read from an STL/OBJ file, kept in the document (file units, Z up)
+    std::vector<float>    meshVerts;
+    std::vector<uint32_t> meshTris;
+    std::string           meshFile;       // the file's name, for showing
+    float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
+    bool                  meshPlace = true;  // centre it on the origin and stand it on the ground
+    // Split: cut body `body` with a plane square to world axis `moveAxis` (0 X, 1 Y up, 2 Z) at
+    // `distance`. The side the axis points to stays; the other goes to body `sourceId` (combineOp 0)
+    // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.
+    int     motion = 0;
+    float   motionMin = 0, motionMax = 90;
     bool    keepTool = false;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern
     // Pattern / Mirror: copy another feature's material
     int   sourceId  = -1;
     bool  circular  = false;  // pattern: around an axis instead of in a line
+    bool  alongPath = false;  // pattern: spread along a sketch curve (sketchId2 / shapeId2) from end to end
+    bool  pathTurn  = true;   // pattern along a path: turn each copy with the curve
     int   count     = 3;
     float spacing   = 20.0f;
     int   direction = 0;      // pattern: 0 = X, 1 = Y, 2 = Z (up). Mirror: 0 = Top, 1 = Front, 2 = Right plane
+    // Line pattern, second direction (a grid): count2 rows `spacing2` apart along direction2
+    int   count2     = 1;
+    float spacing2   = 20.0f;
+    int   direction2 = 2;
 };
 
 // A named number the user can use in any field, like "wall = 2" or "width = 40 + wall * 2".
@@ -183,7 +243,13 @@ struct Document {
     std::vector<Param>   params;
     int                  nextId = 1;
     Color                color{0, 0, 0, 0};  // the part's colour; alpha 0 = the theme's grey
+    std::map<int, std::string> bodyNames;    // names given to bodies ("" / missing = BodyN)
+    std::string bodyName(int body) const {
+        auto it = bodyNames.find(body);
+        return it == bodyNames.end() || it->second.empty() ? "Body" + std::to_string(body) : it->second;
+    }
     std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
+    std::map<std::string, std::string> fonts;  // fonts used by text shapes: name -> font file, base64
     Color bodyColor(int body) const {
         if (body <= 1) return color;
         auto it = bodyColors.find(body);
@@ -205,7 +271,20 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
 // Move shapes so the sketch's dimensions hold (in order: a shape can follow one that follows another).
 void applySketchDims(Feature& sketch);
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out);
+// Ready-made solids: a sketch plus an extrude or revolve (0 box, 1 cylinder, 2 sphere, 3 torus). Appends to doc, returns the solid's feature id.
+int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt = -1);
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
+// An open line thickened into a wall `thickness` wide (centred on the line). False for anything else.
+bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes);
+bool isOpenCurve(const Feature& sketch, int shapeId);
+// The area a feature uses: its closed shape, or the wall around an open line (f.thin)
+bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std::vector<Polygon2>& holes);
+std::string toBase64(const std::string& bytes);
+std::string fromBase64(const std::string& text);
+// Screw hole presets (sizes for 3D printing): set a Hole's size, type and depth for a screw.
+constexpr int kScrewCount = 7;
+extern const char* const kScrewNames[kScrewCount];
+void applyHolePreset(Feature& f, int screw, int kind);
 
 // Parameters and formulas: evaluate params, then put every formula's result into its number.
 // Returns the first problem found (empty if all fine).

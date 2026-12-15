@@ -119,7 +119,86 @@ Change any number later and everything after it rebuilds.
 - [x] v0.28: more than one body, combine bodies
 - [x] v0.29: SVG import
 - [x] v0.30: joints (snap a body onto another's face)
-- [ ] Moving joints (hinges, sliders) and motion
+- [x] v0.31: self-check of example parts on every push (`--check`)
+- [x] v0.32: joints follow their faces when bodies change size
+- [x] v0.33: moving joints (turn, slide) with motion playback; sketches on any flat face follow the face
+- [x] v0.34: interference check (overlapping bodies, collisions during joint motion)
+- [x] v0.35: insert STL/OBJ meshes as bodies
+- [x] v0.36: split a body with a plane, scale bodies
+- [x] v0.37: overhang view for 3D printing
+- [x] v0.38: properties panel: size, volume, printed weight
+- [x] v0.39: fillets and chamfers on curved edges
+- [x] v0.40: lay a body flat on a face
+- [x] v0.41: press pull a face
+- [x] v0.42: sketch trim, closed areas from separate lines
+- [x] v0.43: coils and springs
+- [x] v0.44: DXF import and export
+- [x] v0.45: sketch extend, snap to crossings and curves
+- [x] v0.46: honeycomb fill
+- [x] v0.47: ribs
+- [x] v0.48: screw hole presets (clearance, counterbore, countersink, heat-set inserts)
+- [x] v0.49: fillet between separate lines, F1 shortcut list
+- [x] v0.50: canvas pictures to trace over
+- [x] v0.51: drag sketch points, connected ends follow
+- [x] v0.52: sketch chamfers, midpoint and quadrant snapping
+- [x] v0.53: tilted sketch planes
+- [x] v0.54: any font for text
+- [x] v0.55: suppress features in the timeline
+- [x] v0.56: roll back the timeline, insert features in the middle
+- [x] v0.57: fillet all edges at once, STL per body
+- [x] v0.58: measure angles and face areas
+- [x] v0.59: 3-point circle, centre rectangle
+- [x] v0.60: autosave and crash recovery
+- [x] v0.61: thin extrude (walls from open lines)
+- [x] v0.62: ellipses
+- [x] v0.63: copy / paste sketch shapes
+- [x] v0.64: box, cylinder, sphere, torus
+- [x] v0.65: rename and reorder features
+- [x] v0.66: pattern along a path
+- [x] v0.67: turn and scale sketch shapes
+- [x] v0.68: section cut to DXF
+- [x] v0.69: body names, show only one body
+- [x] v0.70: clearance between bodies
+- [x] v0.71: fillet all edges of a face
+- [x] v0.72: lithophanes from pictures
+- [x] v0.73: gears
+- [x] v0.74: x-ray and orthographic views
+- [x] v0.75: bolt and nut
+- [x] v0.76: centre of mass
+- [x] v0.77: text along a curve
+- [x] v0.78: grid pattern (rows)
+- [x] v0.79: box with lid (parametric enclosure)
+- [x] v0.80: save a picture (PNG) of the part
+- [x] v0.81: recent files
+- [x] v0.82: twisted extrude, smooth shading
+- [x] v0.83: angle rule for sketch corners
+- [x] v0.84: extrude end size (cones, frustums, flared vases)
+- [x] v0.85: wrap extrudes round a cylinder (text on round parts)
+- [x] v0.86: star shapes
+- [x] v0.87: parameter sliders
+- [x] v0.88: spinning picture (animated GIF)
+- [x] v0.89: revolve around a drawn line
+- [x] v0.90: examples menu
+- [x] v0.91: editable gears
+- [x] v0.92: move as a copy (new body)
+- [x] v0.93: print-in-place hinge
+- [x] v0.94: thin wall check
+- [x] v0.95: Voronoi fill
+- [x] v0.96: duplicate features
+- [x] v0.97: tubes (hollow, both ends open)
+- [x] v0.98: sweep with twist and end size
+- [x] v0.99: knurled grip pattern on round extrudes
+- [x] v1.0: start panel with examples and recent files
+- [x] v1.1: loft through any number of shapes
+- [x] v1.2: pipe along a path
+- [x] v1.3: snap-fit hook
+- [x] v1.4: STL laid out for printing
+- [x] v1.5: hull of two bodies
+- [x] v1.6: drag arrow for extrude distance
+- [x] v1.7: trace a picture into sketch outlines
+- [x] v1.8: exploded view
+- [x] v1.9: best way up for printing
+- [x] v1.10: wall round an open line (Offset on lines)
 - [ ] Slicer
 
 ## Making a new release

@@ -4,6 +4,656 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.10.0
+
+- **Wall round an open line**: select an open line, arc chain or spline and press Offset (G). Instead of
+  refusing, it now makes a closed wall of that thickness centred on the line, flat at the ends and round
+  at the bends, and turns the line into a construction guide. Change *Wall thickness* any time; the wall
+  follows the line when you edit it. Draw a path, give it 2 mm, extrude: instant ribs, walls and clips.
+
+## v1.9.0
+
+- **Best way up** (button in the Overhang bar, INSPECT > Overhang): tries every big flat face and the six
+  sides face down, and turns the body the way that needs the least support (and rests most on the bed).
+  It adds a normal *Lay flat* step called "Best way up", so undo or delete it to turn the part back.
+
+## v1.8.0
+
+- **Exploded view** (new button in the bottom view bar): pushes the bodies apart from the middle so you
+  can see how a box and lid, a hinge, or a bolt and nut fit together. Slide to set how far. It is view
+  only: nothing in the design moves, and pictures/GIFs taken meanwhile show it exploded.
+
+## v1.7.0
+
+- **Trace a picture into outlines** (SKETCH, Import drop-down): pick a PNG/JPG of a logo, a drawing or a
+  silhouette and its dark parts become closed outlines in the open sketch, 50 mm wide and centred.
+  Transparent areas count as light, the light/dark split is picked from the picture itself, and outlines
+  inside outlines become holes when you extrude. Scale them afterwards with Select + Scale.
+
+## v1.6.0
+
+- **Drag arrow for extrudes**: while an extrude's dialog is open, a blue arrow sits on its end. Grab it
+  and drag to make the extrude longer or shorter, watching the part change as you go. Steps of 0.5 mm,
+  hold Shift for 0.1 mm. Typing a number still works too; dragging replaces a formula with a plain number.
+
+## v1.5.0
+
+- **Hull** in Combine: wraps one tight skin round two bodies, like shrink-wrap. Two round bosses become a
+  smooth link or strap, a small and a big cylinder a tapered arm, a ball and a disc a cone. Pick it as the
+  fourth *Operation* in Combine (MODIFY).
+
+## v1.4.0
+
+- **STL, laid out for printing** (MAKE drop-down): every body set down on the ground and spread out side
+  by side (5 mm apart, rows up to 220 mm wide) in one STL, centred on the plate. A box and its lid, or a
+  hinge's two leaves, go to the slicer in one file without moving anything in your design.
+
+## v1.3.0
+
+- **Snap-fit hook** (CREATE drop-down): a springy beam with a catch on a small base, ready to join to
+  a lid or a case. Flat back so it holds, sloped front so it slides in. Resize it with *snap_l*
+  (beam length), *snap_t* (thickness), *snap_catch* (how far the catch sticks out) and *snap_w* in
+  Parameters. Print it lying on its side so the layers run along the beam.
+
+## v1.2.0
+
+- **Pipe along a path** (CREATE drop-down): click any line, arc chain, spline or outline and a round pipe
+  follows it. No profile sketch needed. Set *Pipe width* and *Wall* (0 = a solid rod, more = a hollow
+  tube whose bore runs cleanly out of both ends). Closed outlines give a closed ring. Twist does nothing
+  to a round pipe, but *End size* makes it taper.
+
+## v1.1.0
+
+- **Loft through more than two shapes**: edit a loft and press *Add a shape to go through*, then click a
+  shape in another sketch. Add as many as you like; the skin bends smoothly through all of them in order.
+  *Remove the last shape* takes one off again, and deleting a sketch only drops that one shape.
+- New example: **Bottle lofted through four shapes** (round foot, belly, rounded-square shoulder, neck).
+
+## v1.0.0
+
+One hundred releases since the cube-only v0.1, so this one gets the big number.
+
+- **Start panel**: an empty design now shows a Start panel with *New sketch*, *Open a file*, your
+  recent files and every built-in example as one-click buttons. Close it with x; it comes back on
+  File > New.
+- Everything from the overnight run (v0.31 to v0.99) is in here: moving joints, interference, STL/DXF/SVG
+  import, sketch trim/extend/dimensions/angles, gears, threads, hinges, boxes with lids, text along curves,
+  twisted and tapered extrudes and sweeps, wrapping, Voronoi and honeycomb fills, knurling, thin-wall
+  check, centre of mass, PNG pictures and spinning GIFs.
+
+## v0.99.0
+
+- **Grip pattern** for round extrudes: set *Grip pattern depth* on an extrude of a circle and its side
+  gets knurled, either **Diamonds** (classic knurl) or **Ribs** (straight grooves). The pitch follows the
+  depth and always fits a whole number of teeth round the edge. Great for knobs and thumb wheels.
+- New example: **Knurled thumb wheel**, a diamond-knurled wheel with a hex pocket for an M5 bolt head.
+
+## v0.98.0
+
+- Sweep can now twist and taper: open a sweep and set **Twist (deg)** to turn the shape as it travels
+  along the path, and **End size (%)** to shrink or grow it towards the end. Works on bent paths too
+  (paths with two ends; a closed loop can't twist without tearing).
+- New example: **Twisted horn** (File > Examples), a square swept up a curve, half a turn, 25% at the tip.
+
+## v0.97.0
+
+**Tubes: hollow with both ends open**
+
+- A hollow **Extrude** can now leave the start open too (**Start: Open / Closed**, under End). Open at both ends it's a tube, a sleeve, a ring, a frame or a cookie cutter outline, from any shape.
+- The part CREATE drop-down list has **Tube**: a 20 mm tube with 2 mm walls to start from.
+
+## v0.96.0
+
+**Duplicate a feature**
+
+- Select a feature in the timeline and press **Ctrl+D** (or **Duplicate** in its panel) to put a copy right after it. A feature drawn from a sketch gets its own copy of the sketch too, so you can change the copy (another size, another plane offset, cut instead of join) without touching the original.
+- The keyboard list (F1) has the new shortcut.
+
+## v0.95.0
+
+**Voronoi fill**
+
+- The sketch **Honeycomb** fill has a second pattern: **Voronoi**. It fills the selected shape with irregular, organic-looking cells, with the same wall and margin settings. **Shuffle** gives a new random layout.
+- Light and stiff like honeycomb, but looks like something out of nature: lamp shades, phone stands, coasters, panels.
+- New demo 22: a Voronoi panel.
+
+## v0.94.0
+
+**Thin wall check**
+
+- INSPECT drop-down list: **Thin walls (print check)** colours every wall thinner than a limit red, and walls under twice the limit yellow. A bar at the bottom sets the limit (1 mm to start; with a 0.4 mm nozzle, walls under about 0.8 mm print badly or not at all) and shows how much surface is too thin.
+- It measures straight through the material from each face, so it also finds thin floors, thin skins over holes and weak spots round pins.
+
+## v0.93.0
+
+**Print-in-place hinge**
+
+- The part CREATE drop-down list has **Hinge (print in place)**: two leaves and five knuckles round a pin, with 0.4 mm play everywhere. Print it flat in one go, snap it loose, and it turns.
+- Its sizes are parameters: **hinge_l** (length), **hinge_w** (leaf width) and **hinge_play** (the gaps; go up to 0.5 if your printer fuses it). The two leaves are separate bodies, so the Interference check shows they don't touch.
+- New demo 21 (also in the Examples menu).
+
+## v0.92.0
+
+**Move as a copy**
+
+- **Move** has **Result: Move it / Copy**. With Copy the moved, turned body is added as a new body and the original stays where it was: a quick way to get a second wheel, a mirrored-by-turning partner part, or a spare to try changes on.
+- The copy is a body of its own, so it can be coloured, hidden, exported or cut on its own.
+
+## v0.91.0
+
+**Gears you can change afterwards**
+
+- A gear drawn with the Gear tool now stays a gear: select it in the sketch to change **Teeth**, **Module** (tooth size), **Play** and **Rotation**, and the extrude follows. Before, it turned into a plain line shape that couldn't be resized.
+- The panel shows the pitch and outside diameters, and how far apart to put two gears so they mesh.
+- Module and play take formulas and parameters, so a pair of gears can share one size. Demo 16 (meshing gears) uses the new gears.
+
+## v0.90.0
+
+**Examples menu**
+
+- New folder button at the top left, next to Open: **Examples** lists all 20 built-in example parts (gears, coin, twisted vase, box with lid, bolt and nut, spring, ...). Click one to open it as a new, unsaved design.
+- Double-click its features in the timeline to see how it was made. Ctrl+Z brings back what you had open before.
+- Until now the examples could only be opened from the command line.
+
+## v0.89.0
+
+**Revolve around any line**
+
+- **Revolve** can spin around a line you drew in the sketch, not only the sketch's X or Y axis: set **Axis** to **Line** and pick the line with **< >**. The line can be anywhere and at any angle (its first segment is used).
+- Draw the axis as a helper line (X) so it doesn't get in the way. Handy for rings, wheels with a hole, pulleys, or a profile drawn away from the origin.
+
+## v0.88.0
+
+**Spinning picture (GIF)**
+
+- MAKE drop-down list: **Spinning picture (GIF)** saves an animated GIF of the part turning once round (36 pictures, about 3 seconds, loops forever). Send it to someone or post it: it plays everywhere, also on phones.
+- It spins round the middle of the part from the current viewing height, using the current colours and view settings.
+
+## v0.87.0
+
+**Parameter sliders**
+
+- In **Parameters**, every parameter that is a plain number has a slider under it. Drag it and the part changes live: the quickest way to try sizes (try dragging box_w on the box with lid, demo 18).
+- The slider goes from 0 to twice the current value; let go and it re-centres, so you can keep dragging further. Values snap to tidy steps. Ctrl+Z undoes a whole drag.
+
+## v0.86.0
+
+**Stars**
+
+- A sketch polygon can be a **Star**: select it and switch **Shape** to Star. **Inner points (%)** sets how deep the points go (50% is a classic star, 80% a chunky one, 20% spiky).
+- Sides sets the number of points, and Corner radius rounds the tips and the inner corners. Good for badges, cookie cutters, Christmas decorations.
+
+## v0.85.0
+
+**Wrap round a cylinder**
+
+- **Extrude** has **Wrap round radius**: the extrude is bent round a cylinder of that radius, so text, logos and patterns sit on a round surface (a name on a pen cup, grip lines on a handle, a label on a bottle).
+- How to use it: sketch on a plane that touches the cylinder (for a cylinder of radius 25 standing on the ground: the Front plane with offset 25), draw the text, extrude it 1 to 2 mm with **Wrap round radius** 25. As **Cut** going into the part it engraves instead.
+- **Cylinder along** picks whether the cylinder stands upright in the sketch (Sketch Y) or lies along it (Sketch X).
+- New demo 20: a pen cup with raised lettering.
+
+## v0.84.0
+
+**Extrude end size**
+
+- **Extrude** has **End size (%)**: the far end grows or shrinks around the middle of the shape. 0% makes a point (a pyramid or cone from any shape), 50% a frustum, 150% a flared shape.
+- Works together with **Twist** and **Hollow**: a twisted vase that opens up towards the top is still one extrude.
+- Twisted extrudes are smoother and more exact now: no more creases on flat sides, and the volume is right to 0.1%.
+- Demo 19's vase now flares out 30% towards the top.
+
+## v0.83.0
+
+**Angle rule for corners**
+
+- Each line row of a selected line shape has a new **°** button: it locks the corner between this line and the one before it at the angle it has now.
+- The locked corners get their own rows below the lines (**Corner N angle**): type any angle (or a formula / parameter), the line turns to match. **x** removes the rule. 90° and an angle on the same corner replace each other.
+- Locked angles are labelled at the corner in the sketch.
+
+## v0.82.0
+
+**Twisted extrude, smooth shading**
+
+- **Extrude** has **Twist (deg)**: the shape turns around its middle on the way up. Twisted vases, pen holders, spiral columns, drill-bit looking things. Works with Hollow, so a twisted vase with an open top is one extrude.
+- Curved surfaces (cylinders, fillets, holes, twists, spheres) are now shaded smoothly instead of in stripes. Sharp edges stay sharp.
+- New demo 19: a twisted vase.
+
+## v0.81.0
+
+**Recent files**
+
+- The small arrow next to **Open** (top left) lists the last 8 projects you opened or saved. Click one to open it.
+- The list is kept in recent.txt next to the program. Files that have been moved or deleted drop off the list when you try them.
+
+## v0.80.0
+
+**Save a picture of the part**
+
+- MAKE drop-down list: **Picture (PNG)** saves the part as it is in view, without the toolbars and panels, at twice the window's size with smooth edges. Handy to show a design to someone or post it.
+- Uses the current view, colours, theme, grid, x-ray and section settings.
+- Demo 17 (the coin) now has its lettering readable from the front.
+
+## v0.79.0
+
+**Box with lid**
+
+- The part CREATE drop-down list has **Box with lid**: a rounded box with 2 mm walls and a push-on lid lying next to it, ready to print. The lid's lip fits inside the box with 0.2 mm play.
+- Its sizes are parameters: change **box_w**, **box_d**, **box_h**, **box_wall** and **box_play** in **Parameters** and the box and lid both follow. A second box gets box2_w and so on.
+- Box and lid are separate bodies (named Box and Lid), so they export and print as two parts.
+- New demo 18 shows it.
+
+## v0.78.0
+
+**Grid pattern**
+
+- A **Line** pattern now has **Rows**: set it above 1 to copy in a second direction too, so you get a grid (a pin board, a grid of holes for a pegboard, a tray of cups).
+- **Row spacing** and **Row direction** (X, Y or Z) set how far apart the rows are and which way they go. Row spacing takes formulas like the other fields.
+
+## v0.77.0
+
+**Text along a curve**
+
+- Select a text in a sketch and use **Follow curve < >** to put it on any other shape of the sketch: a circle, an arc, a spline, a line. Every letter sits on the curve and turns with it.
+- **Start at (mm)** slides the text along the curve, **Other side** puts the letters on the inside of a circle (or the other side of a line).
+- On a closed curve the letters stand on the outside by default and wrap round; on an open one letters that don't fit are left off.
+- Tip: draw the curve as a construction shape (X) so it doesn't become a part of its own.
+- New demo 17: a coin with lettering round the edge.
+
+## v0.76.0
+
+**Centre of mass**
+
+- **Properties** (INSPECT) now shows each body's centre of mass, and marks it in the view with an orange cross that shows through the part.
+- Useful to see if a part will stand without tipping over, where to hold or hang it, and how to balance things like a stand or a spinning top.
+
+## v0.75.0
+
+**Ready-made bolt and nut**
+
+- The part CREATE drop-down list has **Bolt (M5)** and **Nut (M5)**: an M5 x 16 hex bolt and a matching nut, with real threads that print and screw together (the nut has 0.2 mm play).
+- Built from normal features, so you can change them: the bolt's length in **Shaft**, the thread's pitch, length and play in **Thread**, the hex size in the sketch.
+
+## v0.74.0
+
+**See-through and orthographic views**
+
+- New **X-ray** button in the view bar at the bottom: the part turns see-through and every edge shows, also the hidden ones behind and inside. Good for checking holes and inner pockets.
+- New **Orthographic** button next to it: no perspective, so parallel lines stay parallel, like a technical drawing. Handy with the front / top / right views (1, 2, 3). Press it again for normal perspective.
+
+## v0.73.0
+
+**Gears**
+
+- New **Gear** in the sketch CREATE drop-down list: set the number of **teeth**, the **module** (tooth size), a **bore** for the axle and the **play**, then click where the centre goes. You get a proper involute spur gear outline, ready to extrude.
+- Gears mesh when they have the same module and their centres are (teeth 1 + teeth 2) x module / 2 apart. The panel shows the pitch and outside diameter.
+- The play (0.2 mm to start) thins the teeth a little so printed gears turn freely. **Interference** shows the actual gap.
+- New example: **demo 16**, two meshing gears.
+
+## v0.72.0
+
+**Lithophanes from pictures**
+
+- New **Lithophane from a picture** in the part CREATE drop-down list: pick a PNG, JPG or BMP and it becomes a plate whose thickness follows the picture. Dark parts are thick, light parts thin, so the picture appears when you hold the print up to a light.
+- Set the **width**, the **thinnest** and **thickest** spots (0.8 and 3 mm to start) and whether dark or light parts are thick. The picture is kept in the project, so you can change these later.
+- It's a normal body: cut it, add a frame around it, put a hole in it for hanging. Print it standing up with 100% infill in white.
+
+## v0.71.0
+
+**Fillet a whole face at once**
+
+- In **Fillet** / **Chamfer**, click a flat face (not an edge) and every edge around it is picked: the outline, the holes in it and the inside corners where other parts stand on it. Hovering shows which edges you will get.
+- Click the same face again to take them all out. Single edges still work as before.
+
+## v0.70.0
+
+**Clearance between bodies**
+
+- **Interference** now also lists how far apart bodies are at their closest point, for every pair closer than 5 mm that doesn't touch.
+- Gaps under 0.2 mm are marked "very tight to print" in orange: handy for print-in-place hinges, lids and sliding parts, where you usually want 0.2 to 0.4 mm.
+
+## v0.69.0
+
+**Name bodies, show only one**
+
+- Click a body in the browser: a panel opens where you can give it a name ("Lid", "Base plate"). The name is used everywhere: the browser, dialogs, the Properties list and 3MF exports.
+- **Show only this body** hides all the others; **Show all bodies** brings them back. Right-clicking a body in the browser does the same in one click.
+- Names are saved in the .pcad file.
+
+## v0.68.0
+
+**Save a section cut as DXF**
+
+- The **Section** view box has a new **DXF** button: it saves the outline where the section plane cuts the part (all bodies, holes included) as a DXF drawing.
+- Use it for a laser cutter or CNC, to print a paper template, or to import the outline into a new sketch (Import in the sketch tab) and build on it.
+- The drawing is seen the same way as the matching origin plane: X cut like the Right plane, Y like Top, Z like Front.
+
+## v0.67.0
+
+**Turn and scale sketch shapes**
+
+- Select a shape in a sketch: the panel has **Turn by** and **Scale by** rows. Type an angle or a factor and press the button next to it; the shape turns or grows around its own middle.
+- Works on lines, rectangles, circles, slots, polygons, ellipses and text. Press it again to repeat (90° four times brings it back). Ctrl+Z undoes it.
+
+## v0.66.0
+
+**Pattern along a path**
+
+- **Pattern** has a third type next to Line and Circle: **Path**. Pick any sketch curve (a line, arc, spline, circle, even a hidden construction line) with the < > buttons, and the copies are spread evenly along it from start to end, or all the way round a closed curve.
+- **Turn along** turns each copy with the curve (like chairs around a round table), **Keep angle** only moves them.
+- New example: **demo 15**, a plate with a row of pegs following an arc.
+
+## v0.65.0
+
+**Rename and reorder features**
+
+- Click a feature in the timeline: the panel now has a **Name** field, so "Extrude7" can become "Lid" or "Screw holes".
+- **< Earlier** and **Later >** move the feature one step in the timeline, for example to put a fillet before a cut.
+- It refuses moves that make no sense (an extrude before its own sketch) and puts the feature back if the move would break something further down, with a message saying why.
+
+## v0.64.0
+
+**Ready-made solids: box, cylinder, sphere, torus**
+
+- The CREATE drop-down list (part mode) has **Box**, **Cylinder**, **Sphere** and **Torus**. One click puts a 20 mm solid at the origin, sitting on the ground, and opens its dialog.
+- They are normal sketch + extrude / revolve features, so everything stays editable: change the height in the dialog, the other sizes in their sketch (double-click it in the timeline), and fillet, cut or pattern them like anything else.
+- If the timeline is rolled back, the new solid goes in at the marker.
+
+## v0.63.0
+
+**Copy and paste sketch shapes**
+
+- In a sketch, select a shape and press **Ctrl+C**, then **Ctrl+V**: a copy follows the cursor (snapping as usual) until you click where it goes. **Ctrl+D** does both in one go.
+- The copy can go into another sketch too: copy, finish the sketch, open or start another one and paste. Handy for putting the same hole or outline on a different face.
+- Also in the sketch MODIFY drop-down list, and on the F1 key list.
+
+## v0.62.0
+
+**Ellipses**
+
+- New **Ellipse** in the sketch CREATE drop-down list: click the centre, then the end of the long side (that sets the width and the angle), then the height. Or type width, Tab, height, Enter.
+- Select an ellipse to change its centre, width, height and rotation in the panel. It works like any closed shape: extrude, cut, revolve, mirror, pattern, trim.
+- Whole ellipses in DXF files now come in as real ellipses you can resize, instead of a string of short lines.
+
+## v0.61.0
+
+**Walls from open lines (thin extrude)**
+
+- **Extrude** now also takes an open line, arc or spline: click it and it becomes a wall along the line, 2 mm thick to start with. Change it under **Wall thickness** in the dialog.
+- Great for brackets, dividers, boxes with odd shapes and anything 3D printed with thin walls: draw the path once, set the thickness, done. Corners come out rounded on the outside.
+- Join, Cut, Both sides and Taper work as on any other extrude.
+
+## v0.60.0
+
+**Autosave: no more lost work after a crash**
+
+- While you work, ParametricCAD keeps a copy of your unsaved changes every minute (autosave.pcad, next to the program).
+- If the program crashes or the computer turns off, the next start asks whether to bring that work back. Say yes and it opens with everything you had, ready to save.
+- Saving, or closing the program normally, removes the copy, so you are only asked when something really went wrong.
+
+## v0.59.0
+
+**3-point circles and centre rectangles**
+
+- New **3-point circle** in the sketch CREATE drop-down list: click three points and the circle goes through all of them. Handy for fitting a circle to an existing arc or to three holes.
+- New **Centre rectangle** in the same list: click the middle, then a corner. Type a width (Tab, height) for exact sizes; typing only a width gives a square.
+
+## v0.58.0
+
+**Measure angles and face areas**
+
+- **Measure** (M) takes a third click now: after the distance between the first two points it shows the angle at the middle point, plus the length of the second leg.
+- Hover over a flat face while measuring and it lights up: the panel shows its area in mm² and the length of all edges around it.
+
+## v0.57.0
+
+**Round every edge at once, and one STL per body**
+
+- The **Fillet** / **Chamfer** dialog has an **All edges of the body** button: every edge of the body is picked in one go, the quick way to soften a whole part (or break all its sharp edges with a small chamfer). Click single edges afterwards to take some out again.
+- New **STL, one file per body** in the **MAKE** drop-down list (when there is more than one body). It saves name_Body1.stl, name_Body2.stl and so on, so each part can be printed on its own.
+
+## v0.56.0
+
+**Roll back the timeline**
+
+- Drag the marker at the end of the timeline (bottom of the window) to the left to roll the part back: it shows how it looked at that point, and the later features turn grey.
+- New sketches and features you make while rolled back go in at the marker, before the later ones, the way it works in Fusion. Drag the marker to the end again to see everything.
+- Double-clicking a feature that is rolled back rolls the timeline forward to it first, so you see what you edit.
+
+## v0.55.0
+
+**Suppress features**
+
+- **Right-click** a feature in the timeline at the bottom to switch it off (suppress it). The part is rebuilt as if that feature weren't there, but it stays in the timeline with all its settings, crossed out in red. Right-click it again to switch it back on.
+- Handy to compare with and without a fillet or a hole, to find which feature breaks something, or to keep an idea around without deleting it. Saved with the file.
+
+## v0.54.0
+
+**Any font for text**
+
+- Text in sketches can use any TrueType or OpenType font. Select a text shape, then **Choose font file...** in its panel and pick a .ttf or .otf (Windows keeps its fonts in C:\Windows\Fonts, or use one downloaded from Google Fonts). **Built-in font** goes back to Inter.
+- The font is saved inside the .pcad file, so the text looks the same on another computer. Fonts no text uses any more are left out of the file.
+- Great for name tags, key rings and labels with some character.
+
+## v0.53.0
+
+**Tilted sketch planes**
+
+- The sketch panel has a new **Plane tilt (deg)** box under Plane offset. It tips the whole sketch about its red (X) axis, so you can draw and extrude at an angle: angled holes, slanted supports, a sloped face for a label. Combine it with Plane offset to put the tilted plane where you need it.
+- Like every number it takes a formula or parameter name, and it is saved with the file.
+
+## v0.52.0
+
+**Sketch chamfers and more snap points**
+
+- The sketch **Fillet** tool (**D**) can cut corners straight too: switch **Corner** to **Chamfer** in the panel and set the size. Works on line shapes and where two separate lines meet.
+- While drawing, the cursor also snaps to the middle of straight lines, the middles of rectangle sides and the four quarter points of circles.
+
+## v0.51.0
+
+**Drag points, and lines stay connected**
+
+- With **Select** (**S**) in a sketch, grab a corner or the end of a line and drag just that point. It snaps onto other points as you move it, so you can join lines up by hand.
+- Ends of other lines that sit on what you drag now come along: drag one line of an outline drawn line by line, and the lines meeting it stretch to stay attached instead of leaving gaps.
+
+## v0.50.0
+
+**Canvas: trace over a picture**
+
+- New **Canvas (picture to trace)** in the sketch's **CREATE** drop-down list. Pick a PNG, JPG or BMP (a photo of a part, a drawing, a scan) and it lies flat on the sketch plane, a little see-through, so you can draw over it.
+- In the sketch panel set the picture's **Width** in mm (measure something known in the photo and make it match), move it with **Centre X / Y**, and set the **Opacity**. **Remove picture** takes it away.
+- The picture is saved inside the .pcad file, so it opens on any computer. It only shows with its sketch and never becomes part of the solid or the STL.
+
+## v0.49.0
+
+**Round corners between separate lines, and a shortcut list**
+
+- The sketch **Fillet** (**D**) now also rounds the corner where the ends of two separate lines meet. The two lines become one shape with a smooth arc between them. Handy after drawing an outline line by line, or after Trim.
+- Press **F1** for a card with every keyboard shortcut, for the part and for sketches. Press F1 again (or the x) to close it.
+
+## v0.48.0
+
+**Screw hole presets**
+
+- The **Hole** dialog has a **Screw** row: **M2** to **M8**. Pick one and the hole gets the right size for that screw, so you don't have to look up tables.
+- Then choose what the hole is **For**: **Free** (the screw slides through), **Bore** (counterbore for a socket head), **Sink** (countersink for a flat head), **Insert** (a heat-set insert, with the right depth) or **Tap** (the screw cuts its own thread into the plastic).
+- The sizes are meant for 3D printing, a little looser than machining tables. Every number can still be changed to suit your printer, and **Use the circle's size** goes back to the old way.
+
+## v0.47.0
+
+**Ribs**
+
+- New **Rib** tool (click **CREATE** under the buttons, then **Rib**). Draw an open line in a sketch that cuts through the part, for example across the inside corner of an L bracket, and click it: a wall grows from the line until it meets the part. That is the web that makes brackets and shelves stiff.
+- Set the **Thickness** (the rib is centred on the sketch plane). The rib goes on the side where the part closes it in; **Flip side** puts it on the other side.
+- New example: `--demo14`, an L bracket with a rib.
+
+**Changed**
+
+- The release build retries when the download of its compiler fails, so fewer releases need a second run.
+
+## v0.46.0
+
+**Honeycomb fill**
+
+- New **Honeycomb fill** in the sketch (select a closed shape, then **MODIFY** drop-down list → **Honeycomb fill**). It fills the shape with hexagons, so the extruded part gets a honeycomb of holes: light, stiff panels, lids, vents and grilles that print fast.
+- Set the **Cell size**, the **Wall** left between cells and a solid **Margin** around the edge and around any holes in the shape. The cells show as you change the numbers, with a count, and the layout that fits the most cells is picked for you (symmetric when it can be).
+- New example: `--demo13`, a honeycomb panel with four mounting holes.
+
+## v0.45.0
+
+**Extend, and better snapping in sketches**
+
+- New **Extend** tool in the sketch (**U**, under MODIFY). Hover near the straight end of a line: the bit it would grow shows in green, up to the next shape it points at. Click to lengthen it. Together with **Trim** that is the usual way to tidy up a sketch.
+- While drawing, the cursor now also snaps to points where shapes cross, and onto any line, arc or circle (not just their ends and centres). So a new line can start exactly on the side of a rectangle or the edge of a circle, and closes an area with it. Hold **Alt** to switch snapping off, as before.
+
+## v0.44.0
+
+**DXF import and export**
+
+- The sketch's **Import** button now reads **DXF** files as well as SVG: lines, arcs, circles, polylines (with arcs), splines and ellipses, in real size. Inch, cm and metre drawings are converted to mm.
+- Loose lines and arcs whose ends meet are joined into one shape, and closed when they come back to the start, so a DXF outline is ready to extrude straight away.
+- New **Export sketch as DXF** (in the sketch's **CREATE** drop-down list): saves the open sketch as a DXF in mm, with real arcs and circles. Good for laser cutters, CNC software, or taking a profile into another CAD program. Construction lines are left out.
+- Blocks, text and hatches in DXF files are not read yet.
+
+## v0.43.0
+
+**Coils and springs**
+
+- New **Coil / spring** tool (click **CREATE** under the buttons, then **Coil / spring**). Click a circle in a sketch and a wire winds around it, starting on the sketch: springs, spirals, coiled handles.
+- Set the **Turns**, the **Pitch** (how far it rises per turn), the **Wire** thickness, and **Round** or **Square** wire. **Flip direction** winds it the other way along the circle's axis. The dialog shows the total height.
+- Choose **Cut** instead of Join for a spiral groove, for example around a cylinder.
+- It warns you when the wire is thicker than the pitch (the turns would run into each other) or too thick for the circle.
+- New example: `--demo12`, a square-wire spring on a round base.
+
+## v0.42.0
+
+**Trim, and outlines from separate lines**
+
+- New **Trim** tool in the sketch (**Y**, under MODIFY). Hover over a piece of a line, arc, circle or rectangle: the part that would go turns red, from where the mouse is to the nearest points where other shapes cross it (or to the next corner). Click to cut it away. A shape nothing crosses goes completely.
+- Separate lines, arcs and curves that meet or cross now make closed areas you can extrude, revolve or cut, just like a rectangle or circle. Draw four lines that meet at the corners, or a line across a circle, and click the area you want.
+- Together that is the normal CAD way to draw odd outlines: draw a rectangle and a circle overlapping, trim the bits inside each other, and extrude the shape that is left. A line across a rectangle splits it into two areas you can pick one by one.
+- New example: `--demo11`, a tab with a round end drawn exactly like that.
+
+## v0.41.0
+
+**Press pull**
+
+- New **Press pull face** tool: press **Q**, or click **MODIFY** under the buttons and pick **Press pull face**. Click any flat face and type a distance: above 0 pulls the face straight out and adds material, below 0 pushes it in and cuts.
+- Quick fixes without going back to a sketch: make a plate thicker, push a pocket into a face, lengthen a peg.
+- It is saved in the timeline like everything else, and follows its face when earlier features change size.
+
+## v0.40.0
+
+**Lay flat on face**
+
+- New **Lay flat on face** tool (click **MODIFY** under the buttons, then **Lay flat on face**). Click any flat face of a body and the body turns so that face lies on the print bed, the way slicers do it, but saved in the timeline so it survives edits.
+- **Turn on bed** spins the body around the up axis afterwards, and **Turn 90°** steps it a quarter turn.
+- The body is moved back to the middle of the bed and sits exactly on the floor.
+
+## v0.39.0
+
+**Fillets and chamfers on curved edges**
+
+- **Fillet** and **Chamfer** now work on curved edges too: the top rim of a cylinder, the foot of a round boss where it meets a plate, the outline of a rounded rectangle. Before, only straight edges could be picked.
+- Clicking a curved edge picks it all the way along, and carries on through edges that run smoothly into each other (like the straight sides and round corners of a rounded plate), the way bigger CAD programs do. Click it again to take it out.
+- Inside (concave) curved edges get material added, so a boss grows a smooth foot into its plate. That makes printed parts much stronger.
+- If the radius is too big for how tightly an edge curves, the fillet turns red and says so.
+- New example: `--demo10`, a knob with a rounded top and a rounded foot.
+
+## v0.38.0
+
+**Properties: size, volume and printed weight**
+
+- New **Properties** panel (click **INSPECT** under the buttons, then **Properties**). For every body it shows the size (X × Y × Z, Z up like your printer), the volume and surface area, and roughly how many grams and metres of filament it takes to print.
+- Pick the material (**PLA**, **PETG**, **ABS** or **TPU**) and the **Infill** percentage. The guess counts about 1.2 mm of solid walls all round plus the infill inside, so it lands close to what a slicer says for normal settings.
+
+**Changed**
+
+- The toolbar was getting too wide for smaller screens. **Play motion** and **Properties** live in the **INSPECT** drop-down list instead of having their own buttons.
+
+## v0.37.0
+
+**Overhang view for 3D printing**
+
+- New **Overhang** tool (SOLID → INSPECT). It colours orange every face that points down too steeply to print without support, so you can see before slicing where supports will go.
+- The angle is 45° by default (what most printers manage). Change it with **-** / **+** or type a number in the bar at the bottom of the view. The bar also says how much area needs support, or "no support needed".
+- Faces lying flat on the bed don't count. Turn the part with **Move** (or **Split** it) and watch the orange shrink.
+
+## v0.36.0
+
+**Split and scale bodies**
+
+- New **Split body** (SOLID → MODIFY list). Cut a body in two with a flat cut across X, Y (up) or Z at the position you type, or press **Middle of the body**. The other half becomes its own body, or is thrown away if you pick **Throw away**. **Swap halves** changes which side keeps the body. Great for printing a part too tall for your printer in two pieces, or cutting a round part flat so it prints without supports.
+- New **Scale body** (same list). Grow or shrink a body by a factor or a percentage. It grows from the middle of its bottom, so it stays on the ground.
+- Both sit in the timeline, so you can change the numbers later.
+- Both live in the **MODIFY** drop-down list (click the word MODIFY under the buttons), to keep the ribbon short.
+
+**Fixed**
+
+- Picking **Fit** or **Home** from the VIEW drop-down list turned on the section view or opened the colour picker instead.
+
+## v0.35.0
+
+**Insert STL and OBJ meshes as bodies**
+
+- New **Mesh** tool (SOLID → CREATE). Pick an .stl or .obj file, for example something from Printables or Thingiverse, and it comes in as a solid body. Then you can cut holes in it, join things onto it, combine it with your own bodies, put it on a joint, check interference and export it again.
+- The dialog lets you pick the **Body** (a new one by default), **Join** or **Cut** (use a mesh as a cutting tool, for example to make a mould or a socket that fits it), the **Scale**, and the **File units**: mm, cm or inch. Files that look like they were saved in inches or metres are scaled for you, and the message says so.
+- **Position**: **On ground** puts it in the middle, standing on the ground; **As in file** keeps the file's own coordinates.
+- The mesh is stored inside your .pcad file, so the project still works if the STL is moved or deleted.
+- The mesh has to be closed (watertight). If it isn't, the feature turns red and says so. Most slicers can repair a mesh for you.
+- The self-check now exports a part to STL, inserts it again and checks that nothing was lost.
+
+## v0.34.0
+
+**Interference check**
+
+- New **Interference** tool (SOLID → INSPECT). It finds bodies that take up the same space and shows the shared lump in see-through red, with how big it is in mm³. Use it before printing parts that have to fit together, like a lid in a box or a bolt in a nut.
+- It also runs every moving joint (Turn or Slide) from its From to its To value and tells you where it first bumps into another body, for example "Joint1 hits Body1 at 135°". So you can see whether a lid can open all the way before you print it.
+- Faces that only touch (a lid resting on a box) don't count as overlapping.
+- The panel stays open and updates as you change the part. Close it with **x** or click the tool again.
+
+## v0.33.0
+
+**Joints that move**
+
+- A joint can now **Turn** or **Slide** instead of being fixed. Pick it under **Motion** in the joint dialog and set where it goes **From** and **To**: degrees for a knob or a turntable lid, millimetres for a drawer or a piston.
+- Press **Play** in the dialog to watch the body swing back and forth, or use the new **Motion** button (SOLID → INSPECT) to play every moving joint at once. Click again to stop. It only moves the view: saving, STL and 3MF keep the joint where you set it.
+- Turning happens about the face the body sits on, through the face centre; sliding goes along that face's normal.
+- New example: `--demo9` is a box with a knob that turns 270°.
+
+**Sketches on any flat face follow it**
+
+- Sketches on the end face of an extrude already moved along when you changed the extrude length. Now a sketch on **any** flat face does: a side of a box, a step, the flat face of a revolve, the top of a body after a joint. Make the box wider and the boss you sketched on its side moves out with the side, instead of floating in the air or sinking into the box.
+- The sketch slides straight along its normal to where the face is now. Where the shapes sit on the face stays the same.
+- If the face is gone, the sketch stays where it was.
+
+**Fixed**
+
+- Editing a joint and pressing Enter could set the **Gap** to the joint's turn (often 360 mm), throwing the body far away. The cursor now starts in the Gap box with the gap in it.
+
+## v0.32.0
+
+**Joints follow their faces**
+
+- A joint now finds its two faces again every time the part is rebuilt. Make the box taller, wider or longer, and the lid that is jointed onto it moves with the top face instead of floating where the old face used to be. No more editing the joint and clicking the faces again.
+- It looks for a flat face pointing the same way, under the spot where the old face centre was. If the face is really gone (for example you cut it away), the joint turns red and says so.
+- The self-check now also makes a jointed box bigger and checks that the part on top follows.
+
+## v0.31.0
+
+**Self-check, so updates stop breaking things**
+
+- Nothing new to click this time. Instead, every change to the program is now tested automatically on GitHub before a release is built: eight example parts (plates with holes, a flange, a hollow box, a name tag, a loft, a spool with a counterbored hole and fillets, a bolt with a nut, and two bodies joined and combined) are built from scratch, checked for leaks and compared with their known volume. Saving and opening each one again must give exactly the same part. If anything is off, there is no release.
+- You can run it yourself from a command prompt: `ParametricCAD.exe --check`. Add your own .pcad files to the end of that line to check them too.
+- More example parts to open from the command line: `--demo6`, `--demo7` and `--demo8`.
+
+**Try this (15 minutes)**
+
+1. Open the program, draw a rectangle (`R`) with a circle inside (`C`), extrude it (`E`) and export STL (`Ctrl+E`). Open the STL in your slicer.
+2. Put a sketch on the top face, draw a circle and use **Thread** on it (after extruding it into a rod).
+3. Make a second body (Body → New body in the extrude dialog), then use **Joint** to snap it onto the first one.
+4. Save, close and open the file again. Change a number in the timeline and see that everything follows.
+
+Anything that breaks or feels wrong goes to the top of the list.
+
 ## v0.30.0
 
 **Joints: put bodies together**
@@ -11,7 +661,7 @@ so **add a section here before releasing a new version**.
 - New **Joint** tool (SOLID → MODIFY). Click a flat face on the body you want to move, then a face on another body: the first body jumps over, face to face, with the two face centres lined up. Great for stacking a lid on a box or putting a knob on a panel without doing any maths.
 - **Gap** keeps the faces apart (or pushes one into the other with a negative number), **Turn** spins the body around the face, and **Turn 90°** does quarter turns with one click.
 - Click a third time to start over and pick new faces.
-- Joints sit in the timeline like everything else. They remember where the faces were, so if you resize a body afterwards, edit the joint and click the faces again.
+- Joints sit in the timeline like everything else, so you can edit or delete them later.
 
 ## v0.29.0
 

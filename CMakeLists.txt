@@ -45,6 +45,12 @@ embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/Inter-SemiBold.ttf font_semibold ${C
 add_executable(ParametricCAD
     src/main.cpp
     src/App.cpp
+    src/Demos.cpp
+    src/Check.cpp
+    src/MeshImport.cpp
+    src/SketchEdit.cpp
+    src/DxfIO.cpp
+    src/Console.cpp
     src/AppDraw.cpp
     src/Document.cpp
     src/Modeler.cpp
@@ -53,6 +59,8 @@ add_executable(ParametricCAD
     src/StlExport.cpp
     src/ThreeMfExport.cpp
     src/SvgImport.cpp
+    src/ImageTrace.cpp
+    src/GifWriter.cpp
     src/FileDialog.cpp
     src/Ui.cpp
     src/TextOutline.cpp

@@ -1,0 +1,1726 @@
+#include "Check.h"
+#include "ImageTrace.h"
+#include "Geometry.h"
+#include "SketchEdit.h"
+#include "DxfIO.h"
+#include "TextOutline.h"
+#include "Demos.h"
+#include "MeshImport.h"
+#include "Modeler.h"
+#include "StlExport.h"
+#include "raylib.h"
+#include "raymath.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace {
+
+struct Stats {
+    double volume = 0;
+    size_t tris = 0;
+    int    bodies = 0;
+    int    openEdges = 0;      // edges used by an odd number of triangles (0 = watertight)
+    int    touchingEdges = 0;  // edges where two pieces of the solid touch (allowed, but noted)
+    std::vector<std::string> errors;
+};
+
+Stats measure(Document doc) {
+    Stats st;
+    std::string perr = applyParameters(doc);
+    if (!perr.empty()) st.errors.push_back("parameters: " + perr);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    for (size_t i = 0; i < r.errors.size(); i++)
+        if (!r.errors[i].empty()) st.errors.push_back(doc.features[i].name + ": " + r.errors[i]);
+    st.tris = r.tris.size();
+    st.bodies = (int)r.bodyIds.size();
+    // Join corners that sit at exactly the same spot, then count how many triangles use each edge.
+    // Bodies are welded separately: two bodies may touch without being one solid.
+    for (size_t b = 0; b < r.bodyTris.size(); b++) {
+        std::map<std::tuple<float, float, float>, int> ids;
+        std::map<std::pair<int, int>, int> edgeUse;
+        auto id = [&](Vector3 p) {
+            auto key = std::make_tuple(p.x, p.y, p.z);  // the mesh shares corners exactly
+            auto it = ids.find(key);
+            if (it != ids.end()) return it->second;
+            int n = (int)ids.size();
+            ids[key] = n;
+            return n;
+        };
+        for (size_t t = r.bodyTris[b].first; t < r.bodyTris[b].second; t++) {
+            const Triangle3& tr = r.tris[t];
+            Vector3 a = tr.a, c = tr.b, d = tr.c;
+            st.volume += (a.x * (c.y * d.z - c.z * d.y) - a.y * (c.x * d.z - c.z * d.x) + a.z * (c.x * d.y - c.y * d.x)) / 6.0;
+            int i0 = id(a), i1 = id(c), i2 = id(d);
+            for (auto [u, v] : {std::pair{i0, i1}, std::pair{i1, i2}, std::pair{i2, i0}})
+                if (u != v) edgeUse[{std::min(u, v), std::max(u, v)}]++;
+        }
+        for (auto& [e, n] : edgeUse)
+            if (n % 2) st.openEdges++;          // a hole in the surface
+            else if (n > 2) st.touchingEdges++;  // two pieces touch along an edge: still a closed solid
+    }
+    return st;
+}
+
+bool readFile(const std::string& path, std::string& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+// A joint must follow its faces when an earlier feature changes size: make the box of demo 8
+// taller and wider, and the plug (body 2) must still sit 8 mm into the middle of its top.
+int checkJointFollows() {
+    Document doc = makeDemo(8);
+    doc.features.resize(doc.indexOf(doc.features.back().id) - 1);  // drop Combine and Move
+    for (Feature& f : doc.features)
+        if (f.name == "Box") f.distance = 35;
+    for (Feature& f : doc.features)
+        if (f.type == FeatureType::Sketch) f.shapes[0].w = 60;  // box 60 wide instead of 40
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    float minY = 1e9f, minX = 1e9f, maxX = -1e9f;
+    for (size_t b = 0; b < r.bodyIds.size(); b++) {
+        if (r.bodyIds[b] != 2) continue;
+        for (size_t t = r.bodyTris[b].first; t < r.bodyTris[b].second; t++)
+            for (Vector3 v : {r.tris[t].a, r.tris[t].b, r.tris[t].c}) {
+                minY = std::min(minY, v.y);
+                minX = std::min(minX, v.x);
+                maxX = std::max(maxX, v.x);
+            }
+    }
+    // box now runs x -20..40, so its top centre is x = 10; the plug is 20 wide
+    bool ok = std::fabs(minY - 27) < 0.01f && std::fabs((minX + maxX) / 2 - 10) < 0.01f;
+    std::printf("%s %-24s plug bottom at %.2f (want 27), centre x %.2f (want 10)\n", ok ? "ok  " : "FAIL",
+                "joint-follows-resize", minY, (minX + maxX) / 2);
+    return ok ? 0 : 1;
+}
+
+// A sketch on a side face must move with that face: a boss on the +X side of a box stays
+// attached (no gap, no overlap) when the box gets wider.
+int checkSketchFollows() {
+    auto make = [](float width) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-20, -20}, width, 40, 0));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Box";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 30;
+        doc.features.push_back(e1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({20, 15, 0}, {1, 0, 0}); s2.planeName = "Face"; s2.hidden = true;  // made when 40 wide
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 10));
+        doc.features.push_back(s2);
+        Feature e2 = e1;
+        e2.id = doc.nextId++; e2.name = "Boss"; e2.sketchId = s2.id; e2.distance = 10;
+        doc.features.push_back(e2);
+        return doc;
+    };
+    Document doc = make(70);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    float maxX = -1e9f;
+    for (const Triangle3& tr : r.tris)
+        for (Vector3 v : {tr.a, tr.b, tr.c}) maxX = std::max(maxX, v.x);
+    bool ok = r.bodyIds.size() == 1 && std::fabs(maxX - 60) < 0.01f;  // box to x = 50, boss 10 more
+    std::printf("%s %-24s boss ends at x %.2f (want 60)\n", ok ? "ok  " : "FAIL", "sketch-follows-face", maxX);
+    return ok ? 0 : 1;
+}
+
+// Playing a joint's motion must put the body where the model would put it at that turn or gap.
+int checkJointMotion() {
+    Document doc = makeDemo(8);
+    doc.features.resize(doc.indexOf(doc.features.back().id) - 1);  // drop Combine and Move
+    Feature& j = doc.features.back();
+    j.angle = 10;
+    j.edges[0].a = {45, 0, 0};  // off-centre, so turning really moves it
+    float worst = 0;
+    for (int motion : {1, 2}) {
+        j.motion = motion;
+        float value = motion == 1 ? 55.0f : 3.5f;
+        BuildResult at = buildModel(doc);
+        Document moved = doc;
+        (motion == 1 ? moved.features.back().angle : moved.features.back().distance) = value;
+        BuildResult want = buildModel(moved);
+        Matrix m = jointMotion(at.jointFaces.count(j.id) ? [&] { Feature g = j; g.edges[1].a = at.jointFaces[j.id].second; return g; }() : j, value);
+        for (size_t b = 0; b < at.bodyIds.size(); b++) {
+            if (at.bodyIds[b] != 2) continue;
+            for (size_t t = at.bodyTris[b].first; t < at.bodyTris[b].second; t++) {
+                Vector3 p = Vector3Transform(at.tris[t].a, m), q = want.tris[want.bodyTris[b].first + (t - at.bodyTris[b].first)].a;
+                worst = std::max(worst, Vector3Distance(p, q));
+            }
+        }
+    }
+    bool ok = worst < 0.01f;
+    std::printf("%s %-24s furthest off %.4f mm\n", ok ? "ok  " : "FAIL", "joint-motion", worst);
+    return ok ? 0 : 1;
+}
+
+// Interference: the plug of demo 8 sits 8 mm into the box (20 x 20 x 8 = 3200 mm^3 shared), and
+// sliding it down from 5 mm above the box must hit the box just below 0.
+int checkInterference() {
+    Document doc = makeDemo(8);
+    doc.features.resize(doc.indexOf(doc.features.back().id) - 1);  // drop Combine and Move
+    BuildResult r = buildModel(doc);
+    std::vector<Overlap> o = findOverlaps(r);
+    bool ok1 = o.size() == 1 && std::fabs(o[0].volume - 3200) < 1 && !o[0].tris.empty();
+    std::printf("%s %-24s %zu overlap(s), %.1f mm3 (want 1, 3200)\n", ok1 ? "ok  " : "FAIL", "interference", o.size(), o.empty() ? 0.0 : o[0].volume);
+    Feature& j = doc.features.back();
+    j.distance = 5; j.motion = 2; j.motionMin = 5; j.motionMax = -5;
+    BuildResult r2 = buildModel(doc);
+    std::vector<MotionHit> h = findMotionHits(doc, r2);
+    bool ok2 = findOverlaps(r2).empty() && h.size() == 1 && h[0].value < 0 && h[0].value > -0.2f;
+    std::printf("%s %-24s %zu hit(s), first at %.3f mm (want 1, just below 0)\n", ok2 ? "ok  " : "FAIL", "motion-collision", h.size(), h.empty() ? 0.0f : h[0].value);
+    return (ok1 ? 0 : 1) + (ok2 ? 0 : 1);
+}
+
+// STL round trip: export a part, insert the file as a mesh body, and the volume must match.
+int checkMeshImport() {
+    Document src = makeDemo(6);
+    updateAttachedPlanes(src);
+    BuildResult a = buildModel(src);
+    std::string path = "check-mesh.stl";
+    bool ok = writeStl(path, a.tris);
+    ImportedMesh mesh;
+    std::string err;
+    ok = ok && readMeshFile(path, mesh, err);
+    std::remove(path.c_str());
+    double want = measure(src).volume, got = 0;
+    if (ok) {
+        Document doc;
+        Feature f;
+        f.id = doc.nextId++; f.type = FeatureType::Import; f.name = "Mesh1";
+        f.meshVerts = mesh.verts; f.meshTris = mesh.tris; f.meshFile = "check.stl"; f.meshPlace = false;
+        doc.features.push_back(f);
+        Stats st = measure(doc);
+        Document again;  // and through a saved file
+        ok = st.errors.empty() && loadDocument(saveDocument(doc), again, err) && std::fabs(measure(again).volume - st.volume) < 1e-3;
+        got = st.volume;
+    }
+    ok = ok && std::fabs(got - want) < 0.01;
+    std::printf("%s %-24s %.1f mm3 back from STL (want %.1f)%s\n", ok ? "ok  " : "FAIL", "mesh-import", got, want,
+                err.empty() ? "" : (" - " + err).c_str());
+    return ok ? 0 : 1;
+}
+
+// Split demo 1 at 10 mm up: body 1 keeps the top, body 2 gets the bottom, nothing is lost.
+// Then scale body 2 by 2: its volume grows 8 times and it stays on the ground.
+int checkSplitScale() {
+    Document doc = makeDemo(1);
+    double whole = measure(doc).volume;
+    Feature s;
+    s.id = doc.nextId++; s.type = FeatureType::Split; s.name = "Split1";
+    s.body = 1; s.moveAxis = 1; s.distance = 10; s.sourceId = 2; s.combineOp = 0;
+    doc.features.push_back(s);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    double vol[3] = {0, 0, 0};
+    for (size_t b = 0; b < r.bodyIds.size(); b++) {
+        int id = std::clamp(r.bodyIds[b], 0, 2);
+        for (size_t t = r.bodyTris[b].first; t < r.bodyTris[b].second; t++) {
+            const Triangle3& tr = r.tris[t];
+            for (Vector3 v : {tr.a, tr.b, tr.c}) { lo[id] = std::min(lo[id], v.y); hi[id] = std::max(hi[id], v.y); }
+            vol[id] += (tr.a.x * (tr.b.y * tr.c.z - tr.b.z * tr.c.y) - tr.a.y * (tr.b.x * tr.c.z - tr.b.z * tr.c.x) + tr.a.z * (tr.b.x * tr.c.y - tr.b.y * tr.c.x)) / 6.0;
+        }
+    }
+    bool ok1 = r.bodyIds.size() == 2 && std::fabs(lo[1] - 10) < 1e-3f && std::fabs(hi[2] - 10) < 1e-3f && std::fabs(vol[1] + vol[2] - whole) < 0.5;
+    std::printf("%s %-24s top from %.2f, bottom to %.2f, %.1f + %.1f = %.1f mm3 (want 10, 10, %.1f)\n", ok1 ? "ok  " : "FAIL",
+                "split", lo[1], hi[2], vol[1], vol[2], vol[1] + vol[2], whole);
+    Feature k;
+    k.id = doc.nextId++; k.type = FeatureType::Scale; k.name = "Scale1"; k.body = 2; k.scale = 2;
+    doc.features.push_back(k);
+    double after = measure(doc).volume;
+    bool ok2 = std::fabs(after - (vol[1] + 8 * vol[2])) < 1;
+    std::printf("%s %-24s %.1f mm3 (want %.1f)\n", ok2 ? "ok  " : "FAIL", "scale", after, vol[1] + 8 * vol[2]);
+    return (ok1 ? 0 : 1) + (ok2 ? 0 : 1);
+}
+
+// Overhang: the spool of demo 6 has one face that needs support at 45 degrees, the underside of
+// its top flange (a ring 30 mm across with a 16 mm hole); its bottom flange stands on the plate.
+int checkOverhang() {
+    Document doc = makeDemo(6);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    double got = overhangArea(r, 45), want = PI * (15 * 15 - 8 * 8);
+    bool ok = std::fabs(got - want) < want * 0.01;  // the circles are polygons
+    std::printf("%s %-24s %.1f mm2 (want about %.1f)\n", ok ? "ok  " : "FAIL", "overhang", got, want);
+    return ok ? 0 : 1;
+}
+
+// Fillet on a curved edge: round the top rim of a cylinder (30 across, 20 high) with radius 3, using
+// every piece of the rim the way a click picks it. The volume taken off must match the formula
+// (Pappus), the part must stay watertight, and the top must still be flat at 20 mm.
+int checkCurvedFillet() {
+    Document doc;
+    Feature s;
+    s.id = doc.nextId++; s.type = FeatureType::Sketch; s.name = "Sketch1"; s.plane = topPlane(); s.planeName = "Top";
+    s.shapes.push_back(makeCircle(s.nextShapeId++, {0, 0}, 30));
+    doc.features.push_back(s);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s.id; e.shapeId = 1; e.distance = 20;
+    doc.features.push_back(e);
+    BuildResult before = buildModel(doc);
+    double v0 = measure(doc).volume;
+    Feature f;
+    f.id = doc.nextId++; f.type = FeatureType::EdgeFillet; f.name = "Fillet1"; f.edgeSize = 3;
+    for (size_t k = 0; k < before.edges.size(); k++) {
+        auto [a, b] = before.edges[k];
+        if (std::fabs(a.y - 20) < 1e-3f && std::fabs(b.y - 20) < 1e-3f)
+            f.edges.push_back({a, b, before.edgeNormals[k].first, before.edgeNormals[k].second, !before.edgeConvex[k]});
+    }
+    doc.features.push_back(f);
+    Stats st = measure(doc);
+    double r = 3, R = 15, area = r * r * (1 - PI / 4), xbar = r * (5.0 / 6 - PI / 4) / (1 - PI / 4);
+    double want = 2 * PI * (R - xbar) * area, got = v0 - st.volume;
+    BuildResult after = buildModel(doc);
+    float top = -1e9f;
+    for (const Triangle3& t : after.tris) top = std::max({top, t.a.y, t.b.y, t.c.y});
+    bool ok = st.errors.empty() && st.openEdges == 0 && f.edges.size() > 20 && std::fabs(got - want) < want * 0.03 && std::fabs(top - 20) < 1e-3f;
+    std::printf("%s %-24s %zu pieces, took off %.1f mm3 (want about %.1f), top at %.2f%s\n", ok ? "ok  " : "FAIL", "curved-fillet",
+                f.edges.size(), got, want, top, st.errors.empty() ? "" : (" - " + st.errors[0]).c_str());
+    if (!ok) return 1;
+    // And an inside (concave) curved edge: where the round boss of demo 1 meets its plate, r = 2.
+    Document d1 = makeDemo(1);
+    updateAttachedPlanes(d1);
+    BuildResult b1 = buildModel(d1);
+    double w0 = measure(d1).volume;
+    Feature g;
+    g.id = d1.nextId++; g.type = FeatureType::EdgeFillet; g.name = "Fillet1"; g.edgeSize = 2;
+    for (size_t k = 0; k < b1.edges.size(); k++) {
+        auto [a, b] = b1.edges[k];
+        float ra = std::sqrt(a.x * a.x + a.z * a.z), rb = std::sqrt(b.x * b.x + b.z * b.z);
+        if (std::fabs(a.y - 6) < 1e-3f && std::fabs(b.y - 6) < 1e-3f && ra > 14.5f && ra < 15.5f && rb > 14.5f && rb < 15.5f)
+            g.edges.push_back({a, b, b1.edgeNormals[k].first, b1.edgeNormals[k].second, !b1.edgeConvex[k]});
+    }
+    d1.features.push_back(g);
+    Stats s1 = measure(d1);
+    double r2 = 2, a2 = r2 * r2 * (1 - PI / 4), x2 = r2 * (5.0 / 6 - PI / 4) / (1 - PI / 4);
+    double want2 = 2 * PI * (15 + x2) * a2, got2 = s1.volume - w0;
+    bool ok2 = s1.errors.empty() && s1.openEdges == 0 && g.edges.size() > 20 && std::fabs(got2 - want2) < want2 * 0.03;
+    std::printf("%s %-24s %zu pieces, added %.1f mm3 (want about %.1f)%s\n", ok2 ? "ok  " : "FAIL", "curved-fillet-inside",
+                g.edges.size(), got2, want2, s1.errors.empty() ? "" : (" - " + s1.errors[0]).c_str());
+    if (!ok2) return 1;
+    // A tangent chain of straight and curved pieces: the whole top outline of demo 10's rounded plate.
+    Document d3 = makeDemo(10);
+    updateAttachedPlanes(d3);
+    BuildResult b3 = buildModel(d3);
+    double v3 = measure(d3).volume;
+    Feature h;
+    h.id = d3.nextId++; h.type = FeatureType::EdgeFillet; h.name = "Fillet3"; h.edgeSize = 1.5f;
+    for (size_t k = 0; k < b3.edges.size(); k++) {
+        auto [a, b] = b3.edges[k];
+        if (std::fabs(a.y - 5) < 1e-3f && std::fabs(b.y - 5) < 1e-3f && std::sqrt(a.x * a.x + a.z * a.z) > 20)
+            h.edges.push_back({a, b, b3.edgeNormals[k].first, b3.edgeNormals[k].second, !b3.edgeConvex[k]});
+    }
+    d3.features.push_back(h);
+    Stats s3 = measure(d3);
+    // perimeter of a 60 x 60 square with 6 mm round corners, times the fillet's cross-section
+    double per = 4 * (60 - 12) + 2 * PI * (6 - 1.5 * (5.0 / 6 - PI / 4) / (1 - PI / 4)), want3 = per * 1.5 * 1.5 * (1 - PI / 4), got3 = v3 - s3.volume;
+    bool ok3 = s3.errors.empty() && s3.openEdges == 0 && std::fabs(got3 - want3) < want3 * 0.03;
+    std::printf("%s %-24s %zu pieces, took off %.1f mm3 (want about %.1f)%s\n", ok3 ? "ok  " : "FAIL", "tangent-chain-fillet",
+                h.edges.size(), got3, want3, s3.errors.empty() ? "" : (" - " + s3.errors[0]).c_str());
+    return ok3 ? 0 : 1;
+}
+
+// Lay flat: put demo 6 (60 x 60 plate, spool to 34 mm up) on its +X side. Then it is 34 wide in X,
+// 60 high, stands on the bed, and keeps its volume.
+int checkLayFlat() {
+    Document doc = makeDemo(6);
+    double v0 = measure(doc).volume;
+    Feature f;
+    f.id = doc.nextId++; f.type = FeatureType::LayFlat; f.name = "LayFlat1"; f.angle = 0;
+    f.edges = {{{30, 5, 0}, {}, {1, 0, 0}, {}, false}};
+    doc.features.push_back(f);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    Vector3 size = Vector3Subtract(r.boundsMax, r.boundsMin);
+    double v1 = measure(doc).volume;
+    bool ok = std::fabs(size.x - 34) < 0.01f && std::fabs(size.y - 60) < 0.01f && std::fabs(r.boundsMin.y) < 1e-3f && std::fabs(v1 - v0) < 0.01;
+    std::printf("%s %-24s %.1f x %.1f x %.1f, bottom at %.2f (want 34 x 60 x 60, 0)\n", ok ? "ok  " : "FAIL", "lay-flat", size.x, size.y, size.z, r.boundsMin.y);
+    return ok ? 0 : 1;
+}
+
+// Press pull: pull the -X side of demo 6's plate out 10 mm, then push it in 5 mm. The part grows 10 mm
+// in X, and pulling 10 adds twice what pushing 5 takes away.
+int checkPressPull() {
+    Document base = makeDemo(6);
+    double v0 = measure(base).volume;
+    BuildResult r0 = buildModel(base);
+    auto run = [&](float d, BuildResult* out) {
+        Document doc = base;
+        Feature f;
+        f.id = doc.nextId++; f.type = FeatureType::PressPull; f.name = "PressPull1"; f.distance = d;
+        f.edges = {{{r0.boundsMin.x, r0.boundsMin.y + 1, 0}, {}, {-1, 0, 0}, {}, false}};
+        doc.features.push_back(f);
+        if (out) *out = buildModel(doc);
+        return measure(doc);
+    };
+    BuildResult r1;
+    Stats pull = run(10, &r1), push = run(-5, nullptr);
+    double added = pull.volume - v0, taken = v0 - push.volume;
+    bool ok = added > 1 && std::fabs(added - 2 * taken) < added * 0.01 && std::fabs((r0.boundsMin.x - r1.boundsMin.x) - 10) < 0.01f &&
+              pull.errors.empty() && push.errors.empty() && pull.openEdges == 0 && push.openEdges == 0;
+    std::printf("%s %-24s added %.1f mm3, took off %.1f mm3, grew %.2f mm (want 2:1, 10)\n", ok ? "ok  " : "FAIL", "press-pull", added, taken,
+                r0.boundsMin.x - r1.boundsMin.x);
+    return ok ? 0 : 1;
+}
+
+// Sketch regions and trim.
+int checkRegionsAndTrim() {
+    int fails = 0;
+    auto line = [](int id, Vector2 a, Vector2 b) { Shape s; s.id = id; s.pts = {a, b}; return s; };
+    auto report = [&](bool ok, const char* name, const std::string& what) {
+        std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", name, what.c_str());
+        if (!ok) fails++;
+    };
+    char buf[200];
+    {   // four separate lines make a 20 x 10 box; extrude it 5 mm
+        Document doc;
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+        sk.shapes = {line(1, {0, 0}, {20, 0}), line(2, {20, 0}, {20, 10}), line(3, {20, 10}, {0, 10}), line(4, {-3, 10}, {0, -3})};
+        sk.shapes[3].pts = {{0, 13}, {0, -3}};  // sticks out past both corners
+        sk.nextShapeId = 5;
+        const auto& regs = sketchRegions(sk);
+        float area = regs.size() == 1 ? std::fabs(signedArea(regs[0].shape.pts)) : 0;
+        int rid = regs.size() == 1 ? regs[0].shape.id : -1;
+        doc.features.push_back(sk);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = sk.id; e.shapeId = rid; e.distance = 5;
+        doc.features.push_back(e);
+        Stats st = measure(doc);
+        std::snprintf(buf, sizeof buf, "%zu region(s), area %.1f, extruded %.1f mm3 (want 1, 200, 1000)", regs.size(), area, st.volume);
+        report(regs.size() == 1 && std::fabs(area - 200) < 0.01f && std::fabs(st.volume - 1000) < 0.1 && st.errors.empty() && st.openEdges == 0, "region-from-lines", buf);
+    }
+    {   // a line across a closed rectangle splits it in two
+        Feature sk;
+        sk.id = 7; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {makeRect(1, {0, 0}, 20, 20), line(2, {10, -5}, {10, 25})};
+        const auto& regs = sketchRegions(sk);
+        float a0 = regs.size() == 2 ? std::fabs(signedArea(regs[0].shape.pts)) : 0, a1 = regs.size() == 2 ? std::fabs(signedArea(regs[1].shape.pts)) : 0;
+        Polygon2 outer; std::vector<Polygon2> holes;
+        bool rectOk = regionFor(sk, 1, outer, holes) && holes.empty();
+        std::snprintf(buf, sizeof buf, "%zu region(s), %.1f + %.1f, rectangle has %zu hole(s) (want 2, 200 + 200, 0)", regs.size(), a0, a1, holes.size());
+        report(regs.size() == 2 && std::fabs(a0 - 200) < 0.01f && std::fabs(a1 - 200) < 0.01f && rectOk, "region-split-rect", buf);
+    }
+    {   // trim the top half off a circle crossed by a line: a half circle region is left
+        Feature sk;
+        sk.id = 8; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {makeCircle(1, {0, 0}, 20), line(2, {-15, 0}, {15, 0})};
+        sk.nextShapeId = 3;
+        TrimResult t = trimAt(sk, 1, {0, 10});
+        bool ok = t.ok && t.keep.size() == 1 && t.keep[0].pts.size() >= 2;
+        if (ok) {
+            sk.shapes[0] = t.keep[0];
+            Vector2 a = t.keep[0].pts.front(), b = t.keep[0].pts.back();
+            ok = std::fabs(std::fabs(a.x) - 10) < 0.05f && std::fabs(a.y) < 0.05f && std::fabs(std::fabs(b.x) - 10) < 0.05f && std::fabs(b.y) < 0.05f;
+        }
+        const auto& regs = sketchRegions(sk);
+        float area = regs.size() == 1 ? std::fabs(signedArea(regs[0].shape.pts)) : 0;
+        std::snprintf(buf, sizeof buf, "kept %zu piece(s), half circle region %.1f (want 1, 157.1)", t.keep.size(), area);
+        report(ok && regs.size() == 1 && std::fabs(area - 157.08f) < 0.5f, "trim-circle", buf);
+        // and trim the line ends that stick out
+        TrimResult t2 = trimAt(sk, 2, {-13, 0});
+        float len = 0;
+        for (const Shape& s : t2.keep) len += Vector2Distance(s.pts.front(), s.pts.back());
+        std::snprintf(buf, sizeof buf, "kept %zu piece(s), %.2f mm of line (want 1, 25)", t2.keep.size(), len);
+        report(t2.ok && t2.keep.size() == 1 && std::fabs(len - 25) < 0.01f, "trim-line-end", buf);
+    }
+    {   // trim one side off a rectangle with nothing crossing it: three sides stay
+        Feature sk;
+        sk.id = 9; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {makeRect(1, {0, 0}, 20, 10)};
+        TrimResult t = trimAt(sk, 1, {10, 0});
+        float len = 0;
+        if (t.keep.size() == 1)
+            for (size_t i = 0; i + 1 < t.keep[0].pts.size(); i++) len += Vector2Distance(t.keep[0].pts[i], t.keep[0].pts[i + 1]);
+        std::snprintf(buf, sizeof buf, "kept %zu piece(s), %.1f mm long (want 1, 40)", t.keep.size(), len);
+        report(t.ok && t.keep.size() == 1 && !t.keep[0].closed && std::fabs(len - 40) < 0.01f, "trim-rect-side", buf);
+    }
+    return fails;
+}
+
+// Coil: square 2 mm wire around a 20 mm circle, 5 turns at 5 mm pitch. By Pappus its volume is
+// wire area x circle length x turns = 4 x 62.83 x 5, and it stands 5 x 5 + 2 = 27 mm tall.
+int checkCoil() {
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+    sk.shapes = {makeCircle(1, {0, 0}, 20)};
+    sk.nextShapeId = 2;
+    doc.features.push_back(sk);
+    Feature c;
+    c.id = doc.nextId++; c.type = FeatureType::Coil; c.name = "Coil1"; c.sketchId = sk.id; c.shapeId = 1;
+    c.coilTurns = 5; c.pitch = 5; c.coilWire = 2; c.coilSquare = true;
+    doc.features.push_back(c);
+    Stats st = measure(doc);
+    BuildResult r = buildModel(doc);
+    float h = r.boundsMax.y - r.boundsMin.y;
+    double want = 4 * 2 * PI * 10 * 5 * std::sin(PI / 72) / (PI / 72);
+    bool ok = st.errors.empty() && st.openEdges == 0 && std::fabs(st.volume - want) < want * 0.002 && std::fabs(h - 27) < 0.01f;
+    std::printf("%s %-24s %.1f mm3, %.2f mm tall (want %.1f, 27)%s\n", ok ? "ok  " : "FAIL", "coil", st.volume, h, want,
+                st.errors.empty() ? "" : (" - " + st.errors[0]).c_str());
+    return ok ? 0 : 1;
+}
+
+// DXF: demo 11's trimmed sketch out and back in (the loose pieces join into one closed outline with
+// its arc), and a small hand-written inch drawing made of separate lines.
+int checkDxf() {
+    int fails = 0;
+    Document d = makeDemo(11);
+    const Feature& sk = d.features[0];
+    float want = 0;
+    for (const SketchRegion& r : sketchRegions(sk)) want = std::max(want, std::fabs(signedArea(r.shape.pts)));
+    std::vector<Shape> back;
+    std::string err;
+    bool ok = readDxf(writeDxf(sk), back, err);
+    float got = 0;
+    int circles = 0, closed = 0;
+    for (const Shape& s : back) {
+        if (s.type == ShapeType::Circle) circles++;
+        else if (shapeClosed(s)) { closed++; got = std::fabs(signedArea(shapeOutline(s))); }
+    }
+    ok = ok && circles == 1 && closed == 1 && std::fabs(got - want) < want * 0.002f;
+    std::printf("%s %-24s %zu shape(s) back, outline %.1f mm2 (want 2, %.1f)%s\n", ok ? "ok  " : "FAIL", "dxf-round-trip", back.size(), got, want, err.empty() ? "" : (" - " + err).c_str());
+    fails += ok ? 0 : 1;
+    const char* inch =
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
+        "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n0\n"
+        "0\nLINE\n8\n0\n10\n1\n20\n1\n11\n1\n21\n0\n"
+        "0\nLINE\n8\n0\n10\n1\n20\n1\n11\n0\n21\n1\n"
+        "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n0\n21\n1\n"
+        "0\nCIRCLE\n8\n0\n10\n0.5\n20\n0.5\n40\n0.25\n"
+        "0\nENDSEC\n0\nEOF\n";
+    back.clear();
+    ok = readDxf(inch, back, err);
+    float area = 0, dia = 0;
+    for (const Shape& s : back) {
+        if (s.type == ShapeType::Circle) dia = s.diameter;
+        else if (shapeClosed(s)) area = std::fabs(signedArea(shapeOutline(s)));
+    }
+    ok = ok && back.size() == 2 && std::fabs(area - 645.16f) < 0.01f && std::fabs(dia - 12.7f) < 1e-3f;
+    std::printf("%s %-24s %zu shape(s), square %.2f mm2, hole %.2f mm (want 2, 645.16, 12.70)\n", ok ? "ok  " : "FAIL", "dxf-inch-lines", back.size(), area, dia);
+    fails += ok ? 0 : 1;
+    return fails;
+}
+
+// Extend a line to a rectangle and to a circle; find where two lines cross (for snapping).
+int checkExtend() {
+    auto line = [](int id, Vector2 a, Vector2 b) { Shape s; s.id = id; s.pts = {a, b}; return s; };
+    Feature sk;
+    sk.id = 21; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+    sk.shapes = {line(1, {0, 5}, {5, 5}), makeRect(2, {10, 0}, 10, 10), line(3, {0, -10}, {4, -10}), makeCircle(4, {10, -10}, 4)};
+    Shape out;
+    Vector2 from, to, to2{};
+    bool a = extendAt(sk, {5, 5}, 1, out, from, to);
+    bool b = extendAt(sk, {4, -10}, 1, out, from, to2);
+    Feature x;
+    x.id = 22; x.type = FeatureType::Sketch;
+    x.shapes = {line(1, {0, 0}, {10, 10}), line(2, {0, 10}, {10, 0})};
+    const auto& cr = sketchCrossings(x);
+    bool ok = a && b && Vector2Distance(to, {10, 5}) < 1e-3f && Vector2Distance(to2, {8, -10}) < 0.01f && cr.size() == 1 && Vector2Distance(cr[0], {5, 5}) < 1e-3f;
+    std::printf("%s %-24s to (%.2f, %.2f) and (%.2f, %.2f), %zu crossing(s) (want (10, 5), (8, -10), 1)\n", ok ? "ok  " : "FAIL", "extend-and-snap",
+                to.x, to.y, to2.x, to2.y, cr.size());
+    return ok ? 0 : 1;
+}
+
+// Honeycomb: fill a 100 x 60 plate with 10 mm cells, extrude it 3 mm; the cells become holes.
+int checkHoneycomb() {
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+    sk.shapes = {makeRect(1, {0, 0}, 100, 60)};
+    sk.nextShapeId = 2;
+    std::string err;
+    std::vector<Shape> cells = honeycomb(sk, 1, 10, 2, 3, err);
+    for (Shape c : cells) { c.id = sk.nextShapeId++; sk.shapes.push_back(c); }
+    doc.features.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = sk.id; e.shapeId = 1; e.distance = 3;
+    doc.features.push_back(e);
+    Stats st = measure(doc);
+    float R = 8 / std::sqrt(3.0f);
+    double want = (6000 - cells.size() * 1.5 * std::sqrt(3.0) * R * R) * 3;
+    bool inside = true;
+    for (const Shape& c : cells)
+        for (Vector2 p : shapeOutline(c))
+            if (p.x < 3 - 1e-3f || p.x > 97 + 1e-3f || p.y < 3 - 1e-3f || p.y > 57 + 1e-3f) inside = false;
+    bool ok = err.empty() && cells.size() > 30 && inside && std::fabs(st.volume - want) < 1 && st.openEdges == 0;
+    std::printf("%s %-24s %zu cells, %.1f mm3 (want %.1f)%s\n", ok ? "ok  " : "FAIL", "honeycomb", cells.size(), st.volume, want, err.empty() ? "" : (" - " + err).c_str());
+    return ok ? 0 : 1;
+}
+
+// Rib: demo 14's web fills the triangle (4,4) (4,24) (24,4) between its line and the bracket: 200 mm2 x 3 mm.
+int checkRib() {
+    Document with = makeDemo(14), without = with;
+    without.features.pop_back();
+    double added = measure(with).volume - measure(without).volume;
+    bool ok = std::fabs(added - 600) < 0.5;
+    std::printf("%s %-24s added %.1f mm3 (want 600)\n", ok ? "ok  " : "FAIL", "rib", added);
+    return ok ? 0 : 1;
+}
+
+// Screw presets: an M3 counterbored hole through a 10 mm plate, and an M3 heat-set insert hole.
+int checkHolePresets() {
+    auto make = [](int kind) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        s1.shapes = {makeRect(1, {-10, -10}, 20, 20)};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10;
+        doc.features.push_back(e);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 10, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.attachFeature = e.id;
+        s2.shapes = {makeCircle(1, {0, 0}, 6)};
+        doc.features.push_back(s2);
+        Feature h;
+        h.id = doc.nextId++; h.type = FeatureType::Hole; h.name = "Hole1"; h.sketchId = s2.id; h.shapeId = 1; h.cut = true;
+        applyHolePreset(h, 2, kind);  // M3
+        doc.features.push_back(h);
+        return 4000 - measure(doc).volume;
+    };
+    double bore = make(1), insert = make(3);
+    double wantBore = PI * 1.7 * 1.7 * 10 + PI * (3.1 * 3.1 - 1.7 * 1.7) * 3.3, wantInsert = PI * 2 * 2 * 6.2;
+    bool ok = std::fabs(bore - wantBore) < wantBore * 0.01 && std::fabs(insert - wantInsert) < wantInsert * 0.01;
+    std::printf("%s %-24s M3 c-bore took %.1f mm3, insert %.1f mm3 (want %.1f, %.1f)\n", ok ? "ok  " : "FAIL", "hole-presets", bore, insert, wantBore, wantInsert);
+    return ok ? 0 : 1;
+}
+
+// Sketch fillet across two separate lines: (10,0)-(0,0) and (10,0)-(10,10) meet at (10,0); join and round r 2.
+int checkJoinFillet() {
+    Shape a, b, out;
+    a.pts = {{0, 0}, {10, 0}};
+    b.pts = {{10, 10}, {10, 0}};
+    int corner = joinLines(a, 1, b, 1, out);
+    std::string err = corner >= 0 ? filletCorner(out, corner, 2) : "no join";
+    bool ok = err.empty() && out.pts.size() == 4 && Vector2Distance(out.pts[1], {8, 0}) < 1e-4f && Vector2Distance(out.pts[2], {10, 2}) < 1e-4f &&
+              out.bulges.size() == 3 && std::fabs(std::fabs(out.bulges[1]) - std::tan(PI / 8)) < 1e-4f && Vector2Distance(out.pts[3], {10, 10}) < 1e-4f;
+    std::printf("%s %-24s %zu points%s\n", ok ? "ok  " : "FAIL", "join-and-fillet", out.pts.size(), err.empty() ? "" : (" - " + err).c_str());
+    Shape c;
+    c.pts = {{0, 0}, {10, 0}, {10, 10}};
+    std::string err2 = filletCorner(c, 1, 2, true);
+    bool ok2 = err2.empty() && c.pts.size() == 4 && Vector2Distance(c.pts[1], {8, 0}) < 1e-4f && Vector2Distance(c.pts[2], {10, 2}) < 1e-4f &&
+               std::fabs(c.bulges[1]) < 1e-6f;
+    std::printf("%s %-24s %zu points%s\n", ok2 ? "ok  " : "FAIL", "sketch-chamfer", c.pts.size(), err2.empty() ? "" : (" - " + err2).c_str());
+    return (ok ? 0 : 1) + (ok2 ? 0 : 1);
+}
+
+// Canvas pictures survive save and open (base64 inside the .pcad).
+// Thin extrude: an L-shaped open line, 2 mm wall, 10 mm high
+int checkThinExtrude() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape l;
+    l.id = 1; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {20, 0}, {20, 20}}; l.bulges = {0, 0};
+    s1.shapes = {l};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10; e.thin = 2;
+    doc.features.push_back(e);
+    Document back;
+    std::string err;
+    bool saved = loadDocument(saveDocument(doc), back, err) && back.features[1].thin == 2;
+    double v = measure(doc).volume;
+    bool ok = saved && std::fabs(v - 797.85) < 3;
+    std::printf("%s %-24s %.1f mm3 (want about 797.9)\n", ok ? "ok  " : "FAIL", "thin-extrude", v);
+    return ok ? 0 : 1;
+}
+
+// Ellipse 40 x 20, tilted 30 degrees, 10 mm tall; kept through save and open
+int checkEllipse() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape el;
+    el.id = 1; el.type = ShapeType::Ellipse; el.pos = {5, 5}; el.w = 40; el.h = 20; el.rotation = 30;
+    s1.shapes = {el};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10;
+    doc.features.push_back(e);
+    Document back;
+    std::string err;
+    bool saved = loadDocument(saveDocument(doc), back, err) && back.features[0].shapes[0].type == ShapeType::Ellipse && back.features[0].shapes[0].h == 20;
+    double v = measure(back).volume;
+    bool ok = saved && std::fabs(v - 6283.2) < 10;
+    std::printf("%s %-24s %.1f mm3 (want about 6283)\n", ok ? "ok  " : "FAIL", "ellipse", v);
+    return ok ? 0 : 1;
+}
+
+// Ready-made solids: box, cylinder, sphere and torus with their default sizes
+int checkPrimitives() {
+    const double want[4] = {8000, 6283.2, 4188.8, 2*PI*PI*15*9};
+    int fails = 0;
+    for (int k = 4; k < 6; k++) {  // bolt and nut: build without errors, sensible size
+        Document doc;
+        addPrimitiveFeatures(doc, k, 1);
+        Stats st = measure(doc);
+        BuildResult b = buildModel(doc);
+        float h = b.boundsMax.y - b.boundsMin.y;
+        bool ok = st.errors.empty() && st.volume > 50 && std::fabs(h - (k == 4 ? 19.5f : 4.0f)) < 0.3f;
+        std::printf("%s %-24s %s: %.1f mm3, %.1f mm tall%s\n", ok ? "ok  " : "FAIL", "fastener", k == 4 ? "bolt" : "nut", st.volume, h, st.errors.empty() ? "" : (" " + st.errors[0]).c_str());
+        fails += ok ? 0 : 1;
+    }
+    for (int k = 0; k < 4; k++) {
+        Document doc;
+        addPrimitiveFeatures(doc, k, 1);
+        double v = measure(doc).volume;
+        bool ok = std::fabs(v - want[k]) < want[k] * 0.01;
+        std::printf("%s %-24s kind %d: %.1f mm3 (want about %.1f)\n", ok ? "ok  " : "FAIL", "primitive", k, v, want[k]);
+        fails += ok ? 0 : 1;
+    }
+    return fails;
+}
+
+// Pattern along a path: a 2 mm cube copied 4 times along a 30 mm line, then 6 times around a circle
+int checkPathPattern() {
+    auto make = [](bool circle) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {-1, -1}; r.w = 2; r.h = 2;
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 2;
+        doc.features.push_back(e);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2"; s2.plane = topPlane(); s2.planeName = "Top";
+        Shape l; l.id = 1;
+        if (circle) { l.type = ShapeType::Circle; l.pos = {20, 0}; l.diameter = 40; }  // passes through the cube at 0,0
+        else { l.type = ShapeType::Polyline; l.pts = {{0, 0}, {30, 0}}; l.bulges = {0}; }
+        s2.shapes = {l};
+        doc.features.push_back(s2);
+        Feature p;
+        p.id = doc.nextId++; p.type = FeatureType::Pattern; p.name = "Pattern1"; p.sourceId = e.id; p.alongPath = true;
+        p.sketchId2 = s2.id; p.shapeId2 = 1; p.count = circle ? 6 : 4;
+        doc.features.push_back(p);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        BuildResult b = buildModel(back);
+        return std::pair<double, double>{measure(back).volume, b.boundsMax.x - b.boundsMin.x};
+    };
+    auto [v1, x1] = make(false);
+    auto [v2, x2] = make(true);
+    bool ok = std::fabs(v1 - 32) < 0.1 && std::fabs(x1 - 32) < 0.1 && std::fabs(v2 - 48) < 0.5 && std::fabs(x2 - 42) < 1.5;
+    std::printf("%s %-24s line %.1f mm3, %.1f long; circle %.1f mm3, %.1f wide (want 32, 32; 48, about 41.5)\n", ok ? "ok  " : "FAIL", "pattern-along-path", v1, x1, v2, x2);
+    return ok ? 0 : 1;
+}
+
+// Grid pattern: a 2 mm cube 4 across X and 3 rows along Z (sketch Y on the top plane) = 12 cubes
+int checkGridPattern() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {0, 0}; r.w = 2; r.h = 2;
+    s1.shapes = {r};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 2;
+    doc.features.push_back(e);
+    Feature p;
+    p.id = doc.nextId++; p.type = FeatureType::Pattern; p.name = "Pattern1"; p.sourceId = e.id;
+    p.count = 4; p.spacing = 5; p.direction = 0; p.count2 = 3; p.spacing2 = 6; p.direction2 = 1;
+    doc.features.push_back(p);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    BuildResult b = buildModel(back);
+    double v = measure(back).volume;
+    Vector3 size = Vector3Subtract(b.boundsMax, b.boundsMin);
+    bool ok = std::fabs(v - 96) < 0.1 && std::fabs(size.x - 17) < 0.1 && std::fabs(size.x * size.y * size.z - 17 * 14 * 2) < 1;
+    std::printf("%s %-24s %.1f mm3, %.0f x %.0f x %.0f (want 96, 17 x 2 x 14 in some order)\n", ok ? "ok  " : "FAIL", "grid-pattern", v, size.x, size.y, size.z);
+    return ok ? 0 : 1;
+}
+
+// Box with lid: two bodies; the lid's lip fits inside the box with play; resizing via parameters works
+int checkEnclosure() {
+    Document doc;
+    addPrimitiveFeatures(doc, 6, 1);
+    auto fits = [](Document& d, float& gapOut, size_t& nBodies) {
+        BuildResult b = buildModel(d);
+        std::vector<BodyStats> st = bodyStats(b);
+        nBodies = st.size();
+        return st;
+    };
+    float gap = 0;
+    size_t n = 0;
+    std::vector<BodyStats> st = fits(doc, gap, n);
+    for (Param& p : doc.params) if (p.name == "box_w") p.expr = "80";
+    applyParameters(doc);
+    BuildResult b2 = buildModel(doc);
+    float wide = b2.boundsMax.x - b2.boundsMin.x;
+    // the box alone: a 60 x 40 x 30 shell with 2 mm walls and an open top
+    double boxVol = 60.0 * 40 * 30 - 56.0 * 36 * 28;
+    bool ok = n == 2 && std::fabs(st[0].volume - boxVol) < 0.05 * boxVol && wide > 165 && wide < 175 && doc.params.size() == 5;
+    std::printf("%s %-24s %d bodies, box %.0f mm3 (about %.0f), %.0f wide at box_w 80\n", ok ? "ok  " : "FAIL", "box-with-lid", (int)n, n ? st[0].volume : 0.0, boxVol, wide);
+    return ok ? 0 : 1;
+}
+
+// Twisted extrude: twisting keeps the volume (every slice is the same shape, turned), solid or hollow
+int checkTwist() {
+    auto vol = [](float twist, bool shell) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r; r.id = 1; r.type = ShapeType::Polygon; r.pos = {30, 10}; r.diameter = 40; r.sides = 5;
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 60;
+        e.twist = twist; e.shell = shell; e.wall = 2;
+        doc.features.push_back(e);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        return measure(back).volume;
+    };
+    double v0 = vol(0, false), v1 = vol(90, false), h0 = vol(0, true), h1 = vol(90, true), h2 = vol(-120, true);
+    bool ok = std::fabs(v1 - v0) < 0.005 * v0 && std::fabs(h1 - h0) < 0.005 * h0 && std::fabs(h2 - h0) < 0.005 * h0 && h1 < v1 * 0.5;
+    std::printf("%s %-24s solid %.0f / %.0f, hollow %.0f / %.0f / %.0f mm3\n", ok ? "ok  " : "FAIL", "twisted-extrude", v0, v1, h0, h1, h2);
+    return ok ? 0 : 1;
+}
+
+// End size: a 20 mm square 30 high shrinking to 50% is a frustum (7000 mm3), to 0% a pyramid (4000 mm3)
+int checkEndScale() {
+    auto vol = [](float endScale, float twist) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {5, 5}; r.w = 20; r.h = 20;
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 30;
+        e.endScale = endScale; e.twist = twist;
+        doc.features.push_back(e);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        return measure(back).volume;
+    };
+    double a = vol(50, 0), b = vol(0, 0), c = vol(150, 45);
+    bool ok = std::fabs(a - 7000) < 5 && std::fabs(b - 4000) < 5 && c > 15000 && c < 21000;
+    std::printf("%s %-24s %.0f and %.0f mm3 (want 7000, 4000), twisted 150%%: %.0f\n", ok ? "ok  " : "FAIL", "extrude-end-size", a, b, c);
+    return ok ? 0 : 1;
+}
+
+// Wrap: a 10 x 10 plate 1 mm thick bent round a 15 mm cylinder is 100 x 1 x 15.5 / 15 = 103.3 mm3 and
+// its far corners come back towards the cylinder
+int checkWrap() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = frontPlane(); s1.planeName = "Front";
+    s1.plane.origin = {0, 0, 15}; s1.planeOffset = 15;
+    Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {-5, 10}; r.w = 10; r.h = 10;
+    s1.shapes = {r};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 1;
+    e.wrapRadius = 15;
+    doc.features.push_back(e);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    BuildResult b = buildModel(back);
+    double v = measure(back).volume;
+    float halfW = (b.boundsMax.x - b.boundsMin.x) / 2, zLo = b.boundsMin.z;
+    // outside corners at radius 16, angle 1/3 rad: x = 16 sin(1/3) = 5.24; inner corners at z = 15 cos(1/3) = 14.17
+    bool ok = std::fabs(v - 103.3) < 1.0 && std::fabs(halfW - 5.24f) < 0.05f && std::fabs(zLo - 14.17f) < 0.05f;
+    std::printf("%s %-24s %.1f mm3 (want 103.3), half width %.2f (5.24), lowest z %.2f (14.17)\n", ok ? "ok  " : "FAIL", "wrap-round-cylinder", v, halfW, zLo);
+    return ok ? 0 : 1;
+}
+
+// Star: 5 points, 40 across, inner points at 50%: area 5 x 20 x 10 x sin 36 = 587.8 mm2
+int checkStar() {
+    Shape st; st.id = 1; st.type = ShapeType::Polygon; st.sides = 5; st.diameter = 40; st.starInner = 50;
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    s1.shapes = {st};
+    doc.features.push_back(s1);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    Polygon2 o = shapeOutline(back.features[0].shapes[0]);
+    float a = std::fabs(signedArea(o));
+    bool ok = o.size() == 10 && std::fabs(a - 587.8f) < 0.5f;
+    std::printf("%s %-24s %d points, %.1f mm2 (want 10, 587.8)\n", ok ? "ok  " : "FAIL", "star", (int)o.size(), a);
+    return ok ? 0 : 1;
+}
+
+// Revolve around a drawn line: a 10 x 10 square 10..20 from the line gives pi (20^2 - 10^2) 10 = 9424.8 mm3
+// whichever side or direction the line has; 5..15 from a flat line below it gives 6283.2 mm3
+int checkRevolveLine() {
+    auto vol = [](Vector2 a, Vector2 b) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = frontPlane(); s1.planeName = "Front";
+        Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {10, 0}; r.w = 10; r.h = 10;
+        Shape l; l.id = 2; l.type = ShapeType::Polyline; l.pts = {a, b}; l.bulges = {0}; l.construction = true;
+        s1.shapes = {r, l};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Revolve; e.name = "Revolve1"; e.sketchId = s1.id; e.shapeId = 1;
+        e.angle = 360; e.axis = 2; e.shapeId2 = 2;
+        doc.features.push_back(e);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        return measure(back).volume;
+    };
+    double v1 = vol({0, 0}, {0, 10}), v2 = vol({30, 5}, {30, -3}), v3 = vol({0, -5}, {5, -5});
+    bool ok = std::fabs(v1 - 9424.8) < 30 && std::fabs(v2 - 9424.8) < 30 && std::fabs(v3 - 6283.2) < 20;
+    std::printf("%s %-24s %.0f, %.0f, %.0f mm3 (want 9425, 9425, 6283)\n", ok ? "ok  " : "FAIL", "revolve-around-line", v1, v2, v3);
+    return ok ? 0 : 1;
+}
+
+// Sweep with end size and twist: a 10 x 10 square swept 40 up a straight line. End size 50% gives a
+// frustum of 40/3 (100 + 25 + 50) = 2333.3 mm3; a 90 degree twist keeps 4000 mm3; a bent path still works.
+int checkSweepTwist() {
+    auto vol = [](float twist, float endScale, bool bent) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {-5, -5}; r.w = 10; r.h = 10;
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2"; s2.plane = frontPlane(); s2.planeName = "Front";
+        Shape l; l.id = 1; l.type = ShapeType::Polyline;
+        if (bent) { l.pts = {{0, 0}, {0, 20}, {20, 40}}; l.bulges = {0, 0.4f}; }
+        else { l.pts = {{0, 0}, {0, 40}}; l.bulges = {0}; }
+        s2.shapes = {l};
+        doc.features.push_back(s2);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Sweep; e.name = "Sweep1"; e.sketchId = s1.id; e.shapeId = 1;
+        e.sketchId2 = s2.id; e.shapeId2 = 1; e.twist = twist; e.endScale = endScale;
+        doc.features.push_back(e);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        return measure(back).volume;
+    };
+    double a = vol(0, 50, false), b = vol(90, 100, false), c = vol(180, 60, true);
+    bool ok = std::fabs(a - 2333.3) < 10 && std::fabs(b - 4000) < 40 && c > 1000;
+    std::printf("%s %-24s %.0f and %.0f mm3 (want 2333, 4000), bent: %.0f\n", ok ? "ok  " : "FAIL", "sweep-twist-end-size", a, b, c);
+    return ok ? 0 : 1;
+}
+
+// Grip pattern on a round extrude: a 20 mm disc, 10 high. Diamonds 0.5 deep take away about a third of the
+// 0.5 mm ring (pyramids keep 1/3 of their box); ribs take away half of it. A square refuses politely.
+int checkKnurl() {
+    auto build = [](bool round, float depth, bool straight, std::string& err) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        s1.shapes = {round ? makeCircle(1, {0, 0}, 20) : makeRect(1, {-10, -10}, 20, 20, 0)};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1;
+        e.distance = 10; e.knurl = depth; e.knurlStraight = straight;
+        doc.features.push_back(e);
+        Document back;
+        loadDocument(saveDocument(doc), back, err);
+        BuildResult b = buildModel(back);
+        err.clear();
+        for (const std::string& x : b.errors) if (!x.empty()) err = x;
+        return measure(back).volume;
+    };
+    std::string e1, e2, e3, e4;
+    double plain = build(true, 0, false, e1), dia = build(true, 0.5f, false, e2), rib = build(true, 0.5f, true, e3);
+    build(false, 0.5f, false, e4);
+    double ring = plain - PI * 9.5 * 9.5 * 10;
+    double fd = (plain - dia) / ring, fr = (plain - rib) / ring;
+    bool ok = e2.empty() && e3.empty() && fd > 0.55 && fd < 0.8 && fr > 0.4 && fr < 0.6 && !e4.empty();
+    std::printf("%s %-24s diamonds take %.2f, ribs %.2f of the ring; square: %s\n", ok ? "ok  " : "FAIL", "grip-pattern", fd, fr, e4.c_str());
+    return ok ? 0 : 1;
+}
+
+// Loft through three circles: equal ones (r 10 at heights 0, 10, 20) give a plain cylinder of 6283 mm3;
+// a bigger middle one (r 20) bulges out to exactly 40 wide at the middle and comes back in.
+int checkLoftMany() {
+    auto run = [](float midD, double& width, std::string& err) {
+        Document doc;
+        int ids[3];
+        for (int k = 0; k < 3; k++) {
+            Feature s;
+            s.id = doc.nextId++; s.type = FeatureType::Sketch; s.name = "Sketch" + std::to_string(k + 1);
+            s.plane = topPlane(); s.plane.origin = {0, 10.0f * k, 0}; s.planeOffset = 10.0f * k; s.planeName = "Top";
+            s.shapes = {makeCircle(1, {0, 0}, k == 1 ? midD : 20)};
+            doc.features.push_back(s);
+            ids[k] = s.id;
+        }
+        Feature l;
+        l.id = doc.nextId++; l.type = FeatureType::Loft; l.name = "Loft1";
+        l.sketchId = ids[0]; l.shapeId = 1; l.sketchId2 = ids[1]; l.shapeId2 = 1; l.loftMore = {{ids[2], 1}};
+        doc.features.push_back(l);
+        Document back;
+        loadDocument(saveDocument(doc), back, err);
+        BuildResult b = buildModel(back);
+        err.clear();
+        for (const std::string& x : b.errors) if (!x.empty()) err = x;
+        float lo = 1e9f, hi = -1e9f;
+        for (const Triangle3& t : b.tris)
+            for (Vector3 v : {t.a, t.b, t.c}) { lo = std::min(lo, v.x); hi = std::max(hi, v.x); }
+        width = hi - lo;
+        return measure(back).volume;
+    };
+    std::string e1, e2;
+    double w1, w2;
+    double v1 = run(20, w1, e1), v2 = run(40, w2, e2);
+    bool ok = e1.empty() && e2.empty() && std::fabs(v1 - 6283) < 40 && std::fabs(w2 - 40) < 0.1 && v2 > 1.5 * v1;
+    std::printf("%s %-24s %.0f mm3 (want 6283), bulge %.1f wide (want 40), %.0f mm3 %s\n", ok ? "ok  " : "FAIL", "loft-three-shapes", v1, w2, v2, (e1 + e2).c_str());
+    return ok ? 0 : 1;
+}
+
+// Pipe along a path, no shape sketch: 10 wide along a straight 40 line is pi 25 40 = 3141.6 mm3, with a
+// 2 mm wall pi (25 - 9) 40 = 2010.6; round a closed 100 x 60 rounded rectangle it is a closed ring.
+int checkPipe() {
+    auto run = [](bool loop, float wall, std::string& err) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Path"; s1.plane = frontPlane(); s1.planeName = "Front";
+        if (loop) s1.shapes = {makeRect(1, {-50, -30}, 100, 60, 15)};
+        else { Shape l; l.id = 1; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {40, 0}}; l.bulges = {0}; s1.shapes = {l}; }
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Sweep; e.name = "Pipe1"; e.sketchId = e.sketchId2 = s1.id; e.shapeId = e.shapeId2 = 1;
+        e.pipeD = 10; e.pipeWall = wall;
+        doc.features.push_back(e);
+        Document back;
+        loadDocument(saveDocument(doc), back, err);
+        Stats st = measure(back);
+        err = st.errors.empty() ? "" : st.errors[0];
+        if (st.openEdges) err += " open edges";
+        return st.volume;
+    };
+    std::string e1, e2, e3;
+    double a = run(false, 0, e1), b = run(false, 2, e2), c = run(true, 2, e3);
+    bool ok = e1.empty() && e2.empty() && e3.empty() && std::fabs(a - 3141.6) < 30 && std::fabs(b - 2010.6) < 25 && c > 10000;
+    std::printf("%s %-24s %.0f and %.0f mm3 (want 3142, 2011), ring %.0f %s\n", ok ? "ok  " : "FAIL", "pipe-along-path", a, b, c, (e1 + e2 + e3).c_str());
+    return ok ? 0 : 1;
+}
+
+// Snap-fit hook: beam 1.6 x 13.8 plus a 1 x 1.8 catch triangle, on a 7.6 x 3 base, 6 wide = 274.7 mm3;
+// snap_l 20 makes the beam 8 longer: + 1.6 * 8 * 6 = 351.5 mm3.
+int checkSnapHook() {
+    Document doc;
+    addPrimitiveFeatures(doc, 9, 1, -1);
+    Stats a = measure(doc);
+    for (Param& p : doc.params) if (p.name == "snap_l") p.expr = "20";
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    Stats b = measure(back);
+    bool ok = a.errors.empty() && b.errors.empty() && a.bodies == 1 && std::fabs(a.volume - 274.7) < 1 && std::fabs(b.volume - 351.5) < 1;
+    std::printf("%s %-24s %.1f mm3, longer %.1f mm3 (want 274.7, 351.5)\n", ok ? "ok  " : "FAIL", "snap-fit-hook", a.volume, b.volume);
+    return ok ? 0 : 1;
+}
+
+// Print layout: the box with lid (lid sits above the box in the design) comes out as two bodies on the
+// ground, side by side, not overlapping, with the same volume.
+int checkPrintLayout() {
+    Document doc = makeDemo(18);
+    applyParameters(doc);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    std::vector<Triangle3> t = layoutForPrint(r);
+    float lowest = 1e9f;
+    double vol = 0, want = 0;
+    for (const Triangle3& x : t) {
+        for (Vector3 v : {x.a, x.b, x.c}) lowest = std::min(lowest, v.y);
+        vol += Vector3DotProduct(x.a, Vector3CrossProduct(x.b, x.c)) / 6.0;
+    }
+    for (const Triangle3& x : r.tris) want += Vector3DotProduct(x.a, Vector3CrossProduct(x.b, x.c)) / 6.0;
+    // each body's own lowest point is on the ground: check the second body too
+    float lowB = 1e9f, maxXA = -1e9f, minXB = 1e9f;
+    if (r.bodyTris.size() == 2) {
+        size_t na = r.bodyTris[0].second - r.bodyTris[0].first;
+        for (size_t i = 0; i < t.size(); i++)
+            for (Vector3 v : {t[i].a, t[i].b, t[i].c}) {
+                if (i < na) maxXA = std::max(maxXA, v.x);
+                else { lowB = std::min(lowB, v.y); minXB = std::min(minXB, v.x); }
+            }
+    }
+    bool ok = t.size() == r.tris.size() && std::fabs(lowest) < 1e-3f && std::fabs(lowB) < 1e-3f && minXB - maxXA > 4.9f && std::fabs(vol - want) < 1;
+    std::printf("%s %-24s %d bodies, ground %.2f / %.2f, gap %.1f, %.0f of %.0f mm3\n", ok ? "ok  " : "FAIL", "print-layout",
+                (int)r.bodyTris.size(), lowest, lowB, minXB - maxXA, vol, want);
+    return ok ? 0 : 1;
+}
+
+// Hull of two bodies: two 10 mm cubes 20 apart (x 0..10 and 20..30) wrap into one 30 x 10 x 10 block = 3000 mm3.
+int checkHull() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    s1.shapes = {makeRect(1, {0, 0}, 10, 10, 0), makeRect(2, {20, 0}, 10, 10, 0)};
+    doc.features.push_back(s1);
+    for (int k = 0; k < 2; k++) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Cube" + std::to_string(k + 1);
+        e.sketchId = s1.id; e.shapeId = k + 1; e.distance = 10; e.body = k + 1;
+        doc.features.push_back(e);
+    }
+    Feature c;
+    c.id = doc.nextId++; c.type = FeatureType::Combine; c.name = "Hull1"; c.body = 1; c.sourceId = 2; c.combineOp = 3;
+    doc.features.push_back(c);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    Stats st = measure(back);
+    bool ok = st.errors.empty() && st.bodies == 1 && std::fabs(st.volume - 3000) < 1;
+    std::printf("%s %-24s %d body, %.0f mm3 (want 1, 3000)\n", ok ? "ok  " : "FAIL", "hull-bodies", st.bodies, st.volume);
+    return ok ? 0 : 1;
+}
+
+// Picture tracing: a white 200 x 100 picture with a black 100 x 50 block that has a 20 x 20 white hole.
+// Traced 100 mm wide (the block's own width), it gives two outlines: 100 x 50 = 5000 mm2 and the
+// hole 20 x 20 = 400 mm2, so the solid part is 4600 mm2.
+int checkTrace() {
+    Image img = GenImageColor(200, 100, WHITE);
+    ImageDrawRectangle(&img, 50, 25, 100, 50, BLACK);
+    ImageDrawRectangle(&img, 90, 40, 20, 20, WHITE);
+    float used = 0;
+    std::vector<Polygon2> loops = traceImage(img, -1, 100, &used);
+    UnloadImage(img);
+    double big = 0, small = 1e9;
+    for (const Polygon2& l : loops) {
+        double a = std::fabs(signedArea(l));
+        big = std::max(big, a);
+        small = std::min(small, a);
+    }
+    bool ok = loops.size() == 2 && std::fabs(big - 5000) < 60 && std::fabs(small - 400) < 30 && used > 0.2f && used < 0.8f;
+    std::printf("%s %-24s %d outlines, %.0f and %.0f mm2 (want 2, 5000, 400), split at %.2f\n", ok ? "ok  " : "FAIL", "trace-picture",
+                (int)loops.size(), big, small, used);
+    return ok ? 0 : 1;
+}
+
+// Best way up: a T standing on its stem (a 40 x 40 x 5 plate on a 10 x 10 x 20 stem) needs 1500 mm2 of
+// support under the plate; upside down, plate on the bed, it needs none.
+int checkBestWayUp() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Stem"; s1.plane = topPlane(); s1.planeName = "Top";
+    s1.shapes = {makeRect(1, {-5, -5}, 10, 10, 0)};
+    doc.features.push_back(s1);
+    Feature e1;
+    e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Stem"; e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 20;
+    doc.features.push_back(e1);
+    Feature s2 = s1;
+    s2.id = doc.nextId++; s2.name = "Plate"; s2.plane.origin = {0, 20, 0}; s2.planeOffset = 20;
+    s2.shapes = {makeRect(1, {-20, -20}, 40, 40, 0)};
+    doc.features.push_back(s2);
+    Feature e2 = e1;
+    e2.id = doc.nextId++; e2.name = "Plate"; e2.sketchId = s2.id; e2.distance = 5;
+    doc.features.push_back(e2);
+    BuildResult r = buildModel(doc);
+    double now = 0, best = 0;
+    Vector3 down = bestWayDown(r, 1, 45, now, best);
+    Feature lf;
+    lf.id = doc.nextId++; lf.type = FeatureType::LayFlat; lf.name = "Best way up"; lf.body = 1;
+    lf.edges = {{{0, 0, 0}, {0, 0, 0}, down, {0, 0, 0}, false}};
+    doc.features.push_back(lf);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    BuildResult r2 = buildModel(back);
+    double after = overhangArea(r2, 45);
+    bool ok = std::fabs(now - 1500) < 5 && best < 1 && down.y > 0.99f && after < 1;
+    std::printf("%s %-24s support %.0f -> %.0f mm2 (want 1500 -> 0), down (%.2f, %.2f, %.2f), rebuilt %.0f\n", ok ? "ok  " : "FAIL",
+                "best-way-up", now, best, down.x, down.y, down.z, after);
+    return ok ? 0 : 1;
+}
+
+// Wall round an open line: an L (40 then 30) given a 2 mm wall is 80 + 60 - 1 + pi/4 = 139.8 mm2, so
+// extruded 10 it is 1397.9 mm3; the line itself turns into a construction line.
+int checkLineWall() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape l; l.id = 1; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {40, 0}, {40, 30}}; l.bulges = {0, 0}; l.construction = true;
+    Shape o; o.id = 2; o.type = ShapeType::Offset; o.sourceShape = 1; o.w = 2;
+    s1.shapes = {l, o};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Wall"; e.sketchId = s1.id; e.shapeId = 2; e.distance = 10;
+    doc.features.push_back(e);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    Stats st = measure(back);
+    bool ok = st.errors.empty() && std::fabs(st.volume - 1397.9) < 3;
+    std::printf("%s %-24s %.1f mm3 (want 1397.9) %s\n", ok ? "ok  " : "FAIL", "wall-round-line", st.volume, st.errors.empty() ? "" : st.errors[0].c_str());
+    return ok ? 0 : 1;
+}
+
+// Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
+int checkGearShape() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape g; g.id = 1; g.type = ShapeType::Gear; g.pos = {10, 5}; g.sides = 18; g.w = 1.5f; g.h = 0.2f; g.rotation = 7;
+    s1.shapes = {g};
+    doc.features.push_back(s1);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    const Shape& b = back.features[0].shapes[0];
+    float a1 = std::fabs(signedArea(shapeOutline(b))), a2 = std::fabs(signedArea(gearShapes({0, 0}, 18, 1.5f, 0, 0.2f)[0].pts));
+    Polygon2 o = shapeOutline(b);
+    float rmax = 0;
+    for (Vector2 p : o) rmax = std::max(rmax, Vector2Distance(p, {10, 5}));
+    bool ok = b.type == ShapeType::Gear && b.sides == 18 && std::fabs(a1 - a2) < 0.01f && std::fabs(rmax - 15) < 0.05f;
+    std::printf("%s %-24s %.1f mm2 (tool %.1f), outside r %.2f (want 15)\n", ok ? "ok  " : "FAIL", "gear-shape", a1, a2, rmax);
+    return ok ? 0 : 1;
+}
+
+// Move as a copy: a 20 mm box copied 30 mm along X gives two bodies, 16000 mm3, 50 mm wide
+// Print-in-place hinge: two bodies that don't overlap anywhere, the closest gap is the play (0.4 mm),
+// and making it longer through its parameter works
+int checkHinge() {
+    Document doc;
+    addPrimitiveFeatures(doc, 7, 1);
+    BuildResult r = buildModel(doc);
+    std::vector<Overlap> o = findOverlaps(r);
+    std::vector<Gap> g = findGaps(r, 2.0);
+    double gap = g.empty() ? -1 : g[0].gap;
+    for (Param& p : doc.params) if (p.name == "hinge_l") p.expr = "60";
+    applyParameters(doc);
+    BuildResult r2 = buildModel(doc);
+    float len = r2.boundsMax.x - r2.boundsMin.x;
+    bool ok = r.bodyIds.size() == 2 && o.empty() && std::fabs(gap - 0.4) < 0.02 && std::fabs(len - 60) < 0.01f && findOverlaps(r2).empty();
+    std::printf("%s %-24s %d bodies, %d overlaps, gap %.2f mm (want 0.4), %.0f long at hinge_l 60\n", ok ? "ok  " : "FAIL", "hinge",
+                (int)r.bodyIds.size(), (int)o.size(), gap, len);
+    return ok ? 0 : 1;
+}
+
+// Wall thickness: the box with lid has 2 mm walls and a 1.5 mm lip; nothing is thinner than 1.5 mm
+// and the walls read 2 mm
+int checkWallThickness() {
+    Document doc;
+    addPrimitiveFeatures(doc, 6, 1);
+    BuildResult r = buildModel(doc);
+    std::vector<float> th = wallThickness(r, 5.0f);
+    float lo = 99;
+    double at2 = 0, total = 0;
+    for (size_t i = 0; i < th.size(); i++) {
+        lo = std::min(lo, th[i]);
+        const Triangle3& t = r.tris[i];
+        double a = Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) / 2;
+        total += a;
+        if (std::fabs(th[i] - 2) < 0.01f) at2 += a;
+    }
+    bool ok = th.size() == r.tris.size() && lo > 1.45f && at2 > 0.3 * total;
+    std::printf("%s %-24s thinnest %.2f mm (want 1.5), %.0f%% of the surface on 2 mm walls\n", ok ? "ok  " : "FAIL", "wall-thickness", lo, 100 * at2 / total);
+    return ok ? 0 : 1;
+}
+
+// Voronoi fill: a 100 x 60 plate with 10 mm cells gets dozens of cells, all inside the margin, none
+// touching another (2 mm walls), and the same seed gives the same cells
+int checkVoronoi() {
+    Feature sk;
+    sk.id = 1; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+    sk.shapes = {makeRect(1, {0, 0}, 100, 60)};
+    std::string err;
+    auto t0 = std::chrono::steady_clock::now();
+    std::vector<Shape> a = honeycomb(sk, 1, 10, 2, 3, err, 1, 7);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::vector<Shape> b = honeycomb(sk, 1, 10, 2, 3, err, 1, 7);
+    bool inside = true;
+    for (const Shape& c : a)
+        for (Vector2 p : c.pts) inside &= p.x > 2.99f && p.x < 97.01f && p.y > 2.99f && p.y < 57.01f;
+    // walls: points of different cells at least about 2 mm apart (checked on corners)
+    float closest = 1e9f;
+    for (size_t i = 0; i < a.size(); i++)
+        for (size_t j = i + 1; j < a.size(); j++)
+            for (Vector2 p : a[i].pts)
+                for (size_t k = 0; k < a[j].pts.size(); k++) {
+                    Vector2 q0 = a[j].pts[k], q1 = a[j].pts[(k + 1) % a[j].pts.size()], d = Vector2Subtract(q1, q0);
+                    float t = std::clamp(Vector2DotProduct(Vector2Subtract(p, q0), d) / std::max(1e-9f, Vector2DotProduct(d, d)), 0.0f, 1.0f);
+                    closest = std::min(closest, Vector2Distance(p, Vector2Add(q0, Vector2Scale(d, t))));
+                }
+    bool same = a.size() == b.size() && !a.empty() && a[0].pts.size() == b[0].pts.size();
+    bool ok = err.empty() && a.size() > 30 && a.size() < 80 && inside && closest > 1.95f && same;
+    std::printf("%s %-24s %d cells in %.0f ms, closest walls %.2f mm (want over 1.95)\n", ok ? "ok  " : "FAIL", "voronoi-fill", (int)a.size(), ms, closest);
+    return ok ? 0 : 1;
+}
+
+// Tube: a 20 mm cylinder 20 high with 2 mm walls and both ends open is pi (10^2 - 8^2) 20 = 2261.9 mm3
+int checkTube() {
+    Document doc;
+    addPrimitiveFeatures(doc, 8, 1);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    double v = measure(back).volume;
+    bool ok = std::fabs(v - 2261.9) < 15;
+    std::printf("%s %-24s %.1f mm3 (want about 2261.9)\n", ok ? "ok  " : "FAIL", "tube-open-both-ends", v);
+    return ok ? 0 : 1;
+}
+
+int checkMoveCopy() {
+    Document doc;
+    addPrimitiveFeatures(doc, 0, 1);
+    Feature mv;
+    mv.id = doc.nextId++; mv.type = FeatureType::Move; mv.name = "Move1"; mv.body = 1; mv.move = {30, 0, 0}; mv.copyBody = 2;
+    doc.features.push_back(mv);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    BuildResult b = buildModel(back);
+    double v = measure(back).volume;
+    float w = b.boundsMax.x - b.boundsMin.x;
+    bool ok = b.bodyIds.size() == 2 && std::fabs(v - 16000) < 1 && std::fabs(w - 50) < 0.01f;
+    std::printf("%s %-24s %d bodies, %.0f mm3, %.1f wide (want 2, 16000, 50)\n", ok ? "ok  " : "FAIL", "move-copy", (int)b.bodyIds.size(), v, w);
+    return ok ? 0 : 1;
+}
+
+// Angle rule: a corner locked at 45 and 120 degrees, saved and loaded, solves to those angles
+int checkAngleRule() {
+    auto corner = [](float want, int formula) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape l; l.id = 1; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {20, 0}, {20, 20}}; l.bulges = {0, 0};
+        l.cons = {{ConstraintType::Length, 0, 20}, {ConstraintType::Angle, 1, formula ? 90.0f : want}};
+        if (formula) { doc.params.push_back({"a", std::to_string(want), 0, ""}); l.exprs["ang1"] = "a"; }
+        s1.shapes = {l};
+        doc.features.push_back(s1);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        applyParameters(back);
+        Shape s = back.features[0].shapes[0];
+        solveConstraints(s);
+        Vector2 u = Vector2Subtract(s.pts[0], s.pts[1]), v = Vector2Subtract(s.pts[2], s.pts[1]);
+        return std::acos(Vector2DotProduct(u, v) / (Vector2Length(u) * Vector2Length(v))) * RAD2DEG;
+    };
+    float a1 = corner(45, 0), a2 = corner(120, 1);
+    bool ok = std::fabs(a1 - 45) < 0.1f && std::fabs(a2 - 120) < 0.1f;
+    std::printf("%s %-24s %.2f and %.2f degrees (want 45, 120 from a parameter)\n", ok ? "ok  " : "FAIL", "angle-rule", a1, a2);
+    return ok ? 0 : 1;
+}
+
+// Scale and turn a sketch shape about its middle
+int checkScaleShape() {
+    Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {0, 0}; r.w = 10; r.h = 4; r.radius = 1;
+    std::string err;
+    Shape big = scaleShape(r, {5, 2}, 2, err);
+    Shape turned = rotateShape(r, {5, 2}, 90, err);
+    bool ok = err.empty() && std::fabs(big.w - 20) < 1e-4f && std::fabs(big.pos.x + 5) < 1e-4f && std::fabs(big.radius - 2) < 1e-4f &&
+              std::fabs(turned.w - 4) < 1e-3f && std::fabs(turned.h - 10) < 1e-3f;
+    std::printf("%s %-24s scaled %.1f x %.1f, turned %.1f x %.1f (want 20 x 8, 4 x 10)\n", ok ? "ok  " : "FAIL", "scale-turn-shape", big.w, big.h, turned.w, turned.h);
+    return ok ? 0 : 1;
+}
+
+// Section outline: a 20 mm box cut across Y (half way up) and across X (through the middle); a torus cut through its middle
+int checkSectionLoops() {
+    Document box;
+    addPrimitiveFeatures(box, 0, 1);
+    BuildResult b = buildModel(box);
+    auto area = [](const std::vector<Polygon2>& loops) { double a = 0; for (const Polygon2& l : loops) a += signedArea(l); return std::fabs(a); };
+    double ay = area(sectionLoops(b, 1, 10)), ax = area(sectionLoops(b, 0, 0));
+    Document torus;
+    addPrimitiveFeatures(torus, 3, 1);
+    std::vector<Polygon2> t = sectionLoops(buildModel(torus), 2, 0);
+    bool ok = std::fabs(ay - 400) < 0.5 && std::fabs(ax - 400) < 0.5 && t.size() == 2 && sectionLoops(b, 1, 30).empty();
+    std::printf("%s %-24s box %.1f / %.1f mm2, torus %d loops (want 400 / 400, 2)\n", ok ? "ok  " : "FAIL", "section-outline", ay, ax, (int)t.size());
+    return ok ? 0 : 1;
+}
+
+int checkBodyNames() {
+    Document d = makeDemo(1);
+    d.bodyNames[1] = "Base plate";
+    Document back;
+    std::string err;
+    bool ok = loadDocument(saveDocument(d), back, err) && back.bodyName(1) == "Base plate" && back.bodyName(2) == "Body2";
+    std::printf("%s %-24s %s / %s\n", ok ? "ok  " : "FAIL", "body-names", back.bodyName(1).c_str(), back.bodyName(2).c_str());
+    return ok ? 0 : 1;
+}
+
+// Clearance between two boxes 0.5 mm apart (and none reported for boxes far apart)
+int checkGaps() {
+    auto make = [](float x) {
+        Document d;
+        addPrimitiveFeatures(d, 0, 1);
+        addPrimitiveFeatures(d, 0, 2);
+        d.features[2].shapes[0].pos.x = x;
+        return findGaps(buildModel(d));
+    };
+    std::vector<Gap> near = make(10.5f), far = make(40);
+    bool ok = near.size() == 1 && std::fabs(near[0].gap - 0.5) < 1e-3 && far.empty();
+    std::printf("%s %-24s %.3f mm, far pairs %d (want 0.5, 0)\n", ok ? "ok  " : "FAIL", "clearance", near.empty() ? -1.0 : near[0].gap, (int)far.size());
+    return ok ? 0 : 1;
+}
+
+// Lithophane: an all-black picture gives the thickest plate, all white the thinnest
+int checkLithophane() {
+    auto make = [](Color c) {
+        Image img = GenImageColor(20, 10, c);
+        int size = 0;
+        unsigned char* png = ExportImageToMemory(img, ".png", &size);
+        std::string bytes((const char*)png, size);
+        MemFree(png);
+        UnloadImage(img);
+        Document d;
+        Feature f;
+        f.id = d.nextId++; f.type = FeatureType::Import; f.name = "Lithophane1";
+        f.canvasData = toBase64(bytes); f.canvasExt = ".png"; f.canvasWidth = 100; f.thin = 0.8f; f.distance = 3;
+        d.features.push_back(f);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(d), back, err);
+        return measure(back).volume;
+    };
+    double black = make(BLACK), white = make(WHITE);
+    bool ok = std::fabs(black - 15000) < 1 && std::fabs(white - 4000) < 1;
+    std::printf("%s %-24s black %.1f, white %.1f mm3 (want 15000, 4000)\n", ok ? "ok  " : "FAIL", "lithophane", black, white);
+    return ok ? 0 : 1;
+}
+
+// Gear: 20 teeth, module 2: outside diameter 44, area close to the pitch circle's, a clean outline
+int checkGear() {
+    std::vector<Shape> g = gearShapes({0, 0}, 20, 2, 5);
+    float rmax = 0;
+    for (Vector2 p : g[0].pts) rmax = std::max(rmax, Vector2Length(p));
+    Document d;
+    Feature s1;
+    s1.id = d.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    for (Shape s : g) { s.id = s1.nextShapeId++; s1.shapes.push_back(s); }
+    d.features.push_back(s1);
+    Feature e;
+    e.id = d.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 1;
+    d.features.push_back(e);
+    Stats st = measure(d);
+    double pitch = PI * 20 * 20 - PI * 2.5 * 2.5;
+    bool ok = g.size() == 2 && std::fabs(rmax - 22) < 0.01f && st.errors.empty() && st.openEdges == 0 && st.volume > pitch * 0.9 && st.volume < pitch * 1.05;
+    std::printf("%s %-24s outside r %.2f, %.1f mm3 for 1 mm (pitch circle %.1f)\n", ok ? "ok  " : "FAIL", "gear", rmax, st.volume, pitch);
+    return ok ? 0 : 1;
+}
+
+// Centre of mass: a 20 mm box standing on the origin has it 10 mm up; the L bracket demo leans to the corner
+int checkCentreOfMass() {
+    Document box;
+    addPrimitiveFeatures(box, 0, 1);
+    Vector3 c = bodyStats(buildModel(box))[0].centre;
+    Vector3 l = bodyStats(buildModel(makeDemo(14)))[0].centre;
+    bool ok = Vector3Length(Vector3Subtract(c, {0, 10, 0})) < 1e-3f && l.x < 20 && l.y < 20 && std::fabs(l.x - l.y) < 0.5f;
+    std::printf("%s %-24s box %.2f %.2f %.2f, bracket %.2f %.2f %.2f\n", ok ? "ok  " : "FAIL", "centre-of-mass", c.x, c.y, c.z, l.x, l.y, l.z);
+    return ok ? 0 : 1;
+}
+
+// Text on a curve: letters on a 40 mm circle stand on the outside (radius 20..20+height), and flipped they hang inside
+int checkTextOnCurve() {
+    Shape ring; ring.id = 1; ring.type = ShapeType::Circle; ring.diameter = 40;
+    Shape t; t.id = 2; t.type = ShapeType::Text; t.text = "ROUND"; t.h = 6; t.sourceShape = 1;
+    std::vector<Shape> all{ring, t};
+    auto range = [&](const Shape& s, float& lo, float& hi) {
+        lo = 1e9f; hi = 0;
+        std::vector<Polygon2> loops = shapeLoops(s, all);
+        for (const Polygon2& l : loops)
+            for (Vector2 p : l) { float r = Vector2Length(p); lo = std::min(lo, r); hi = std::max(hi, r); }
+        return loops.size();
+    };
+    float lo, hi, lo2, hi2;
+    size_t n = range(t, lo, hi);
+    t.closed = true;
+    all[1] = t;
+    range(t, lo2, hi2);
+    bool ok = n >= 5 && lo > 18.5f && hi < 26.5f && hi > 22 && hi2 < 21.5f && lo2 > 13;
+    std::printf("%s %-24s %d loops, outside r %.1f..%.1f, inside r %.1f..%.1f\n", ok ? "ok  " : "FAIL", "text-on-curve", (int)n, lo, hi, lo2, hi2);
+    return ok ? 0 : 1;
+}
+
+int checkCircle3() {
+    Vector2 c;
+    float r;
+    bool ok = circleThrough3({0, 0}, {10, 0}, {0, 10}, c, r) && std::fabs(c.x - 5) < 1e-4f && std::fabs(c.y - 5) < 1e-4f && std::fabs(r - 7.0711f) < 1e-3f &&
+              !circleThrough3({0, 0}, {5, 5}, {10, 10}, c, r);
+    std::printf("%s %-24s centre %.2f,%.2f radius %.3f (want 5,5 7.071)\n", ok ? "ok  " : "FAIL", "circle-3-points", c.x, c.y, r);
+    return ok ? 0 : 1;
+}
+
+int checkCanvas() {
+    std::string bytes;
+    for (int i = 0; i < 1000; i++) bytes.push_back((char)(i * 37 % 256));
+    Document doc = makeDemo(1);
+    doc.features[0].canvasData = toBase64(bytes);
+    doc.features[0].canvasExt = ".png";
+    doc.features[0].canvasWidth = 42;
+    Document back;
+    std::string err;
+    bool ok = loadDocument(saveDocument(doc), back, err) && fromBase64(back.features[0].canvasData) == bytes && back.features[0].canvasWidth == 42 &&
+              fromBase64(toBase64("ab")) == "ab" && fromBase64(toBase64("abc")) == "abc";
+    std::printf("%s %-24s picture kept through save and open\n", ok ? "ok  " : "FAIL", "canvas");
+    return ok ? 0 : 1;
+}
+
+// Tilted sketch: a 10 x 10 square on the Top plane tipped 30 degrees and extruded 10 mm. Same volume,
+// but it now leans: its height is 10 cos 30 + 10 sin 30 = 13.66 mm.
+int checkTilt() {
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+    sk.shapes = {makeRect(1, {-5, 0}, 10, 10)};
+    tiltPlane(sk.plane, 30);
+    sk.planeTilt = 30;
+    doc.features.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = sk.id; e.shapeId = 1; e.distance = 10;
+    doc.features.push_back(e);
+    Stats st = measure(doc);
+    BuildResult r = buildModel(doc);
+    float h = r.boundsMax.y - r.boundsMin.y;
+    Document back;
+    std::string err;
+    bool saved = loadDocument(saveDocument(doc), back, err) && std::fabs(measure(back).volume - st.volume) < 1e-3 && back.features[0].planeTilt == 30;
+    bool ok = std::fabs(st.volume - 1000) < 0.1 && std::fabs(h - 13.660f) < 0.01f && saved;
+    std::printf("%s %-24s %.1f mm3, %.2f mm tall (want 1000, 13.66)\n", ok ? "ok  " : "FAIL", "tilted-sketch", st.volume, h);
+    return ok ? 0 : 1;
+}
+
+// Fonts: a system font (if this machine has one) gives other letter shapes than the built-in one, and
+// travels inside the saved file.
+int checkFonts() {
+    const char* candidates[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                                "C:/Windows/Fonts/arial.ttf"};
+    std::string bytes;
+    for (const char* c : candidates)
+        if (readFile(c, bytes) && !bytes.empty()) break;
+    if (bytes.empty()) { std::printf("skip %-24s no system font found\n", "fonts"); return 0; }
+    bool reg = registerFont("TestFont", bytes) && !registerFont("Junk", "not a font at all");
+    auto area = [](const std::vector<Polygon2>& loops) { double a = 0; for (const Polygon2& l : loops) a += signedArea(l); return std::fabs(a); };
+    double builtIn = area(textOutline("Hg", 10)), custom = area(textOutline("Hg", 10, "TestFont")), unknown = area(textOutline("Hg", 10, "Nope"));
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane();
+    Shape t;
+    t.id = 1; t.type = ShapeType::Text; t.text = "Hg"; t.h = 10; t.font = "TestFont";
+    sk.shapes = {t};
+    doc.features.push_back(sk);
+    doc.fonts["TestFont"] = toBase64(bytes);
+    Document back;
+    std::string err;
+    bool saved = loadDocument(saveDocument(doc), back, err) && back.fonts.count("TestFont") && back.features[0].shapes[0].font == "TestFont";
+    bool ok = reg && std::fabs(custom - builtIn) > 1 && std::fabs(unknown - builtIn) < 1e-6 && saved;
+    std::printf("%s %-24s built-in %.1f mm2, other font %.1f mm2\n", ok ? "ok  " : "FAIL", "fonts", builtIn, custom);
+    return ok ? 0 : 1;
+}
+
+// Suppress: switching a feature off builds the part as if it weren't there, and survives save and open.
+int checkSuppress() {
+    Document doc = makeDemo(6), without = doc;
+    size_t k = 0;
+    for (size_t i = 0; i < doc.features.size(); i++)
+        if (doc.features[i].type == FeatureType::Hole) k = i;
+    doc.features[k].suppressed = true;
+    without.features.erase(without.features.begin() + k);
+    Document back;
+    std::string err;
+    double a = measure(doc).volume, b = measure(without).volume;
+    bool ok = std::fabs(a - b) < 1e-3 && loadDocument(saveDocument(doc), back, err) && back.features[k].suppressed && std::fabs(measure(back).volume - a) < 1e-3 &&
+              std::fabs(a - measure(makeDemo(6)).volume) > 1;
+    std::printf("%s %-24s %.1f mm3 with the hole switched off (want %.1f)\n", ok ? "ok  " : "FAIL", "suppress", a, b);
+    return ok ? 0 : 1;
+}
+
+// "All edges": round every edge of a 20 mm cube with r 1, like the button does. A perfectly rounded
+// cube would be 7949.8 mm3; the corners are blended a little differently, so allow 0.3 %.
+int checkAllEdges() {
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+    sk.shapes = {makeRect(1, {-10, -10}, 20, 20)};
+    doc.features.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = sk.id; e.shapeId = 1; e.distance = 20;
+    doc.features.push_back(e);
+    BuildResult b = buildModel(doc);
+    Feature f;
+    f.id = doc.nextId++; f.type = FeatureType::EdgeFillet; f.name = "Fillet1"; f.edgeSize = 1;
+    for (size_t k = 0; k < b.edges.size(); k++)
+        f.edges.push_back({b.edges[k].first, b.edges[k].second, b.edgeNormals[k].first, b.edgeNormals[k].second, !b.edgeConvex[k]});
+    doc.features.push_back(f);
+    Stats st = measure(doc);
+    bool ok = b.edges.size() == 12 && st.errors.empty() && st.openEdges == 0 && std::fabs(st.volume - 7949.8) < 7949.8 * 0.003;
+    std::printf("%s %-24s %zu edges, %.1f mm3 (want 12, about 7949.8)%s\n", ok ? "ok  " : "FAIL", "fillet-all-edges", b.edges.size(), st.volume,
+                st.errors.empty() ? "" : (" - " + st.errors[0]).c_str());
+    return ok ? 0 : 1;
+}
+
+}  // namespace
+
+void attachParentConsole();  // Console.cpp
+
+int runCheck(int argc, char** argv) {
+    bool check = false, update = false;
+    std::string expectedPath = "tests/expected.txt";
+    std::vector<std::string> files;
+    for (int i = 1; i < argc; i++) {
+        if (!std::strcmp(argv[i], "--check")) check = true;
+        else if (!std::strcmp(argv[i], "--update")) update = true;
+        else if (!std::strcmp(argv[i], "--expected") && i + 1 < argc) expectedPath = argv[++i];
+        else if (argv[i][0] != '-') files.push_back(argv[i]);
+    }
+    if (!check) return -1;
+    attachParentConsole();
+
+    // expected.txt: one "name volume" per line; '#' starts a comment
+    std::map<std::string, double> expected;
+    {
+        std::string text;
+        if (readFile(expectedPath, text)) {
+            std::istringstream in(text);
+            std::string line;
+            while (std::getline(in, line)) {
+                if (line.empty() || line[0] == '#') continue;
+                std::istringstream ls(line);
+                std::string name;
+                double v;
+                if (ls >> name >> v) expected[name] = v;
+            }
+        } else if (!update) {
+            std::printf("note: %s not found, volumes are not compared\n", expectedPath.c_str());
+        }
+    }
+
+    std::vector<std::pair<std::string, Document>> parts;
+    for (int n = 1; n <= kDemoCount; n++) parts.push_back({"demo" + std::to_string(n), makeDemo(n)});
+    int failures = 0;
+    for (const std::string& f : files) {
+        std::string text, err;
+        Document d;
+        std::string name = f.substr(f.find_last_of("/\\") + 1);
+        if (!readFile(f, text) || !loadDocument(text, d, err)) {
+            std::printf("FAIL %-24s could not open: %s\n", name.c_str(), err.empty() ? "no such file" : err.c_str());
+            failures++;
+            continue;
+        }
+        parts.push_back({name, d});
+    }
+
+    std::ostringstream newExpected;
+    newExpected << "# Volumes (mm^3) of the parts checked by `ParametricCAD --check`.\n"
+                   "# Made by `ParametricCAD --check --update`; re-run that when a change is meant to alter a part.\n";
+    for (auto& [name, doc] : parts) {
+        Stats st = measure(doc);
+        std::vector<std::string> problems = st.errors;
+        if (st.tris == 0) problems.push_back("the part is empty");
+        if (st.openEdges) problems.push_back(std::to_string(st.openEdges) + " open edges (not watertight)");
+        {  // save and open again: the file must give the same part
+            Document again;
+            std::string err;
+            if (!loadDocument(saveDocument(doc), again, err)) problems.push_back("could not open its own saved file: " + err);
+            else if (std::fabs(measure(again).volume - st.volume) > 1e-3 * std::max(1.0, std::fabs(st.volume)))
+                problems.push_back("saving and opening again changes the part");
+        }
+        auto it = expected.find(name);
+        if (!update && it != expected.end()) {
+            double tol = std::max(0.5, std::fabs(it->second) * 0.005);
+            if (std::fabs(st.volume - it->second) > tol) {
+                char buf[128];
+                std::snprintf(buf, sizeof buf, "volume %.1f, expected %.1f", st.volume, it->second);
+                problems.push_back(buf);
+            }
+        }
+        std::printf("%s %-24s %2d bodies %8zu triangles %12.1f mm3\n", problems.empty() ? "ok  " : "FAIL",
+                    name.c_str(), st.bodies, st.tris, st.volume);
+        for (const std::string& p : problems) std::printf("       - %s\n", p.c_str());
+        if (st.touchingEdges) std::printf("       note: %d edges where two pieces touch\n", st.touchingEdges);
+        if (!problems.empty()) failures++;
+        char line[160];
+        std::snprintf(line, sizeof line, "%s %.2f\n", name.c_str(), st.volume);
+        newExpected << line;
+    }
+    if (update) {
+        std::ofstream out(expectedPath, std::ios::binary);
+        out << newExpected.str();
+        std::printf("wrote %s\n", expectedPath.c_str());
+    }
+    failures += checkJointFollows();
+    failures += checkSketchFollows();
+    failures += checkJointMotion();
+    failures += checkInterference();
+    failures += checkMeshImport();
+    failures += checkSplitScale();
+    failures += checkOverhang();
+    failures += checkCurvedFillet();
+    failures += checkLayFlat();
+    failures += checkPressPull();
+    failures += checkRegionsAndTrim();
+    failures += checkCoil();
+    failures += checkDxf();
+    failures += checkExtend();
+    failures += checkHoneycomb();
+    failures += checkRib();
+    failures += checkHolePresets();
+    failures += checkJoinFillet();
+    failures += checkCanvas();
+    failures += checkCircle3();
+    failures += checkThinExtrude();
+    failures += checkEllipse();
+    failures += checkPrimitives();
+    failures += checkPathPattern();
+    failures += checkScaleShape();
+    failures += checkSectionLoops();
+    failures += checkBodyNames();
+    failures += checkGaps();
+    failures += checkLithophane();
+    failures += checkGear();
+    failures += checkCentreOfMass();
+    failures += checkTextOnCurve();
+    failures += checkGridPattern();
+    failures += checkEnclosure();
+    failures += checkTwist();
+    failures += checkAngleRule();
+    failures += checkEndScale();
+    failures += checkWrap();
+    failures += checkStar();
+    failures += checkRevolveLine();
+    failures += checkSweepTwist();
+    failures += checkKnurl();
+    failures += checkLoftMany();
+    failures += checkPipe();
+    failures += checkSnapHook();
+    failures += checkPrintLayout();
+    failures += checkHull();
+    failures += checkTrace();
+    failures += checkBestWayUp();
+    failures += checkLineWall();
+    failures += checkGearShape();
+    failures += checkMoveCopy();
+    failures += checkHinge();
+    failures += checkWallThickness();
+    failures += checkVoronoi();
+    failures += checkTube();
+    failures += checkTilt();
+    failures += checkFonts();
+    failures += checkSuppress();
+    failures += checkAllEdges();
+    std::printf("%d of %zu parts failed\n", failures, parts.size());
+    return failures ? 1 : 0;
+}

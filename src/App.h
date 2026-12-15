@@ -9,6 +9,7 @@
 #include "raylib.h"
 #include "Ui.h"
 
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -54,7 +55,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear };
 
 class App {
 public:
@@ -70,16 +71,33 @@ private:
     void updateHover();
 
     // ---- document changes ----
-    void beginChange();   // call before changing m_doc (records undo)
+    void beginChange();
+    void addFeature(const Feature& f);  // at the timeline marker (the end, unless rolled back)
+    int  m_rollback = -1;               // timeline rolled back: only features before this index are built (-1 = all)
+    bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void rebuild();
     void undo();
     void redo();
     void newDocument();
     void openDocument();
+    void openPath(const std::string& path);   // open a .pcad file (from the dialog or the recent list)
+    void openExample(int n);                  // a built-in example part, as a new unsaved design
+    void rememberRecent(const std::string& path);
+    std::vector<std::string> m_recent;        // last opened / saved files, newest first (recent.txt next to the exe)
     void saveDocument(bool saveAs);
     void exportStl();
+    void exportStlPerBody(const std::string& path = "");
     void export3mf();
+    void exportPicture();                          // asks for a file, the picture is made at the next frame
+    bool renderPicture(const std::string& path);   // the part as it is in view, without the panels, as PNG
+    Image renderView(int w, int h);                // the 3D view alone, rendered at 2x and shrunk to w x h
+    void exportTurntable();                        // asks for a file: an animated GIF of the part spinning
+    bool renderTurntable(const std::string& path);
+    std::string m_turntablePending;
     void importSvg(const std::string& path);
+    void tracePicture(const std::string& path);  // outlines of the dark parts of a picture, into the open sketch
+    void exportDxf(const std::string& path);
+    void chooseFont(int shapeId, const std::string& path = "");  // a .ttf/.otf for a text shape
     std::vector<MfBody> mfBodies() const;
 
     // ---- modes ----
@@ -95,6 +113,8 @@ private:
     void editFeature(int featureId);
     void finishFeature(bool keep);
     void deleteFeature(int featureId);
+    void duplicateFeature(int featureId);  // a copy right after it (with its own copy of the sketch it uses)
+    void moveFeature(int featureId, int dir);  // one step earlier (-1) or later (+1) in the timeline
     void setSketchTool(SketchTool t);
 
     // ---- sketch drawing ----
@@ -126,10 +146,20 @@ private:
     void draw();
     void drawGrid(const SketchPlane& plane, float extent, bool sketchGrid) const;
     void drawSketch(const Feature& sketch, bool active) const;
+    void drawCanvas(const Feature& sketch, bool active) const;
+    void setCanvas(const std::string& path);   // put a picture on the open sketch to trace over
+    struct CanvasTex { size_t key = 0; Texture2D tex{}; };
+    mutable std::map<int, CanvasTex> m_canvasTex;  // sketch id -> its picture, loaded once
     void drawRegionFill(const Feature& sketch, int shapeId, Color c) const;
     void drawPart() const;
     void drawOriginPlanes() const;
     void drawLabel(Vector3 at, const std::string& text) const;
+    // Editing an extrude: an arrow at its end to drag the distance. Screen points of the end and the
+    // handle, the screen direction of growing, and pixels per mm along it. false when it can't be shown.
+    bool extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const;
+    bool  m_arrowDrag = false;
+    float m_arrowStartDist = 0;
+    Vector2 m_arrowStartMouse{};
     void drawInProgress();
     void drawToolbar();
     void drawTimeline();     // browser (left)
@@ -153,10 +183,20 @@ private:
     void polylineConstraints(Shape& s);
     void    startEdgeFillet(bool chamfer);
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
+    // The edge a click picks: one straight edge, or every piece of a smooth (curved or tangent) edge.
+    std::vector<EdgeRef> edgePick(int seg) const;
+    std::vector<EdgeRef> faceEdges(int tri) const;  // every edge around the flat face of triangle `tri` (fillet: click a face)
     bool    editingEdges() const;
     void    startBodyShell();
     void    startMove();
     void    startCombine();
+    void    startImport(const std::string& given = "");
+    void    startSplitScale(FeatureType type);
+    void    startLayFlat();
+    bool    editingLayFlat() const;
+    void    startPressPull();
+    bool    editingPressPull() const;
+    bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || editingPressPull(); }
     void    startJoint();
     bool    editingJoint() const;
     static Vector3 faceCentre(const BuildResult& b, int tri);
@@ -182,10 +222,20 @@ private:
     Document              m_doc;
     std::vector<Document> m_undo, m_redo;
     BuildResult           m_build;
+    std::string           m_scriptMesh;  // --mesh: import this mesh at start
     std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
+    std::string           m_scriptTrace;  // --trace: trace this picture into a new sketch at start
+    std::string           m_scriptCanvas;  // --canvas: put this picture on a new sketch at start
     std::vector<PartMesh> m_parts;  // one mesh per body, in m_build.bodyIds order
     std::string           m_path;
     bool                  m_dirty = false;
+    // Autosave: a copy of unsaved work every minute, offered back after a crash
+    bool                  m_autosaveOn = false;
+    double                m_lastAutosave = 0;
+    std::string           m_lastAutosaveText;
+    void                  autosave();
+    void                  clearAutosave();
+    void                  recoverAutosave();
 
     Mode        m_mode = Mode::Model;
     SketchTool  m_tool = SketchTool::Select;
@@ -212,12 +262,21 @@ private:
     std::vector<SketchConstraint> m_lineCons;
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;
-    int                  m_cornerShape = -1, m_cornerVertex = -1;  // sketch Fillet: corner under the mouse
+    int                  m_trimShape = -1;   // sketch Trim: shape under the mouse
+    Polygon2             m_trimPreview;      // and the piece that would go (Extend: the piece that would be added)
+    int                  m_cornerShape = -1, m_cornerVertex = -1;
+    int                  m_cornerShape2 = -1, m_cornerVertex2 = -1;  // a corner where two separate lines meet  // sketch Fillet: corner under the mouse
     float                m_cornerRadius = 3.0f;
+    int                  m_cornerChamfer = 0;  // sketch Fillet tool: 1 = cut the corner straight instead of rounding
     int                  m_mirrorSource = -1;        // sketch Mirror: the shape to copy
     bool                 m_mirrorHover = false;      // ...and the line under the mouse
     Vector2              m_mirrorA{}, m_mirrorB{};
     void                 startSketchMirror();
+    int                  m_hcSource = -1;            // sketch Honeycomb: the shape to fill, and how
+    float                m_hcCell = 10, m_hcWall = 2, m_hcMargin = 3;
+    int                  m_hcStyle = 0, m_hcSeed = 1;  // hexagons or Voronoi cells, and which random layout
+    float                m_gearTeeth = 20, m_gearModule = 1.5f, m_gearBore = 5, m_gearPlay = 0.2f;  // sketch Gear tool
+    void                 applyHoneycomb();
     int                  m_spSource = -1;            // sketch Pattern: the shape to copy, and how
     int                  m_spCircular = 0;
     float                m_spCount = 4, m_spDx = 20, m_spDy = 0, m_spAngle = 360;
@@ -228,7 +287,7 @@ private:
     void                 applySketchPattern();
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
-    std::vector<std::vector<Vector3>> faceLoops(int tri) const;
+    std::vector<std::vector<Vector3>> faceLoops(int tri, float* area = nullptr) const;
     void                 projectFace();
     void                 toggleConstruction();
     int                  m_hoverFace = -1;   // triangle of m_edgeBuild under the mouse
@@ -237,6 +296,18 @@ private:
     bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through
     Vector2              m_arcEnd{};
     bool                 m_started = false;
+    std::vector<Vector2> m_c3Pts;
+    // Sketch clipboard: Ctrl+C a shape, Ctrl+V places a copy where you click (in any sketch)
+    Shape                m_clip;
+    bool                 m_hasClip = false;
+    Vector2              m_clipAnchor{};
+    void                 copyShape();
+    void                 startLithophane(const std::string& given);
+    void                 exportSectionDxf(const std::string& given);
+    float                m_xfAngle = 90, m_xfScale = 2;  // sketch panel: turn / scale the selected shape
+    void                 transformSelected(bool scale);
+    void                 addPrimitive(int kind);  // 0 box, 1 cylinder, 2 sphere, 3 torus: a sketch + a feature, ready to edit
+    void                 startPaste();  // 3-point circle: points clicked so far
     Vector2              m_start{};
     std::string          m_fields[2];
     int                  m_activeField = 0;
@@ -247,11 +318,16 @@ private:
     bool                 m_dragging = false;
     bool                 m_dragMoved = false;
     Vector2              m_dragLast{};
+    int                  m_dragPoint = -1;                  // dragging one corner/end of the selected line (index), -1 = the whole shape
+    std::vector<std::pair<int, int>> m_dragFollow;          // ends of other lines sitting on what is dragged: they come along
 
     // measure
     std::vector<Vector3> m_measurePts;
     bool                 m_measureHoverValid = false;
     Vector3              m_measureHover{};
+    int                  m_measureFace = -1;   // flat face under the cursor
+    float                m_measureFaceArea = 0, m_measureFacePerim = 0;
+    std::vector<std::vector<Vector3>> m_measureFaceLoops;
 
     // widgets
     std::vector<int> m_chars;          // characters typed this frame
@@ -276,8 +352,48 @@ private:
     std::string     m_tipTitle, m_tipBody;
     std::set<int>   m_hiddenBodies;
     int             m_selectedBody = 1;  // the body the Colour tool paints
+    bool            m_bodyPanel = false; // the panel for m_selectedBody (name, hide, isolate)
     bool            m_showGrid = true;
     bool            m_showEdges = true;
+    bool            m_massPanel = false;      // the Properties panel: size, volume, weight
+    bool            m_keysPanel = false;      // F1: list of keyboard shortcuts
+    bool            m_newPipe = false;        // the sweep being started is a round pipe (one pick: the path)
+    bool            m_loftAdding = false;     // editing a loft: the next click picks one more shape
+    bool            m_startClosed = false;    // the start panel on an empty design was closed
+    void            drawStartPanel();
+    void            exportPrintLayout(const std::string& given = "");  // all bodies on the ground, side by side, one STL
+    void            drawKeysPanel();
+    int             m_material = 0;           // PLA, PETG, ABS, TPU
+    float           m_infill = 20;            // % for the weight estimate
+    void            drawMassPanel();
+    bool            m_overhang = false;       // colour faces that need support when printed
+    float           m_overhangAngle = 45;     // degrees from upright a face may lean before it needs support
+    bool            m_thin = false;           // colour walls thinner than m_thinLimit
+    float           m_thinLimit = 1.0f;
+    mutable std::vector<float> m_thinValues;  // wall thickness per triangle of m_build (worked out when shown)
+    mutable int     m_thinFor = -1;           // the build m_thinValues belong to
+    int             m_buildCount = 0;         // goes up on every rebuild
+    void            drawThinPanel();
+    void            drawExplodePanel();
+    void            bestWayUp();             // adds a Lay flat that turns the body the way needing least support
+    bool            m_explodeOn = false;     // exploded view: bodies pushed apart from the middle (view only)
+    float           m_explode = 0.5f;        // how far, 0..1
+    bool            m_explodeDrag = false;
+    Vector3         explodeOffset(int body) const;
+    std::vector<Vector3> m_bodyCentres;      // middle of each body's bounding box, in m_build.bodyIds order
+    void            drawOverhangPanel();
+    bool            m_interference = false;   // the interference panel is open
+    std::vector<Gap>     m_gaps;  // interference panel: clearances under 5 mm
+    std::vector<Overlap>   m_overlaps;        // found by runInterference, shown in red
+    std::vector<MotionHit> m_motionHits;
+    void            runInterference();
+    void            drawInterferencePanel();
+    bool            m_motionPlaying = false;  // joints with motion swing back and forth on screen
+    double          m_motionStart = 0;
+    int             m_motionOnly = -1;        // play just this joint (its dialog), -1 = all moving joints
+    Matrix          motionMatrix(int body) const;  // where a body is drawn while motion plays
+    float           motionValue(const Feature& j) const;
+    bool            m_xray = false;         // see-through part, hidden edges shown
     bool            m_section = false;      // section view: cut the part open on screen (export is untouched)
     int             m_sectionAxis = 0;      // 0 X, 1 Y, 2 Z
     bool            m_sectionFlip = false;
@@ -308,5 +424,8 @@ private:
     double      m_messageTime = -100;
     int         m_frame = 0;
     std::string m_screenshot;
+    std::string m_picturePending;  // a picture to render at the start of the next frame
+    int   m_sliderParam = -1;      // parameter whose slider is being dragged
+    float m_sliderLo = 0, m_sliderHi = 0;
     std::string m_scriptExport;
 };

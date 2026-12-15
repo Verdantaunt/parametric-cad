@@ -60,8 +60,8 @@ enum class Icon {
     New, Open, Save, Export, Undo, Redo,
     Sketch, Extrude, Revolve, Pattern, Mirror, Measure, Fit, Home,
     Line, Rect, Circle, Slot, Polygon, Select, Delete, LookAt, Finish,
-    Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset, Arc, Loft, Params, Hole, Sweep, Project, Section, Move, Paint, Thread, Spline, Combine, Joint,
-    Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff,
+    Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset, Arc, Loft, Params, Hole, Sweep, Project, Section, Move, Paint, Thread, Spline, Combine, Joint, Motion, Interference, Mesh, Split, Scale, Overhang, Mass, LayFlat, PressPull, Trim, Coil, Extend, Honeycomb, Rib,
+    Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff, XRay, Ortho,
 };
 
 // Draw an icon inside r (square works best).

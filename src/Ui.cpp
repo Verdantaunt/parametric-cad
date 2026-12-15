@@ -510,6 +510,17 @@ void icon(Icon which, Rectangle r, Color c) {
         p.rect(5, 9, 11, 11);
         p.line(5, 9, 9, 5); p.line(16, 9, 20, 5); p.line(9, 5, 20, 5); p.line(20, 5, 20, 16); p.line(16, 20, 20, 16);
         break;
+    case Icon::XRay:
+        // a see-through box: all twelve edges, the hidden ones dashed
+        p.rect(4, 9, 11, 11);
+        p.line(4, 9, 9, 4); p.line(15, 9, 20, 4); p.line(9, 4, 20, 4); p.line(20, 4, 20, 15); p.line(15, 20, 20, 15);
+        for (int k = 0; k < 3; k++) { p.line(9, 5 + k * 4, 9, 7 + k * 4); p.line(10 + k * 4, 15, 12 + k * 4, 15); }
+        break;
+    case Icon::Ortho:
+        // parallel lines (orthographic) next to lines meeting (perspective)
+        p.line(3, 6, 10, 6); p.line(3, 12, 10, 12); p.line(3, 18, 10, 18);
+        p.line(14, 6, 21, 10); p.line(14, 12, 21, 12); p.line(14, 18, 21, 14);
+        break;
     case Icon::Theme: {
         p.circle(12, 12, 9);
         DrawCircleSector(p.p(12, 12), 9 * s, 0, 180, 24, c);
@@ -547,6 +558,138 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(10, 10, 12, 12); p.line(14, 10, 12, 12);
         Pen b = p; b.c = blue;
         b.fillCircle(12, 14, 1.8f);
+        break;
+    }
+    case Icon::LayFlat: {
+        // a wedge tipped over onto its big face, the bed line below, a blue turning arrow
+        p.line(2, 21, 22, 21);
+        p.line(5, 19, 19, 19); p.line(5, 19, 12, 12); p.line(12, 12, 19, 19);
+        Pen b = p; b.c = blue;
+        b.arc(12, 12, 8, 200, 300);
+        b.arrowHead(16.5f, 5.5f, 1, 0.4f);
+        break;
+    }
+    case Icon::Rib: {
+        // an L bracket seen from the side with a blue triangular web in its corner
+        p.line(4, 3, 4, 21); p.line(4, 21, 21, 21); p.line(8, 3, 8, 17); p.line(8, 17, 21, 17);
+        p.line(4, 3, 8, 3); p.line(21, 17, 21, 21);
+        Pen b = p; b.c = blue;
+        b.line(8, 7, 17, 17); b.line(10, 7, 19, 16);
+        break;
+    }
+    case Icon::Honeycomb: {
+        // three hexagons in a cluster, one in blue
+        auto hex = [](const Pen& q, float cx, float cy, float r) {
+            for (int k = 0; k < 6; k++) {
+                float a0 = PI / 2 + k * PI / 3, a1 = a0 + PI / 3;
+                q.line(cx + r * std::cos(a0), cy + r * std::sin(a0), cx + r * std::cos(a1), cy + r * std::sin(a1));
+            }
+        };
+        hex(p, 7.5f, 8, 4.5f);
+        hex(p, 16.5f, 8, 4.5f);
+        Pen b = p; b.c = blue;
+        hex(b, 12, 16, 4.5f);
+        break;
+    }
+    case Icon::Extend: {
+        // a wall on the right, a line running up to it, the added bit in blue with an arrow
+        p.line(20, 3, 20, 21);
+        p.line(3, 12, 10, 12);
+        Pen b = p; b.c = blue;
+        b.line(10, 12, 19, 12);
+        b.arrowHead(19, 12, 1, 0);
+        break;
+    }
+    case Icon::Coil: {
+        // a spring seen from the side: slanted loops, the front strokes in blue
+        Pen b = p; b.c = blue;
+        for (int k = 0; k < 4; k++) {
+            float y = 5 + k * 4;
+            p.line(6, y + 2, 18, y);
+            b.line(18, y, 6, y + 4);
+        }
+        p.line(6, 21, 18, 21);
+        break;
+    }
+    case Icon::Trim: {
+        // two crossing lines, one end beyond the crossing cut away (dashed, blue scissors cut)
+        p.line(3, 20, 21, 4);
+        p.line(3, 8, 12, 12);
+        Pen b = p; b.c = blue;
+        b.line(14, 13, 16, 14); b.line(18, 15, 20, 16);
+        b.line(15, 18, 19, 11);
+        break;
+    }
+    case Icon::PressPull: {
+        // a block with its top face lifted, a blue arrow pulling it up
+        p.line(3, 14, 11, 18); p.line(11, 18, 19, 14); p.line(3, 14, 3, 19); p.line(19, 14, 19, 19);
+        p.line(3, 19, 11, 23); p.line(11, 23, 19, 19); p.line(11, 18, 11, 23);
+        Pen b = p; b.c = blue;
+        b.line(3, 11, 11, 7); b.line(11, 7, 19, 11); b.line(19, 11, 11, 15); b.line(11, 15, 3, 11);
+        b.line(11, 11, 11, 1);
+        b.arrowHead(11, 1, 0, -1);
+        break;
+    }
+    case Icon::Mass: {
+        // a weight with a handle, "g" in blue
+        p.line(7, 8, 17, 8); p.line(7, 8, 4, 21); p.line(17, 8, 20, 21); p.line(4, 21, 20, 21);
+        p.circle(12, 5, 2.5f);
+        Pen b = p; b.c = blue;
+        b.circle(12, 14.5f, 2.6f);
+        b.line(14.6f, 13, 14.6f, 18.5f);
+        b.arc(12, 18.5f, 2.6f, 0, 180);
+        break;
+    }
+    case Icon::Overhang: {
+        // a mushroom-shaped part on the bed, its overhanging underside in orange
+        p.line(2, 21, 22, 21);
+        p.line(9, 21, 9, 12); p.line(15, 21, 15, 12);
+        p.line(3, 12, 21, 12); p.line(3, 12, 3, 6); p.line(21, 12, 21, 6); p.line(3, 6, 21, 6);
+        Pen o = p; o.c = Color{236, 140, 40, 255}; o.w = p.w * 1.8f;
+        o.line(3, 12, 9, 12); o.line(15, 12, 21, 12);
+        break;
+    }
+    case Icon::Split: {
+        // a block with a blue cut line through it and the halves pulled apart
+        p.rect(3, 4, 18, 6);
+        p.rect(3, 14, 18, 6);
+        Pen b = p; b.c = blue;
+        b.line(1, 12, 23, 12);
+        break;
+    }
+    case Icon::Scale: {
+        // a small box and a big box from the same corner, a blue arrow between them
+        p.rect(3, 13, 8, 8);
+        p.rect(3, 3, 18, 18);
+        Pen b = p; b.c = blue;
+        b.line(11, 13, 18, 6);
+        b.arrowHead(18, 6, 1, -1);
+        break;
+    }
+    case Icon::Mesh: {
+        // a faceted dome made of triangles, one facet in blue
+        p.line(3, 20, 21, 20);
+        p.line(3, 20, 7, 9); p.line(7, 9, 12, 4); p.line(12, 4, 17, 9); p.line(17, 9, 21, 20);
+        p.line(7, 9, 17, 9); p.line(3, 20, 12, 9); p.line(12, 9, 21, 20); p.line(12, 4, 12, 9);
+        Pen b = p; b.c = blue;
+        b.tri(12, 9, 3, 20, 21, 20);
+        break;
+    }
+    case Icon::Interference: {
+        // two overlapping boxes, the part they share filled in red
+        p.rect(3, 4, 12, 12);
+        p.rect(9, 9, 12, 12);
+        p.fillRect(9.8f, 9.8f, 4.4f, 5.4f, Color{214, 64, 52, 255});
+        break;
+    }
+    case Icon::Motion: {
+        // a hinge: a fixed plate and a swinging plate, the swing shown by a blue arc with an arrow
+        p.line(4, 20, 20, 20);
+        p.line(4, 20, 14, 7);
+        p.fillCircle(4, 20, 1.8f);
+        Pen b = p; b.c = blue;
+        b.arc(4, 20, 13, 290, 350);
+        b.arrowHead(16.2f, 9.5f, 0.6f, -0.8f);
         break;
     }
     case Icon::Combine: {

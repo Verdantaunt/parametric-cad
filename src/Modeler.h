@@ -2,9 +2,13 @@
 // Rebuilds the solid part from the document's features, in order.
 
 #include "Document.h"
+#include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+
+struct BodySolids;  // the bodies as solids (Modeler.cpp), for checks like interference
 
 struct BuildResult {
     std::vector<Triangle3>                    tris;
@@ -16,11 +20,65 @@ struct BuildResult {
     std::vector<std::string>                  errors;   // one per feature, "" when fine
     std::vector<int>                          bodyIds;  // the bodies that have material, in number order
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
+    std::map<int, SketchPlane>                 sketchPlanes; // sketches on faces that moved with their face
+    std::map<int, std::pair<Vector3, Vector3>> jointFaces; // joint id -> where its two face centres are now
+    std::shared_ptr<const BodySolids>          solids;
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
 };
 
 BuildResult buildModel(const Document& doc);
+// How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
+int edgeCount(const std::vector<EdgeRef>& edges);
+// Size and weight of each body, for the Properties panel.
+struct BodyStats {
+    int     body = 0;
+    double  volume = 0;  // mm^3
+    double  area = 0;    // mm^2
+    Vector3 lo{0, 0, 0}, hi{0, 0, 0};
+    Vector3 centre{0, 0, 0};  // centre of mass (solid of even density)
+};
+std::vector<BodyStats> bodyStats(const BuildResult& r);
+// Every body set down on the ground (height 0) and spread out in rows with `gap` between them,
+// rows no wider than bedWidth (when the bodies fit): one set of triangles ready for a print plate.
+std::vector<Triangle3> layoutForPrint(const BuildResult& r, float gap = 5, float bedWidth = 220);
+// 3D printing: does triangle t point down more steeply than `angle` degrees past upright (and
+// isn't lying on the bed, the lowest level of the part)? overhangArea adds up those triangles.
+bool   isOverhang(const Triangle3& t, float angle, float bedY);
+double overhangArea(const BuildResult& r, float angle);
+// The way up that needs the least support for one body: tries each big flat face (and the six sides)
+// face down, scores support area minus half the area resting on the bed. Returns the direction that
+// should point down (0, -1, 0 = as it is now), and the support area as it is and that way down.
+Vector3 bestWayDown(const BuildResult& r, int body, float angle, double& supportNow, double& supportBest);
+// Wall thickness for 3D printing: for every triangle, how far it is straight through the material to the
+// next surface (from the triangle's middle, against its normal). Values over maxDist come back as maxDist.
+std::vector<float> wallThickness(const BuildResult& r, float maxDist);
+// Interference: where two bodies take up the same space.
+struct Overlap {
+    int                    bodyA = 0, bodyB = 0;
+    double                 volume = 0;   // mm^3
+    std::vector<Triangle3> tris;         // the shared lump, to show it
+};
+std::vector<Overlap> findOverlaps(const BuildResult& r);
+// Clearance: the smallest gap between each pair of bodies that don't touch, when under `searchLength`.
+struct Gap {
+    int    bodyA = 0, bodyB = 0;
+    double gap = 0;  // mm
+};
+std::vector<Gap> findGaps(const BuildResult& r, double searchLength = 5.0);
+// The outline where a plane cuts all bodies, in that plane's 2D coordinates.
+// axis 0/1/2 = X/Y/Z (plane at `offset` along it, seen like the Right / Top / Front origin plane).
+std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset);
+// Collisions during joint motion: each moving joint is stepped from its From to its To value and
+// its body tested against the others. One entry per joint that hits something.
+struct MotionHit {
+    int    jointId = 0, otherBody = 0;
+    float  value = 0;    // first turn (deg) or gap (mm) where they touch
+    double volume = 0;
+};
+std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r, int steps = 72);
+// For a joint with motion: how its body moves from where the model puts it to turn (or gap) `value`.
+Matrix jointMotion(const Feature& joint, float value);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges).

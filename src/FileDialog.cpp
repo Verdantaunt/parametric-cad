@@ -48,10 +48,16 @@ bool askSaveChanges() {
     return MessageBoxA(nullptr, "Save changes to your project before closing?", "ParametricCAD",
                        MB_YESNO | MB_ICONQUESTION) == IDYES;
 }
+
+bool askRecover() {
+    return MessageBoxA(nullptr, "ParametricCAD was closed without saving last time.\n\nBring back the unsaved work?", "ParametricCAD",
+                       MB_YESNO | MB_ICONQUESTION) == IDYES;
+}
 #else
 std::string saveFileDialog(const char*, const char* extension, const std::string&) {
     return std::string("output.") + extension;
 }
 std::string openFileDialog(const char*, const char* extension) { return std::string("input.") + extension; }
 bool askSaveChanges() { return false; }
+bool askRecover() { return true; }
 #endif

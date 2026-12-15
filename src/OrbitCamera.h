@@ -30,9 +30,15 @@ public:
     // Jump to a view: look at `target` from direction (yaw, pitch) at `distance`.
     void setView(Vector3 target, float yawDeg, float pitchDeg, float distance);
     Vector3 target() const { return m_target; }
+    float yaw() const { return m_yaw; }
+    float pitch() const { return m_pitch; }
 
     // Zoom by a factor (<1 moves closer), keeping the direction.
     void zoom(float factor);
+
+    // Orthographic: no perspective, parallel lines stay parallel (like a drawing).
+    void setOrtho(bool on) { m_ortho = on; recalculatePosition(); }
+    bool ortho() const { return m_ortho; }
 
 private:
     void recalculatePosition();
@@ -43,4 +49,5 @@ private:
     float    m_yaw      = 35.0f;   // degrees, rotation around the up axis
     float    m_pitch    = 35.0f;   // degrees, how far above the ground we look from
     bool     m_enabled  = true;
+    bool     m_ortho    = false;
 };

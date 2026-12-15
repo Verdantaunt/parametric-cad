@@ -23,6 +23,7 @@ Polygon2 roundCorners(const Polygon2& poly, float r);
 
 // Arcs in a polyline are stored as a "bulge" per segment: tan(sweep / 4).
 // 0 = straight, 1 = half circle, positive = counter-clockwise from start to end.
+bool circleThrough3(Vector2 a, Vector2 b, Vector2 c, Vector2& centre, float& radius);  // false if the points are in a line
 Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge);  // points after a, up to and including b
 Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, bool closed);
 Vector2  arcEndTangent(Vector2 a, Vector2 b, float bulge);       // direction of travel at b
