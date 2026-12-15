@@ -826,6 +826,48 @@ void App::drawKeysPanel() {
     column(x + 14 + colW + 10, "SKETCH", sketch, ns);
 }
 
+// On an empty design: ways to begin (sketch, open, recent files, examples). Goes away once there is a feature.
+void App::drawStartPanel() {
+    if (m_startClosed || !m_doc.features.empty() || m_mode != Mode::Model || m_keysPanel) return;
+    size_t nRecent = std::min<size_t>(m_recent.size(), 5);
+    int rowsEx = (kDemoCount + 2) / 3;
+    float lh = 26, w = 640;
+    float h = 108 + (nRecent ? 30 + lh * nRecent : 0) + 30 + lh * rowsEx + 12;
+    float x = kViewLeft + ((float)GetScreenWidth() - kViewLeft - w) / 2, y = (float)kToolbarH + 30;
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    uiDrawText("Start", (int)x + 10, (int)y + 9, 16, kText);
+    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) m_startClosed = true;
+    float by = y + 40;
+    if (button({x + 14, by, 190, 30}, "New sketch  (K)")) { m_startClosed = true; startSketch(); }
+    if (button({x + 214, by, 190, 30}, "Open a file...  (Ctrl+O)")) openDocument();
+    if (button({x + 414, by, 210, 30}, "Keyboard shortcuts  (F1)")) m_keysPanel = true;
+    uiDrawText("Or start from a box, gear, hinge... in the CREATE drop-down list.", (int)x + 14, (int)by + 40, 15, kSubtle);
+    float cy = by + 68;
+    if (nRecent) {
+        uiDrawText("RECENT", (int)x + 14, (int)cy, 15, kSubtle);
+        cy += 24;
+        for (size_t k = 0; k < nRecent; k++) {
+            std::string path = m_recent[k];
+            size_t cut = path.find_last_of("/\\");
+            std::string name = cut == std::string::npos ? path : path.substr(cut + 1);
+            if (button({x + 14, cy, w - 28, lh - 4}, name.c_str())) { openPath(path); return; }
+            cy += lh;
+        }
+        cy += 6;
+    }
+    uiDrawText("EXAMPLES", (int)x + 14, (int)cy, 15, kSubtle);
+    cy += 24;
+    float cw = (w - 28 - 20) / 3;
+    for (int n = 1; n <= kDemoCount; n++) {
+        int i = n - 1;
+        Rectangle b = {x + 14 + (i % 3) * (cw + 10), cy + (i / 3) * lh, cw, lh - 4};
+        if (button(b, demoName(n))) { openExample(n); return; }
+    }
+}
+
 void App::drawMassPanel() {
     if (!m_massPanel) return;
     static const char* names[4] = {"PLA", "PETG", "ABS", "TPU"};
@@ -3850,6 +3892,7 @@ void App::draw() {
     drawTimelineStrip();
     drawProperties();
     drawStatus();
+    drawStartPanel();
     drawKeysPanel();
     drawMenu();
     drawTooltip();

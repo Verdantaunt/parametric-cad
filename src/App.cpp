@@ -528,6 +528,7 @@ void App::redo() {
 void App::newDocument() {
     beginChange();  // so Ctrl+Z brings the old one back
     m_doc = Document{};
+    m_startClosed = false;
     m_rollback = -1;
     m_path.clear();
     m_dirty = false;

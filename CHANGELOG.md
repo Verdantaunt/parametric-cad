@@ -4,6 +4,18 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.0.0
+
+One hundred releases since the cube-only v0.1, so this one gets the big number.
+
+- **Start panel**: an empty design now shows a Start panel with *New sketch*, *Open a file*, your
+  recent files and every built-in example as one-click buttons. Close it with x; it comes back on
+  File > New.
+- Everything from the overnight run (v0.31 to v0.99) is in here: moving joints, interference, STL/DXF/SVG
+  import, sketch trim/extend/dimensions/angles, gears, threads, hinges, boxes with lids, text along curves,
+  twisted and tapered extrudes and sweeps, wrapping, Voronoi and honeycomb fills, knurling, thin-wall
+  check, centre of mass, PNG pictures and spinning GIFs.
+
 ## v0.99.0
 
 - **Grip pattern** for round extrudes: set *Grip pattern depth* on an extrude of a circle and its side

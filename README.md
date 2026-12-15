@@ -188,6 +188,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.97: tubes (hollow, both ends open)
 - [x] v0.98: sweep with twist and end size
 - [x] v0.99: knurled grip pattern on round extrudes
+- [x] v1.0: start panel with examples and recent files
 - [ ] Slicer
 
 ## Making a new release
