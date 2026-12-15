@@ -564,6 +564,29 @@ void App::exportStl() {
     else message("Could not write " + path);
 }
 
+// One STL per body (name_Body1.stl, name_Body2.stl ...), for printing the parts separately.
+void App::exportStlPerBody(const std::string& given) {
+    if (m_build.bodyIds.empty()) { message("Nothing to export yet: extrude something first"); return; }
+    std::string def = "part.stl";
+    if (!m_path.empty()) {
+        size_t slash = m_path.find_last_of("/\\");
+        std::string name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
+        size_t dot = name.find_last_of('.');
+        def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".stl";
+    }
+    std::string path = given.empty() ? saveFileDialog("STL files (one per body)", "stl", def) : given;
+    if (path.empty()) return;
+    if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
+    int written = 0;
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
+        auto [a, b] = m_build.bodyTris[i];
+        if (b <= a) continue;
+        std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
+        if (writeStl(path + "_Body" + std::to_string(m_build.bodyIds[i]) + ".stl", tris)) written++;
+    }
+    message("Exported " + std::to_string(written) + " STL file(s): " + path + "_Body1.stl ...");
+}
+
 // ---------------------------------------------------------------------------
 // Modes
 // ---------------------------------------------------------------------------

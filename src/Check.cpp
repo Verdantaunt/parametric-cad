@@ -707,6 +707,30 @@ int checkSuppress() {
     return ok ? 0 : 1;
 }
 
+// "All edges": round every edge of a 20 mm cube with r 1, like the button does. A perfectly rounded
+// cube would be 7949.8 mm3; the corners are blended a little differently, so allow 0.3 %.
+int checkAllEdges() {
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+    sk.shapes = {makeRect(1, {-10, -10}, 20, 20)};
+    doc.features.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = sk.id; e.shapeId = 1; e.distance = 20;
+    doc.features.push_back(e);
+    BuildResult b = buildModel(doc);
+    Feature f;
+    f.id = doc.nextId++; f.type = FeatureType::EdgeFillet; f.name = "Fillet1"; f.edgeSize = 1;
+    for (size_t k = 0; k < b.edges.size(); k++)
+        f.edges.push_back({b.edges[k].first, b.edges[k].second, b.edgeNormals[k].first, b.edgeNormals[k].second, !b.edgeConvex[k]});
+    doc.features.push_back(f);
+    Stats st = measure(doc);
+    bool ok = b.edges.size() == 12 && st.errors.empty() && st.openEdges == 0 && std::fabs(st.volume - 7949.8) < 7949.8 * 0.003;
+    std::printf("%s %-24s %zu edges, %.1f mm3 (want 12, about 7949.8)%s\n", ok ? "ok  " : "FAIL", "fillet-all-edges", b.edges.size(), st.volume,
+                st.errors.empty() ? "" : (" - " + st.errors[0]).c_str());
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -818,6 +842,7 @@ int runCheck(int argc, char** argv) {
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();
+    failures += checkAllEdges();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

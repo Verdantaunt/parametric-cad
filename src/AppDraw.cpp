@@ -1320,6 +1320,7 @@ void App::drawToolbar() {
         groupEnd(g, "VIEW");
         g = groupStart();
         if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer.", false, !m_build.empty)) exportStl();
+        if (listTool(79, Icon::Export, "STL, one file per body", false, m_build.bodyIds.size() > 1)) exportStlPerBody();
         if (tool(57, Icon::Export, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.", false, !m_build.empty)) export3mf();
         groupEnd(g, "MAKE");
     }
@@ -2195,6 +2196,18 @@ void App::drawPropertiesBody(float x) {
             std::string t = std::to_string(ne) + (ne == 1 ? " edge" : " edges") +
                             " picked. Click edges of the part to add or remove them. A curved or smooth edge is picked all the way along.";
             panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
+            if (panelButton("All edges of the body")) {
+                // every edge of the body: the quick way to soften a whole part
+                int body = std::max(1, f->body);
+                f->edges.clear();
+                for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
+                    if (k < m_edgeBuild.edgeBody.size() && m_edgeBuild.edgeBody[k] != body) continue;
+                    f->edges.push_back({m_edgeBuild.edges[k].first, m_edgeBuild.edges[k].second, m_edgeBuild.edgeNormals[k].first, m_edgeBuild.edgeNormals[k].second,
+                                        !m_edgeBuild.edgeConvex[k]});
+                }
+                m_dirty = true;
+                rebuild();
+            }
             if (!f->edges.empty() && panelButton("Clear edges")) { f->edges.clear(); rebuild(); }
         } else if (f->type == FeatureType::Hole) {
             int screw = f->holeScrew;

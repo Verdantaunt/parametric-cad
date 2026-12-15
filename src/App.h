@@ -82,6 +82,7 @@ private:
     void openDocument();
     void saveDocument(bool saveAs);
     void exportStl();
+    void exportStlPerBody(const std::string& path = "");
     void export3mf();
     void importSvg(const std::string& path);
     void exportDxf(const std::string& path);

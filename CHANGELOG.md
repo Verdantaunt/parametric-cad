@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.57.0
+
+**Round every edge at once, and one STL per body**
+
+- The **Fillet** / **Chamfer** dialog has an **All edges of the body** button: every edge of the body is picked in one go, the quick way to soften a whole part (or break all its sharp edges with a small chamfer). Click single edges afterwards to take some out again.
+- New **STL, one file per body** in the **MAKE** drop-down list (when there is more than one body). It saves name_Body1.stl, name_Body2.stl and so on, so each part can be printed on its own.
+
 ## v0.56.0
 
 **Roll back the timeline**
