@@ -728,6 +728,32 @@ int checkPathPattern() {
     return ok ? 0 : 1;
 }
 
+// Grid pattern: a 2 mm cube 4 across X and 3 rows along Z (sketch Y on the top plane) = 12 cubes
+int checkGridPattern() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {0, 0}; r.w = 2; r.h = 2;
+    s1.shapes = {r};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 2;
+    doc.features.push_back(e);
+    Feature p;
+    p.id = doc.nextId++; p.type = FeatureType::Pattern; p.name = "Pattern1"; p.sourceId = e.id;
+    p.count = 4; p.spacing = 5; p.direction = 0; p.count2 = 3; p.spacing2 = 6; p.direction2 = 1;
+    doc.features.push_back(p);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    BuildResult b = buildModel(back);
+    double v = measure(back).volume;
+    Vector3 size = Vector3Subtract(b.boundsMax, b.boundsMin);
+    bool ok = std::fabs(v - 96) < 0.1 && std::fabs(size.x - 17) < 0.1 && std::fabs(size.x * size.y * size.z - 17 * 14 * 2) < 1;
+    std::printf("%s %-24s %.1f mm3, %.0f x %.0f x %.0f (want 96, 17 x 2 x 14 in some order)\n", ok ? "ok  " : "FAIL", "grid-pattern", v, size.x, size.y, size.z);
+    return ok ? 0 : 1;
+}
+
 // Scale and turn a sketch shape about its middle
 int checkScaleShape() {
     Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {0, 0}; r.w = 10; r.h = 4; r.radius = 1;
@@ -1096,6 +1122,7 @@ int runCheck(int argc, char** argv) {
     failures += checkGear();
     failures += checkCentreOfMass();
     failures += checkTextOnCurve();
+    failures += checkGridPattern();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

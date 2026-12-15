@@ -206,6 +206,10 @@ struct Feature {
     int   count     = 3;
     float spacing   = 20.0f;
     int   direction = 0;      // pattern: 0 = X, 1 = Y, 2 = Z (up). Mirror: 0 = Top, 1 = Front, 2 = Right plane
+    // Line pattern, second direction (a grid): count2 rows `spacing2` apart along direction2
+    int   count2     = 1;
+    float spacing2   = 20.0f;
+    int   direction2 = 2;
 };
 
 // A named number the user can use in any field, like "wall = 2" or "width = 40 + wall * 2".

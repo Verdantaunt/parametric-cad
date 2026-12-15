@@ -959,7 +959,7 @@ using NumberVisitor = std::function<void(const std::string& key, float& v)>;
 static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
-    fn("spacing", f.spacing); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
+    fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
@@ -1160,6 +1160,7 @@ std::string saveDocument(const Document& doc) {
             jf["count"]     = f.count;
             jf["spacing"]   = f.spacing;
             jf["direction"] = f.direction;
+            if (f.count2 > 1) { jf["count2"] = f.count2; jf["spacing2"] = f.spacing2; jf["direction2"] = f.direction2; }
             jf["sketchId"]  = f.sketchId;
             jf["shapeId"]   = f.shapeId;
             jf["distance"]  = f.distance;
@@ -1324,6 +1325,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.count     = jf.value("count", 3);
                 f.spacing   = jf.value("spacing", 20.0f);
                 f.direction = jf.value("direction", 0);
+                f.count2     = jf.value("count2", 1);
+                f.spacing2   = jf.value("spacing2", 20.0f);
+                f.direction2 = jf.value("direction2", 2);
                 f.sketchId  = jf.value("sketchId", -1);
                 f.shapeId   = jf.value("shapeId", -1);
                 f.distance  = jf.value("distance", 10.0f);

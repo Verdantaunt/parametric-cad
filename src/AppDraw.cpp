@@ -2108,6 +2108,17 @@ void App::drawPropertiesBody(float x) {
                     else panelNumber(2, "Total angle", f->angle);
                     int dir = f->direction;
                     if (panelChoice(f->circular ? "Around" : "Direction", {"X", "Y", "Z"}, dir)) { f->direction = dir; rebuild(); }
+                    if (!f->circular) {
+                        // a second direction makes a grid
+                        float rows = (float)f->count2;
+                        if (panelNumber(103, "Rows", rows)) { f->count2 = std::max(1, std::min(200, (int)std::lround(rows))); rebuild(); }
+                        if (f->count2 > 1) {
+                            panelNumber(104, "Row spacing (mm)", f->spacing2);
+                            int dir2 = f->direction2;
+                            if (panelChoice("Row direction", {"X", "Y", "Z"}, dir2)) { f->direction2 = dir2; rebuild(); }
+                            if (f->direction2 == f->direction) panelText("Rows go the same way as the copies: pick another direction.", kError);
+                        }
+                    }
                 }
             } else {
                 int pl = f->direction;

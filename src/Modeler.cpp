@@ -1042,9 +1042,19 @@ static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& e
         return src + src.Mirror(v3(n));
     }
     int count = std::max(1, std::min(f.count, 200));
-    if (count < 2) { error = "Count must be at least 2"; return Manifold(); }
+    int rows = f.circular ? 1 : std::max(1, std::min(f.count2, 200));
+    if (count < 2 && rows < 2) { error = "Count must be at least 2"; return Manifold(); }
+    if (count * rows > 2000) { error = "Too many copies (at most 2000)"; return Manifold(); }
     std::vector<Manifold> parts = {src};
     Vector3 axis = userAxis(f.direction);
+    if (rows > 1) {
+        // a grid: every column in every row
+        Vector3 axis2 = userAxis(f.direction2);
+        for (int r = 0; r < rows; r++)
+            for (int i = 0; i < count; i++)
+                if (r || i) parts.push_back(src.Translate(v3(Vector3Add(Vector3Scale(axis, f.spacing * i), Vector3Scale(axis2, f.spacing2 * r)))));
+        return Manifold::BatchBoolean(parts, manifold::OpType::Add);
+    }
     for (int i = 1; i < count; i++) {
         if (!f.circular) {
             parts.push_back(src.Translate(v3(Vector3Scale(axis, f.spacing * i))));

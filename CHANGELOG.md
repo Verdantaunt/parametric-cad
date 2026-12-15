@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.78.0
+
+**Grid pattern**
+
+- A **Line** pattern now has **Rows**: set it above 1 to copy in a second direction too, so you get a grid (a pin board, a grid of holes for a pegboard, a tray of cups).
+- **Row spacing** and **Row direction** (X, Y or Z) set how far apart the rows are and which way they go. Row spacing takes formulas like the other fields.
+
 ## v0.77.0
 
 **Text along a curve**
