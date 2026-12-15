@@ -22,7 +22,7 @@ No install needed. If Windows SmartScreen complains, click **More info → Run a
 
 ### Updates
 
-From v1.15.0 the program updates itself. On start it looks for a newer release on GitHub; when there is one, a blue
+From v1.16.0 the program updates itself. On start it looks for a newer release on GitHub; when there is one, a blue
 **Update** button shows at the top right. Click it, wait for the download, then **Restart now**. Your designs and
 settings are not touched. Everything is also in **Settings > Updates** (gear, or Ctrl + ,), where you can switch the
 check at start off and look by hand with **Check now**.
