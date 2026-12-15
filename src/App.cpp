@@ -120,6 +120,8 @@ App::App(int argc, char** argv) {
     int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
     int uiScaleArg = -1, sizeW = 0, sizeH = 0;
     int themeArg = -1, editArg = 0, viewArg = -1, shapeArg = 0;
+    bool camArg = false;
+    float camYaw = 0, camPitch = 0, camZoom = 1;
     std::string openPath;
     bool forceAutosave = false;
     for (int i = 1; i < argc; i++) {
@@ -132,6 +134,10 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--uiscale") && i + 1 < argc) uiScaleArg = std::atoi(argv[++i]);  // screenshots: UI size in %
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--shape") && i + 1 < argc) shapeArg = std::atoi(argv[++i]);  // screenshots: select shape N of the edited sketch
+        else if (!std::strcmp(argv[i], "--camera") && i + 3 < argc) {  // screenshots: yaw, pitch (degrees), zoom (1 = fitted)
+            camYaw = (float)std::atof(argv[++i]); camPitch = (float)std::atof(argv[++i]); camZoom = (float)std::atof(argv[++i]);
+            camArg = true;
+        }
         else if (!std::strcmp(argv[i], "--view") && i + 1 < argc) viewArg = std::atoi(argv[++i]);  // screenshots: 0-3 like the keys
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
@@ -140,6 +146,9 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--history")) m_historyOpen = true;  // screenshots
         else if (!std::strcmp(argv[i], "--settings") && i + 1 < argc) { m_settingsOpen = true; m_settingsTab = std::atoi(argv[++i]); }  // screenshots
         else if (!std::strcmp(argv[i], "--section")) m_section = true;  // screenshots
+        else if (!std::strcmp(argv[i], "--section-at") && i + 2 < argc) {  // screenshots: section along axis 0-2 at an offset (mm)
+            m_section = true; m_sectionAxis = std::atoi(argv[++i]); m_sectionOffset = (float)std::atof(argv[++i]);
+        }
         else if (!std::strcmp(argv[i], "--xray")) m_xray = true;  // screenshots
         else if (!std::strcmp(argv[i], "--explode")) m_explodeOn = true;  // screenshots
         else if (!std::strcmp(argv[i], "--ortho")) m_orbit.setOrtho(true);  // screenshots
@@ -213,6 +222,7 @@ App::App(int argc, char** argv) {
     rebuild();
     if (!m_build.empty) fitView();
     if (viewArg >= 0) setStandardView(viewArg);
+    if (camArg) m_orbit.setView(m_orbit.target(), camYaw, camPitch, m_orbit.distance() / std::max(0.05f, camZoom));
     updateTitle();
     // --edit N: open feature number N (1 = first) for editing, handy for screenshots
     if (editArg > 0 && editArg <= (int)m_doc.features.size()) {

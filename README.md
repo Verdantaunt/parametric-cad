@@ -3,8 +3,17 @@
 A small CAD program for designing 3D-printable parts: sketch on the ground, extrude into solids, export STL.
 Learning project, written in C++ with [raylib](https://www.raylib.com/).
 
-![Screenshot](docs/screenshot.png)
-![Screenshot 2](docs/screenshot2.png)
+![A gearbox designed in ParametricCAD: base plate, meshing gears, knurled knob, threaded stud and nut](docs/hero.png)
+
+Every part below is a built-in example: open it from **Examples** in the start panel (or the CREATE drop-down list), then change any number and watch it rebuild.
+
+![Twelve example parts: gearbox, rocket, gears, bolt and nut, twisted vase, knurled wheel, coin, hinge, Voronoi panel, swept horn, lofted bottle, spring](docs/gallery.png)
+
+| Sketch with real gears, text, arcs and splines | Section view: threads inside the nut, knurl, bosses |
+| --- | --- |
+| ![Editing a gear in a sketch](docs/sketch.png) | ![Section through the gearbox](docs/section.png) |
+| **Exploded view** of a part made of several bodies | **Spinning GIF** saved straight from the app |
+| ![Exploded view of the gearbox](docs/exploded.png) | ![The gearbox turning round](docs/gearbox-spin.gif) |
 
 ## Download
 

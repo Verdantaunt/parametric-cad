@@ -617,6 +617,173 @@ Document makeDemo(int n) {
         e.sketchId = s1.id; e.shapeId = hex.id; e.distance = 100; e.twist = 120; e.endScale = 130; e.shell = true; e.wall = 1.6f;
         doc.features.push_back(e);
     }  // a box with a push-on lid, sized by parameters
+    // Colours for the examples that show off a material or more than one body
+    switch (n) {
+        case 7:  doc.color = {196, 200, 208, 255}; doc.bodyColors[2] = {214, 168, 60, 255}; break;  // steel bolt, brass nut
+        case 12: doc.color = {120, 170, 210, 255}; break;
+        case 16: doc.color = {236, 128, 36, 255}; doc.bodyColors[2] = {48, 150, 220, 255}; break;
+        case 17: doc.color = {222, 176, 64, 255}; break;
+        case 19: doc.color = {64, 178, 170, 255}; break;
+        case 21: doc.color = {240, 160, 50, 255}; break;
+        case 22: doc.color = {150, 200, 90, 255}; break;
+        case 23: doc.color = {170, 110, 210, 255}; break;
+        case 24: doc.color = {220, 70, 60, 255}; break;
+        case 25: doc.color = {80, 160, 120, 255}; break;
+        default: break;
+    }
+    if (n == 26) {
+        // Showcase gearbox: a filleted base with counterbored screw holes and engraved lettering, two meshing
+        // gears on bosses, a knurled knob on the small gear and a threaded stud with a nut through the big one. Five coloured bodies.
+        auto sketchAt = [&](const char* name, float y) {
+            Feature s;
+            s.id = doc.nextId++; s.type = FeatureType::Sketch; s.name = name;
+            s.plane = topPlane(); s.plane.origin = {0, y, 0}; s.planeOffset = y; s.planeName = "Top"; s.hidden = true;
+            return s;
+        };
+        auto extrude = [&](const char* name, const Feature& sk, int shapeId, float dist, int body) {
+            Feature e;
+            e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = name;
+            e.sketchId = sk.id; e.shapeId = shapeId; e.distance = dist; e.body = body;
+            return e;
+        };
+        const Vector2 big = {-22, 4}, small = {14, 4};  // 24 + 12 teeth, module 2: 36 mm apart
+        Feature s1 = sketchAt("Base", 0);
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-70, -45}, 140, 90, 10));
+        doc.features.push_back(s1);
+        Feature e1 = extrude("Base", s1, 1, 8, 1);
+        e1.endEdge = 1; e1.endSize = 2;
+        doc.features.push_back(e1);
+        Feature s2 = sketchAt("Screw holes", 8);
+        for (Vector2 p : {Vector2{-60, -35}, Vector2{60, -35}, Vector2{-60, 35}, Vector2{60, 35}})
+            s2.shapes.push_back(makeCircle(s2.nextShapeId++, p, 3.4f));
+        Shape label;
+        label.id = s2.nextShapeId++; label.type = ShapeType::Text; label.text = "GEARBOX  M2"; label.h = 6; label.pos = {-21, -38};
+        s2.shapes.push_back(label);
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, big, 16));
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, small, 12));
+        doc.features.push_back(s2);
+        for (int k = 1; k <= 4; k++) {
+            Feature h;
+            h.id = doc.nextId++; h.type = FeatureType::Hole; h.name = "Screw hole " + std::to_string(k);
+            h.sketchId = s2.id; h.shapeId = k; h.holeType = 1; h.holeD2 = 6.5f; h.holeDepth2 = 3.5f;
+            doc.features.push_back(h);
+        }
+        Feature eng = extrude("Engraving", s2, label.id, -0.8f, 1);
+        eng.cut = true;
+        doc.features.push_back(eng);
+        doc.features.push_back(extrude("Boss big", s2, 6, 3, 1));
+        doc.features.push_back(extrude("Boss small", s2, 7, 3, 1));
+        Feature s3 = sketchAt("Gears", 11);
+        Shape g1; g1.id = s3.nextShapeId++; g1.type = ShapeType::Gear; g1.pos = big; g1.sides = 24; g1.w = 2; g1.h = 0.4f;
+        s3.shapes.push_back(g1);
+        s3.shapes.push_back(makeCircle(s3.nextShapeId++, big, 8.4f));
+        Shape g2 = g1; g2.id = s3.nextShapeId++; g2.pos = small; g2.sides = 12; g2.rotation = 180.0f / 12;
+        s3.shapes.push_back(g2);
+        doc.features.push_back(s3);
+        doc.features.push_back(extrude("Big gear", s3, g1.id, 8, 2));
+        Feature eg2 = extrude("Small gear", s3, g2.id, 8, 3);
+        doc.features.push_back(eg2);
+        Feature s4 = sketchAt("Knob", 19);
+        s4.shapes.push_back(makeCircle(s4.nextShapeId++, small, 22));
+        doc.features.push_back(s4);
+        Feature knob = extrude("Knob", s4, 1, 12, 3);
+        knob.knurl = 0.7f; knob.endEdge = 2; knob.endSize = 1;
+        doc.features.push_back(knob);
+        Feature s5 = sketchAt("Stud", 11);
+        s5.shapes.push_back(makeCircle(s5.nextShapeId++, big, 8));
+        doc.features.push_back(s5);
+        doc.features.push_back(extrude("Stud", s5, 1, 22, 5));
+        Feature th;
+        th.id = doc.nextId++; th.type = FeatureType::Thread; th.name = "Stud thread";
+        th.sketchId = s5.id; th.shapeId = 1; th.distance = 22; th.pitch = 1.25f; th.holeFlip = true; th.body = 5;
+        doc.features.push_back(th);
+        Feature s6 = sketchAt("Nut", 19);
+        Shape hex; hex.id = s6.nextShapeId++; hex.type = ShapeType::Polygon; hex.pos = big; hex.sides = 6; hex.diameter = 15;
+        s6.shapes.push_back(hex);
+        Shape bore = makeCircle(s6.nextShapeId++, big, 8); bore.construction = true;
+        s6.shapes.push_back(bore);
+        doc.features.push_back(s6);
+        Feature nut = extrude("Nut", s6, hex.id, 6.5f, 4);
+        nut.endEdge = 2; nut.endSize = 0.8f;
+        doc.features.push_back(nut);
+        Feature nth = th;
+        nth.id = doc.nextId++; nth.name = "Nut thread"; nth.sketchId = s6.id; nth.shapeId = bore.id; nth.distance = 6.5f;
+        nth.threadInside = true; nth.body = 4;
+        doc.features.push_back(nth);
+        doc.color = {78, 92, 112, 255};
+        doc.bodyColors[2] = {236, 128, 36, 255};
+        doc.bodyColors[3] = {48, 150, 220, 255};
+        doc.bodyColors[4] = {200, 202, 208, 255};
+        doc.bodyColors[5] = {200, 202, 208, 255};
+        doc.bodyNames[1] = "Base"; doc.bodyNames[2] = "Big gear"; doc.bodyNames[3] = "Small gear + knob";
+        doc.bodyNames[4] = "M8 nut"; doc.bodyNames[5] = "Threaded stud";
+    }
+    if (n == 27) {
+        // Showcase rocket: a turned body with an arc nose cone, swept-back fins in a circular pattern,
+        // lettering bent round the tube, a nozzle and a ring of portholes. Four coloured bodies.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Body profile";
+        s1.plane = frontPlane(); s1.planeName = "Front"; s1.hidden = true;
+        Shape tube; tube.id = s1.nextShapeId++; tube.closed = true;
+        tube.pts = {{0, 12}, {15, 12}, {15, 100}, {0, 100}};
+        tube.bulges.assign(4, 0.0f);
+        s1.shapes.push_back(tube);
+        Shape nose; nose.id = s1.nextShapeId++; nose.closed = true;
+        nose.pts = {{0, 100}, {15, 100}, {0, 150}};
+        nose.bulges = {0, 0.18f, 0};
+        s1.shapes.push_back(nose);
+        Shape nozzle; nozzle.id = s1.nextShapeId++; nozzle.closed = true;
+        nozzle.pts = {{0, 2}, {11, 2}, {7, 12}, {0, 12}};
+        nozzle.bulges.assign(4, 0.0f);
+        s1.shapes.push_back(nozzle);
+        Shape fin; fin.id = s1.nextShapeId++; fin.closed = true;
+        fin.pts = {{14, 14}, {14, 50}, {34, 20}, {36, 0}};
+        fin.bulges = {0, -0.15f, 0, 0};
+        s1.shapes.push_back(fin);
+        doc.features.push_back(s1);
+        auto revolve = [&](const char* name, int shapeId, int body) {
+            Feature r;
+            r.id = doc.nextId++; r.type = FeatureType::Revolve; r.name = name;
+            r.sketchId = s1.id; r.shapeId = shapeId; r.axis = 1; r.angle = 360; r.body = body;
+            doc.features.push_back(r);
+            return r.id;
+        };
+        revolve("Tube", tube.id, 1);
+        revolve("Nose cone", nose.id, 2);
+        revolve("Nozzle", nozzle.id, 3);
+        Feature ef;
+        ef.id = doc.nextId++; ef.type = FeatureType::Extrude; ef.name = "Fin";
+        ef.sketchId = s1.id; ef.shapeId = fin.id; ef.distance = 1.5f; ef.symmetric = true; ef.body = 2;
+        ef.endEdge = 1; ef.endSize = 0.6f;
+        doc.features.push_back(ef);
+        Feature p;
+        p.id = doc.nextId++; p.type = FeatureType::Pattern; p.name = "Fins";
+        p.sourceId = ef.id; p.circular = true; p.count = 4; p.angle = 360; p.direction = 2; p.body = 2;
+        doc.features.push_back(p);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Lettering";
+        // on the tube between two fins: a plane 45 degrees round, touching the tube
+        const float d = std::sqrt(0.5f);
+        s2.plane = {{15 * d, 0, 15 * d}, {d, 0, -d}, {0, 1, 0}, {d, 0, d}}; s2.planeName = "Face"; s2.hidden = true;
+        Shape t; t.id = s2.nextShapeId++; t.type = ShapeType::Text; t.text = "PCAD-1"; t.h = 7; t.pos = {3, 22}; t.rotation = 90;
+        s2.shapes.push_back(t);
+        for (int k = 0; k < 3; k++) s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 90.0f - k * 12}, 8));
+        doc.features.push_back(s2);
+        Feature et;
+        et.id = doc.nextId++; et.type = FeatureType::Extrude; et.name = "Lettering";
+        et.sketchId = s2.id; et.shapeId = t.id; et.distance = 0.8f; et.wrapRadius = 15; et.body = 4;
+        doc.features.push_back(et);
+        for (int k = 0; k < 3; k++) {
+            Feature w = et;
+            w.id = doc.nextId++; w.name = "Porthole " + std::to_string(k + 1); w.shapeId = 2 + k; w.distance = 1.2f;
+            doc.features.push_back(w);
+        }
+        doc.color = {235, 236, 240, 255};
+        doc.bodyColors[2] = {210, 44, 52, 255};
+        doc.bodyColors[3] = {70, 74, 82, 255};
+        doc.bodyColors[4] = {30, 90, 170, 255};
+        doc.bodyNames[1] = "Tube"; doc.bodyNames[2] = "Nose and fins"; doc.bodyNames[3] = "Nozzle"; doc.bodyNames[4] = "Decals";
+    }
     return doc;
 }
 
@@ -625,6 +792,7 @@ const char* demoName(int n) {
         "Plate with a boss", "Flange", "Tapered box with lid lip", "Name tag", "Loft: square to round",
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
-        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes"};
+        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes",
+        "Showcase: gearbox", "Showcase: rocket"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }
