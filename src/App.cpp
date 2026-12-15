@@ -137,6 +137,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
         else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
         else if (!std::strcmp(argv[i], "--keys")) m_keysPanel = true;
+        else if (!std::strcmp(argv[i], "--history")) m_historyOpen = true;  // screenshots
         else if (!std::strcmp(argv[i], "--settings") && i + 1 < argc) { m_settingsOpen = true; m_settingsTab = std::atoi(argv[++i]); }  // screenshots
         else if (!std::strcmp(argv[i], "--section")) m_section = true;  // screenshots
         else if (!std::strcmp(argv[i], "--xray")) m_xray = true;  // screenshots
@@ -380,6 +381,7 @@ void App::loadSettings() {
         else if (key == "start") m_showStart = v != 0;
         else if (key == "material") m_material = std::clamp((int)v, 0, 3);
         else if (key == "infill") m_infill = std::clamp(v, 0.0f, 100.0f);
+        else if (key == "versions") m_versionOnSave = v != 0;
     }
 }
 
@@ -394,7 +396,8 @@ void App::saveSettings() const {
         << "zoominvert " << (m_orbit.invertZoom ? 1 : 0) << "\n"
         << "start " << (m_showStart ? 1 : 0) << "\n"
         << "material " << m_material << "\n"
-        << "infill " << m_infill << "\n";
+        << "infill " << m_infill << "\n"
+        << "versions " << (m_versionOnSave ? 1 : 0) << "\n";
 }
 
 void App::resetSettings() {
@@ -408,6 +411,7 @@ void App::resetSettings() {
     m_showStart = true;
     m_material = 0;
     m_infill = 20;
+    m_versionOnSave = true;
     saveSettings();
     if (ui::currentTheme() != 0) pickTheme(0);
     setUiScale(0);
@@ -426,6 +430,7 @@ bool App::mouseInViewport() const {
     if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
     if (m_menuOpen >= 0) return false;  // a click closes the menu first
     if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
+    if (m_historyOpen && CheckCollisionPointRec(m, m_historyRect)) return false;
     Rectangle cube = cubeRect();
     cube.height += 22;
     return !CheckCollisionPointRec(m, cube);
@@ -737,12 +742,17 @@ void App::saveDocument(bool saveAs) {
     std::ofstream out(path, std::ios::binary);
     if (!out) { message("Could not save " + path); return; }
     out << ::saveDocument(m_doc);
+    out.close();
     m_path  = path;
     m_dirty = false;
     updateTitle();
     clearAutosave();
     rememberRecent(path);
     message("Saved " + path);
+    if (m_versionOnSave && saveVersion(m_versionMsg, true)) {
+        m_versionMsg.clear();
+        message("Saved " + path + "  (version " + std::to_string(m_historyLog.size()) + " on " + m_historyBranch + ")");
+    }
 }
 
 static std::string autosavePath() { return std::string(GetApplicationDirectory()) + "autosave.pcad"; }
@@ -3246,7 +3256,30 @@ void App::handleShortcuts() {
     bool fieldFocused = m_focusField >= 0;
 
     if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();  // fullscreen on/off
-    if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; return; }
+    if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; m_historyOpen = false; return; }
+    if (ctrl && IsKeyPressed(KEY_H)) { toggleHistory(); return; }
+    if (m_historyOpen) {
+        // the Version history window takes the keyboard: Enter saves / creates, Esc closes
+        bool enterKey = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+        if (fieldFocused && enterKey && m_focusField == 855) {
+            m_focusField = -1;
+            std::ofstream out(m_path, std::ios::binary);
+            if (!m_path.empty() && out) { out << ::saveDocument(m_doc); out.close(); m_dirty = false; updateTitle(); }
+            if (saveVersion(m_versionMsg, false)) m_versionMsg.clear();
+            return;
+        }
+        if (fieldFocused && enterKey && m_focusField == 856) {
+            m_focusField = -1;
+            if (!m_branchName.empty()) createBranch(m_branchName, m_branchFrom);
+            return;
+        }
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            if (m_branchNaming && m_focusField == 856) { m_branchNaming = false; m_focusField = -1; }
+            else { m_historyOpen = false; m_focusField = -1; }
+            return;
+        }
+        if (!ctrl) return;
+    }
     if (m_settingsOpen && !fieldFocused) {
         // the Settings window takes the keyboard: Esc or Enter closes it
         if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) m_settingsOpen = false;
