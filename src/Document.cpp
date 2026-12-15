@@ -36,6 +36,12 @@ bool SketchPlane::intersect(Ray ray, Vector2& out, float* distance) const {
     return true;
 }
 
+void tiltPlane(SketchPlane& p, float deg) {
+    float a = deg * DEG2RAD;
+    p.v = Vector3Normalize(Vector3RotateByAxisAngle(p.v, p.u, a));
+    p.n = Vector3Normalize(Vector3RotateByAxisAngle(p.n, p.u, a));
+}
+
 SketchPlane topPlane()   { return {{0, 0, 0}, {1, 0, 0}, {0, 0, -1}, {0, 1, 0}}; }
 SketchPlane frontPlane() { return {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}; }
 SketchPlane rightPlane() { return {{0, 0, 0}, {0, 0, -1}, {0, 1, 0}, {1, 0, 0}}; }
@@ -640,7 +646,7 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap) {
 
 void updateAttachedPlanes(Document& doc) {
     for (Feature& s : doc.features) {
-        if (s.type != FeatureType::Sketch || s.attachFeature < 0) continue;
+        if (s.type != FeatureType::Sketch || s.attachFeature < 0 || s.planeTilt != 0) continue;
         const Feature* f = doc.find(s.attachFeature);
         if (!f || f->type != FeatureType::Extrude) continue;
         const Feature* base = doc.find(f->sketchId);
@@ -805,7 +811,7 @@ using NumberVisitor = std::function<void(const std::string& key, float& v)>;
 static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
-    fn("spacing", f.spacing); fn("planeOffset", f.planeOffset); fn("canvasWidth", f.canvasWidth);
+    fn("spacing", f.spacing); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
@@ -860,10 +866,11 @@ std::string applyParameters(Document& doc) {
     };
     for (Feature& f : doc.features) {
         if (!f.exprs.empty()) {
-            float oldOffset = f.planeOffset;
+            float oldOffset = f.planeOffset, oldTilt = f.planeTilt;
             visitNumbers(f, [&](const std::string& k, float& v) { apply(f.exprs, k, v); });
             if (f.type == FeatureType::Sketch && f.planeOffset != oldOffset)
                 f.plane.origin = Vector3Add(f.plane.origin, Vector3Scale(f.plane.n, f.planeOffset - oldOffset));
+            if (f.type == FeatureType::Sketch && f.planeTilt != oldTilt) tiltPlane(f.plane, f.planeTilt - oldTilt);
         }
         for (Shape& s : f.shapes) {
             if (!s.exprs.empty()) visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
@@ -913,6 +920,7 @@ std::string saveDocument(const Document& doc) {
             jf["type"]  = "sketch";
             jf["planeName"] = f.planeName;
             jf["planeOffset"] = f.planeOffset;
+            if (f.planeTilt != 0) jf["planeTilt"] = f.planeTilt;
             if (!f.canvasData.empty()) {
                 jf["canvasData"] = f.canvasData; jf["canvasExt"] = f.canvasExt; jf["canvasWidth"] = f.canvasWidth;
                 jf["canvasOpacity"] = f.canvasOpacity; jf["canvasX"] = f.canvasPos.x; jf["canvasY"] = f.canvasPos.y;
@@ -1051,6 +1059,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.type = FeatureType::Sketch;
                 f.planeName = jf.value("planeName", "");
                 f.planeOffset = jf.value("planeOffset", 0.0f);
+                f.planeTilt = jf.value("planeTilt", 0.0f);
                 f.canvasData = jf.value("canvasData", std::string());
                 f.canvasExt = jf.value("canvasExt", std::string(".png"));
                 f.canvasWidth = jf.value("canvasWidth", 100.0f);

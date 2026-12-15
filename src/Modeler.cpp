@@ -1334,7 +1334,7 @@ BuildResult buildModel(const Document& original) {
         if (f.type == FeatureType::Sketch) {
             // A sketch on a flat face that isn't an extrude end follows that face when it moves
             // (for example a side face of a box that got wider): slide the sketch along its normal.
-            if (f.planeName != "Face" || f.attachFeature >= 0) continue;
+            if (f.planeName != "Face" || f.attachFeature >= 0 || f.planeTilt != 0) continue;  // a tilted sketch no longer lies on its face
             Feature& sk = doc.features[i];
             Vector3 n = Vector3Normalize(sk.plane.n);
             Vector3 onFace = Vector3Subtract(sk.plane.origin, Vector3Scale(n, sk.planeOffset));

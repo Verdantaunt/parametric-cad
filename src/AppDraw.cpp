@@ -2392,6 +2392,13 @@ void App::drawPropertiesBody(float x) {
                 sk->planeOffset = off;
                 rebuild();
             }
+            float tilt = sk->planeTilt;
+            if (panelNumber(28, "Plane tilt (deg)", tilt)) {
+                // Tip the sketch about its red (X) axis: for holes and features at an angle.
+                tiltPlane(sk->plane, tilt - sk->planeTilt);
+                sk->planeTilt = tilt;
+                rebuild();
+            }
         }
         m_panelY += 8;
         if (panelButton("Look at sketch")) lookAt(sk->plane);

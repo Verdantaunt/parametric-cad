@@ -26,6 +26,8 @@ SketchPlane topPlane();
 SketchPlane frontPlane();
 SketchPlane rightPlane();
 SketchPlane planeFromFace(Vector3 point, Vector3 normal);
+// Tip the plane by `deg` degrees about its own X axis (u), through its origin.
+void        tiltPlane(SketchPlane& p, float deg);
 
 enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset };
 
@@ -115,6 +117,7 @@ struct Feature {
     // Sketch
     SketchPlane        plane;
     float              planeOffset = 0;  // sketch slid this far along its normal
+    float              planeTilt = 0;    // and tipped this many degrees about its X axis
     // Canvas: a picture on the sketch plane to trace over (the file's bytes, base64), its width in mm,
     // where its centre is, and how see-through it is (0..100 %)
     std::string        canvasData, canvasExt;

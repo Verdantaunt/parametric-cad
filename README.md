@@ -141,6 +141,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.50: canvas pictures to trace over
 - [x] v0.51: drag sketch points, connected ends follow
 - [x] v0.52: sketch chamfers, midpoint and quadrant snapping
+- [x] v0.53: tilted sketch planes
 - [ ] Slicer
 
 ## Making a new release

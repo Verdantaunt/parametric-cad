@@ -637,6 +637,30 @@ int checkCanvas() {
     return ok ? 0 : 1;
 }
 
+// Tilted sketch: a 10 x 10 square on the Top plane tipped 30 degrees and extruded 10 mm. Same volume,
+// but it now leans: its height is 10 cos 30 + 10 sin 30 = 13.66 mm.
+int checkTilt() {
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+    sk.shapes = {makeRect(1, {-5, 0}, 10, 10)};
+    tiltPlane(sk.plane, 30);
+    sk.planeTilt = 30;
+    doc.features.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = sk.id; e.shapeId = 1; e.distance = 10;
+    doc.features.push_back(e);
+    Stats st = measure(doc);
+    BuildResult r = buildModel(doc);
+    float h = r.boundsMax.y - r.boundsMin.y;
+    Document back;
+    std::string err;
+    bool saved = loadDocument(saveDocument(doc), back, err) && std::fabs(measure(back).volume - st.volume) < 1e-3 && back.features[0].planeTilt == 30;
+    bool ok = std::fabs(st.volume - 1000) < 0.1 && std::fabs(h - 13.660f) < 0.01f && saved;
+    std::printf("%s %-24s %.1f mm3, %.2f mm tall (want 1000, 13.66)\n", ok ? "ok  " : "FAIL", "tilted-sketch", st.volume, h);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -745,6 +769,7 @@ int runCheck(int argc, char** argv) {
     failures += checkHolePresets();
     failures += checkJoinFillet();
     failures += checkCanvas();
+    failures += checkTilt();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

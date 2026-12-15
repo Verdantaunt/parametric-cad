@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.53.0
+
+**Tilted sketch planes**
+
+- The sketch panel has a new **Plane tilt (deg)** box under Plane offset. It tips the whole sketch about its red (X) axis, so you can draw and extrude at an angle: angled holes, slanted supports, a sloped face for a label. Combine it with Plane offset to put the tilted plane where you need it.
+- Like every number it takes a formula or parameter name, and it is saved with the file.
+
 ## v0.52.0
 
 **Sketch chamfers and more snap points**
