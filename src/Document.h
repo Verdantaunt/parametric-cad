@@ -32,7 +32,8 @@ void        tiltPlane(SketchPlane& p, float deg);
 enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset, Ellipse };  // Ellipse: centre pos, full sizes w x h, rotation
 
 // A rule on one line segment of a polyline (segment i runs from point i to point i+1).
-enum class ConstraintType { Length, Horizontal, Vertical, Perpendicular, Equal, Parallel, Tangent };
+// Angle: the corner between this segment and the one before it, in degrees (value), like Perpendicular at any angle
+enum class ConstraintType { Length, Horizontal, Vertical, Perpendicular, Equal, Parallel, Tangent, Angle };
 struct SketchConstraint {
     ConstraintType type = ConstraintType::Length;
     int            seg = 0;

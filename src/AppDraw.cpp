@@ -278,7 +278,7 @@ void App::polylineConstraints(Shape& s) {
         float len = Vector2Distance(s.pts[seg], s.pts[(seg + 1) % n]);
         float tmp = lc ? lc->value : len;
         m_fieldTarget = lc ? &lc->value : nullptr;
-        Rectangle fr = {m_panelX + 18, m_panelY, 66, 24};
+        Rectangle fr = {m_panelX + 18, m_panelY, 56, 24};
         bool changed = numberField(600 + seg, fr, tmp);
         m_fieldTarget = nullptr;
         if (lc) {
@@ -301,15 +301,17 @@ void App::polylineConstraints(Shape& s) {
         }
         float bx = fr.x + fr.width + 4;
         struct Rule { ConstraintType t; const char* label; const char* tip; float w; };
-        Rule rules[6] = {{ConstraintType::Horizontal, "H", "Horizontal: keep this line flat", 22},
+        Rule rules[7] = {{ConstraintType::Horizontal, "H", "Horizontal: keep this line flat", 22},
                          {ConstraintType::Vertical, "V", "Vertical: keep this line upright", 22},
                          {ConstraintType::Perpendicular, "90\xC2\xB0", "Square to the line before it", 30},
                          {ConstraintType::Equal, "=", "Equal length: click here, then = on another line", 22},
                          {ConstraintType::Parallel, "//", "Parallel: click here, then // on another line", 22},
-                         {ConstraintType::Tangent, "T", "Tangent: bend the arc so it flows smoothly\nfrom the segment before it", 20}};
+                         {ConstraintType::Tangent, "T", "Tangent: bend the arc so it flows smoothly\nfrom the segment before it", 20},
+                         {ConstraintType::Angle, "\xC2\xB0", "Angle: lock the corner with the line before it\n(type the angle in the row below the lines)", 20}};
         for (const Rule& r : rules) {
             bool relation = r.t == ConstraintType::Equal || r.t == ConstraintType::Parallel;
-            bool enabled = (r.t != ConstraintType::Perpendicular && r.t != ConstraintType::Tangent) || seg > 0 || s.closed;
+            bool corner = r.t == ConstraintType::Perpendicular || r.t == ConstraintType::Tangent || r.t == ConstraintType::Angle;
+            bool enabled = !corner || seg > 0 || s.closed;
             if (r.t == ConstraintType::Tangent && enabled) {
                 int prev = seg > 0 ? seg - 1 : nseg - 1;
                 auto bulgeAt = [&](int k) { return k < (int)s.bulges.size() ? s.bulges[k] : 0.0f; };
@@ -343,10 +345,25 @@ void App::polylineConstraints(Shape& s) {
                 } else {
                     // H and V on one line can't both hold
                     ConstraintType other = r.t == ConstraintType::Horizontal ? ConstraintType::Vertical : ConstraintType::Horizontal;
-                    if (r.t != ConstraintType::Perpendicular && r.t != ConstraintType::Tangent)
+                    if (!corner)
                         for (size_t i = 0; i < s.cons.size(); i++)
                             if (s.cons[i].type == other && s.cons[i].seg == seg) { s.cons.erase(s.cons.begin() + i); break; }
-                    s.cons.push_back({r.t, seg, 0});
+                    float value = 0;
+                    if (r.t == ConstraintType::Angle || r.t == ConstraintType::Perpendicular) {
+                        // 90 degrees and a typed angle on one corner can't both hold
+                        ConstraintType clash = r.t == ConstraintType::Angle ? ConstraintType::Perpendicular : ConstraintType::Angle;
+                        for (size_t i = 0; i < s.cons.size(); i++)
+                            if (s.cons[i].type == clash && s.cons[i].seg == seg) { s.cons.erase(s.cons.begin() + i); break; }
+                    }
+                    if (r.t == ConstraintType::Angle) {
+                        // start from the angle the corner has now
+                        int prev = seg > 0 ? seg - 1 : nseg - 1;
+                        Vector2 a = s.pts[seg], u = Vector2Subtract(s.pts[prev], a), v = Vector2Subtract(s.pts[(seg + 1) % n], a);
+                        float lu = Vector2Length(u), lv = Vector2Length(v);
+                        value = lu > 1e-6f && lv > 1e-6f ? std::acos(std::clamp(Vector2DotProduct(u, v) / (lu * lv), -1.0f, 1.0f)) * RAD2DEG : 90.0f;
+                        value = std::round(value * 10) / 10;
+                    }
+                    s.cons.push_back({r.t, seg, value});
                 }
                 rebuild();
                 return;  // the constraint list changed under us; redraw next frame
@@ -365,6 +382,39 @@ void App::polylineConstraints(Shape& s) {
                 m_mouseUsed = true;
                 return;
             }
+        }
+        m_panelY += 28;
+    }
+    // Locked corner angles: one row each, type the angle
+    for (size_t ci = 0; ci < s.cons.size(); ci++) {
+        if (s.cons[ci].type != ConstraintType::Angle) continue;
+        int seg = s.cons[ci].seg;
+        std::string label = "Corner " + std::to_string(seg + 1) + " angle (deg)";
+        uiDrawText(label.c_str(), (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+        float tmp = s.cons[ci].value;
+        m_fieldTarget = &s.cons[ci].value;
+        Rectangle fr = {m_panelX + m_panelW - 110, m_panelY, 84, 24};
+        bool changed = numberField(640 + seg, fr, tmp);
+        m_fieldTarget = nullptr;
+        if (changed) {
+            if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+            m_dirty = true;
+            s.cons[ci].value = std::clamp(tmp, 0.5f, 179.5f);
+            if (m_hasPendingExpr) {
+                std::string key = "ang" + std::to_string(seg);
+                if (m_pendingExpr.empty()) s.exprs.erase(key);
+                else s.exprs[key] = m_pendingExpr;
+                m_hasPendingExpr = false;
+            }
+            rebuild();
+        }
+        if (button({m_panelX + m_panelW - 22, m_panelY, 22, 24}, "x", false, true)) {
+            beginChange();
+            s.cons.erase(s.cons.begin() + ci);
+            s.exprs.erase("ang" + std::to_string(seg));
+            m_mouseUsed = true;
+            rebuild();
+            return;
         }
         m_panelY += 28;
     }
@@ -3456,8 +3506,8 @@ void App::draw() {
                     }
                 }
                 for (const SketchConstraint& c : s.cons)
-                    if ((c.type == ConstraintType::Perpendicular || c.type == ConstraintType::Tangent) && c.seg < (int)s.pts.size())
-                        drawLabel(p.to3D(s.pts[c.seg]), c.type == ConstraintType::Tangent ? "T" : "90\xC2\xB0");
+                    if ((c.type == ConstraintType::Perpendicular || c.type == ConstraintType::Tangent || c.type == ConstraintType::Angle) && c.seg < (int)s.pts.size())
+                        drawLabel(p.to3D(s.pts[c.seg]), c.type == ConstraintType::Tangent ? "T" : c.type == ConstraintType::Angle ? fmt(c.value) + "\xC2\xB0" : "90\xC2\xB0");
                 break;
             }
         }

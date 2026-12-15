@@ -116,7 +116,7 @@ static std::string recentPath() { return std::string(GetApplicationDirectory()) 
 
 App::App(int argc, char** argv) {
     int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
-    int themeArg = -1, editArg = 0, viewArg = -1;
+    int themeArg = -1, editArg = 0, viewArg = -1, shapeArg = 0;
     std::string openPath;
     bool forceAutosave = false;
     for (int i = 1; i < argc; i++) {
@@ -125,6 +125,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--picture") && i + 1 < argc) m_picturePending = argv[++i];  // tests: save a picture
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
+        else if (!std::strcmp(argv[i], "--shape") && i + 1 < argc) shapeArg = std::atoi(argv[++i]);  // screenshots: select shape N of the edited sketch
         else if (!std::strcmp(argv[i], "--view") && i + 1 < argc) viewArg = std::atoi(argv[++i]);  // screenshots: 0-3 like the keys
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
@@ -186,8 +187,12 @@ App::App(int argc, char** argv) {
     // --edit N: open feature number N (1 = first) for editing, handy for screenshots
     if (editArg > 0 && editArg <= (int)m_doc.features.size()) {
         const Feature& f = m_doc.features[editArg - 1];
-        if (f.type == FeatureType::Sketch) editSketch(f.id);
-        else editFeature(f.id);
+        if (f.type == FeatureType::Sketch) {
+            editSketch(f.id);
+            if (shapeArg > 0 && shapeArg <= (int)f.shapes.size()) m_selectedShape = f.shapes[shapeArg - 1].id;
+        } else {
+            editFeature(f.id);
+        }
     }
 }
 

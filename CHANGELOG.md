@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.83.0
+
+**Angle rule for corners**
+
+- Each line row of a selected line shape has a new **°** button: it locks the corner between this line and the one before it at the angle it has now.
+- The locked corners get their own rows below the lines (**Corner N angle**): type any angle (or a formula / parameter), the line turns to match. **x** removes the rule. 90° and an angle on the same corner replace each other.
+- Locked angles are labelled at the corner in the sketch.
+
 ## v0.82.0
 
 **Twisted extrude, smooth shading**

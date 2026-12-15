@@ -803,6 +803,32 @@ int checkTwist() {
     return ok ? 0 : 1;
 }
 
+// Angle rule: a corner locked at 45 and 120 degrees, saved and loaded, solves to those angles
+int checkAngleRule() {
+    auto corner = [](float want, int formula) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape l; l.id = 1; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {20, 0}, {20, 20}}; l.bulges = {0, 0};
+        l.cons = {{ConstraintType::Length, 0, 20}, {ConstraintType::Angle, 1, formula ? 90.0f : want}};
+        if (formula) { doc.params.push_back({"a", std::to_string(want), 0, ""}); l.exprs["ang1"] = "a"; }
+        s1.shapes = {l};
+        doc.features.push_back(s1);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        applyParameters(back);
+        Shape s = back.features[0].shapes[0];
+        solveConstraints(s);
+        Vector2 u = Vector2Subtract(s.pts[0], s.pts[1]), v = Vector2Subtract(s.pts[2], s.pts[1]);
+        return std::acos(Vector2DotProduct(u, v) / (Vector2Length(u) * Vector2Length(v))) * RAD2DEG;
+    };
+    float a1 = corner(45, 0), a2 = corner(120, 1);
+    bool ok = std::fabs(a1 - 45) < 0.1f && std::fabs(a2 - 120) < 0.1f;
+    std::printf("%s %-24s %.2f and %.2f degrees (want 45, 120 from a parameter)\n", ok ? "ok  " : "FAIL", "angle-rule", a1, a2);
+    return ok ? 0 : 1;
+}
+
 // Scale and turn a sketch shape about its middle
 int checkScaleShape() {
     Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {0, 0}; r.w = 10; r.h = 4; r.radius = 1;
@@ -1174,6 +1200,7 @@ int runCheck(int argc, char** argv) {
     failures += checkGridPattern();
     failures += checkEnclosure();
     failures += checkTwist();
+    failures += checkAngleRule();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

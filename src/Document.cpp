@@ -272,6 +272,26 @@ bool solveConstraints(Shape& s) {
                 b = Vector2Lerp(b, target, 0.5f);
                 break;
             }
+            case ConstraintType::Angle: {
+                // the corner at a, between the segment before (towards p) and this one (towards b)
+                int prev = c.seg - 1;
+                if (prev < 0) { if (!s.closed) break; prev = nseg - 1; }
+                Vector2 p = A(prev);
+                Vector2 u = Vector2Subtract(p, a), v = Vector2Subtract(b, a);
+                float lu = Vector2Length(u), lv = Vector2Length(v);
+                if (lu < 1e-6f || lv < 1e-6f) break;
+                float want = std::clamp(c.value, 0.5f, 179.5f) * DEG2RAD;
+                Vector2 un = Vector2Scale(u, 1.0f / lu);
+                // two directions make that angle with u: keep the one on the side v is on now
+                float side = un.x * v.y - un.y * v.x >= 0 ? 1.0f : -1.0f;
+                float ca = std::cos(want), sa = std::sin(want) * side;
+                Vector2 dir = {un.x * ca - un.y * sa, un.x * sa + un.y * ca};
+                Vector2 target = Vector2Add(a, Vector2Scale(dir, lv));
+                float now = std::acos(std::clamp(Vector2DotProduct(un, Vector2Scale(v, 1.0f / lv)), -1.0f, 1.0f));
+                worst = std::max(worst, std::fabs(now - want) * lv);
+                b = Vector2Lerp(b, target, 0.5f);
+                break;
+            }
             }
         }
         // Tangent: bend an arc so it flows smoothly out of (or into) the segment before it.
@@ -380,7 +400,7 @@ std::string filletCorner(Shape& s, int vertex, float radius, bool chamfer) {
         if (k.seg2 >= 0) k.seg2 = shift(k.seg2);
         bool touches = k.seg == prevNew || k.seg == nextNew || k.seg2 == prevNew || k.seg2 == nextNew;
         if (touches && (k.type == ConstraintType::Length || k.type == ConstraintType::Equal)) continue;
-        if ((k.type == ConstraintType::Perpendicular || k.type == ConstraintType::Tangent) && k.seg == nextNew) continue;
+        if ((k.type == ConstraintType::Perpendicular || k.type == ConstraintType::Tangent || k.type == ConstraintType::Angle) && k.seg == nextNew) continue;
         kept.push_back(k);
     }
     s.cons = kept;
@@ -971,6 +991,7 @@ static void visitNumbers(Shape& s, const NumberVisitor& fn) {
     fn("w", s.w); fn("h", s.h); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
     for (SketchConstraint& c : s.cons)
         if (c.type == ConstraintType::Length) fn("len" + std::to_string(c.seg), c.value);
+        else if (c.type == ConstraintType::Angle) fn("ang" + std::to_string(c.seg), c.value);
     for (size_t i = 0; i < s.pts.size(); i++) {
         fn("p" + std::to_string(i) + "x", s.pts[i].x);
         fn("p" + std::to_string(i) + "y", s.pts[i].y);

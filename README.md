@@ -171,6 +171,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.80: save a picture (PNG) of the part
 - [x] v0.81: recent files
 - [x] v0.82: twisted extrude, smooth shading
+- [x] v0.83: angle rule for sketch corners
 - [ ] Slicer
 
 ## Making a new release
