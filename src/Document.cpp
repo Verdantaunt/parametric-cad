@@ -632,7 +632,39 @@ std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) 
         const Shape* src = nullptr;
         for (const Shape& o : all)
             if (o.id == s.sourceShape) src = &o;
-        if (!src || src->type == ShapeType::Offset || !shapeClosed(*src)) return {};
+        if (!src || src->type == ShapeType::Offset || src->type == ShapeType::Text) return {};
+        if (!shapeClosed(*src)) {
+            // An open line: a wall s.w thick centred on it, flat ends, round at the bends.
+            Polygon2 line = shapeOutline(*src);
+            float h = std::fabs(s.w) / 2;
+            if (line.size() < 2 || h < 1e-4f) return {};
+            manifold::Polygons parts;
+            for (size_t i = 0; i + 1 < line.size(); i++) {
+                Vector2 a = line[i], b = line[i + 1], d = Vector2Subtract(b, a);
+                float len = Vector2Length(d);
+                if (len < 1e-6f) continue;
+                Vector2 n = {-d.y / len * h, d.x / len * h};
+                parts.push_back({{a.x - n.x, a.y - n.y}, {b.x - n.x, b.y - n.y}, {b.x + n.x, b.y + n.y}, {a.x + n.x, a.y + n.y}});
+                if (i > 0) {  // round joint
+                    manifold::SimplePolygon c;
+                    for (int k = 0; k < 32; k++) c.push_back({a.x + h * std::cos(2 * PI * k / 32), a.y + h * std::sin(2 * PI * k / 32)});
+                    parts.push_back(c);
+                }
+            }
+            for (auto& sp : parts) {  // all counter-clockwise, so they melt together
+                double area = 0;
+                for (size_t k = 0; k < sp.size(); k++) area += sp[k].x * sp[(k + 1) % sp.size()].y - sp[(k + 1) % sp.size()].x * sp[k].y;
+                if (area < 0) std::reverse(sp.begin(), sp.end());
+            }
+            manifold::CrossSection cs(parts, manifold::CrossSection::FillRule::Positive);
+            std::vector<Polygon2> out;
+            for (const auto& sp : cs.ToPolygons()) {
+                Polygon2 p;
+                for (auto v : sp) p.push_back({(float)v.x, (float)v.y});
+                if (p.size() >= 3) out.push_back(p);
+            }
+            return out;
+        }
         manifold::Polygons polys;
         for (const Polygon2& l : shapeLoops(*src, all)) {
             manifold::SimplePolygon sp;

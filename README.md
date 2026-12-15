@@ -198,6 +198,7 @@ Change any number later and everything after it rebuilds.
 - [x] v1.7: trace a picture into sketch outlines
 - [x] v1.8: exploded view
 - [x] v1.9: best way up for printing
+- [x] v1.10: wall round an open line (Offset on lines)
 - [ ] Slicer
 
 ## Making a new release

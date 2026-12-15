@@ -1155,6 +1155,28 @@ int checkBestWayUp() {
     return ok ? 0 : 1;
 }
 
+// Wall round an open line: an L (40 then 30) given a 2 mm wall is 80 + 60 - 1 + pi/4 = 139.8 mm2, so
+// extruded 10 it is 1397.9 mm3; the line itself turns into a construction line.
+int checkLineWall() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape l; l.id = 1; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {40, 0}, {40, 30}}; l.bulges = {0, 0}; l.construction = true;
+    Shape o; o.id = 2; o.type = ShapeType::Offset; o.sourceShape = 1; o.w = 2;
+    s1.shapes = {l, o};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Wall"; e.sketchId = s1.id; e.shapeId = 2; e.distance = 10;
+    doc.features.push_back(e);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    Stats st = measure(back);
+    bool ok = st.errors.empty() && std::fabs(st.volume - 1397.9) < 3;
+    std::printf("%s %-24s %.1f mm3 (want 1397.9) %s\n", ok ? "ok  " : "FAIL", "wall-round-line", st.volume, st.errors.empty() ? "" : st.errors[0].c_str());
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1688,6 +1710,7 @@ int runCheck(int argc, char** argv) {
     failures += checkHull();
     failures += checkTrace();
     failures += checkBestWayUp();
+    failures += checkLineWall();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();

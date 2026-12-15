@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.10.0
+
+- **Wall round an open line**: select an open line, arc chain or spline and press Offset (G). Instead of
+  refusing, it now makes a closed wall of that thickness centred on the line, flat at the ends and round
+  at the bends, and turns the line into a construction guide. Change *Wall thickness* any time; the wall
+  follows the line when you edit it. Draw a path, give it 2 mm, extrude: instant ribs, walls and clips.
+
 ## v1.9.0
 
 - **Best way up** (button in the Overhang bar, INSPECT > Overhang): tries every big flat face and the six

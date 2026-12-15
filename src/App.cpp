@@ -2586,10 +2586,11 @@ void App::offsetSelectedShape() {
     const Shape* src = nullptr;
     for (const Shape& s : sk->shapes)
         if (s.id == m_selectedShape) src = &s;
-    if (!src || !shapeClosed(*src) || src->type == ShapeType::Offset) {
-        message("Select a closed shape first, then Offset");
+    if (!src || src->type == ShapeType::Offset || src->type == ShapeType::Text) {
+        message("Select a shape first, then Offset (an open line gets a wall around it)");
         return;
     }
+    bool open = !shapeClosed(*src);
     int srcId = src->id;
     beginChange();
     sk = currentSketch();
@@ -2599,6 +2600,9 @@ void App::offsetSelectedShape() {
     s.sourceShape = srcId;
     s.w = 2.0f;
     sk->shapes.push_back(s);
+    if (open)  // the line itself only guides the wall now
+        for (Shape& o : sk->shapes)
+            if (o.id == srcId) o.construction = true;
     m_selectedShape = s.id;
     rebuild();
     m_focusField = 91;

@@ -1554,7 +1554,7 @@ void App::drawToolbar() {
         groupEnd(g, "CREATE");
         g = groupStart();
         if (tool(25, Icon::Select, "Select", "Select / move  (S)\nClick a shape to edit its numbers, drag to move.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
-        if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape.", false, m_selectedShape >= 0)) offsetSelectedShape();
+        if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape,\nor a wall of that thickness round an open line.", false, m_selectedShape >= 0)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, m_selectedShape >= 0 || m_tool == SketchTool::Mirror))
             startSketchMirror();
         if (tool(38, Icon::Measure, "Dimension", "Sketch dimension  (B)\nClick a point, then a point on another shape:\nthe second shape stays at that distance (X and Y).", m_tool == SketchTool::Dimension))
@@ -2963,10 +2963,19 @@ void App::drawPropertiesBody(float x) {
                 }
                 panelText("Extrude the text to emboss it. Draw it inside another shape to engrave it (or extrude it as Cut).", kSubtle);
                 break;
-            case ShapeType::Offset:
-                panelNumber(91, "Distance", s->w);
-                panelText("Positive = outward, negative = inward. Follows the original shape when it changes.", kSubtle);
+            case ShapeType::Offset: {
+                bool openSrc = false;
+                for (const Shape& o : currentSketch()->shapes)
+                    if (o.id == s->sourceShape) openSrc = !shapeClosed(o);
+                if (openSrc) {
+                    panelNumber(91, "Wall thickness", s->w);
+                    panelText("A wall this thick, centred on the line. Follows the line when it changes. Extrude it for ribs, walls and clips.", kSubtle);
+                } else {
+                    panelNumber(91, "Distance", s->w);
+                    panelText("Positive = outward, negative = inward. Follows the original shape when it changes.", kSubtle);
+                }
                 break;
+            }
             case ShapeType::Polyline: {
                 if (s->spline) {
                     panelText("Spline: a smooth curve through the points. Edit the points below.", kSubtle);
