@@ -6,6 +6,18 @@ so **add a section here before releasing a new version**.
 
 ## v1.15.0
 
+A big one: things can move now, the program updates itself, every save is kept as a version, and it has a logo.
+(v1.14.0 was never released on its own, so its version history is in here too.)
+
+### Automatic updates
+- **Updates by itself.** On start the program looks on GitHub for a newer release. When there is one, a blue
+  **Update** button shows at the top right: click it, wait for the download and press **Restart now**. The open
+  design comes back after the restart (you're asked to save first). Also in the new **Settings > Updates** tab:
+  which version you have, *Check now*, switch the check at start on or off, and what's new in the next version.
+  While the repository is private, paste a read-only GitHub token there once (see the README).
+  This version still has to be downloaded by hand; the ones after it come by themselves.
+
+### Motion: hinges, gravity and contact
 - **Hinges.** A joint's Motion can now be **Hinge**: after clicking the two faces, click an edge of the
   body it sits on and the part swings about that edge, like a box lid or a door. **Open** sets how far
   it stands open in the model (and in STL/3MF exports); From/To set how far it can swing.
@@ -24,14 +36,14 @@ so **add a section here before releasing a new version**.
   turning together** (the small gear is linked to the big one, ratio -2).
 - Fixed: a joint onto a ring-shaped face (like the rim of an open box) could land on the wrong face.
 
-## Unreleased
+### Version history and branches (from v1.14.0)
+- Every save (Ctrl+S) is also kept as a *version*. Click the clock at the top right (or **Ctrl+H**) to see them
+  all with what changed, give one a name, or open an old one again. Nothing is thrown away.
+- **Branches**: try an idea on its own branch without touching *main*, and switch back with one click.
+- Kept in a folder next to the design (`MyPart.pcad-history`). All the details are in CHANGELOG.md under v1.14.0.
 
-- **Updates by itself.** On start the program looks on GitHub for a newer release. When there is one, a blue
-  **Update** button shows at the top right: click it, wait for the download and press **Restart now**. The open
-  design comes back after the restart (you're asked to save first). Also in the new **Settings > Updates** tab:
-  which version you have, *Check now*, switch the check at start on or off, and what's new in the next version.
-  While the repository is private, paste a read-only GitHub token there once (see the README).
-  This version still has to be downloaded by hand; the ones after it come by themselves.
+### Also new
+- **A logo**: the letter P drawn as a sketch profile, on the exe, the window and the app bar.
 - **Two new showcase examples** in Examples: a *gearbox* (filleted base with counterbored screw holes and
   engraved lettering, meshing gears on bosses, a knurled knob, a threaded stud with a nut: five coloured bodies)
   and a *rocket* (turned body with an arc nose cone, four fins in a circular pattern, lettering and portholes
@@ -39,8 +51,11 @@ so **add a section here before releasing a new version**.
 - Several examples now have colours (gears, bolt and nut, coin, vase, hinge, Voronoi panel and more).
 - New README pictures made from these examples.
 - For screenshots: `--camera yaw pitch zoom` and `--section-at axis offset`.
+- Fixed: a rare crash when a version-history file on disk was damaged (it is now checked before it is unpacked).
 
 ## v1.14.0
+
+_Not released on its own: these changes came out in v1.15.0._
 
 - **Version history, like git.** Every time you save (Ctrl+S), the design is also kept as a *version*. Click the
   clock at the top right (or press **Ctrl+H**) to see them all, newest first: number, your description, what
