@@ -896,6 +896,27 @@ int checkRevolveLine() {
     return ok ? 0 : 1;
 }
 
+// Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
+int checkGearShape() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape g; g.id = 1; g.type = ShapeType::Gear; g.pos = {10, 5}; g.sides = 18; g.w = 1.5f; g.h = 0.2f; g.rotation = 7;
+    s1.shapes = {g};
+    doc.features.push_back(s1);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    const Shape& b = back.features[0].shapes[0];
+    float a1 = std::fabs(signedArea(shapeOutline(b))), a2 = std::fabs(signedArea(gearShapes({0, 0}, 18, 1.5f, 0, 0.2f)[0].pts));
+    Polygon2 o = shapeOutline(b);
+    float rmax = 0;
+    for (Vector2 p : o) rmax = std::max(rmax, Vector2Distance(p, {10, 5}));
+    bool ok = b.type == ShapeType::Gear && b.sides == 18 && std::fabs(a1 - a2) < 0.01f && std::fabs(rmax - 15) < 0.05f;
+    std::printf("%s %-24s %.1f mm2 (tool %.1f), outside r %.2f (want 15)\n", ok ? "ok  " : "FAIL", "gear-shape", a1, a2, rmax);
+    return ok ? 0 : 1;
+}
+
 // Angle rule: a corner locked at 45 and 120 degrees, saved and loaded, solves to those angles
 int checkAngleRule() {
     auto corner = [](float want, int formula) {
@@ -1298,6 +1319,7 @@ int runCheck(int argc, char** argv) {
     failures += checkWrap();
     failures += checkStar();
     failures += checkRevolveLine();
+    failures += checkGearShape();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

@@ -2642,6 +2642,19 @@ void App::drawPropertiesBody(float x) {
                 panelNumber(14, "Width", s->diameter);
                 break;
             }
+            case ShapeType::Gear: {
+                panelNumber(10, "Centre X", s->pos.x);
+                panelNumber(11, "Centre Y", s->pos.y);
+                float teeth = (float)s->sides;
+                if (panelNumber(13, "Teeth", teeth)) { s->sides = std::clamp((int)std::lround(teeth), 6, 200); rebuild(); }
+                if (panelNumber(12, "Module (tooth size)", s->w) && s->w < 0.1f) s->w = 0.1f;
+                panelNumber(14, "Play (mm)", s->h);
+                panelNumber(15, "Rotation (deg)", s->rotation);
+                std::string d = "Pitch circle " + fmt(s->w * s->sides) + " mm, outside " + fmt(s->w * (s->sides + 2)) + " mm";
+                panelText(d.c_str(), kSubtle);
+                panelText("Two gears mesh when they have the same module and their centres are (teeth1 + teeth2) x module / 2 apart.", kSubtle);
+                break;
+            }
             case ShapeType::Ellipse:
                 panelNumber(10, "Centre X", s->pos.x);
                 panelNumber(11, "Centre Y", s->pos.y);
@@ -3641,6 +3654,9 @@ void App::draw() {
                 break;
             case ShapeType::Ellipse:
                 drawLabel(p.to3D(s.pos), fmt(std::fabs(s.w)) + " x " + fmt(std::fabs(s.h)));
+                break;
+            case ShapeType::Gear:
+                drawLabel(p.to3D(s.pos), std::to_string(s.sides) + " teeth, m " + fmt(s.w));
                 break;
             case ShapeType::Slot:
                 drawLabel(p.to3D(Vector2Scale(Vector2Add(s.pos, s.pos2), 0.5f)),

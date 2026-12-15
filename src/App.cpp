@@ -1984,6 +1984,14 @@ void App::sketchCommit(bool fromEnter) {
     case SketchTool::Gear: {
         if (fromEnter) return;
         std::vector<Shape> parts = gearShapes(m_mouse2D, (int)std::lround(m_gearTeeth), m_gearModule, m_gearBore, m_gearPlay);
+        // the gear itself stays a gear (teeth and size can be changed later); the bore is a normal circle
+        Shape gear;
+        gear.type = ShapeType::Gear;
+        gear.pos = m_mouse2D;
+        gear.sides = std::clamp((int)std::lround(m_gearTeeth), 6, 200);
+        gear.w = std::max(0.1f, m_gearModule);
+        gear.h = std::max(0.0f, m_gearPlay);
+        parts[0] = gear;
         beginChange();
         Feature* target = currentSketch();
         for (Shape s : parts) { s.id = target->nextShapeId++; target->shapes.push_back(s); }

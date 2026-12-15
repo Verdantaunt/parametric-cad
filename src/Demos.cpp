@@ -451,13 +451,14 @@ Document makeDemo(int n) {
         Feature s1;
         s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Gears";
         s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
-        for (Shape g : gearShapes({0, 0}, 24, 2, 8, 0.4f)) { g.id = s1.nextShapeId++; s1.shapes.push_back(g); }
-        std::string err;
-        for (Shape g : gearShapes({36, 0}, 12, 2, 5, 0.4f)) {
-            g = rotateShape(g, {36, 0}, 180.0f / 12, err);  // a gap faces the big gear's tooth
-            g.id = s1.nextShapeId++;
+        auto gear = [&](Vector2 c, int teeth, float bore, float turn) {
+            Shape g;
+            g.id = s1.nextShapeId++; g.type = ShapeType::Gear; g.pos = c; g.sides = teeth; g.w = 2; g.h = 0.4f; g.rotation = turn;
             s1.shapes.push_back(g);
-        }
+            s1.shapes.push_back(makeCircle(s1.nextShapeId++, c, bore));
+        };
+        gear({0, 0}, 24, 8, 0);
+        gear({36, 0}, 12, 5, 180.0f / 12);  // a gap faces the big gear's tooth
         doc.features.push_back(s1);
         Feature e1;
         e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Big gear";

@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.91.0
+
+**Gears you can change afterwards**
+
+- A gear drawn with the Gear tool now stays a gear: select it in the sketch to change **Teeth**, **Module** (tooth size), **Play** and **Rotation**, and the extrude follows. Before, it turned into a plain line shape that couldn't be resized.
+- The panel shows the pitch and outside diameters, and how far apart to put two gears so they mesh.
+- Module and play take formulas and parameters, so a pair of gears can share one size. Demo 16 (meshing gears) uses the new gears.
+
 ## v0.90.0
 
 **Examples menu**

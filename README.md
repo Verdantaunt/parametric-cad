@@ -179,6 +179,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.88: spinning picture (animated GIF)
 - [x] v0.89: revolve around a drawn line
 - [x] v0.90: examples menu
+- [x] v0.91: editable gears
 - [ ] Slicer
 
 ## Making a new release
