@@ -176,10 +176,10 @@ int checkJointMotion() {
     return ok ? 0 : 1;
 }
 
-// Hinges and the motion study (demo 26: a box, a lid hinged on its back edge, a knob on the lid).
+// Hinges and the motion study (demo 28: a box, a lid hinged on its back edge, a knob on the lid).
 int checkHingeMotion() {
     int fails = 0;
-    Document doc = makeDemo(26);
+    Document doc = makeDemo(28);
     BuildResult at = buildModel(doc);
     Feature* hinge = nullptr;
     for (Feature& f : doc.features)
@@ -245,17 +245,17 @@ int checkHingeMotion() {
         ok4 = std::fabs(kv - 60) < 1e-3f && saved;
         std::printf("%s %-24s knob at %.1f deg when the lid is at 30 (want 60), saved %s\n", ok4 ? "ok  " : "FAIL", "motion-link", kv, saved ? "yes" : "no");
     } else {
-        std::printf("FAIL %-24s demo 26 didn't build\n", "motion-link");
+        std::printf("FAIL %-24s demo 28 didn't build\n", "motion-link");
     }
     fails += ok4 ? 0 : 1;
     return fails;
 }
 
-// The motion examples (26-30) build cleanly, their joints move freely where they should, and the
+// The motion examples (28-32) build cleanly, their joints move freely where they should, and the
 // pendulum swings under gravity.
 int checkMotionExamples() {
     int fails = 0;
-    for (int d = 26; d <= 30; d++) {
+    for (int d = 28; d <= 32; d++) {
         Document doc = makeDemo(d);
         BuildResult r = buildModel(doc);
         std::string err;
@@ -278,7 +278,7 @@ int checkMotionExamples() {
         std::printf("%s %-24s %zu moving joint(s),%s%s\n", ok ? "ok  " : "FAIL", ("motion-demo" + std::to_string(d)).c_str(), moving.size(),
                     ranges.c_str(), err.empty() ? "" : ("  " + err).c_str());
         fails += ok ? 0 : 1;
-        if (d == 28 && ok) {  // pendulum: let go at 60 degrees, it swings past the middle and slowly settles
+        if (d == 30 && ok) {  // pendulum: let go at 60 degrees, it swings past the middle and slowly settles
             std::vector<GravityJoint> model = prepareGravity(doc, r, {});
             JointValues v = {{moving[0]->id, 60.0f}}, w;
             float lowest = 60;

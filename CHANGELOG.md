@@ -18,8 +18,21 @@ so **add a section here before releasing a new version**.
   the lid and can still turn on its own.
 - **Motion links.** *Driven by* in the joint dialog makes one joint follow another with a ratio
   (2 = twice as far, -1 = the other way), for gears or doors that open together.
-- New example: **Hinged box (motion study)** (Examples menu), an open box with a hinged lid and a knob.
+- Five new examples (Examples menu) to try it on: **Hinged box** (lid on a hinge, knob riding along),
+  **Laptop** (screen on a hinge: Gravity drops it back to its stop), **Pendulum** (lift it and let go: it
+  swings and slowly settles), **Drawer in a cabinet** (slides out, stops at the back wall) and **Gears
+  turning together** (the small gear is linked to the big one, ratio -2).
 - Fixed: a joint onto a ring-shaped face (like the rim of an open box) could land on the wrong face.
+
+## Unreleased
+
+- **Two new showcase examples** in Examples: a *gearbox* (filleted base with counterbored screw holes and
+  engraved lettering, meshing gears on bosses, a knurled knob, a threaded stud with a nut: five coloured bodies)
+  and a *rocket* (turned body with an arc nose cone, four fins in a circular pattern, lettering and portholes
+  bent round the tube).
+- Several examples now have colours (gears, bolt and nut, coin, vase, hinge, Voronoi panel and more).
+- New README pictures made from these examples.
+- For screenshots: `--camera yaw pitch zoom` and `--section-at axis offset`.
 
 ## v1.14.0
 

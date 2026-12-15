@@ -1,10 +1,19 @@
-# ParametricCAD
+# <img src="assets/logo/logo-256.png" alt="" width="56" align="absmiddle"> ParametricCAD
 
 A small CAD program for designing 3D-printable parts: sketch on the ground, extrude into solids, export STL.
 Learning project, written in C++ with [raylib](https://www.raylib.com/).
 
-![Screenshot](docs/screenshot.png)
-![Screenshot 2](docs/screenshot2.png)
+![A gearbox designed in ParametricCAD: base plate, meshing gears, knurled knob, threaded stud and nut](docs/hero.png)
+
+Every part below is a built-in example: open it from **Examples** in the start panel (or the CREATE drop-down list), then change any number and watch it rebuild.
+
+![Twelve example parts: gearbox, rocket, gears, bolt and nut, twisted vase, knurled wheel, coin, hinge, Voronoi panel, swept horn, lofted bottle, spring](docs/gallery.png)
+
+| Sketch with real gears, text, arcs and splines | Section view: threads inside the nut, knurl, bosses |
+| --- | --- |
+| ![Editing a gear in a sketch](docs/sketch.png) | ![Section through the gearbox](docs/section.png) |
+| **Exploded view** of a part made of several bodies | **Spinning GIF** saved straight from the app |
+| ![Exploded view of the gearbox](docs/exploded.png) | ![The gearbox turning round](docs/gearbox-spin.gif) |
 
 ## Download
 
@@ -39,7 +48,7 @@ Change any number later and everything after it rebuilds.
 | Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
 | Combine | ribbon, MODIFY | Join, cut or intersect one body with another, and keep or use up the tool body. |
 | Joint | ribbon, MODIFY | Click a flat face of one body, then a face of another: the first body snaps onto it, centred, faces touching. Set a gap and a turn. Motion: **Turn**, **Slide** or **Hinge** (then click an edge for the hinge line). **Driven by** links it to another joint with a ratio. |
-| Motion study | ribbon, MODIFY | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Example: *Hinged box (motion study)*. |
+| Motion study | ribbon, MODIFY | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Hinged box*, *Laptop*, *Pendulum*, *Drawer in a cabinet*, *Gears turning together*. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
