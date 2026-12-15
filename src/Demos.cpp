@@ -501,6 +501,20 @@ Document makeDemo(int n) {
     }
     if (n == 18) addPrimitiveFeatures(doc, 6, 1);
     if (n == 21) addPrimitiveFeatures(doc, 7, 1);  // a print-in-place hinge
+    if (n == 22) {
+        // A light panel with an organic Voronoi pattern of holes.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Panel";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-50, -30}, 100, 60, 6));
+        std::string err;
+        for (Shape c : honeycomb(s1, 1, 12, 2.4f, 4, err, 1, 3)) { c.id = s1.nextShapeId++; s1.shapes.push_back(c); }
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Panel";
+        e.sketchId = s1.id; e.shapeId = 1; e.distance = 3;
+        doc.features.push_back(e);
+    }
     if (n == 20) {
         // A pen cup with raised lettering bent round its side.
         Feature s1;
@@ -546,6 +560,6 @@ const char* demoName(int n) {
         "Plate with a boss", "Flange", "Tapered box with lid lip", "Name tag", "Loft: square to round",
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
-        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge"};
+        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }

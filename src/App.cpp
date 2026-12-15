@@ -1814,7 +1814,7 @@ void App::applyHoneycomb() {
     Feature* sk = currentSketch();
     if (!sk) return;
     std::string err;
-    std::vector<Shape> cells = honeycomb(*sk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err);
+    std::vector<Shape> cells = honeycomb(*sk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err, m_hcStyle, m_hcSeed);
     if (!err.empty()) { message(err); return; }
     beginChange();
     sk = currentSketch();
@@ -1826,7 +1826,7 @@ void App::applyHoneycomb() {
     m_tool = SketchTool::Select;
     m_hcSource = -1;
     m_dirty = true;
-    message(std::to_string(cells.size()) + " hexagons added: extrude the shape and they become holes, or cut them");
+    message(std::to_string(cells.size()) + (m_hcStyle ? " cells added" : " hexagons added") + ": extrude the shape and they become holes, or cut them");
     rebuild();
 }
 

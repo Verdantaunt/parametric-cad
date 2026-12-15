@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.95.0
+
+**Voronoi fill**
+
+- The sketch **Honeycomb** fill has a second pattern: **Voronoi**. It fills the selected shape with irregular, organic-looking cells, with the same wall and margin settings. **Shuffle** gives a new random layout.
+- Light and stiff like honeycomb, but looks like something out of nature: lamp shades, phone stands, coasters, panels.
+- New demo 22: a Voronoi panel.
+
 ## v0.94.0
 
 **Thin wall check**

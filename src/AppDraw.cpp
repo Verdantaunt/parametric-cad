@@ -2889,14 +2889,20 @@ void App::drawPropertiesBody(float x) {
                 m_panelY += 8;
             }
             if (m_tool == SketchTool::Honeycomb) {
-                panelText("Fill the selected shape with hexagons", kText);
+                panelText(m_hcStyle ? "Fill the selected shape with Voronoi cells" : "Fill the selected shape with hexagons", kText);
+                panelToggle("Pattern", "Hexagons", "Voronoi", m_hcStyle);
+                if (m_hcStyle) {
+                    uiDrawText("Layout", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+                    if (button({m_panelX + m_panelW - 170, m_panelY, 170, 24}, ("Shuffle (" + std::to_string(m_hcSeed) + ")").c_str())) m_hcSeed++;
+                    m_panelY += 30;
+                }
                 panelNumber(21, "Cell size (mm)", m_hcCell);
                 panelNumber(22, "Wall (mm)", m_hcWall);
                 panelNumber(23, "Margin (mm)", m_hcMargin);
                 std::string err;
                 size_t n = 0;
-                if (const Feature* csk = currentSketch()) n = honeycomb(*csk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err).size();
-                panelText(err.empty() ? (std::to_string(n) + " hexagons fit. Extrude the shape and they become holes.").c_str() : err.c_str(), err.empty() ? kSubtle : kError);
+                if (const Feature* csk = currentSketch()) n = honeycomb(*csk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err, m_hcStyle, m_hcSeed).size();
+                panelText(err.empty() ? (std::to_string(n) + (m_hcStyle ? " cells fit." : " hexagons fit.") + " Extrude the shape and they become holes.").c_str() : err.c_str(), err.empty() ? kSubtle : kError);
                 panelText("Light, stiff panels: the wall is what is left between cells, the margin a solid rim around the edge and any holes.", kSubtle);
                 if (panelButton("Apply")) { applyHoneycomb(); return; }
                 if (panelButton("Cancel")) { m_tool = SketchTool::Select; m_hcSource = -1; return; }
@@ -3493,7 +3499,7 @@ void App::draw() {
             std::string err;
             rlDrawRenderBatchActive();
             rlDisableDepthTest();
-            for (const Shape& m : honeycomb(*sk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err)) {
+            for (const Shape& m : honeycomb(*sk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err, m_hcStyle, m_hcSeed)) {
                 Polygon2 o = shapeOutline(m);
                 for (size_t i = 0; i < o.size(); i++)
                     DrawLine3D(sk->plane.to3D(o[i], 0.05f), sk->plane.to3D(o[(i + 1) % o.size()], 0.05f), Fade(kHighlight, 0.8f));

@@ -39,7 +39,9 @@ bool extendAt(const Feature& sketch, Vector2 p, float tol, Shape& out, Vector2& 
 
 // Honeycomb: hexagons (`cell` apart, centre to centre, with `wall` between them) filling the closed
 // shape or area `shapeId`, keeping `margin` clear of its outline and its holes. Ids are left at 0.
-std::vector<Shape> honeycomb(const Feature& sketch, int shapeId, float cell, float wall, float margin, std::string& error);
+// style 0 = hexagons, 1 = Voronoi (irregular cells round randomly placed points; `seed` picks the layout)
+std::vector<Shape> honeycomb(const Feature& sketch, int shapeId, float cell, float wall, float margin, std::string& error,
+                             int style = 0, int seed = 1);
 
 // For snapping while drawing: points where shapes cross (cached), and the nearest point on any curve.
 const std::vector<Vector2>& sketchCrossings(const Feature& sketch);

@@ -183,6 +183,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.92: move as a copy (new body)
 - [x] v0.93: print-in-place hinge
 - [x] v0.94: thin wall check
+- [x] v0.95: Voronoi fill
 - [ ] Slicer
 
 ## Making a new release

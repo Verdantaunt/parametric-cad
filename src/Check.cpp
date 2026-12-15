@@ -11,6 +11,7 @@
 #include "raymath.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -958,6 +959,36 @@ int checkWallThickness() {
     return ok ? 0 : 1;
 }
 
+// Voronoi fill: a 100 x 60 plate with 10 mm cells gets dozens of cells, all inside the margin, none
+// touching another (2 mm walls), and the same seed gives the same cells
+int checkVoronoi() {
+    Feature sk;
+    sk.id = 1; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+    sk.shapes = {makeRect(1, {0, 0}, 100, 60)};
+    std::string err;
+    auto t0 = std::chrono::steady_clock::now();
+    std::vector<Shape> a = honeycomb(sk, 1, 10, 2, 3, err, 1, 7);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::vector<Shape> b = honeycomb(sk, 1, 10, 2, 3, err, 1, 7);
+    bool inside = true;
+    for (const Shape& c : a)
+        for (Vector2 p : c.pts) inside &= p.x > 2.99f && p.x < 97.01f && p.y > 2.99f && p.y < 57.01f;
+    // walls: points of different cells at least about 2 mm apart (checked on corners)
+    float closest = 1e9f;
+    for (size_t i = 0; i < a.size(); i++)
+        for (size_t j = i + 1; j < a.size(); j++)
+            for (Vector2 p : a[i].pts)
+                for (size_t k = 0; k < a[j].pts.size(); k++) {
+                    Vector2 q0 = a[j].pts[k], q1 = a[j].pts[(k + 1) % a[j].pts.size()], d = Vector2Subtract(q1, q0);
+                    float t = std::clamp(Vector2DotProduct(Vector2Subtract(p, q0), d) / std::max(1e-9f, Vector2DotProduct(d, d)), 0.0f, 1.0f);
+                    closest = std::min(closest, Vector2Distance(p, Vector2Add(q0, Vector2Scale(d, t))));
+                }
+    bool same = a.size() == b.size() && !a.empty() && a[0].pts.size() == b[0].pts.size();
+    bool ok = err.empty() && a.size() > 30 && a.size() < 80 && inside && closest > 1.95f && same;
+    std::printf("%s %-24s %d cells in %.0f ms, closest walls %.2f mm (want over 1.95)\n", ok ? "ok  " : "FAIL", "voronoi-fill", (int)a.size(), ms, closest);
+    return ok ? 0 : 1;
+}
+
 int checkMoveCopy() {
     Document doc;
     addPrimitiveFeatures(doc, 0, 1);
@@ -1381,6 +1412,7 @@ int runCheck(int argc, char** argv) {
     failures += checkMoveCopy();
     failures += checkHinge();
     failures += checkWallThickness();
+    failures += checkVoronoi();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

@@ -265,6 +265,7 @@ private:
     void                 startSketchMirror();
     int                  m_hcSource = -1;            // sketch Honeycomb: the shape to fill, and how
     float                m_hcCell = 10, m_hcWall = 2, m_hcMargin = 3;
+    int                  m_hcStyle = 0, m_hcSeed = 1;  // hexagons or Voronoi cells, and which random layout
     float                m_gearTeeth = 20, m_gearModule = 1.5f, m_gearBore = 5, m_gearPlay = 0.2f;  // sketch Gear tool
     void                 applyHoneycomb();
     int                  m_spSource = -1;            // sketch Pattern: the shape to copy, and how

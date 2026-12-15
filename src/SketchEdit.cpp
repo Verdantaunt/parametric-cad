@@ -1,6 +1,7 @@
 #include "SketchEdit.h"
 #include "Geometry.h"
 #include "raymath.h"
+#include <manifold/cross_section.h>
 
 #include <algorithm>
 #include <cmath>
@@ -644,13 +645,18 @@ bool nearestOnCurve(const Feature& sketch, Vector2 p, float tol, Vector2& out) {
 
 // --- Honeycomb -----------------------------------------------------------------------------------
 
-std::vector<Shape> honeycomb(const Feature& sketch, int shapeId, float cell, float wall, float margin, std::string& error) {
+static std::vector<Shape> voronoiCells(const Polygon2& outer, const std::vector<Polygon2>& holes, float cell, float wall,
+                                       float margin, int seed, std::string& error);
+
+std::vector<Shape> honeycomb(const Feature& sketch, int shapeId, float cell, float wall, float margin, std::string& error,
+                             int style, int seed) {
     std::vector<Shape> out;
     Polygon2 outer;
     std::vector<Polygon2> holes;
     if (!regionFor(sketch, shapeId, outer, holes)) { error = "Select a closed shape to fill"; return out; }
     if (cell < 1) { error = "Make the cells at least 1 mm"; return out; }
     if (wall < 0.2f || wall > cell * 0.8f) { error = "The wall must be between 0.2 mm and most of the cell size"; return out; }
+    if (style == 1) return voronoiCells(outer, holes, cell, wall, margin, seed, error);
     float flat = cell - wall;           // across the flats of one hexagon
     float R = flat / std::sqrt(3.0f);   // centre to corner
     float lo_x = 1e30f, lo_y = 1e30f, hi_x = -1e30f, hi_y = -1e30f;
@@ -755,5 +761,91 @@ std::vector<Shape> gearShapes(Vector2 c, int teeth, float module, float bore, fl
         h.diameter = bore;
         out.push_back(h);
     }
+    return out;
+}
+
+// Voronoi fill: points on a jittered grid inside the shape; each point's cell is everything closer to
+// it than to any other point, pulled in by half the wall on every side and clipped to the shape (less
+// the margin). Looks organic, prints like honeycomb.
+static std::vector<Shape> voronoiCells(const Polygon2& outer, const std::vector<Polygon2>& holes, float cell, float wall,
+                                       float margin, int seed, std::string& error) {
+    std::vector<Shape> out;
+    manifold::Polygons region;
+    auto add = [&](const Polygon2& l) {
+        manifold::SimplePolygon sp;
+        for (Vector2 p : l) sp.push_back({p.x, p.y});
+        region.push_back(sp);
+    };
+    add(outer);
+    for (const Polygon2& h : holes) add(h);
+    manifold::CrossSection area = manifold::CrossSection(region, manifold::CrossSection::FillRule::EvenOdd)
+                                      .Offset(-margin, manifold::CrossSection::JoinType::Round, 2.0, 32);
+    if (area.IsEmpty()) { error = "No room inside: make the margin narrower"; return out; }
+    manifold::Rect box = area.Bounds();
+    int nx = (int)std::ceil((box.max.x - box.min.x) / cell) + 1, ny = (int)std::ceil((box.max.y - box.min.y) / cell) + 1;
+    if ((size_t)nx * ny > 6000) { error = "That would be too many cells: make them bigger"; return out; }
+    // a small, repeatable random number source
+    uint32_t state = 0x9E3779B9u ^ (uint32_t)(seed * 2654435761u);
+    auto rnd = [&]() {
+        state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+        return (state & 0xFFFFFF) / float(0x1000000);
+    };
+    std::vector<Vector2> pts;
+    manifold::CrossSection grown = area.Offset(cell * 0.5, manifold::CrossSection::JoinType::Round, 2.0, 16);
+    std::vector<Polygon2> grownLoops;
+    for (const auto& sp : grown.ToPolygons()) {
+        Polygon2 l;
+        for (auto v : sp) l.push_back({(float)v.x, (float)v.y});
+        grownLoops.push_back(l);
+    }
+    auto insideGrown = [&](Vector2 p) {
+        int crossings = 0;
+        for (const Polygon2& l : grownLoops) crossings += pointInPolygon(p, l) ? 1 : 0;
+        return crossings % 2 == 1;
+    };
+    for (int j = 0; j < ny; j++)
+        for (int i = 0; i < nx; i++) {
+            Vector2 p = {(float)box.min.x + (i + 0.5f + (rnd() - 0.5f) * 0.8f) * cell,
+                         (float)box.min.y + (j + 0.5f + (rnd() - 0.5f) * 0.8f) * cell};
+            if (insideGrown(p)) pts.push_back(p);  // points just outside still shape the cells along the edge
+        }
+    float big = (float)std::max(box.max.x - box.min.x, box.max.y - box.min.y) + 4 * cell;
+    float minArea = cell * cell * 0.08f;  // slivers along the edge only weaken it
+    for (size_t a = 0; a < pts.size(); a++) {
+        Vector2 p = pts[a];
+        Polygon2 poly = {{p.x - big, p.y - big}, {p.x + big, p.y - big}, {p.x + big, p.y + big}, {p.x - big, p.y + big}};
+        for (size_t b = 0; b < pts.size() && poly.size() >= 3; b++) {
+            if (a == b || Vector2Distance(p, pts[b]) > 3.5f * cell) continue;
+            Vector2 nrm = Vector2Normalize(Vector2Subtract(pts[b], p));
+            Vector2 m = Vector2Subtract(Vector2Scale(Vector2Add(p, pts[b]), 0.5f), Vector2Scale(nrm, wall / 2));
+            // keep the side towards p: (x - m) . n <= 0
+            Polygon2 clipped;
+            for (size_t k = 0; k < poly.size(); k++) {
+                Vector2 s = poly[k], e = poly[(k + 1) % poly.size()];
+                float ds = Vector2DotProduct(Vector2Subtract(s, m), nrm), de = Vector2DotProduct(Vector2Subtract(e, m), nrm);
+                if (ds <= 0) clipped.push_back(s);
+                if ((ds < 0) != (de < 0) && std::fabs(ds - de) > 1e-9f)
+                    clipped.push_back(Vector2Lerp(s, e, ds / (ds - de)));
+            }
+            poly = clipped;
+        }
+        if (poly.size() < 3) continue;
+        manifold::SimplePolygon sp;
+        for (Vector2 q : poly) sp.push_back({q.x, q.y});
+        manifold::CrossSection c = manifold::CrossSection(manifold::Polygons{sp}) ^ area;
+        // round the corners a little: printed corners are round anyway, and it looks less spiky
+        float r = std::min(wall * 0.5f, cell * 0.1f);
+        c = c.Offset(-r, manifold::CrossSection::JoinType::Round, 2.0, 16).Offset(r, manifold::CrossSection::JoinType::Round, 2.0, 16);
+        for (const auto& piece : c.ToPolygons()) {
+            Shape s;
+            s.type = ShapeType::Polyline;
+            s.closed = true;
+            for (auto v : piece) s.pts.push_back({(float)v.x, (float)v.y});
+            if (s.pts.size() < 3 || std::fabs(signedArea(s.pts)) < minArea) continue;
+            s.bulges.assign(s.pts.size(), 0.0f);
+            out.push_back(s);
+        }
+    }
+    if (out.empty()) error = "No cells fit: make them smaller or the margin narrower";
     return out;
 }
