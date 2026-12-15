@@ -1419,6 +1419,11 @@ void App::drawToolbar() {
     DrawRectangle(0, 0, W, kAppBarH, col::appBar);
     DrawLine(0, kAppBarH - 1, W, kAppBarH - 1, col::ribbonLine);
     float x = 8;
+    if (m_logo.id) {
+        // the logo first, like the program icon in a classic title bar
+        DrawTexturePro(m_logo, {0, 0, (float)m_logo.width, (float)m_logo.height}, {x, 5, 26, 26}, {0, 0}, 0, WHITE);
+        x += 34;
+    }
     auto quick = [&](int id, Icon ic, const char* tip, bool enabled = true) {
         Rectangle r = {x, 5, 28, 26};
         bool hover = enabled && CheckCollisionPointRec(mouse, r);
@@ -1447,7 +1452,7 @@ void App::drawToolbar() {
             if (m_menuOpen == 90) m_menuOpen = -1;
             else {
                 m_menuOpen = 90;
-                m_menuRect.x = 8;
+                m_menuRect.x = r.x - 28;  // under the Open button
                 m_menuItems.clear();
                 for (size_t k = 0; k < m_recent.size(); k++) {
                     const std::string& p = m_recent[k];

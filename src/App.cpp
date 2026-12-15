@@ -28,6 +28,9 @@
 #include <set>
 #include <sstream>
 
+extern const unsigned char logo_png[];
+extern const std::size_t   logo_png_size;
+
 // ---------------------------------------------------------------------------
 // Shading: light from the camera, like most CAD apps.
 // ---------------------------------------------------------------------------
@@ -195,6 +198,18 @@ App::App(int argc, char** argv) {
     ui::updateScale();
     ui::loadFonts();
     setTheme(themeArg >= 0 ? themeArg : loadThemeSetting());
+    {
+        // The logo (assets/logo, built into the exe): window icon and the mark in the app bar
+        Image logo = LoadImageFromMemory(".png", logo_png, (int)logo_png_size);
+        if (logo.data) {
+            ImageFormat(&logo, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+            SetWindowIcon(logo);
+            m_logo = LoadTextureFromImage(logo);
+            GenTextureMipmaps(&m_logo);
+            SetTextureFilter(m_logo, TEXTURE_FILTER_TRILINEAR);
+            UnloadImage(logo);
+        }
+    }
     m_cube = LoadRenderTexture(kCubeSize * 2, kCubeSize * 2);
     SetTextureFilter(m_cube.texture, TEXTURE_FILTER_BILINEAR);
     m_shader     = LoadShaderFromMemory(kVertexShader, kFragmentShader);
@@ -241,6 +256,7 @@ App::~App() {
         if (p.loaded) UnloadModel(p.model);
     UnloadShader(m_shader);
     UnloadRenderTexture(m_cube);
+    if (m_logo.id) UnloadTexture(m_logo);
     ui::unloadFonts();
     CloseWindow();
 }
