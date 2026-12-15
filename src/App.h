@@ -355,6 +355,7 @@ private:
     int             m_motionOnly = -1;        // play just this joint (its dialog), -1 = all moving joints
     Matrix          motionMatrix(int body) const;  // where a body is drawn while motion plays
     float           motionValue(const Feature& j) const;
+    bool            m_xray = false;         // see-through part, hidden edges shown
     bool            m_section = false;      // section view: cut the part open on screen (export is untouched)
     int             m_sectionAxis = 0;      // 0 X, 1 Y, 2 Z
     bool            m_sectionFlip = false;

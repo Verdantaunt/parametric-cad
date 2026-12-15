@@ -510,6 +510,17 @@ void icon(Icon which, Rectangle r, Color c) {
         p.rect(5, 9, 11, 11);
         p.line(5, 9, 9, 5); p.line(16, 9, 20, 5); p.line(9, 5, 20, 5); p.line(20, 5, 20, 16); p.line(16, 20, 20, 16);
         break;
+    case Icon::XRay:
+        // a see-through box: all twelve edges, the hidden ones dashed
+        p.rect(4, 9, 11, 11);
+        p.line(4, 9, 9, 4); p.line(15, 9, 20, 4); p.line(9, 4, 20, 4); p.line(20, 4, 20, 15); p.line(15, 20, 20, 15);
+        for (int k = 0; k < 3; k++) { p.line(9, 5 + k * 4, 9, 7 + k * 4); p.line(10 + k * 4, 15, 12 + k * 4, 15); }
+        break;
+    case Icon::Ortho:
+        // parallel lines (orthographic) next to lines meeting (perspective)
+        p.line(3, 6, 10, 6); p.line(3, 12, 10, 12); p.line(3, 18, 10, 18);
+        p.line(14, 6, 21, 10); p.line(14, 12, 21, 12); p.line(14, 18, 21, 14);
+        break;
     case Icon::Theme: {
         p.circle(12, 12, 9);
         DrawCircleSector(p.p(12, 12), 9 * s, 0, 180, 24, c);

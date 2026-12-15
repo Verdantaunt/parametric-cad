@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.74.0
+
+**See-through and orthographic views**
+
+- New **X-ray** button in the view bar at the bottom: the part turns see-through and every edge shows, also the hidden ones behind and inside. Good for checking holes and inner pockets.
+- New **Orthographic** button next to it: no perspective, so parallel lines stay parallel, like a technical drawing. Handy with the front / top / right views (1, 2, 3). Press it again for normal perspective.
+
 ## v0.73.0
 
 **Gears**

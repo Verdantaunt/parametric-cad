@@ -613,16 +613,19 @@ void App::drawPart() const {
     SetShaderValue(m_shader, m_clipPlaneLoc, &pl, SHADER_UNIFORM_VEC4);
     SetShaderValue(m_shader, m_cutColorLoc, &cut, SHADER_UNIFORM_VEC3);
     if (m_section) { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
+    if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthMask(); rlDisableBackfaceCulling(); }
     for (size_t i = 0; i < m_parts.size(); i++) {
         int id = m_build.bodyIds[i];
         if (!m_parts[i].loaded || m_hiddenBodies.count(id)) continue;
         Color bc = m_doc.bodyColor(id);
         Color c = bc.a ? bc : kPartColor;
         if (m_mode == Mode::Sketch) c = bc.a ? Fade(bc, 0.85f) : col::partSketch;
+        if (m_xray) c = Fade(c, 0.22f);
         Model m = m_parts[i].model;
         m.transform = motionMatrix(id);
         DrawModel(m, {0, 0, 0}, 1.0f, c);
     }
+    if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthMask(); rlEnableBackfaceCulling(); }
     if (m_section) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
     if (m_overhang && !m_build.empty) {
         // Overhangs: faces that point down more steeply than the angle allows, except on the bed.
@@ -653,7 +656,8 @@ void App::drawPart() const {
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.002f)); };
     auto hidden = [&](Vector3 p) { return m_section && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
-    if (m_showEdges)
+    if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }  // see every edge, front and back
+    if (m_showEdges || m_xray)
         for (size_t k = 0; k < m_build.edges.size(); k++) {
             const auto& e = m_build.edges[k];
             if (k < m_build.edgeBody.size() && m_hiddenBodies.count(m_build.edgeBody[k])) continue;
@@ -669,8 +673,9 @@ void App::drawPart() const {
                 Vector3 m = Vector3Lerp(a, b, da / (da - db));
                 if (hidden(a)) a = m; else b = m;
             }
-            DrawLine3D(nudge(a), nudge(b), kEdgeColor);
+            DrawLine3D(nudge(a), nudge(b), m_xray ? Fade(kEdgeColor, 0.9f) : kEdgeColor);
         }
+    if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthTest(); }
 }
 
 void App::drawColorPicker() {
@@ -1796,7 +1801,7 @@ void App::drawNavBar() {
     if (!theme.navBar) { m_navRect = {}; return; }
     int W = GetScreenWidth(), H = GetScreenHeight();
     bool sketching = m_mode == Mode::Sketch;
-    int count = sketching ? 9 : 8;
+    int count = sketching ? 11 : 10;
     float bs = 30, gap = 2, sep = 12;
     float w = count * (bs + gap) + 2 * sep + 12;
     float x = kViewLeft + (W - kViewLeft - w) / 2.0f, y = (float)H - kStatusH - 46;
@@ -1827,6 +1832,8 @@ void App::drawNavBar() {
     separator();
     if (btn(806, Icon::Grid, m_showGrid ? "Hide the grid" : "Show the grid", m_showGrid)) m_showGrid = !m_showGrid;
     if (btn(807, Icon::Edges, m_showEdges ? "Shaded without edges" : "Shaded with edges", m_showEdges)) m_showEdges = !m_showEdges;
+    if (btn(809, Icon::XRay, m_xray ? "Solid view" : "See-through view  (X-ray)\nShows hidden edges and what is inside.", m_xray)) m_xray = !m_xray;
+    if (btn(810, Icon::Ortho, m_orbit.ortho() ? "Perspective view" : "Orthographic view\nNo perspective: parallel lines stay parallel,\nlike a technical drawing.", m_orbit.ortho())) m_orbit.setOrtho(!m_orbit.ortho());
     if (btn(808, Icon::Section, m_section ? "Close the section view" : "Section view\nCut the part open on screen to see inside.", m_section)) m_section = !m_section;
 }
 

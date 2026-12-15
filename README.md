@@ -162,6 +162,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.71: fillet all edges of a face
 - [x] v0.72: lithophanes from pictures
 - [x] v0.73: gears
+- [x] v0.74: x-ray and orthographic views
 - [ ] Slicer
 
 ## Making a new release

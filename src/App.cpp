@@ -106,6 +106,8 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
         else if (!std::strcmp(argv[i], "--keys")) m_keysPanel = true;
         else if (!std::strcmp(argv[i], "--section")) m_section = true;  // screenshots
+        else if (!std::strcmp(argv[i], "--xray")) m_xray = true;  // screenshots
+        else if (!std::strcmp(argv[i], "--ortho")) m_orbit.setOrtho(true);  // screenshots
         else if (!std::strcmp(argv[i], "--rollback") && i + 1 < argc) m_rollback = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
@@ -273,6 +275,7 @@ Rectangle App::cubeRect() const {
 }
 
 float App::pixelSize() const {
+    if (m_orbit.ortho()) return m_orbit.camera().fovy / (float)GetScreenHeight();
     float fovy = m_orbit.camera().fovy * DEG2RAD;
     return 2.0f * m_orbit.distance() * std::tan(fovy / 2) / (float)GetScreenHeight();
 }

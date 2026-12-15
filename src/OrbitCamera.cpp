@@ -57,7 +57,16 @@ void OrbitCamera::recalculatePosition() {
     };
 
     m_camera.target   = m_target;
-    m_camera.position = Vector3Add(m_target, offset);
+    if (m_ortho) {
+        // same framing as the 45 degree perspective view at this distance; the eye sits far back so nothing is clipped
+        m_camera.projection = CAMERA_ORTHOGRAPHIC;
+        m_camera.fovy       = 2.0f * m_distance * tanf(22.5f * DEG2RAD);
+        m_camera.position   = Vector3Add(m_target, Vector3Scale(offset, (m_distance * 4 + 2000.0f) / m_distance));
+    } else {
+        m_camera.projection = CAMERA_PERSPECTIVE;
+        m_camera.fovy       = 45.0f;
+        m_camera.position   = Vector3Add(m_target, offset);
+    }
 }
 
 void OrbitCamera::setView(Vector3 target, float yawDeg, float pitchDeg, float distance) {
