@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.68.0
+
+**Save a section cut as DXF**
+
+- The **Section** view box has a new **DXF** button: it saves the outline where the section plane cuts the part (all bodies, holes included) as a DXF drawing.
+- Use it for a laser cutter or CNC, to print a paper template, or to import the outline into a new sketch (Import in the sketch tab) and build on it.
+- The drawing is seen the same way as the matching origin plane: X cut like the Right plane, Y like Top, Z like Front.
+
 ## v0.67.0
 
 **Turn and scale sketch shapes**

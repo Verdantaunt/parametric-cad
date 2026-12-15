@@ -729,6 +729,21 @@ int checkScaleShape() {
     return ok ? 0 : 1;
 }
 
+// Section outline: a 20 mm box cut across Y (half way up) and across X (through the middle); a torus cut through its middle
+int checkSectionLoops() {
+    Document box;
+    addPrimitiveFeatures(box, 0, 1);
+    BuildResult b = buildModel(box);
+    auto area = [](const std::vector<Polygon2>& loops) { double a = 0; for (const Polygon2& l : loops) a += signedArea(l); return std::fabs(a); };
+    double ay = area(sectionLoops(b, 1, 10)), ax = area(sectionLoops(b, 0, 0));
+    Document torus;
+    addPrimitiveFeatures(torus, 3, 1);
+    std::vector<Polygon2> t = sectionLoops(buildModel(torus), 2, 0);
+    bool ok = std::fabs(ay - 400) < 0.5 && std::fabs(ax - 400) < 0.5 && t.size() == 2 && sectionLoops(b, 1, 30).empty();
+    std::printf("%s %-24s box %.1f / %.1f mm2, torus %d loops (want 400 / 400, 2)\n", ok ? "ok  " : "FAIL", "section-outline", ay, ax, (int)t.size());
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -960,6 +975,7 @@ int runCheck(int argc, char** argv) {
     failures += checkPrimitives();
     failures += checkPathPattern();
     failures += checkScaleShape();
+    failures += checkSectionLoops();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

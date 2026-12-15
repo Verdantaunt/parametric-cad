@@ -49,6 +49,9 @@ struct Overlap {
     std::vector<Triangle3> tris;         // the shared lump, to show it
 };
 std::vector<Overlap> findOverlaps(const BuildResult& r);
+// The outline where a plane cuts all bodies, in that plane's 2D coordinates.
+// axis 0/1/2 = X/Y/Z (plane at `offset` along it, seen like the Right / Top / Front origin plane).
+std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset);
 // Collisions during joint motion: each moving joint is stepped from its From to its To value and
 // its body tested against the others. One entry per joint that hits something.
 struct MotionHit {

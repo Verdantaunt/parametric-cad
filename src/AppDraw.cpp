@@ -847,7 +847,7 @@ void App::drawInterferencePanel() {
 void App::drawSectionPanel() {
     if (!m_section) return;
     // a small floating box at the bottom left of the view
-    float w = 360, h = 40;
+    float w = 410, h = 40;
     float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;  // right of the axis triad
     if (!theme.navBar) y += 46;
     Rectangle r = {x, y, w, h};
@@ -866,6 +866,8 @@ void App::drawSectionPanel() {
     if (button({bx, y + 8, 22, 24}, "-", false, true)) m_sectionOffset -= 1;
     numberField(850, {bx + 24, y + 8, 64, 24}, m_sectionOffset);
     if (button({bx + 90, y + 8, 22, 24}, "+", false, true)) m_sectionOffset += 1;
+    if (button({bx + 118, y + 8, 44, 24}, "DXF", false, !m_build.empty)) exportSectionDxf("");
+    if (CheckCollisionPointRec(GetMousePosition(), {bx + 118, y + 8, 44, 24})) setTip(851, {bx + 118, y + 8, 44, 24}, "Save the cut outline as a DXF", "For a laser cutter, or to sketch on.");
     if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_section = false;
 }
 

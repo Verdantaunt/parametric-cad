@@ -105,6 +105,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
         else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
         else if (!std::strcmp(argv[i], "--keys")) m_keysPanel = true;
+        else if (!std::strcmp(argv[i], "--section")) m_section = true;  // screenshots
         else if (!std::strcmp(argv[i], "--rollback") && i + 1 < argc) m_rollback = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
@@ -2264,6 +2265,29 @@ void App::exportDxf(const std::string& given) {
     if (!out) { message("Could not write " + path); return; }
     out << writeDxf(*sk);
     message("Saved the sketch as " + path + " (in mm)");
+}
+
+void App::exportSectionDxf(const std::string& given) {
+    std::vector<Polygon2> loops = sectionLoops(m_build, m_sectionAxis, m_sectionOffset);
+    if (loops.empty()) { message("The section plane doesn't cut the part here: move it with - / +"); return; }
+    const char* axes[3] = {"X", "Y", "Z"};
+    std::string name = std::string("section_") + axes[m_sectionAxis] + ".dxf";
+    std::string path = given.empty() ? saveFileDialog("DXF drawing", "dxf", name) : given;
+    if (path.empty()) return;
+    Feature sk;
+    sk.type = FeatureType::Sketch;
+    for (const Polygon2& l : loops) {
+        Shape s;
+        s.id = sk.nextShapeId++;
+        s.pts = l;
+        s.closed = true;
+        s.bulges.assign(l.size(), 0.0f);
+        sk.shapes.push_back(s);
+    }
+    std::ofstream out(path, std::ios::binary);
+    if (!out) { message("Could not write " + path); return; }
+    out << writeDxf(sk);
+    message("Saved the cut outline (" + std::to_string(loops.size()) + " loop(s)) as " + path);
 }
 
 void App::offsetSelectedShape() {

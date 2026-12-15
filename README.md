@@ -156,6 +156,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.65: rename and reorder features
 - [x] v0.66: pattern along a path
 - [x] v0.67: turn and scale sketch shapes
+- [x] v0.68: section cut to DXF
 - [ ] Slicer
 
 ## Making a new release

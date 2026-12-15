@@ -1682,3 +1682,25 @@ BuildResult buildModel(const Document& original) {
     r.solids = kept;
     return r;
 }
+
+std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset) {
+    std::vector<Polygon2> out;
+    if (!r.solids) return out;
+    SketchPlane p = axis == 0 ? rightPlane() : axis == 1 ? topPlane() : frontPlane();
+    // turn the part so the plane's u, v, n become x, y, z, then slice at z = offset
+    mat3x4 m(manifold::vec3(p.u.x, p.v.x, p.n.x), manifold::vec3(p.u.y, p.v.y, p.n.y), manifold::vec3(p.u.z, p.v.z, p.n.z), manifold::vec3(0, 0, 0));
+    std::vector<manifold::CrossSection> parts;
+    for (const auto& [id, b] : r.solids->bodies) {
+        if (b.IsEmpty()) continue;
+        manifold::Polygons polys = b.Transform(m).Slice(offset);
+        if (!polys.empty()) parts.push_back(manifold::CrossSection(polys, manifold::CrossSection::FillRule::Positive));
+    }
+    if (parts.empty()) return out;
+    manifold::CrossSection all = manifold::CrossSection::BatchBoolean(parts, manifold::OpType::Add);
+    for (const auto& sp : all.ToPolygons()) {
+        Polygon2 q;
+        for (auto v : sp) q.push_back({(float)v.x, (float)v.y});
+        if (q.size() >= 3) out.push_back(q);
+    }
+    return out;
+}
