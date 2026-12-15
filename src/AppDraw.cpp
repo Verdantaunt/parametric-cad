@@ -1185,7 +1185,7 @@ void App::drawToolbar() {
         if (listTool(78, Icon::Open, "Canvas (picture to trace)", false)) setCanvas("");
         if (tool(34, Icon::Project, "Project", "Project  (J)\nClick a flat face of the part to copy its outline\n(and holes) into this sketch.", m_tool == SketchTool::Project, !m_build.empty))
             setSketchTool(SketchTool::Project);
-        if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet  (D)\nClick a corner of a line shape to round it.\nSet the radius in the dialog.", m_tool == SketchTool::Fillet))
+        if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet / chamfer  (D)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
             setSketchTool(SketchTool::Fillet);
         groupEnd(g, "CREATE");
         g = groupStart();
@@ -2368,7 +2368,8 @@ void App::drawPropertiesBody(float x) {
                 m_panelY += 8;
             }
             if (m_tool == SketchTool::Fillet) {
-                panelNumber(16, "Corner radius (mm)", m_cornerRadius);
+                panelToggle("Corner", "Round", "Chamfer", m_cornerChamfer);
+                panelNumber(16, m_cornerChamfer ? "Chamfer size (mm)" : "Corner radius (mm)", m_cornerRadius);
                 panelText("Click corners of line shapes, or where the ends of two separate lines meet, to round them. Both sides of a corner must be straight.", kSubtle);
                 m_panelY += 8;
             }

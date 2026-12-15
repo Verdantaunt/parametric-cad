@@ -1299,6 +1299,19 @@ Vector2 App::snap(Vector2 raw, bool& snapped) const {
                 if (skip) continue;
             }
             for (Vector2 p : shapeKeyPoints(s)) consider(p);
+            // middles of straight lines and of rectangle sides, and the four quarter points of circles
+            if (s.type == ShapeType::Polyline && !s.spline) {
+                size_t segs = shapeClosed(s) ? s.pts.size() : s.pts.size() - 1;
+                for (size_t k = 0; k < segs && s.pts.size() >= 2; k++)
+                    if (k >= s.bulges.size() || std::fabs(s.bulges[k]) < 1e-5f)
+                        consider(Vector2Scale(Vector2Add(s.pts[k], s.pts[(k + 1) % s.pts.size()]), 0.5f));
+            } else if (s.type == ShapeType::Rect && s.radius <= 0) {
+                consider({s.pos.x + s.w / 2, s.pos.y}); consider({s.pos.x + s.w / 2, s.pos.y + s.h});
+                consider({s.pos.x, s.pos.y + s.h / 2}); consider({s.pos.x + s.w, s.pos.y + s.h / 2});
+            } else if (s.type == ShapeType::Circle) {
+                float r = s.diameter / 2;
+                consider({s.pos.x + r, s.pos.y}); consider({s.pos.x - r, s.pos.y}); consider({s.pos.x, s.pos.y + r}); consider({s.pos.x, s.pos.y - r});
+            }
         }
         // Corners of the part that lie on this sketch's plane (handy on faces).
         for (Vector3 v : m_build.vertices)
@@ -1882,7 +1895,7 @@ void App::sketchCommit(bool fromEnter) {
             vertex = joinLines(*s, m_cornerVertex == 0 ? 0 : 1, *s2, m_cornerVertex2 == 0 ? 0 : 1, test);
             if (vertex < 0) { message("Those lines can't be joined"); return; }
         }
-        std::string err = filletCorner(test, vertex, std::max(0.01f, m_cornerRadius));
+        std::string err = filletCorner(test, vertex, std::max(0.01f, m_cornerRadius), m_cornerChamfer == 1);
         if (!err.empty()) { message(err); return; }
         beginChange();
         sk = currentSketch();

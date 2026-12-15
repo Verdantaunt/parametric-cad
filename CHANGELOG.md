@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.52.0
+
+**Sketch chamfers and more snap points**
+
+- The sketch **Fillet** tool (**D**) can cut corners straight too: switch **Corner** to **Chamfer** in the panel and set the size. Works on line shapes and where two separate lines meet.
+- While drawing, the cursor also snaps to the middle of straight lines, the middles of rectangle sides and the four quarter points of circles.
+
 ## v0.51.0
 
 **Drag points, and lines stay connected**

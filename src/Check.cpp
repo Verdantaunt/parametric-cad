@@ -612,7 +612,13 @@ int checkJoinFillet() {
     bool ok = err.empty() && out.pts.size() == 4 && Vector2Distance(out.pts[1], {8, 0}) < 1e-4f && Vector2Distance(out.pts[2], {10, 2}) < 1e-4f &&
               out.bulges.size() == 3 && std::fabs(std::fabs(out.bulges[1]) - std::tan(PI / 8)) < 1e-4f && Vector2Distance(out.pts[3], {10, 10}) < 1e-4f;
     std::printf("%s %-24s %zu points%s\n", ok ? "ok  " : "FAIL", "join-and-fillet", out.pts.size(), err.empty() ? "" : (" - " + err).c_str());
-    return ok ? 0 : 1;
+    Shape c;
+    c.pts = {{0, 0}, {10, 0}, {10, 10}};
+    std::string err2 = filletCorner(c, 1, 2, true);
+    bool ok2 = err2.empty() && c.pts.size() == 4 && Vector2Distance(c.pts[1], {8, 0}) < 1e-4f && Vector2Distance(c.pts[2], {10, 2}) < 1e-4f &&
+               std::fabs(c.bulges[1]) < 1e-6f;
+    std::printf("%s %-24s %zu points%s\n", ok2 ? "ok  " : "FAIL", "sketch-chamfer", c.pts.size(), err2.empty() ? "" : (" - " + err2).c_str());
+    return (ok ? 0 : 1) + (ok2 ? 0 : 1);
 }
 
 // Canvas pictures survive save and open (base64 inside the .pcad).

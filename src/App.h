@@ -234,6 +234,7 @@ private:
     int                  m_cornerShape = -1, m_cornerVertex = -1;
     int                  m_cornerShape2 = -1, m_cornerVertex2 = -1;  // a corner where two separate lines meet  // sketch Fillet: corner under the mouse
     float                m_cornerRadius = 3.0f;
+    int                  m_cornerChamfer = 0;  // sketch Fillet tool: 1 = cut the corner straight instead of rounding
     int                  m_mirrorSource = -1;        // sketch Mirror: the shape to copy
     bool                 m_mirrorHover = false;      // ...and the line under the mouse
     Vector2              m_mirrorA{}, m_mirrorB{};

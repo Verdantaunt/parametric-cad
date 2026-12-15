@@ -319,7 +319,7 @@ int joinLines(const Shape& a, int endA, const Shape& b, int endB, Shape& out) {
     return corner;
 }
 
-std::string filletCorner(Shape& s, int vertex, float radius) {
+std::string filletCorner(Shape& s, int vertex, float radius, bool chamfer) {
     int n = (int)s.pts.size();
     int nseg = segmentCount(s);
     if (s.type != ShapeType::Polyline || n < 3) return "Only line shapes have corners to round";
@@ -338,14 +338,14 @@ std::string filletCorner(Shape& s, int vertex, float radius) {
     v = Vector2Scale(v, 1.0f / lv);
     float theta = std::acos(std::clamp(Vector2DotProduct(u, v), -1.0f, 1.0f));  // the corner's inside angle
     if (theta < 1e-3f || theta > PI - 1e-3f) return "That corner is straight, there is nothing to round";
-    float d = radius / std::tan(theta / 2);  // from the corner to where the arc touches each line
-    if (d >= lu - 1e-4f || d >= lv - 1e-4f) return "The radius is too big for the lines at that corner";
+    float d = chamfer ? radius : radius / std::tan(theta / 2);  // from the corner to where the arc touches each line
+    if (d >= lu - 1e-4f || d >= lv - 1e-4f) return chamfer ? "The chamfer is too big for the lines at that corner" : "The radius is too big for the lines at that corner";
     Vector2 t1 = Vector2Add(c, Vector2Scale(u, d)), t2 = Vector2Add(c, Vector2Scale(v, d));
     // travel turns left (CCW) when the cross product of the two directions is positive
     Vector2 in = Vector2Negate(u);
     float turn = in.x * v.y - in.y * v.x;
     float sweep = PI - theta;
-    float bulge = std::tan(sweep / 4) * (turn > 0 ? 1.0f : -1.0f);
+    float bulge = chamfer ? 0.0f : std::tan(sweep / 4) * (turn > 0 ? 1.0f : -1.0f);
 
     // The corner becomes t1, t2 is inserted after it, and the arc is segment `vertex`.
     s.pts[vertex] = t1;

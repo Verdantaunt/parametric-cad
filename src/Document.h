@@ -88,7 +88,7 @@ int                  segmentCount(const Shape& s);
 // Move the points of a polyline until its constraints hold (point 1 stays put). False if they can't all hold.
 bool                 solveConstraints(Shape& s);
 // Round corner `vertex` of a line shape with an arc. Both sides must be straight. "" or why it can't.
-std::string          filletCorner(Shape& s, int vertex, float radius);
+std::string          filletCorner(Shape& s, int vertex, float radius, bool chamfer = false);  // chamfer: radius = distance along each line
 // Join two open lines that share an end (end `endA` of a, `endB` of b: 0 = first point, 1 = last) into
 // one; returns the index of the shared corner in the result, or -1 if they can't be joined.
 int                  joinLines(const Shape& a, int endA, const Shape& b, int endB, Shape& out);

@@ -140,6 +140,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.49: fillet between separate lines, F1 shortcut list
 - [x] v0.50: canvas pictures to trace over
 - [x] v0.51: drag sketch points, connected ends follow
+- [x] v0.52: sketch chamfers, midpoint and quadrant snapping
 - [ ] Slicer
 
 ## Making a new release
