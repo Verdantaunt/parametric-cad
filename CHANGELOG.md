@@ -8,7 +8,7 @@ so **add a section here before releasing a new version**.
 
 **Parameter sliders**
 
-- In **Parameters**, every parameter that is a plain number has a slider under it. Drag it and the part changes live: the quickest way to try sizes (drag box_w on the box with lid, or the teeth of a gear made from parameters).
+- In **Parameters**, every parameter that is a plain number has a slider under it. Drag it and the part changes live: the quickest way to try sizes (try dragging box_w on the box with lid, demo 18).
 - The slider goes from 0 to twice the current value; let go and it re-centres, so you can keep dragging further. Values snap to tidy steps. Ctrl+Z undoes a whole drag.
 
 ## v0.86.0
