@@ -825,6 +825,17 @@ int checkGear() {
     return ok ? 0 : 1;
 }
 
+// Centre of mass: a 20 mm box standing on the origin has it 10 mm up; the L bracket demo leans to the corner
+int checkCentreOfMass() {
+    Document box;
+    addPrimitiveFeatures(box, 0, 1);
+    Vector3 c = bodyStats(buildModel(box))[0].centre;
+    Vector3 l = bodyStats(buildModel(makeDemo(14)))[0].centre;
+    bool ok = Vector3Length(Vector3Subtract(c, {0, 10, 0})) < 1e-3f && l.x < 20 && l.y < 20 && std::fabs(l.x - l.y) < 0.5f;
+    std::printf("%s %-24s box %.2f %.2f %.2f, bracket %.2f %.2f %.2f\n", ok ? "ok  " : "FAIL", "centre-of-mass", c.x, c.y, c.z, l.x, l.y, l.z);
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -1061,6 +1072,7 @@ int runCheck(int argc, char** argv) {
     failures += checkGaps();
     failures += checkLithophane();
     failures += checkGear();
+    failures += checkCentreOfMass();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

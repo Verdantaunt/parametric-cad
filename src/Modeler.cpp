@@ -1254,10 +1254,14 @@ std::vector<BodyStats> bodyStats(const BuildResult& r) {
         s.hi = {-1e30f, -1e30f, -1e30f};
         for (size_t k = r.bodyTris[b].first; k < r.bodyTris[b].second; k++) {
             const Triangle3& t = r.tris[k];
-            s.volume += Vector3DotProduct(t.a, Vector3CrossProduct(t.b, t.c)) / 6.0;
+            double v = Vector3DotProduct(t.a, Vector3CrossProduct(t.b, t.c)) / 6.0;
+            s.volume += v;
+            Vector3 c = Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), 0.25f);  // the tetrahedron with the origin
+            s.centre = Vector3Add(s.centre, Vector3Scale(c, (float)v));
             s.area += 0.5 * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
             for (Vector3 v : {t.a, t.b, t.c}) { s.lo = Vector3Min(s.lo, v); s.hi = Vector3Max(s.hi, v); }
         }
+        if (std::fabs(s.volume) > 1e-9) s.centre = Vector3Scale(s.centre, (float)(1.0 / s.volume));
         out.push_back(s);
     }
     return out;

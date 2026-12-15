@@ -758,7 +758,7 @@ void App::drawMassPanel() {
     static const float density[4] = {1.24f, 1.27f, 1.04f, 1.21f};  // g/cm^3
     std::vector<BodyStats> st = bodyStats(m_build);
     float lh = 21, w = 420;
-    float h = 104 + lh * 3 * std::max<size_t>(1, st.size());
+    float h = 104 + lh * 4 * std::max<size_t>(1, st.size());
     float x = kViewLeft + 12, y = (float)kToolbarH + 12;
     if (m_interference) y += 60 + 22 * (m_overlaps.size() + m_motionHits.size() + 1) + 8;  // below the interference panel
     Rectangle r = {x, y, w, h};
@@ -789,7 +789,9 @@ void App::drawMassPanel() {
         uiDrawText(l1.c_str(), (int)bx, (int)ty, 15, kText);
         uiDrawText(l2.c_str(), (int)bx, (int)(ty + lh), 15, kSubtle);
         uiDrawText(l3.c_str(), (int)bx, (int)(ty + 2 * lh), 15, kSubtle);
-        ty += 3 * lh;
+        std::string l4 = "  Centre of mass (cross): " + fmt(s.centre.x) + ", " + fmt(-0.0f - s.centre.z) + ", " + fmt(s.centre.y) + " mm";
+        uiDrawText(l4.c_str(), (int)bx, (int)(ty + 3 * lh), 15, kSubtle);
+        ty += 4 * lh;
     }
     uiDrawText("Weight is a guess: 1.2 mm walls plus infill. Your slicer knows better.", (int)bx, (int)(ty + 4), 13, kSubtle);
 }
@@ -3187,6 +3189,22 @@ void App::draw() {
         drawOriginPlanes();
     }
     if (m_mode == Mode::Measure) drawMeasure();
+    if (m_massPanel && !m_build.empty) {  // centre of mass of each body: a cross that shows through the part
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        float s = pixelSize() * 14;
+        for (const BodyStats& b : bodyStats(m_build)) {
+            if (m_hiddenBodies.count(b.body)) continue;
+            Vector3 c = b.centre;
+            Color cc = {236, 140, 40, 255};
+            DrawLine3D({c.x - s, c.y, c.z}, {c.x + s, c.y, c.z}, cc);
+            DrawLine3D({c.x, c.y - s, c.z}, {c.x, c.y + s, c.z}, cc);
+            DrawLine3D({c.x, c.y, c.z - s}, {c.x, c.y, c.z + s}, cc);
+            DrawSphere(c, pixelSize() * 3, cc);
+        }
+        rlDrawRenderBatchActive();
+        rlEnableDepthTest();
+    }
     if (m_mode == Mode::EditFeature)  // pattern along a path: show the path
         if (const Feature* f = m_doc.find(m_featureId); f && f->type == FeatureType::Pattern && f->alongPath)
             if (const Feature* sk = m_doc.find(f->sketchId2))

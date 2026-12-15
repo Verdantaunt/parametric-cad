@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.76.0
+
+**Centre of mass**
+
+- **Properties** (INSPECT) now shows each body's centre of mass, and marks it in the view with an orange cross that shows through the part.
+- Useful to see if a part will stand without tipping over, where to hold or hang it, and how to balance things like a stand or a spinning top.
+
 ## v0.75.0
 
 **Ready-made bolt and nut**

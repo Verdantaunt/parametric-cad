@@ -36,6 +36,7 @@ struct BodyStats {
     double  volume = 0;  // mm^3
     double  area = 0;    // mm^2
     Vector3 lo{0, 0, 0}, hi{0, 0, 0};
+    Vector3 centre{0, 0, 0};  // centre of mass (solid of even density)
 };
 std::vector<BodyStats> bodyStats(const BuildResult& r);
 // 3D printing: does triangle t point down more steeply than `angle` degrees past upright (and
