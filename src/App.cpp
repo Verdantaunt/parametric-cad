@@ -1442,6 +1442,7 @@ void App::sketchCancel() {
     m_lineCons.clear();
     m_arcPending = false;
     m_started = false;
+    m_c3Pts.clear();
     m_fields[0].clear();
     m_fields[1].clear();
     m_activeField = 0;
@@ -1781,6 +1782,31 @@ void App::sketchCommit(bool fromEnter) {
         m_started = false;
         m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
         addShape(makeRect(0, pos, std::fabs(w), std::fabs(h)));
+        return;
+    }
+    case SketchTool::Circle3: {
+        if (fromEnter) return;
+        if (!m_c3Pts.empty() && Vector2Distance(m_c3Pts.back(), m_mouse2D) < 1e-4f) return;
+        if (m_c3Pts.size() < 2) { m_c3Pts.push_back(m_mouse2D); return; }
+        Vector2 c;
+        float r;
+        if (!circleThrough3(m_c3Pts[0], m_c3Pts[1], m_mouse2D, c, r)) { message("The three points are in a line: no circle goes through them"); return; }
+        m_c3Pts.clear();
+        addShape(makeCircle(0, c, 2 * r));
+        return;
+    }
+    case SketchTool::RectCenter: {
+        if (!m_started) {
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            return;
+        }
+        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
+        float w = hasA ? std::fabs(a) : 2 * std::fabs(d.x);
+        float h = hasB ? std::fabs(b) : (hasA ? w : 2 * std::fabs(d.y));
+        if (w < 1e-4f || h < 1e-4f) return;
+        m_started = false;
+        m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
+        addShape(makeRect(0, {m_start.x - w / 2, m_start.y - h / 2}, w, h));
         return;
     }
     case SketchTool::Circle: {
@@ -2572,7 +2598,7 @@ void App::handleShortcuts() {
         }
         if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_fields[m_activeField].empty())
             m_fields[m_activeField].pop_back();
-        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Rect || m_tool == SketchTool::Slot)) m_activeField = 1 - m_activeField;
+        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Rect || m_tool == SketchTool::RectCenter || m_tool == SketchTool::Slot)) m_activeField = 1 - m_activeField;
         if (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) {
             // Switch between straight and curved without breaking the chain.
             if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);

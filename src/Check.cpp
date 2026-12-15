@@ -1,4 +1,5 @@
 #include "Check.h"
+#include "Geometry.h"
 #include "SketchEdit.h"
 #include "DxfIO.h"
 #include "TextOutline.h"
@@ -623,6 +624,15 @@ int checkJoinFillet() {
 }
 
 // Canvas pictures survive save and open (base64 inside the .pcad).
+int checkCircle3() {
+    Vector2 c;
+    float r;
+    bool ok = circleThrough3({0, 0}, {10, 0}, {0, 10}, c, r) && std::fabs(c.x - 5) < 1e-4f && std::fabs(c.y - 5) < 1e-4f && std::fabs(r - 7.0711f) < 1e-3f &&
+              !circleThrough3({0, 0}, {5, 5}, {10, 10}, c, r);
+    std::printf("%s %-24s centre %.2f,%.2f radius %.3f (want 5,5 7.071)\n", ok ? "ok  " : "FAIL", "circle-3-points", c.x, c.y, r);
+    return ok ? 0 : 1;
+}
+
 int checkCanvas() {
     std::string bytes;
     for (int i = 0; i < 1000; i++) bytes.push_back((char)(i * 37 % 256));
@@ -839,6 +849,7 @@ int runCheck(int argc, char** argv) {
     failures += checkHolePresets();
     failures += checkJoinFillet();
     failures += checkCanvas();
+    failures += checkCircle3();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

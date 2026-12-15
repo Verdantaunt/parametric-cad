@@ -304,3 +304,14 @@ Polygon2 splinePoints(const Polygon2& pts, bool closed) {
     if (!closed) out.push_back(pts[n - 1]);
     return out;
 }
+
+bool circleThrough3(Vector2 a, Vector2 b, Vector2 c, Vector2& centre, float& radius) {
+    float d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    float span = std::max({std::fabs(b.x - a.x), std::fabs(b.y - a.y), std::fabs(c.x - a.x), std::fabs(c.y - a.y), 1e-6f});
+    if (std::fabs(d) < 1e-6f * span * span) return false;
+    float a2 = a.x * a.x + a.y * a.y, b2 = b.x * b.x + b.y * b.y, c2 = c.x * c.x + c.y * c.y;
+    centre = {(a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d,
+              (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d};
+    radius = std::sqrt((a.x - centre.x) * (a.x - centre.x) + (a.y - centre.y) * (a.y - centre.y));
+    return true;
+}

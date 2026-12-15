@@ -933,6 +933,27 @@ void App::drawInProgress() {
         Polygon2 o = shapeOutline(s);
         for (size_t i = 0; i < o.size(); i++) DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), kHighlight);
     }
+    if (m_tool == SketchTool::Circle3 && !m_c3Pts.empty()) {
+        for (Vector2 q : m_c3Pts) DrawSphere(p.to3D(q, 0.05f), pixelSize() * 3, kHighlight);
+        Vector2 c;
+        float r;
+        if (m_c3Pts.size() == 1) DrawLine3D(p.to3D(m_c3Pts[0], 0.05f), p.to3D(m_mouse2D, 0.05f), Fade(kHighlight, 0.6f));
+        else if (circleThrough3(m_c3Pts[0], m_c3Pts[1], m_mouse2D, c, r))
+            for (int i = 0; i < 96; i++) {
+                float a0 = i * 2 * PI / 96, a1 = (i + 1) * 2 * PI / 96;
+                DrawLine3D(p.to3D({c.x + r * std::cos(a0), c.y + r * std::sin(a0)}, 0.05f),
+                           p.to3D({c.x + r * std::cos(a1), c.y + r * std::sin(a1)}, 0.05f), kHighlight);
+            }
+    }
+    if (m_tool == SketchTool::RectCenter && m_started) {
+        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
+        float w = hasA ? std::fabs(a) : 2 * std::fabs(d.x);
+        float h = hasB ? std::fabs(b) : (hasA ? w : 2 * std::fabs(d.y));
+        Vector2 q[4] = {{m_start.x - w / 2, m_start.y - h / 2}, {m_start.x + w / 2, m_start.y - h / 2},
+                        {m_start.x + w / 2, m_start.y + h / 2}, {m_start.x - w / 2, m_start.y + h / 2}};
+        for (int i = 0; i < 4; i++) DrawLine3D(p.to3D(q[i], 0.05f), p.to3D(q[(i + 1) % 4], 0.05f), kHighlight);
+        DrawSphere(p.to3D(m_start, 0.05f), pixelSize() * 2.5f, kHighlight);
+    }
     if (m_tool == SketchTool::Circle && m_started) {
         float r = hasA ? std::fabs(a) / 2 : Vector2Distance(m_start, m_mouse2D);
         for (int i = 0; i < 96; i++) {
@@ -1185,6 +1206,8 @@ void App::drawToolbar() {
         if (tool(33, Icon::Arc, "Arc", "Arc  (A)\nContinues a line with a smooth curve.\nOn its own: start, end, then a point on the arc.", m_tool == SketchTool::Arc)) setSketchTool(SketchTool::Arc);
         if (tool(21, Icon::Rect, "Rectangle", "Rectangle  (R)\nTwo corners, or type width Tab height.", m_tool == SketchTool::Rect)) setSketchTool(SketchTool::Rect);
         if (tool(22, Icon::Circle, "Circle", "Circle  (C)\nCentre, then size. Type a diameter.", m_tool == SketchTool::Circle)) setSketchTool(SketchTool::Circle);
+        if (listTool(80, Icon::Circle, "3-point circle", m_tool == SketchTool::Circle3)) setSketchTool(SketchTool::Circle3);
+        if (listTool(81, Icon::Rect, "Centre rectangle", m_tool == SketchTool::RectCenter)) setSketchTool(SketchTool::RectCenter);
         if (tool(23, Icon::Slot, "Slot", "Slot  (O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
         if (tool(24, Icon::Polygon, "Polygon", "Polygon  (P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
@@ -2684,6 +2707,13 @@ void App::drawStatus() {
             break;
         case SketchTool::Rect:
             hint = m_started ? "Click the opposite corner, or type width, Tab, height, Enter." : "Click the first corner.";
+            if (m_started) fields = {"Width", "Height"};
+            break;
+        case SketchTool::Circle3:
+            hint = m_c3Pts.empty() ? "Click the first point on the circle." : (m_c3Pts.size() == 1 ? "Click the second point." : "Click the third point: the circle goes through all three.");
+            break;
+        case SketchTool::RectCenter:
+            hint = m_started ? "Click a corner, or type width, Tab, height, Enter." : "Click the centre of the rectangle.";
             if (m_started) fields = {"Width", "Height"};
             break;
         case SketchTool::Circle:

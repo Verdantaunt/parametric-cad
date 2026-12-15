@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.59.0
+
+**3-point circles and centre rectangles**
+
+- New **3-point circle** in the sketch CREATE drop-down list: click three points and the circle goes through all of them. Handy for fitting a circle to an existing arc or to three holes.
+- New **Centre rectangle** in the same list: click the middle, then a corner. Type a width (Tab, height) for exact sizes; typing only a width gives a square.
+
 ## v0.58.0
 
 **Measure angles and face areas**
