@@ -1033,7 +1033,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
-    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("scale", f.scale);
+    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale);
 }
 
 static void visitNumbers(Shape& s, const NumberVisitor& fn) {
@@ -1216,7 +1216,15 @@ std::string saveDocument(const Document& doc) {
                 jf["scale"] = f.scale;
                 jf["meshPlace"] = f.meshPlace;
             }
-            if (f.type == FeatureType::Joint && f.motion) { jf["motion"] = f.motion; jf["motionMin"] = f.motionMin; jf["motionMax"] = f.motionMax; }
+            if (f.type == FeatureType::Joint && f.motion) {
+                jf["motion"] = f.motion; jf["motionMin"] = f.motionMin; jf["motionMax"] = f.motionMax;
+                if (f.motion == 3) {
+                    jf["hingeA"] = {f.hingeA.x, f.hingeA.y, f.hingeA.z};
+                    jf["hingeB"] = {f.hingeB.x, f.hingeB.y, f.hingeB.z};
+                    jf["hingeAngle"] = f.hingeAngle;
+                }
+                if (f.linkJoint >= 0) { jf["linkJoint"] = f.linkJoint; jf["linkRatio"] = f.linkRatio; }
+            }
             if (f.type == FeatureType::Coil) { jf["pitch"] = f.pitch; jf["coilTurns"] = f.coilTurns; jf["coilWire"] = f.coilWire; jf["coilSquare"] = f.coilSquare; }
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
@@ -1380,6 +1388,14 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.motion = jf.value("motion", 0);
                 f.motionMin = jf.value("motionMin", 0.0f);
                 f.motionMax = jf.value("motionMax", 90.0f);
+                auto vec3 = [&](const char* key, Vector3& v) {
+                    if (jf.contains(key) && jf[key].is_array() && jf[key].size() == 3) v = {jf[key][0].get<float>(), jf[key][1].get<float>(), jf[key][2].get<float>()};
+                };
+                vec3("hingeA", f.hingeA);
+                vec3("hingeB", f.hingeB);
+                f.hingeAngle = jf.value("hingeAngle", 0.0f);
+                f.linkJoint = jf.value("linkJoint", -1);
+                f.linkRatio = jf.value("linkRatio", 1.0f);
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);

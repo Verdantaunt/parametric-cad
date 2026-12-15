@@ -159,7 +159,9 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--thin") && i + 1 < argc) { m_thin = true; m_thinLimit = (float)std::atof(argv[++i]); }  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
-        else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_motionStart = -1.3; }  // screenshots: mid-swing
+        else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_studyTime = 1.3; }  // screenshots: mid-swing
+        else if (!std::strcmp(argv[i], "--study")) m_studyOpen = true;  // screenshots: the motion study panel
+        else if (!std::strcmp(argv[i], "--joint") && i + 2 < argc) { m_scriptJoint = std::atoi(argv[i + 1]); m_scriptJointValue = (float)std::atof(argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
@@ -314,6 +316,73 @@ void App::runInterference() {
     m_gaps = findGaps(m_build);
     m_motionHits = findMotionHits(m_doc, m_build);
     m_interference = true;
+}
+
+// ---------------------------------------------------------------------------
+// Motion study
+// ---------------------------------------------------------------------------
+void App::openMotionStudy(bool open) {
+    m_studyOpen = open;
+    m_gravityOn = false;
+    m_motionPlaying = false;
+    m_motionOnly = -1;
+    m_studyDrag = -1;
+    m_jointValues.clear();
+    m_jointSpeeds.clear();
+    m_studyNote.clear();
+    if (!open) return;
+    if (movingJoints(m_doc, m_build).empty()) message("No moving joints yet: edit a joint and set Motion to Turn, Slide or Hinge");
+}
+
+void App::ensureMotionLimits() {
+    if (m_limitsValid) return;
+    m_studyLimits.clear();
+    for (const Feature* j : movingJoints(m_doc, m_build)) {
+        if (j->linkJoint >= 0) continue;
+        float lo, hi;
+        if (freeRange(m_doc, m_build, *j, lo, hi)) m_studyLimits[j->id] = {lo, hi};
+    }
+    m_limitsValid = true;
+}
+
+float App::clampJoint(const Feature& j, float v) {
+    float lo = std::min(j.motionMin, j.motionMax), hi = std::max(j.motionMin, j.motionMax);
+    if (m_studyContact) {
+        ensureMotionLimits();
+        if (auto it = m_studyLimits.find(j.id); it != m_studyLimits.end()) { lo = it->second.first; hi = it->second.second; }
+    }
+    return std::clamp(v, lo, hi);
+}
+
+void App::updateMotion(float dt) {
+    if (m_scriptJoint >= 0) {  // testing: --joint ID VALUE puts one joint there and opens the study
+        m_studyOpen = true;
+        m_jointValues[m_scriptJoint] = m_scriptJointValue;
+        m_scriptJoint = -1;
+    }
+    if (!m_motionPlaying && !m_studyOpen) return;
+    dt = std::min(dt, 0.05f) * m_studySpeed;  // a slow frame doesn't make parts jump
+    std::vector<const Feature*> joints = movingJoints(m_doc, m_build);
+    if (m_gravityOn) {
+        if (m_gravityModel.empty()) {
+            std::map<int, std::pair<float, float>> limits;
+            if (m_studyContact) { ensureMotionLimits(); limits = m_studyLimits; }
+            m_gravityModel = prepareGravity(m_doc, m_build, limits);
+        }
+        gravityStep(m_doc, m_build, m_gravityModel, m_jointValues, m_jointSpeeds, dt);
+    } else if (m_motionPlaying) {
+        // back and forth from From to To every 4 seconds; with contact on, parts stop where they touch
+        m_studyTime += dt;
+        float s = 0.5f - 0.5f * (float)std::cos(m_studyTime * 2 * PI / 4.0);
+        m_studyNote.clear();
+        for (const Feature* j : joints) {
+            if (j->linkJoint >= 0 || (m_motionOnly >= 0 && j->id != m_motionOnly)) continue;
+            float want = j->motionMin + (j->motionMax - j->motionMin) * s;
+            float v = m_studyOpen ? clampJoint(*j, want) : want;
+            if (std::fabs(v - want) > 1e-3f) m_studyNote = j->name + " stops: it touches another body";
+            m_jointValues[j->id] = v;
+        }
+    }
 }
 
 void App::message(const std::string& text) {
@@ -632,6 +701,8 @@ void App::rebuild() {
         m_build = buildModel(m_doc);
     }
     if (m_interference) runInterference();  // keep the interference results up to date
+    m_limitsValid = false;  // the motion study works out where parts touch again
+    m_gravityModel.clear();
     for (auto& [id, plane] : m_build.sketchPlanes)
         if (Feature* s = m_doc.find(id)) s->plane = plane;
     // Joints follow their faces: remember where the faces are now, so the next change starts from there.
@@ -1284,6 +1355,11 @@ void App::startJoint() {
     m_fieldUndoTaken  = true;
 }
 
+bool App::pickingHinge() const {
+    const Feature* f = m_doc.find(m_featureId);
+    return editingJoint() && f->motion == 3 && f->edges.size() >= 2;
+}
+
 bool App::sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const {
     return Vector3DotProduct(f.n1, n) > 0.999f && std::fabs(Vector3DotProduct(Vector3Subtract(p, f.a), f.n1)) < 1e-3f;
 }
@@ -1711,7 +1787,7 @@ void App::editFeature(int id) {
 
 void App::finishFeature(bool keep) {
     m_loftAdding = false;
-    if (m_motionOnly >= 0) m_motionPlaying = false;  // the joint dialog's Play ends with the dialog
+    if (m_motionOnly >= 0) { m_motionPlaying = false; m_motionOnly = -1; m_jointValues.clear(); }  // the joint dialog's Play ends with the dialog
     if (!keep && !m_undo.empty()) {
         m_doc = m_undo.back();
         m_undo.pop_back();
@@ -2930,7 +3006,7 @@ void App::updateHover() {
                 if (hit.hit && hit.distance < best) { best = hit.distance; m_hoverFace = (int)k; }
             }
         }
-        if (editingEdges()) {
+        if (editingEdges() || pickingHinge()) {
             // nearest edge on screen, within a few pixels
             Vector2 mouse = GetMousePosition();
             float best = 9.0f;
@@ -2942,7 +3018,7 @@ void App::updateHover() {
                 float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
                 if (d < best) { best = d; m_hoverEdge = (int)k; }
             }
-            if (m_hoverEdge < 0) {  // over a face instead: clicking it picks all its edges
+            if (m_hoverEdge < 0 && editingEdges()) {  // over a face instead: clicking it picks all its edges
                 Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
                 float bestD = 1e30f;
                 for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
@@ -3189,13 +3265,49 @@ void App::handleViewportClick() {
             rebuild();
             break;
         }
+        if (pickingHinge() && m_hoverEdge >= 0) {
+            Feature* f = m_doc.find(m_featureId);
+            int body = m_hoverEdge < (int)m_edgeBuild.edgeBody.size() ? m_edgeBuild.edgeBody[m_hoverEdge] : -1;
+            if (body != f->sourceId) { message("Click an edge of " + m_doc.bodyName(f->sourceId) + ", the body it sits on"); break; }
+            // the edge the mouse is over may be one piece of a longer straight edge: use the whole edge
+            Vector3 a = m_edgeBuild.edges[m_hoverEdge].first, b = m_edgeBuild.edges[m_hoverEdge].second;
+            Vector3 u = Vector3Normalize(Vector3Subtract(b, a));
+            for (bool grew = true; grew;) {
+                grew = false;
+                for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
+                    if (k < m_edgeBuild.edgeBody.size() && m_edgeBuild.edgeBody[k] != body) continue;
+                    Vector3 p = m_edgeBuild.edges[k].first, q = m_edgeBuild.edges[k].second;
+                    Vector3 d = Vector3Subtract(q, p);
+                    if (Vector3Length(d) < 1e-6f || std::fabs(Vector3DotProduct(Vector3Normalize(d), u)) < 0.9999f) continue;
+                    for (int side = 0; side < 2; side++) {
+                        Vector3 m = side ? q : p, o = side ? p : q;
+                        if (Vector3Distance(m, b) < 1e-3f && Vector3DotProduct(Vector3Subtract(o, b), u) > 1e-3f) { b = o; grew = true; }
+                        if (Vector3Distance(m, a) < 1e-3f && Vector3DotProduct(Vector3Subtract(o, a), u) < -1e-3f) { a = o; grew = true; }
+                    }
+                }
+            }
+            // opened hinges show bodies swung: store the edge where it is on the closed assembly
+            Matrix back = m_edgeBuild.bodyPose.count(body) ? MatrixInvert(m_edgeBuild.bodyPose.at(body)) : MatrixIdentity();
+            f->hingeA = Vector3Transform(a, back);
+            f->hingeB = Vector3Transform(b, back);
+            m_dirty = true;
+            rebuild();
+            break;
+        }
         if (editingJoint()) {
             if (m_hoverFace < 0) break;
             Feature* f = m_doc.find(m_featureId);
             const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
             int body = bodyOfTri(m_edgeBuild, m_hoverFace);
             EdgeRef face{faceCentre(m_edgeBuild, m_hoverFace), {0, 0, 0}, t.normal, {0, 0, 0}};
-            if (f->edges.size() >= 2) f->edges.clear();  // a third click starts over
+            if (auto pose = m_edgeBuild.bodyPose.find(body); pose != m_edgeBuild.bodyPose.end()) {
+                // a body swung open by a hinge: the joint works on the closed assembly
+                Matrix back = MatrixInvert(pose->second);
+                Vector3 tip = Vector3Transform(Vector3Add(face.a, face.n1), back);
+                face.a = Vector3Transform(face.a, back);
+                face.n1 = Vector3Normalize(Vector3Subtract(tip, face.a));
+            }
+            if (f->edges.size() >= 2) { f->edges.clear(); f->hingeA = f->hingeB = {0, 0, 0}; }  // a third click starts over
             if (f->edges.empty()) {
                 f->body = body;
                 f->edges.push_back(face);
@@ -3432,6 +3544,8 @@ void App::frame() {
     if (m_mode == Mode::Sketch && !currentSketch()) enterModel();
     if (m_mode == Mode::EditFeature && !m_doc.find(m_featureId)) enterModel();
     if (m_selectedFeature >= 0 && !m_doc.find(m_selectedFeature)) m_selectedFeature = -1;
+
+    updateMotion(GetFrameTime());
 
     bool inView = mouseInViewport();
     m_orbit.setEnabled(inView);

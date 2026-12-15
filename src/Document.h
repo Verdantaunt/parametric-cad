@@ -200,8 +200,11 @@ struct Feature {
     // `distance` apart, turned `angle` degrees about the face normal.
     // Combine: join (0), cut (1) or intersect (2) the tool body `sourceId` into `body`
     int     combineOp = 0;
-    // Joint motion: 0 fixed, 1 turns about the face normal, 2 slides along it. When playing, the turn
-    // (degrees) or gap (mm) runs from motionMin to motionMax and back. Only the view moves.
+    // Joint motion: 0 fixed, 1 turns about the face normal, 2 slides along it, 3 swings on a hinge
+    // line (hingeA to hingeB, an edge of the face it sits on, opened hingeAngle degrees in the model).
+    // When playing, the turn (degrees) or gap (mm) runs from motionMin to motionMax and back. Only the
+    // view moves. A motion link (linkJoint = another joint's id) drives this joint from that one:
+    // value = motionMin + linkRatio * (other's value - other's motionMin), like meshing gears.
     // Import: a triangle mesh read from an STL/OBJ file, kept in the document (file units, Z up)
     std::vector<float>    meshVerts;
     std::vector<uint32_t> meshTris;
@@ -213,6 +216,10 @@ struct Feature {
     // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.
     int     motion = 0;
     float   motionMin = 0, motionMax = 90;
+    Vector3 hingeA{0, 0, 0}, hingeB{0, 0, 0};
+    float   hingeAngle = 0;
+    int     linkJoint = -1;
+    float   linkRatio = 1;
     bool    keepTool = false;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern

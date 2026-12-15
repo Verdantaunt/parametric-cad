@@ -603,6 +603,145 @@ Document makeDemo(int n) {
         e2.sketchId = s2.id; e2.shapeId = t.id; e2.distance = 1.5f; e2.wrapRadius = 25;
         doc.features.push_back(e2);
     }
+    if (n == 28) {
+        // Motion study: an open box (body 1) with a lid (body 2) on a hinge along the back top edge,
+        // and a knob (body 3) that turns on the lid and swings along with it.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-30, -20}, 60, 40, 0));
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {50, -20}, 60, 40, 0));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {130, 0}, 16));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Box";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 30; e1.shell = true; e1.wall = 2;
+        doc.features.push_back(e1);
+        Feature e2;
+        e2.id = doc.nextId++; e2.type = FeatureType::Extrude; e2.name = "Lid";
+        e2.sketchId = s1.id; e2.shapeId = 2; e2.distance = 4; e2.body = 2;
+        doc.features.push_back(e2);
+        Feature e3 = e2;
+        e3.id = doc.nextId++; e3.name = "Knob"; e3.shapeId = 3; e3.distance = 10; e3.body = 3;
+        doc.features.push_back(e3);
+        Feature j1;
+        j1.id = doc.nextId++; j1.type = FeatureType::Joint; j1.name = "Lid hinge"; j1.body = 2; j1.sourceId = 1; j1.distance = 0; j1.angle = 0;
+        j1.edges.push_back({{80, 0, 0}, {}, {0, -1, 0}, {}, false});   // the lid's bottom face
+        j1.edges.push_back({{0, 30, 0}, {}, {0, 1, 0}, {}, false});    // the box's rim
+        j1.motion = 3; j1.hingeA = {-30, 30, -20}; j1.hingeB = {30, 30, -20};  // the back top edge
+        j1.hingeAngle = 0; j1.motionMin = 0; j1.motionMax = 110;
+        doc.features.push_back(j1);
+        Feature j2;
+        j2.id = doc.nextId++; j2.type = FeatureType::Joint; j2.name = "Knob turn"; j2.body = 3; j2.sourceId = 2; j2.distance = 0; j2.angle = 0;
+        j2.edges.push_back({{130, 0, 0}, {}, {0, -1, 0}, {}, false});  // the knob's bottom
+        j2.edges.push_back({{0, 34, 0}, {}, {0, 1, 0}, {}, false});    // the lid's top
+        j2.motion = 1; j2.motionMin = 0; j2.motionMax = 180;
+        doc.features.push_back(j2);
+    }
+    // Motion examples 29-32 share these helpers: a sketch, an extrude into a body, a joint.
+    auto sketchOn = [&](SketchPlane pl, const char* plane, float offset, std::vector<Shape> shapes) {
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = doc.newName(FeatureType::Sketch);
+        sk.plane = pl; sk.planeName = plane; sk.planeOffset = offset; sk.hidden = true;
+        for (Shape& sh : shapes) { sh.id = sk.nextShapeId++; sk.shapes.push_back(sh); }
+        doc.features.push_back(sk);
+        return sk.id;
+    };
+    auto extrude = [&](const char* name, int sketch, int shape, float dist, int body, bool shell = false) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = name;
+        e.sketchId = sketch; e.shapeId = shape; e.distance = dist; e.body = body; e.shell = shell; e.wall = 2;
+        doc.features.push_back(e);
+        return e.id;
+    };
+    auto joint = [&](const char* name, int body, int onto, Vector3 p1, Vector3 n1, Vector3 p2, Vector3 n2, int motion, float from, float to) {
+        Feature j;
+        j.id = doc.nextId++; j.type = FeatureType::Joint; j.name = name; j.body = body; j.sourceId = onto;
+        j.distance = 0; j.angle = 0;
+        j.edges.push_back({p1, {}, n1, {}, false});
+        j.edges.push_back({p2, {}, n2, {}, false});
+        j.motion = motion; j.motionMin = from; j.motionMax = to;
+        doc.features.push_back(j);
+        return &doc.features.back();
+    };
+    auto polyline = [](std::vector<Vector2> pts) {
+        Shape sh;
+        sh.type = ShapeType::Polyline; sh.closed = true; sh.pts = pts;
+        return sh;
+    };
+    if (n == 29) {
+        // A laptop: the screen swings on the base's back edge, standing open at 100 degrees.
+        // In the motion study, Gravity drops it back to its 115 degree stop.
+        int sk = sketchOn(topPlane(), "Top", 0, {makeRect(0, {-60, -40}, 120, 80, 0), makeRect(0, {80, -40}, 120, 80, 0)});
+        extrude("Base", sk, 1, 8, 1);
+        extrude("Screen", sk, 2, 4, 2);
+        // the joint comes before the pockets, so it sits on the whole top face
+        Feature* j = joint("Screen hinge", 2, 1, {140, 0, 0}, {0, -1, 0}, {0, 8, 0}, {0, 1, 0}, 3, 0, 115);
+        j->hingeA = {-60, 8, -40}; j->hingeB = {60, 8, -40};
+        j->hingeAngle = 100;
+        Feature cut;  // keyboard and touchpad: shallow pockets in the base
+        cut.id = doc.nextId++; cut.type = FeatureType::Extrude; cut.name = "Keyboard";
+        int top = sketchOn(planeFromFace({0, 8, 0}, {0, 1, 0}), "Face", 0, {makeRect(0, {-50, -12}, 100, 44, 0), makeRect(0, {-15, -34}, 30, 18, 0)});
+        cut.sketchId = top; cut.shapeId = 1; cut.distance = -1; cut.cut = true; cut.attachFeature = -1;
+        doc.features.push_back(cut);
+        Feature pad = cut;
+        pad.id = doc.nextId++; pad.name = "Touchpad"; pad.shapeId = 2;
+        doc.features.push_back(pad);
+    }
+    if (n == 30) {
+        // A pendulum: a stand with a pin lug, and an arm with a bob that turns about the lug's pin.
+        // Lift it with the slider (or start Gravity from 60 degrees) and it swings and slowly settles.
+        int sk = sketchOn(frontPlane(), "Front", 0, {polyline({{-40, 0}, {40, 0}, {40, 6}, {5, 6}, {5, 94}, {52, 94}, {52, 100}, {-5, 100}, {-5, 6}, {-40, 6}})});
+        extrude("Stand", sk, 1, 10, 1);
+        int lug = sketchOn({{0, 0, 10}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, "Front", 10, {makeRect(0, {40, 82}, 12, 12, 0)});
+        extrude("Pin lug", lug, 1, 3, 1);
+        int boss = sketchOn(frontPlane(), "Front", 0, {makeCircle(0, {120, 0}, 12)});
+        extrude("Pivot", boss, 1, 2, 2);
+        int arm = sketchOn({{0, 0, 2}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, "Front", 2, {makeRect(0, {117, -68}, 6, 74, 0), makeCircle(0, {120, -70}, 24)});
+        extrude("Arm", arm, 1, 4, 2);
+        extrude("Bob", arm, 2, 6, 2);
+        joint("Pivot", 2, 1, {120, 0, 0}, {0, 0, -1}, {46, 88, 13}, {0, 0, 1}, 1, -75, 75);
+    }
+    if (n == 31) {
+        // A drawer in a cabinet: the drawer slides out along the cabinet's back wall normal.
+        // With Contact on it can't go further in than the back wall.
+        int cab = sketchOn(frontPlane(), "Front", 0, {makeRect(0, {-30, 0}, 60, 40, 0)});
+        extrude("Cabinet", cab, 1, 80, 1, true);  // shelled, open at the front
+        int dr = sketchOn(topPlane(), "Top", 0, {makeRect(0, {100, -39}, 54, 78, 0)});
+        extrude("Drawer", dr, 1, 34, 2, true);    // shelled, open at the top
+        int fr = sketchOn({{0, 0, 39}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, "Front", 39, {makeRect(0, {97, -3}, 60, 40, 0), makeRect(0, {117, 14}, 20, 6, 3)});
+        extrude("Drawer front", fr, 1, 3, 2);
+        Feature handle;
+        handle.id = doc.nextId++; handle.type = FeatureType::Extrude; handle.name = "Handle";
+        handle.sketchId = fr; handle.shapeId = 2; handle.distance = 9; handle.body = 2;
+        doc.features.push_back(handle);
+        joint("Drawer slide", 2, 1, {127, 17, -39}, {0, 0, -1}, {0, 20, 2}, {0, 0, 1}, 2, 0, 60);
+    }
+    if (n == 32) {
+        // Two gears on pegs. The big one turns; the small one is driven by it (motion link, ratio -2:
+        // 24 teeth against 12, the other way round).
+        int base = sketchOn(topPlane(), "Top", 0, {makeRect(0, {-30, -30}, 96, 60, 4), makeCircle(0, {0, 0}, 7), makeCircle(0, {36, 0}, 4)});
+        extrude("Plate", base, 1, 4, 1);
+        extrude("Pegs", base, 2, 14, 1);
+        Feature pegs2;
+        pegs2.id = doc.nextId++; pegs2.type = FeatureType::Extrude; pegs2.name = "Small peg";
+        pegs2.sketchId = base; pegs2.shapeId = 3; pegs2.distance = 14; pegs2.body = 1;
+        doc.features.push_back(pegs2);
+        Shape big, small;
+        big.type = small.type = ShapeType::Gear;
+        big.pos = {100, 0}; big.sides = 24; big.w = 2; big.h = 0.4f;
+        small.pos = {136, 0}; small.sides = 12; small.w = 2; small.h = 0.4f; small.rotation = 180.0f / 12;
+        int gs = sketchOn(topPlane(), "Top", 0, {big, makeCircle(0, {100, 0}, 8), small, makeCircle(0, {136, 0}, 5)});
+        extrude("Big gear", gs, 1, 6, 2);
+        extrude("Small gear", gs, 3, 6, 3);
+        Feature* j1 = joint("Big gear turn", 2, 1, {100, 0, 0}, {0, -1, 0}, {0, 14, 0}, {0, 1, 0}, 1, 0, 360);
+        j1->distance = -9;  // down over the peg, 1 mm above the plate
+        int bigId = j1->id;
+        Feature* j2 = joint("Small gear turn", 3, 1, {136, 0, 0}, {0, -1, 0}, {36, 14, 0}, {0, 1, 0}, 1, 0, 720);
+        j2->distance = -9;
+        j2->linkJoint = bigId;
+        j2->linkRatio = -2;
+    }
     if (n == 19) {
         // A twisted vase: a rounded hexagon turned 120 degrees and 30% wider at the top, hollow with an open top.
         Feature s1;
@@ -793,6 +932,6 @@ const char* demoName(int n) {
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
         "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes",
-        "Showcase: gearbox", "Showcase: rocket"};
+        "Showcase: gearbox", "Showcase: rocket", "Hinged box (motion study)", "Laptop with a hinged screen", "Pendulum", "Drawer in a cabinet", "Gears turning together"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }

@@ -47,7 +47,8 @@ Change any number later and everything after it rebuilds.
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
 | Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
 | Combine | ribbon, MODIFY | Join, cut or intersect one body with another, and keep or use up the tool body. |
-| Joint | ribbon, MODIFY | Click a flat face of one body, then a face of another: the first body snaps onto it, centred, faces touching. Set a gap and a turn. |
+| Joint | ribbon, MODIFY | Click a flat face of one body, then a face of another: the first body snaps onto it, centred, faces touching. Set a gap and a turn. Motion: **Turn**, **Slide** or **Hinge** (then click an edge for the hinge line). **Driven by** links it to another joint with a ratio. |
+| Motion study | ribbon, MODIFY | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Hinged box*, *Laptop*, *Pendulum*, *Drawer in a cabinet*, *Gears turning together*. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
@@ -213,6 +214,7 @@ Change any number later and everything after it rebuilds.
 - [x] v1.12: UI scales with screen size and Windows DPI (UI size menu, Ctrl +/-, F11 fullscreen)
 - [x] v1.13: Settings window (gear button, Ctrl+,): theme, UI size, view, mouse, autosave, print defaults
 - [x] v1.14: version history like git (clock button, Ctrl+H): every save is a version, branches, open old versions
+- [x] v1.15: motion study: hinge joints, parts ride along, motion links, contact stops, gravity
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 

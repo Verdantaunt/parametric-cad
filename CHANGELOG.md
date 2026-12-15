@@ -4,6 +4,26 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.15.0
+
+- **Hinges.** A joint's Motion can now be **Hinge**: after clicking the two faces, click an edge of the
+  body it sits on and the part swings about that edge, like a box lid or a door. **Open** sets how far
+  it stands open in the model (and in STL/3MF exports); From/To set how far it can swing.
+- **Motion study** (new *Motion* button in MODIFY). One slider per moving joint to move it by hand,
+  **Play** to swing everything back and forth, and **Gravity**: let go and hinged parts fall, swing,
+  bounce a little and settle, with real weight and inertia from their shape. Speed 1/4x to 2x.
+- **Contact.** With *Contact* on, moving parts stop where they touch another body instead of passing
+  through it. The part of a slider it can't reach is red.
+- **Parts ride along.** A part jointed onto a moving part moves with it: a knob on a lid swings with
+  the lid and can still turn on its own.
+- **Motion links.** *Driven by* in the joint dialog makes one joint follow another with a ratio
+  (2 = twice as far, -1 = the other way), for gears or doors that open together.
+- Five new examples (Examples menu) to try it on: **Hinged box** (lid on a hinge, knob riding along),
+  **Laptop** (screen on a hinge: Gravity drops it back to its stop), **Pendulum** (lift it and let go: it
+  swings and slowly settles), **Drawer in a cabinet** (slides out, stops at the back wall) and **Gears
+  turning together** (the small gear is linked to the big one, ratio -2).
+- Fixed: a joint onto a ring-shaped face (like the rim of an open box) could land on the wrong face.
+
 ## Unreleased
 
 - **Two new showcase examples** in Examples: a *gearbox* (filleted base with counterbored screw holes and
