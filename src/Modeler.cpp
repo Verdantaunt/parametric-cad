@@ -833,7 +833,7 @@ static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::stri
 static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error) {
     Polygon2 outer;
     std::vector<Polygon2> holes;
-    if (!regionFor(sketch, f.shapeId, outer, holes)) {
+    if (!featureRegion(sketch, f, outer, holes)) {
         error = "The shape it uses is gone or not closed";
         return Manifold();
     }

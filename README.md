@@ -149,6 +149,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.58: measure angles and face areas
 - [x] v0.59: 3-point circle, centre rectangle
 - [x] v0.60: autosave and crash recovery
+- [x] v0.61: thin extrude (walls from open lines)
 - [ ] Slicer
 
 ## Making a new release

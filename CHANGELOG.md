@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.61.0
+
+**Walls from open lines (thin extrude)**
+
+- **Extrude** now also takes an open line, arc or spline: click it and it becomes a wall along the line, 2 mm thick to start with. Change it under **Wall thickness** in the dialog.
+- Great for brackets, dividers, boxes with odd shapes and anything 3D printed with thin walls: draw the path once, set the thickness, done. Corners come out rounded on the outside.
+- Join, Cut, Both sides and Taper work as on any other extrude.
+
 ## v0.60.0
 
 **Autosave: no more lost work after a crash**

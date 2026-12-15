@@ -149,6 +149,7 @@ struct Feature {
     float startSize = 2.0f;
     bool  shell     = false;  // hollow it out
     float wall      = 2.0f;   // shell wall thickness
+    float thin      = 0.0f;   // extrude of an open line: wall thickness around it (0 = a closed shape)
     bool  shellOpenEnd = true;  // leave the far end open (a box), else closed (a hollow block)
     // Hole (made from a sketch circle; depth in `distance`)
     int   holeType = 0;         // 0 simple, 1 counterbore, 2 countersink
@@ -241,6 +242,11 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
 void applySketchDims(Feature& sketch);
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out);
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
+// An open line thickened into a wall `thickness` wide (centred on the line). False for anything else.
+bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes);
+bool isOpenCurve(const Feature& sketch, int shapeId);
+// The area a feature uses: its closed shape, or the wall around an open line (f.thin)
+bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std::vector<Polygon2>& holes);
 std::string toBase64(const std::string& bytes);
 std::string fromBase64(const std::string& text);
 // Screw hole presets (sizes for 3D printing): set a Hole's size, type and depth for a screw.

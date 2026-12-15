@@ -387,7 +387,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         for (const Shape& s : f.shapes)
             if (s.id == id) closed = isProfile(s);
         if (id >= kRegionIdBase) closed = true;
-        bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && m_loftFirstSketch >= 0) || m_newFeatureType == FeatureType::Rib);
+        bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && m_loftFirstSketch >= 0) || m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Extrude);
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
     }
@@ -837,6 +837,8 @@ void App::createFeature(int sketchId, int shapeId) {
         f.pitch     = f.coilWire * 2.5f;
         f.coilTurns = 5;
     }
+    if (f.type == FeatureType::Extrude)
+        if (Feature* s = m_doc.find(sketchId); s && isOpenCurve(*s, shapeId)) f.thin = 2.0f;  // an open line: a wall along it
     if (f.type == FeatureType::Hole) {
         f.cut        = true;
         f.holeFlip   = holeFlip;

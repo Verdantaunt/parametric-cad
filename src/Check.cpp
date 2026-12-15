@@ -624,6 +624,27 @@ int checkJoinFillet() {
 }
 
 // Canvas pictures survive save and open (base64 inside the .pcad).
+// Thin extrude: an L-shaped open line, 2 mm wall, 10 mm high
+int checkThinExtrude() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape l;
+    l.id = 1; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {20, 0}, {20, 20}}; l.bulges = {0, 0};
+    s1.shapes = {l};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10; e.thin = 2;
+    doc.features.push_back(e);
+    Document back;
+    std::string err;
+    bool saved = loadDocument(saveDocument(doc), back, err) && back.features[1].thin == 2;
+    double v = measure(doc).volume;
+    bool ok = saved && std::fabs(v - 797.85) < 3;
+    std::printf("%s %-24s %.1f mm3 (want about 797.9)\n", ok ? "ok  " : "FAIL", "thin-extrude", v);
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -850,6 +871,7 @@ int runCheck(int argc, char** argv) {
     failures += checkJoinFillet();
     failures += checkCanvas();
     failures += checkCircle3();
+    failures += checkThinExtrude();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

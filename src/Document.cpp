@@ -803,6 +803,58 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
     return outer.size() >= 3;
 }
 
+bool isOpenCurve(const Feature& sketch, int shapeId) {
+    for (const Shape& s : sketch.shapes)
+        if (s.id == shapeId) return s.type == ShapeType::Polyline && !s.closed && !s.construction && s.pts.size() >= 2;
+    return false;
+}
+
+bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes) {
+    if (!isOpenCurve(sketch, shapeId) || thickness <= 1e-4f) return false;
+    const Shape* s = nullptr;
+    for (const Shape& o : sketch.shapes)
+        if (o.id == shapeId) s = &o;
+    Polygon2 path = shapeOutline(*s);
+    if (path.size() < 2) return false;
+    double r = thickness / 2.0;
+    // One rectangle per segment (flat ends), a disc at each inner joint (round corners)
+    std::vector<manifold::CrossSection> parts;
+    for (size_t i = 0; i + 1 < path.size(); i++) {
+        Vector2 a = path[i], b = path[i + 1];
+        Vector2 d = Vector2Subtract(b, a);
+        float len = Vector2Length(d);
+        if (len < 1e-6f) continue;
+        Vector2 n = {-d.y / len * (float)r, d.x / len * (float)r};
+        manifold::SimplePolygon q = {{a.x + n.x, a.y + n.y}, {a.x - n.x, a.y - n.y}, {b.x - n.x, b.y - n.y}, {b.x + n.x, b.y + n.y}};
+        manifold::CrossSection c(q, manifold::CrossSection::FillRule::NonZero);
+        if (c.Area() < 0) c = manifold::CrossSection(manifold::SimplePolygon(q.rbegin(), q.rend()), manifold::CrossSection::FillRule::NonZero);
+        parts.push_back(c);
+        if (i > 0) parts.push_back(manifold::CrossSection::Circle(r, 48).Translate({a.x, a.y}));
+    }
+    if (parts.empty()) return false;
+    manifold::CrossSection cs = manifold::CrossSection::BatchBoolean(parts, manifold::OpType::Add);
+    std::vector<Polygon2> loops;
+    for (const auto& sp : cs.ToPolygons()) {
+        Polygon2 p;
+        for (auto v : sp) p.push_back({(float)v.x, (float)v.y});
+        if (p.size() >= 3) loops.push_back(p);
+    }
+    if (loops.empty()) return false;
+    size_t big = 0;
+    for (size_t i = 1; i < loops.size(); i++)
+        if (std::fabs(signedArea(loops[i])) > std::fabs(signedArea(loops[big]))) big = i;
+    outer = loops[big];
+    holes.clear();
+    for (size_t i = 0; i < loops.size(); i++)
+        if (i != big && signedArea(loops[i]) * signedArea(outer) < 0) holes.push_back(loops[i]);
+    return true;
+}
+
+bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std::vector<Polygon2>& holes) {
+    if (f.thin > 0 && isOpenCurve(sketch, f.shapeId)) return thinRegion(sketch, f.shapeId, f.thin, outer, holes);
+    return regionFor(sketch, f.shapeId, outer, holes);
+}
+
 // ---------------------------------------------------------------------------
 // Parameters and formulas
 // ---------------------------------------------------------------------------
@@ -997,7 +1049,7 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
-            jf["taper"] = f.taper; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
+            jf["taper"] = f.taper; if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd;
             jf["holeType"] = f.holeType; jf["holeThrough"] = f.holeThrough;
@@ -1144,6 +1196,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
                 f.taper = jf.value("taper", 0.0f);
+                f.thin = jf.value("thin", 0.0f);
                 f.endEdge = jf.value("endEdge", 0); f.endSize = jf.value("endSize", 2.0f);
                 f.startEdge = jf.value("startEdge", 0); f.startSize = jf.value("startSize", 2.0f);
                 f.shell = jf.value("shell", false); f.wall = jf.value("wall", 2.0f);

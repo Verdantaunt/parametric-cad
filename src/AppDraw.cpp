@@ -494,7 +494,7 @@ void App::drawGrid(const SketchPlane& p, float extent, bool sketchGrid) const {
 void App::drawRegionFill(const Feature& sketch, int shapeId, Color c) const {
     Polygon2 outer;
     std::vector<Polygon2> holes;
-    if (!regionFor(sketch, shapeId, outer, holes)) return;
+    if (!regionFor(sketch, shapeId, outer, holes) && !thinRegion(sketch, shapeId, 2.0f, outer, holes)) return;
     std::vector<Vector2> tris = triangulate(outer, holes);
     rlDrawRenderBatchActive();
     rlDisableBackfaceCulling();
@@ -2285,6 +2285,10 @@ void App::drawPropertiesBody(float x) {
         if (f->type == FeatureType::Extrude) {
             DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
             m_panelY += 8;
+            if (f->thin > 0) {
+                panelNumber(29, "Wall thickness", f->thin);
+                if (f->thin < 0.05f) f->thin = 0.05f;
+            }
             panelNumber(3, "Taper (deg)", f->taper);
             int ee = f->endEdge;
             if (panelChoice("End edges", {"None", "Round", "Bevel"}, ee)) { f->endEdge = ee; rebuild(); }
@@ -2293,7 +2297,7 @@ void App::drawPropertiesBody(float x) {
             if (panelChoice("Start edges", {"None", "Round", "Bevel"}, se)) { f->startEdge = se; rebuild(); }
             if (f->startEdge) panelNumber(5, f->startEdge == 1 ? "  Radius" : "  Size", f->startSize);
             int sh = f->shell ? 1 : 0;
-            if (panelToggle("Shell", "Solid", "Hollow", sh)) { f->shell = sh == 1; rebuild(); }
+            if (f->thin <= 0 && panelToggle("Shell", "Solid", "Hollow", sh)) { f->shell = sh == 1; rebuild(); }
             if (f->shell) {
                 panelNumber(6, "  Wall", f->wall);
                 int open = f->shellOpenEnd ? 0 : 1;
@@ -3132,7 +3136,7 @@ void App::draw() {
             if (const Feature* sk = m_doc.find(f->sketchId)) {
                 Polygon2 outer;
                 std::vector<Polygon2> holes;
-                if (regionFor(*sk, f->shapeId, outer, holes)) {
+                if (featureRegion(*sk, *f, outer, holes)) {
                     Vector2 c{};
                     for (Vector2 q : outer) c = Vector2Add(c, q);
                     c = Vector2Scale(c, 1.0f / outer.size());
