@@ -1,0 +1,454 @@
+// Selecting things in the 3D view: clicking bodies, dragging a box over several, the right-click
+// menu, and the export dialog that asks which bodies go into an STL or 3MF file.
+
+#include "App.h"
+#include "FileDialog.h"
+#include "SketchEdit.h"
+#include "StlExport.h"
+#include "Ui.h"
+
+#include "raymath.h"
+
+#include <algorithm>
+#include <cmath>
+
+using namespace ui;
+
+// ---------------------------------------------------------------------------
+// Picking
+// ---------------------------------------------------------------------------
+int App::pickBody() const {
+    if (m_build.empty || m_parts.empty()) return -1;
+    Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
+    float best = 1e30f;
+    int out = -1;
+    for (size_t b = 0; b < m_build.bodyIds.size() && b < m_build.bodyTris.size(); b++) {
+        int id = m_build.bodyIds[b];
+        if (m_hiddenBodies.count(id)) continue;
+        // the ray moved into the body's own frame instead of moving every triangle (bodies only
+        // turn and shift, so distances stay the same)
+        Matrix inv = MatrixInvert(motionMatrix(id));
+        Vector3 o = Vector3Transform(ray.position, inv);
+        Vector3 e = Vector3Transform(Vector3Add(ray.position, ray.direction), inv);
+        Ray r = {o, Vector3Normalize(Vector3Subtract(e, o))};
+        for (size_t k = m_build.bodyTris[b].first; k < m_build.bodyTris[b].second; k++) {
+            const Triangle3& t = m_build.tris[k];
+            RayCollision c = GetRayCollisionTriangle(r, t.a, t.b, t.c);
+            if (!c.hit) c = GetRayCollisionTriangle(r, t.a, t.c, t.b);
+            if (!c.hit || c.distance >= best) continue;
+            if (m_section) {  // the cut-away half can't be clicked
+                Vector4 pl = sectionPlane();
+                Vector3 p = Vector3Transform(c.point, motionMatrix(id));
+                if (p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f) continue;
+            }
+            best = c.distance;
+            out = id;
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Box selection: drag over empty space. Left to right picks what is completely inside the box
+// (solid blue frame), right to left also what the box only touches (dashed green frame).
+// ---------------------------------------------------------------------------
+void App::updateBoxSelect() {
+    Vector2 m = GetMousePosition();
+    if (m_boxPending && !m_boxSel && Vector2Distance(m, m_boxStart) > 5) m_boxSel = true;
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) return;
+    // released
+    bool wasBox = m_boxSel, wasPending = m_boxPending;
+    m_boxPending = m_boxSel = false;
+    if (wasBox) { finishBoxSelect(m); return; }
+    if (!wasPending || m_mode != Mode::Model) return;
+    // a plain click in the model: the body under the mouse, or a sketch shape, or nothing
+    bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    int body = pickBody();
+    int sk, sh;
+    bool onSketch = pickProfileUnderMouse(sk, sh);
+    m_bodyPanel = false;
+    if (body >= 0) {
+        if (add) { if (!m_selBodies.erase(body)) m_selBodies.insert(body); }
+        else m_selBodies = {body};
+        m_selectedBody = body;
+        m_selectedFeature = -1;
+    } else if (onSketch) {
+        m_selectedFeature = sk;
+        if (!add) m_selBodies.clear();
+    } else if (!add) {
+        m_selBodies.clear();
+        m_selectedFeature = -1;
+    }
+}
+
+void App::finishBoxSelect(Vector2 end) {
+    Rectangle box = {std::min(m_boxStart.x, end.x), std::min(m_boxStart.y, end.y), std::fabs(end.x - m_boxStart.x), std::fabs(end.y - m_boxStart.y)};
+    bool crossing = end.x < m_boxStart.x;
+    bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    const Camera& cam = m_orbit.camera();
+    Vector3 fwd = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    auto inside = [&](Vector3 p) {
+        if (Vector3DotProduct(Vector3Subtract(p, cam.position), fwd) <= 0) return false;  // behind the camera
+        return CheckCollisionPointRec(ui::toScreen(p, cam), box);
+    };
+    // does a set of points count: all of them inside (window) or any of them (crossing)
+    auto pick = [&](const std::vector<Vector3>& pts) {
+        if (pts.empty()) return false;
+        int in = 0;
+        for (Vector3 p : pts) in += inside(p) ? 1 : 0;
+        return crossing ? in > 0 : in == (int)pts.size();
+    };
+    if (m_mode == Mode::Sketch) {
+        Feature* sk = currentSketch();
+        if (!sk) return;
+        if (!add) m_selShapes.clear();
+        for (const Shape& s : sk->shapes) {
+            std::vector<Vector3> pts;
+            for (const Polygon2& l : shapeLoops(s, sk->shapes))
+                for (Vector2 p : l) pts.push_back(sk->plane.to3D(p));
+            if (pick(pts)) m_selShapes.insert(s.id);
+        }
+        m_selectedShape = m_selShapes.empty() ? -1 : *m_selShapes.begin();
+        if (!m_selShapes.empty()) message(std::to_string(m_selShapes.size()) + " shape(s) selected: Del deletes them, drag one to move them all");
+        return;
+    }
+    if (m_mode != Mode::Model) return;
+    if (!add) m_selBodies.clear();
+    m_selectedFeature = -1;
+    m_bodyPanel = false;
+    for (size_t b = 0; b < m_build.bodyIds.size() && b < m_build.bodyTris.size(); b++) {
+        int id = m_build.bodyIds[b];
+        if (m_hiddenBodies.count(id)) continue;
+        auto [a, z] = m_build.bodyTris[b];
+        size_t n = z - a, step = std::max<size_t>(1, n / 1500);  // enough corners to judge by
+        Matrix mm = motionMatrix(id);
+        std::vector<Vector3> pts;
+        for (size_t k = a; k < z; k += step) {
+            const Triangle3& t = m_build.tris[k];
+            for (Vector3 v : {t.a, t.b, t.c}) pts.push_back(Vector3Transform(v, mm));
+        }
+        if (pick(pts)) m_selBodies.insert(id);
+    }
+    if (!m_selBodies.empty()) m_selectedBody = *m_selBodies.begin();
+    message(m_selBodies.empty() ? std::string("Nothing inside the box") : std::to_string(m_selBodies.size()) + " body(s) selected. Right-click for what you can do with them.");
+}
+
+void App::drawBoxSelect() const {
+    if (!m_boxSel) return;
+    Vector2 m = GetMousePosition();
+    Rectangle r = {std::min(m_boxStart.x, m.x), std::min(m_boxStart.y, m.y), std::fabs(m.x - m_boxStart.x), std::fabs(m.y - m_boxStart.y)};
+    bool crossing = m.x < m_boxStart.x;
+    Color c = crossing ? Color{80, 200, 110, 255} : Color{70, 150, 255, 255};
+    DrawRectangleRec(r, Fade(c, 0.12f));
+    if (!crossing) {
+        DrawRectangleLinesEx(r, 1.0f, c);
+    } else {  // dashed: "touching is enough"
+        auto dash = [&](Vector2 a, Vector2 b) {
+            float len = Vector2Distance(a, b);
+            for (float t = 0; t < len; t += 8) DrawLineV(Vector2Lerp(a, b, t / len), Vector2Lerp(a, b, std::min(len, t + 4) / len), c);
+        };
+        Vector2 p0 = {r.x, r.y}, p1 = {r.x + r.width, r.y}, p2 = {r.x + r.width, r.y + r.height}, p3 = {r.x, r.y + r.height};
+        dash(p0, p1); dash(p1, p2); dash(p3, p2); dash(p0, p3);
+    }
+    const char* hint = crossing ? "touching" : "inside";
+    ui::text(hint, r.x + r.width + 6, r.y + r.height + 4, 12, c);
+}
+
+// ---------------------------------------------------------------------------
+// Right-click menu: what you can do with what is selected (or with the view, when nothing is)
+// ---------------------------------------------------------------------------
+void App::openContextMenu() {
+    m_menuItems.clear();
+    auto item = [&](int id, Icon ic, const std::string& label, const std::string& key = "", bool enabled = true, bool active = false) {
+        m_menuItems.push_back({id, ic, label, key, enabled, active});
+    };
+    if (m_mode == Mode::Sketch) {
+        bool any = m_selectedShape >= 0 || !m_selShapes.empty();
+        int n = (int)m_selShapes.size();
+        if (any) {
+            item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
+            item(5041, Icon::Offset, "Copy", "Ctrl+C", m_selectedShape >= 0);
+            item(5042, Icon::Offset, "Offset", "G", m_selectedShape >= 0);
+            item(5043, Icon::Mirror, "Mirror", "I", m_selectedShape >= 0);
+            item(5044, Icon::Line, "Construction on / off", "X", m_selectedShape >= 0);
+        }
+        item(5047, Icon::Select, "Select all shapes", "Ctrl+A");
+        item(5046, Icon::LookAt, "Look at the sketch");
+        item(5045, Icon::Finish, "Finish sketch", "Enter");
+    } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
+        int n = (int)m_selBodies.size();
+        std::string what = n == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(n) + " bodies";
+        item(-5, Icon::Body, what, "", false);
+        item(5001, Icon::EyeOff, "Hide");
+        item(5002, Icon::Eye, "Show only " + std::string(n == 1 ? "this" : "these"));
+        item(5003, Icon::Eye, "Show all bodies", "", !m_hiddenBodies.empty());
+        item(5004, Icon::Export, "Export selected as STL...");
+        item(5005, Icon::Export, "Export selected as 3MF...");
+        item(5006, Icon::Paint, "Colour...");
+        item(5007, Icon::Params, "Name and properties", "", n == 1);
+        item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", m_build.bodyIds.size() > 1);
+        item(5009, Icon::Revolve, "Turn joint", "", m_build.bodyIds.size() > 1);
+        item(5010, Icon::Move, "Slider joint", "", m_build.bodyIds.size() > 1);
+        item(5013, Icon::Select, "Clear selection", "Esc");
+    } else if (m_mode == Mode::Model && m_selectedFeature >= 0) {
+        const Feature* f = m_doc.find(m_selectedFeature);
+        if (!f) return;
+        item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : Icon::Extrude, f->name, "", false);
+        item(5020, Icon::Params, f->type == FeatureType::Sketch ? "Edit sketch" : "Edit", "Enter");
+        if (f->type == FeatureType::Joint && f->motion) {
+            item(5024, Icon::Motion, m_motionPlaying && m_motionOnly == f->id ? "Stop playing" : "Play this joint");
+            item(5025, Icon::Motion, "Motion study");
+        }
+        if (f->type == FeatureType::Sketch) item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show sketch" : "Hide sketch");
+        item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
+        item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
+        item(5023, Icon::Delete, "Delete", "Del");
+    } else if (m_mode == Mode::Model) {
+        item(5032, Icon::Select, "Select all bodies", "Ctrl+A", !m_build.bodyIds.empty());
+        item(5033, Icon::Eye, "Show all bodies", "", !m_hiddenBodies.empty());
+        item(5030, Icon::Fit, "Fit view", "F");
+        item(5031, Icon::Home, "Home view", "0");
+        item(5034, Icon::Motion, "Motion study");
+        item(5035, Icon::Section, m_section ? "Close section view" : "Section view", "", true, m_section);
+        item(5036, Icon::XRay, m_xray ? "Solid view" : "See-through (X-ray)", "", true, m_xray);
+        item(5037, Icon::Sketch, "New sketch", "K");
+    } else {
+        item(5038, Icon::Finish, m_mode == Mode::EditFeature ? "OK (finish editing)" : "Done", "Enter");
+    }
+    m_menuOpen = 93;
+    m_ctxPos = GetMousePosition();
+    m_menuRect.x = m_ctxPos.x;
+}
+
+void App::runContextPick(int id) {
+    switch (id) {
+    // sketch
+    case 5040:
+        if (!m_selShapes.empty()) m_selShapes.insert(m_selectedShape >= 0 ? m_selectedShape : *m_selShapes.begin());
+        deleteSelectedShape();
+        break;
+    case 5041: copyShape(); break;
+    case 5042: offsetSelectedShape(); break;
+    case 5043: startSketchMirror(); break;
+    case 5044: toggleConstruction(); break;
+    case 5045: finishSketch(); break;
+    case 5046: if (Feature* sk = currentSketch()) lookAt(sk->plane); break;
+    case 5047:
+        if (Feature* sk = currentSketch()) {
+            m_selShapes.clear();
+            for (const Shape& s : sk->shapes) m_selShapes.insert(s.id);
+            m_selectedShape = m_selShapes.empty() ? -1 : *m_selShapes.begin();
+        }
+        break;
+    // bodies
+    case 5001: for (int b : m_selBodies) m_hiddenBodies.insert(b); m_selBodies.clear(); break;
+    case 5002:
+        m_hiddenBodies.clear();
+        for (int b : m_build.bodyIds)
+            if (!m_selBodies.count(b)) m_hiddenBodies.insert(b);
+        break;
+    case 5003: case 5033: m_hiddenBodies.clear(); break;
+    case 5004: openExportDialog(0); break;
+    case 5005: openExportDialog(1); break;
+    case 5006:
+        if (!m_selBodies.empty()) m_selectedBody = *m_selBodies.begin();
+        m_colorPicker = true;
+        break;
+    case 5007:
+        if (!m_selBodies.empty()) m_selectedBody = *m_selBodies.begin();
+        m_bodyPanel = true;
+        break;
+    case 5008: startJoint(3); break;
+    case 5009: startJoint(1); break;
+    case 5010: startJoint(2); break;
+    case 5013: m_selBodies.clear(); break;
+    // a feature from the timeline or the browser
+    case 5020:
+        if (const Feature* f = m_doc.find(m_selectedFeature)) {
+            if (f->type == FeatureType::Sketch) editSketch(f->id);
+            else editFeature(f->id);
+        }
+        break;
+    case 5021:
+        if (m_doc.find(m_selectedFeature)) {
+            beginChange();
+            Feature* t = m_doc.find(m_selectedFeature);
+            t->suppressed = !t->suppressed;
+            message(t->name + (t->suppressed ? " switched off (suppressed)" : " switched back on"));
+            rebuild();
+        }
+        break;
+    case 5022: duplicateFeature(m_selectedFeature); break;
+    case 5023: deleteFeature(m_selectedFeature); break;
+    case 5024: {
+        bool playing = m_motionPlaying && m_motionOnly == m_selectedFeature;
+        m_motionPlaying = !playing;
+        m_motionOnly = m_selectedFeature;
+        m_studyTime = 0;
+        m_jointValues.clear();
+        break;
+    }
+    case 5025: case 5034: openMotionStudy(true); break;
+    case 5026:
+        if (Feature* f = m_doc.find(m_selectedFeature)) { f->hidden = !f->hidden; m_dirty = true; updateTitle(); }
+        break;
+    // the view
+    case 5030: fitView(); break;
+    case 5031: setStandardView(0); break;
+    case 5032: m_selBodies.clear(); for (int b : m_build.bodyIds) if (!m_hiddenBodies.count(b)) m_selBodies.insert(b); break;
+    case 5035: m_section = !m_section; break;
+    case 5036: m_xray = !m_xray; break;
+    case 5037: startSketch(); break;
+    case 5038:
+        if (m_mode == Mode::EditFeature) finishFeature(true);
+        else enterModel();
+        break;
+    default: break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Export dialog: tick the bodies that go into the file, pick how, then choose where to save
+// ---------------------------------------------------------------------------
+void App::openExportDialog(int format) {
+    if (m_build.empty) { message("Nothing to export yet: extrude something first"); return; }
+    m_exportFormat = format;
+    m_exportBodies.clear();
+    if (!m_selBodies.empty()) m_exportBodies = m_selBodies;  // what is selected, or else every body you can see
+    else
+        for (int b : m_build.bodyIds)
+            if (!m_hiddenBodies.count(b)) m_exportBodies.insert(b);
+    if (m_exportBodies.empty())
+        for (int b : m_build.bodyIds) m_exportBodies.insert(b);
+    m_exportOpen = true;
+    m_menuOpen = -1;
+}
+
+void App::drawExportDialog() {
+    if (!m_exportOpen) return;
+    if (IsKeyPressed(KEY_ESCAPE)) { m_exportOpen = false; return; }
+    const float rowH = 26;
+    size_t n = m_build.bodyIds.size();
+    float w = 400, listH = rowH * std::min<size_t>(n, 10);
+    float h = 34 + 28 + listH + 12 + (m_exportFormat == 0 ? 3 * 26 + 30 : 40) + 48;
+    float x = std::round((screenW() - w) / 2), y = std::round(std::max((float)kToolbarH + 20, (screenH() - h) / 2 - 40));
+    Rectangle r = {x, y, w, h};
+    m_dialogRect = r;  // keeps clicks out of the 3D view
+    DrawRectangle((int)x + 3, (int)y + 4, (int)w, (int)h, col::shadow);
+    DrawRectangleRec(r, col::dialog);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "Export STL" : "Export 3MF");
+    Vector2 m = GetMousePosition();
+    if (CheckCollisionPointRec(m, r) && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) m_mouseUsed = true;
+    float cy = y + 34;
+    text("Bodies to export:", x + 12, cy + 4, 13, col::subtle);
+    if (button({x + w - 132, cy, 56, 22}, "All")) for (int b : m_build.bodyIds) m_exportBodies.insert(b);
+    if (button({x + w - 70, cy, 58, 22}, "None")) m_exportBodies.clear();
+    cy += 28;
+    Rectangle list = {x + 10, cy, w - 20, listH};
+    DrawRectangleRec(list, col::field);
+    bevel(list, true);
+    for (size_t i = 0; i < n && i < 10; i++) {
+        int id = m_build.bodyIds[i];
+        Rectangle row = {list.x + 2, cy + 1, list.width - 4, rowH - 2};
+        bool hover = CheckCollisionPointRec(m, row);
+        bool on = m_exportBodies.count(id) > 0;
+        if (hover) DrawRectangleRec(row, col::hover);
+        Rectangle cb = {row.x + 6, row.y + 6, 13, 13};
+        DrawRectangleRec(cb, col::dialog);
+        bevel(cb, true);
+        if (on) {
+            DrawLineEx({cb.x + 3, cb.y + 6.5f}, {cb.x + 5.5f, cb.y + 9.5f}, 1.8f, col::text);
+            DrawLineEx({cb.x + 5.5f, cb.y + 9.5f}, {cb.x + 10, cb.y + 3}, 1.8f, col::text);
+        }
+        Color bc = m_doc.bodyColor(id);
+        DrawRectangleRec({row.x + 26, row.y + 6, 13, 13}, bc.a ? bc : col::part);
+        DrawRectangleLinesEx({row.x + 26, row.y + 6, 13, 13}, 1.0f, col::border);
+        text(m_doc.bodyName(id), row.x + 46, row.y + 5, 13, on ? col::text : col::subtle);
+        std::string info = std::to_string(m_build.bodyTris[i].second - m_build.bodyTris[i].first) + " tri" + (m_hiddenBodies.count(id) ? ", hidden" : "");
+        text(info, row.x + row.width - textWidth(info, 12) - 8, row.y + 6, 12, col::faint);
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { if (on) m_exportBodies.erase(id); else m_exportBodies.insert(id); }
+        cy += rowH;
+    }
+    if (n > 10) text("(first 10 bodies shown)", x + 12, cy - 2, 11, col::faint);
+    cy = list.y + listH + 12;
+    if (m_exportFormat == 0) {
+        static const char* modes[3] = {"One STL file with all ticked bodies", "One STL file per body", "One file, laid out side by side for printing"};
+        for (int k = 0; k < 3; k++) {
+            Rectangle rr = {x + 12, cy, w - 24, 24};
+            bool hover = CheckCollisionPointRec(m, rr);
+            DrawCircleV({rr.x + 8, rr.y + 12}, 6, col::field);
+            DrawCircleLinesV({rr.x + 8, rr.y + 12}, 6, col::border);
+            if (m_exportSplit == k) DrawCircleV({rr.x + 8, rr.y + 12}, 3, col::accent);
+            text(modes[k], rr.x + 22, rr.y + 5, 13, hover ? col::text : (m_exportSplit == k ? col::text : col::subtle));
+            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_exportSplit = k;
+            cy += 26;
+        }
+        text("STL has no units or colours: slicers read it as mm.", x + 12, cy + 4, 12, col::faint);
+        cy += 30;
+    } else {
+        text("Each body becomes its own object with its colour,", x + 12, cy + 2, 12, col::faint);
+        text("so the slicer can set them up one by one.", x + 12, cy + 18, 12, col::faint);
+        cy += 40;
+    }
+    int count = (int)m_exportBodies.size();
+    std::string go = count ? "Export " + std::to_string(count) + " bod" + (count == 1 ? "y..." : "ies...") : "Tick a body first";
+    if (button({x + w - 230, y + h - 38, 130, 28}, go.c_str(), false, count > 0)) { runExport(); return; }
+    if (button({x + w - 92, y + h - 38, 80, 28}, "Cancel")) m_exportOpen = false;
+}
+
+void App::runExport() {
+    m_exportOpen = false;
+    // the build cut down to the ticked bodies
+    BuildResult part;
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
+        int id = m_build.bodyIds[i];
+        if (!m_exportBodies.count(id)) continue;
+        auto [a, b] = m_build.bodyTris[i];
+        size_t start = part.tris.size();
+        part.tris.insert(part.tris.end(), m_build.tris.begin() + a, m_build.tris.begin() + b);
+        part.bodyIds.push_back(id);
+        part.bodyTris.push_back({start, part.tris.size()});
+    }
+    if (part.tris.empty()) { message("The ticked bodies are empty"); return; }
+    std::string base = "part";
+    if (!m_path.empty()) {
+        size_t slash = m_path.find_last_of("/\\");
+        std::string name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
+        size_t dot = name.find_last_of('.');
+        base = dot == std::string::npos ? name : name.substr(0, dot);
+    }
+    if (m_exportBodies.size() == 1 && m_build.bodyIds.size() > 1) base += "_" + m_doc.bodyName(*m_exportBodies.begin());
+    for (char& c : base)
+        if (c == ' ' || c == '/' || c == '\\' || c == ':') c = '_';
+    if (m_exportFormat == 1) {
+        std::string path = saveFileDialog("3MF file", "3mf", base + ".3mf");
+        if (path.empty()) return;
+        std::vector<MfBody> all = mfBodies(), keep;
+        for (size_t i = 0; i < all.size() && i < m_build.bodyIds.size(); i++)
+            if (m_exportBodies.count(m_build.bodyIds[i])) keep.push_back(all[i]);
+        if (write3mf(path, keep)) message("Exported " + std::to_string(keep.size()) + " body(s) to " + path);
+        else message("Could not write " + path);
+        return;
+    }
+    if (m_exportSplit == 1) {
+        std::string path = saveFileDialog("STL files (one per body)", "stl", base + ".stl");
+        if (path.empty()) return;
+        if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
+        int written = 0;
+        for (size_t i = 0; i < part.bodyIds.size(); i++) {
+            std::string nm = m_doc.bodyName(part.bodyIds[i]);
+            for (char& c : nm)
+                if (c == ' ' || c == '/' || c == '\\' || c == ':') c = '_';
+            std::vector<Triangle3> tris(part.tris.begin() + part.bodyTris[i].first, part.tris.begin() + part.bodyTris[i].second);
+            if (writeStl(path + "_" + nm + ".stl", tris)) written++;
+        }
+        message("Exported " + std::to_string(written) + " STL file(s) next to " + path);
+        return;
+    }
+    std::string path = saveFileDialog(m_exportSplit == 2 ? "STL file (laid out for printing)" : "STL file", "stl", base + (m_exportSplit == 2 ? "_plate.stl" : ".stl"));
+    if (path.empty()) return;
+    std::vector<Triangle3> tris = m_exportSplit == 2 ? layoutForPrint(part) : part.tris;
+    if (writeStl(path, tris)) message("Exported " + std::to_string(part.bodyIds.size()) + " body(s) to " + path);
+    else message("Could not write " + path);
+}

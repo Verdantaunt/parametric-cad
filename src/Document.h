@@ -220,6 +220,9 @@ struct Feature {
     float   hingeAngle = 0;
     int     linkJoint = -1;
     float   linkRatio = 1;
+    // Joint "as built": the body stays where it was modelled (no snapping face onto face); the joint
+    // only says how it moves. Turn: about the second face's normal through its centre. Slide: along it.
+    bool    asBuilt = false;
     bool    keepTool = false;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern

@@ -355,7 +355,7 @@ void App::openMotionStudy(bool open) {
     m_jointSpeeds.clear();
     m_studyNote.clear();
     if (!open) return;
-    if (movingJoints(m_doc, m_build).empty()) message("No moving joints yet: edit a joint and set Motion to Turn, Slide or Hinge");
+    m_designTab = 2;  // the SIMULATE tab has the Play / Gravity buttons
 }
 
 void App::ensureMotionLimits() {
@@ -552,6 +552,7 @@ bool App::mouseInViewport() const {
     if (ui::theme.floatingBrowser && CheckCollisionPointRec(m, m_browserRect)) return false;
     if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
     if (m_menuOpen >= 0) return false;  // a click closes the menu first
+    if (m_exportOpen) return false;     // the export dialog waits for an answer
     if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
     if (m_historyOpen && CheckCollisionPointRec(m, m_historyRect)) return false;
     Rectangle cube = cubeRect();
@@ -584,7 +585,9 @@ void App::updateTitle() {
         size_t slash = m_path.find_last_of("/\\");
         name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
     }
-    std::string title = "ParametricCAD - " + name + (m_dirty ? " *" : "");
+    std::string ver = upd::currentVersion();
+    if (!ver.empty() && ver[0] >= '0' && ver[0] <= '9') ver = "v" + ver;
+    std::string title = "ParametricCAD " + ver + " - " + name + (m_dirty ? " *" : "");
     SetWindowTitle(title.c_str());
 }
 
@@ -820,6 +823,9 @@ void App::openExample(int n) {
     m_path.clear();
     m_dirty = false;
     m_selectedFeature = -1;
+    m_selBodies.clear();
+    m_hiddenBodies.clear();
+    openMotionStudy(false);
     enterModel();
     rebuild();
     fitView();
@@ -1018,6 +1024,7 @@ void App::enterModel() {
     m_mode = Mode::Model;
     m_sketchId = m_featureId = -1;
     m_selectedShape = -1;
+    m_selShapes.clear();
     m_focusField = -1;
     m_measurePts.clear();
 }
@@ -1362,7 +1369,7 @@ Vector3 App::faceCentre(const BuildResult& b, int tri) {
     return area > 0 ? Vector3Scale(sum, 1 / area) : T[tri].a;
 }
 
-void App::startJoint() {
+void App::startJoint(int motion) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.bodyIds.size() < 2) { message("A joint needs two bodies. Extrude with Body set to New body first"); return; }
     enterModel();
@@ -1373,6 +1380,18 @@ void App::startJoint() {
     f.name     = m_doc.newName(f.type);
     f.distance = 0;
     f.angle    = 0;
+    f.motion   = motion;
+    // a name that says what kind of joint it is: Hinge1, Turn2...
+    static const char* kinds[4] = {"Joint", "Turn", "Slider", "Hinge"};
+    if (motion > 0 && motion <= 3) {
+        int n = 1;
+        for (const Feature& o : m_doc.features)
+            if (o.type == FeatureType::Joint && o.motion == motion) n++;
+        f.name = kinds[motion] + std::to_string(n);
+    }
+    if (motion == 1) { f.motionMin = 0; f.motionMax = 90; }
+    if (motion == 2) { f.motionMin = 0; f.motionMax = 20; }
+    if (motion == 3) { f.motionMin = 0; f.motionMax = 110; }
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id);
     rebuild();
@@ -2033,6 +2052,20 @@ void App::sketchClick() {
                     for (Vector2 p : moving)
                         if (Vector2Distance(o.pts[i], p) < 1e-3f) { m_dragFollow.push_back({o.id, (int)i}); break; }
             }
+        }
+        bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+        if (m_selectedShape < 0) {
+            // empty space: drag a box over several shapes
+            if (!add) m_selShapes.clear();
+            m_boxPending = true;
+            m_boxStart = GetMousePosition();
+            return;
+        }
+        if (add) {  // Shift/Ctrl click: add to (or take out of) the group
+            if (m_selShapes.empty() && m_selectedShape >= 0) m_selShapes.insert(m_selectedShape);
+            else if (!m_selShapes.erase(m_selectedShape)) m_selShapes.insert(m_selectedShape);
+        } else if (!m_selShapes.count(m_selectedShape) || m_dragPoint >= 0) {
+            m_selShapes.clear();
         }
         if (m_selectedShape >= 0) {
             // Start dragging (undo is recorded once it actually moves).
@@ -2974,15 +3007,20 @@ void App::startPaste() {
 
 void App::deleteSelectedShape() {
     Feature* sk = currentSketch();
-    if (!sk || m_selectedShape < 0) return;
+    std::set<int> gone = m_selShapes;
+    if (m_selectedShape >= 0) gone.insert(m_selectedShape);
+    if (!sk || gone.empty()) return;
     beginChange();
     sk = currentSketch();
-    for (size_t i = 0; i < sk->shapes.size(); i++)
-        if (sk->shapes[i].id == m_selectedShape) { sk->shapes.erase(sk->shapes.begin() + i); break; }
-    for (size_t i = 0; i < sk->dims.size();)  // dimensions to or from it go too
-        if (sk->dims[i].shapeA == m_selectedShape || sk->dims[i].shapeB == m_selectedShape) sk->dims.erase(sk->dims.begin() + i);
+    for (size_t i = 0; i < sk->shapes.size();)
+        if (gone.count(sk->shapes[i].id)) sk->shapes.erase(sk->shapes.begin() + i);
         else i++;
+    for (size_t i = 0; i < sk->dims.size();)  // dimensions to or from them go too
+        if (gone.count(sk->dims[i].shapeA) || gone.count(sk->dims[i].shapeB)) sk->dims.erase(sk->dims.begin() + i);
+        else i++;
+    if (gone.size() > 1) message("Deleted " + std::to_string(gone.size()) + " shapes");
     m_selectedShape = -1;
+    m_selShapes.clear();
     rebuild();
 }
 
@@ -2992,9 +3030,21 @@ void App::deleteSelectedShape() {
 void App::updateHover() {
     m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = -1;
     m_measureHoverValid = false;
-    if (!mouseInViewport()) return;
+    if (!mouseInViewport()) { m_hoverBody = -1; return; }
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
 
+    if (m_mode == Mode::Model && !m_boxSel) {
+        // only worked out again when something changed (it tests every triangle)
+        static Vector2 s_lastMouse{-1, -1};
+        static int s_lastBuild = -1;
+        Vector2 mm = GetMousePosition();
+        if (mm.x != s_lastMouse.x || mm.y != s_lastMouse.y || s_lastBuild != m_buildCount || m_studyOpen || m_motionPlaying ||
+            IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || GetMouseWheelMove() != 0) {
+            m_hoverBody = pickBody();
+            s_lastMouse = mm;
+            s_lastBuild = m_buildCount;
+        }
+    }
     switch (m_mode) {
     case Mode::PickPlane: {
         float best = 1e30f;
@@ -3215,13 +3265,11 @@ void App::updateHover() {
 
 void App::handleViewportClick() {
     switch (m_mode) {
-    case Mode::Model: {
-        // Clicking a shape of a visible sketch selects that sketch in the timeline.
-        int sk, sh;
-        m_selectedFeature = pickProfileUnderMouse(sk, sh) ? sk : -1;
-        m_bodyPanel = false;
+    case Mode::Model:
+        // a click (on release) picks the body or sketch under the mouse; a drag becomes a box
+        m_boxPending = true;
+        m_boxStart = GetMousePosition();
         break;
-    }
     case Mode::PickPlane:
         if (m_hoverPlane == 0) createSketch(topPlane(), "Top");
         else if (m_hoverPlane == 1) createSketch(frontPlane(), "Front");
@@ -3460,7 +3508,9 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_S)) saveDocument(shift);
         if (IsKeyPressed(KEY_O)) openDocument();
         if (IsKeyPressed(KEY_N)) newDocument();
-        if (IsKeyPressed(KEY_E)) exportStl();
+        if (IsKeyPressed(KEY_E)) openExportDialog(0);
+        if (IsKeyPressed(KEY_A) && m_mode == Mode::Model) runContextPick(5032);
+        if (IsKeyPressed(KEY_A) && m_mode == Mode::Sketch) runContextPick(5047);
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_C)) copyShape();
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_V)) startPaste();
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_D)) { copyShape(); startPaste(); }
@@ -3516,11 +3566,12 @@ void App::handleShortcuts() {
     if (esc) {
         if (m_mode == Mode::Sketch) {
             if (m_tool != SketchTool::Select) setSketchTool(SketchTool::Select);
-            else if (m_selectedShape >= 0) m_selectedShape = -1;
+            else if (m_selectedShape >= 0 || !m_selShapes.empty()) { m_selectedShape = -1; m_selShapes.clear(); }
             else finishSketch();
         } else if (m_mode == Mode::Model) {
             m_selectedFeature = -1;
             m_bodyPanel = false;
+            m_selBodies.clear();
         } else {
             enterModel();
         }
@@ -3625,6 +3676,8 @@ void App::frame() {
                         } else {
                             translateShape(s, d);
                         }
+                    } else if (m_dragPoint < 0 && m_selShapes.count(s.id)) {
+                        translateShape(s, d);  // the rest of a box-selected group comes along
                     }
                     for (auto [id, i] : m_dragFollow)
                         if (s.id == id && i < (int)s.pts.size()) s.pts[i] = Vector2Add(s.pts[i], d);
@@ -3674,6 +3727,32 @@ void App::frame() {
     if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !onArrow) {
         if (m_focusField >= 0 && m_mode != Mode::EditFeature) m_focusField = -1;
         handleViewportClick();
+    }
+    if (m_boxPending) updateBoxSelect();
+    // Right button: dragging orbits the view, a click without moving opens the menu
+    if (inView && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+        m_rightArmed = true;
+        m_rightMoved = false;
+        m_rightDown = GetMousePosition();
+    }
+    if (m_rightArmed) {
+        if (Vector2Distance(GetMousePosition(), m_rightDown) > 4) m_rightMoved = true;
+        if (!IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+            m_rightArmed = false;
+            if (!m_rightMoved && !m_drawingWs) {
+                if (m_mode == Mode::Model) {
+                    // right-clicking a body picks it first (unless it is already in the selection)
+                    int b = pickBody();
+                    if (b >= 0 && !m_selBodies.count(b)) { m_selBodies = {b}; m_selectedBody = b; m_selectedFeature = -1; }
+                    if (b >= 0) m_selectedFeature = -1;  // (on empty space the selection stays: the menu is for it)
+                } else if (m_mode == Mode::Sketch && m_tool == SketchTool::Select && m_hoverShape >= 0 &&
+                           m_hoverShape != m_selectedShape && !m_selShapes.count(m_hoverShape)) {
+                    m_selectedShape = m_hoverShape;
+                    m_selShapes.clear();
+                }
+                openContextMenu();
+            }
+        }
     }
     if (m_drawingWs) drawingInput();
     draw();

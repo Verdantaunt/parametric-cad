@@ -4,6 +4,39 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.18.0
+
+Joints, hinges and the motion study are easy to find now, and selecting things works like in other CAD programs.
+
+- **More tabs.** Next to **SOLID**: **ASSEMBLE** (joints, print-in-place parts, move/combine bodies, exploded view),
+  **SIMULATE** (motion study, Play, Gravity, Reset, Contact, collisions), **INSPECT** (measure, section, X-ray,
+  overhang, thin walls) and **MAKE** (STL, 3MF, print layout, pictures, drawing).
+- **Joints in their own group.** **JOINTS** on the SOLID tab has **Joint**, **Hinge** and **Motion** (Turn and
+  Slider are in its drop-down list); the ASSEMBLE and SIMULATE tabs have all four as buttons. Hinge, Turn and Slider
+  start a joint with that motion already set, and the dialog walks you through the clicks.
+- **"As built" joints.** New *Placing: As built* in the joint dialog: the part stays where you modelled it and the
+  joint only says how it moves. Handy when the parts are already in place.
+- **The print-in-place hinge now moves.** Its leaves come with a hinge joint, so it opens in the motion study.
+- **How to simulate.** The motion study opens from SIMULATE, from JOINTS, from the browser and from the right-click
+  menu. With nothing that moves yet it explains the three steps and has buttons for them (or opens the robot arm).
+- **Version next to the name** at the top right (and in the window title), so you can see which one you run.
+- **Click bodies in the 3D view** to select them (bright blue, with blue edges); `Shift`/`Ctrl`-click adds more.
+  `Esc` clears, `Ctrl+A` selects all.
+- **Drag a box** over empty space to select several things: left to right picks what is completely inside, right to
+  left also what it only touches. Works for bodies, and for shapes in a sketch (then `Del` deletes them all and
+  dragging one moves them all).
+- **Right-click menu** in the 3D view, the browser and the timeline: hide, show only, export the selected bodies,
+  colour, add a hinge/turn/slider, edit, switch off, duplicate, delete, play a joint, view options...
+- **Model browser** lists the **Joints** (with what kind they are, tick box to switch one off) and the **Motion**
+  study with where every joint stands. Folders fold away (Origin and long sketch lists start folded) and the tree
+  scrolls when it gets long.
+- **Export picks the bodies first.** STL and 3MF (and `Ctrl+E`) open a window: tick the bodies to export (the
+  selected ones are ticked), then one STL, one STL per body, or laid out side by side for printing.
+- **New examples, the small ones are gone from the menu:** *Robot arm* (four turn joints in a chain),
+  *Gear train with crank* (one driven joint, three linked gears), *Cabinet* (drawer slider, two door hinges and a
+  latch that turns on a door) and *Tower crane* (slewing tower, tipping jib, trolley on a slider). The showcase
+  gearbox and rocket, the bolt and nut and the print-in-place hinge stay.
+
 ## v1.17.0
 
 - **Technical drawings.** New **DRAWING** workspace (workspace menu, top left): the part on a paper sheet (A4, A3, A2)

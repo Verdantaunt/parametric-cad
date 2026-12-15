@@ -1910,6 +1910,12 @@ BuildResult buildModel(const Document& original) {
             }
             r.jointFaces[f.id] = {g.edges[0].a, g.edges[1].a};
             manifold::mat3x4 m = jointTransform(g);
+            if (f.asBuilt) {  // stays where it was modelled
+                m = manifold::mat3x4();
+                for (int q = 0; q < 3; q++)
+                    for (int rr = 0; rr < 3; rr++) m[q][rr] = q == rr ? 1 : 0;
+                m[3] = {0, 0, 0};
+            }
             Vector3 shift = Vector3Subtract(g.edges[1].a, f.edges[1].a);  // the face it sits on may have moved
             Vector3 ha = Vector3Add(f.hingeA, shift), hb = Vector3Add(f.hingeB, shift);
             bool hinge = f.motion == 3 && Vector3Distance(ha, hb) > 1e-4f;

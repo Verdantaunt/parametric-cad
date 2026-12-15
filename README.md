@@ -5,7 +5,7 @@ Learning project, written in C++ with [raylib](https://www.raylib.com/).
 
 ![A gearbox designed in ParametricCAD: base plate, meshing gears, knurled knob, threaded stud and nut](docs/hero.png)
 
-Every part below is a built-in example: open it from **Examples** in the start panel (or the CREATE drop-down list), then change any number and watch it rebuild.
+Every part below was made in the program. The bigger ones (gearbox, rocket, bolt and nut, hinge, and mechanisms like a robot arm, a gear train, a cabinet and a crane) are in **Examples** (folder button top left, or the start panel): open one, change any number and watch it rebuild, or play it on the **SIMULATE** tab.
 
 ![Twelve example parts: gearbox, rocket, gears, bolt and nut, twisted vase, knurled wheel, coin, hinge, Voronoi panel, swept horn, lofted bottle, spring](docs/gallery.png)
 
@@ -70,8 +70,9 @@ Change any number later and everything after it rebuilds.
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
 | Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
 | Combine | ribbon, MODIFY | Join, cut or intersect one body with another, and keep or use up the tool body. |
-| Joint | ribbon, MODIFY | Click a flat face of one body, then a face of another: the first body snaps onto it, centred, faces touching. Set a gap and a turn. Motion: **Turn**, **Slide** or **Hinge** (then click an edge for the hinge line). **Driven by** links it to another joint with a ratio. |
-| Motion study | ribbon, MODIFY | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Hinged box*, *Laptop*, *Pendulum*, *Drawer in a cabinet*, *Gears turning together*. |
+| Joint / Hinge / Turn / Slider | SOLID tab, JOINTS (all four on the ASSEMBLE tab) | Click a flat face of one body, then a face of another: the first body snaps onto it, centred, faces touching (or pick **As built** to leave it where it is). Set a gap and a turn. Hinge: then click an edge for the hinge line. **Driven by** links it to another joint with a ratio. |
+| Motion study | SIMULATE tab | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Robot arm*, *Gear train with crank*, *Cabinet*, *Tower crane*. |
+| Select | click / drag in the 3D view | Click a body to select it (`Shift`/`Ctrl` adds). Drag a box over empty space: left to right picks what is inside, right to left also what it touches. Right-click for a menu. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
@@ -105,7 +106,8 @@ Change any number later and everything after it rebuilds.
 | Standard views: iso / front / top / right | `0` / `1` / `2` / `3` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
 | New / Open / Save / Save as | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` (projects are `.pcad` files) |
-| Export STL for your slicer | `Ctrl+E` |
+| Export STL for your slicer (pick the bodies first) | `Ctrl+E` |
+| Select all bodies (or all shapes in a sketch) | `Ctrl+A` |
 | Version history: old versions and branches | `Ctrl+H` (every save is a version) |
 
 **Camera:** right drag = orbit, middle drag = pan, wheel = zoom.
@@ -259,6 +261,7 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 - [x] v1.15: motion study: hinge joints, parts ride along, motion links, contact stops, gravity
 - [x] v1.16: updates itself from GitHub releases
 - [x] v1.17: technical drawings: views with hidden lines, dimensions, title block, PDF and DXF
+- [x] v1.18: ASSEMBLE / SIMULATE / INSPECT / MAKE tabs, select in the 3D view, box select, right-click menu, export picks bodies, joints in the browser, mechanism examples
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 
@@ -280,6 +283,7 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/AppDraw.cpp` | Drawing the 3D view and the panels, plus the small UI widgets. |
 | `src/Drawing.*` | Technical drawings: views with hidden lines, layout, dimensions, title block, PDF and DXF writers. |
 | `src/AppDrawing.cpp` | The DRAWING workspace on screen: the sheet, its panel and the dimension tool. |
+| `src/AppSelect.cpp` | Selecting in the 3D view: clicking bodies, box select, the right-click menu, the export window. |
 | `src/Document.*` | The timeline: sketches, shapes, features, and the `.pcad` file format. |
 | `src/Modeler.*` | Rebuilds the solid from the timeline using [Manifold](https://github.com/elalish/manifold). |
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |

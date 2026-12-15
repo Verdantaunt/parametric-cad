@@ -257,7 +257,7 @@ int checkHingeMotion() {
 // pendulum swings under gravity.
 int checkMotionExamples() {
     int fails = 0;
-    for (int d = 28; d <= 32; d++) {
+    for (int d : {28, 29, 30, 31, 32, 33, 34, 35, 36, 21}) {
         Document doc = makeDemo(d);
         BuildResult r = buildModel(doc);
         std::string err;
@@ -292,6 +292,34 @@ int checkMotionExamples() {
         }
     }
     return fails;
+}
+
+// "As built" joints leave the parts where they were modelled (demo 33's arm is the same with or
+// without its joints), and the print-in-place hinge primitive comes with a hinge that lifts leaf B.
+int checkAsBuilt() {
+    Document doc = makeDemo(33), loose = doc;
+    loose.features.erase(std::remove_if(loose.features.begin(), loose.features.end(), [](const Feature& f) { return f.type == FeatureType::Joint; }), loose.features.end());
+    BuildResult a = buildModel(doc), b = buildModel(loose);
+    float off = a.tris.size() == b.tris.size() ? 0 : 1e9f;
+    for (size_t t = 0; t < a.tris.size() && off < 1e9f; t++) off = std::max(off, Vector3Distance(a.tris[t].a, b.tris[t].a));
+    bool ok1 = off < 1e-4f;
+    std::printf("%s %-24s parts moved %.5f mm by their joints (want 0)\n", ok1 ? "ok  " : "FAIL", "as-built-joints", off);
+    Document h;
+    addPrimitiveFeatures(h, 7, 1, -1);
+    BuildResult hr = buildModel(h);
+    std::vector<const Feature*> moving = movingJoints(h, hr);
+    float top = -1;
+    if (moving.size() == 1) {
+        int leafB = moving[0]->body;
+        for (size_t i = 0; i < hr.bodyIds.size(); i++)
+            if (hr.bodyIds[i] == leafB) {
+                Matrix m = bodyMotion(h, hr, leafB, {{moving[0]->id, 90.0f}});
+                for (size_t t = hr.bodyTris[i].first; t < hr.bodyTris[i].second; t++) top = std::max(top, Vector3Transform(hr.tris[t].a, m).y);
+            }
+    }
+    bool ok2 = moving.size() == 1 && top > 15;  // opened 90 degrees, the 15 mm leaf stands up
+    std::printf("%s %-24s %zu hinge joint(s), leaf B top at %.1f mm when opened 90 deg (want 1, over 15)\n", ok2 ? "ok  " : "FAIL", "hinge-part-joint", moving.size(), top);
+    return (ok1 ? 0 : 1) + (ok2 ? 0 : 1);
 }
 
 // Interference: the plug of demo 8 sits 8 mm into the box (20 x 20 x 8 = 3200 mm^3 shared), and
@@ -1942,6 +1970,7 @@ int runCheck(int argc, char** argv) {
     failures += checkJointMotion();
     failures += checkHingeMotion();
     failures += checkMotionExamples();
+    failures += checkAsBuilt();
     failures += checkInterference();
     failures += checkMeshImport();
     failures += checkSplitScale();
