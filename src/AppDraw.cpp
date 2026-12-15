@@ -833,6 +833,10 @@ void App::drawInterferencePanel() {
         lines.push_back({j->name + " hits " + m_doc.bodyName(h.otherBody) + " at " + fmt(h.value) + (j->motion == 1 ? "\xC2\xB0" : " mm"), kError});
     }
     if (anyMotion && m_motionHits.empty() && m_build.bodyIds.size() > 1) lines.push_back({"Moving joints run free, all the way.", kText});
+    for (const Gap& g : m_gaps)
+        lines.push_back({m_doc.bodyName(g.bodyA) + " and " + m_doc.bodyName(g.bodyB) + ": " + fmt((float)g.gap) + " mm apart at the closest" +
+                             (g.gap < 0.2 ? " (very tight to print)" : ""),
+                         g.gap < 0.2 ? Color{236, 140, 40, 255} : kSubtle});
     float w = 380, lh = 22, h = 40 + lh * lines.size();
     float x = kViewLeft + 12, y = (float)kToolbarH + 12;
     Rectangle r = {x, y, w, h};

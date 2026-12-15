@@ -211,6 +211,7 @@ void App::run() {
 // change to the part (rebuild) or until the panel is closed.
 void App::runInterference() {
     m_overlaps = findOverlaps(m_build);
+    m_gaps = findGaps(m_build);
     m_motionHits = findMotionHits(m_doc, m_build);
     m_interference = true;
 }

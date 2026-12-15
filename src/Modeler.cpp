@@ -1704,3 +1704,18 @@ std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset)
     }
     return out;
 }
+
+std::vector<Gap> findGaps(const BuildResult& r, double searchLength) {
+    std::vector<Gap> out;
+    if (!r.solids) return out;
+    std::vector<std::pair<int, const Manifold*>> list;
+    for (const auto& [id, b] : r.solids->bodies)
+        if (!b.IsEmpty()) list.push_back({id, &b});
+    for (size_t i = 0; i < list.size(); i++)
+        for (size_t j = i + 1; j < list.size(); j++) {
+            if (!(*list[i].second ^ *list[j].second).IsEmpty()) continue;  // they overlap: that is interference, not a gap
+            double g = list[i].second->MinGap(*list[j].second, searchLength);
+            if (g > 1e-6 && g < searchLength) out.push_back({list[i].first, list[j].first, g});
+        }
+    return out;
+}

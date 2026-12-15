@@ -158,6 +158,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.67: turn and scale sketch shapes
 - [x] v0.68: section cut to DXF
 - [x] v0.69: body names, show only one body
+- [x] v0.70: clearance between bodies
 - [ ] Slicer
 
 ## Making a new release

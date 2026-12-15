@@ -754,6 +754,21 @@ int checkBodyNames() {
     return ok ? 0 : 1;
 }
 
+// Clearance between two boxes 0.5 mm apart (and none reported for boxes far apart)
+int checkGaps() {
+    auto make = [](float x) {
+        Document d;
+        addPrimitiveFeatures(d, 0, 1);
+        addPrimitiveFeatures(d, 0, 2);
+        d.features[2].shapes[0].pos.x = x;
+        return findGaps(buildModel(d));
+    };
+    std::vector<Gap> near = make(10.5f), far = make(40);
+    bool ok = near.size() == 1 && std::fabs(near[0].gap - 0.5) < 1e-3 && far.empty();
+    std::printf("%s %-24s %.3f mm, far pairs %d (want 0.5, 0)\n", ok ? "ok  " : "FAIL", "clearance", near.empty() ? -1.0 : near[0].gap, (int)far.size());
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -987,6 +1002,7 @@ int runCheck(int argc, char** argv) {
     failures += checkScaleShape();
     failures += checkSectionLoops();
     failures += checkBodyNames();
+    failures += checkGaps();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

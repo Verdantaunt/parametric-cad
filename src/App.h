@@ -342,6 +342,7 @@ private:
     float           m_overhangAngle = 45;     // degrees from upright a face may lean before it needs support
     void            drawOverhangPanel();
     bool            m_interference = false;   // the interference panel is open
+    std::vector<Gap>     m_gaps;  // interference panel: clearances under 5 mm
     std::vector<Overlap>   m_overlaps;        // found by runInterference, shown in red
     std::vector<MotionHit> m_motionHits;
     void            runInterference();

@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.70.0
+
+**Clearance between bodies**
+
+- **Interference** now also lists how far apart bodies are at their closest point, for every pair closer than 5 mm that doesn't touch.
+- Gaps under 0.2 mm are marked "very tight to print" in orange: handy for print-in-place hinges, lids and sliding parts, where you usually want 0.2 to 0.4 mm.
+
 ## v0.69.0
 
 **Name bodies, show only one**

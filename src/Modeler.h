@@ -49,6 +49,12 @@ struct Overlap {
     std::vector<Triangle3> tris;         // the shared lump, to show it
 };
 std::vector<Overlap> findOverlaps(const BuildResult& r);
+// Clearance: the smallest gap between each pair of bodies that don't touch, when under `searchLength`.
+struct Gap {
+    int    bodyA = 0, bodyB = 0;
+    double gap = 0;  // mm
+};
+std::vector<Gap> findGaps(const BuildResult& r, double searchLength = 5.0);
 // The outline where a plane cuts all bodies, in that plane's 2D coordinates.
 // axis 0/1/2 = X/Y/Z (plane at `offset` along it, seen like the Right / Top / Front origin plane).
 std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset);
