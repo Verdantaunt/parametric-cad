@@ -116,6 +116,7 @@ static void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shade
 static std::string recentPath() { return std::string(GetApplicationDirectory()) + "recent.txt"; }
 
 App::App(int argc, char** argv) {
+    loadSettings();  // the command line below can still override these
     int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
     int uiScaleArg = -1, sizeW = 0, sizeH = 0;
     int themeArg = -1, editArg = 0, viewArg = -1, shapeArg = 0;
@@ -136,6 +137,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
         else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
         else if (!std::strcmp(argv[i], "--keys")) m_keysPanel = true;
+        else if (!std::strcmp(argv[i], "--settings") && i + 1 < argc) { m_settingsOpen = true; m_settingsTab = std::atoi(argv[++i]); }  // screenshots
         else if (!std::strcmp(argv[i], "--section")) m_section = true;  // screenshots
         else if (!std::strcmp(argv[i], "--xray")) m_xray = true;  // screenshots
         else if (!std::strcmp(argv[i], "--explode")) m_explodeOn = true;  // screenshots
@@ -153,8 +155,10 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--autosave")) forceAutosave = true;  // testing
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
     }
-    // Only a normal start (no test flags) keeps an autosave copy
-    m_autosaveOn = forceAutosave || (argc == 1 || (argc == 2 && !openPath.empty()));
+    // Only a normal start (no test flags) keeps an autosave copy, and only if it isn't switched off in Settings
+    m_autosaveAllowed = forceAutosave || (argc == 1 || (argc == 2 && !openPath.empty()));
+    m_autosaveOn = m_autosaveAllowed && (m_autosaveMinutes > 0 || forceAutosave);
+    if (forceAutosave && m_autosaveMinutes <= 0) m_autosaveMinutes = 1;
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1500, 900, "ParametricCAD");
@@ -237,7 +241,7 @@ void App::run() {
             clearAutosave();  // closed on purpose: nothing to recover next time
             break;
         }
-        if (m_autosaveOn && GetTime() - m_lastAutosave > 60.0) autosave();
+        if (m_autosaveOn && GetTime() - m_lastAutosave > 60.0 * std::max(1, m_autosaveMinutes)) autosave();
         if (!m_scriptMesh.empty() && m_frame == 1) {  // testing: import a mesh as a body
             startImport(m_scriptMesh);
             m_scriptMesh.clear();
@@ -347,11 +351,67 @@ void App::setTheme(int index) {
     applyLayout();
 }
 
-void App::cycleTheme() {
-    setTheme((ui::currentTheme() + 1) % ui::themeCount());
+void App::cycleTheme() { pickTheme((ui::currentTheme() + 1) % ui::themeCount()); }
+
+void App::pickTheme(int index) {
+    setTheme(index);
     std::ofstream out(themeSettingPath());
     if (out) out << ui::currentTheme() << "\n";
     message(std::string("Theme: ") + ui::themeName(ui::currentTheme()));
+}
+
+// ---------------------------------------------------------------------------
+// Settings: everything else the Settings window changes, in settings.txt next to
+// the program ("name value" on each line). Theme and UI size keep their own files.
+// ---------------------------------------------------------------------------
+static std::string settingsPath() { return std::string(GetApplicationDirectory()) + "settings.txt"; }
+
+void App::loadSettings() {
+    std::ifstream in(settingsPath());
+    std::string key;
+    float v;
+    while (in >> key >> v) {
+        if (key == "autosave") m_autosaveMinutes = std::clamp((int)v, 0, 60);
+        else if (key == "grid") m_showGrid = v != 0;
+        else if (key == "edges") m_showEdges = v != 0;
+        else if (key == "ortho") m_orbit.setOrtho(v != 0);
+        else if (key == "orbit") m_orbit.orbitSpeed = std::clamp(v, 0.1f, 3.0f);
+        else if (key == "zoominvert") m_orbit.invertZoom = v != 0;
+        else if (key == "start") m_showStart = v != 0;
+        else if (key == "material") m_material = std::clamp((int)v, 0, 3);
+        else if (key == "infill") m_infill = std::clamp(v, 0.0f, 100.0f);
+    }
+}
+
+void App::saveSettings() const {
+    std::ofstream out(settingsPath());
+    if (!out) return;  // a read-only folder: settings just last until the program closes
+    out << "autosave " << m_autosaveMinutes << "\n"
+        << "grid " << (m_showGrid ? 1 : 0) << "\n"
+        << "edges " << (m_showEdges ? 1 : 0) << "\n"
+        << "ortho " << (m_orbit.ortho() ? 1 : 0) << "\n"
+        << "orbit " << m_orbit.orbitSpeed << "\n"
+        << "zoominvert " << (m_orbit.invertZoom ? 1 : 0) << "\n"
+        << "start " << (m_showStart ? 1 : 0) << "\n"
+        << "material " << m_material << "\n"
+        << "infill " << m_infill << "\n";
+}
+
+void App::resetSettings() {
+    m_autosaveMinutes = 1;
+    m_autosaveOn = m_autosaveAllowed;
+    m_showGrid = true;
+    m_showEdges = true;
+    m_orbit.setOrtho(false);
+    m_orbit.orbitSpeed = 1.0f;
+    m_orbit.invertZoom = false;
+    m_showStart = true;
+    m_material = 0;
+    m_infill = 20;
+    saveSettings();
+    if (ui::currentTheme() != 0) pickTheme(0);
+    setUiScale(0);
+    message("Settings back to the defaults");
 }
 
 bool App::panelVisible() const {
@@ -365,6 +425,7 @@ bool App::mouseInViewport() const {
     if (ui::theme.floatingBrowser && CheckCollisionPointRec(m, m_browserRect)) return false;
     if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
     if (m_menuOpen >= 0) return false;  // a click closes the menu first
+    if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
     Rectangle cube = cubeRect();
     cube.height += 22;
     return !CheckCollisionPointRec(m, cube);
@@ -614,6 +675,12 @@ void App::rememberRecent(const std::string& path) {
     if (m_recent.size() > 8) m_recent.resize(8);
     std::ofstream out(recentPath(), std::ios::binary);
     for (const std::string& p : m_recent) out << p << "\n";
+}
+
+void App::clearRecent() {
+    m_recent.clear();
+    std::ofstream out(recentPath(), std::ios::binary);
+    message("Recent files list cleared");
 }
 
 void App::openExample(int n) {
@@ -3179,6 +3246,12 @@ void App::handleShortcuts() {
     bool fieldFocused = m_focusField >= 0;
 
     if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();  // fullscreen on/off
+    if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; return; }
+    if (m_settingsOpen && !fieldFocused) {
+        // the Settings window takes the keyboard: Esc or Enter closes it
+        if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) m_settingsOpen = false;
+        if (!ctrl) return;
+    }
     if (ctrl) {
         if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD)) stepUiScale(+1);
         if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) stepUiScale(-1);

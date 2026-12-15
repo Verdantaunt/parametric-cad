@@ -4,6 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.13.0
+
+- **Settings window.** Click the gear at the top right (next to "AA"), or press **Ctrl + ,**. Four tabs:
+  - *Appearance*: theme (dark / light), UI size, fullscreen.
+  - *View & mouse*: grid and edges on or off, perspective or orthographic camera, orbit speed
+    (slow / normal / fast) and which way the mouse wheel zooms.
+  - *Files*: autosave every 1, 2, 5 or 10 minutes, or off; show or hide the start panel on an empty
+    design; clear the recent files list.
+  - *3D printing*: the material and infill used for the weight guess in Properties.
+- Everything works straight away and is remembered (in `settings.txt` next to the program). The grid,
+  edges and orthographic buttons under the 3D view, and the material/infill in Properties, are
+  remembered too now. **Reset to defaults** puts everything back. Esc or Enter closes the window.
+
 ## v1.12.1
 
 - **"Save changes before closing?" no longer hides behind the program** (issue #2). The question, the

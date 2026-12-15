@@ -14,7 +14,7 @@ void OrbitCamera::update() {
 
     // Orbit: right mouse button
     if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
-        const float sensitivity = 0.3f;  // degrees per pixel
+        const float sensitivity = 0.3f * orbitSpeed;  // degrees per pixel
         m_yaw   -= mouseDelta.x * sensitivity;
         m_pitch += mouseDelta.y * sensitivity;
         // Stop at straight up/down, otherwise the view flips over.
@@ -37,7 +37,7 @@ void OrbitCamera::update() {
     // both close up and far away.
     float wheel = GetMouseWheelMove();
     if (wheel != 0.0f) {
-        m_distance *= (wheel > 0.0f) ? 0.9f : 1.1f;
+        m_distance *= ((wheel > 0.0f) != invertZoom) ? 0.9f : 1.1f;
         m_distance = Clamp(m_distance, 5.0f, 5000.0f);
     }
 

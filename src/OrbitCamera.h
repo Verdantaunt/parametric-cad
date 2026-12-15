@@ -40,6 +40,10 @@ public:
     void setOrtho(bool on) { m_ortho = on; recalculatePosition(); }
     bool ortho() const { return m_ortho; }
 
+    // Settings: how fast a right drag turns the view, and which way the wheel zooms.
+    float orbitSpeed = 1.0f;
+    bool  invertZoom = false;
+
 private:
     void recalculatePosition();
 

@@ -585,6 +585,17 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(3, 6, 10, 6); p.line(3, 12, 10, 12); p.line(3, 18, 10, 18);
         p.line(14, 6, 21, 10); p.line(14, 12, 21, 12); p.line(14, 18, 21, 14);
         break;
+    case Icon::Settings: {
+        // a gear: ring, hub and eight teeth
+        p.circle(12, 12, 6.5f);
+        p.circle(12, 12, 2.5f);
+        Pen t = p; t.w = p.w * 2.2f;
+        for (int k = 0; k < 8; k++) {
+            float a = k * 45.0f * DEG2RAD;
+            t.line(12 + 6.5f * cosf(a), 12 + 6.5f * sinf(a), 12 + 9.5f * cosf(a), 12 + 9.5f * sinf(a));
+        }
+        break;
+    }
     case Icon::Theme: {
         p.circle(12, 12, 9);
         DrawCircleSector(p.p(12, 12), 9 * s, 0, 180, 24, c);
