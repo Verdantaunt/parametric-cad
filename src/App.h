@@ -225,7 +225,8 @@ private:
     int                  m_hoverEdge = -1;
     int                  m_trimShape = -1;   // sketch Trim: shape under the mouse
     Polygon2             m_trimPreview;      // and the piece that would go (Extend: the piece that would be added)
-    int                  m_cornerShape = -1, m_cornerVertex = -1;  // sketch Fillet: corner under the mouse
+    int                  m_cornerShape = -1, m_cornerVertex = -1;
+    int                  m_cornerShape2 = -1, m_cornerVertex2 = -1;  // a corner where two separate lines meet  // sketch Fillet: corner under the mouse
     float                m_cornerRadius = 3.0f;
     int                  m_mirrorSource = -1;        // sketch Mirror: the shape to copy
     bool                 m_mirrorHover = false;      // ...and the line under the mouse
@@ -295,6 +296,8 @@ private:
     bool            m_showGrid = true;
     bool            m_showEdges = true;
     bool            m_massPanel = false;      // the Properties panel: size, volume, weight
+    bool            m_keysPanel = false;      // F1: list of keyboard shortcuts
+    void            drawKeysPanel();
     int             m_material = 0;           // PLA, PETG, ABS, TPU
     float           m_infill = 20;            // % for the weight estimate
     void            drawMassPanel();

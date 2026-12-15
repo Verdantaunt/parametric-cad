@@ -602,6 +602,19 @@ int checkHolePresets() {
     return ok ? 0 : 1;
 }
 
+// Sketch fillet across two separate lines: (10,0)-(0,0) and (10,0)-(10,10) meet at (10,0); join and round r 2.
+int checkJoinFillet() {
+    Shape a, b, out;
+    a.pts = {{0, 0}, {10, 0}};
+    b.pts = {{10, 10}, {10, 0}};
+    int corner = joinLines(a, 1, b, 1, out);
+    std::string err = corner >= 0 ? filletCorner(out, corner, 2) : "no join";
+    bool ok = err.empty() && out.pts.size() == 4 && Vector2Distance(out.pts[1], {8, 0}) < 1e-4f && Vector2Distance(out.pts[2], {10, 2}) < 1e-4f &&
+              out.bulges.size() == 3 && std::fabs(std::fabs(out.bulges[1]) - std::tan(PI / 8)) < 1e-4f && Vector2Distance(out.pts[3], {10, 10}) < 1e-4f;
+    std::printf("%s %-24s %zu points%s\n", ok ? "ok  " : "FAIL", "join-and-fillet", out.pts.size(), err.empty() ? "" : (" - " + err).c_str());
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -708,6 +721,7 @@ int runCheck(int argc, char** argv) {
     failures += checkHoneycomb();
     failures += checkRib();
     failures += checkHolePresets();
+    failures += checkJoinFillet();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

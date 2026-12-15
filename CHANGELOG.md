@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.49.0
+
+**Round corners between separate lines, and a shortcut list**
+
+- The sketch **Fillet** (**D**) now also rounds the corner where the ends of two separate lines meet. The two lines become one shape with a smooth arc between them. Handy after drawing an outline line by line, or after Trim.
+- Press **F1** for a card with every keyboard shortcut, for the part and for sketches. Press F1 again (or the x) to close it.
+
 ## v0.48.0
 
 **Screw hole presets**

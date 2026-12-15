@@ -284,6 +284,41 @@ bool solveConstraints(Shape& s) {
     return worst < 1e-2f;
 }
 
+int joinLines(const Shape& a, int endA, const Shape& b, int endB, Shape& out) {
+    if (a.type != ShapeType::Polyline || b.type != ShapeType::Polyline || a.spline || b.spline || shapeClosed(a) || shapeClosed(b)) return -1;
+    if (a.pts.size() < 2 || b.pts.size() < 2) return -1;
+    auto pieces = [](const Shape& s, bool reverse, Polygon2& p, std::vector<float>& bu) {
+        p = s.pts;
+        bu = s.bulges;
+        bu.resize(p.size() - 1, 0.0f);
+        if (reverse) {
+            std::reverse(p.begin(), p.end());
+            std::reverse(bu.begin(), bu.end());
+            for (float& x : bu) x = -x;
+        }
+    };
+    Polygon2 pa, pb;
+    std::vector<float> ba, bb;
+    pieces(a, endA == 0, pa, ba);  // a ends at the shared point
+    pieces(b, endB == 1, pb, bb);  // b starts there
+    out = a;
+    out.cons.clear();
+    out.radius = 0;
+    out.pts = pa;
+    out.pts.insert(out.pts.end(), pb.begin() + 1, pb.end());
+    out.bulges = ba;
+    out.bulges.insert(out.bulges.end(), bb.begin(), bb.end());
+    int corner = (int)pa.size() - 1;
+    if (out.pts.size() > 3 && Vector2Distance(out.pts.front(), out.pts.back()) < 1e-3f) {  // the two make a loop
+        out.pts.pop_back();
+        out.closed = true;
+    }
+    bool arcs = false;
+    for (float x : out.bulges) arcs |= std::fabs(x) > 1e-6f;
+    if (!arcs) out.bulges.clear();
+    return corner;
+}
+
 std::string filletCorner(Shape& s, int vertex, float radius) {
     int n = (int)s.pts.size();
     int nseg = segmentCount(s);

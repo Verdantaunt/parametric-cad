@@ -673,6 +673,41 @@ void App::drawColorPicker() {
 }
 
 // Properties: size, volume and an estimate of the printed weight of each body.
+// F1: every keyboard shortcut on one card, the part ones on the left, the sketch ones on the right.
+void App::drawKeysPanel() {
+    if (!m_keysPanel) return;
+    static const char* model[][2] = {
+        {"K", "New sketch"}, {"E", "Extrude"}, {"V", "Revolve"}, {"H", "Hole"}, {"Q", "Press pull face"},
+        {"A", "Pattern"}, {"I", "Mirror"}, {"M", "Measure"}, {"F", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
+        {"Del", "Delete selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
+        {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save as)"}, {"Ctrl+O / Ctrl+N", "Open / new"},
+        {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"}};
+    static const char* sketch[][2] = {
+        {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"O", "Slot"}, {"P", "Polygon"},
+        {"T", "Text"}, {"J", "Project a face"}, {"D", "Fillet a corner"}, {"Y", "Trim"}, {"U", "Extend"},
+        {"S", "Select / move"}, {"G", "Offset"}, {"I", "Mirror"}, {"B", "Dimension"}, {"X", "Construction on/off"},
+        {"Del", "Delete selected shape"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
+    int nm = sizeof(model) / sizeof(model[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
+    float lh = 20, colW = 330, w = colW * 2 + 30, h = 64 + lh * std::max(nm, ns);
+    float x = kViewLeft + ((float)GetScreenWidth() - kViewLeft - w) / 2, y = (float)kToolbarH + 20;
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    uiDrawText("Keyboard shortcuts", (int)x + 10, (int)y + 9, 16, kText);
+    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) m_keysPanel = false;
+    auto column = [&](float cx, const char* title, const char* (*rows)[2], int n) {
+        uiDrawText(title, (int)cx, (int)y + 38, 15, kSubtle);
+        for (int i = 0; i < n; i++) {
+            float ty = y + 60 + i * lh;
+            uiDrawText(rows[i][0], (int)cx, (int)ty, 15, kHighlight);
+            uiDrawText(rows[i][1], (int)(cx + 130), (int)ty, 15, kText);
+        }
+    };
+    column(x + 14, "PART", model, nm);
+    column(x + 14 + colW + 10, "SKETCH", sketch, ns);
+}
+
 void App::drawMassPanel() {
     if (!m_massPanel) return;
     static const char* names[4] = {"PLA", "PETG", "ABS", "TPU"};
@@ -2294,7 +2329,7 @@ void App::drawPropertiesBody(float x) {
             }
             if (m_tool == SketchTool::Fillet) {
                 panelNumber(16, "Corner radius (mm)", m_cornerRadius);
-                panelText("Click corners of line shapes to round them. Both sides of a corner must be straight.", kSubtle);
+                panelText("Click corners of line shapes, or where the ends of two separate lines meet, to round them. Both sides of a corner must be straight.", kSubtle);
                 m_panelY += 8;
             }
             panelText("Draw with Line (L), Rectangle (R), Circle (C), Slot (O) or Polygon (P). While drawing, type numbers for exact sizes.", kSubtle);
@@ -2477,7 +2512,7 @@ void App::drawStatus() {
     std::vector<std::string> fields;
     switch (m_mode) {
     case Mode::Model:
-        hint = "K sketch  E extrude  V revolve  A pattern  I mirror  M measure  F fit  0-3 views  Ctrl+S save  Ctrl+E export STL  |  Right drag orbit, middle drag pan, wheel zoom";
+        hint = "K sketch  E extrude  V revolve  Q press pull  M measure  F fit  0-3 views  F1 all keys  |  Right drag orbit, middle drag pan, wheel zoom";
         break;
     case Mode::PickPlane:   hint = "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
@@ -2948,6 +2983,7 @@ void App::draw() {
     drawTimelineStrip();
     drawProperties();
     drawStatus();
+    drawKeysPanel();
     drawMenu();
     drawTooltip();
     EndDrawing();

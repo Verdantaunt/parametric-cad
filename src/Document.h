@@ -89,6 +89,9 @@ int                  segmentCount(const Shape& s);
 bool                 solveConstraints(Shape& s);
 // Round corner `vertex` of a line shape with an arc. Both sides must be straight. "" or why it can't.
 std::string          filletCorner(Shape& s, int vertex, float radius);
+// Join two open lines that share an end (end `endA` of a, `endB` of b: 0 = first point, 1 = last) into
+// one; returns the index of the shared corner in the result, or -1 if they can't be joined.
+int                  joinLines(const Shape& a, int endA, const Shape& b, int endB, Shape& out);
 // A mirrored copy of `s` across the line through `o` along `d`. "" in error when it worked.
 Shape                mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error);
 // A copy of `s` turned by `degrees` (counter-clockwise) around `c`. "" in error when it worked.

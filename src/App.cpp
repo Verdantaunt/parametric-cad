@@ -102,6 +102,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
         else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
+        else if (!std::strcmp(argv[i], "--keys")) m_keysPanel = true;
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_motionStart = -1.3; }  // screenshots: mid-swing
@@ -1830,15 +1831,33 @@ void App::sketchCommit(bool fromEnter) {
     case SketchTool::Fillet: {
         if (fromEnter) return;
         Shape* s = nullptr;
-        for (Shape& o : sk->shapes)
+        const Shape* s2 = nullptr;
+        for (Shape& o : sk->shapes) {
             if (o.id == m_cornerShape) s = &o;
+            if (o.id == m_cornerShape2) s2 = &o;
+        }
         if (!s || m_cornerVertex < 0) { message("Click a corner of a line shape"); return; }
         Shape test = *s;
-        std::string err = filletCorner(test, m_cornerVertex, std::max(0.01f, m_cornerRadius));
+        int vertex = m_cornerVertex;
+        if (s2) {  // two separate lines meeting: join them into one, then round the corner
+            vertex = joinLines(*s, m_cornerVertex == 0 ? 0 : 1, *s2, m_cornerVertex2 == 0 ? 0 : 1, test);
+            if (vertex < 0) { message("Those lines can't be joined"); return; }
+        }
+        std::string err = filletCorner(test, vertex, std::max(0.01f, m_cornerRadius));
         if (!err.empty()) { message(err); return; }
         beginChange();
-        *s = test;
-        m_cornerShape = m_cornerVertex = -1;
+        sk = currentSketch();
+        int removeId = s2 ? m_cornerShape2 : -1;
+        for (Shape& o : sk->shapes)
+            if (o.id == m_cornerShape) o = test;
+        if (removeId >= 0) {
+            for (size_t i = 0; i < sk->shapes.size(); i++)
+                if (sk->shapes[i].id == removeId) { sk->shapes.erase(sk->shapes.begin() + i); break; }
+            for (size_t i = 0; i < sk->dims.size();)
+                if (sk->dims[i].shapeA == removeId || sk->dims[i].shapeB == removeId || sk->dims[i].shapeA == m_cornerShape || sk->dims[i].shapeB == m_cornerShape) sk->dims.erase(sk->dims.begin() + i);
+                else i++;
+        }
+        m_cornerShape = m_cornerVertex = m_cornerShape2 = m_cornerVertex2 = -1;
         m_dirty = true;
         rebuild();
         return;
@@ -2100,7 +2119,7 @@ void App::updateHover() {
             }
         }
         if (m_tool == SketchTool::Fillet) {
-            m_cornerShape = m_cornerVertex = -1;
+            m_cornerShape = m_cornerVertex = m_cornerShape2 = m_cornerVertex2 = -1;
             if (Feature* sk = currentSketch()) {
                 Vector2 mouse = GetMousePosition();
                 float best = 14.0f;
@@ -2110,7 +2129,25 @@ void App::updateHover() {
                     for (int i = 0; i < n; i++) {
                         if (!s.closed && (i == 0 || i == n - 1)) continue;
                         float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
-                        if (d < best) { best = d; m_cornerShape = s.id; m_cornerVertex = i; }
+                        if (d < best) { best = d; m_cornerShape = s.id; m_cornerVertex = i; m_cornerShape2 = m_cornerVertex2 = -1; }
+                    }
+                }
+                // corners where the ends of two separate lines meet
+                for (const Shape& a : sk->shapes) {
+                    if (a.type != ShapeType::Polyline || a.spline || shapeClosed(a) || a.pts.size() < 2) continue;
+                    for (const Shape& b : sk->shapes) {
+                        if (b.id <= a.id || b.type != ShapeType::Polyline || b.spline || shapeClosed(b) || b.pts.size() < 2) continue;
+                        for (int ea = 0; ea < 2; ea++)
+                            for (int eb = 0; eb < 2; eb++) {
+                                Vector2 pa = ea ? a.pts.back() : a.pts.front(), pb = eb ? b.pts.back() : b.pts.front();
+                                if (Vector2Distance(pa, pb) > 1e-3f) continue;
+                                float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(pa), m_orbit.camera()), mouse);
+                                if (d < best) {
+                                    best = d;
+                                    m_cornerShape = a.id; m_cornerVertex = ea ? (int)a.pts.size() - 1 : 0;
+                                    m_cornerShape2 = b.id; m_cornerVertex2 = eb ? (int)b.pts.size() - 1 : 0;
+                                }
+                            }
                     }
                 }
             }
@@ -2382,6 +2419,7 @@ void App::handleShortcuts() {
         return;
     }
     if (IsKeyPressed(KEY_F)) fitView();
+    if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
     if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0);
     if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
     if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) setStandardView(2);
