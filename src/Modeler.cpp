@@ -1757,6 +1757,20 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
     int body = std::max(1, joint.body);
     std::vector<int> carried = carriedBodies(doc, r, body);
     carried.push_back(body);
+    // bodies driven by this joint through a motion link (a meshing gear) move along too
+    for (int b : r.bodyIds) {
+        if (std::find(carried.begin(), carried.end(), b) != carried.end()) continue;
+        bool driven = false;
+        for (const Feature* j = placingJoint(doc, r, b); j && !driven; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
+            const Feature* k = j;
+            for (int depth = 0; depth < 8 && k && !driven; depth++) {
+                if (k->id == joint.id) driven = true;
+                k = k->linkJoint >= 0 ? doc.find(k->linkJoint) : nullptr;
+            }
+            if (j->sourceId == b) break;
+        }
+        if (driven) carried.push_back(b);
+    }
     Manifold mover, rest;
     std::vector<std::pair<int, const Manifold*>> movers;
     for (auto& [id, solid] : bodies) {

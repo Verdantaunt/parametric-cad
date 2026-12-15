@@ -251,6 +251,47 @@ int checkHingeMotion() {
     return fails;
 }
 
+// The motion examples (26-30) build cleanly, their joints move freely where they should, and the
+// pendulum swings under gravity.
+int checkMotionExamples() {
+    int fails = 0;
+    for (int d = 26; d <= 30; d++) {
+        Document doc = makeDemo(d);
+        BuildResult r = buildModel(doc);
+        std::string err;
+        for (size_t i = 0; i < r.errors.size(); i++)
+            if (!r.errors[i].empty()) err = doc.features[i].name + ": " + r.errors[i];
+        std::vector<const Feature*> moving = movingJoints(doc, r);
+        std::string ranges;
+        bool free = true;
+        for (const Feature* j : moving) {
+            if (j->linkJoint >= 0) continue;
+            float lo, hi;
+            bool known = freeRange(doc, r, *j, lo, hi);
+            char buf[96];
+            std::snprintf(buf, sizeof buf, " %s %.1f..%.1f", known ? "" : "(overlap)", lo, hi);
+            ranges += buf;
+            // every example can move all the way it is meant to, except into what it rests on
+            if (!known || hi < std::max(j->motionMin, j->motionMax) - 0.01f) free = false;
+        }
+        bool ok = err.empty() && !moving.empty() && free && findOverlaps(r).empty();
+        std::printf("%s %-24s %zu moving joint(s),%s%s\n", ok ? "ok  " : "FAIL", ("motion-demo" + std::to_string(d)).c_str(), moving.size(),
+                    ranges.c_str(), err.empty() ? "" : ("  " + err).c_str());
+        fails += ok ? 0 : 1;
+        if (d == 28 && ok) {  // pendulum: let go at 60 degrees, it swings past the middle and slowly settles
+            std::vector<GravityJoint> model = prepareGravity(doc, r, {});
+            JointValues v = {{moving[0]->id, 60.0f}}, w;
+            float lowest = 60;
+            for (int i = 0; i < 60; i++) { gravityStep(doc, r, model, v, w, 1 / 60.0f); lowest = std::min(lowest, v[moving[0]->id]); }
+            for (int i = 0; i < 600; i++) gravityStep(doc, r, model, v, w, 1 / 60.0f);
+            bool swing = lowest < -30 && std::fabs(v[moving[0]->id]) < 5;
+            std::printf("%s %-24s swung to %.1f deg in 1 s, %.1f after 11 s (want under -30, near 0)\n", swing ? "ok  " : "FAIL", "pendulum-gravity", lowest, v[moving[0]->id]);
+            fails += swing ? 0 : 1;
+        }
+    }
+    return fails;
+}
+
 // Interference: the plug of demo 8 sits 8 mm into the box (20 x 20 x 8 = 3200 mm^3 shared), and
 // sliding it down from 5 mm above the box must hit the box just below 0.
 int checkInterference() {
@@ -1809,6 +1850,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSketchFollows();
     failures += checkJointMotion();
     failures += checkHingeMotion();
+    failures += checkMotionExamples();
     failures += checkInterference();
     failures += checkMeshImport();
     failures += checkSplitScale();
