@@ -2841,8 +2841,56 @@ void App::drawPropertiesBody(float x) {
                 rebuild();
             }
             const Param& q = m_doc.params[i];
-            std::string info = q.error.empty() ? "  = " + fmt((float)q.value) : "  " + q.error;
-            panelText(info.c_str(), q.error.empty() ? kSubtle : kError);
+            // A plain number gets a slider: drag it and watch the part change.
+            char* endp = nullptr;
+            double num = q.expr.empty() ? 0 : std::strtod(q.expr.c_str(), &endp);
+            bool plain = !q.expr.empty() && endp && *endp == 0 && q.error.empty();
+            if (!plain) {
+                std::string info = q.error.empty() ? "  = " + fmt((float)q.value) : "  " + q.error;
+                panelText(info.c_str(), q.error.empty() ? kSubtle : kError);
+                if (m_sliderParam == (int)i) m_sliderParam = -1;
+                continue;
+            }
+            bool dragging = m_sliderParam == (int)i;
+            float lo = dragging ? m_sliderLo : (num >= 0 ? 0.0f : (float)(2 * num));
+            float hi = dragging ? m_sliderHi : (num > 0 ? (float)(2 * num) : num < 0 ? 0.0f : 10.0f);
+            Rectangle bar = {m_panelX + 8, m_panelY + 6, m_panelW - 70, 4};
+            DrawRectangleRec(bar, col::border);
+            float t = hi > lo ? std::clamp((float)((num - lo) / (hi - lo)), 0.0f, 1.0f) : 0.5f;
+            DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * t), (int)bar.height, kAccent);
+            Rectangle knob = {bar.x + bar.width * t - 5, m_panelY, 10, 16};
+            DrawRectangleRec(knob, dragging ? kAccent : col::text);
+            DrawRectangleLinesEx(knob, 1.0f, col::border);
+            std::string range = fmt(lo) + " - " + fmt(hi);
+            uiDrawText(range.c_str(), (int)(bar.x + bar.width + 10), (int)m_panelY, 13, kSubtle);
+            Rectangle hit = {bar.x - 6, m_panelY - 2, bar.width + 12, 20};
+            Vector2 mp = GetMousePosition();
+            if (!dragging && CheckCollisionPointRec(mp, hit) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+                m_sliderParam = (int)i;
+                m_sliderLo = lo;
+                m_sliderHi = hi;
+                beginChange();
+                dragging = true;
+            }
+            if (dragging) {
+                m_mouseUsed = true;
+                if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+                    float u = std::clamp((mp.x - bar.x) / bar.width, 0.0f, 1.0f);
+                    double v = lo + u * (hi - lo);
+                    // round to a tidy step: 1, 2 or 5 times a power of ten, about 1/100 of the range
+                    double raw = std::max(1e-6, (double)(hi - lo) / 100.0), p10 = std::pow(10.0, std::floor(std::log10(raw)));
+                    double step = raw / p10 < 2 ? p10 : raw / p10 < 5 ? 2 * p10 : 5 * p10;
+                    v = std::round(v / step) * step;
+                    if (std::fabs(v - num) > step * 0.01) {
+                        m_doc.params[i].expr = fmt((float)v);
+                        m_dirty = true;
+                        rebuild();
+                    }
+                } else {
+                    m_sliderParam = -1;
+                }
+            }
+            m_panelY += 22;
         }
         if (remove >= 0) {
             beginChange();

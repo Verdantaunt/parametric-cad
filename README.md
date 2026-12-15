@@ -175,6 +175,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.84: extrude end size (cones, frustums, flared vases)
 - [x] v0.85: wrap extrudes round a cylinder (text on round parts)
 - [x] v0.86: star shapes
+- [x] v0.87: parameter sliders
 - [ ] Slicer
 
 ## Making a new release

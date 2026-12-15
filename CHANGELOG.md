@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.87.0
+
+**Parameter sliders**
+
+- In **Parameters**, every parameter that is a plain number has a slider under it. Drag it and the part changes live: the quickest way to try sizes (drag box_w on the box with lid, or the teeth of a gear made from parameters).
+- The slider goes from 0 to twice the current value; let go and it re-centres, so you can keep dragging further. Values snap to tidy steps. Ctrl+Z undoes a whole drag.
+
 ## v0.86.0
 
 **Stars**

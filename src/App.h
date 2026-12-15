@@ -392,5 +392,7 @@ private:
     int         m_frame = 0;
     std::string m_screenshot;
     std::string m_picturePending;  // a picture to render at the start of the next frame
+    int   m_sliderParam = -1;      // parameter whose slider is being dragged
+    float m_sliderLo = 0, m_sliderHi = 0;
     std::string m_scriptExport;
 };
