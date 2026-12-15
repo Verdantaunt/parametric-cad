@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.58.0
+
+**Measure angles and face areas**
+
+- **Measure** (M) takes a third click now: after the distance between the first two points it shows the angle at the middle point, plus the length of the second leg.
+- Hover over a flat face while measuring and it lights up: the panel shows its area in mm² and the length of all edges around it.
+
 ## v0.57.0
 
 **Round every edge at once, and one STL per body**

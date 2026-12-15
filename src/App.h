@@ -257,7 +257,7 @@ private:
     void                 applySketchPattern();
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
-    std::vector<std::vector<Vector3>> faceLoops(int tri) const;
+    std::vector<std::vector<Vector3>> faceLoops(int tri, float* area = nullptr) const;
     void                 projectFace();
     void                 toggleConstruction();
     int                  m_hoverFace = -1;   // triangle of m_edgeBuild under the mouse
@@ -283,6 +283,9 @@ private:
     std::vector<Vector3> m_measurePts;
     bool                 m_measureHoverValid = false;
     Vector3              m_measureHover{};
+    int                  m_measureFace = -1;   // flat face under the cursor
+    float                m_measureFaceArea = 0, m_measureFacePerim = 0;
+    std::vector<std::vector<Vector3>> m_measureFaceLoops;
 
     // widgets
     std::vector<int> m_chars;          // characters typed this frame

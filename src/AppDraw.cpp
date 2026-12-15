@@ -948,7 +948,15 @@ void App::drawMeasure() {
     for (Vector3 p : m_measurePts) DrawSphere(p, rad, kHighlight);
     if (m_measureHoverValid) DrawSphereWires(m_measureHover, rad * 1.4f, 6, 6, kHighlight);
     if (m_measurePts.size() == 1 && m_measureHoverValid) DrawLine3D(m_measurePts[0], m_measureHover, Fade(kHighlight, 0.6f));
-    if (m_measurePts.size() == 2) DrawLine3D(m_measurePts[0], m_measurePts[1], kHighlight);
+    for (size_t i = 1; i < m_measurePts.size(); i++) DrawLine3D(m_measurePts[i - 1], m_measurePts[i], kHighlight);
+    if (m_measurePts.size() == 2 && m_measureHoverValid) DrawLine3D(m_measurePts[1], m_measureHover, Fade(kHighlight, 0.6f));
+    // outline of the flat face under the cursor
+    if (m_measureFace >= 0 && m_measureFace < (int)m_build.tris.size()) {
+        Vector3 lift = Vector3Scale(m_build.tris[m_measureFace].normal, pixelSize() * 1.5f);
+        for (const auto& L : m_measureFaceLoops)
+            for (size_t i = 0; i < L.size(); i++)
+                DrawLine3D(Vector3Add(L[i], lift), Vector3Add(L[(i + 1) % L.size()], lift), Fade(kHighlight, 0.8f));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2526,15 +2534,33 @@ void App::drawPropertiesBody(float x) {
     }
     case Mode::Measure: {
         beginPanel(x, kToolbarH, kPanelW, "Measure");
-        panelText("Click two points: corners and sketch points snap. Esc when done.", kSubtle);
-        if (m_measurePts.size() == 2) {
+        panelText("Click two points for a distance, a third for the angle at the middle one. Corners and sketch points snap. Esc when done.", kSubtle);
+        if (m_measurePts.size() >= 2) {
             Vector3 d = Vector3Subtract(m_measurePts[1], m_measurePts[0]);
             std::string dist = "Distance: " + fmt(Vector3Length(d)) + " mm";
             panelText(dist.c_str(), kText);
             std::string dx = "X: " + fmt(std::fabs(d.x)) + "   Y: " + fmt(std::fabs(d.z)) + "   Z: " + fmt(std::fabs(d.y));
             panelText(dx.c_str(), kSubtle);
+            if (m_measurePts.size() == 3) {
+                Vector3 a = Vector3Subtract(m_measurePts[0], m_measurePts[1]);
+                Vector3 b = Vector3Subtract(m_measurePts[2], m_measurePts[1]);
+                float la = Vector3Length(a), lb = Vector3Length(b);
+                float ang = (la > 1e-6f && lb > 1e-6f) ? std::acos(std::clamp(Vector3DotProduct(a, b) / (la * lb), -1.0f, 1.0f)) * RAD2DEG : 0;
+                std::string t = "Angle at point 2: " + fmt(ang) + " deg";
+                panelText(t.c_str(), kText);
+                std::string d2 = "Second leg: " + fmt(lb) + " mm";
+                panelText(d2.c_str(), kSubtle);
+            } else {
+                panelText("Click a third point to get an angle.", kSubtle);
+            }
         } else if (m_measurePts.size() == 1) {
             panelText("Now click the second point.", kText);
+        }
+        if (m_measureFace >= 0) {
+            std::string a = "Face under cursor: " + fmt(m_measureFaceArea) + " mm2";
+            panelText(a.c_str(), kText);
+            std::string pr = "Edge length around it: " + fmt(m_measureFacePerim) + " mm";
+            panelText(pr.c_str(), kSubtle);
         }
         if (panelButton("Done")) enterModel();
         break;
@@ -2641,7 +2667,7 @@ void App::drawStatus() {
              : editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
         break;
-    case Mode::Measure:     hint = "Click two points. Esc: done."; break;
+    case Mode::Measure:     hint = "Click points: 2 for distance, 3 for angle. Hover a face for its area. Esc: done."; break;
     case Mode::Parameters:  hint = "Name = value or formula. Use the names in any number box. Esc: done."; break;
     case Mode::Sketch:
         switch (m_tool) {
@@ -3056,9 +3082,20 @@ void App::draw() {
         Vector2 mp = GetMousePosition();
         uiDrawText(names[m_hoverPlane], (int)mp.x + 16, (int)mp.y + 12, 18, kText);
     }
-    if (m_mode == Mode::Measure && m_measurePts.size() == 2) {
+    if (m_mode == Mode::Measure && m_measurePts.size() >= 2) {
         Vector3 mid = Vector3Scale(Vector3Add(m_measurePts[0], m_measurePts[1]), 0.5f);
         drawLabel(mid, fmt(Vector3Distance(m_measurePts[0], m_measurePts[1])) + " mm");
+        if (m_measurePts.size() == 3) {
+            Vector3 a = Vector3Subtract(m_measurePts[0], m_measurePts[1]);
+            Vector3 b = Vector3Subtract(m_measurePts[2], m_measurePts[1]);
+            float la = Vector3Length(a), lb = Vector3Length(b);
+            if (la > 1e-6f && lb > 1e-6f) {
+                float ang = std::acos(std::clamp(Vector3DotProduct(a, b) / (la * lb), -1.0f, 1.0f)) * RAD2DEG;
+                Vector3 mid2 = Vector3Scale(Vector3Add(m_measurePts[1], m_measurePts[2]), 0.5f);
+                drawLabel(mid2, fmt(lb) + " mm");
+                drawLabel(m_measurePts[1], fmt(ang) + " deg");
+            }
+        }
     }
     if (m_mode == Mode::EditFeature) {
         if (const Feature* f = m_doc.find(m_featureId))

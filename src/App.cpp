@@ -1493,7 +1493,7 @@ void App::sketchClick() {
 
 // The outline of the flat face that triangle `tri` belongs to: every loop of edges that only one of
 // the face's triangles uses. The first loop is the outer one (the longest).
-std::vector<std::vector<Vector3>> App::faceLoops(int tri) const {
+std::vector<std::vector<Vector3>> App::faceLoops(int tri, float* area) const {
     const auto& T = m_build.tris;
     const Triangle3& seed = T[tri];
     Vector3 n = seed.normal;
@@ -1522,6 +1522,10 @@ std::vector<std::vector<Vector3>> App::faceLoops(int tri) const {
         for (auto [p, q] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}})
             for (int o : byEdge[edgeKey(p, q)])
                 if (face.insert(o).second) todo.push_back(o);
+    }
+    if (area) {
+        *area = 0;
+        for (int k : face) *area += 0.5f * Vector3Length(Vector3CrossProduct(Vector3Subtract(T[k].b, T[k].a), Vector3Subtract(T[k].c, T[k].a)));
     }
     // boundary edges, kept in the triangles' winding so loops chain head to tail
     std::map<std::string, std::pair<Vector3, Vector3>> next;  // start point key -> edge
@@ -2374,11 +2378,30 @@ void App::updateHover() {
             if (f.type == FeatureType::Sketch && !f.hidden)
                 for (const Shape& s : f.shapes)
                     for (Vector2 p : shapeKeyPoints(s)) consider(f.plane.to3D(p));
-        if (!m_measureHoverValid) {
-            Vector3 pt, n;
-            float d;
-            if (pickPart(pt, n, d)) { m_measureHover = pt; m_measureHoverValid = true; }
+        // flat face under the cursor: area and edge length
+        Ray ray = GetScreenToWorldRay(mouse, m_orbit.camera());
+        int face = -1;
+        float faceD = 1e30f;
+        Vector3 faceHit{};
+        for (size_t k = 0; k < m_build.tris.size(); k++) {
+            const Triangle3& t = m_build.tris[k];
+            RayCollision c = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
+            if (!c.hit) c = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
+            if (c.hit && c.distance < faceD) { faceD = c.distance; face = (int)k; faceHit = c.point; }
         }
+        if (face >= 0) {
+            if (face != m_measureFace) {
+                m_measureFace = face;
+                m_measureFaceLoops = faceLoops(face, &m_measureFaceArea);
+                m_measureFacePerim = 0;
+                for (const auto& L : m_measureFaceLoops)
+                    for (size_t i = 0; i < L.size(); i++) m_measureFacePerim += Vector3Distance(L[i], L[(i + 1) % L.size()]);
+            }
+        } else {
+            m_measureFace = -1;
+            m_measureFaceLoops.clear();
+        }
+        if (!m_measureHoverValid && face >= 0) { m_measureHover = faceHit; m_measureHoverValid = true; }
         break;
     }
     default:
@@ -2428,7 +2451,7 @@ void App::handleViewportClick() {
         break;
     case Mode::Measure:
         if (!m_measureHoverValid) break;
-        if (m_measurePts.size() >= 2) m_measurePts.clear();
+        if (m_measurePts.size() >= 3) m_measurePts.clear();
         m_measurePts.push_back(m_measureHover);
         break;
     case Mode::EditFeature: {

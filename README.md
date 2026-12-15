@@ -146,6 +146,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.55: suppress features in the timeline
 - [x] v0.56: roll back the timeline, insert features in the middle
 - [x] v0.57: fillet all edges at once, STL per body
+- [x] v0.58: measure angles and face areas
 - [ ] Slicer
 
 ## Making a new release
