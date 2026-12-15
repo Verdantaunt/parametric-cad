@@ -671,6 +671,16 @@ int checkEllipse() {
 int checkPrimitives() {
     const double want[4] = {8000, 6283.2, 4188.8, 2*PI*PI*15*9};
     int fails = 0;
+    for (int k = 4; k < 6; k++) {  // bolt and nut: build without errors, sensible size
+        Document doc;
+        addPrimitiveFeatures(doc, k, 1);
+        Stats st = measure(doc);
+        BuildResult b = buildModel(doc);
+        float h = b.boundsMax.y - b.boundsMin.y;
+        bool ok = st.errors.empty() && st.volume > 50 && std::fabs(h - (k == 4 ? 19.5f : 4.0f)) < 0.3f;
+        std::printf("%s %-24s %s: %.1f mm3, %.1f mm tall%s\n", ok ? "ok  " : "FAIL", "fastener", k == 4 ? "bolt" : "nut", st.volume, h, st.errors.empty() ? "" : (" " + st.errors[0]).c_str());
+        fails += ok ? 0 : 1;
+    }
     for (int k = 0; k < 4; k++) {
         Document doc;
         addPrimitiveFeatures(doc, k, 1);

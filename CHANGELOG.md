@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.75.0
+
+**Ready-made bolt and nut**
+
+- The part CREATE drop-down list has **Bolt (M5)** and **Nut (M5)**: an M5 x 16 hex bolt and a matching nut, with real threads that print and screw together (the nut has 0.2 mm play).
+- Built from normal features, so you can change them: the bolt's length in **Shaft**, the thread's pitch, length and play in **Thread**, the hex size in the sketch.
+
 ## v0.74.0
 
 **See-through and orthographic views**

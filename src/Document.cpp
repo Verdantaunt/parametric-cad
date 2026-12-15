@@ -1285,7 +1285,53 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
     }
 }
 
+// A metric M5 bolt (16 mm, hex head) or nut, with real printable threads.
+static int addFastener(Document& doc, bool nut, int body, int insertAt) {
+    const float af = 8, d = 5, pitch = 0.8f, head = 3.5f, len = 16, nutH = 4;
+    std::vector<Feature> fs;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = nut ? "Nut sketch" : "Head sketch";
+    sk.plane = topPlane(); sk.planeName = "Top"; sk.hidden = true;
+    Shape hex;
+    hex.id = sk.nextShapeId++; hex.type = ShapeType::Polygon; hex.sides = 6; hex.diameter = af / std::cos(PI / 6); hex.rotation = 30;
+    sk.shapes.push_back(hex);
+    Shape circ;
+    circ.id = sk.nextShapeId++; circ.type = ShapeType::Circle; circ.diameter = d; circ.construction = true;  // the thread's size and place
+    sk.shapes.push_back(circ);
+    fs.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = nut ? "Nut" + std::to_string(e.id) : "Head" + std::to_string(e.id);
+    e.sketchId = sk.id; e.shapeId = hex.id; e.distance = nut ? nutH : head; e.body = body;
+    fs.push_back(e);
+    if (nut) {
+        Feature t;
+        t.id = doc.nextId++; t.type = FeatureType::Thread; t.name = "Thread" + std::to_string(t.id);
+        t.sketchId = sk.id; t.shapeId = circ.id; t.distance = nutH; t.pitch = pitch; t.threadInside = true; t.holeFlip = true; t.cut = true; t.body = body;
+        fs.push_back(t);
+    } else {
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Shaft sketch";
+        s2.plane = topPlane(); s2.plane.origin = {0, head, 0}; s2.planeOffset = head; s2.planeName = "Top"; s2.hidden = true;
+        Shape sc;
+        sc.id = s2.nextShapeId++; sc.type = ShapeType::Circle; sc.diameter = d;
+        s2.shapes.push_back(sc);
+        fs.push_back(s2);
+        Feature shaft;
+        shaft.id = doc.nextId++; shaft.type = FeatureType::Extrude; shaft.name = "Shaft" + std::to_string(shaft.id);
+        shaft.sketchId = s2.id; shaft.shapeId = sc.id; shaft.distance = len; shaft.body = body;
+        fs.push_back(shaft);
+        Feature t;
+        t.id = doc.nextId++; t.type = FeatureType::Thread; t.name = "Thread" + std::to_string(t.id);
+        t.sketchId = s2.id; t.shapeId = sc.id; t.distance = len; t.pitch = pitch; t.holeFlip = true; t.body = body;
+        fs.push_back(t);
+    }
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    return fs.back().id;
+}
+
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
+    if (kind == 4 || kind == 5) return addFastener(doc, kind == 5, body, insertAt);
     static const char* names[] = {"Box", "Cylinder", "Sphere", "Torus"};
     Feature sk;
     sk.id = doc.nextId++;

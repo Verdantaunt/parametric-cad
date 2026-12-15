@@ -2422,15 +2422,18 @@ void App::addPrimitive(int kind) {
     enterModel();
     beginChange();
     int at = (m_rollback >= 0 && m_rollback < (int)m_doc.features.size()) ? m_rollback : -1;
+    size_t before = m_doc.features.size();
     int id = addPrimitiveFeatures(m_doc, kind, currentBody(), at);
-    if (at >= 0) m_rollback += 2;
+    if (at >= 0) m_rollback += (int)(m_doc.features.size() - before);
     rebuild();
-    if (m_build.empty == false && m_doc.features.size() == 2) fitView();
+    if (!m_build.empty && (int)m_doc.features.size() <= 5) fitView();
     editFeature(id);
     static const char* tips[] = {"Box added: set its height here. Width and depth: double-click its sketch in the timeline",
                                  "Cylinder added: set its height here. Diameter: double-click its sketch in the timeline",
                                  "Sphere added. Its size: double-click its sketch in the timeline",
-                                 "Torus added. Ring and tube size: double-click its sketch in the timeline"};
+                                 "Torus added. Ring and tube size: double-click its sketch in the timeline",
+                                 "M5 x 16 bolt added, with a printable thread. Length: double-click Shaft in the timeline",
+                                 "M5 nut added, with a printable thread (0.2 mm play, change it in the thread)"};
     message(tips[kind]);
 }
 

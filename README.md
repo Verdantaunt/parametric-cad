@@ -163,6 +163,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.72: lithophanes from pictures
 - [x] v0.73: gears
 - [x] v0.74: x-ray and orthographic views
+- [x] v0.75: bolt and nut
 - [ ] Slicer
 
 ## Making a new release
