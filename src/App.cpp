@@ -2294,6 +2294,34 @@ void App::offsetSelectedShape() {
     m_fieldUndoTaken = true;
 }
 
+void App::moveFeature(int id, int dir) {
+    int i = m_doc.indexOf(id), j = i + dir;
+    if (i < 0 || j < 0 || j >= (int)m_doc.features.size()) return;
+    if (m_rollback >= 0) { message("Drag the timeline marker back to the end first"); return; }
+    const Feature& early = m_doc.features[std::min(i, j)];
+    const Feature& late  = m_doc.features[std::max(i, j)];
+    bool uses = late.sketchId == early.id || late.sketchId2 == early.id || late.attachFeature == early.id ||
+                ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror) && late.sourceId == early.id);
+    if (uses) { message(late.name + " is built from " + early.name + ", so it has to come after it"); return; }
+    auto errorCount = [&] {
+        int n = 0;
+        for (const std::string& e : m_build.errors) n += e.empty() ? 0 : 1;
+        return n;
+    };
+    int before = errorCount();
+    beginChange();
+    std::swap(m_doc.features[i], m_doc.features[j]);
+    rebuild();
+    if (errorCount() > before) {  // something further down broke: put it back
+        m_doc = m_undo.back();
+        m_undo.pop_back();
+        rebuild();
+        message("Moving it there breaks a later feature, so it stays where it was");
+        return;
+    }
+    m_selectedFeature = id;
+}
+
 void App::addPrimitive(int kind) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     enterModel();

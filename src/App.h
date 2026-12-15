@@ -102,6 +102,7 @@ private:
     void editFeature(int featureId);
     void finishFeature(bool keep);
     void deleteFeature(int featureId);
+    void moveFeature(int featureId, int dir);  // one step earlier (-1) or later (+1) in the timeline
     void setSketchTool(SketchTool t);
 
     // ---- sketch drawing ----

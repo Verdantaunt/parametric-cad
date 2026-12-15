@@ -2702,6 +2702,18 @@ void App::drawPropertiesBody(float x) {
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
             panelText(m_build.errors[idx].c_str(), kError);
         if (panelButton(f->type == FeatureType::Sketch ? "Edit sketch" : "Edit")) { editFeature(f->id); return; }
+        {
+            std::string name = f->name;
+            if (panelTextField(95, "Name", name) && !name.empty()) f->name = name;
+        }
+        {
+            float bw = (m_panelW - 8) / 2;
+            Rectangle l = {m_panelX, m_panelY, bw, 26}, r = {m_panelX + bw + 8, m_panelY, bw, 26};
+            bool first = idx <= 0, last = idx >= (int)m_doc.features.size() - 1;
+            if (button(l, "< Earlier", false, !first)) { moveFeature(f->id, -1); return; }
+            if (button(r, "Later >", false, !last)) { moveFeature(f->id, +1); return; }
+            m_panelY += 34;
+        }
         if (f->type == FeatureType::Sketch) {
             if (panelButton(f->hidden ? "Show" : "Hide")) { f->hidden = !f->hidden; m_dirty = true; updateTitle(); }
         }

@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.65.0
+
+**Rename and reorder features**
+
+- Click a feature in the timeline: the panel now has a **Name** field, so "Extrude7" can become "Lid" or "Screw holes".
+- **< Earlier** and **Later >** move the feature one step in the timeline, for example to put a fillet before a cut.
+- It refuses moves that make no sense (an extrude before its own sketch) and puts the feature back if the move would break something further down, with a message saying why.
+
 ## v0.64.0
 
 **Ready-made solids: box, cylinder, sphere, torus**
