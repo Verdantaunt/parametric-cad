@@ -191,6 +191,7 @@ Change any number later and everything after it rebuilds.
 - [x] v1.0: start panel with examples and recent files
 - [x] v1.1: loft through any number of shapes
 - [x] v1.2: pipe along a path
+- [x] v1.3: snap-fit hook
 - [ ] Slicer
 
 ## Making a new release

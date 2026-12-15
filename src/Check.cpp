@@ -1024,6 +1024,22 @@ int checkPipe() {
     return ok ? 0 : 1;
 }
 
+// Snap-fit hook: beam 1.6 x 13.8 plus a 1 x 1.8 catch triangle, on a 7.6 x 3 base, 6 wide = 274.7 mm3;
+// snap_l 20 makes the beam 8 longer: + 1.6 * 8 * 6 = 351.5 mm3.
+int checkSnapHook() {
+    Document doc;
+    addPrimitiveFeatures(doc, 9, 1, -1);
+    Stats a = measure(doc);
+    for (Param& p : doc.params) if (p.name == "snap_l") p.expr = "20";
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    Stats b = measure(back);
+    bool ok = a.errors.empty() && b.errors.empty() && a.bodies == 1 && std::fabs(a.volume - 274.7) < 1 && std::fabs(b.volume - 351.5) < 1;
+    std::printf("%s %-24s %.1f mm3, longer %.1f mm3 (want 274.7, 351.5)\n", ok ? "ok  " : "FAIL", "snap-fit-hook", a.volume, b.volume);
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1552,6 +1568,7 @@ int runCheck(int argc, char** argv) {
     failures += checkKnurl();
     failures += checkLoftMany();
     failures += checkPipe();
+    failures += checkSnapHook();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();

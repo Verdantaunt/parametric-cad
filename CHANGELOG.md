@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.3.0
+
+- **Snap-fit hook** (CREATE drop-down): a springy beam with a catch on a small base, ready to join to
+  a lid or a case. Flat back so it holds, sloped front so it slides in. Resize it with *snap_l*
+  (beam length), *snap_t* (thickness), *snap_catch* (how far the catch sticks out) and *snap_w* in
+  Parameters. Print it lying on its side so the layers run along the beam.
+
 ## v1.2.0
 
 - **Pipe along a path** (CREATE drop-down): click any line, arc chain, spline or outline and a round pipe

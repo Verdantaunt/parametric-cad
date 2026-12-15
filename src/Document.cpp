@@ -1605,6 +1605,48 @@ static int addHinge(Document& doc, int body, int insertAt) {
     return first;
 }
 
+// A snap-fit hook standing on a small base: a springy beam with a catch at the top (flat back so it
+// holds, sloped front so it slides in). Length, thickness, catch and width are parameters.
+static int addSnapHook(Document& doc, int body, int insertAt) {
+    std::string pre = "snap";
+    for (int n = 2; ; n++) {
+        bool taken = false;
+        for (const Param& p : doc.params) taken |= p.name == pre + "_l";
+        if (!taken) break;
+        pre = "snap" + std::to_string(n);
+    }
+    std::string L = pre + "_l", T = pre + "_t", H = pre + "_catch", W = pre + "_w";
+    doc.params.push_back({L, "12", 0, ""});
+    doc.params.push_back({T, "1.6", 0, ""});
+    doc.params.push_back({H, "1", 0, ""});
+    doc.params.push_back({W, "6", 0, ""});
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Snap hook"; sk.hidden = true;
+    sk.plane = frontPlane(); sk.planeName = "Front";
+    Shape hook;
+    hook.id = sk.nextShapeId++; hook.type = ShapeType::Polyline; hook.closed = true;
+    hook.pts = {{0, 0}, {1.6f, 0}, {1.6f, 12}, {2.6f, 12}, {1.6f, 13.8f}, {0, 13.8f}};
+    hook.bulges = std::vector<float>(6, 0.0f);
+    std::string top = "(" + L + " + 1.8 * " + H + ")";
+    hook.exprs = {{"p1x", T}, {"p2x", T}, {"p2y", L}, {"p3x", T + " + " + H}, {"p3y", L}, {"p4x", T}, {"p4y", top}, {"p5y", top}};
+    Shape base = makeRect(sk.nextShapeId++, {-3, -3}, 7.6f, 3);
+    base.exprs = {{"w", T + " + 6"}};
+    sk.shapes = {hook, base};
+    std::vector<Feature> fs = {sk};
+    for (const Shape* sh : {&hook, &base}) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = sh == &hook ? "Snap beam" : "Snap base";
+        e.sketchId = sk.id; e.shapeId = sh->id; e.distance = 3; e.symmetric = true; e.body = body;
+        e.exprs["distance"] = W + " / 2";
+        fs.push_back(e);
+    }
+    int first = fs[1].id;
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return first;
+}
+
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
     if (kind == 8) {  // a tube: a cylinder hollowed out with both ends open
         int id = addPrimitiveFeatures(doc, 1, body, insertAt);
@@ -1612,6 +1654,7 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
             if (f.id == id) { f.shell = true; f.wall = 2; f.shellOpenEnd = true; f.shellOpenStart = true; f.name = "Tube" + std::to_string(id); }
         return id;
     }
+    if (kind == 9) return addSnapHook(doc, body, insertAt);
     if (kind == 7) return addHinge(doc, body, insertAt);
     if (kind == 6) return addEnclosure(doc, body, insertAt);
     if (kind == 4 || kind == 5) return addFastener(doc, kind == 5, body, insertAt);
