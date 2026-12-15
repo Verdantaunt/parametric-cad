@@ -817,7 +817,7 @@ void App::drawKeysPanel() {
         {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save as)"}, {"Ctrl+O / Ctrl+N", "Open / new"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
-        {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
+        {"Ctrl+,", "Settings"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"O", "Slot"}, {"P", "Polygon"},
         {"T", "Text"}, {"J", "Project a face"}, {"D", "Fillet a corner"}, {"Y", "Trim"}, {"U", "Extend"},
@@ -844,9 +844,125 @@ void App::drawKeysPanel() {
     column(x + 14 + colW + 10, "SKETCH", sketch, ns);
 }
 
+// Settings (gear in the app bar, Ctrl+,): every program-wide choice in one window.
+// Changes take effect at once and are saved straight away (settings.txt, theme.txt, uisize.txt).
+void App::drawSettingsPanel() {
+    if (!m_settingsOpen) { m_settingsRect = {}; return; }
+    static const char* tabs[] = {"Appearance", "View & mouse", "Files", "3D printing"};
+    const float rowH = 32, w = 620, labelW = 170;
+    float h = 32 + 34 + 6 * rowH + 20 + 44;  // title, tabs, the tallest page (5 rows and a hint), footer
+    float x = kViewLeft + (ui::screenW() - kViewLeft - w) / 2;
+    float y = std::max((float)kToolbarH + 8, (ui::screenH() - kStatusH - h + kToolbarH) / 2);
+    Rectangle r = {x, y, w, h};
+    m_settingsRect = r;
+    DrawRectangleRec(r, col::panel);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    titleBar({x + 1, y + 1, w - 2, 30}, "Settings");
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    if (button({x + w - 26, y + 5, 20, 22}, "x", false, true)) { m_settingsOpen = false; return; }
+
+    // classic tabs along the top of the page
+    float tx = x + 10, ty = y + 40;
+    float pageTop = ty + 26;
+    DrawLine((int)x + 1, (int)pageTop, (int)(x + w - 1), (int)pageTop, col::border);
+    for (int t = 0; t < 4; t++) {
+        float tw = textWidth(tabs[t], 13, Weight::Bold) + 28;
+        Rectangle tr = {tx, ty + (m_settingsTab == t ? 0 : 3), tw, 26.0f - (m_settingsTab == t ? 0 : 3) + (m_settingsTab == t ? 1 : 0)};
+        bool hover = CheckCollisionPointRec(GetMousePosition(), tr);
+        DrawRectangleRec(tr, m_settingsTab == t ? col::panel : (hover ? col::hover : col::tabBar));
+        DrawRectangleLinesEx({tr.x, tr.y, tr.width, tr.height + (m_settingsTab == t ? 0 : 0)}, 1.0f, col::border);
+        if (m_settingsTab == t) DrawRectangle((int)tr.x + 1, (int)pageTop, (int)tr.width - 2, 1, col::panel);
+        textCentered(tabs[t], tr, 13, m_settingsTab == t ? kText : kSubtle, m_settingsTab == t ? Weight::Bold : Weight::Regular);
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_settingsTab = t;
+        tx += tw + 2;
+    }
+
+    float cy = pageTop + 14;
+    float cx = x + 14 + labelW, cw = w - 28 - labelW;  // where the buttons go
+    auto label = [&](const char* t) { uiDrawText(t, (int)x + 20, (int)cy + 4, 15, kText); };
+    // a row of push buttons, the chosen one pressed in; returns the clicked index or -1
+    auto choice = [&](const char* text, const std::vector<std::string>& opts, int current, float total = 0) {
+        label(text);
+        if (total <= 0) total = std::min(cw, 110.0f * opts.size());
+        float gap = 4, bw = (total - gap * (opts.size() - 1)) / opts.size(), bx = cx;
+        int picked = -1;
+        for (size_t i = 0; i < opts.size(); i++) {
+            if (button({bx, cy, bw, 24}, opts[i].c_str(), current == (int)i) && current != (int)i) picked = (int)i;
+            bx += bw + gap;
+        }
+        cy += rowH;
+        return picked;
+    };
+
+    if (m_settingsTab == 0) {
+        std::vector<std::string> names;
+        for (int t = 0; t < ui::themeCount(); t++) names.push_back(ui::themeName(t));
+        int p = choice("Theme", names, ui::currentTheme());
+        if (p >= 0) pickTheme(p);
+        static const int sizes[] = {0, 100, 125, 150, 175, 200, 250};
+        int cur = -1;
+        for (int i = 0; i < 7; i++) if (ui::scaleSetting() == sizes[i]) cur = i;
+        p = choice("UI size", {"Auto", "100%", "125%", "150%", "175%", "200%", "250%"}, cur, cw);
+        if (p >= 0) setUiScale(sizes[p]);
+        p = choice("Fullscreen  (F11)", {"Off", "On"}, IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE) ? 1 : 0);
+        if (p >= 0) ToggleBorderlessWindowed();
+        uiDrawText("UI size also: Ctrl + / Ctrl - / Ctrl 0 (automatic).", (int)cx, (int)cy + 4, 13, kSubtle);
+    } else if (m_settingsTab == 1) {
+        int p = choice("Grid", {"Show", "Hide"}, m_showGrid ? 0 : 1);
+        if (p >= 0) { m_showGrid = p == 0; saveSettings(); }
+        p = choice("Edges", {"Show", "Hide"}, m_showEdges ? 0 : 1);
+        if (p >= 0) { m_showEdges = p == 0; saveSettings(); }
+        p = choice("Camera", {"Perspective", "Orthographic"}, m_orbit.ortho() ? 1 : 0, 230);
+        if (p >= 0) { m_orbit.setOrtho(p == 1); saveSettings(); }
+        static const float speeds[] = {0.5f, 1.0f, 1.8f};
+        int cur = m_orbit.orbitSpeed < 0.75f ? 0 : (m_orbit.orbitSpeed > 1.4f ? 2 : 1);
+        p = choice("Orbit speed", {"Slow", "Normal", "Fast"}, cur);
+        if (p >= 0) { m_orbit.orbitSpeed = speeds[p]; saveSettings(); }
+        p = choice("Mouse wheel", {"Up = closer", "Up = further"}, m_orbit.invertZoom ? 1 : 0, 230);
+        if (p >= 0) { m_orbit.invertZoom = p == 1; saveSettings(); }
+        uiDrawText("Right drag: orbit.  Middle drag: pan.", (int)cx, (int)cy + 4, 13, kSubtle);
+    } else if (m_settingsTab == 2) {
+        static const int mins[] = {0, 1, 2, 5, 10};
+        int cur = -1;
+        for (int i = 0; i < 5; i++) if (m_autosaveMinutes == mins[i]) cur = i;
+        int p = choice("Autosave", {"Off", "1 min", "2 min", "5 min", "10 min"}, cur, cw);
+        if (p >= 0) {
+            m_autosaveMinutes = mins[p];
+            m_autosaveOn = m_autosaveAllowed && m_autosaveMinutes > 0;
+            m_lastAutosave = GetTime();
+            saveSettings();
+            message(p == 0 ? "Autosave off: remember Ctrl+S" : "Autosave every " + std::to_string(mins[p]) + " min");
+        }
+        p = choice("Start panel", {"Show", "Hide"}, m_showStart ? 0 : 1);
+        if (p >= 0) { m_showStart = p == 0; saveSettings(); }
+        label("Recent files");
+        std::string lbl = "Clear the list (" + std::to_string(m_recent.size()) + ")";
+        if (button({cx, cy, 224, 24}, lbl.c_str(), false, !m_recent.empty())) clearRecent();
+        cy += rowH;
+        uiDrawText("Autosave keeps a copy of unsaved work and offers it", (int)cx, (int)cy + 4, 13, kSubtle);
+        uiDrawText("back after a crash. Start panel: shown on an empty design.", (int)cx, (int)cy + 22, 13, kSubtle);
+    } else {
+        int p = choice("Material", {"PLA", "PETG", "ABS", "TPU"}, m_material, 300);
+        if (p >= 0) { m_material = p; saveSettings(); }
+        label("Infill");
+        if (numberField(854, {cx, cy, 60, 24}, m_infill)) { m_infill = std::clamp(m_infill, 0.0f, 100.0f); saveSettings(); }
+        m_infill = std::clamp(m_infill, 0.0f, 100.0f);
+        uiDrawText("%", (int)(cx + 66), (int)cy + 4, 15, kSubtle);
+        cy += rowH;
+        uiDrawText("Used for the weight and filament guess in Properties.", (int)cx, (int)cy + 4, 13, kSubtle);
+    }
+
+    // footer
+    float fy = y + h - 40;
+    DrawLine((int)x + 1, (int)fy - 6, (int)(x + w - 1), (int)fy - 6, col::border);
+    if (button({x + 12, fy, 150, 28}, "Reset to defaults")) resetSettings();
+    uiDrawText("Changes work straight away and are remembered.", (int)x + 174, (int)fy + 7, 13, kSubtle);
+    if (button({x + w - 102, fy, 90, 28}, "Close")) m_settingsOpen = false;
+}
+
 // On an empty design: ways to begin (sketch, open, recent files, examples). Goes away once there is a feature.
 void App::drawStartPanel() {
-    if (m_startClosed || !m_doc.features.empty() || m_mode != Mode::Model || m_keysPanel) return;
+    if (!m_showStart || m_startClosed || !m_doc.features.empty() || m_mode != Mode::Model || m_keysPanel || m_settingsOpen) return;
     size_t nRecent = std::min<size_t>(m_recent.size(), 5);
     int rowsEx = (kDemoCount + 2) / 3;
     float lh = 26, w = 640;
@@ -903,9 +1019,9 @@ void App::drawMassPanel() {
     if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) m_massPanel = false;
     float bx = x + 10, by = y + 36;
     for (int i = 0; i < 4; i++)
-        if (button({bx + i * 54, by, 50, 24}, names[i], m_material == i, true)) m_material = i;
+        if (button({bx + i * 54, by, 50, 24}, names[i], m_material == i, true)) { m_material = i; saveSettings(); }
     uiDrawText("Infill", (int)(bx + 226), (int)by + 4, 15, kSubtle);
-    numberField(852, {bx + 270, by, 50, 24}, m_infill);
+    if (numberField(852, {bx + 270, by, 50, 24}, m_infill)) { m_infill = std::clamp(m_infill, 0.0f, 100.0f); saveSettings(); }
     m_infill = std::clamp(m_infill, 0.0f, 100.0f);
     uiDrawText("%", (int)(bx + 324), (int)by + 4, 15, kSubtle);
     float ty = by + 34;
@@ -1406,6 +1522,22 @@ void App::drawToolbar() {
     // Right side: theme switch and the program name
     float brandW = textWidth("ParametricCAD", 12, Weight::Bold);
     text("ParametricCAD", (float)W - brandW - 14, 11, 12, col::appBarFaint, Weight::Bold);
+    {
+        // Settings: theme, UI size, view, autosave... in one window (Ctrl+,)
+        Rectangle r = {(float)W - brandW - 118, 5, 28, 26};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        if (hover || m_settingsOpen) DrawRectangleRec(r, col::appBarHover);
+        bool keep = theme.colorIcons;
+        theme.colorIcons = false;
+        icon(Icon::Settings, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
+        theme.colorIcons = keep;
+        if (hover) setTip(9, r, "Settings  (Ctrl+,)", "Theme, UI size, view, mouse, autosave\nand 3D printing defaults.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            m_settingsOpen = !m_settingsOpen;
+            m_menuOpen = -1;
+        }
+    }
     {
         // UI size: automatic or a fixed percentage (also Ctrl + / Ctrl - / Ctrl 0)
         Rectangle r = {(float)W - brandW - 84, 5, 30, 26};
@@ -2177,10 +2309,10 @@ void App::drawNavBar() {
     if (sketching && btn(805, Icon::LookAt, "Look at the sketch", false))
         if (Feature* sk = currentSketch()) lookAt(sk->plane);
     separator();
-    if (btn(806, Icon::Grid, m_showGrid ? "Hide the grid" : "Show the grid", m_showGrid)) m_showGrid = !m_showGrid;
-    if (btn(807, Icon::Edges, m_showEdges ? "Shaded without edges" : "Shaded with edges", m_showEdges)) m_showEdges = !m_showEdges;
+    if (btn(806, Icon::Grid, m_showGrid ? "Hide the grid" : "Show the grid", m_showGrid)) { m_showGrid = !m_showGrid; saveSettings(); }
+    if (btn(807, Icon::Edges, m_showEdges ? "Shaded without edges" : "Shaded with edges", m_showEdges)) { m_showEdges = !m_showEdges; saveSettings(); }
     if (btn(809, Icon::XRay, m_xray ? "Solid view" : "See-through view  (X-ray)\nShows hidden edges and what is inside.", m_xray)) m_xray = !m_xray;
-    if (btn(810, Icon::Ortho, m_orbit.ortho() ? "Perspective view" : "Orthographic view\nNo perspective: parallel lines stay parallel,\nlike a technical drawing.", m_orbit.ortho())) m_orbit.setOrtho(!m_orbit.ortho());
+    if (btn(810, Icon::Ortho, m_orbit.ortho() ? "Perspective view" : "Orthographic view\nNo perspective: parallel lines stay parallel,\nlike a technical drawing.", m_orbit.ortho())) { m_orbit.setOrtho(!m_orbit.ortho()); saveSettings(); }
     if (btn(811, Icon::Move, m_explodeOn ? "Close the exploded view" : "Exploded view\nPushes the bodies apart to see how they fit together.\nView only: nothing in the design moves.", m_explodeOn)) m_explodeOn = !m_explodeOn;
     if (btn(808, Icon::Section, m_section ? "Close the section view" : "Section view\nCut the part open on screen to see inside.", m_section)) m_section = !m_section;
 }
@@ -4068,6 +4200,7 @@ void App::draw() {
     drawStatus();
     drawStartPanel();
     drawKeysPanel();
+    drawSettingsPanel();
     drawMenu();
     drawTooltip();
     EndDrawing();

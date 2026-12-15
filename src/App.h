@@ -358,6 +358,18 @@ private:
     bool            m_showEdges = true;
     bool            m_massPanel = false;      // the Properties panel: size, volume, weight
     bool            m_keysPanel = false;      // F1: list of keyboard shortcuts
+    // Settings window (gear button, Ctrl+,): saved in settings.txt next to the program
+    bool            m_settingsOpen = false;
+    Rectangle       m_settingsRect{};
+    int             m_settingsTab = 0;
+    bool            m_autosaveAllowed = false; // a normal start (not a test run)
+    int             m_autosaveMinutes = 1;     // 0 = off
+    bool            m_showStart = true;        // the start panel on an empty design
+    void            drawSettingsPanel();
+    void            loadSettings();
+    void            saveSettings() const;
+    void            resetSettings();
+    void            clearRecent();
     bool            m_newPipe = false;        // the sweep being started is a round pipe (one pick: the path)
     bool            m_loftAdding = false;     // editing a loft: the next click picks one more shape
     bool            m_startClosed = false;    // the start panel on an empty design was closed
@@ -420,6 +432,7 @@ private:
     std::vector<MenuItem> m_menuItems;
     void            setTheme(int index);
     void            cycleTheme();
+    void            pickTheme(int index);  // switch and remember
     void            setUiScale(int percent);  // 0 = automatic
     void            stepUiScale(int dir);
 
