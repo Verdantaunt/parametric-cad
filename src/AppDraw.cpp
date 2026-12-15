@@ -725,7 +725,7 @@ void App::drawKeysPanel() {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"O", "Slot"}, {"P", "Polygon"},
         {"T", "Text"}, {"J", "Project a face"}, {"D", "Fillet a corner"}, {"Y", "Trim"}, {"U", "Extend"},
         {"S", "Select / move"}, {"G", "Offset"}, {"I", "Mirror"}, {"B", "Dimension"}, {"X", "Construction on/off"},
-        {"Del", "Delete selected shape"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
+        {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste a shape"}, {"Ctrl+D", "Duplicate a shape"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
     int nm = sizeof(model) / sizeof(model[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
     float lh = 20, colW = 330, w = colW * 2 + 30, h = 64 + lh * std::max(nm, ns);
     float x = kViewLeft + ((float)GetScreenWidth() - kViewLeft - w) / 2, y = (float)kToolbarH + 20;
@@ -932,6 +932,15 @@ void App::drawInProgress() {
         }
         Polygon2 o = shapeOutline(s);
         for (size_t i = 0; i < o.size(); i++) DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), kHighlight);
+    }
+    if (m_tool == SketchTool::Paste && m_hasClip) {
+        Shape s = m_clip;
+        translateShape(s, Vector2Subtract(m_mouse2D, m_clipAnchor));
+        std::vector<Polygon2> loops = isMultiLoop(s) ? shapeLoops(s, {}) : std::vector<Polygon2>{shapeOutline(s)};
+        bool closed = shapeClosed(s);
+        for (const Polygon2& o : loops)
+            for (size_t i = 0; i + (closed ? 0 : 1) < o.size(); i++)
+                DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), kHighlight);
     }
     if (m_tool == SketchTool::Circle3 && !m_c3Pts.empty()) {
         for (Vector2 q : m_c3Pts) DrawSphere(p.to3D(q, 0.05f), pixelSize() * 3, kHighlight);
@@ -1249,6 +1258,8 @@ void App::drawToolbar() {
         if (const Feature* csk = m_doc.find(m_sketchId))
             for (const Shape& s : csk->shapes)
                 if (s.id == m_selectedShape && isProfile(s)) closedSel = true;
+        if (listTool(83, Icon::Offset, "Copy shape  (Ctrl+C)", false, m_selectedShape >= 0)) copyShape();
+        if (listTool(84, Icon::Offset, "Paste shape  (Ctrl+V)", m_tool == SketchTool::Paste, m_hasClip)) startPaste();
         if (listTool(76, Icon::Honeycomb, "Honeycomb fill", m_tool == SketchTool::Honeycomb, closedSel || m_tool == SketchTool::Honeycomb)) {
             m_hcSource = m_selectedShape;
             setSketchTool(SketchTool::Honeycomb);
@@ -2739,6 +2750,9 @@ void App::drawStatus() {
             break;
         case SketchTool::Circle3:
             hint = m_c3Pts.empty() ? "Click the first point on the circle." : (m_c3Pts.size() == 1 ? "Click the second point." : "Click the third point: the circle goes through all three.");
+            break;
+        case SketchTool::Paste:
+            hint = "Click where the copy goes (its middle follows the cursor). Esc: cancel.";
             break;
         case SketchTool::Ellipse:
             hint = !m_started ? "Click the centre of the ellipse." : (m_c3Pts.empty() ? "Click the end of the long side (sets width and angle), or type width, Tab, height, Enter." : "Click to set the height, or type it + Enter.");

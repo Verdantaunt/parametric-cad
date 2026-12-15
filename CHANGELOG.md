@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.63.0
+
+**Copy and paste sketch shapes**
+
+- In a sketch, select a shape and press **Ctrl+C**, then **Ctrl+V**: a copy follows the cursor (snapping as usual) until you click where it goes. **Ctrl+D** does both in one go.
+- The copy can go into another sketch too: copy, finish the sketch, open or start another one and paste. Handy for putting the same hole or outline on a different face.
+- Also in the sketch MODIFY drop-down list, and on the F1 key list.
+
 ## v0.62.0
 
 **Ellipses**

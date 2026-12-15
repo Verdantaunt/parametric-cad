@@ -55,7 +55,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste };
 
 class App {
 public:
@@ -273,7 +273,13 @@ private:
     bool                 m_arcPending = false;  // 3-point arc: end picked, waiting for the point it passes through
     Vector2              m_arcEnd{};
     bool                 m_started = false;
-    std::vector<Vector2> m_c3Pts;  // 3-point circle: points clicked so far
+    std::vector<Vector2> m_c3Pts;
+    // Sketch clipboard: Ctrl+C a shape, Ctrl+V places a copy where you click (in any sketch)
+    Shape                m_clip;
+    bool                 m_hasClip = false;
+    Vector2              m_clipAnchor{};
+    void                 copyShape();
+    void                 startPaste();  // 3-point circle: points clicked so far
     Vector2              m_start{};
     std::string          m_fields[2];
     int                  m_activeField = 0;

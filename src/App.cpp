@@ -1835,6 +1835,16 @@ void App::sketchCommit(bool fromEnter) {
         addShape(makeRect(0, pos, std::fabs(w), std::fabs(h)));
         return;
     }
+    case SketchTool::Paste: {
+        if (fromEnter || !m_hasClip) return;
+        Shape s = m_clip;
+        translateShape(s, Vector2Subtract(m_mouse2D, m_clipAnchor));
+        addShape(s);
+        int id = currentSketch()->nextShapeId - 1;
+        setSketchTool(SketchTool::Select);
+        m_selectedShape = id;
+        return;
+    }
     case SketchTool::Circle3: {
         if (fromEnter) return;
         if (!m_c3Pts.empty() && Vector2Distance(m_c3Pts.back(), m_mouse2D) < 1e-4f) return;
@@ -2284,6 +2294,31 @@ void App::offsetSelectedShape() {
     m_fieldUndoTaken = true;
 }
 
+void App::copyShape() {
+    Feature* sk = currentSketch();
+    if (!sk || m_selectedShape < 0) { message("Select a shape first, then Ctrl+C to copy it"); return; }
+    for (const Shape& s : sk->shapes)
+        if (s.id == m_selectedShape) {
+            if (s.type == ShapeType::Offset) { message("An offset can't be copied: copy the original and offset the copy"); return; }
+            m_clip = s;
+            m_clip.exprs.clear();  // formulas belonged to the original
+            m_hasClip = true;
+            Polygon2 o = shapeOutline(s);
+            if (s.type == ShapeType::Text) o = {s.pos};
+            Vector2 lo = o.empty() ? s.pos : o[0], hi = lo;
+            for (Vector2 p : o) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
+            m_clipAnchor = Vector2Scale(Vector2Add(lo, hi), 0.5f);
+            message("Copied. Ctrl+V places a copy, here or in another sketch");
+            return;
+        }
+}
+
+void App::startPaste() {
+    if (!currentSketch()) return;
+    if (!m_hasClip) { message("Nothing copied yet: select a shape and press Ctrl+C"); return; }
+    setSketchTool(SketchTool::Paste);
+}
+
 void App::deleteSelectedShape() {
     Feature* sk = currentSketch();
     if (!sk || m_selectedShape < 0) return;
@@ -2650,6 +2685,9 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_O)) openDocument();
         if (IsKeyPressed(KEY_N)) newDocument();
         if (IsKeyPressed(KEY_E)) exportStl();
+        if (m_mode == Mode::Sketch && IsKeyPressed(KEY_C)) copyShape();
+        if (m_mode == Mode::Sketch && IsKeyPressed(KEY_V)) startPaste();
+        if (m_mode == Mode::Sketch && IsKeyPressed(KEY_D)) { copyShape(); startPaste(); }
         return;
     }
 
