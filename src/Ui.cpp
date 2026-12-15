@@ -116,6 +116,8 @@ void text(const std::string& s, float x, float y, int size, Color c, Weight w) {
     DrawTextEx(pick(size, w), s.c_str(), {std::round(x * g_scale) / g_scale, std::round(y * g_scale) / g_scale}, (float)size, 0.0f, c);
 }
 
+const Font& font(int size, Weight w) { return pick(size, w); }
+
 float textWidth(const std::string& s, int size, Weight w) {
     return MeasureTextEx(pick(size, w), s.c_str(), (float)size, 0.0f).x;
 }
@@ -787,6 +789,24 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(12, 3, 12, 21); p.line(3, 12, 21, 12);
         p.line(12, 3, 9, 6); p.line(12, 3, 15, 6); p.line(12, 21, 9, 18); p.line(12, 21, 15, 18);
         p.line(3, 12, 6, 9); p.line(3, 12, 6, 15); p.line(21, 12, 18, 9); p.line(21, 12, 18, 15);
+        break;
+    }
+    case Icon::Drawing: {
+        // a sheet of paper with two views and a title block in the corner
+        if (tinted) p.fillRect(3, 5, 18, 14, Fade(soft, 0.35f));
+        p.rect(3, 5, 18, 14);
+        Pen b = p; b.c = blue;
+        b.rect(5, 7, 5, 4); b.rect(5, 13, 5, 4); b.rect(12, 7, 3, 4);
+        p.line(13, 15, 21, 15); p.line(13, 15, 13, 19);
+        break;
+    }
+    case Icon::Dimension: {
+        // a dimension: two extension lines, the line between them with arrows, a number above
+        p.line(4, 8, 4, 20); p.line(20, 8, 20, 20);
+        Pen b = p; b.c = blue;
+        b.line(5, 16, 19, 16);
+        b.arrowHead(5, 16, -1, 0); b.arrowHead(19, 16, 1, 0);
+        b.line(9, 6, 9, 12); b.line(13, 6, 15, 6); b.line(15, 6, 13, 12);
         break;
     }
     case Icon::Section: {

@@ -29,6 +29,7 @@ void  loadFonts();
 void  unloadFonts();
 void  text(const std::string& s, float x, float y, int size, Color c, Weight w = Weight::Regular);
 float textWidth(const std::string& s, int size, Weight w = Weight::Regular);
+const Font& font(int size, Weight w = Weight::Regular);  // the loaded font closest to this size
 // Text centred in a rectangle
 void  textCentered(const std::string& s, Rectangle r, int size, Color c, Weight w = Weight::Regular);
 
@@ -79,6 +80,7 @@ enum class Icon {
     Line, Rect, Circle, Slot, Polygon, Select, Delete, LookAt, Finish,
     Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset, Arc, Loft, Params, Hole, Sweep, Project, Section, Move, Paint, Thread, Spline, Combine, Joint, Motion, Interference, Mesh, Split, Scale, Overhang, Mass, LayFlat, PressPull, Trim, Coil, Extend, Honeycomb, Rib,
     Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff, XRay, Ortho, Settings, History,
+    Drawing, Dimension,
 };
 
 // Draw an icon inside r (square works best).

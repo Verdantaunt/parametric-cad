@@ -11,6 +11,7 @@
 #include "StlExport.h"
 #include "VersionStore.h"
 #include "Updater.h"
+#include "Drawing.h"
 #include "raylib.h"
 #include "raymath.h"
 
@@ -1715,6 +1716,72 @@ int checkUpdater() {
     return ok ? 0 : 1;
 }
 
+// Technical drawing: views with hidden lines, holes found as circles, layout, dimensions, PDF and DXF files
+int checkDrawing() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    Document doc = makeDemo(1);  // plate 90 x 60 x 5 with a boss (hole 16) and two 6 mm holes
+    BuildResult b = buildModel(doc);
+    dwg::ViewGeom g[4];
+    for (int v = 0; v < 4; v++) g[v] = dwg::projectView(b.tris, v);
+    Vector2 fs0 = Vector2Subtract(g[dwg::Front].hi, g[dwg::Front].lo), ts = Vector2Subtract(g[dwg::Top].hi, g[dwg::Top].lo);
+    want(std::fabs(fs0.x - 90) < 0.01f && std::fabs(fs0.y - 20) < 0.01f, "front view 90 x 20");
+    want(std::fabs(ts.x - 90) < 0.01f && std::fabs(ts.y - 60) < 0.01f, "top view 90 x 60");
+    want(!g[dwg::Front].visible.empty() && !g[dwg::Front].hidden.empty(), "front view has hidden lines (the holes)");
+    int nearCorner = 0;  // snap points on the boss's top edge: only its two ends, not every facet
+    for (Vector2 p : g[dwg::Front].points) if (p.x < -13 && p.x > -16 && std::fabs(p.y - 20) < 0.01f) nearCorner++;
+    want(nearCorner == 1, "one snap point at the boss corner, found " + std::to_string(nearCorner));
+    int round = 0;
+    for (const dwg::Circle& c : g[dwg::Top].circles) if (!c.hidden) round++;
+    want(round == 4, "top view: 4 circles (boss, bore, 2 holes), found " + std::to_string(round));
+    want(g[dwg::Front].circles.empty(), "front view: no circles");
+    DrawingSheet sheet;
+    dwg::Layout l = dwg::layoutSheet(sheet, g);
+    want(l.scale == 1.0f, "A4 fits 1:1");
+    bool inside = true;
+    for (int v = 0; v < 4; v++)
+        if (l.shown[v]) {
+            Rectangle r = l.box[v];
+            if (r.x < l.frame.x || r.y < l.frame.y || r.x + r.width > l.frame.x + l.frame.width || r.y + r.height > l.titleBlock.y) inside = false;
+        }
+    want(inside, "views inside the frame, above the title block");
+    want(l.box[dwg::Top].y > l.box[dwg::Front].y && l.box[dwg::Side].x < l.box[dwg::Front].x, "first angle: top below, side left");
+    sheet.projection = 1;
+    dwg::Layout l3 = dwg::layoutSheet(sheet, g);
+    want(l3.box[dwg::Top].y < l3.box[dwg::Front].y && l3.box[dwg::Side].x > l3.box[dwg::Front].x, "third angle: top above, side right");
+    sheet.projection = 0;
+    std::vector<DrawingDim> dims = dwg::autoDimensions(sheet, g);
+    std::string texts;
+    for (const DrawingDim& d : dims) texts += dwg::dimText(d) + ";";
+    want(texts.find("90;") != std::string::npos && texts.find("20;") != std::string::npos && texts.find("60;") != std::string::npos, "overall sizes: " + texts);
+    want(texts.find("\xC3\x97 \xC3\x98" "6;") != std::string::npos && texts.find("\xC3\x98" "16;") != std::string::npos, "hole diameters: " + texts);
+    DrawingDim manual;
+    manual.view = dwg::Top; manual.kind = 2; manual.a = {0, 0}; manual.b = {3, 4};
+    want(dwg::dimText(manual) == "5", "aligned dimension 3-4-5");
+    // saved with the design
+    sheet.title = "Bracket"; sheet.dims.push_back(manual);
+    doc.drawing = sheet;
+    Document back;
+    std::string err;
+    want(loadDocument(saveDocument(doc), back, err) && back.drawing.title == "Bracket" && back.drawing.dims.size() == 1 &&
+         back.drawing.dims[0].kind == 2, "drawing saved in the design");
+    // files
+    fs::path dir = fs::temp_directory_path();
+    std::string pdf = (dir / "pcad-check-drawing.pdf").string(), dxf = (dir / "pcad-check-drawing.dxf").string();
+    dims.push_back(manual);
+    want(dwg::writePdf(pdf, sheet, l, g, dims, "Bracket").empty(), "write PDF");
+    want(dwg::writeDxf(dxf, sheet, l, g, dims, "Bracket").empty(), "write DXF");
+    std::string pdfText, dxfText;
+    want(readFile(pdf, pdfText) && pdfText.rfind("%PDF-1.4", 0) == 0 && pdfText.find("%%EOF") != std::string::npos &&
+         pdfText.find("/Helvetica") != std::string::npos, "PDF looks like a PDF");
+    want(readFile(dxf, dxfText) && dxfText.find("HIDDEN") != std::string::npos && dxfText.find("%%c16") != std::string::npos &&
+         dxfText.find("EOF") != std::string::npos, "DXF has hidden layer and diameters");
+    bool ok = bad.empty();
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing", ok ? "views, hidden lines, holes, layout, PDF, DXF" : bad[0].c_str());
+    return ok ? 0 : 1;
+}
+
 // Version history: save versions, branches, restore, and sync to a second folder (a stand-in for a server)
 int checkVersionHistory() {
     namespace fs = std::filesystem;
@@ -1934,6 +2001,7 @@ int runCheck(int argc, char** argv) {
     failures += checkAllEdges();
     failures += checkVersionHistory();
     failures += checkUpdater();
+    failures += checkDrawing();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

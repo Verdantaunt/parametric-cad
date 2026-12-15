@@ -2,6 +2,7 @@
 // The application: modes, tools, input handling and the user interface.
 
 #include "Document.h"
+#include "Drawing.h"
 #include "Expr.h"
 #include "Modeler.h"
 #include "Motion.h"
@@ -486,6 +487,40 @@ private:
     void            pickTheme(int index);  // switch and remember
     void            setUiScale(int percent);  // 0 = automatic
     void            stepUiScale(int dir);
+
+    // DRAWING workspace (AppDrawing.cpp): a paper sheet with views of the part, dimensions, title block
+    bool            m_drawingWs = false;
+    dwg::ViewGeom   m_dwgViews[4];
+    int             m_dwgBuild = -1;        // m_buildCount the views were checked at
+    double          m_dwgSum = 0;           // ...and a checksum of the triangles they came from
+    bool            m_dwgHave = false;
+    float           m_dwgZoom = 0;          // pixels per sheet mm, 0 = fit at the next frame
+    Vector2         m_dwgOrigin{};          // where the sheet's top-left corner is on screen
+    bool            m_dwgPanning = false;
+    int             m_dwgTool = 0;          // 0 select, 1 dimension
+    int             m_dwgSel = -1, m_dwgHover = -1, m_dwgHoverView = -1;  // hand-made dimensions (index in m_doc.drawing.dims)
+    int             m_dwgDrag = 0;          // 1 a view, 2 a dimension
+    int             m_dwgDragView = 0;
+    bool            m_dwgDragMoved = false;
+    Vector2         m_dwgDragStart{}, m_dwgDragFrom{};
+    int             m_dwgStep = 0;          // dimension tool: 0 first pick, 1 second point, 2 placing
+    int             m_dwgDimView = 0, m_dwgSnapView = 0;
+    bool            m_dwgSnapOk = false, m_dwgCircleOk = false;
+    Vector2         m_dwgSnap{}, m_dwgP1{}, m_dwgP2{};
+    dwg::Circle     m_dwgCircle;
+    DrawingDim      m_dwgPending;
+    std::string     m_scriptDrawing;        // testing: --drawing-export f (.pdf / .dxf)
+    void            enterDrawing(bool on);
+    void            updateDrawingViews();
+    std::vector<DrawingDim> drawingDims(int& autoCount) const;
+    void            exportDrawing(bool pdf, const std::string& given = "");
+    std::string     drawingFileTitle() const;
+    std::string     drawingHint() const;
+    Rectangle       drawingArea() const;
+    void            drawingKeys();
+    void            drawingInput();
+    void            drawDrawingSheet();
+    void            drawDrawingPanel();
 
     std::string m_message;
     double      m_messageTime = -100;

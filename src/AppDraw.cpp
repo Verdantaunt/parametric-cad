@@ -1690,6 +1690,11 @@ void App::drawToolbar() {
         }
         x += 30;
     }
+    if (m_menuPick == -2 || m_menuPick == -4) {  // workspace menu
+        bool drawing = m_menuPick == -4;
+        m_menuPick = -1;
+        enterDrawing(drawing);
+    }
     if (m_menuPick > 2000 && m_menuPick <= 2000 + kDemoCount) {
         int n = m_menuPick - 2000;
         m_menuPick = -1;
@@ -1843,11 +1848,12 @@ void App::drawToolbar() {
         bool open = m_menuOpen == 0;
         DrawRectangleRec(r, hover || open ? col::hover : col::ribbon);
         bevel({r.x + 2, r.y + 2, r.width - 4, r.height - 4}, open);
-        icon(Icon::Body, {r.x + (wsW - 40) / 2, ty + 18, 40, 40}, col::text);
-        textCentered("DESIGN", {r.x, ty + 64, wsW - 12, 16}, 13, col::text, Weight::Bold);
-        float cx = r.x + wsW / 2 + textWidth("DESIGN", 13, Weight::Bold) / 2 - 2, cy = ty + 73;
+        const char* wsName = m_drawingWs ? "DRAWING" : "DESIGN";
+        icon(m_drawingWs ? Icon::Drawing : Icon::Body, {r.x + (wsW - 40) / 2, ty + 18, 40, 40}, col::text);
+        textCentered(wsName, {r.x, ty + 64, wsW - 12, 16}, 13, col::text, Weight::Bold);
+        float cx = r.x + wsW / 2 + textWidth(wsName, 13, Weight::Bold) / 2 - 2, cy = ty + 73;
         DrawTriangle({cx, cy - 2}, {cx + 4, cy + 3}, {cx + 8, cy - 2}, col::subtle);
-        if (hover) setTip(8, r, "Workspace", "Design: sketches and solids.\nThe slicer workspace comes later.");
+        if (hover) setTip(8, r, "Workspace", "Design: sketches and solids.\nDrawing: technical drawing of the part (PDF, DXF).\nThe slicer workspace comes later.");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
             if (open) m_menuOpen = -1;
@@ -1855,7 +1861,8 @@ void App::drawToolbar() {
                 m_menuOpen = 0;
                 m_menuRect.x = 4;
                 m_menuItems.clear();
-                m_menuItems.push_back({-2, Icon::Body, "Design", "", true, true});
+                m_menuItems.push_back({-2, Icon::Body, "Design", "", true, !m_drawingWs});
+                m_menuItems.push_back({-4, Icon::Drawing, "Drawing", "", true, m_drawingWs});
                 m_menuItems.push_back({-3, Icon::Export, "Slicer (coming later)", "", false, false});
             }
         }
@@ -1874,8 +1881,8 @@ void App::drawToolbar() {
         textCentered(label, {r.x, r.y + 1, r.width, r.height}, 12, activeTab ? col::text : col::subtle, Weight::Bold);
         return tx + w + 1;
     };
-    float tx = tab(wsW + 8, "SOLID", !sketching);
-    if (sketching) tab(tx, "SKETCH", true);
+    float tx = m_drawingWs ? tab(wsW + 8, "DRAWING", true) : tab(wsW + 8, "SOLID", !sketching);
+    if (sketching && !m_drawingWs) tab(tx, "SKETCH", true);
 
 
     // Icon groups. Each group's title opens a menu with its tools by name.
@@ -1948,7 +1955,27 @@ void App::drawToolbar() {
         return false;
     };
 
-    if (sketching) {
+    if (m_drawingWs) {
+        float g = groupStart();
+        if (tool(110, Icon::Select, "Select", "Select / move  (S)\nDrag a view to move it (side and top views stay\nlined up with the front view). Drag a dimension\nto move it, Del deletes it.", m_dwgTool == 0)) { m_dwgTool = 0; m_dwgStep = 0; }
+        if (tool(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick two corners or line ends in a view, then where\nthe dimension goes. Click a circle for its diameter.", m_dwgTool == 1, !m_build.empty)) { m_dwgTool = 1; m_dwgStep = 0; }
+        DrawingSheet& sh = m_doc.drawing;
+        if (tool(112, Icon::Measure, "Auto dims", "Automatic dimensions\nOverall width, height and depth, and the diameter\nof every round hole. On / off.", sh.autoDims)) { beginChange(); sh.autoDims = !sh.autoDims; m_dirty = true; }
+        groupEnd(g, "DIMENSIONS");
+        g = groupStart();
+        if (tool(113, sh.hidden ? Icon::Eye : Icon::EyeOff, "Hidden", "Hidden lines\nDashed lines for edges behind the part. On / off.", sh.hidden)) { beginChange(); sh.hidden = !sh.hidden; m_dirty = true; }
+        if (tool(114, Icon::Body, "Isometric", "Isometric view\nA 3D-looking view in the free corner. On / off.", sh.iso)) { beginChange(); sh.iso = !sh.iso; m_dirty = true; }
+        if (tool(115, Icon::Drawing, sh.projection == 0 ? "1st angle" : "3rd angle", "Projection\n1st angle (ISO, Europe): top view under the front,\nside view on the left. 3rd angle (US): top view above,\nside view on the right. Click to switch.", false)) { beginChange(); sh.projection = 1 - sh.projection; m_dirty = true; }
+        if (tool(116, Icon::Fit, "Fit", "Fit the sheet  (F)", false)) m_dwgZoom = 0;
+        groupEnd(g, "SHEET");
+        g = groupStart();
+        if (tool(117, Icon::Export, "PDF", "Export PDF\nThe sheet as a PDF, ready to print (paper size, vector lines).", false, !m_build.empty)) exportDrawing(true);
+        if (tool(118, Icon::Export, "DXF", "Export DXF\nThe sheet as a 2D DXF in mm, with layers for visible,\nhidden and centre lines, dimensions and text.", false, !m_build.empty)) exportDrawing(false);
+        groupEnd(g, "EXPORT");
+        g = groupStart();
+        if (tool(119, Icon::Finish, "Back to design", "Back to the DESIGN workspace\nThe drawing is kept in the design and follows\nevery change to the part.", false)) enterDrawing(false);
+        groupEnd(g, "FINISH");
+    } else if (sketching) {
         float g = groupStart();
         if (tool(20, Icon::Line, "Line", "Line  (L)\nClick point after point. Type a length + Enter.", m_tool == SketchTool::Line)) setSketchTool(SketchTool::Line);
         if (tool(39, Icon::Spline, "Spline", "Spline  (W)\nA smooth curve through the points you click.\nClick the first point again to close it, Enter to stop.", m_tool == SketchTool::Spline))
@@ -3943,6 +3970,10 @@ void App::drawStatus() {
         break;
     }
 
+    if (m_drawingWs) {
+        hint = drawingHint();
+        fields.clear();
+    }
     text(hint, 12, (float)h - kStatusBarH + 5, 12, col::subtle);
 
     // Right side: read-outs in fixed cells, like an engineering status bar
@@ -4082,6 +4113,22 @@ void App::draw() {
         m_picturePending.clear();
         if (renderPicture(path)) message("Saved picture " + path);
         else message("Could not write " + path);
+    }
+    if (m_drawingWs) {
+        BeginDrawing();
+        ui::beginUiSpace();
+        ClearBackground(col::bgTop);
+        drawDrawingSheet();
+        drawDrawingPanel();
+        drawToolbar();
+        drawStatus();
+        drawKeysPanel();
+        drawSettingsPanel();
+        drawHistoryPanel();
+        drawMenu();
+        drawTooltip();
+        EndDrawing();
+        return;
     }
     drawViewCube();  // renders into its own texture, before the main frame
     BeginDrawing();
