@@ -929,6 +929,36 @@ int checkSweepTwist() {
     return ok ? 0 : 1;
 }
 
+// Grip pattern on a round extrude: a 20 mm disc, 10 high. Diamonds 0.5 deep take away about a third of the
+// 0.5 mm ring (pyramids keep 1/3 of their box); ribs take away half of it. A square refuses politely.
+int checkKnurl() {
+    auto build = [](bool round, float depth, bool straight, std::string& err) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        s1.shapes = {round ? makeCircle(1, {0, 0}, 20) : makeRect(1, {-10, -10}, 20, 20, 0)};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1;
+        e.distance = 10; e.knurl = depth; e.knurlStraight = straight;
+        doc.features.push_back(e);
+        Document back;
+        loadDocument(saveDocument(doc), back, err);
+        BuildResult b = buildModel(back);
+        err.clear();
+        for (const std::string& x : b.errors) if (!x.empty()) err = x;
+        return measure(back).volume;
+    };
+    std::string e1, e2, e3, e4;
+    double plain = build(true, 0, false, e1), dia = build(true, 0.5f, false, e2), rib = build(true, 0.5f, true, e3);
+    build(false, 0.5f, false, e4);
+    double ring = plain - PI * 9.5 * 9.5 * 10;
+    double fd = (plain - dia) / ring, fr = (plain - rib) / ring;
+    bool ok = e2.empty() && e3.empty() && fd > 0.55 && fd < 0.8 && fr > 0.4 && fr < 0.6 && !e4.empty();
+    std::printf("%s %-24s diamonds take %.2f, ribs %.2f of the ring; square: %s\n", ok ? "ok  " : "FAIL", "grip-pattern", fd, fr, e4.c_str());
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1454,6 +1484,7 @@ int runCheck(int argc, char** argv) {
     failures += checkStar();
     failures += checkRevolveLine();
     failures += checkSweepTwist();
+    failures += checkKnurl();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();

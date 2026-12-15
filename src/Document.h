@@ -154,6 +154,9 @@ struct Feature {
     // cylinder along the sketch's Y axis (wrapAxis 0) or X axis (1); the cylinder lies behind the plane.
     float wrapRadius = 0.0f;
     int   wrapAxis   = 0;
+    // extrude of a round shape: grip pattern pressed into the round side, this deep (0 = smooth)
+    float knurl = 0.0f;
+    bool  knurlStraight = false;  // straight ribs instead of diamonds
     int   endEdge   = 0;      // 0 none, 1 round (fillet), 2 chamfer: edges at the far end
     float endSize   = 2.0f;
     int   startEdge = 0;      // same, at the sketch end

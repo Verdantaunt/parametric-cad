@@ -2646,6 +2646,11 @@ void App::drawPropertiesBody(float x) {
             panelNumber(105, "Twist (deg)", f->twist);
             if (panelNumber(106, "End size (%)", f->endScale) && f->endScale < 0) f->endScale = 0;
             if (panelNumber(107, "Wrap round radius", f->wrapRadius) && f->wrapRadius < 0) f->wrapRadius = 0;
+            if (panelNumber(109, "Grip pattern depth", f->knurl) && f->knurl < 0) f->knurl = 0;
+            if (f->knurl > 0) {
+                int ks = f->knurlStraight ? 1 : 0;
+                if (panelToggle("Grip style", "Diamonds", "Ribs", ks)) { f->knurlStraight = ks == 1; m_dirty = true; rebuild(); }
+            }
             if (f->wrapRadius > 0) {
                 int wa = f->wrapAxis;
                 if (panelChoice("  Cylinder along", {"Sketch Y", "Sketch X"}, wa)) { f->wrapAxis = wa; rebuild(); }

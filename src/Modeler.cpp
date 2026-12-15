@@ -980,6 +980,64 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
             }
             m = m - cavity;
         }
+        if (f.knurl > 1e-3f) {
+            // Grip pattern: keep only what lies inside a cylinder whose side has the pattern cut into it.
+            Vector2 c = {0, 0};
+            for (Vector2 q : outer) c = Vector2Add(c, q);
+            c = Vector2Scale(c, 1.0f / std::max<size_t>(1, outer.size()));
+            float rMin = 1e9f, rMax = 0;
+            for (Vector2 q : outer) { float r = Vector2Distance(q, c); rMin = std::min(rMin, r); rMax = std::max(rMax, r); }
+            if (outer.size() < 8 || rMax - rMin > 0.03f * rMax) { error = "The grip pattern needs a round shape"; return Manifold(); }
+            double R = rMax, depth = std::min<double>(f.knurl, R * 0.3);
+            double total = f.symmetric ? 2 * h : h;
+            int teeth = std::max(6, (int)std::lround(2 * PI * R / std::max(1.2, 4 * depth)));
+            double pitch = 2 * PI * R / teeth;
+            // a square grid, one step = pitch / 4 both ways, lined up with z = 0, so every crease of the
+            // pattern runs along grid lines or quad diagonals
+            int nA = teeth * 4;
+            double step = pitch / 4;
+            int z0i = -(int)std::ceil(1.0 / step), z1i = (int)std::ceil((total + 1.0) / step);
+            int nZ = z1i - z0i;
+            bool straight = f.knurlStraight;
+            auto tri = [](double x) { x -= std::floor(x); return std::fabs(2 * x - 1); };
+            auto grooveAt = [&](double sArc, double z) {
+                return straight ? tri(sArc / pitch) : std::max(tri((sArc + z) / pitch), tri((sArc - z) / pitch));
+            };
+            std::vector<double> gv;
+            manifold::MeshGL km;
+            km.numProp = 3;
+            for (int iz = 0; iz <= nZ; iz++) {
+                double z = (z0i + iz) * step;
+                for (int ia = 0; ia < nA; ia++) {
+                    double a = 2 * PI * ia / nA;
+                    double g = grooveAt(ia * step, z);
+                    gv.push_back(g);
+                    double r = R - depth * g;
+                    km.vertProperties.push_back((float)(c.x + r * std::cos(a)));
+                    km.vertProperties.push_back((float)(c.y + r * std::sin(a)));
+                    km.vertProperties.push_back((float)z);
+                }
+            }
+            double zTop = z1i * step, zBot = z0i * step;
+            uint32_t bottomC = (uint32_t)((nZ + 1) * nA), topC = bottomC + 1;
+            km.vertProperties.insert(km.vertProperties.end(), {c.x, c.y, (float)zBot, c.x, c.y, (float)zTop});
+            auto t3 = [&](uint32_t a, uint32_t b, uint32_t d) { km.triVerts.insert(km.triVerts.end(), {a, b, d}); };
+            for (int iz = 0; iz < nZ; iz++)
+                for (int ia = 0; ia < nA; ia++) {
+                    uint32_t a0 = iz * nA + ia, a1 = iz * nA + (ia + 1) % nA, b0 = a0 + nA, b1 = a1 + nA;
+                    // split along the diagonal the pattern folds on (the one that gets the middle right)
+                    double mid = grooveAt((ia + 0.5) * step, (z0i + iz + 0.5) * step);
+                    if (std::fabs((gv[a0] + gv[b1]) / 2 - mid) <= std::fabs((gv[a1] + gv[b0]) / 2 - mid)) { t3(a0, a1, b1); t3(a0, b1, b0); }
+                    else { t3(a0, a1, b0); t3(a1, b1, b0); }
+                }
+            for (int ia = 0; ia < nA; ia++) {
+                t3(bottomC, (ia + 1) % nA, ia);
+                t3(topC, nZ * nA + ia, nZ * nA + (ia + 1) % nA);
+            }
+            Manifold grip(km);
+            if (grip.Status() != Manifold::Error::NoError) { error = "Could not make the grip pattern"; return Manifold(); }
+            m = m ^ grip;
+        }
         if (f.symmetric) m = m.Translate({0, 0, -h});
         else if (f.distance < 0) m = m.Mirror({0, 0, 1});
         if (f.wrapRadius > 1e-3f) {

@@ -501,6 +501,31 @@ Document makeDemo(int n) {
     }
     if (n == 18) addPrimitiveFeatures(doc, 6, 1);
     if (n == 21) addPrimitiveFeatures(doc, 7, 1);  // a print-in-place hinge
+    if (n == 24) {
+        // A thumb wheel for an M5 bolt: diamond grip round the edge and a hex pocket for the bolt head.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Wheel";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {0, 0}, 36));
+        Shape hole = makeCircle(s1.nextShapeId++, {0, 0}, 5.5f);
+        s1.shapes.push_back(hole);
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Wheel";
+        e.sketchId = s1.id; e.shapeId = 1; e.distance = 12; e.knurl = 0.8f;
+        doc.features.push_back(e);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Head pocket";
+        s2.plane = topPlane(); s2.plane.origin = {0, 12, 0}; s2.planeOffset = 12; s2.planeName = "Top"; s2.hidden = true;
+        Shape hx;
+        hx.id = s2.nextShapeId++; hx.type = ShapeType::Polygon; hx.pos = {0, 0}; hx.sides = 6; hx.diameter = 9.4f;
+        s2.shapes.push_back(hx);
+        doc.features.push_back(s2);
+        Feature c;
+        c.id = doc.nextId++; c.type = FeatureType::Extrude; c.name = "Head pocket";
+        c.sketchId = s2.id; c.shapeId = hx.id; c.distance = -4; c.cut = true; c.body = 0;
+        doc.features.push_back(c);
+    }
     if (n == 23) {
         // A curled horn: a square swept up a bent path, turning half a turn and narrowing to 25%.
         Feature s1;
@@ -579,6 +604,6 @@ const char* demoName(int n) {
         "Plate with a boss", "Flange", "Tapered box with lid lip", "Name tag", "Loft: square to round",
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
-        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn"};
+        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }

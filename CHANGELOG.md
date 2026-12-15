@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.99.0
+
+- **Grip pattern** for round extrudes: set *Grip pattern depth* on an extrude of a circle and its side
+  gets knurled, either **Diamonds** (classic knurl) or **Ribs** (straight grooves). The pitch follows the
+  depth and always fits a whole number of teeth round the edge. Great for knobs and thumb wheels.
+- New example: **Knurled thumb wheel**, a diamond-knurled wheel with a hex pocket for an M5 bolt head.
+
 ## v0.98.0
 
 - Sweep can now twist and taper: open a sweep and set **Twist (deg)** to turn the shape as it travels
