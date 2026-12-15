@@ -181,6 +181,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.90: examples menu
 - [x] v0.91: editable gears
 - [x] v0.92: move as a copy (new body)
+- [x] v0.93: print-in-place hinge
 - [ ] Slicer
 
 ## Making a new release

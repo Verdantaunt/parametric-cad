@@ -918,6 +918,25 @@ int checkGearShape() {
 }
 
 // Move as a copy: a 20 mm box copied 30 mm along X gives two bodies, 16000 mm3, 50 mm wide
+// Print-in-place hinge: two bodies that don't overlap anywhere, the closest gap is the play (0.4 mm),
+// and making it longer through its parameter works
+int checkHinge() {
+    Document doc;
+    addPrimitiveFeatures(doc, 7, 1);
+    BuildResult r = buildModel(doc);
+    std::vector<Overlap> o = findOverlaps(r);
+    std::vector<Gap> g = findGaps(r, 2.0);
+    double gap = g.empty() ? -1 : g[0].gap;
+    for (Param& p : doc.params) if (p.name == "hinge_l") p.expr = "60";
+    applyParameters(doc);
+    BuildResult r2 = buildModel(doc);
+    float len = r2.boundsMax.x - r2.boundsMin.x;
+    bool ok = r.bodyIds.size() == 2 && o.empty() && std::fabs(gap - 0.4) < 0.02 && std::fabs(len - 60) < 0.01f && findOverlaps(r2).empty();
+    std::printf("%s %-24s %d bodies, %d overlaps, gap %.2f mm (want 0.4), %.0f long at hinge_l 60\n", ok ? "ok  " : "FAIL", "hinge",
+                (int)r.bodyIds.size(), (int)o.size(), gap, len);
+    return ok ? 0 : 1;
+}
+
 int checkMoveCopy() {
     Document doc;
     addPrimitiveFeatures(doc, 0, 1);
@@ -1339,6 +1358,7 @@ int runCheck(int argc, char** argv) {
     failures += checkRevolveLine();
     failures += checkGearShape();
     failures += checkMoveCopy();
+    failures += checkHinge();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

@@ -3,6 +3,7 @@
 #include "MeshImport.h"
 #include "raymath.h"
 #include "TextOutline.h"
+#include "Demos.h"
 #include "Expr.h"
 #include <algorithm>
 #include <cctype>
@@ -1509,7 +1510,89 @@ static int addEnclosure(Document& doc, int body, int insertAt) {
     return e.id;
 }
 
+// A print-in-place hinge: two leaves lying flat, five knuckles round a pin, printed in one go and
+// free to turn. Sizes are parameters: hinge_l (length), hinge_w (leaf width), hinge_play (gaps).
+static int addHinge(Document& doc, int body, int insertAt) {
+    std::string pre = "hinge";
+    for (int n = 2; ; n++) {
+        bool taken = false;
+        for (const Param& p : doc.params) taken |= p.name == pre + "_l";
+        if (!taken) break;
+        pre = "hinge" + std::to_string(n);
+    }
+    std::string L = pre + "_l", W = pre + "_w", P = pre + "_play";
+    doc.params.push_back({L, "40", 0, ""});
+    doc.params.push_back({W, "15", 0, ""});
+    doc.params.push_back({P, "0.4", 0, ""});
+    const float D = 6, T = 3;  // knuckle diameter, leaf thickness (the knuckles sit on the ground)
+    int bodyA = body, bodyB = body + 1;
+    for (const Feature& f : doc.features) bodyB = std::max(bodyB, f.body + 1);
+    std::vector<Feature> fs;
+    auto sketch = [&](const std::string& name, bool right, const std::string& offsetExpr) {
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = name; sk.hidden = true;
+        sk.plane = right ? rightPlane() : topPlane(); sk.planeName = right ? "Right" : "Top";
+        if (!offsetExpr.empty()) sk.exprs["planeOffset"] = offsetExpr;
+        return sk;
+    };
+    auto extrude = [&](const std::string& name, const Feature& sk, int shapeId, int b, const std::string& distExpr, float dist, bool cut = false) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = name;
+        e.sketchId = sk.id; e.shapeId = shapeId; e.distance = dist; e.body = b; e.cut = cut;
+        if (!distExpr.empty()) e.exprs["distance"] = distExpr;
+        return e;
+    };
+    // knuckles: five pieces along X, A B A B A, each with a block joining it to its own leaf
+    std::string seg = "(" + L + " / 5)";
+    for (int k = 0; k < 5; k++) {
+        bool a = k % 2 == 0;
+        std::string start = "-" + L + " / 2 + " + std::to_string(k) + " * " + seg + (k > 0 ? " + " + P + " / 2" : "");
+        std::string len = seg + (k > 0 ? " - " + P + " / 2" : "") + (k < 4 ? " - " + P + " / 2" : "");
+        Feature sk = sketch("Knuckle " + std::to_string(k + 1), true, start);
+        Shape c = makeCircle(sk.nextShapeId++, {0, T}, D);
+        sk.shapes.push_back(c);
+        // the joining block: from the axis out to under the leaf (sketch X here is -Z in the world)
+        Shape blk = makeRect(sk.nextShapeId++, {a ? 0.0f : -(D / 2 + 1.0f), 0}, D / 2 + 1.0f, T);
+        sk.shapes.push_back(blk);
+        fs.push_back(sk);
+        fs.push_back(extrude("Knuckle " + std::to_string(k + 1), sk, c.id, a ? bodyA : bodyB, len, 8));
+        fs.push_back(extrude("Knuckle block " + std::to_string(k + 1), sk, blk.id, a ? bodyA : bodyB, len, 8));
+    }
+    // the leaves, clear of the other side's knuckles by the play
+    Feature ls = sketch("Leaves", false, "");
+    Shape la = makeRect(ls.nextShapeId++, {-20, D / 2 + 0.4f}, 40, 15);
+    la.exprs = {{"x", "-" + L + " / 2"}, {"y", std::to_string(D / 2) + " + " + P}, {"w", L}, {"h", W}};
+    Shape lb = makeRect(ls.nextShapeId++, {-20, -(D / 2 + 0.4f + 15)}, 40, 15);
+    lb.exprs = {{"x", "-" + L + " / 2"}, {"y", "-(" + std::to_string(D / 2) + " + " + P + " + " + W + ")"}, {"w", L}, {"h", W}};
+    ls.shapes = {la, lb};
+    fs.push_back(ls);
+    fs.push_back(extrude("Leaf A", ls, la.id, bodyA, "", T));
+    fs.push_back(extrude("Leaf B", ls, lb.id, bodyB, "", T));
+    // a hole through side B's knuckles, then the pin of side A through it
+    Feature hs = sketch("Pin hole", true, "-" + L + " / 2");
+    Shape hole = makeCircle(hs.nextShapeId++, {0, T}, 2.6f + 0.8f);
+    hole.exprs = {{"diameter", "2.6 + 2 * " + P}};
+    hs.shapes.push_back(hole);
+    fs.push_back(hs);
+    fs.push_back(extrude("Pin hole", hs, hole.id, bodyB, L, 40, true));
+    Feature ps = sketch("Pin", true, "-" + L + " / 2");
+    Shape pin = makeCircle(ps.nextShapeId++, {0, T}, 2.6f);
+    ps.shapes.push_back(pin);
+    fs.push_back(ps);
+    fs.push_back(extrude("Pin", ps, pin.id, bodyA, L, 40));
+    doc.bodyNames[bodyB] = "Leaf B";
+    bool used = false;
+    for (const Feature& f : doc.features) used |= f.body == bodyA && f.type != FeatureType::Sketch;
+    if (!used && !doc.bodyNames.count(bodyA)) doc.bodyNames[bodyA] = "Leaf A";
+    int first = fs[1].id;
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return first;
+}
+
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
+    if (kind == 7) return addHinge(doc, body, insertAt);
     if (kind == 6) return addEnclosure(doc, body, insertAt);
     if (kind == 4 || kind == 5) return addFastener(doc, kind == 5, body, insertAt);
     static const char* names[] = {"Box", "Cylinder", "Sphere", "Torus"};

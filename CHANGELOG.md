@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.93.0
+
+**Print-in-place hinge**
+
+- The part CREATE drop-down list has **Hinge (print in place)**: two leaves and five knuckles round a pin, with 0.4 mm play everywhere. Print it flat in one go, snap it loose, and it turns.
+- Its sizes are parameters: **hinge_l** (length), **hinge_w** (leaf width) and **hinge_play** (the gaps; go up to 0.5 if your printer fuses it). The two leaves are separate bodies, so the Interference check shows they don't touch.
+- New demo 21 (also in the Examples menu).
+
 ## v0.92.0
 
 **Move as a copy**

@@ -500,6 +500,7 @@ Document makeDemo(int n) {
         }
     }
     if (n == 18) addPrimitiveFeatures(doc, 6, 1);
+    if (n == 21) addPrimitiveFeatures(doc, 7, 1);  // a print-in-place hinge
     if (n == 20) {
         // A pen cup with raised lettering bent round its side.
         Feature s1;
@@ -545,6 +546,6 @@ const char* demoName(int n) {
         "Plate with a boss", "Flange", "Tapered box with lid lip", "Name tag", "Loft: square to round",
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
-        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering"};
+        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }
