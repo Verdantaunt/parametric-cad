@@ -1508,6 +1508,34 @@ void App::finishFeature(bool keep) {
     if (keep && wasShell) rebuild();  // the shell was a rough preview while editing; build it properly
 }
 
+void App::duplicateFeature(int id) {
+    int idx = m_doc.indexOf(id);
+    if (idx < 0) return;
+    beginChange();
+    Feature f = m_doc.features[idx];
+    std::vector<Feature> add;
+    // a feature drawn from a sketch gets its own copy of the sketch, so the two can be changed apart
+    int skIdx = f.type != FeatureType::Sketch && f.sketchId >= 0 ? m_doc.indexOf(f.sketchId) : -1;
+    if (skIdx >= 0 && m_doc.features[skIdx].type == FeatureType::Sketch) {
+        Feature sk = m_doc.features[skIdx];
+        sk.id = m_doc.nextId++;
+        sk.name += " copy";
+        sk.hidden = true;
+        f.sketchId = sk.id;
+        add.push_back(sk);
+    }
+    f.id = m_doc.nextId++;
+    f.name += " copy";
+    add.push_back(f);
+    m_doc.features.insert(m_doc.features.begin() + idx + 1, add.begin(), add.end());
+    if (m_rollback > idx) m_rollback += (int)add.size();
+    m_dirty = true;
+    rebuild();
+    updateTitle();
+    m_selectedFeature = f.id;
+    message(std::string("Copied ") + m_doc.features[idx].name + ". Double-click the copy to change it (a Move after it shifts it)");
+}
+
 void App::deleteFeature(int id) {
     int idx = m_doc.indexOf(id);
     if (idx < 0) return;
@@ -2988,6 +3016,7 @@ void App::handleShortcuts() {
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_C)) copyShape();
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_V)) startPaste();
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_D)) { copyShape(); startPaste(); }
+        if (m_mode == Mode::Model && m_selectedFeature >= 0 && IsKeyPressed(KEY_D)) duplicateFeature(m_selectedFeature);
         return;
     }
 

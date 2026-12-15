@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.96.0
+
+**Duplicate a feature**
+
+- Select a feature in the timeline and press **Ctrl+D** (or **Duplicate** in its panel) to put a copy right after it. A feature drawn from a sketch gets its own copy of the sketch too, so you can change the copy (another size, another plane offset, cut instead of join) without touching the original.
+- The keyboard list (F1) has the new shortcut.
+
 ## v0.95.0
 
 **Voronoi fill**

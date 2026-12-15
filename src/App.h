@@ -112,6 +112,7 @@ private:
     void editFeature(int featureId);
     void finishFeature(bool keep);
     void deleteFeature(int featureId);
+    void duplicateFeature(int featureId);  // a copy right after it (with its own copy of the sketch it uses)
     void moveFeature(int featureId, int dir);  // one step earlier (-1) or later (+1) in the timeline
     void setSketchTool(SketchTool t);
 

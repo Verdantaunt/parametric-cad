@@ -797,7 +797,7 @@ void App::drawKeysPanel() {
     static const char* model[][2] = {
         {"K", "New sketch"}, {"E", "Extrude"}, {"V", "Revolve"}, {"H", "Hole"}, {"Q", "Press pull face"},
         {"A", "Pattern"}, {"I", "Mirror"}, {"M", "Measure"}, {"F", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
-        {"Del", "Delete selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
+        {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save as)"}, {"Ctrl+O / Ctrl+N", "Open / new"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"}};
     static const char* sketch[][2] = {
@@ -3210,6 +3210,7 @@ void App::drawPropertiesBody(float x) {
         if (f->type == FeatureType::Sketch) {
             if (panelButton(f->hidden ? "Show" : "Hide")) { f->hidden = !f->hidden; m_dirty = true; updateTitle(); }
         }
+        if (panelButton("Duplicate  (Ctrl+D)")) { duplicateFeature(f->id); return; }
         if (panelButton("Delete")) { deleteFeature(f->id); return; }
         panelText("Tip: double-click a timeline item to edit it.", kSubtle);
         break;
