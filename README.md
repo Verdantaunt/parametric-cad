@@ -155,6 +155,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.64: box, cylinder, sphere, torus
 - [x] v0.65: rename and reorder features
 - [x] v0.66: pattern along a path
+- [x] v0.67: turn and scale sketch shapes
 - [ ] Slicer
 
 ## Making a new release

@@ -280,6 +280,8 @@ private:
     bool                 m_hasClip = false;
     Vector2              m_clipAnchor{};
     void                 copyShape();
+    float                m_xfAngle = 90, m_xfScale = 2;  // sketch panel: turn / scale the selected shape
+    void                 transformSelected(bool scale);
     void                 addPrimitive(int kind);  // 0 box, 1 cylinder, 2 sphere, 3 torus: a sketch + a feature, ready to edit
     void                 startPaste();  // 3-point circle: points clicked so far
     Vector2              m_start{};

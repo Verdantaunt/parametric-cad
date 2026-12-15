@@ -454,6 +454,25 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     return m;
 }
 
+Shape scaleShape(const Shape& s, Vector2 c, float k, std::string& error) {
+    error.clear();
+    if (k <= 1e-4f) { error = "The scale must be more than 0"; return s; }
+    if (s.type == ShapeType::Offset) { error = "Scale the original shape: the offset follows it"; return s; }
+    auto S = [&](Vector2 p) { return Vector2Add(c, Vector2Scale(Vector2Subtract(p, c), k)); };
+    Shape m = s;
+    m.exprs.clear();
+    m.pos = S(s.pos);
+    m.pos2 = S(s.pos2);
+    m.w = s.w * k;
+    m.h = s.h * k;
+    m.diameter = s.diameter * k;
+    m.radius = s.radius * k;
+    for (Vector2& p : m.pts) p = S(p);
+    for (SketchConstraint& q : m.cons)
+        if (q.type == ConstraintType::Length) q.value *= k;
+    return m;
+}
+
 Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) {
     error.clear();
     float a = degrees * DEG2RAD, ca = std::cos(a), sa = std::sin(a);

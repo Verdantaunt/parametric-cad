@@ -99,6 +99,7 @@ int                  joinLines(const Shape& a, int endA, const Shape& b, int end
 Shape                mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error);
 // A copy of `s` turned by `degrees` (counter-clockwise) around `c`. "" in error when it worked.
 Shape                rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error);
+Shape                scaleShape(const Shape& s, Vector2 c, float factor, std::string& error);  // grow or shrink about point c
 SketchConstraint*    findConstraint(Shape& s, ConstraintType t, int seg);
 bool                 isMultiLoop(const Shape& s);
 std::vector<Vector2> shapeKeyPoints(const Shape& s);

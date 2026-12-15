@@ -2476,6 +2476,19 @@ void App::drawPropertiesBody(float x) {
             }
             }
             if (!m_paramError.empty()) panelText(m_paramError.c_str(), kError);
+            if (s->type != ShapeType::Offset) {
+                // turn or scale about the middle of the shape
+                float bw = 70;
+                uiDrawText("Turn by (deg)", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+                numberField(96, {m_panelX + m_panelW - 120 - bw - 6, m_panelY, 120, 24}, m_xfAngle);
+                if (button({m_panelX + m_panelW - bw, m_panelY, bw, 24}, "Turn")) { transformSelected(false); return; }
+                m_panelY += 30;
+                uiDrawText("Scale by", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+                numberField(97, {m_panelX + m_panelW - 120 - bw - 6, m_panelY, 120, 24}, m_xfScale);
+                if (button({m_panelX + m_panelW - bw, m_panelY, bw, 24}, "Scale")) { transformSelected(true); return; }
+                m_panelY += 30;
+                rowLine();
+            }
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
             if (m_tool == SketchTool::Dimension || !sk->dims.empty()) {

@@ -717,6 +717,18 @@ int checkPathPattern() {
     return ok ? 0 : 1;
 }
 
+// Scale and turn a sketch shape about its middle
+int checkScaleShape() {
+    Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {0, 0}; r.w = 10; r.h = 4; r.radius = 1;
+    std::string err;
+    Shape big = scaleShape(r, {5, 2}, 2, err);
+    Shape turned = rotateShape(r, {5, 2}, 90, err);
+    bool ok = err.empty() && std::fabs(big.w - 20) < 1e-4f && std::fabs(big.pos.x + 5) < 1e-4f && std::fabs(big.radius - 2) < 1e-4f &&
+              std::fabs(turned.w - 4) < 1e-3f && std::fabs(turned.h - 10) < 1e-3f;
+    std::printf("%s %-24s scaled %.1f x %.1f, turned %.1f x %.1f (want 20 x 8, 4 x 10)\n", ok ? "ok  " : "FAIL", "scale-turn-shape", big.w, big.h, turned.w, turned.h);
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -947,6 +959,7 @@ int runCheck(int argc, char** argv) {
     failures += checkEllipse();
     failures += checkPrimitives();
     failures += checkPathPattern();
+    failures += checkScaleShape();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

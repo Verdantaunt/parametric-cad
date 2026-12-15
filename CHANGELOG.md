@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.67.0
+
+**Turn and scale sketch shapes**
+
+- Select a shape in a sketch: the panel has **Turn by** and **Scale by** rows. Type an angle or a factor and press the button next to it; the shape turns or grows around its own middle.
+- Works on lines, rectangles, circles, slots, polygons, ellipses and text. Press it again to repeat (90° four times brings it back). Ctrl+Z undoes it.
+
 ## v0.66.0
 
 **Pattern along a path**

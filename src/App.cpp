@@ -2339,6 +2339,27 @@ void App::addPrimitive(int kind) {
     message(tips[kind]);
 }
 
+void App::transformSelected(bool scale) {
+    Feature* sk = currentSketch();
+    if (!sk || m_selectedShape < 0) return;
+    for (Shape& s : sk->shapes)
+        if (s.id == m_selectedShape) {
+            Polygon2 o = s.type == ShapeType::Text ? Polygon2{s.pos} : shapeOutline(s);
+            if (o.empty()) return;
+            Vector2 lo = o[0], hi = o[0];
+            for (Vector2 p : o) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
+            Vector2 c = Vector2Scale(Vector2Add(lo, hi), 0.5f);
+            std::string err;
+            Shape t = scale ? scaleShape(s, c, m_xfScale, err) : rotateShape(s, c, m_xfAngle, err);
+            if (!err.empty()) { message(err); return; }
+            beginChange();
+            for (Shape& q : currentSketch()->shapes)
+                if (q.id == m_selectedShape) { int id = q.id; q = t; q.id = id; }
+            rebuild();
+            return;
+        }
+}
+
 void App::copyShape() {
     Feature* sk = currentSketch();
     if (!sk || m_selectedShape < 0) { message("Select a shape first, then Ctrl+C to copy it"); return; }
