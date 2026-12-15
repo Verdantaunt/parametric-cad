@@ -91,6 +91,8 @@ static void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shade
 // ---------------------------------------------------------------------------
 // Setup
 // ---------------------------------------------------------------------------
+static std::string recentPath() { return std::string(GetApplicationDirectory()) + "recent.txt"; }
+
 App::App(int argc, char** argv) {
     int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
     int themeArg = -1, editArg = 0, viewArg = -1;
@@ -146,8 +148,14 @@ App::App(int argc, char** argv) {
         std::stringstream ss;
         ss << in.rdbuf();
         std::string err;
-        if (loadDocument(ss.str(), m_doc, err)) m_path = openPath;
+        if (loadDocument(ss.str(), m_doc, err)) { m_path = openPath; rememberRecent(openPath); }
         else message(err);
+    }
+    {
+        std::ifstream rin(recentPath(), std::ios::binary);
+        std::string line;
+        while (std::getline(rin, line))
+            if (!line.empty() && m_recent.size() < 8) m_recent.push_back(line);
     }
     if (m_autosaveOn && openPath.empty() && !demoNo) recoverAutosave();
     rebuild();
@@ -500,11 +508,28 @@ void App::newDocument() {
     message("New project (Ctrl+Z brings the old one back)");
 }
 
+void App::rememberRecent(const std::string& path) {
+    if (path.empty()) return;
+    m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), path), m_recent.end());
+    m_recent.insert(m_recent.begin(), path);
+    if (m_recent.size() > 8) m_recent.resize(8);
+    std::ofstream out(recentPath(), std::ios::binary);
+    for (const std::string& p : m_recent) out << p << "\n";
+}
+
 void App::openDocument() {
     std::string path = openFileDialog("ParametricCAD project", "pcad");
     if (path.empty()) return;
+    openPath(path);
+}
+
+void App::openPath(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) { message("Could not open " + path); return; }
+    if (!in) {
+        message("Could not open " + path);
+        m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), path), m_recent.end());  // gone: forget it
+        return;
+    }
     std::stringstream ss;
     ss << in.rdbuf();
     Document d;
@@ -521,6 +546,7 @@ void App::openDocument() {
     rebuild();
     fitView();
     updateTitle();
+    rememberRecent(path);
     message("Opened " + path);
 }
 
@@ -535,6 +561,7 @@ void App::saveDocument(bool saveAs) {
     m_dirty = false;
     updateTitle();
     clearAutosave();
+    rememberRecent(path);
     message("Saved " + path);
 }
 

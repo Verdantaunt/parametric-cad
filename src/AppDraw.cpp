@@ -1084,6 +1084,45 @@ void App::drawToolbar() {
     };
     if (quick(1, Icon::New, "New design  (Ctrl+N)")) newDocument();
     if (quick(2, Icon::Open, "Open  (Ctrl+O)")) openDocument();
+    {
+        // a small arrow next to Open: the recent files
+        Rectangle r = {x - 2, 5, 12, 26};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        if (hover) DrawRectangleRec(r, col::appBarHover);
+        float cx = r.x + 2, cy = r.y + 12;
+        DrawTriangle({cx, cy}, {cx + 4, cy + 5}, {cx + 8, cy}, m_recent.empty() ? col::appBarFaint : col::appBarText);
+        if (hover) setTip(4, r, "Recent files", nullptr);
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (m_menuOpen == 90) m_menuOpen = -1;
+            else {
+                m_menuOpen = 90;
+                m_menuRect.x = 8;
+                m_menuItems.clear();
+                for (size_t k = 0; k < m_recent.size(); k++) {
+                    const std::string& p = m_recent[k];
+                    size_t slash = p.find_last_of("/\\");
+                    std::string name = slash == std::string::npos ? p : p.substr(slash + 1);
+                    std::string folder;
+                    if (slash != std::string::npos) {
+                        std::string dir = p.substr(0, slash);
+                        size_t s2 = dir.find_last_of("/\\");
+                        folder = s2 == std::string::npos ? dir : dir.substr(s2 + 1);
+                    }
+                    if (name.size() > 26) name = name.substr(0, 24) + "..";
+                    if (folder.size() > 12) folder = folder.substr(0, 10) + "..";
+                    m_menuItems.push_back({1000 + (int)k, Icon::Open, name, folder, true, p == m_path});
+                }
+                if (m_recent.empty()) m_menuItems.push_back({-4, Icon::Open, "No recent files yet", "", false, false});
+            }
+        }
+        x += 12;
+    }
+    if (m_menuPick >= 1000 && m_menuPick < 1000 + (int)m_recent.size()) {
+        std::string p = m_recent[m_menuPick - 1000];
+        m_menuPick = -1;
+        openPath(p);
+    }
     if (quick(3, Icon::Save, "Save  (Ctrl+S)")) saveDocument(false);
     DrawLine((int)x + 3, 10, (int)x + 3, kAppBarH - 10, col::ribbonLine);
     x += 8;
@@ -1742,7 +1781,7 @@ void App::drawMenu() {
     if (IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }
     const float rowH = 30, w = 250;
     float h = m_menuItems.size() * rowH + 8;
-    Rectangle r = {m_menuRect.x, (float)kToolbarH - 1, w, h};
+    Rectangle r = {m_menuRect.x, m_menuOpen == 90 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
     if (r.x + w > GetScreenWidth() - 4) r.x = GetScreenWidth() - 4 - w;
     m_menuRect = r;
     DrawRectangle((int)r.x + 2, (int)r.y + 3, (int)w, (int)h, col::shadow);

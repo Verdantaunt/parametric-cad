@@ -80,6 +80,9 @@ private:
     void redo();
     void newDocument();
     void openDocument();
+    void openPath(const std::string& path);   // open a .pcad file (from the dialog or the recent list)
+    void rememberRecent(const std::string& path);
+    std::vector<std::string> m_recent;        // last opened / saved files, newest first (recent.txt next to the exe)
     void saveDocument(bool saveAs);
     void exportStl();
     void exportStlPerBody(const std::string& path = "");

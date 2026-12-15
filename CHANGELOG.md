@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.81.0
+
+**Recent files**
+
+- The small arrow next to **Open** (top left) lists the last 8 projects you opened or saved. Click one to open it.
+- The list is kept in recent.txt next to the program. Files that have been moved or deleted drop off the list when you try them.
+
 ## v0.80.0
 
 **Save a picture of the part**
