@@ -527,6 +527,30 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
     }
     if (closedPath && P.size() > 2 && Vector3Distance(P.front(), P.back()) < 1e-4f) P.pop_back();
     if (P.size() < 2) { error = "The path is too short"; return Manifold(); }
+    bool twisted = std::fabs(f.twist) > 0.01f;
+    bool scaled = std::fabs(f.endScale - 100.0f) > 0.01f && f.endScale > 0;
+    if ((twisted || scaled) && closedPath) {
+        error = "Twist and end size need a path with two ends";
+        return Manifold();
+    }
+    if (twisted) {
+        // enough steps along the path for the turn to look smooth (about 3 degrees a step)
+        float len = 0;
+        for (size_t i = 0; i + 1 < P.size(); i++) len += Vector3Distance(P[i], P[i + 1]);
+        int steps = std::max(8, (int)std::ceil(std::fabs(f.twist) / 3.0f));
+        float maxStep = len / steps;
+        std::vector<Vector3> fine;
+        for (size_t i = 0; i + 1 < P.size(); i++) {
+            int k = std::max(1, (int)std::ceil(Vector3Distance(P[i], P[i + 1]) / maxStep));
+            for (int j = 0; j < k; j++) fine.push_back(Vector3Lerp(P[i], P[i + 1], (float)j / k));
+        }
+        fine.push_back(P.back());
+        P = fine;
+    }
+    // distance along the path at each point, 0..1
+    std::vector<float> along(P.size(), 0.0f);
+    for (size_t i = 1; i < P.size(); i++) along[i] = along[i - 1] + Vector3Distance(P[i - 1], P[i]);
+    if (along.back() > 0) for (float& a : along) a /= along.back();
     size_t n = P.size();
     // Segment directions
     std::vector<Vector3> seg;
@@ -562,6 +586,16 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
     if (signedArea(local) < 0) {  // keep the rings turning the same way as the path
         std::reverse(local.begin(), local.end());
     }
+    if (twisted) {
+        // a twisted wall is curved: split long edges so the curve has points to follow
+        Polygon2 fine;
+        for (size_t i = 0; i < local.size(); i++) {
+            Vector2 a = local[i], b = local[(i + 1) % local.size()];
+            int k = std::min(40, std::max(1, (int)std::ceil(std::hypot(b.x - a.x, b.y - a.y) / 1.0f)));
+            for (int j = 0; j < k; j++) fine.push_back({a.x + (b.x - a.x) * j / k, a.y + (b.y - a.y) * j / k});
+        }
+        local = fine;
+    }
     size_t m = local.size();
     // Carry the frame along the path without twisting (rotate it from one tangent to the next).
     std::vector<Vector3> N(n), Bv(n);
@@ -584,7 +618,11 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
         Vector3 bend = Vector3Subtract(segOut, Vector3Scale(T[i], Vector3DotProduct(segOut, T[i])));
         bool bent = Vector3Length(bend) > 1e-5f;
         if (bent) bend = Vector3Normalize(bend);
-        for (Vector2 q : local) {
+        float ang = f.twist * DEG2RAD * along[i];
+        float sc = scaled ? 1.0f + (f.endScale / 100.0f - 1.0f) * along[i] : 1.0f;
+        float ca = std::cos(ang) * sc, sa = std::sin(ang) * sc;
+        for (Vector2 q0 : local) {
+            Vector2 q = {q0.x * ca - q0.y * sa, q0.x * sa + q0.y * ca};
             Vector3 off = Vector3Add(Vector3Scale(N[i], q.x), Vector3Scale(Bv[i], q.y));
             if (bent) off = Vector3Add(off, Vector3Scale(bend, Vector3DotProduct(off, bend) * (1.0f / k - 1.0f)));
             Vector3 v = Vector3Add(P[i], off);

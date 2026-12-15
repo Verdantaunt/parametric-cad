@@ -2443,6 +2443,11 @@ void App::drawPropertiesBody(float x) {
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+            if (f->type == FeatureType::Sweep) {
+                panelNumber(105, "Twist (deg)", f->twist);
+                panelNumber(106, "End size (%)", f->endScale);
+                panelText("Twist turns the shape along the path; end size shrinks or grows it towards the end.", kSubtle);
+            }
         } else if (f->type == FeatureType::Rib) {
             panelNumber(1, "Thickness (mm)", f->distance);
             if (panelButton("Flip side")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }

@@ -186,6 +186,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.95: Voronoi fill
 - [x] v0.96: duplicate features
 - [x] v0.97: tubes (hollow, both ends open)
+- [x] v0.98: sweep with twist and end size
 - [ ] Slicer
 
 ## Making a new release

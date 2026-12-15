@@ -501,6 +501,25 @@ Document makeDemo(int n) {
     }
     if (n == 18) addPrimitiveFeatures(doc, 6, 1);
     if (n == 21) addPrimitiveFeatures(doc, 7, 1);  // a print-in-place hinge
+    if (n == 23) {
+        // A curled horn: a square swept up a bent path, turning half a turn and narrowing to 25%.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Profile";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-10, -10}, 20, 20, 3));
+        doc.features.push_back(s1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Path";
+        s2.plane = frontPlane(); s2.planeName = "Front"; s2.hidden = true;
+        Shape l;
+        l.id = s2.nextShapeId++; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {0, 30}, {50, 70}}; l.bulges = {0, -0.5f};
+        s2.shapes.push_back(l);
+        doc.features.push_back(s2);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Sweep; e.name = "Horn";
+        e.sketchId = s1.id; e.shapeId = 1; e.sketchId2 = s2.id; e.shapeId2 = l.id; e.twist = 180; e.endScale = 25;
+        doc.features.push_back(e);
+    }
     if (n == 22) {
         // A light panel with an organic Voronoi pattern of holes.
         Feature s1;
@@ -560,6 +579,6 @@ const char* demoName(int n) {
         "Plate with a boss", "Flange", "Tapered box with lid lip", "Name tag", "Loft: square to round",
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
-        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel"};
+        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }

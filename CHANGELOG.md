@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.98.0
+
+- Sweep can now twist and taper: open a sweep and set **Twist (deg)** to turn the shape as it travels
+  along the path, and **End size (%)** to shrink or grow it towards the end. Works on bent paths too
+  (paths with two ends; a closed loop can't twist without tearing).
+- New example: **Twisted horn** (File > Examples), a square swept up a curve, half a turn, 25% at the tip.
+
 ## v0.97.0
 
 **Tubes: hollow with both ends open**

@@ -897,6 +897,38 @@ int checkRevolveLine() {
     return ok ? 0 : 1;
 }
 
+// Sweep with end size and twist: a 10 x 10 square swept 40 up a straight line. End size 50% gives a
+// frustum of 40/3 (100 + 25 + 50) = 2333.3 mm3; a 90 degree twist keeps 4000 mm3; a bent path still works.
+int checkSweepTwist() {
+    auto vol = [](float twist, float endScale, bool bent) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {-5, -5}; r.w = 10; r.h = 10;
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2"; s2.plane = frontPlane(); s2.planeName = "Front";
+        Shape l; l.id = 1; l.type = ShapeType::Polyline;
+        if (bent) { l.pts = {{0, 0}, {0, 20}, {20, 40}}; l.bulges = {0, 0.4f}; }
+        else { l.pts = {{0, 0}, {0, 40}}; l.bulges = {0}; }
+        s2.shapes = {l};
+        doc.features.push_back(s2);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Sweep; e.name = "Sweep1"; e.sketchId = s1.id; e.shapeId = 1;
+        e.sketchId2 = s2.id; e.shapeId2 = 1; e.twist = twist; e.endScale = endScale;
+        doc.features.push_back(e);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        return measure(back).volume;
+    };
+    double a = vol(0, 50, false), b = vol(90, 100, false), c = vol(180, 60, true);
+    bool ok = std::fabs(a - 2333.3) < 10 && std::fabs(b - 4000) < 40 && c > 1000;
+    std::printf("%s %-24s %.0f and %.0f mm3 (want 2333, 4000), bent: %.0f\n", ok ? "ok  " : "FAIL", "sweep-twist-end-size", a, b, c);
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1421,6 +1453,7 @@ int runCheck(int argc, char** argv) {
     failures += checkWrap();
     failures += checkStar();
     failures += checkRevolveLine();
+    failures += checkSweepTwist();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();
