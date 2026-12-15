@@ -2489,7 +2489,50 @@ void App::drawPropertiesBody(float x) {
                 panelNumber(12, "Height", s->h);
                 panelNumber(10, "X", s->pos.x);
                 panelNumber(11, "Y", s->pos.y);
-                panelNumber(15, "Rotation (deg)", s->rotation);
+                {
+                    // Follow a curve: step through the other shapes of the sketch with < >
+                    Feature* sk = currentSketch();
+                    std::vector<int> paths{-1};
+                    for (const Shape& o : sk->shapes)
+                        if (o.id != s->id && o.type != ShapeType::Text && o.type != ShapeType::Offset) paths.push_back(o.id);
+                    int cur = 0;
+                    std::string label = "(none)";
+                    for (size_t k = 1; k < paths.size(); k++)
+                        if (paths[k] == s->sourceShape) cur = (int)k;
+                    for (size_t k = 0; k < sk->shapes.size(); k++)
+                        if (cur > 0 && sk->shapes[k].id == s->sourceShape) label = std::string(shapeTypeName(sk->shapes[k].type)) + " " + std::to_string(k + 1);
+                    uiDrawText("Follow curve", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+                    float bx = m_panelX + m_panelW - 170;
+                    int next = cur;
+                    if (button({bx, m_panelY, 24, 24}, "<")) next = (cur + (int)paths.size() - 1) % (int)paths.size();
+                    textCentered(label.c_str(), {bx + 26, m_panelY + 4, 118, 16}, 14, kText);
+                    if (button({bx + 146, m_panelY, 24, 24}, ">")) next = (cur + 1) % (int)paths.size();
+                    m_panelY += 30;
+                    if (next != cur) {
+                        beginChange();
+                        int id = s->id;
+                        for (Shape& o : sk->shapes)
+                            if (o.id == id) { o.sourceShape = paths[next]; if (paths[next] >= 0 && cur == 0) o.w = 0; }
+                        m_dirty = true;
+                        rebuild();
+                        return;
+                    }
+                    if (s->sourceShape >= 0) {
+                        panelNumber(102, "Start at (mm)", s->w);
+                        int side = s->closed ? 1 : 0;
+                        if (panelToggle("Letters", "This side", "Other side", side)) {
+                            beginChange();
+                            int id = s->id;
+                            for (Shape& o : sk->shapes)
+                                if (o.id == id) o.closed = side == 1;
+                            m_dirty = true;
+                            rebuild();
+                            return;
+                        }
+                    } else {
+                        panelNumber(15, "Rotation (deg)", s->rotation);
+                    }
+                }
                 {
                     std::string t = "Font: " + (s->font.empty() ? std::string("built-in (Inter)") : s->font);
                     panelText(t.c_str(), kText);

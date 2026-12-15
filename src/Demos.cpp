@@ -468,5 +468,33 @@ Document makeDemo(int n) {
         e2.sketchId = s1.id; e2.shapeId = 3; e2.distance = 6; e2.body = 2;
         doc.features.push_back(e2);
     }
+    if (n == 17) {
+        // A coin: lettering around a helper circle, standing 1 mm proud of the disc.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Coin";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {0, 0}, 60));
+        Shape ring = makeCircle(s1.nextShapeId++, {0, 0}, 46);
+        ring.construction = true;
+        s1.shapes.push_back(ring);
+        Shape t;
+        t.id = s1.nextShapeId++; t.type = ShapeType::Text; t.text = "PARAMETRIC  CAD  *  2026  *"; t.h = 6;
+        t.sourceShape = ring.id;
+        s1.shapes.push_back(t);
+        Shape mid;
+        mid.id = s1.nextShapeId++; mid.type = ShapeType::Text; mid.text = "77"; mid.h = 18; mid.pos = {-9, -6};
+        s1.shapes.push_back(mid);
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Disc";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 3;
+        doc.features.push_back(e1);
+        for (int id : {t.id, mid.id}) {
+            Feature e;
+            e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = id == t.id ? "Lettering" : "Number";
+            e.sketchId = s1.id; e.shapeId = id; e.distance = 4;
+            doc.features.push_back(e);
+        }
+    }
     return doc;
 }

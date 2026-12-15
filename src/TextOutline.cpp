@@ -24,7 +24,8 @@ bool registerFont(const std::string& name, const std::string& bytes) {
     return true;
 }
 
-std::vector<Polygon2> textOutline(const std::string& text, float height, const std::string& fontName) {
+std::vector<Polygon2> textOutline(const std::string& text, float height, const std::string& fontName,
+                                  std::vector<GlyphSpan>* spans) {
     std::vector<Polygon2> loops;
     stbtt_fontinfo font;
     bool custom = false;
@@ -48,6 +49,8 @@ std::vector<Polygon2> textOutline(const std::string& text, float height, const s
         if (prev) x += stbtt_GetGlyphKernAdvance(&font, prev, glyph) * scale;
         stbtt_vertex* verts = nullptr;
         int n = stbtt_GetGlyphShape(&font, glyph, &verts);
+        int firstLoop = (int)loops.size();
+        float startX = x;
         Polygon2 cur;
         float px = 0, py = 0;
         auto flush = [&]() {
@@ -96,6 +99,7 @@ std::vector<Polygon2> textOutline(const std::string& text, float height, const s
         int advance, lsb;
         stbtt_GetGlyphHMetrics(&font, glyph, &advance, &lsb);
         x += advance * scale;
+        if (spans) spans->push_back({firstLoop, startX, x});
         prev = glyph;
     }
     return loops;

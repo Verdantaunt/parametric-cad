@@ -836,6 +836,28 @@ int checkCentreOfMass() {
     return ok ? 0 : 1;
 }
 
+// Text on a curve: letters on a 40 mm circle stand on the outside (radius 20..20+height), and flipped they hang inside
+int checkTextOnCurve() {
+    Shape ring; ring.id = 1; ring.type = ShapeType::Circle; ring.diameter = 40;
+    Shape t; t.id = 2; t.type = ShapeType::Text; t.text = "ROUND"; t.h = 6; t.sourceShape = 1;
+    std::vector<Shape> all{ring, t};
+    auto range = [&](const Shape& s, float& lo, float& hi) {
+        lo = 1e9f; hi = 0;
+        std::vector<Polygon2> loops = shapeLoops(s, all);
+        for (const Polygon2& l : loops)
+            for (Vector2 p : l) { float r = Vector2Length(p); lo = std::min(lo, r); hi = std::max(hi, r); }
+        return loops.size();
+    };
+    float lo, hi, lo2, hi2;
+    size_t n = range(t, lo, hi);
+    t.closed = true;
+    all[1] = t;
+    range(t, lo2, hi2);
+    bool ok = n >= 5 && lo > 18.5f && hi < 26.5f && hi > 22 && hi2 < 21.5f && lo2 > 13;
+    std::printf("%s %-24s %d loops, outside r %.1f..%.1f, inside r %.1f..%.1f\n", ok ? "ok  " : "FAIL", "text-on-curve", (int)n, lo, hi, lo2, hi2);
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -1073,6 +1095,7 @@ int runCheck(int argc, char** argv) {
     failures += checkLithophane();
     failures += checkGear();
     failures += checkCentreOfMass();
+    failures += checkTextOnCurve();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

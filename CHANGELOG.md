@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.77.0
+
+**Text along a curve**
+
+- Select a text in a sketch and use **Follow curve < >** to put it on any other shape of the sketch: a circle, an arc, a spline, a line. Every letter sits on the curve and turns with it.
+- **Start at (mm)** slides the text along the curve, **Other side** puts the letters on the inside of a circle (or the other side of a line).
+- On a closed curve the letters stand on the outside by default and wrap round; on an open one letters that don't fit are left off.
+- Tip: draw the curve as a construction shape (X) so it doesn't become a part of its own.
+- New demo 17: a coin with lettering round the edge.
+
 ## v0.76.0
 
 **Centre of mass**

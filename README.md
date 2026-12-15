@@ -165,6 +165,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.74: x-ray and orthographic views
 - [x] v0.75: bolt and nut
 - [x] v0.76: centre of mass
+- [x] v0.77: text along a curve
 - [ ] Slicer
 
 ## Making a new release

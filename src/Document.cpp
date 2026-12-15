@@ -528,7 +528,64 @@ bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type ==
 
 std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) {
     if (s.type == ShapeType::Text) {
-        std::vector<Polygon2> loops = textOutline(s.text, std::max(0.1f, s.h), s.font);
+        std::vector<GlyphSpan> spans;
+        std::vector<Polygon2> loops = textOutline(s.text, std::max(0.1f, s.h), s.font, &spans);
+        const Shape* path = nullptr;
+        if (s.sourceShape >= 0)
+            for (const Shape& o : all)
+                if (o.id == s.sourceShape && o.id != s.id && o.type != ShapeType::Text && o.type != ShapeType::Offset) path = &o;
+        Polygon2 pl = path ? shapeOutline(*path) : Polygon2{};
+        if (pl.size() >= 2) {
+            // Text along a curve: every letter sits on the curve, centred at its distance along it and
+            // turned with it. Closed curves run clockwise so the letters stand on the outside;
+            // `closed` puts them on the other side.
+            bool ring = shapeClosed(*path);
+            if (ring) {
+                if (signedArea(pl) > 0) std::reverse(pl.begin(), pl.end());
+                pl.push_back(pl.front());
+            }
+            if (s.closed) std::reverse(pl.begin(), pl.end());
+            std::vector<float> len(pl.size(), 0.0f);
+            for (size_t i = 1; i < pl.size(); i++) len[i] = len[i - 1] + Vector2Distance(pl[i - 1], pl[i]);
+            float total = len.back();
+            if (total < 1e-4f) return {};
+            std::vector<Polygon2> out;
+            for (size_t g = 0; g < spans.size(); g++) {
+                int end = g + 1 < spans.size() ? spans[g + 1].firstLoop : (int)loops.size();
+                if (end <= spans[g].firstLoop) continue;  // a space
+                float mid = (spans[g].x0 + spans[g].x1) / 2, at = s.w + mid;
+                if (ring) at = std::fmod(std::fmod(at, total) + total, total);
+                else if (at < 0 || at > total) continue;  // runs off the end of the curve
+                size_t k = 1;
+                while (k + 1 < len.size() && len[k] < at) k++;
+                float segLen = len[k] - len[k - 1];
+                float t = segLen > 1e-6f ? (at - len[k - 1]) / segLen : 0.0f;
+                Vector2 base = Vector2Lerp(pl[k - 1], pl[k], t);
+                // a smoother direction: look a little way along both sides
+                auto pointAt = [&](float d) {
+                    if (ring) d = std::fmod(std::fmod(d, total) + total, total);
+                    d = std::max(0.0f, std::min(total, d));
+                    size_t j = 1;
+                    while (j + 1 < len.size() && len[j] < d) j++;
+                    float sl = len[j] - len[j - 1];
+                    return Vector2Lerp(pl[j - 1], pl[j], sl > 1e-6f ? (d - len[j - 1]) / sl : 0.0f);
+                };
+                float look = std::max(0.2f, (spans[g].x1 - spans[g].x0) * 0.5f);
+                Vector2 dir = Vector2Subtract(pointAt(at + look), pointAt(at - look));
+                if (Vector2Length(dir) < 1e-6f) dir = Vector2Subtract(pl[k], pl[k - 1]);
+                dir = Vector2Normalize(dir);
+                Vector2 up = {-dir.y, dir.x};
+                for (int li = spans[g].firstLoop; li < end; li++) {
+                    Polygon2 l = loops[li];
+                    for (Vector2& p : l) {
+                        float dx = p.x - mid, dy = p.y;
+                        p = {base.x + dir.x * dx + up.x * dy, base.y + dir.y * dx + up.y * dy};
+                    }
+                    out.push_back(l);
+                }
+            }
+            return out;
+        }
         float a = s.rotation * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
         for (Polygon2& l : loops)
             for (Vector2& p : l) p = {s.pos.x + p.x * ca - p.y * sa, s.pos.y + p.x * sa + p.y * ca};
