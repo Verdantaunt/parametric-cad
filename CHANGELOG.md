@@ -4,6 +4,18 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.47.0
+
+**Ribs**
+
+- New **Rib** tool (click **CREATE** under the buttons, then **Rib**). Draw an open line in a sketch that cuts through the part, for example across the inside corner of an L bracket, and click it: a wall grows from the line until it meets the part. That is the web that makes brackets and shelves stiff.
+- Set the **Thickness** (the rib is centred on the sketch plane). The rib goes on the side where the part closes it in; **Flip side** puts it on the other side.
+- New example: `--demo14`, an L bracket with a rib.
+
+**Changed**
+
+- The release build retries when the download of its compiler fails, so fewer releases need a second run.
+
 ## v0.46.0
 
 **Honeycomb fill**

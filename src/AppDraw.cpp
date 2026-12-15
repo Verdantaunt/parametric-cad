@@ -1165,6 +1165,8 @@ void App::drawToolbar() {
         bool threadOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Thread;
         if (tool(58, Icon::Thread, "Thread", "Thread\nA metric screw thread at a sketch circle:\noutside (bolt) on a rod, or inside (nut).", threadOn))
             startFeature(FeatureType::Thread);
+        bool ribOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Rib);
+        if (listTool(77, Icon::Rib, "Rib", ribOn, !m_build.empty)) startFeature(FeatureType::Rib);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
@@ -1480,7 +1482,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1792,10 +1794,17 @@ void App::drawPropertiesBody(float x) {
                                           : m_newFeatureType == FeatureType::Hole ? "Hole"
                                           : m_newFeatureType == FeatureType::Thread ? "Thread"
                                           : m_newFeatureType == FeatureType::Coil ? "Coil"
+                                          : m_newFeatureType == FeatureType::Rib ? "Rib"
                                           : m_newFeatureType == FeatureType::Sweep ? "Sweep" : "Revolve");
         if (m_newFeatureType == FeatureType::Sweep) {
             panelText(m_loftFirstSketch < 0 ? "Click the shape to sweep (a closed shape)." : "Now click the path: a line, arcs or an outline in another sketch.", kText);
             panelText("Tip: draw the shape on a plane across the start of the path, e.g. the path on Top and a circle on Front at the path's first point.", kSubtle);
+            if (panelButton("Cancel")) enterModel();
+            break;
+        }
+        if (m_newFeatureType == FeatureType::Rib) {
+            panelText("Click an open line in a sketch. The rib fills the space between the line and the part.", kText);
+            panelText("Tip: for an L bracket, sketch on the plane through the middle of it and draw one line across the inside corner.", kSubtle);
             if (panelButton("Cancel")) enterModel();
             break;
         }
@@ -1985,6 +1994,10 @@ void App::drawPropertiesBody(float x) {
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+        } else if (f->type == FeatureType::Rib) {
+            panelNumber(1, "Thickness (mm)", f->distance);
+            if (panelButton("Flip side")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
+            panelText("The rib is centred on the sketch plane and grows from the line until it meets the part.", kSubtle);
         } else if (f->type == FeatureType::Coil) {
             panelNumber(1, "Turns", f->coilTurns);
             panelNumber(2, "Pitch (mm per turn)", f->pitch);
@@ -2091,7 +2104,7 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Axis", "X axis", "Y axis", axis)) f->axis = axis;
         }
         int op = f->cut ? 1 : 0;
-        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Move && f->type != FeatureType::Thread && f->type != FeatureType::Split && f->type != FeatureType::Scale && panelToggle("Operation", "Join", "Cut", op)) {
+        if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Move && f->type != FeatureType::Thread && f->type != FeatureType::Split && f->type != FeatureType::Scale && f->type != FeatureType::Rib && panelToggle("Operation", "Join", "Cut", op)) {
             f->cut = op == 1;
             if (!f->cut && f->body == 0) f->body = 1;
         }
@@ -2389,6 +2402,9 @@ void App::drawPropertiesBody(float x) {
             const char* axes[3] = {"X", "Y", "Z"};
             std::string t = "Split Body" + std::to_string(std::max(1, f->body)) + " across " + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm" +
                             (f->combineOp == 0 ? ", other half to Body" + std::to_string(f->sourceId) : std::string(", other half removed"));
+            panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Rib) {
+            std::string t = "Rib, " + fmt(f->distance) + " mm thick";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Coil) {
             std::string t = "Coil, " + fmt(f->coilTurns) + " turns, pitch " + fmt(f->pitch) + " mm, " + (f->coilSquare ? "square " : "round ") + fmt(f->coilWire) + " mm wire";

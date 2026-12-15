@@ -563,6 +563,16 @@ int checkHoneycomb() {
     return ok ? 0 : 1;
 }
 
+// Rib: demo 14's web fills the triangle (4,4) (4,24) (24,4) between its line and the bracket: 200 mm2 x 3 mm.
+int checkRib() {
+    Document with = makeDemo(14), without = with;
+    without.features.pop_back();
+    double added = measure(with).volume - measure(without).volume;
+    bool ok = std::fabs(added - 600) < 0.5;
+    std::printf("%s %-24s added %.1f mm3 (want 600)\n", ok ? "ok  " : "FAIL", "rib", added);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -667,6 +677,7 @@ int runCheck(int argc, char** argv) {
     failures += checkDxf();
     failures += checkExtend();
     failures += checkHoneycomb();
+    failures += checkRib();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

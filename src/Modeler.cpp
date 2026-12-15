@@ -406,6 +406,48 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
     return place(rod);
 }
 
+// Rib: a wall of thickness `distance` (centred on the sketch plane) that fills the space between an
+// open line in the sketch and the part, like the web in the corner of an L bracket. The line is swept
+// away from itself (towards the part, or the other way with holeFlip) and clipped to the part's hull.
+static Manifold makeRib(const Feature& f, const Feature& sk, const Manifold& part, std::string& error) {
+    const Shape* line = nullptr;
+    for (const Shape& s : sk.shapes)
+        if (s.id == f.shapeId) line = &s;
+    if (!line) { error = "Its line is gone"; return Manifold(); }
+    if (shapeClosed(*line)) { error = "A rib needs an open line (not a closed shape)"; return Manifold(); }
+    if (part.IsEmpty()) { error = "Make the part first, then add a rib to it"; return Manifold(); }
+    if (f.distance < 0.1f) { error = "The rib must be at least 0.1 mm thick"; return Manifold(); }
+    Polygon2 pts = shapeOutline(*line);
+    if (pts.size() < 2 || Vector2Distance(pts.front(), pts.back()) < 1e-3f) { error = "The line is too short"; return Manifold(); }
+    // Try both sides of the line. The rib belongs on the side where the part closes the space in (a
+    // corner), which adds less than the side that runs out to the part's outer hull. Flip swaps.
+    auto box = part.BoundingBox();
+    Vector2 chord = Vector2Subtract(pts.back(), pts.front());
+    Vector2 nrm = Vector2Normalize({-chord.y, chord.x});
+    float far = 2 * (float)std::sqrt(std::pow(box.max.x - box.min.x, 2) + std::pow(box.max.y - box.min.y, 2) + std::pow(box.max.z - box.min.z, 2)) + 10;
+    double t = f.distance;
+    const SketchPlane& p = sk.plane;
+    Manifold hull = part.Hull();
+    auto side = [&](Vector2 dir) {
+        Polygon2 poly = pts;
+        for (auto it = pts.rbegin(); it != pts.rend(); ++it) poly.push_back(Vector2Add(*it, Vector2Scale(dir, far)));
+        if (signedArea(poly) < 0) std::reverse(poly.begin(), poly.end());
+        manifold::SimplePolygon sp;
+        for (Vector2 q : poly) sp.push_back({q.x, q.y});
+        manifold::CrossSection cs(manifold::Polygons{sp}, manifold::CrossSection::FillRule::Positive);
+        if (cs.IsEmpty()) return Manifold();
+        Manifold slab = Manifold::Extrude(cs.ToPolygons(), t).Translate({0, 0, -t / 2});
+        return slab.Transform(frame(p.u, p.v, p.n, p.origin)) ^ hull;
+    };
+    Manifold a = side(nrm), b = side(Vector2Negate(nrm));
+    double va = a.IsEmpty() ? 0 : (a - part).Volume(), vb = b.IsEmpty() ? 0 : (b - part).Volume();
+    bool pickA = va > 1e-6 && (vb <= 1e-6 || va <= vb);
+    if (f.holeFlip) pickA = !pickA;
+    Manifold rib = pickA ? a : b;
+    if (rib.IsEmpty() || (pickA ? va : vb) <= 1e-6) { error = "The rib doesn't reach the part: draw the line inside the part's outline, or flip it"; return Manifold(); }
+    return rib;
+}
+
 // Coil: a round or square wire wound around the axis of a sketch circle, rising one pitch per turn.
 static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error) {
     const Shape* c = nullptr;
@@ -1557,6 +1599,8 @@ BuildResult buildModel(const Document& original) {
                     solids[f.id] = {solid, false};
                     continue;
                 }
+            } else if (f.type == FeatureType::Rib) {
+                solid = makeRib(f, doc.features[si], part, error);
             } else {
                 solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], error)
                       : f.type == FeatureType::Coil ? makeCoil(f, doc.features[si], error)

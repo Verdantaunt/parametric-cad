@@ -558,6 +558,14 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(16.5f, 5.5f, 1, 0.4f);
         break;
     }
+    case Icon::Rib: {
+        // an L bracket seen from the side with a blue triangular web in its corner
+        p.line(4, 3, 4, 21); p.line(4, 21, 21, 21); p.line(8, 3, 8, 17); p.line(8, 17, 21, 17);
+        p.line(4, 3, 8, 3); p.line(21, 17, 21, 21);
+        Pen b = p; b.c = blue;
+        b.line(8, 7, 17, 17); b.line(10, 7, 19, 16);
+        break;
+    }
     case Icon::Honeycomb: {
         // three hexagons in a cluster, one in blue
         auto hex = [](const Pen& q, float cx, float cy, float r) {

@@ -386,5 +386,35 @@ Document makeDemo(int n) {
         e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 4;
         doc.features.push_back(e1);
     }
+    if (n == 14) {
+        // An L bracket with a rib (web) across its inside corner, drawn on a plane through its middle.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = frontPlane(); s1.planeName = "Front"; s1.hidden = true;
+        Shape l;
+        l.id = s1.nextShapeId++; l.closed = true;
+        l.pts = {{0, 0}, {40, 0}, {40, 4}, {4, 4}, {4, 40}, {0, 40}};
+        s1.shapes.push_back(l);
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Bracket";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 20;
+        doc.features.push_back(e1);
+        BuildResult b = buildModel(doc);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = frontPlane(); s2.planeName = "Front"; s2.hidden = true;
+        s2.plane.origin = {0, 0, (b.boundsMin.z + b.boundsMax.z) / 2};
+        s2.planeOffset = s2.plane.origin.z;
+        Shape r;
+        r.id = s2.nextShapeId++;
+        r.pts = {{4, 24}, {24, 4}};
+        s2.shapes.push_back(r);
+        doc.features.push_back(s2);
+        Feature rib;
+        rib.id = doc.nextId++; rib.type = FeatureType::Rib; rib.name = "Rib1";
+        rib.sketchId = s2.id; rib.shapeId = 1; rib.distance = 3;
+        doc.features.push_back(rib);
+    }
     return doc;
 }

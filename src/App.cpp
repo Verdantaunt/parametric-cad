@@ -371,7 +371,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         for (const Shape& s : f.shapes)
             if (s.id == id) closed = isProfile(s);
         if (id >= kRegionIdBase) closed = true;
-        bool pathPick = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_loftFirstSketch >= 0;
+        bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && m_loftFirstSketch >= 0) || m_newFeatureType == FeatureType::Rib);
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
     }
@@ -683,6 +683,13 @@ void App::createFeature(int sketchId, int shapeId) {
                                : m_newFeatureType == FeatureType::Coil ? "Click a circle: the coil winds around it"
                                                                        : "Click a circle: the thread gets its size and place"); return; }
     }
+    if (m_newFeatureType == FeatureType::Rib) {
+        bool open = false;
+        if (const Feature* sk = m_doc.find(sketchId))
+            for (const Shape& s : sk->shapes)
+                if (s.id == shapeId) open = !shapeClosed(s);
+        if (!open) { message("Click an open line for the rib"); return; }
+    }
     float holeD = circle ? circle->diameter : 0.0f;
     bool holeFlip = false;
     if (circle && !m_build.empty) {
@@ -721,6 +728,9 @@ void App::createFeature(int sketchId, int shapeId) {
         f.distance = 10.0f;
         // Inside (nut) when the circle sits in solid material seen from above, outside (bolt) when there is a rod
         f.threadInside = false;
+    }
+    if (f.type == FeatureType::Rib) {
+        f.distance = 3;
     }
     if (f.type == FeatureType::Coil) {
         f.coilWire  = std::clamp(std::round(holeD * 0.1f * 2) / 2, 0.5f, 4.0f);
@@ -804,11 +814,11 @@ void App::focusMainField(const Feature& f) {
         return;
     }
     char buf[32];
-    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Rib) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Rib) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;

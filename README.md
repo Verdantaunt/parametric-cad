@@ -135,6 +135,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.44: DXF import and export
 - [x] v0.45: sketch extend, snap to crossings and curves
 - [x] v0.46: honeycomb fill
+- [x] v0.47: ribs
 - [ ] Slicer
 
 ## Making a new release
