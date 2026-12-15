@@ -167,6 +167,7 @@ private:
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
     // The edge a click picks: one straight edge, or every piece of a smooth (curved or tangent) edge.
     std::vector<EdgeRef> edgePick(int seg) const;
+    std::vector<EdgeRef> faceEdges(int tri) const;  // every edge around the flat face of triangle `tri` (fillet: click a face)
     bool    editingEdges() const;
     void    startBodyShell();
     void    startMove();

@@ -159,6 +159,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.68: section cut to DXF
 - [x] v0.69: body names, show only one body
 - [x] v0.70: clearance between bodies
+- [x] v0.71: fillet all edges of a face
 - [ ] Slicer
 
 ## Making a new release

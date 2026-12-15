@@ -1043,6 +1043,23 @@ int App::maxBody(int exceptId) const {
     return m;
 }
 
+std::vector<EdgeRef> App::faceEdges(int tri) const {
+    std::vector<EdgeRef> out;
+    if (tri < 0 || tri >= (int)m_edgeBuild.tris.size()) return out;
+    const Triangle3& t = m_edgeBuild.tris[tri];
+    int body = bodyOfTri(m_edgeBuild, tri);
+    for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
+        if (k < m_edgeBuild.edgeBody.size() && m_edgeBuild.edgeBody[k] != body) continue;
+        auto [n1, n2] = m_edgeBuild.edgeNormals[k];
+        if (Vector3Length(n1) < 0.5f) continue;
+        if (Vector3DotProduct(n1, t.normal) < 0.999f && Vector3DotProduct(n2, t.normal) < 0.999f) continue;
+        auto [a, b] = m_edgeBuild.edges[k];
+        if (std::fabs(Vector3DotProduct(Vector3Subtract(a, t.a), t.normal)) > 1e-3f || std::fabs(Vector3DotProduct(Vector3Subtract(b, t.a), t.normal)) > 1e-3f) continue;
+        out.push_back({a, b, n1, n2, !m_edgeBuild.edgeConvex[k]});
+    }
+    return out;
+}
+
 int App::bodyOfTri(const BuildResult& b, int tri) {
     for (size_t i = 0; i < b.bodyTris.size(); i++)
         if (tri >= (int)b.bodyTris[i].first && tri < (int)b.bodyTris[i].second) return b.bodyIds[i];
@@ -2483,6 +2500,16 @@ void App::updateHover() {
                 float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
                 if (d < best) { best = d; m_hoverEdge = (int)k; }
             }
+            if (m_hoverEdge < 0) {  // over a face instead: clicking it picks all its edges
+                Ray ray = GetScreenToWorldRay(mouse, m_orbit.camera());
+                float bestD = 1e30f;
+                for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
+                    const Triangle3& t = m_edgeBuild.tris[k];
+                    RayCollision hit = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
+                    if (!hit.hit) hit = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
+                    if (hit.hit && hit.distance < bestD) { bestD = hit.distance; m_hoverFace = (int)k; }
+                }
+            }
         }
         break;
     case Mode::Sketch:
@@ -2742,13 +2769,42 @@ void App::handleViewportClick() {
             focusMainField(*f);
             break;
         }
-        if (!editingEdges() || m_hoverEdge < 0) break;
+        if (!editingEdges()) break;
+        auto near = [](Vector3 u, Vector3 v) { return Vector3Distance(u, v) < 1e-3f; };
+        auto same = [&](const EdgeRef& o, const EdgeRef& e) { return (near(o.a, e.a) && near(o.b, e.b)) || (near(o.a, e.b) && near(o.b, e.a)); };
+        if (m_hoverEdge < 0 && m_hoverFace >= 0) {
+            // a face: pick every edge around it, or take them all out if they are all picked already
+            std::vector<EdgeRef> around = faceEdges(m_hoverFace);
+            if (around.empty()) break;
+            Feature* f = m_doc.find(m_featureId);
+            bool all = true;
+            for (const EdgeRef& e : around) {
+                bool has = false;
+                for (const EdgeRef& o : f->edges) has = has || same(o, e);
+                all = all && has;
+            }
+            if (all) {
+                for (const EdgeRef& e : around)
+                    for (size_t i = 0; i < f->edges.size(); i++)
+                        if (same(f->edges[i], e)) { f->edges.erase(f->edges.begin() + i); break; }
+            } else {
+                if (f->edges.empty()) f->body = bodyOfTri(m_edgeBuild, m_hoverFace);
+                for (const EdgeRef& e : around) {
+                    bool has = false;
+                    for (const EdgeRef& o : f->edges) has = has || same(o, e);
+                    if (!has) f->edges.push_back(e);
+                }
+            }
+            m_dirty = true;
+            rebuild();
+            focusMainField(*f);
+            break;
+        }
+        if (m_hoverEdge < 0) break;
         if (Vector3Length(m_edgeBuild.edgeNormals[m_hoverEdge].first) < 0.5f) break;
         std::vector<EdgeRef> picked = edgePick(m_hoverEdge);
         Feature* f = m_doc.find(m_featureId);
         bool removed = false;
-        auto near = [](Vector3 u, Vector3 v) { return Vector3Distance(u, v) < 1e-3f; };
-        auto same = [&](const EdgeRef& o, const EdgeRef& e) { return (near(o.a, e.a) && near(o.b, e.b)) || (near(o.a, e.b) && near(o.b, e.a)); };
         // clicking an edge that is already picked takes it (all its pieces) out again
         for (const EdgeRef& e : picked)
             for (size_t i = 0; i < f->edges.size(); i++)

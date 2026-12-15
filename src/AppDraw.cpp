@@ -2312,7 +2312,7 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Style", "Round", "Bevel", ch)) { f->edgeChamfer = ch == 1; rebuild(); }
             int ne = edgeCount(f->edges);
             std::string t = std::to_string(ne) + (ne == 1 ? " edge" : " edges") +
-                            " picked. Click edges of the part to add or remove them. A curved or smooth edge is picked all the way along.";
+                            " picked. Click edges of the part to add or remove them (a curved edge is picked all the way along). Click a flat face to pick every edge around it.";
             panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
             if (panelButton("All edges of the body")) {
                 // every edge of the body: the quick way to soften a whole part
@@ -3100,6 +3100,9 @@ void App::draw() {
         if (m_hoverEdge >= 0)
             for (const EdgeRef& e : edgePick(m_hoverEdge))
                 DrawCylinderEx(e.a, e.b, pixelSize() * 2.5f, pixelSize() * 2.5f, 6, kHighlight);
+        else if (m_hoverFace >= 0)
+            for (const EdgeRef& e : faceEdges(m_hoverFace))
+                DrawCylinderEx(e.a, e.b, pixelSize() * 1.8f, pixelSize() * 1.8f, 6, Fade(kHighlight, 0.8f));
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }

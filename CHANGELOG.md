@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.71.0
+
+**Fillet a whole face at once**
+
+- In **Fillet** / **Chamfer**, click a flat face (not an edge) and every edge around it is picked: the outline, the holes in it and the inside corners where other parts stand on it. Hovering shows which edges you will get.
+- Click the same face again to take them all out. Single edges still work as before.
+
 ## v0.70.0
 
 **Clearance between bodies**
