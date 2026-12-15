@@ -942,6 +942,25 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
         }
         if (f.symmetric) m = m.Translate({0, 0, -h});
         else if (f.distance < 0) m = m.Mirror({0, 0, 1});
+        if (f.wrapRadius > 1e-3f) {
+            // Bend it round a cylinder that touches the sketch plane along the sketch's Y (or X) axis
+            // and lies behind it: distance across becomes distance round, height above the plane
+            // becomes height above the cylinder. Long triangles are split first so they can bend.
+            double R = f.wrapRadius;
+            bool alongX = f.wrapAxis == 1;
+            manifold::Box bb = m.BoundingBox();
+            double across = alongX ? std::max(std::fabs(bb.min.y), std::fabs(bb.max.y)) : std::max(std::fabs(bb.min.x), std::fabs(bb.max.x));
+            if (across > PI * R) { error = "Too wide to wrap: it would go more than once round the cylinder"; return Manifold(); }
+            if (bb.min.z < -R + 1e-3) { error = "Deeper than the cylinder's radius"; return Manifold(); }
+            m = m.RefineToLength(std::max(0.3, R * 0.05)).Warp([R, alongX](manifold::vec3& v) {
+                double s = alongX ? v.y : v.x;
+                double r = R + v.z, a = s / R;
+                double out = r * std::sin(a);
+                v.z = r * std::cos(a) - R;
+                if (alongX) v.y = out; else v.x = out;
+            });
+            if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) { error = "Could not wrap this shape"; return Manifold(); }
+        }
         return m.Transform(frame(p.u, p.v, p.n, p.origin));
     }
 

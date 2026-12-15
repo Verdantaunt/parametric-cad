@@ -147,6 +147,10 @@ struct Feature {
     float taper     = 0.0f;   // draft angle in degrees (positive narrows toward the end)
     float twist     = 0.0f;   // extrude: turn the shape this many degrees from start to end, around its middle
     float endScale  = 100.0f; // extrude: size of the far end in % of the sketch (grows or shrinks around the middle)
+    // extrude: bend the result around a cylinder of this radius (0 = flat). The sketch plane touches the
+    // cylinder along the sketch's Y axis (wrapAxis 0) or X axis (1); the cylinder lies behind the plane.
+    float wrapRadius = 0.0f;
+    int   wrapAxis   = 0;
     int   endEdge   = 0;      // 0 none, 1 round (fillet), 2 chamfer: edges at the far end
     float endSize   = 2.0f;
     int   startEdge = 0;      // same, at the sketch end

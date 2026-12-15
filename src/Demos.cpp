@@ -499,6 +499,29 @@ Document makeDemo(int n) {
         }
     }
     if (n == 18) addPrimitiveFeatures(doc, 6, 1);
+    if (n == 20) {
+        // A pen cup with raised lettering bent round its side.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Cup";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {0, 0}, 50));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Cup";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 70; e1.shell = true; e1.wall = 2;
+        doc.features.push_back(e1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Lettering";
+        s2.plane = frontPlane(); s2.plane.origin = {0, 0, 25}; s2.planeOffset = 25; s2.planeName = "Front"; s2.hidden = true;
+        Shape t;
+        t.id = s2.nextShapeId++; t.type = ShapeType::Text; t.text = "PENS"; t.h = 16; t.pos = {-19, 30};
+        s2.shapes.push_back(t);
+        doc.features.push_back(s2);
+        Feature e2;
+        e2.id = doc.nextId++; e2.type = FeatureType::Extrude; e2.name = "Raised letters";
+        e2.sketchId = s2.id; e2.shapeId = t.id; e2.distance = 1.5f; e2.wrapRadius = 25;
+        doc.features.push_back(e2);
+    }
     if (n == 19) {
         // A twisted vase: a rounded hexagon turned 120 degrees and 30% wider at the top, hollow with an open top.
         Feature s1;

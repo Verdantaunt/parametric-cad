@@ -977,7 +977,7 @@ bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std
 using NumberVisitor = std::function<void(const std::string& key, float& v)>;
 
 static void visitNumbers(Feature& f, const NumberVisitor& fn) {
-    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale);
+    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
@@ -1170,7 +1170,7 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
-            jf["taper"] = f.taper; if (f.twist != 0) jf["twist"] = f.twist; if (f.endScale != 100) jf["endScale"] = f.endScale; if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
+            jf["taper"] = f.taper; if (f.twist != 0) jf["twist"] = f.twist; if (f.endScale != 100) jf["endScale"] = f.endScale; if (f.wrapRadius > 0) { jf["wrapRadius"] = f.wrapRadius; jf["wrapAxis"] = f.wrapAxis; } if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd;
             jf["holeType"] = f.holeType; jf["holeThrough"] = f.holeThrough;
@@ -1332,6 +1332,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.taper = jf.value("taper", 0.0f);
                 f.twist = jf.value("twist", 0.0f);
                 f.endScale = jf.value("endScale", 100.0f);
+                f.wrapRadius = jf.value("wrapRadius", 0.0f);
+                f.wrapAxis = jf.value("wrapAxis", 0);
                 f.thin = jf.value("thin", 0.0f);
                 f.endEdge = jf.value("endEdge", 0); f.endSize = jf.value("endSize", 2.0f);
                 f.startEdge = jf.value("startEdge", 0); f.startSize = jf.value("startSize", 2.0f);

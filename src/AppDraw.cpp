@@ -2509,6 +2509,11 @@ void App::drawPropertiesBody(float x) {
             panelNumber(3, "Taper (deg)", f->taper);
             panelNumber(105, "Twist (deg)", f->twist);
             if (panelNumber(106, "End size (%)", f->endScale) && f->endScale < 0) f->endScale = 0;
+            if (panelNumber(107, "Wrap round radius", f->wrapRadius) && f->wrapRadius < 0) f->wrapRadius = 0;
+            if (f->wrapRadius > 0) {
+                int wa = f->wrapAxis;
+                if (panelChoice("  Cylinder along", {"Sketch Y", "Sketch X"}, wa)) { f->wrapAxis = wa; rebuild(); }
+            }
             int ee = f->endEdge;
             if (panelChoice("End edges", {"None", "Round", "Bevel"}, ee)) { f->endEdge = ee; rebuild(); }
             if (f->endEdge) panelNumber(4, f->endEdge == 1 ? "  Radius" : "  Size", f->endSize);

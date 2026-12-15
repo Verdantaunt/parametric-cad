@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.85.0
+
+**Wrap round a cylinder**
+
+- **Extrude** has **Wrap round radius**: the extrude is bent round a cylinder of that radius, so text, logos and patterns sit on a round surface (a name on a pen cup, grip lines on a handle, a label on a bottle).
+- How to use it: sketch on a plane that touches the cylinder (for a cylinder of radius 25 standing on the ground: the Front plane with offset 25), draw the text, extrude it 1 to 2 mm with **Wrap round radius** 25. As **Cut** going into the part it engraves instead.
+- **Cylinder along** picks whether the cylinder stands upright in the sketch (Sketch Y) or lies along it (Sketch X).
+- New demo 20: a pen cup with raised lettering.
+
 ## v0.84.0
 
 **Extrude end size**

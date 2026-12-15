@@ -826,6 +826,32 @@ int checkEndScale() {
     return ok ? 0 : 1;
 }
 
+// Wrap: a 10 x 10 plate 1 mm thick bent round a 15 mm cylinder is 100 x 1 x 15.5 / 15 = 103.3 mm3 and
+// its far corners come back towards the cylinder
+int checkWrap() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = frontPlane(); s1.planeName = "Front";
+    s1.plane.origin = {0, 0, 15}; s1.planeOffset = 15;
+    Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {-5, 10}; r.w = 10; r.h = 10;
+    s1.shapes = {r};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 1;
+    e.wrapRadius = 15;
+    doc.features.push_back(e);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    BuildResult b = buildModel(back);
+    double v = measure(back).volume;
+    float halfW = (b.boundsMax.x - b.boundsMin.x) / 2, zLo = b.boundsMin.z;
+    // outside corners at radius 16, angle 1/3 rad: x = 16 sin(1/3) = 5.24; inner corners at z = 15 cos(1/3) = 14.17
+    bool ok = std::fabs(v - 103.3) < 1.0 && std::fabs(halfW - 5.24f) < 0.05f && std::fabs(zLo - 14.17f) < 0.05f;
+    std::printf("%s %-24s %.1f mm3 (want 103.3), half width %.2f (5.24), lowest z %.2f (14.17)\n", ok ? "ok  " : "FAIL", "wrap-round-cylinder", v, halfW, zLo);
+    return ok ? 0 : 1;
+}
+
 // Angle rule: a corner locked at 45 and 120 degrees, saved and loaded, solves to those angles
 int checkAngleRule() {
     auto corner = [](float want, int formula) {
@@ -1225,6 +1251,7 @@ int runCheck(int argc, char** argv) {
     failures += checkTwist();
     failures += checkAngleRule();
     failures += checkEndScale();
+    failures += checkWrap();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();
