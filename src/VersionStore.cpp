@@ -129,7 +129,11 @@ std::string fileToRef(const std::string& file) {
     return out;
 }
 
-const char kMagic[] = "PCADOBJ1";  // file header: then the deflated object
+// File: "PCADOBJ2", the SHA-256 (64 hex characters) of the deflated bytes, then the deflated object.
+// The packed bytes are checked before they are unpacked: raylib's inflate doesn't check its input, and
+// damaged data can make it write past its tables and crash the program.
+const char kMagic[] = "PCADOBJ2";
+const size_t kHeader = 8 + 64;
 
 // raylib's (de)compress prints a line every time: keep the log quiet while it works
 struct QuietLog {
@@ -158,10 +162,11 @@ bool FolderStore::hasObject(const std::string& id) {
 bool FolderStore::readObject(const std::string& id, std::string& data) {
     if (!validId(id)) return false;
     std::string file;
-    if (!readFile(objectPath(id), file) || file.compare(0, 8, kMagic) != 0) return false;
+    if (!readFile(objectPath(id), file) || file.size() < kHeader || file.compare(0, 8, kMagic) != 0) return false;
+    if (sha256(file.substr(kHeader)) != file.substr(8, 64)) return false;  // damaged: treat as missing
     int size = 0;
     QuietLog quiet;
-    unsigned char* raw = DecompressData((const unsigned char*)file.data() + 8, (int)file.size() - 8, &size);
+    unsigned char* raw = DecompressData((const unsigned char*)file.data() + kHeader, (int)(file.size() - kHeader), &size);
     if (!raw) return false;
     data.assign((const char*)raw, size);
     MemFree(raw);
@@ -175,9 +180,9 @@ bool FolderStore::writeObject(const std::string& id, const std::string& data) {
     QuietLog quiet;
     unsigned char* packed = CompressData((const unsigned char*)data.data(), (int)data.size(), &size);
     if (!packed) return false;
-    std::string file(kMagic, 8);
-    file.append((const char*)packed, size);
+    std::string body((const char*)packed, size);
     MemFree(packed);
+    std::string file = std::string(kMagic, 8) + sha256(body) + body;
     return writeFileSafe(objectPath(id), file);
 }
 

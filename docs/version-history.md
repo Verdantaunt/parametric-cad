@@ -18,8 +18,8 @@ MyPart.pcad-history/
 ```
 
 * **Objects never change.** An object is `design\n<the .pcad text>` or `commit\n<json>`, and its id is the
-  SHA-256 of exactly those bytes. Each file is `PCADOBJ1` + the deflated object. Reading checks the hash, so a
-  damaged file is noticed instead of loading a broken design. The same design saved twice is stored once.
+  SHA-256 of exactly those bytes. Each file is `PCADOBJ2` + the SHA-256 (hex) of the deflated bytes + the deflated object. Reading
+  checks the packed bytes before unpacking them and the object's hash after, so a damaged file is noticed instead of loading a broken design. The same design saved twice is stored once.
 * **A version (commit)** is JSON: `design` (id of the snapshot), `parents` (0 for the first version, 1 normally,
   2 later for merges), `message`, `author`, `time` (Unix seconds, UTC) and `changes` (the "what changed" text,
   worked out when saving by comparing features by id).
