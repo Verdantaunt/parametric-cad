@@ -119,6 +119,25 @@ Change any number later and everything after it rebuilds.
 4. `K`, click the top of the boss. `C`, `16` `Enter`, `Enter`. `E`, click it, type `-12`, click **Cut**, `Enter`.
 5. Double-click `Extrude1` and change it to `10`. Watch everything follow. `Ctrl+E` to export.
 
+### Technical drawings
+
+Pick **DRAWING** in the workspace menu (top left). The part is laid out on a paper sheet (A4, A3 or A2) the way a
+workshop drawing should be: front, top and side views lined up (1st angle ISO like in Europe, or 3rd angle US),
+an isometric view in the free corner, dashed **hidden lines**, centre marks on holes and a **title block**
+(title, part number, material, drawn by, date, scale). The scale is picked to fit (1:1, 1:2, 2:1 ...) or set by hand.
+
+- **Automatic dimensions:** overall width, height and depth, and the diameter of every round hole (`4× Ø6`).
+- **Your own dimensions:** `D`, click two corners or line ends in a view, then where the line goes
+  (move up/down for a horizontal one, sideways for a vertical one, to a corner for one along the slope). Click a circle for its diameter.
+  Select one to add text before/after the number (`2×`, ` H7`, ` ±0.1`), drag it to move it, `Del` deletes it.
+- **Drag views** to tidy up; the top and side views stay lined up with the front view.
+- **Export PDF** (vector, ready to print at the paper size) or **DXF** (mm, layers for visible, hidden and centre lines,
+  dimensions and text) from the ribbon or the panel.
+
+The drawing is saved in the `.pcad` file and follows every change to the part.
+
+![The gearbox as a technical drawing](docs/drawing.png)
+
 ## Roadmap
 
 - [x] v0.1: 3D window and camera
@@ -238,6 +257,8 @@ Change any number later and everything after it rebuilds.
 - [x] v1.13: Settings window (gear button, Ctrl+,): theme, UI size, view, mouse, autosave, print defaults
 - [x] v1.14: version history like git (clock button, Ctrl+H): every save is a version, branches, open old versions
 - [x] v1.15: motion study: hinge joints, parts ride along, motion links, contact stops, gravity
+- [x] v1.16: updates itself from GitHub releases
+- [x] v1.17: technical drawings: views with hidden lines, dimensions, title block, PDF and DXF
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 
@@ -257,6 +278,8 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | --- | --- |
 | `src/App.cpp` | Modes, tools, input, undo/redo, saving. |
 | `src/AppDraw.cpp` | Drawing the 3D view and the panels, plus the small UI widgets. |
+| `src/Drawing.*` | Technical drawings: views with hidden lines, layout, dimensions, title block, PDF and DXF writers. |
+| `src/AppDrawing.cpp` | The DRAWING workspace on screen: the sheet, its panel and the dimension tool. |
 | `src/Document.*` | The timeline: sketches, shapes, features, and the `.pcad` file format. |
 | `src/Modeler.*` | Rebuilds the solid from the timeline using [Manifold](https://github.com/elalish/manifold). |
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |

@@ -165,6 +165,8 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--study")) m_studyOpen = true;  // screenshots: the motion study panel
         else if (!std::strcmp(argv[i], "--joint") && i + 2 < argc) { m_scriptJoint = std::atoi(argv[i + 1]); m_scriptJointValue = (float)std::atof(argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
+        else if (!std::strcmp(argv[i], "--drawing")) m_drawingWs = true;  // start in the DRAWING workspace
+        else if (!std::strcmp(argv[i], "--drawing-export") && i + 1 < argc) m_scriptDrawing = argv[++i];  // tests: write the drawing (.pdf/.dxf)
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) m_scriptTrace = argv[++i];
@@ -313,6 +315,12 @@ void App::run() {
                 write3mf(m_scriptExport, mfBodies());
             else
                 writeStl(m_scriptExport, m_build.tris);
+            if (m_screenshot.empty()) break;
+        }
+        if (!m_scriptDrawing.empty() && m_frame == 2) {
+            bool pdf = m_scriptDrawing.size() > 4 && m_scriptDrawing.substr(m_scriptDrawing.size() - 4) == ".pdf";
+            exportDrawing(pdf, m_scriptDrawing);
+            std::printf("%s\n", m_message.c_str());
             if (m_screenshot.empty()) break;
         }
         if (!m_screenshot.empty() && m_frame == 6) {
@@ -537,6 +545,7 @@ bool App::panelVisible() const {
 }
 
 bool App::mouseInViewport() const {
+    if (m_drawingWs) return false;  // the sheet has its own mouse handling
     Vector2 m = GetMousePosition();
     if (!(m.x > kViewLeft && m.x < ui::screenWi() && m.y > kToolbarH && m.y < ui::screenHi() - kStatusH)) return false;
     if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
@@ -3462,6 +3471,15 @@ void App::handleShortcuts() {
     bool enter = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
     bool esc   = IsKeyPressed(KEY_ESCAPE);
 
+    if (m_drawingWs) {
+        if (fieldFocused) {
+            if (enter || esc) m_focusField = -1;
+            return;
+        }
+        drawingKeys();
+        return;
+    }
+
     if (m_mode == Mode::EditFeature) {
         if (esc && m_loftAdding) m_loftAdding = false;  // stop picking, keep the loft
         else if (enter) finishFeature(true);
@@ -3657,6 +3675,7 @@ void App::frame() {
         if (m_focusField >= 0 && m_mode != Mode::EditFeature) m_focusField = -1;
         handleViewportClick();
     }
+    if (m_drawingWs) drawingInput();
     draw();
 }
 

@@ -1268,6 +1268,21 @@ std::string saveDocument(const Document& doc) {
         for (const auto& [b, n] : doc.bodyNames) bn[std::to_string(b)] = n;
         root["bodyNames"] = bn;
     }
+    if (doc.drawing.used()) {
+        const DrawingSheet& dw = doc.drawing;
+        json jd = {{"paper", dw.paper}, {"projection", dw.projection}, {"scale", dw.scaleIndex}, {"hidden", dw.hidden},
+                   {"iso", dw.iso}, {"autoDims", dw.autoDims}, {"centreLines", dw.centreLines},
+                   {"title", dw.title}, {"partNo", dw.partNo}, {"material", dw.material}, {"drawnBy", dw.drawnBy}, {"date", dw.date}};
+        json mv = json::array();
+        for (Vector2 m : dw.move) mv.push_back(vec2(m));
+        jd["move"] = mv;
+        json dims = json::array();
+        for (const DrawingDim& d : dw.dims)
+            dims.push_back({{"view", d.view}, {"kind", d.kind}, {"a", vec2(d.a)}, {"b", vec2(d.b)}, {"offset", d.offset},
+                            {"prefix", d.prefix}, {"suffix", d.suffix}});
+        jd["dims"] = dims;
+        root["drawing"] = jd;
+    }
     if (!doc.bodyColors.empty()) {
         json bc = json::object();
         for (const auto& [b, c] : doc.bodyColors) bc[std::to_string(b)] = {c.r, c.g, c.b};
@@ -1288,6 +1303,36 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         }
         if (root.contains("bodyNames"))
             for (const auto& [k, n] : root.at("bodyNames").items()) d.bodyNames[std::stoi(k)] = n.get<std::string>();
+        if (root.contains("drawing")) {
+            const json& jd = root.at("drawing");
+            DrawingSheet& dw = d.drawing;
+            dw.paper = jd.value("paper", 0);
+            dw.projection = jd.value("projection", 0);
+            dw.scaleIndex = jd.value("scale", -1);
+            dw.hidden = jd.value("hidden", true);
+            dw.iso = jd.value("iso", true);
+            dw.autoDims = jd.value("autoDims", true);
+            dw.centreLines = jd.value("centreLines", true);
+            dw.title = jd.value("title", "");
+            dw.partNo = jd.value("partNo", "");
+            dw.material = jd.value("material", "");
+            dw.drawnBy = jd.value("drawnBy", "");
+            dw.date = jd.value("date", "");
+            if (jd.contains("move"))
+                for (size_t i = 0; i < 4 && i < jd.at("move").size(); i++) dw.move[i] = toVec2(jd.at("move")[i]);
+            if (jd.contains("dims"))
+                for (const json& j : jd.at("dims")) {
+                    DrawingDim dd;
+                    dd.view = j.value("view", 0);
+                    dd.kind = j.value("kind", 0);
+                    dd.a = toVec2(j.at("a"));
+                    dd.b = toVec2(j.at("b"));
+                    dd.offset = j.value("offset", 10.0f);
+                    dd.prefix = j.value("prefix", "");
+                    dd.suffix = j.value("suffix", "");
+                    dw.dims.push_back(dd);
+                }
+        }
         if (root.contains("bodyColors"))
             for (const auto& [k, c] : root.at("bodyColors").items())
                 d.bodyColors[std::stoi(k)] = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};

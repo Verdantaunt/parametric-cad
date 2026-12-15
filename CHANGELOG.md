@@ -4,6 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.17.0
+
+- **Technical drawings.** New **DRAWING** workspace (workspace menu, top left): the part on a paper sheet (A4, A3, A2)
+  with front, top and side views lined up (1st angle ISO or 3rd angle US), an isometric view, dashed hidden
+  lines, centre marks on holes and a title block (title, part number, material, drawn by, date, scale). The scale
+  is picked to fit or set by hand.
+- **Dimensions on the drawing.** Overall sizes and hole diameters (`4× Ø6`) are added by themselves. Add your own with
+  **Dimension** (`D`): click two corners, then where it goes; click a circle for its diameter. Add text before or after
+  the number (`2×`, ` H7`, ` ±0.1`), drag to move, `Del` to delete. Views can be dragged too.
+- **Export PDF and DXF.** The PDF prints at the paper size with real line widths; the DXF is in mm with layers for
+  visible, hidden and centre lines, dimensions and text, for other CAD programs or a laser cutter.
+- The drawing is saved in the design and follows every change to the part.
+
 ## v1.16.0
 
 - **Updates by itself.** On start the program looks on GitHub for a newer release. When there is one, a blue

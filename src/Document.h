@@ -245,6 +245,31 @@ struct Param {
     std::string error;
 };
 
+// Technical drawing (DRAWING workspace): one sheet with front / top / side / iso views of the part.
+// Saved in the design. Views are worked out from the part each time; only choices and dimensions are kept.
+struct DrawingDim {
+    int   view = 0;          // 0 front, 1 top, 2 side
+    int   kind = 0;          // 0 horizontal, 1 vertical, 2 aligned, 3 diameter
+    Vector2 a{0, 0}, b{0, 0};  // measured points in the view (mm, view axes). Diameter: a = centre, b.x = radius, b.y = leader length (sheet mm)
+    float offset = 10;       // sheet mm from point a to the dimension line (diameter: leader angle, degrees)
+    std::string prefix, suffix;  // around the number, e.g. "2x " or " H7"
+};
+struct DrawingSheet {
+    int   paper = 0;          // 0 A4, 1 A3, 2 A2 (landscape)
+    int   projection = 0;     // 0 first angle (ISO, Europe), 1 third angle (US)
+    int   scaleIndex = -1;    // into dwg::kScales, -1 = biggest that fits
+    bool  hidden = true;      // dashed hidden lines
+    bool  iso = true;         // an isometric view in the free corner
+    bool  autoDims = true;    // overall sizes and hole diameters, worked out from the part
+    bool  centreLines = true; // centre marks on circles
+    Vector2 move[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};  // sheet mm each view was dragged from its place
+    std::string title, partNo, material, drawnBy, date;
+    std::vector<DrawingDim> dims;  // dimensions added by hand
+    bool used() const { return !dims.empty() || !title.empty() || !partNo.empty() || !material.empty() || !drawnBy.empty() ||
+                               !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
+                               move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y; }
+};
+
 struct Document {
     std::vector<Feature> features;
     std::vector<Param>   params;
@@ -256,6 +281,7 @@ struct Document {
         return it == bodyNames.end() || it->second.empty() ? "Body" + std::to_string(body) : it->second;
     }
     std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
+    DrawingSheet         drawing;            // the technical drawing (DRAWING workspace)
     std::map<std::string, std::string> fonts;  // fonts used by text shapes: name -> font file, base64
     Color bodyColor(int body) const {
         if (body <= 1) return color;
