@@ -2451,6 +2451,17 @@ void App::drawPropertiesBody(float x) {
             panelText("Grows or shrinks the body from the middle of its bottom, so it stays on the ground. Holes and threads scale too.", kSubtle);
         } else if (f->type == FeatureType::Move) {
             panelText("Moves the whole part built so far. Turning happens first, around the origin.", kSubtle);
+            {
+                int copy = f->copyBody > 0 ? 1 : 0;
+                if (panelToggle("Result", "Move it", "Copy", copy)) {
+                    f->copyBody = copy ? maxBody(f->id) + 1 : 0;
+                    rebuild();
+                }
+                if (f->copyBody > 0) {
+                    std::string t = "The moved copy becomes " + m_doc.bodyName(f->copyBody) + "; the original stays where it is.";
+                    panelText(t.c_str(), kSubtle);
+                }
+            }
             panelNumber(1, "Move X (mm)", f->move.x);
             panelNumber(2, "Move Y (mm, up)", f->move.y);
             panelNumber(3, "Move Z (mm)", f->move.z);

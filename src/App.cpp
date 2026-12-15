@@ -1126,7 +1126,7 @@ int App::currentBody() const {
 int App::maxBody(int exceptId) const {
     int m = 1;
     for (const Feature& f : m_doc.features)
-        if (f.id != exceptId && f.type != FeatureType::Sketch) m = std::max(m, f.body);
+        if (f.id != exceptId && f.type != FeatureType::Sketch) m = std::max({m, f.body, f.type == FeatureType::Move ? f.copyBody : 0});
     return m;
 }
 

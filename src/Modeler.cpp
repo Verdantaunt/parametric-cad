@@ -1697,8 +1697,15 @@ BuildResult buildModel(const Document& original) {
         if (f.type == FeatureType::Move) {
             if (part.IsEmpty()) { r.errors[i] = "Nothing to move yet"; continue; }
             double a = std::fmod(f.angle, 360.0);
-            if (std::fabs(a) > 1e-9) part = part.Rotate(f.moveAxis == 0 ? a : 0, f.moveAxis == 1 ? a : 0, f.moveAxis == 2 ? a : 0);
-            part = part.Translate({f.move.x, f.move.y, f.move.z});
+            Manifold moved = part;
+            if (std::fabs(a) > 1e-9) moved = moved.Rotate(f.moveAxis == 0 ? a : 0, f.moveAxis == 1 ? a : 0, f.moveAxis == 2 ? a : 0);
+            moved = moved.Translate({f.move.x, f.move.y, f.move.z});
+            if (f.copyBody > 0 && f.copyBody != std::max(1, f.body)) {
+                Manifold& into = bodies[f.copyBody];  // (adding to the map keeps `part` valid)
+                into = into + moved;
+            } else {
+                part = moved;
+            }
             continue;
         }
         if (f.type == FeatureType::BodyShell) {

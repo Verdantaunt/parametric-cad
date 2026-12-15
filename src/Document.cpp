@@ -1167,7 +1167,7 @@ std::string saveDocument(const Document& doc) {
             }
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
-            if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; }
+            if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; }
             if (f.type == FeatureType::Split) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
             if (f.type == FeatureType::Scale) jf["scale"] = f.scale;
             if (f.body != 1) jf["body"] = f.body;
@@ -1320,6 +1320,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.edgeChamfer = jf.value("edgeChamfer", false);
                 if (jf.contains("move")) f.move = toVec3(jf.at("move"));
                 f.moveAxis = jf.value("moveAxis", 1);
+                f.copyBody = jf.value("copyBody", 0);
                 f.body = jf.value("body", 1);
                 f.combineOp = jf.value("combineOp", 0);
                 f.keepTool = jf.value("keepTool", false);

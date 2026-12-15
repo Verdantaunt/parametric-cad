@@ -917,6 +917,24 @@ int checkGearShape() {
     return ok ? 0 : 1;
 }
 
+// Move as a copy: a 20 mm box copied 30 mm along X gives two bodies, 16000 mm3, 50 mm wide
+int checkMoveCopy() {
+    Document doc;
+    addPrimitiveFeatures(doc, 0, 1);
+    Feature mv;
+    mv.id = doc.nextId++; mv.type = FeatureType::Move; mv.name = "Move1"; mv.body = 1; mv.move = {30, 0, 0}; mv.copyBody = 2;
+    doc.features.push_back(mv);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    BuildResult b = buildModel(back);
+    double v = measure(back).volume;
+    float w = b.boundsMax.x - b.boundsMin.x;
+    bool ok = b.bodyIds.size() == 2 && std::fabs(v - 16000) < 1 && std::fabs(w - 50) < 0.01f;
+    std::printf("%s %-24s %d bodies, %.0f mm3, %.1f wide (want 2, 16000, 50)\n", ok ? "ok  " : "FAIL", "move-copy", (int)b.bodyIds.size(), v, w);
+    return ok ? 0 : 1;
+}
+
 // Angle rule: a corner locked at 45 and 120 degrees, saved and loaded, solves to those angles
 int checkAngleRule() {
     auto corner = [](float want, int formula) {
@@ -1320,6 +1338,7 @@ int runCheck(int argc, char** argv) {
     failures += checkStar();
     failures += checkRevolveLine();
     failures += checkGearShape();
+    failures += checkMoveCopy();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.92.0
+
+**Move as a copy**
+
+- **Move** has **Result: Move it / Copy**. With Copy the moved, turned body is added as a new body and the original stays where it was: a quick way to get a second wheel, a mirrored-by-turning partner part, or a spare to try changes on.
+- The copy is a body of its own, so it can be coloured, hidden, exported or cut on its own.
+
 ## v0.91.0
 
 **Gears you can change afterwards**

@@ -177,6 +177,7 @@ struct Feature {
     bool  edgeChamfer = false;
     // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z), then shift it
     Vector3 move{0, 0, 0};
+    int     copyBody = 0;  // Move: 0 = move the body itself, else put a moved copy into this body and keep the original
     // Thread: a screw thread at a sketch circle (length in `distance`, direction from holeFlip)
     float   pitch = 1.25f;
     bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
