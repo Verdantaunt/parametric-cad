@@ -1284,6 +1284,12 @@ Vector2 App::snap(Vector2 raw, bool& snapped) const {
     }
     for (Vector2 v : m_linePts) consider(v);
     consider({0, 0});
+    if (sk && m_tool != SketchTool::Select)
+        for (Vector2 p : sketchCrossings(*sk)) consider(p);  // where shapes cross
+    if (!snapped && sk && m_tool != SketchTool::Select && !IsKeyDown(KEY_LEFT_ALT)) {
+        Vector2 on;
+        if (nearestOnCurve(*sk, raw, tol * 0.6f, on)) { result = on; snapped = true; }  // anywhere on a line or curve
+    }
     if (snapped || IsKeyDown(KEY_LEFT_ALT)) return result;
     float step = pixelSize() > 0.5f ? 5.0f : (pixelSize() < 0.04f ? 0.5f : 1.0f);
     return {std::round(raw.x / step) * step, std::round(raw.y / step) * step};
@@ -1747,6 +1753,23 @@ void App::sketchCommit(bool fromEnter) {
         rebuild();
         return;
     }
+    case SketchTool::Extend: {
+        if (fromEnter) return;
+        Shape out;
+        Vector2 from, to;
+        if (!extendAt(*sk, m_mouseRaw2D, pixelSize() * 12, out, from, to)) { message("Click near the straight end of a line that points at another shape"); return; }
+        beginChange();
+        sk = currentSketch();
+        for (Shape& s : sk->shapes)
+            if (s.id == out.id) s = out;
+        m_trimPreview.clear();
+        m_dirty = true;
+        rebuild();
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "Extended by %.2f mm", Vector2Distance(from, to));
+        message(buf);
+        return;
+    }
     case SketchTool::Trim: {
         if (fromEnter) return;
         if (m_trimShape < 0) { message("Click the piece of a line, arc or circle to cut away"); return; }
@@ -2027,6 +2050,13 @@ void App::updateHover() {
     case Mode::Sketch:
         if (m_tool == SketchTool::Select)
             if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouseRaw2D);
+        if (m_tool == SketchTool::Extend) {
+            m_trimPreview.clear();
+            Shape out;
+            Vector2 from, to;
+            if (Feature* sk = currentSketch(); sk && m_mouseOnPlane && extendAt(*sk, m_mouseRaw2D, pixelSize() * 12, out, from, to))
+                m_trimPreview = {from, to};
+        }
         if (m_tool == SketchTool::Trim) {
             m_trimShape = -1;
             m_trimPreview.clear();
@@ -2339,6 +2369,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_J)) setSketchTool(SketchTool::Project);
         if (IsKeyPressed(KEY_D)) setSketchTool(SketchTool::Fillet);
         if (IsKeyPressed(KEY_Y)) setSketchTool(SketchTool::Trim);
+        if (IsKeyPressed(KEY_U)) setSketchTool(SketchTool::Extend);
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_X)) toggleConstruction();
         if (IsKeyPressed(KEY_I)) startSketchMirror();

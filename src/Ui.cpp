@@ -558,6 +558,15 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(16.5f, 5.5f, 1, 0.4f);
         break;
     }
+    case Icon::Extend: {
+        // a wall on the right, a line running up to it, the added bit in blue with an arrow
+        p.line(20, 3, 20, 21);
+        p.line(3, 12, 10, 12);
+        Pen b = p; b.c = blue;
+        b.line(10, 12, 19, 12);
+        b.arrowHead(19, 12, 1, 0);
+        break;
+    }
     case Icon::Coil: {
         // a spring seen from the side: slanted loops, the front strokes in blue
         Pen b = p; b.c = blue;

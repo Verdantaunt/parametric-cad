@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.45.0
+
+**Extend, and better snapping in sketches**
+
+- New **Extend** tool in the sketch (**U**, under MODIFY). Hover near the straight end of a line: the bit it would grow shows in green, up to the next shape it points at. Click to lengthen it. Together with **Trim** that is the usual way to tidy up a sketch.
+- While drawing, the cursor now also snaps to points where shapes cross, and onto any line, arc or circle (not just their ends and centres). So a new line can start exactly on the side of a rectangle or the edge of a circle, and closes an area with it. Hold **Alt** to switch snapping off, as before.
+
 ## v0.44.0
 
 **DXF import and export**

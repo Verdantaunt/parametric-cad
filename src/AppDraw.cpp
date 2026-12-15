@@ -1125,6 +1125,8 @@ void App::drawToolbar() {
         if (tool(26, Icon::Delete, "Delete", "Delete the selected shape  (Del)", false, m_selectedShape >= 0)) deleteSelectedShape();
         if (tool(72, Icon::Trim, "Trim", "Trim  (Y)\nClick a piece of a line, arc or circle to cut it\nback to where it crosses other shapes.\nAreas closed by separate lines can be extruded.", m_tool == SketchTool::Trim))
             setSketchTool(SketchTool::Trim);
+        if (tool(75, Icon::Extend, "Extend", "Extend  (U)\nClick near the end of a line to lengthen it\nuntil it meets the next shape.", m_tool == SketchTool::Extend))
+            setSketchTool(SketchTool::Extend);
         groupEnd(g, "MODIFY");
         g = groupStart();
         if (tool(27, Icon::Extrude, "Extrude", "Extrude  (E)", false)) startFeature(FeatureType::Extrude);
@@ -2472,6 +2474,9 @@ void App::drawStatus() {
         case SketchTool::Project:
             hint = "Click a flat face of the part: its outline (and holes) become shapes in this sketch.";
             break;
+        case SketchTool::Extend:
+            hint = "Click near the straight end of a line: it grows (shown in green) until it meets the next shape.";
+            break;
         case SketchTool::Trim:
             hint = "Click the piece of a line, arc or circle to cut away (shown in red). It stops where other shapes cross it.";
             break;
@@ -2579,12 +2584,12 @@ void App::draw() {
     else if (m_showGrid) drawGrid(topPlane(), 200, false);
 
     drawPart();
-    if (m_mode == Mode::Sketch && m_tool == SketchTool::Trim && m_trimPreview.size() >= 2)
+    if (m_mode == Mode::Sketch && (m_tool == SketchTool::Trim || m_tool == SketchTool::Extend) && m_trimPreview.size() >= 2)
         if (const Feature* sk = currentSketch()) {
             rlDrawRenderBatchActive();
             rlDisableDepthTest();
             for (size_t i = 0; i + 1 < m_trimPreview.size(); i++)
-                DrawCylinderEx(sk->plane.to3D(m_trimPreview[i]), sk->plane.to3D(m_trimPreview[i + 1]), pixelSize() * 2.0f, pixelSize() * 2.0f, 4, Color{230, 40, 40, 255});
+                DrawCylinderEx(sk->plane.to3D(m_trimPreview[i]), sk->plane.to3D(m_trimPreview[i + 1]), pixelSize() * 2.0f, pixelSize() * 2.0f, 4, m_tool == SketchTool::Extend ? Color{40, 200, 80, 255} : Color{230, 40, 40, 255});
             rlDrawRenderBatchActive();
             rlEnableDepthTest();
         }

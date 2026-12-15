@@ -535,3 +535,107 @@ TrimResult trimAt(const Feature& sketch, int shapeId, Vector2 p) {
     res.ok = true;
     return res;
 }
+
+// --- Extend and snapping -------------------------------------------------------------------------
+
+namespace {
+std::vector<Polygon2> curvesOf(const Feature& sketch, int skip) {
+    std::vector<Polygon2> out;
+    for (const Shape& s : sketch.shapes) {
+        if (s.id == skip) continue;
+        bool closed = shapeClosed(s);
+        for (Polygon2 l : shapeLoops(s, sketch.shapes)) {
+            if (closed && !l.empty()) l.push_back(l[0]);
+            if (l.size() >= 2) out.push_back(l);
+        }
+    }
+    return out;
+}
+}  // namespace
+
+bool extendAt(const Feature& sketch, Vector2 p, float tol, Shape& out, Vector2& from, Vector2& to) {
+    const Shape* best = nullptr;
+    bool atEnd = false;
+    float bestD = tol;
+    for (const Shape& s : sketch.shapes) {
+        if (s.type != ShapeType::Polyline || s.spline || shapeClosed(s) || s.pts.size() < 2) continue;
+        for (int e = 0; e < 2; e++) {
+            size_t i = e ? s.pts.size() - 1 : 0;
+            size_t seg = e ? s.pts.size() - 2 : 0;
+            if (seg < s.bulges.size() && std::fabs(s.bulges[seg]) > 1e-5f) continue;  // an arc end
+            float d = Vector2Distance(p, s.pts[i]);
+            if (d < bestD) { bestD = d; best = &s; atEnd = e == 1; }
+        }
+    }
+    if (!best) return false;
+    size_t n = best->pts.size();
+    Vector2 end = atEnd ? best->pts[n - 1] : best->pts[0], prev = atEnd ? best->pts[n - 2] : best->pts[1];
+    Vector2 dir = Vector2Subtract(end, prev);
+    if (Vector2Length(dir) < 1e-6f) return false;
+    dir = Vector2Normalize(dir);
+    std::vector<Polygon2> curves = curvesOf(sketch, best->id);
+    // its own other segments count too
+    Polygon2 own = expandBulges(best->pts, best->bulges, false);
+    if (own.size() > 2) {
+        if (atEnd) own.erase(own.end() - 2, own.end());
+        else own.erase(own.begin(), own.begin() + 2);
+        if (own.size() >= 2) curves.push_back(own);
+    }
+    float hit = 1e30f;
+    for (const Polygon2& c : curves)
+        for (size_t k = 0; k + 1 < c.size(); k++) {
+            Vector2 a = c[k], b = c[k + 1], s = Vector2Subtract(b, a);
+            float den = cross(dir, s);
+            if (std::fabs(den) < 1e-9f) continue;
+            Vector2 ap = Vector2Subtract(a, end);
+            float t = cross(ap, s) / den, u = cross(ap, dir) / den;
+            if (t > 1e-3f && u >= -1e-5f && u <= 1 + 1e-5f && t < hit) hit = t;
+        }
+    if (hit > 1e29f) return false;
+    out = *best;
+    from = end;
+    to = Vector2Add(end, Vector2Scale(dir, hit));
+    (atEnd ? out.pts[n - 1] : out.pts[0]) = to;
+    out.cons.clear();
+    return true;
+}
+
+const std::vector<Vector2>& sketchCrossings(const Feature& sketch) {
+    static std::unordered_map<int, std::pair<std::string, std::vector<Vector2>>> cache;
+    std::vector<Polygon2> curves = curvesOf(sketch, -1);
+    std::string key;
+    size_t total = 0;
+    for (const Polygon2& c : curves) {
+        key.append((const char*)c.data(), c.size() * sizeof(Vector2));
+        key.push_back('|');
+        total += c.size();
+    }
+    auto& entry = cache[sketch.id];
+    if (entry.first == key) return entry.second;
+    entry.first = key;
+    entry.second.clear();
+    if (total > 4000) return entry.second;  // too big to search every time
+    for (size_t i = 0; i < curves.size(); i++)
+        for (size_t j = i + 1; j < curves.size(); j++)
+            for (size_t a = 0; a + 1 < curves[i].size(); a++)
+                for (size_t b = 0; b + 1 < curves[j].size(); b++) {
+                    float t, u;
+                    if (segCross(curves[i][a], curves[i][a + 1], curves[j][b], curves[j][b + 1], t, u) && t > 1e-3f && t < 1 - 1e-3f && u > 1e-3f && u < 1 - 1e-3f)
+                        entry.second.push_back(Vector2Lerp(curves[i][a], curves[i][a + 1], t));
+                }
+    return entry.second;
+}
+
+bool nearestOnCurve(const Feature& sketch, Vector2 p, float tol, Vector2& out) {
+    float best = tol;
+    bool found = false;
+    for (const Polygon2& c : curvesOf(sketch, -1))
+        for (size_t k = 0; k + 1 < c.size(); k++) {
+            Vector2 a = c[k], ab = Vector2Subtract(c[k + 1], a);
+            float t = Clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-12f), 0, 1);
+            Vector2 q = Vector2Add(a, Vector2Scale(ab, t));
+            float d = Vector2Distance(p, q);
+            if (d < best) { best = d; out = q; found = true; }
+        }
+    return found;
+}

@@ -517,6 +517,26 @@ int checkDxf() {
     return fails;
 }
 
+// Extend a line to a rectangle and to a circle; find where two lines cross (for snapping).
+int checkExtend() {
+    auto line = [](int id, Vector2 a, Vector2 b) { Shape s; s.id = id; s.pts = {a, b}; return s; };
+    Feature sk;
+    sk.id = 21; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+    sk.shapes = {line(1, {0, 5}, {5, 5}), makeRect(2, {10, 0}, 10, 10), line(3, {0, -10}, {4, -10}), makeCircle(4, {10, -10}, 4)};
+    Shape out;
+    Vector2 from, to, to2{};
+    bool a = extendAt(sk, {5, 5}, 1, out, from, to);
+    bool b = extendAt(sk, {4, -10}, 1, out, from, to2);
+    Feature x;
+    x.id = 22; x.type = FeatureType::Sketch;
+    x.shapes = {line(1, {0, 0}, {10, 10}), line(2, {0, 10}, {10, 0})};
+    const auto& cr = sketchCrossings(x);
+    bool ok = a && b && Vector2Distance(to, {10, 5}) < 1e-3f && Vector2Distance(to2, {8, -10}) < 0.01f && cr.size() == 1 && Vector2Distance(cr[0], {5, 5}) < 1e-3f;
+    std::printf("%s %-24s to (%.2f, %.2f) and (%.2f, %.2f), %zu crossing(s) (want (10, 5), (8, -10), 1)\n", ok ? "ok  " : "FAIL", "extend-and-snap",
+                to.x, to.y, to2.x, to2.y, cr.size());
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -619,6 +639,7 @@ int runCheck(int argc, char** argv) {
     failures += checkRegionsAndTrim();
     failures += checkCoil();
     failures += checkDxf();
+    failures += checkExtend();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

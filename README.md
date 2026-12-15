@@ -133,6 +133,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.42: sketch trim, closed areas from separate lines
 - [x] v0.43: coils and springs
 - [x] v0.44: DXF import and export
+- [x] v0.45: sketch extend, snap to crossings and curves
 - [ ] Slicer
 
 ## Making a new release

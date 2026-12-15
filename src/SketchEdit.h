@@ -32,3 +32,11 @@ struct TrimResult {
 TrimResult trimAt(const Feature& sketch, int shapeId, Vector2 p);
 // The trimmable shape whose outline passes nearest to p (within tol), or -1.
 int trimPick(const Feature& sketch, Vector2 p, float tol);
+
+// Extend: the straight end of an open line nearest to p, lengthened until it meets another curve.
+// `from` and `to` are the end before and after. False when no straight end is near or nothing is hit.
+bool extendAt(const Feature& sketch, Vector2 p, float tol, Shape& out, Vector2& from, Vector2& to);
+
+// For snapping while drawing: points where shapes cross (cached), and the nearest point on any curve.
+const std::vector<Vector2>& sketchCrossings(const Feature& sketch);
+bool nearestOnCurve(const Feature& sketch, Vector2 p, float tol, Vector2& out);

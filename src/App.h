@@ -54,7 +54,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend };
 
 class App {
 public:
@@ -224,7 +224,7 @@ private:
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;
     int                  m_trimShape = -1;   // sketch Trim: shape under the mouse
-    Polygon2             m_trimPreview;      // and the piece that would go
+    Polygon2             m_trimPreview;      // and the piece that would go (Extend: the piece that would be added)
     int                  m_cornerShape = -1, m_cornerVertex = -1;  // sketch Fillet: corner under the mouse
     float                m_cornerRadius = 3.0f;
     int                  m_mirrorSource = -1;        // sketch Mirror: the shape to copy
