@@ -1097,6 +1097,17 @@ void App::drawOriginPlanes() const {
 bool App::extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const {
     if (m_mode != Mode::EditFeature) return false;
     const Feature* f = m_doc.find(m_featureId);
+    if (f && f->type == FeatureType::PressPull && !f->edges.empty()) {  // press pull: from the picked face
+        Vector3 n = Vector3Normalize(f->edges[0].n1);
+        Vector3 a = Vector3Add(f->edges[0].a, Vector3Scale(n, f->distance)), b = Vector3Add(a, n);
+        tip = ui::toScreen(a, m_orbit.camera());
+        Vector2 v = Vector2Subtract(ui::toScreen(b, m_orbit.camera()), tip);
+        pxPerMm = Vector2Length(v);
+        if (pxPerMm < 0.05f) return false;
+        dir = Vector2Scale(v, 1.0f / pxPerMm);
+        handle = Vector2Add(tip, Vector2Scale(dir, f->distance >= 0 ? 56.0f : -56.0f));
+        return true;
+    }
     if (!f || f->type != FeatureType::Extrude) return false;
     const Feature* sk = m_doc.find(f->sketchId);
     if (!sk) return false;
@@ -4008,24 +4019,25 @@ void App::draw() {
                     c = Vector2Scale(c, 1.0f / outer.size());
                     if (f->type == FeatureType::Extrude) {
                         drawLabel(sk->plane.to3D(c, f->symmetric ? std::fabs(f->distance) : f->distance), fmt(f->distance) + " mm");
-                        Vector2 tip, handle, dir;
-                        float ppm;
-                        if (extrudeArrow(tip, handle, dir, ppm)) {
-                            bool hot = m_arrowDrag || Vector2Distance(GetMousePosition(), handle) < 12;
-                            Color ac = hot ? kHighlight : col::accent;
-                            Vector2 u = Vector2Normalize(Vector2Subtract(handle, tip)), n = {-u.y, u.x};
-                            DrawLineEx(tip, Vector2Subtract(handle, Vector2Scale(u, 10)), 2.0f, ac);
-                            DrawTriangle(handle, Vector2Add(Vector2Subtract(handle, Vector2Scale(u, 12)), Vector2Scale(n, 6)),
-                                         Vector2Subtract(Vector2Subtract(handle, Vector2Scale(u, 12)), Vector2Scale(n, 6)), ac);
-                            DrawTriangle(handle, Vector2Subtract(Vector2Subtract(handle, Vector2Scale(u, 12)), Vector2Scale(n, 6)),
-                                         Vector2Add(Vector2Subtract(handle, Vector2Scale(u, 12)), Vector2Scale(n, 6)), ac);
-                            DrawCircleV(tip, 3, ac);
-                        }
                     }
                     else if (f->type == FeatureType::Revolve)
                         drawLabel(sk->plane.to3D(c), fmt(f->angle) + " deg");
                 }
             }
+        if (const Feature* f = m_doc.find(m_featureId); f && f->type == FeatureType::PressPull && !f->edges.empty() && std::fabs(f->distance) > 1e-6f)
+            drawLabel(Vector3Add(f->edges[0].a, Vector3Scale(Vector3Normalize(f->edges[0].n1), f->distance)), fmt(f->distance) + " mm");
+        Vector2 tip, handle, dir;
+        float ppm;
+        if (extrudeArrow(tip, handle, dir, ppm)) {  // the drag arrow (extrude, press pull)
+            bool hot = m_arrowDrag || Vector2Distance(GetMousePosition(), handle) < 12;
+            Color ac = hot ? kHighlight : col::accent;
+            Vector2 u = Vector2Normalize(Vector2Subtract(handle, tip)), n = {-u.y, u.x};
+            Vector2 back = Vector2Subtract(handle, Vector2Scale(u, 12));
+            DrawLineEx(tip, Vector2Subtract(handle, Vector2Scale(u, 10)), 2.0f, ac);
+            DrawTriangle(handle, Vector2Add(back, Vector2Scale(n, 6)), Vector2Subtract(back, Vector2Scale(n, 6)), ac);
+            DrawTriangle(handle, Vector2Subtract(back, Vector2Scale(n, 6)), Vector2Add(back, Vector2Scale(n, 6)), ac);
+            DrawCircleV(tip, 3, ac);
+        }
     }
 
     // View cube

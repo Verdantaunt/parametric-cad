@@ -199,7 +199,8 @@ Change any number later and everything after it rebuilds.
 - [x] v1.8: exploded view
 - [x] v1.9: best way up for printing
 - [x] v1.10: wall round an open line (Offset on lines)
-- [x] v1.11: UI scales with screen size and Windows DPI (UI size menu, Ctrl +/-, F11 fullscreen)
+- [x] v1.11: drag arrow for press pull
+- [x] v1.12: UI scales with screen size and Windows DPI (UI size menu, Ctrl +/-, F11 fullscreen)
 - [ ] Slicer
 
 ## Making a new release

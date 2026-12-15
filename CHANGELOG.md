@@ -4,7 +4,7 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## v1.11.0
+## v1.12.0
 
 - **The UI no longer gets tiny in fullscreen.** Toolbar, browser, panels, text and icons now scale with
   the screen. The program follows the Windows display scale (125 %, 150 %, ...) and grows a bit more when
@@ -16,6 +16,12 @@ so **add a section here before releasing a new version**.
 - **F11** switches fullscreen on and off (also in the UI size menu).
 - On a high-DPI screen the window now opens at a sensible size, and it can't be made so small that the
   toolbar no longer fits. If you pick a size that is too big for the window, it shrinks to fit.
+
+## v1.11.0
+
+- **Drag arrow for Press pull** too: after clicking a face with Press pull (Q), grab the blue arrow on it
+  and drag the face out or in, with the distance shown next to it. Same steps as the extrude arrow
+  (0.5 mm, Shift for 0.1 mm).
 
 ## v1.10.0
 
