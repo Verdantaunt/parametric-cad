@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.7.0
+
+- **Trace a picture into outlines** (SKETCH, Import drop-down): pick a PNG/JPG of a logo, a drawing or a
+  silhouette and its dark parts become closed outlines in the open sketch, 50 mm wide and centred.
+  Transparent areas count as light, the light/dark split is picked from the picture itself, and outlines
+  inside outlines become holes when you extrude. Scale them afterwards with Select + Scale.
+
 ## v1.6.0
 
 - **Drag arrow for extrudes**: while an extrude's dialog is open, a blue arrow sits on its end. Grab it

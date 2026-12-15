@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "ImageTrace.h"
 #include "SketchEdit.h"
 #include "Demos.h"
 #include "MeshImport.h"
@@ -143,6 +144,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
+        else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) m_scriptTrace = argv[++i];
         else if (!std::strcmp(argv[i], "--canvas") && i + 1 < argc) m_scriptCanvas = argv[++i];
         else if (!std::strcmp(argv[i], "--autosave")) forceAutosave = true;  // testing
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
@@ -223,6 +225,11 @@ void App::run() {
             createSketch(topPlane(), "Top");
             importSvg(m_scriptSvg);
             m_scriptSvg.clear();
+        }
+        if (!m_scriptTrace.empty() && m_frame == 1) {
+            createSketch(topPlane(), "Top");
+            tracePicture(m_scriptTrace);
+            m_scriptTrace.clear();
         }
         if (!m_scriptCanvas.empty() && m_frame == 1) {  // testing: a picture on a new sketch
             if (!currentSketch()) createSketch(topPlane(), "Top");
@@ -2418,6 +2425,37 @@ void App::importSvg(const std::string& given) {
     char size[64];
     std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
     message("Imported " + std::to_string(loops.size()) + " shape(s), " + size + note);
+}
+
+void App::tracePicture(const std::string& given) {
+    if (!currentSketch()) { message("Open a sketch first, then trace the picture into it"); return; }
+    std::string path = given.empty() ? openFileDialog("Picture", "png;*.jpg;*.jpeg;*.bmp") : given;
+    if (path.empty()) return;
+    Image img = LoadImage(path.c_str());
+    if (!img.data) { message("Could not read " + path); return; }
+    float used = 0;
+    std::vector<Polygon2> loops = traceImage(img, -1, 50, &used);
+    UnloadImage(img);
+    if (loops.empty()) { message("Found nothing dark to trace in that picture"); return; }
+    beginChange();
+    Feature* sk = currentSketch();
+    float minY = 1e30f, maxY = -1e30f;
+    for (const Polygon2& l : loops) {
+        Shape s;
+        s.id = sk->nextShapeId++;
+        s.type = ShapeType::Polyline;
+        s.pts = l;
+        s.closed = true;
+        sk->shapes.push_back(s);
+        for (Vector2 p : l) { minY = std::min(minY, p.y); maxY = std::max(maxY, p.y); }
+    }
+    m_selectedShape = -1;
+    m_tool = SketchTool::Select;
+    rebuild();
+    char note[160];
+    std::snprintf(note, sizeof(note), "Traced %d outline(s), 50 x %.1f mm (split at %d%% brightness). Shapes inside shapes become holes.",
+                  (int)loops.size(), maxY - minY, (int)std::lround(used * 100));
+    message(note);
 }
 
 void App::setCanvas(const std::string& given) {

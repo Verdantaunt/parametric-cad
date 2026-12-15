@@ -195,6 +195,7 @@ Change any number later and everything after it rebuilds.
 - [x] v1.4: STL laid out for printing
 - [x] v1.5: hull of two bodies
 - [x] v1.6: drag arrow for extrude distance
+- [x] v1.7: trace a picture into sketch outlines
 - [ ] Slicer
 
 ## Making a new release

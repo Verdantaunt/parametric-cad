@@ -95,6 +95,7 @@ private:
     bool renderTurntable(const std::string& path);
     std::string m_turntablePending;
     void importSvg(const std::string& path);
+    void tracePicture(const std::string& path);  // outlines of the dark parts of a picture, into the open sketch
     void exportDxf(const std::string& path);
     void chooseFont(int shapeId, const std::string& path = "");  // a .ttf/.otf for a text shape
     std::vector<MfBody> mfBodies() const;
@@ -223,6 +224,7 @@ private:
     BuildResult           m_build;
     std::string           m_scriptMesh;  // --mesh: import this mesh at start
     std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
+    std::string           m_scriptTrace;  // --trace: trace this picture into a new sketch at start
     std::string           m_scriptCanvas;  // --canvas: put this picture on a new sketch at start
     std::vector<PartMesh> m_parts;  // one mesh per body, in m_build.bodyIds order
     std::string           m_path;

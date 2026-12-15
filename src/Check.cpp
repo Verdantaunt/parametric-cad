@@ -1,4 +1,5 @@
 #include "Check.h"
+#include "ImageTrace.h"
 #include "Geometry.h"
 #include "SketchEdit.h"
 #include "DxfIO.h"
@@ -1096,6 +1097,28 @@ int checkHull() {
     return ok ? 0 : 1;
 }
 
+// Picture tracing: a white 200 x 100 picture with a black 100 x 50 block that has a 20 x 20 white hole.
+// Traced 100 mm wide (the block's own width), it gives two outlines: 100 x 50 = 5000 mm2 and the
+// hole 20 x 20 = 400 mm2, so the solid part is 4600 mm2.
+int checkTrace() {
+    Image img = GenImageColor(200, 100, WHITE);
+    ImageDrawRectangle(&img, 50, 25, 100, 50, BLACK);
+    ImageDrawRectangle(&img, 90, 40, 20, 20, WHITE);
+    float used = 0;
+    std::vector<Polygon2> loops = traceImage(img, -1, 100, &used);
+    UnloadImage(img);
+    double big = 0, small = 1e9;
+    for (const Polygon2& l : loops) {
+        double a = std::fabs(signedArea(l));
+        big = std::max(big, a);
+        small = std::min(small, a);
+    }
+    bool ok = loops.size() == 2 && std::fabs(big - 5000) < 60 && std::fabs(small - 400) < 30 && used > 0.2f && used < 0.8f;
+    std::printf("%s %-24s %d outlines, %.0f and %.0f mm2 (want 2, 5000, 400), split at %.2f\n", ok ? "ok  " : "FAIL", "trace-picture",
+                (int)loops.size(), big, small, used);
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1627,6 +1650,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSnapHook();
     failures += checkPrintLayout();
     failures += checkHull();
+    failures += checkTrace();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();

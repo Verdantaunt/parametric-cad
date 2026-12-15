@@ -1499,6 +1499,7 @@ void App::drawToolbar() {
         if (tool(40, Icon::Open, "Import", "Import SVG / DXF\nBring the outlines of an SVG drawing (a logo,\nan Inkscape shape) or a DXF (from CAD or a laser\ncutter program) into this sketch.", false)) importSvg("");
         if (listTool(74, Icon::Export, "Export sketch as DXF", false)) exportDxf("");
         if (listTool(78, Icon::Open, "Canvas (picture to trace)", false)) setCanvas("");
+        if (listTool(102, Icon::Open, "Trace a picture into outlines", false)) tracePicture("");
         if (tool(34, Icon::Project, "Project", "Project  (J)\nClick a flat face of the part to copy its outline\n(and holes) into this sketch.", m_tool == SketchTool::Project, !m_build.empty))
             setSketchTool(SketchTool::Project);
         if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet / chamfer  (D)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
