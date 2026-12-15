@@ -817,7 +817,7 @@ void App::drawKeysPanel() {
         {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save as)"}, {"Ctrl+O / Ctrl+N", "Open / new"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
-        {"Ctrl+,", "Settings"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
+        {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"O", "Slot"}, {"P", "Polygon"},
         {"T", "Text"}, {"J", "Project a face"}, {"D", "Fillet a corner"}, {"Y", "Trim"}, {"U", "Extend"},
@@ -933,14 +933,16 @@ void App::drawSettingsPanel() {
             saveSettings();
             message(p == 0 ? "Autosave off: remember Ctrl+S" : "Autosave every " + std::to_string(mins[p]) + " min");
         }
+        p = choice("Versions", {"Every save", "Only by hand"}, m_versionOnSave ? 0 : 1, 230);
+        if (p >= 0) { m_versionOnSave = p == 0; saveSettings(); }
         p = choice("Start panel", {"Show", "Hide"}, m_showStart ? 0 : 1);
         if (p >= 0) { m_showStart = p == 0; saveSettings(); }
         label("Recent files");
         std::string lbl = "Clear the list (" + std::to_string(m_recent.size()) + ")";
         if (button({cx, cy, 224, 24}, lbl.c_str(), false, !m_recent.empty())) clearRecent();
         cy += rowH;
-        uiDrawText("Autosave keeps a copy of unsaved work and offers it", (int)cx, (int)cy + 4, 13, kSubtle);
-        uiDrawText("back after a crash. Start panel: shown on an empty design.", (int)cx, (int)cy + 22, 13, kSubtle);
+        uiDrawText("Autosave keeps a copy of unsaved work and offers it back after a crash.", (int)cx, (int)cy + 4, 13, kSubtle);
+        uiDrawText("Versions: see them all with the clock button (Ctrl+H).", (int)cx, (int)cy + 22, 13, kSubtle);
     } else {
         int p = choice("Material", {"PLA", "PETG", "ABS", "TPU"}, m_material, 300);
         if (p >= 0) { m_material = p; saveSettings(); }
@@ -962,7 +964,7 @@ void App::drawSettingsPanel() {
 
 // On an empty design: ways to begin (sketch, open, recent files, examples). Goes away once there is a feature.
 void App::drawStartPanel() {
-    if (!m_showStart || m_startClosed || !m_doc.features.empty() || m_mode != Mode::Model || m_keysPanel || m_settingsOpen) return;
+    if (!m_showStart || m_startClosed || !m_doc.features.empty() || m_mode != Mode::Model || m_keysPanel || m_settingsOpen || m_historyOpen) return;
     size_t nRecent = std::min<size_t>(m_recent.size(), 5);
     int rowsEx = (kDemoCount + 2) / 3;
     float lh = 26, w = 640;
@@ -1535,7 +1537,24 @@ void App::drawToolbar() {
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
             m_settingsOpen = !m_settingsOpen;
+            m_historyOpen = false;
             m_menuOpen = -1;
+        }
+    }
+    {
+        // Version history: saved versions and branches of this design (Ctrl+H)
+        Rectangle r = {(float)W - brandW - 152, 5, 28, 26};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        if (hover || m_historyOpen) DrawRectangleRec(r, col::appBarHover);
+        bool keep = theme.colorIcons;
+        theme.colorIcons = false;
+        icon(Icon::History, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
+        theme.colorIcons = keep;
+        if (hover) setTip(10, r, "Version history  (Ctrl+H)", "Every save is kept as a version.\nGo back to an old one, or try an idea\non a branch without losing the main line.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            m_menuOpen = -1;
+            toggleHistory();
         }
     }
     {
@@ -4201,6 +4220,7 @@ void App::draw() {
     drawStartPanel();
     drawKeysPanel();
     drawSettingsPanel();
+    drawHistoryPanel();
     drawMenu();
     drawTooltip();
     EndDrawing();

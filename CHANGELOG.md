@@ -14,6 +14,25 @@ so **add a section here before releasing a new version**.
 - New README pictures made from these examples.
 - For screenshots: `--camera yaw pitch zoom` and `--section-at axis offset`.
 
+## v1.14.0
+
+- **Version history, like git.** Every time you save (Ctrl+S), the design is also kept as a *version*. Click the
+  clock at the top right (or press **Ctrl+H**) to see them all, newest first: number, your description, what
+  changed ("changed Extrude1, added Fillet2") and when.
+  - Type a description and press Enter (or **Save version**) to save a version with a name, like "Thicker base plate".
+  - Pick an old version and click **Open this version** to bring it back. Nothing is thrown away: save it and it
+    becomes the newest version, or press Ctrl+Z to go back to what you had.
+- **Branches.** Want to try an idea without wrecking the design? **New branch...**, give it a name like
+  "lighter version", and keep working. Versions you save go on that branch; *main* stays as it was. Click a
+  branch in the list to switch: the design jumps to the newest version on that branch (unsaved work is saved as
+  a version first, so nothing is lost). Hover a branch and click x to delete it. **New branch from here**
+  starts a branch from any old version.
+- The history is kept in a folder next to the design: `MyPart.pcad` gets `MyPart.pcad-history`. Keep them
+  together when you move or copy the design. Versions are compressed, and saving without changes doesn't make a
+  new one.
+- Don't want a version on every save? *Settings > Files > Versions: Only by hand.*
+- Built so a cloud version can come later (sync and share designs): see `docs/version-history.md`.
+
 ## v1.13.0
 
 - **Settings window.** Click the gear at the top right (next to "AA"), or press **Ctrl + ,**. Four tabs:
