@@ -1115,6 +1115,11 @@ std::string saveDocument(const Document& doc) {
     root["params"] = params;
     if (!doc.fonts.empty()) root["fonts"] = doc.fonts;
     if (doc.color.a) root["color"] = {doc.color.r, doc.color.g, doc.color.b};
+    if (!doc.bodyNames.empty()) {
+        json bn = json::object();
+        for (const auto& [b, n] : doc.bodyNames) bn[std::to_string(b)] = n;
+        root["bodyNames"] = bn;
+    }
     if (!doc.bodyColors.empty()) {
         json bc = json::object();
         for (const auto& [b, c] : doc.bodyColors) bc[std::to_string(b)] = {c.r, c.g, c.b};
@@ -1133,6 +1138,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             const json& c = root.at("color");
             d.color = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
         }
+        if (root.contains("bodyNames"))
+            for (const auto& [k, n] : root.at("bodyNames").items()) d.bodyNames[std::stoi(k)] = n.get<std::string>();
         if (root.contains("bodyColors"))
             for (const auto& [k, c] : root.at("bodyColors").items())
                 d.bodyColors[std::stoi(k)] = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};

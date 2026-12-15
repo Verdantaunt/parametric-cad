@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.69.0
+
+**Name bodies, show only one**
+
+- Click a body in the browser: a panel opens where you can give it a name ("Lid", "Base plate"). The name is used everywhere: the browser, dialogs, the Properties list and 3MF exports.
+- **Show only this body** hides all the others; **Show all bodies** brings them back. Right-clicking a body in the browser does the same in one click.
+- Names are saved in the .pcad file.
+
 ## v0.68.0
 
 **Save a section cut as DXF**

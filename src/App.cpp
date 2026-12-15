@@ -251,7 +251,7 @@ void App::cycleTheme() {
 }
 
 bool App::panelVisible() const {
-    return m_mode != Mode::Model || m_selectedFeature >= 0;
+    return m_mode != Mode::Model || m_selectedFeature >= 0 || m_bodyPanel;
 }
 
 bool App::mouseInViewport() const {
@@ -578,7 +578,7 @@ std::vector<MfBody> App::mfBodies() const {
         int id = m_build.bodyIds[i];
         Color c = m_doc.bodyColor(id);
         auto [a, b] = m_build.bodyTris[i];
-        out.push_back({"Body" + std::to_string(id), std::vector<Triangle3>(m_build.tris.begin() + a, m_build.tris.begin() + b),
+        out.push_back({m_doc.bodyName(id), std::vector<Triangle3>(m_build.tris.begin() + a, m_build.tris.begin() + b),
                        c.a ? c : Color{200, 200, 205, 255}});
     }
     return out;
@@ -2645,6 +2645,7 @@ void App::handleViewportClick() {
         // Clicking a shape of a visible sketch selects that sketch in the timeline.
         int sk, sh;
         m_selectedFeature = pickProfileUnderMouse(sk, sh) ? sk : -1;
+        m_bodyPanel = false;
         break;
     }
     case Mode::PickPlane:
@@ -2823,6 +2824,7 @@ void App::handleShortcuts() {
             else finishSketch();
         } else if (m_mode == Mode::Model) {
             m_selectedFeature = -1;
+            m_bodyPanel = false;
         } else {
             enterModel();
         }

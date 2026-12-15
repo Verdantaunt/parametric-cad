@@ -157,6 +157,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.66: pattern along a path
 - [x] v0.67: turn and scale sketch shapes
 - [x] v0.68: section cut to DXF
+- [x] v0.69: body names, show only one body
 - [ ] Slicer
 
 ## Making a new release

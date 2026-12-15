@@ -221,6 +221,11 @@ struct Document {
     std::vector<Param>   params;
     int                  nextId = 1;
     Color                color{0, 0, 0, 0};  // the part's colour; alpha 0 = the theme's grey
+    std::map<int, std::string> bodyNames;    // names given to bodies ("" / missing = BodyN)
+    std::string bodyName(int body) const {
+        auto it = bodyNames.find(body);
+        return it == bodyNames.end() || it->second.empty() ? "Body" + std::to_string(body) : it->second;
+    }
     std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
     std::map<std::string, std::string> fonts;  // fonts used by text shapes: name -> font file, base64
     Color bodyColor(int body) const {

@@ -329,6 +329,7 @@ private:
     std::string     m_tipTitle, m_tipBody;
     std::set<int>   m_hiddenBodies;
     int             m_selectedBody = 1;  // the body the Colour tool paints
+    bool            m_bodyPanel = false; // the panel for m_selectedBody (name, hide, isolate)
     bool            m_showGrid = true;
     bool            m_showEdges = true;
     bool            m_massPanel = false;      // the Properties panel: size, volume, weight

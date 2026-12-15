@@ -420,7 +420,7 @@ void App::panelBody(Feature& f, const char* label, int& value, bool allowAll, bo
     int next = at;
     if (button({x, m_panelY, 24, 24}, "<")) next = (at + (int)opts.size() - 1) % (int)opts.size();
     if (button({x + total - 24, m_panelY, 24, 24}, ">")) next = (at + 1) % (int)opts.size();
-    std::string name = value == 0 ? "All bodies" : value > top ? "New body" : "Body" + std::to_string(value);
+    std::string name = value == 0 ? "All bodies" : value > top ? "New body" : m_doc.bodyName(value);
     uiDrawText(name.c_str(), (int)(x + total / 2 - ui::textWidth(name, 15) / 2), (int)m_panelY + 4, 15, kText);
     m_panelY += 30;
     rowLine();
@@ -701,7 +701,7 @@ void App::drawColorPicker() {
             if (m_selectedBody <= 1) m_doc.color = swatches[i];
             else if (swatches[i].a) m_doc.bodyColors[m_selectedBody] = swatches[i];
             else m_doc.bodyColors.erase(m_selectedBody);
-            if (m_build.bodyIds.size() > 1) message("Coloured Body" + std::to_string(m_selectedBody) + " (click a body in the browser to pick another)");
+            if (m_build.bodyIds.size() > 1) message("Coloured " + m_doc.bodyName(m_selectedBody) + " (click a body in the browser to pick another)");
             m_dirty = true;
             updateTitle();
             m_colorPicker = false;
@@ -778,7 +778,7 @@ void App::drawMassPanel() {
         double grams = printed / 1000.0 * density[m_material];
         double metres = printed / (PI * 0.875 * 0.875) / 1000.0;  // 1.75 mm filament
         Vector3 d = Vector3Subtract(s.hi, s.lo);
-        std::string l1 = "Body" + std::to_string(s.body) + ":  " + fmt(d.x) + " x " + fmt(-0.0f + d.z) + " x " + fmt(d.y) + " mm (X, Y, Z up)";
+        std::string l1 = m_doc.bodyName(s.body) + ":  " + fmt(d.x) + " x " + fmt(-0.0f + d.z) + " x " + fmt(d.y) + " mm (X, Y, Z up)";
         std::string l2 = "  Volume " + fmt((float)(s.volume / 1000.0)) + " cm\xC2\xB3, surface " + fmt((float)(s.area / 100.0)) + " cm\xC2\xB2";
         std::string l3 = "  About " + fmt((float)std::round(grams * 10) / 10) + " g of " + names[m_material] + ", " + fmt((float)std::round(metres * 100) / 100) + " m of filament";
         uiDrawText(l1.c_str(), (int)bx, (int)ty, 15, kText);
@@ -819,7 +819,7 @@ void App::drawInterferencePanel() {
     if (m_build.bodyIds.size() < 2) lines.push_back({"Only one body: nothing to collide with.", kSubtle});
     else if (m_overlaps.empty() && m_motionHits.empty()) lines.push_back({"No bodies overlap.", kText});
     for (const Overlap& o : m_overlaps)
-        lines.push_back({"Body" + std::to_string(o.bodyA) + " and Body" + std::to_string(o.bodyB) + " overlap: " + fmt((float)o.volume) + " mm\xC2\xB3 (red)", kError});
+        lines.push_back({m_doc.bodyName(o.bodyA) + " and " + m_doc.bodyName(o.bodyB) + " overlap: " + fmt((float)o.volume) + " mm\xC2\xB3 (red)", kError});
     bool anyMotion = false;
     for (const Feature& f : m_doc.features)
         if (f.type == FeatureType::Joint && f.motion) anyMotion = true;
@@ -830,7 +830,7 @@ void App::drawInterferencePanel() {
         for (const Overlap& o : m_overlaps)
             if ((o.bodyA == j->body && o.bodyB == h.otherBody) || (o.bodyB == j->body && o.bodyA == h.otherBody)) already = true;
         if (already) continue;
-        lines.push_back({j->name + " hits Body" + std::to_string(h.otherBody) + " at " + fmt(h.value) + (j->motion == 1 ? "\xC2\xB0" : " mm"), kError});
+        lines.push_back({j->name + " hits " + m_doc.bodyName(h.otherBody) + " at " + fmt(h.value) + (j->motion == 1 ? "\xC2\xB0" : " mm"), kError});
     }
     if (anyMotion && m_motionHits.empty() && m_build.bodyIds.size() > 1) lines.push_back({"Moving joints run free, all the way.", kText});
     float w = 380, lh = 22, h = 40 + lh * lines.size();
@@ -1533,17 +1533,28 @@ void App::drawTimeline() {
         bool many = m_build.bodyIds.size() > 1;
         for (int id : m_build.bodyIds) {
             bool off = m_hiddenBodies.count(id) > 0;
-            bool hover = row(2, Icon::Body, "Body" + std::to_string(id), many && id == m_selectedBody, off ? col::subtle : col::text, off ? 0 : 1);
+            bool hover = row(2, Icon::Body, m_doc.bodyName(id), many && id == m_selectedBody, off ? col::subtle : col::text, off ? 0 : 1);
             Rectangle eye = bulbRect;
             bool eh = CheckCollisionPointRec(m, eye);
             if (eh) setTip(4000 + id, eye, off ? "Show body" : "Hide body", nullptr);
-            else if (hover && many) setTip(5000 + id, {L + 4, y - rowH, BW - 8, rowH}, "Click to pick this body for Colour", nullptr);
+            else if (hover) setTip(5000 + id, {L + 4, y - rowH, BW - 8, rowH}, "Click for its name and colour", "Right-click: show only this body (again: show all)");
+            if (hover && !eh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+                bool isolated = !off && m_hiddenBodies.size() + 1 == m_build.bodyIds.size();
+                m_hiddenBodies.clear();
+                if (!isolated)
+                    for (int o : m_build.bodyIds)
+                        if (o != id) m_hiddenBodies.insert(o);
+                m_mouseUsed = true;
+            }
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
                 if (eh) {
                     if (off) m_hiddenBodies.erase(id); else m_hiddenBodies.insert(id);
                     m_mouseUsed = true;
                 } else if (hover) {
                     m_selectedBody = id;
+                    m_selectedFeature = -1;
+                    if (m_mode != Mode::Model) enterModel();
+                    m_bodyPanel = true;
                     m_mouseUsed = true;
                 }
             }
@@ -2108,7 +2119,7 @@ void App::drawPropertiesBody(float x) {
             panelText(f->edges.empty() ? "Click the face of the part that should lie on the print bed." : "Click another face to lay it on that one instead.",
                       f->edges.empty() ? kText : kSubtle);
             if (!f->edges.empty()) {
-                std::string t = "Body" + std::to_string(std::max(1, f->body)) + " lies on the picked face.";
+                std::string t = m_doc.bodyName(std::max(1, f->body)) + " lies on the picked face.";
                 panelText(t.c_str(), kSubtle);
                 panelNumber(1, "Turn on bed (deg)", f->angle);
                 if (panelButton("Turn 90\xC2\xB0")) { f->angle = std::fmod(f->angle + 90, 360.0f); f->exprs.erase("angle"); m_dirty = true; rebuild(); }
@@ -2126,7 +2137,7 @@ void App::drawPropertiesBody(float x) {
         if (f->type == FeatureType::Joint) {
             std::string step = f->edges.empty() ? "1. Click a flat face of the body to move."
                              : f->edges.size() == 1 ? "2. Click the face (on another body) it should sit on."
-                                                    : "Body" + std::to_string(f->body) + " sits on Body" + std::to_string(f->sourceId) + ". Click again to pick new faces.";
+                                                    : m_doc.bodyName(f->body) + " sits on " + m_doc.bodyName(f->sourceId) + ". Click again to pick new faces.";
             panelText(step.c_str(), f->edges.size() < 2 ? kText : kSubtle);
             panelNumber(1, "Gap (mm)", f->distance);
             panelNumber(2, "Turn (deg)", f->angle);
@@ -2686,7 +2697,28 @@ void App::drawPropertiesBody(float x) {
     }
     case Mode::Model: {
         Feature* f = m_doc.find(m_selectedFeature);
+        if (!f && m_bodyPanel) {
+            int id = m_selectedBody;
+            std::string title = m_doc.bodyName(id);
+            beginPanel(x, kToolbarH, kPanelW, title.c_str());
+            std::string name = m_doc.bodyNames.count(id) ? m_doc.bodyNames[id] : "";
+            if (panelTextField(98, "Name", name)) m_doc.bodyNames[id] = name;
+            bool off = m_hiddenBodies.count(id) > 0;
+            if (panelButton(off ? "Show" : "Hide")) { if (off) m_hiddenBodies.erase(id); else m_hiddenBodies.insert(id); }
+            if (m_build.bodyIds.size() > 1) {
+                if (panelButton("Show only this body")) {
+                    m_hiddenBodies.clear();
+                    for (int o : m_build.bodyIds)
+                        if (o != id) m_hiddenBodies.insert(o);
+                }
+                if (!m_hiddenBodies.empty() && panelButton("Show all bodies")) m_hiddenBodies.clear();
+            }
+            panelText("Colour: click Colour in INSPECT while this body is picked. Right-click a body in the browser to show only it.", kSubtle);
+            if (panelButton("Close")) m_bodyPanel = false;
+            break;
+        }
         if (!f) break;
+        m_bodyPanel = false;
         beginPanel(x, kToolbarH, kPanelW, f->name.c_str());
         int idx = m_doc.indexOf(f->id);
         if (f->type == FeatureType::Sketch) {
@@ -2707,8 +2739,8 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Split) {
             const char* axes[3] = {"X", "Y", "Z"};
-            std::string t = "Split Body" + std::to_string(std::max(1, f->body)) + " across " + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm" +
-                            (f->combineOp == 0 ? ", other half to Body" + std::to_string(f->sourceId) : std::string(", other half removed"));
+            std::string t = "Split " + m_doc.bodyName(std::max(1, f->body)) + " across " + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm" +
+                            (f->combineOp == 0 ? ", other half to " + m_doc.bodyName(f->sourceId) : std::string(", other half removed"));
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Rib) {
             std::string t = "Rib, " + fmt(f->distance) + " mm thick";
@@ -2720,23 +2752,23 @@ void App::drawPropertiesBody(float x) {
             std::string t = std::string(f->distance >= 0 ? "Pull a face of Body" : "Push a face of Body") + std::to_string(std::max(1, f->body)) + " " + fmt(std::fabs(f->distance)) + " mm";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::LayFlat) {
-            std::string t = "Body" + std::to_string(std::max(1, f->body)) + " laid flat on a face" + (f->angle != 0 && f->angle != 360 ? ", turned " + fmt(f->angle) + "\xC2\xB0" : std::string());
+            std::string t = m_doc.bodyName(std::max(1, f->body)) + " laid flat on a face" + (f->angle != 0 && f->angle != 360 ? ", turned " + fmt(f->angle) + "\xC2\xB0" : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Scale) {
-            std::string t = "Scale Body" + std::to_string(std::max(1, f->body)) + " by " + fmt(f->scale);
+            std::string t = "Scale " + m_doc.bodyName(std::max(1, f->body)) + " by " + fmt(f->scale);
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Import) {
-            std::string t = "Mesh " + f->meshFile + (f->cut ? " cut from " : " in ") + (f->body == 0 ? std::string("all bodies") : "Body" + std::to_string(f->body)) +
+            std::string t = "Mesh " + f->meshFile + (f->cut ? " cut from " : " in ") + (f->body == 0 ? std::string("all bodies") : m_doc.bodyName(f->body)) +
                             (f->scale != 1 ? ", scale " + fmt(f->scale) : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Joint) {
-            std::string t = "Body" + std::to_string(f->body) + " onto Body" + std::to_string(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0" +
+            std::string t = m_doc.bodyName(f->body) + " onto " + m_doc.bodyName(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0" +
                             (f->motion == 1 ? ", turns " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + "\xC2\xB0"
                              : f->motion == 2 ? ", slides " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + " mm" : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Combine) {
             const char* ops[3] = {"Join", "Cut", "Intersect"};
-            std::string t = std::string(ops[std::clamp(f->combineOp, 0, 2)]) + " Body" + std::to_string(f->sourceId) + " into Body" + std::to_string(f->body);
+            std::string t = std::string(ops[std::clamp(f->combineOp, 0, 2)]) + " " + m_doc.bodyName(f->sourceId) + " into " + m_doc.bodyName(f->body);
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Pattern || f->type == FeatureType::Mirror) {
             const Feature* src = m_doc.find(f->sourceId);
@@ -2749,7 +2781,7 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         }
         if (f->type != FeatureType::Sketch && f->type != FeatureType::Combine && f->type != FeatureType::Joint && maxBody(-1) > 1) {
-            std::string t = f->body == 0 ? std::string("In: all bodies") : "In: Body" + std::to_string(f->body);
+            std::string t = f->body == 0 ? std::string("In: all bodies") : "In: " + m_doc.bodyName(f->body);
             panelText(t.c_str(), kSubtle);
         }
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())

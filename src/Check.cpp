@@ -744,6 +744,16 @@ int checkSectionLoops() {
     return ok ? 0 : 1;
 }
 
+int checkBodyNames() {
+    Document d = makeDemo(1);
+    d.bodyNames[1] = "Base plate";
+    Document back;
+    std::string err;
+    bool ok = loadDocument(saveDocument(d), back, err) && back.bodyName(1) == "Base plate" && back.bodyName(2) == "Body2";
+    std::printf("%s %-24s %s / %s\n", ok ? "ok  " : "FAIL", "body-names", back.bodyName(1).c_str(), back.bodyName(2).c_str());
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -976,6 +986,7 @@ int runCheck(int argc, char** argv) {
     failures += checkPathPattern();
     failures += checkScaleShape();
     failures += checkSectionLoops();
+    failures += checkBodyNames();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();
