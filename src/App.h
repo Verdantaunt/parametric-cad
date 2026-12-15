@@ -270,6 +270,8 @@ private:
     bool                 m_dragging = false;
     bool                 m_dragMoved = false;
     Vector2              m_dragLast{};
+    int                  m_dragPoint = -1;                  // dragging one corner/end of the selected line (index), -1 = the whole shape
+    std::vector<std::pair<int, int>> m_dragFollow;          // ends of other lines sitting on what is dragged: they come along
 
     // measure
     std::vector<Vector3> m_measurePts;

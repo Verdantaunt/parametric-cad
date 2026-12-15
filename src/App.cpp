@@ -1292,8 +1292,14 @@ Vector2 App::snap(Vector2 raw, bool& snapped) const {
         if (d < best) { best = d; result = p; snapped = true; }
     };
     if (sk) {
-        for (const Shape& s : sk->shapes)
+        for (const Shape& s : sk->shapes) {
+            if (m_dragging && m_dragPoint >= 0) {  // a point being dragged must not snap to itself
+                bool skip = s.id == m_selectedShape;
+                for (auto [id, i] : m_dragFollow) skip |= s.id == id;
+                if (skip) continue;
+            }
             for (Vector2 p : shapeKeyPoints(s)) consider(p);
+        }
         // Corners of the part that lie on this sketch's plane (handy on faces).
         for (Vector3 v : m_build.vertices)
             if (std::fabs(Vector3DotProduct(Vector3Subtract(v, sk->plane.origin), sk->plane.n)) < 0.01f)
@@ -1385,6 +1391,33 @@ void App::sketchClick() {
         Feature* sk = currentSketch();
         m_selectedShape = (sk && m_mouseOnPlane) ? pickShape(*sk, m_mouseRaw2D) : -1;
         m_focusField = -1;
+        m_dragPoint = -1;
+        m_dragFollow.clear();
+        if (sk) {
+            // a corner or end of a line right under the mouse: drag just that point
+            Vector2 mouse = GetMousePosition();
+            float best = 9.0f;
+            for (const Shape& s : sk->shapes) {
+                if (s.type != ShapeType::Polyline) continue;
+                for (size_t i = 0; i < s.pts.size(); i++) {
+                    float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
+                    if (d < best) { best = d; m_selectedShape = s.id; m_dragPoint = (int)i; }
+                }
+            }
+            // whatever is dragged, the ends of other lines touching it stay attached
+            std::vector<Vector2> moving;
+            for (const Shape& s : sk->shapes)
+                if (s.id == m_selectedShape && s.type == ShapeType::Polyline) {
+                    if (m_dragPoint >= 0) moving.push_back(s.pts[m_dragPoint]);
+                    else moving = s.pts;
+                }
+            for (const Shape& o : sk->shapes) {
+                if (o.id == m_selectedShape || o.type != ShapeType::Polyline) continue;
+                for (size_t i = 0; i < o.pts.size(); i++)
+                    for (Vector2 p : moving)
+                        if (Vector2Distance(o.pts[i], p) < 1e-3f) { m_dragFollow.push_back({o.id, (int)i}); break; }
+            }
+        }
         if (m_selectedShape >= 0) {
             // Start dragging (undo is recorded once it actually moves).
             m_dragging = true;
@@ -2528,10 +2561,28 @@ void App::frame() {
             Vector2 target = m_mouseRaw2D;
             if (!IsKeyDown(KEY_LEFT_ALT)) target = {std::round(target.x), std::round(target.y)};
             Vector2 d = Vector2Subtract(target, m_dragLast);
+            if (m_dragPoint >= 0) {  // one point: it snaps onto other points and lines, like when drawing
+                bool snapped;
+                Vector2 t = snap(m_mouseRaw2D, snapped);
+                for (const Shape& s : sk->shapes)
+                    if (s.id == m_selectedShape && m_dragPoint < (int)s.pts.size()) d = Vector2Subtract(t, s.pts[m_dragPoint]);
+                target = t;
+            }
             if (Vector2Length(d) > 1e-4f) {
                 if (!m_dragMoved) { beginChange(); m_dragMoved = true; }
-                for (Shape& s : sk->shapes)
-                    if (s.id == m_selectedShape) translateShape(s, d);
+                for (Shape& s : sk->shapes) {
+                    if (s.id == m_selectedShape) {
+                        if (m_dragPoint >= 0 && m_dragPoint < (int)s.pts.size()) {
+                            s.pts[m_dragPoint] = Vector2Add(s.pts[m_dragPoint], d);
+                            s.exprs.erase("p" + std::to_string(m_dragPoint) + "x");
+                            s.exprs.erase("p" + std::to_string(m_dragPoint) + "y");
+                        } else {
+                            translateShape(s, d);
+                        }
+                    }
+                    for (auto [id, i] : m_dragFollow)
+                        if (s.id == id && i < (int)s.pts.size()) s.pts[i] = Vector2Add(s.pts[i], d);
+                }
                 m_dragLast = target;
                 rebuild();
             }

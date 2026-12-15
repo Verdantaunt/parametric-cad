@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.51.0
+
+**Drag points, and lines stay connected**
+
+- With **Select** (**S**) in a sketch, grab a corner or the end of a line and drag just that point. It snaps onto other points as you move it, so you can join lines up by hand.
+- Ends of other lines that sit on what you drag now come along: drag one line of an outline drawn line by line, and the lines meeting it stretch to stay attached instead of leaving gaps.
+
 ## v0.50.0
 
 **Canvas: trace over a picture**
