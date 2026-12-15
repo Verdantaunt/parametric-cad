@@ -852,6 +852,24 @@ int checkWrap() {
     return ok ? 0 : 1;
 }
 
+// Star: 5 points, 40 across, inner points at 50%: area 5 x 20 x 10 x sin 36 = 587.8 mm2
+int checkStar() {
+    Shape st; st.id = 1; st.type = ShapeType::Polygon; st.sides = 5; st.diameter = 40; st.starInner = 50;
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    s1.shapes = {st};
+    doc.features.push_back(s1);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    Polygon2 o = shapeOutline(back.features[0].shapes[0]);
+    float a = std::fabs(signedArea(o));
+    bool ok = o.size() == 10 && std::fabs(a - 587.8f) < 0.5f;
+    std::printf("%s %-24s %d points, %.1f mm2 (want 10, 587.8)\n", ok ? "ok  " : "FAIL", "star", (int)o.size(), a);
+    return ok ? 0 : 1;
+}
+
 // Angle rule: a corner locked at 45 and 120 degrees, saved and loaded, solves to those angles
 int checkAngleRule() {
     auto corner = [](float want, int formula) {
@@ -1252,6 +1270,7 @@ int runCheck(int argc, char** argv) {
     failures += checkAngleRule();
     failures += checkEndScale();
     failures += checkWrap();
+    failures += checkStar();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

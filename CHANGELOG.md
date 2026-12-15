@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.86.0
+
+**Stars**
+
+- A sketch polygon can be a **Star**: select it and switch **Shape** to Star. **Inner points (%)** sets how deep the points go (50% is a classic star, 80% a chunky one, 20% spiky).
+- Sides sets the number of points, and Corner radius rounds the tips and the inner corners. Good for badges, cookie cutters, Christmas decorations.
+
 ## v0.85.0
 
 **Wrap round a cylinder**

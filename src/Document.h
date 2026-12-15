@@ -70,6 +70,7 @@ struct Shape {
     float   w = 0, h = 0;
     float   diameter = 0;  // circle, polygon (corner to corner); slot uses it as width
     int     sides = 6;     // polygon
+    float   starInner = 0; // polygon: > 0 makes a star, the inner points at this % of the outer size
     float   rotation = 0;  // polygon, degrees
     // Rounded corners (rect and closed polyline)
     float radius = 0;

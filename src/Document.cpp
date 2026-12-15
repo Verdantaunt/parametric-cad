@@ -131,9 +131,15 @@ Polygon2 shapeOutline(const Shape& s) {
         Polygon2 p;
         int n = std::max(3, std::min(s.sides, 64));
         float r = s.diameter / 2;
+        bool star = s.starInner > 0.01f;
+        float ri = r * std::min(s.starInner, 99.0f) / 100.0f;
         for (int i = 0; i < n; i++) {
             float a = (s.rotation + 90.0f) * DEG2RAD + i * 2.0f * PI / n;
             p.push_back({s.pos.x + r * std::cos(a), s.pos.y + r * std::sin(a)});
+            if (star) {
+                float b = a + PI / n;  // an inner point halfway to the next tip
+                p.push_back({s.pos.x + ri * std::cos(b), s.pos.y + ri * std::sin(b)});
+            }
         }
         return roundCorners(p, s.radius);
     }
@@ -988,7 +994,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
 
 static void visitNumbers(Shape& s, const NumberVisitor& fn) {
     fn("x", s.pos.x); fn("y", s.pos.y); fn("x2", s.pos2.x); fn("y2", s.pos2.y);
-    fn("w", s.w); fn("h", s.h); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
+    fn("w", s.w); fn("h", s.h); fn("starInner", s.starInner); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
     for (SketchConstraint& c : s.cons)
         if (c.type == ConstraintType::Length) fn("len" + std::to_string(c.seg), c.value);
         else if (c.type == ConstraintType::Angle) fn("ang" + std::to_string(c.seg), c.value);
@@ -1111,6 +1117,7 @@ std::string saveDocument(const Document& doc) {
                 js["pos"] = vec2(s.pos);
                 js["pos2"] = vec2(s.pos2);
                 js["sides"] = s.sides;
+                if (s.starInner > 0) js["starInner"] = s.starInner;
                 js["rotation"] = s.rotation;
                 js["w"] = s.w; js["h"] = s.h; js["diameter"] = s.diameter; js["radius"] = s.radius;
                 js["closed"] = s.closed;
@@ -1277,6 +1284,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.pos = toVec2(js.at("pos"));
                     if (js.contains("pos2")) s.pos2 = toVec2(js.at("pos2"));
                     s.sides = js.value("sides", 6);
+                    s.starInner = js.value("starInner", 0.0f);
                     s.rotation = js.value("rotation", 0.0f);
                     s.w = js.value("w", 0.0f); s.h = js.value("h", 0.0f);
                     s.diameter = js.value("diameter", 0.0f); s.radius = js.value("radius", 0.0f);

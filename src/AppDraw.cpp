@@ -2589,6 +2589,19 @@ void App::drawPropertiesBody(float x) {
                 panelNumber(12, "Diameter", s->diameter);
                 float sides = (float)s->sides;
                 if (panelNumber(13, "Sides", sides)) { s->sides = std::max(3, std::min(64, (int)std::lround(sides))); rebuild(); }
+                {
+                    int star = s->starInner > 0 ? 1 : 0;
+                    if (panelToggle("Shape", "Polygon", "Star", star)) {
+                        beginChange();
+                        int id = s->id;
+                        for (Shape& o : currentSketch()->shapes)
+                            if (o.id == id) o.starInner = star ? 50.0f : 0.0f;
+                        rebuild();
+                        return;
+                    }
+                    if (s->starInner > 0 && panelNumber(108, "  Inner points (%)", s->starInner))
+                        s->starInner = std::clamp(s->starInner, 1.0f, 99.0f);
+                }
                 panelNumber(15, "Rotation (deg)", s->rotation);
                 panelNumber(14, "Corner radius", s->radius);
                 break;
