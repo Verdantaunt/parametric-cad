@@ -22,6 +22,9 @@ struct BuildResult {
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
     std::map<int, SketchPlane>                 sketchPlanes; // sketches on faces that moved with their face
     std::map<int, std::pair<Vector3, Vector3>> jointFaces; // joint id -> where its two face centres are now
+    struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
+    std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
+    std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::shared_ptr<const BodySolids>          solids;
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
@@ -78,7 +81,19 @@ struct MotionHit {
 };
 std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r, int steps = 72);
 // For a joint with motion: how its body moves from where the model puts it to turn (or gap) `value`.
+// Give it placedJoint(joint, r): the joint with its faces and hinge line where the model has them now.
 Matrix jointMotion(const Feature& joint, float value);
+Feature placedJoint(const Feature& joint, const BuildResult& r);
+// The joint value where the model puts the body: turn (deg), gap (mm) or hinge opening (deg).
+float jointRest(const Feature& joint);
+// The joint that places `body` last (nullptr if none, or if that joint has an error).
+const Feature* placingJoint(const Document& doc, const BuildResult& r, int body);
+// Bodies that ride along when `body` moves: those jointed onto it, and onto them, and so on.
+std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int body);
+// How far a moving joint can go from where it rests before its body (with the bodies it carries)
+// runs into another body, inside motionMin..motionMax. Returns false (and the full range) when the
+// bodies already overlap where they rest, so contact can't be judged.
+bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges).

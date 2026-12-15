@@ -603,6 +603,41 @@ Document makeDemo(int n) {
         e2.sketchId = s2.id; e2.shapeId = t.id; e2.distance = 1.5f; e2.wrapRadius = 25;
         doc.features.push_back(e2);
     }
+    if (n == 26) {
+        // Motion study: an open box (body 1) with a lid (body 2) on a hinge along the back top edge,
+        // and a knob (body 3) that turns on the lid and swings along with it.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-30, -20}, 60, 40, 0));
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {50, -20}, 60, 40, 0));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {130, 0}, 16));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Box";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 30; e1.shell = true; e1.wall = 2;
+        doc.features.push_back(e1);
+        Feature e2;
+        e2.id = doc.nextId++; e2.type = FeatureType::Extrude; e2.name = "Lid";
+        e2.sketchId = s1.id; e2.shapeId = 2; e2.distance = 4; e2.body = 2;
+        doc.features.push_back(e2);
+        Feature e3 = e2;
+        e3.id = doc.nextId++; e3.name = "Knob"; e3.shapeId = 3; e3.distance = 10; e3.body = 3;
+        doc.features.push_back(e3);
+        Feature j1;
+        j1.id = doc.nextId++; j1.type = FeatureType::Joint; j1.name = "Lid hinge"; j1.body = 2; j1.sourceId = 1; j1.distance = 0; j1.angle = 0;
+        j1.edges.push_back({{80, 0, 0}, {}, {0, -1, 0}, {}, false});   // the lid's bottom face
+        j1.edges.push_back({{0, 30, 0}, {}, {0, 1, 0}, {}, false});    // the box's rim
+        j1.motion = 3; j1.hingeA = {-30, 30, -20}; j1.hingeB = {30, 30, -20};  // the back top edge
+        j1.hingeAngle = 0; j1.motionMin = 0; j1.motionMax = 110;
+        doc.features.push_back(j1);
+        Feature j2;
+        j2.id = doc.nextId++; j2.type = FeatureType::Joint; j2.name = "Knob turn"; j2.body = 3; j2.sourceId = 2; j2.distance = 0; j2.angle = 0;
+        j2.edges.push_back({{130, 0, 0}, {}, {0, -1, 0}, {}, false});  // the knob's bottom
+        j2.edges.push_back({{0, 34, 0}, {}, {0, 1, 0}, {}, false});    // the lid's top
+        j2.motion = 1; j2.motionMin = 0; j2.motionMax = 180;
+        doc.features.push_back(j2);
+    }
     if (n == 19) {
         // A twisted vase: a rounded hexagon turned 120 degrees and 30% wider at the top, hollow with an open top.
         Feature s1;
@@ -625,6 +660,6 @@ const char* demoName(int n) {
         "Plate with a boss", "Flange", "Tapered box with lid lip", "Name tag", "Loft: square to round",
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
-        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes"};
+        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes", "Hinged box (motion study)"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }

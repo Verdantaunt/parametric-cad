@@ -4,6 +4,7 @@
 #include "Document.h"
 #include "Expr.h"
 #include "Modeler.h"
+#include "Motion.h"
 #include "ThreeMfExport.h"
 #include "OrbitCamera.h"
 #include "raylib.h"
@@ -402,10 +403,28 @@ private:
     void            runInterference();
     void            drawInterferencePanel();
     bool            m_motionPlaying = false;  // joints with motion swing back and forth on screen
-    double          m_motionStart = 0;
     int             m_motionOnly = -1;        // play just this joint (its dialog), -1 = all moving joints
     Matrix          motionMatrix(int body) const;  // where a body is drawn while motion plays
-    float           motionValue(const Feature& j) const;
+    // Motion study panel: drive joints with sliders, play them, or let go and watch gravity swing them.
+    bool            m_studyOpen = false;
+    bool            m_gravityOn = false;
+    bool            m_studyContact = true;     // moving parts stop where they touch another body
+    float           m_studySpeed = 1;
+    double          m_studyTime = 0;           // play: seconds into the back-and-forth swing
+    int             m_studyDrag = -1;          // the joint whose slider is being dragged
+    JointValues     m_jointValues, m_jointSpeeds;
+    std::map<int, std::pair<float, float>> m_studyLimits;  // joint id -> free range (contact)
+    bool            m_limitsValid = false;
+    std::vector<GravityJoint> m_gravityModel;
+    std::string     m_studyNote;
+    void            openMotionStudy(bool open);
+    void            updateMotion(float dt);
+    void            ensureMotionLimits();
+    float           clampJoint(const Feature& j, float v);  // inside From..To, and inside the free range with contact on
+    void            drawMotionStudyPanel();
+    bool            pickingHinge() const;
+    int             m_scriptJoint = -1;        // testing: --joint ID VALUE
+    float           m_scriptJointValue = 0;      // the joint dialog waits for a click on the hinge edge
     bool            m_xray = false;         // see-through part, hidden edges shown
     bool            m_section = false;      // section view: cut the part open on screen (export is untouched)
     int             m_sectionAxis = 0;      // 0 X, 1 Y, 2 Z

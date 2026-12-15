@@ -637,13 +637,6 @@ Vector4 App::sectionPlane() const {
     return {n.x, n.y, n.z, m_sectionFlip ? -m_sectionOffset : m_sectionOffset};
 }
 
-// Joint motion: the turn or gap swings from motionMin to motionMax and back every 4 seconds.
-float App::motionValue(const Feature& j) const {
-    double t = GetTime() - m_motionStart;
-    float s = 0.5f - 0.5f * (float)std::cos(t * 2 * PI / 4.0);
-    return j.motionMin + (j.motionMax - j.motionMin) * s;
-}
-
 // How far to move a body from where the model puts it, while motion plays. Uses the last joint
 // that places the body; the body is turned about (or slid along) the face it sits on.
 // Exploded view: each body moves away from the middle of the whole design, along the line from the
@@ -664,14 +657,8 @@ Vector3 App::explodeOffset(int body) const {
 Matrix App::motionMatrix(int body) const {
     Vector3 ex = explodeOffset(body);
     Matrix out = MatrixTranslate(ex.x, ex.y, ex.z);
-    if (!m_motionPlaying) return out;
-    const Feature* j = nullptr;
-    for (const Feature& f : m_doc.features)
-        if (f.type == FeatureType::Joint && f.body == body && f.edges.size() >= 2) j = &f;
-    if (!j || !j->motion || (m_motionOnly >= 0 && j->id != m_motionOnly)) return out;
-    int idx = m_doc.indexOf(j->id);
-    if (idx < 0 || idx >= (int)m_build.errors.size() || !m_build.errors[idx].empty()) return out;
-    return MatrixMultiply(jointMotion(*j, motionValue(*j)), out);
+    if (!m_motionPlaying && !m_studyOpen) return out;
+    return MatrixMultiply(bodyMotion(m_doc, m_build, body, m_jointValues), out);
 }
 
 void App::drawPart() const {
@@ -754,7 +741,7 @@ void App::drawPart() const {
             if (k < m_build.edgeBody.size() && m_hiddenBodies.count(m_build.edgeBody[k])) continue;
             if (hidden(e.first) && hidden(e.second)) continue;
             Vector3 a = e.first, b = e.second;
-            if ((m_motionPlaying || m_explodeOn) && k < m_build.edgeBody.size()) {
+            if ((m_motionPlaying || m_studyOpen || m_explodeOn) && k < m_build.edgeBody.size()) {
                 Matrix mm = motionMatrix(m_build.edgeBody[k]);
                 a = Vector3Transform(a, mm);
                 b = Vector3Transform(b, mm);
@@ -1099,6 +1086,111 @@ void App::drawThinPanel() {
                                    : fmt((float)std::round(thinArea)) + " mm\xC2\xB2 too thin (red)";
     uiDrawText(t.c_str(), (int)(bx + 134), (int)y + 12, 15, thinArea < 0.5 ? kText : Color{230, 70, 60, 255});
     if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_thin = false;
+}
+
+// Motion study: one slider per moving joint, Play (back and forth), Gravity (let go) and Contact.
+void App::drawMotionStudyPanel() {
+    if (!m_studyOpen) return;
+    std::vector<const Feature*> joints = movingJoints(m_doc, m_build);
+    float w = 430, rowH = 30;
+    float h = 112 + rowH * std::max<size_t>(1, joints.size());
+    Rectangle cube = cubeRect();
+    float x = cube.x + cube.width - w, y = cube.y + cube.height + 10;
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    Vector2 mp = GetMousePosition();
+    if (CheckCollisionPointRec(mp, r)) m_mouseUsed = true;
+    uiDrawText("Motion study", (int)x + 8, (int)y + 9, 16, kText);
+    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) { openMotionStudy(false); return; }
+    // buttons
+    float bx = x + 8, by = y + 36;
+    if (button({bx, by, 70, 24}, m_motionPlaying ? "Pause" : "Play", m_motionPlaying, !joints.empty())) {
+        m_motionPlaying = !m_motionPlaying;
+        m_motionOnly = -1;
+        m_gravityOn = false;
+        if (m_motionPlaying) {
+            // carry on from where the first joint stands now, so Play doesn't jump
+            m_studyTime = 0;
+            if (!joints.empty()) {
+                const Feature* j = joints.front();
+                float span = j->motionMax - j->motionMin;
+                float s = std::fabs(span) > 1e-6f ? std::clamp((jointValue(m_doc, *j, m_jointValues) - j->motionMin) / span, 0.0f, 1.0f) : 0;
+                m_studyTime = std::acos(1 - 2 * s) * 4.0 / (2 * PI);
+            }
+        }
+    }
+    if (button({bx + 76, by, 76, 24}, "Gravity", m_gravityOn, !joints.empty())) {
+        m_gravityOn = !m_gravityOn;
+        m_motionPlaying = false;
+        m_jointSpeeds.clear();
+        m_gravityModel.clear();
+        m_studyNote = m_gravityOn ? "Let go: parts fall, swing and settle (drag a slider to lift one again)" : "";
+    }
+    if (button({bx + 158, by, 60, 24}, "Reset", false, !joints.empty())) {
+        m_motionPlaying = m_gravityOn = false;
+        m_jointValues.clear();
+        m_jointSpeeds.clear();
+        m_studyNote.clear();
+    }
+    if (button({bx + 224, by, 76, 24}, "Contact", m_studyContact, true)) {
+        m_studyContact = !m_studyContact;
+        m_gravityModel.clear();
+    }
+    if (CheckCollisionPointRec(mp, {bx + 224, by, 76, 24}))
+        setTip(9103, {bx + 224, by, 76, 24}, "Contact", "On: moving parts stop where they\ntouch another body (worked out\nonce, from the bodies' shapes).");
+    static const float speeds[] = {0.25f, 0.5f, 1, 2};
+    int sp = 2;
+    for (int k = 0; k < 4; k++)
+        if (std::fabs(m_studySpeed - speeds[k]) < 1e-3f) sp = k;
+    if (button({bx + 306, by, 22, 24}, "-", false, sp > 0)) m_studySpeed = speeds[std::max(0, sp - 1)];
+    std::string spText = sp == 0 ? "1/4x" : sp == 1 ? "1/2x" : sp == 2 ? "1x" : "2x";
+    uiDrawText(spText.c_str(), (int)(bx + 334), (int)by + 4, 15, kText);
+    if (button({bx + 380, by, 22, 24}, "+", false, sp < 3)) m_studySpeed = speeds[std::min(3, sp + 1)];
+    // one row per joint
+    float ry = by + 34;
+    if (joints.empty()) uiDrawText("No moving joints: set Motion on a joint (Turn, Slide, Hinge).", (int)x + 10, (int)ry + 6, 15, kSubtle);
+    if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_studyDrag = -1;
+    for (const Feature* j : joints) {
+        std::string unit = j->motion == 2 ? " mm" : "\xC2\xB0";
+        std::string name = j->name + " (" + m_doc.bodyName(std::max(1, j->body)) + ")";
+        while (name.size() > 4 && uiMeasure(name.c_str(), 15) > 130) name = name.substr(0, name.size() - 4) + "..";
+        uiDrawText(name.c_str(), (int)x + 10, (int)ry + 6, 15, kText);
+        float v = jointValue(m_doc, *j, m_jointValues);
+        float lo = std::min(j->motionMin, j->motionMax), hi = std::max(j->motionMin, j->motionMax);
+        Rectangle bar = {x + 148, ry + 12, 190, 4};
+        float t = hi - lo > 1e-6f ? std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f) : 0;
+        DrawRectangleRec(bar, col::border);
+        if (m_studyContact && j->linkJoint < 0)
+            if (auto it = m_studyLimits.find(j->id); m_limitsValid && it != m_studyLimits.end() && hi - lo > 1e-6f) {
+                // the part of the range it can't reach (it would hit something) in red
+                float a = (it->second.first - lo) / (hi - lo), b = (it->second.second - lo) / (hi - lo);
+                Color red = {200, 60, 50, 255};
+                if (a > 0.002f) DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * a), (int)bar.height, red);
+                if (b < 0.998f) DrawRectangle((int)(bar.x + bar.width * b), (int)bar.y, (int)(bar.width * (1 - b)) + 1, (int)bar.height, red);
+            }
+        DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * t), (int)bar.height, kAccent);
+        bool linked = j->linkJoint >= 0;
+        Rectangle knob = {bar.x + bar.width * t - 5, ry + 6, 10, 16};
+        DrawRectangleRec(knob, linked ? col::subtle : m_studyDrag == j->id ? kAccent : col::text);
+        DrawRectangleLinesEx(knob, 1.0f, col::border);
+        if (!linked && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, {bar.x - 6, ry + 2, bar.width + 12, 24})) {
+            m_studyDrag = j->id;
+            m_motionPlaying = false;
+        }
+        if (m_studyDrag == j->id) {
+            float want = lo + (hi - lo) * std::clamp((mp.x - bar.x) / bar.width, 0.0f, 1.0f);
+            float got = clampJoint(*j, want);
+            m_jointValues[j->id] = got;
+            m_jointSpeeds[j->id] = 0;
+            m_studyNote = std::fabs(got - want) > 1e-3f ? j->name + " stops: it touches another body" : "";
+        }
+        std::string val = linked ? "linked" : fmt(std::round(v * 10) / 10) + unit;
+        uiDrawText(val.c_str(), (int)(bar.x + bar.width + 12), (int)ry + 6, 15, linked ? kSubtle : kText);
+        ry += rowH;
+    }
+    std::string note = m_studyNote.empty() ? std::string("Drag a slider to move a joint. Gravity lets hinged parts fall.") : m_studyNote;
+    uiDrawText(note.c_str(), (int)x + 10, (int)(y + h - 26), 14, m_studyNote.find("touches") != std::string::npos ? Color{236, 140, 40, 255} : kSubtle);
 }
 
 void App::drawExplodePanel() {
@@ -1835,6 +1927,13 @@ void App::drawToolbar() {
             startCombine();
         if (tool(60, Icon::Joint, "Joint", "Joint\nSnap one body onto a face of another:\nclick a face of each. Set a gap and a turn.", editingJoint(), m_build.bodyIds.size() > 1))
             startJoint();
+        {
+            bool anyMoving = false;
+            for (const Feature& f : m_doc.features)
+                if (f.type == FeatureType::Joint && f.motion) anyMoving = true;
+            if (tool(103, Icon::Motion, "Motion", "Motion study\nMove the jointed parts: drag a slider per joint,\nplay them back and forth, or switch on gravity\nand let hinged lids and doors fall shut.\nParts stop where they touch another body.", m_studyOpen, anyMoving))
+                openMotionStudy(!m_studyOpen);
+        }
         auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
         if (listTool(64, Icon::Split, "Split body", editing(FeatureType::Split), partOk)) startSplitScale(FeatureType::Split);
         if (listTool(65, Icon::Scale, "Scale body", editing(FeatureType::Scale), partOk)) startSplitScale(FeatureType::Scale);
@@ -1855,12 +1954,7 @@ void App::drawToolbar() {
         bool anyMotion = false;
         for (const Feature& f : m_doc.features)
             if (f.type == FeatureType::Joint && f.motion) anyMotion = true;
-        bool allPlaying = m_motionPlaying && m_motionOnly < 0;
-        if (listTool(62, Icon::Motion, "Play motion (all moving joints)", allPlaying, anyMotion)) {
-            m_motionPlaying = !allPlaying;
-            m_motionOnly = -1;
-            m_motionStart = GetTime();
-        }
+        if (listTool(62, Icon::Motion, "Motion study (drive, play, gravity)", m_studyOpen, anyMotion)) openMotionStudy(!m_studyOpen);
         if (listTool(69, Icon::Mass, "Properties (size, weight)", m_massPanel, !m_build.empty))
             m_massPanel = !m_massPanel;
         if (tool(68, Icon::Overhang, "Overhang", "Overhang\nShow in orange the faces that point down too steeply\nto print without support (45\xC2\xB0 by default).", m_overhang, !m_build.empty))
@@ -2651,31 +2745,63 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (f->type == FeatureType::Joint) {
+            bool hingeSet = Vector3Distance(f->hingeA, f->hingeB) > 1e-4f;
             std::string step = f->edges.empty() ? "1. Click a flat face of the body to move."
                              : f->edges.size() == 1 ? "2. Click the face (on another body) it should sit on."
-                                                    : m_doc.bodyName(f->body) + " sits on " + m_doc.bodyName(f->sourceId) + ". Click again to pick new faces.";
-            panelText(step.c_str(), f->edges.size() < 2 ? kText : kSubtle);
+                             : f->motion == 3 && !hingeSet ? "3. Click an edge of " + m_doc.bodyName(f->sourceId) + " for the hinge line (it swings about it)."
+                             : f->motion == 3 ? m_doc.bodyName(f->body) + " swings on an edge of " + m_doc.bodyName(f->sourceId) + ". Click another edge to move the hinge."
+                                              : m_doc.bodyName(f->body) + " sits on " + m_doc.bodyName(f->sourceId) + ". Click again to pick new faces.";
+            panelText(step.c_str(), f->edges.size() < 2 || (f->motion == 3 && !hingeSet) ? kText : kSubtle);
             panelNumber(1, "Gap (mm)", f->distance);
             panelNumber(2, "Turn (deg)", f->angle);
             if (panelButton("Turn 90\xC2\xB0")) { f->angle = std::fmod(f->angle + 90, 360.0f); f->exprs.erase("angle"); m_dirty = true; rebuild(); }
             int motion = f->motion;
-            if (panelChoice("Motion", {"Fixed", "Turn", "Slide"}, motion)) {
+            if (panelChoice("Motion", {"Fixed", "Turn", "Slide", "Hinge"}, motion)) {
                 f->motion = motion;
                 if (motion == 1) { f->motionMin = f->angle; f->motionMax = f->angle + 90; }
                 if (motion == 2) { f->motionMin = f->distance; f->motionMax = f->distance + 20; }
+                if (motion == 3) { f->motionMin = f->hingeAngle; f->motionMax = f->hingeAngle + 110; }
+                if (!motion) f->linkJoint = -1;
                 m_dirty = true;
+                rebuild();
             }
             if (f->motion) {
-                panelNumber(3, f->motion == 1 ? "From (deg)" : "From (mm)", f->motionMin);
-                panelNumber(4, f->motion == 1 ? "To (deg)" : "To (mm)", f->motionMax);
+                const char* unit = f->motion == 2 ? " (mm)" : " (deg)";
+                if (f->motion == 3) panelNumber(5, "Open (deg)", f->hingeAngle);
+                panelNumber(3, (std::string("From") + unit).c_str(), f->motionMin);
+                panelNumber(4, (std::string("To") + unit).c_str(), f->motionMax);
+                // Motion link: this joint follows another one (gears, linked doors)
+                std::vector<const Feature*> others;
+                for (const Feature& o : m_doc.features)
+                    if (o.type == FeatureType::Joint && o.motion && o.id != f->id && o.linkJoint != f->id) others.push_back(&o);
+                if (!others.empty()) {
+                    std::vector<std::string> names = {"Nothing"};
+                    for (const Feature* o : others) names.push_back(o->name);
+                    if (names.size() > 4) names.resize(4);  // room for three joints on one row
+                    std::vector<const char*> opts;
+                    for (const std::string& n : names) opts.push_back(n.c_str());
+                    int pick = 0;
+                    for (size_t k = 0; k + 1 < names.size(); k++)
+                        if (others[k]->id == f->linkJoint) pick = (int)k + 1;
+                    if (panelChoice("Driven by", opts, pick)) {
+                        f->linkJoint = pick ? others[pick - 1]->id : -1;
+                        m_dirty = true;
+                    }
+                    if (f->linkJoint >= 0) {
+                        panelNumber(6, "Ratio", f->linkRatio);
+                        panelText("Moves Ratio times as far as the joint driving it (-1 = the other way, 0.5 = half as far).", kSubtle);
+                    }
+                }
                 bool playing = m_motionPlaying && m_motionOnly == f->id;
                 if (panelButton(playing ? "Stop" : "Play")) {
                     m_motionPlaying = !playing;
                     m_motionOnly = f->id;
-                    m_motionStart = GetTime();
+                    m_studyTime = 0;
+                    m_jointValues.clear();
                 }
                 panelText(f->motion == 1 ? "Turns the body about the face it sits on, like a knob or a lid on a turntable."
-                                         : "Slides the body along the face normal, like a drawer or a piston.", kSubtle);
+                          : f->motion == 2 ? "Slides the body along the face normal, like a drawer or a piston."
+                                           : "Swings the body about an edge, like a box lid or a door. Open = how far it stands open in the model.", kSubtle);
             }
             panelText("Face centres are lined up and the faces turned to touch. Gap moves the body away along the face.", kSubtle);
             int idx = m_doc.indexOf(f->id);
@@ -3578,6 +3704,7 @@ void App::drawStatus() {
     case Mode::EditFeature:
         hint = editingPressPull() ? "Click a flat face, type how far to pull it out (below 0 pushes it in). Enter: OK, Esc: cancel."
              : editingLayFlat() ? "Click the face that should lie on the print bed. Enter: OK, Esc: cancel."
+             : pickingHinge() ? "Click an edge of the body it sits on: the hinge line. Enter: OK, Esc: cancel."
              : editingJoint() ? "Click a flat face of the body to move, then the face it should sit on. Enter: OK, Esc: cancel."
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
@@ -3934,6 +4061,23 @@ void App::draw() {
         rlEnableDepthTest();
     }
 
+    if (editingJoint()) {
+        // the hinge line in yellow-green, the edge under the mouse in orange
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        const Feature* f = m_doc.find(m_featureId);
+        if (auto h = m_build.jointHinges.find(f->id); f->motion == 3 && h != m_build.jointHinges.end()) {
+            Vector3 a = h->second.a, b = h->second.b;
+            if (auto pose = m_build.bodyPose.find(f->sourceId); pose != m_build.bodyPose.end()) { a = Vector3Transform(a, pose->second); b = Vector3Transform(b, pose->second); }
+            Vector3 d = Vector3Scale(Vector3Normalize(Vector3Subtract(b, a)), pixelSize() * 14);
+            DrawCylinderEx(Vector3Subtract(a, d), Vector3Add(b, d), pixelSize() * 2.5f, pixelSize() * 2.5f, 8, {150, 210, 60, 255});
+        }
+        if (pickingHinge() && m_hoverEdge >= 0 && m_hoverEdge < (int)m_edgeBuild.edges.size())
+            DrawCylinderEx(m_edgeBuild.edges[m_hoverEdge].first, m_edgeBuild.edges[m_hoverEdge].second, pixelSize() * 2.5f, pixelSize() * 2.5f, 6, kHighlight);
+        rlDrawRenderBatchActive();
+        rlEnableDepthTest();
+    }
+
     for (const Feature& f : m_doc.features) {
         if (f.type != FeatureType::Sketch) continue;
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
@@ -4191,6 +4335,7 @@ void App::draw() {
     drawOverhangPanel();
     drawThinPanel();
     drawExplodePanel();
+    drawMotionStudyPanel();
     drawMassPanel();
     drawColorPicker();
     drawToolbar();

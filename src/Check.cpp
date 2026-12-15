@@ -7,6 +7,7 @@
 #include "Demos.h"
 #include "MeshImport.h"
 #include "Modeler.h"
+#include "Motion.h"
 #include "StlExport.h"
 #include "raylib.h"
 #include "raymath.h"
@@ -171,6 +172,81 @@ int checkJointMotion() {
     bool ok = worst < 0.01f;
     std::printf("%s %-24s furthest off %.4f mm\n", ok ? "ok  " : "FAIL", "joint-motion", worst);
     return ok ? 0 : 1;
+}
+
+// Hinges and the motion study (demo 26: a box, a lid hinged on its back edge, a knob on the lid).
+int checkHingeMotion() {
+    int fails = 0;
+    Document doc = makeDemo(26);
+    BuildResult at = buildModel(doc);
+    Feature* hinge = nullptr;
+    for (Feature& f : doc.features)
+        if (f.type == FeatureType::Joint && f.motion == 3) hinge = &f;
+    bool built = hinge && at.bodyIds.size() == 3 && std::all_of(at.errors.begin(), at.errors.end(), [](const std::string& e) { return e.empty(); });
+    // 1. Swinging the lid on screen must match the model built with the lid opened that far, and the
+    //    knob must ride along with the lid.
+    float worst = 1e9f, liftY = 0;
+    if (built) {
+        worst = 0;
+        Document open = doc;
+        open.find(hinge->id)->hingeAngle = 60;
+        BuildResult want = buildModel(open);
+        JointValues v = {{hinge->id, 60.0f}};
+        for (size_t b = 0; b < at.bodyIds.size() && b < want.bodyIds.size(); b++) {
+            Matrix m = bodyMotion(doc, at, at.bodyIds[b], v);
+            for (size_t t = at.bodyTris[b].first; t < at.bodyTris[b].second; t++) {
+                Vector3 p = Vector3Transform(at.tris[t].a, m), q = want.tris[want.bodyTris[b].first + (t - at.bodyTris[b].first)].a;
+                worst = std::max(worst, Vector3Distance(p, q));
+                if (at.bodyIds[b] == 2) liftY = std::max(liftY, q.y);
+            }
+        }
+    }
+    bool ok1 = built && worst < 0.01f && liftY > 60;  // opened 60 degrees the lid's front edge is up high
+    std::printf("%s %-24s furthest off %.4f mm, lid top at %.1f (want over 60)\n", ok1 ? "ok  " : "FAIL", "hinge-motion", worst, liftY);
+    fails += ok1 ? 0 : 1;
+    // 2. Contact: the lid can't swing down into the box, so its free range starts at 0.
+    float lo = 0, hi = 0;
+    bool ok2 = false;
+    if (built) {
+        hinge->motionMin = -30;
+        ok2 = freeRange(doc, at, *hinge, lo, hi) && lo > -0.5f && lo <= 0.01f && std::fabs(hi - 110) < 1e-3f;
+        hinge->motionMin = 0;
+    }
+    std::printf("%s %-24s free from %.2f to %.1f deg (want about 0 to 110)\n", ok2 ? "ok  " : "FAIL", "hinge-contact", lo, hi);
+    fails += ok2 ? 0 : 1;
+    // 3. Gravity: let go at 80 degrees it falls shut; past upright (100) it falls back to its stop.
+    float shut = -1, back = -1;
+    if (built) {
+        std::map<int, std::pair<float, float>> limits = {{hinge->id, {0.0f, 110.0f}}};
+        std::vector<GravityJoint> model = prepareGravity(doc, at, limits);
+        for (float startAt : {80.0f, 100.0f}) {
+            JointValues v = {{hinge->id, startAt}}, w;
+            for (int i = 0; i < 240; i++) gravityStep(doc, at, model, v, w, 1 / 60.0f);
+            (startAt < 90 ? shut : back) = v[hinge->id];
+        }
+    }
+    bool ok3 = shut >= 0 && shut < 1 && back > 109;
+    std::printf("%s %-24s from 80 ends at %.1f, from 100 at %.1f (want 0, 110)\n", ok3 ? "ok  " : "FAIL", "hinge-gravity", shut, back);
+    fails += ok3 ? 0 : 1;
+    // 4. Motion link: the knob driven by the lid at ratio 2, and hinge settings survive saving.
+    bool ok4 = false;
+    if (built) {
+        Feature* knob = &doc.features.back();
+        knob->linkJoint = hinge->id;
+        knob->linkRatio = 2;
+        float kv = jointValue(doc, *knob, {{hinge->id, 30.0f}});
+        Document again;
+        std::string err;
+        bool saved = loadDocument(saveDocument(doc), again, err) && again.features.back().linkJoint == hinge->id &&
+                     again.features.back().linkRatio == 2 && again.find(hinge->id)->motion == 3 &&
+                     Vector3Distance(again.find(hinge->id)->hingeB, hinge->hingeB) < 1e-4f;
+        ok4 = std::fabs(kv - 60) < 1e-3f && saved;
+        std::printf("%s %-24s knob at %.1f deg when the lid is at 30 (want 60), saved %s\n", ok4 ? "ok  " : "FAIL", "motion-link", kv, saved ? "yes" : "no");
+    } else {
+        std::printf("FAIL %-24s demo 26 didn't build\n", "motion-link");
+    }
+    fails += ok4 ? 0 : 1;
+    return fails;
 }
 
 // Interference: the plug of demo 8 sits 8 mm into the box (20 x 20 x 8 = 3200 mm^3 shared), and
@@ -1664,6 +1740,7 @@ int runCheck(int argc, char** argv) {
     failures += checkJointFollows();
     failures += checkSketchFollows();
     failures += checkJointMotion();
+    failures += checkHingeMotion();
     failures += checkInterference();
     failures += checkMeshImport();
     failures += checkSplitScale();
