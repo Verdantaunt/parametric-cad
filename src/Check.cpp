@@ -452,6 +452,29 @@ int checkRegionsAndTrim() {
     return fails;
 }
 
+// Coil: square 2 mm wire around a 20 mm circle, 5 turns at 5 mm pitch. By Pappus its volume is
+// wire area x circle length x turns = 4 x 62.83 x 5, and it stands 5 x 5 + 2 = 27 mm tall.
+int checkCoil() {
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+    sk.shapes = {makeCircle(1, {0, 0}, 20)};
+    sk.nextShapeId = 2;
+    doc.features.push_back(sk);
+    Feature c;
+    c.id = doc.nextId++; c.type = FeatureType::Coil; c.name = "Coil1"; c.sketchId = sk.id; c.shapeId = 1;
+    c.coilTurns = 5; c.pitch = 5; c.coilWire = 2; c.coilSquare = true;
+    doc.features.push_back(c);
+    Stats st = measure(doc);
+    BuildResult r = buildModel(doc);
+    float h = r.boundsMax.y - r.boundsMin.y;
+    double want = 4 * 2 * PI * 10 * 5 * std::sin(PI / 72) / (PI / 72);
+    bool ok = st.errors.empty() && st.openEdges == 0 && std::fabs(st.volume - want) < want * 0.002 && std::fabs(h - 27) < 0.01f;
+    std::printf("%s %-24s %.1f mm3, %.2f mm tall (want %.1f, 27)%s\n", ok ? "ok  " : "FAIL", "coil", st.volume, h, want,
+                st.errors.empty() ? "" : (" - " + st.errors[0]).c_str());
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -552,6 +575,7 @@ int runCheck(int argc, char** argv) {
     failures += checkLayFlat();
     failures += checkPressPull();
     failures += checkRegionsAndTrim();
+    failures += checkCoil();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

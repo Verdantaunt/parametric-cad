@@ -406,6 +406,63 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
     return place(rod);
 }
 
+// Coil: a round or square wire wound around the axis of a sketch circle, rising one pitch per turn.
+static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error) {
+    const Shape* c = nullptr;
+    for (const Shape& s : sk.shapes)
+        if (s.id == f.shapeId) c = &s;
+    if (!c) { error = "Its circle is gone"; return Manifold(); }
+    if (c->type != ShapeType::Circle) { error = "A coil needs a circle"; return Manifold(); }
+    double R = c->diameter / 2, w = f.coilWire, pitch = f.pitch, turns = f.coilTurns;
+    if (w < 0.1) { error = "The wire must be at least 0.1 mm thick"; return Manifold(); }
+    if (R - w / 2 < 0.05) { error = "The wire is too thick for this circle"; return Manifold(); }
+    if (pitch <= w * (f.coilSquare ? 1.0 : 1.0) + 0.05) { error = "The pitch must be bigger than the wire, or the turns run into each other"; return Manifold(); }
+    if (turns < 0.1 || turns > 200) { error = "Turns must be between 0.1 and 200"; return Manifold(); }
+    // the wire's cross-section in (out from the axis, up the axis)
+    std::vector<std::pair<double, double>> prof;
+    if (f.coilSquare) prof = {{-w / 2, -w / 2}, {w / 2, -w / 2}, {w / 2, w / 2}, {-w / 2, w / 2}};
+    else
+        for (int k = 0; k < 24; k++) prof.push_back({w / 2 * std::cos(k * 2 * PI / 24), w / 2 * std::sin(k * 2 * PI / 24)});
+    size_t m = prof.size();
+    int steps = std::max(8, (int)std::ceil(turns * 72));
+    manifold::MeshGL mesh;
+    mesh.numProp = 3;
+    for (int i = 0; i <= steps; i++) {
+        double a = turns * 2 * PI * i / steps, z0 = pitch * turns * i / steps + w / 2;  // starts sitting on the sketch
+        for (auto [r, z] : prof) {
+            double rr = R + r;
+            mesh.vertProperties.push_back((float)(rr * std::cos(a)));
+            mesh.vertProperties.push_back((float)(rr * std::sin(a)));
+            mesh.vertProperties.push_back((float)(z0 + z));
+        }
+    }
+    auto tri = [&](uint32_t a, uint32_t b, uint32_t c2) { mesh.triVerts.insert(mesh.triVerts.end(), {a, b, c2}); };
+    for (int i = 0; i < steps; i++)
+        for (size_t k = 0; k < m; k++) {
+            uint32_t a = i * m + k, b = i * m + (k + 1) % m, a2 = a + m, b2 = b + m;
+            tri(a, b, b2);
+            tri(a, b2, a2);
+        }
+    for (size_t k = 1; k + 1 < m; k++) {  // end caps (the section is convex)
+        tri(0, k + 1, k);
+        uint32_t e = steps * m;
+        tri(e, e + k, e + k + 1);
+    }
+    // wind the triangles so they face out
+    double vol = 0;
+    auto V = [&](uint32_t i) { return Vector3{mesh.vertProperties[3 * i], mesh.vertProperties[3 * i + 1], mesh.vertProperties[3 * i + 2]}; };
+    for (size_t t = 0; t < mesh.triVerts.size(); t += 3)
+        vol += Vector3DotProduct(V(mesh.triVerts[t]), Vector3CrossProduct(V(mesh.triVerts[t + 1]), V(mesh.triVerts[t + 2])));
+    if (vol < 0)
+        for (size_t t = 0; t < mesh.triVerts.size(); t += 3) std::swap(mesh.triVerts[t + 1], mesh.triVerts[t + 2]);
+    Manifold coil(mesh);
+    if (coil.Status() != Manifold::Error::NoError) { error = "Could not make the coil"; return Manifold(); }
+    coil = coil.Translate({c->pos.x, c->pos.y, 0});
+    if (f.holeFlip) coil = coil.Mirror({0, 0, 1});
+    const SketchPlane& p = sk.plane;
+    return coil.Transform(frame(p.u, p.v, p.n, p.origin));
+}
+
 // ---------------------------------------------------------------------------
 // Sweep: slide a closed shape along a path (a line, arcs, or any outline).
 // ---------------------------------------------------------------------------
@@ -1501,7 +1558,9 @@ BuildResult buildModel(const Document& original) {
                     continue;
                 }
             } else {
-                solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], error) : makeSolid(f, doc.features[si], error);
+                solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], error)
+                      : f.type == FeatureType::Coil ? makeCoil(f, doc.features[si], error)
+                                                    : makeSolid(f, doc.features[si], error);
             }
         }
         if (!error.empty()) { r.errors[i] = error; continue; }

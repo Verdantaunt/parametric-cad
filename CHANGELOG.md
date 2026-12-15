@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.43.0
+
+**Coils and springs**
+
+- New **Coil / spring** tool (click **CREATE** under the buttons, then **Coil / spring**). Click a circle in a sketch and a wire winds around it, starting on the sketch: springs, spirals, coiled handles.
+- Set the **Turns**, the **Pitch** (how far it rises per turn), the **Wire** thickness, and **Round** or **Square** wire. **Flip direction** winds it the other way along the circle's axis. The dialog shows the total height.
+- Choose **Cut** instead of Join for a spiral groove, for example around a cylinder.
+- It warns you when the wire is thicker than the pitch (the turns would run into each other) or too thick for the circle.
+- New example: `--demo12`, a square-wire spring on a round base.
+
 ## v0.42.0
 
 **Trim, and outlines from separate lines**

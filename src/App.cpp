@@ -674,11 +674,13 @@ void App::setStandardView(int which) {
 
 void App::createFeature(int sketchId, int shapeId) {
     const Shape* circle = nullptr;
-    if (m_newFeatureType == FeatureType::Hole || m_newFeatureType == FeatureType::Thread) {
+    if (m_newFeatureType == FeatureType::Hole || m_newFeatureType == FeatureType::Thread || m_newFeatureType == FeatureType::Coil) {
         if (const Feature* sk = m_doc.find(sketchId))
             for (const Shape& s : sk->shapes)
                 if (s.id == shapeId && s.type == ShapeType::Circle) circle = &s;
-        if (!circle) { message(m_newFeatureType == FeatureType::Hole ? "Click a circle: the hole goes where the circle is" : "Click a circle: the thread gets its size and place"); return; }
+        if (!circle) { message(m_newFeatureType == FeatureType::Hole ? "Click a circle: the hole goes where the circle is"
+                               : m_newFeatureType == FeatureType::Coil ? "Click a circle: the coil winds around it"
+                                                                       : "Click a circle: the thread gets its size and place"); return; }
     }
     float holeD = circle ? circle->diameter : 0.0f;
     bool holeFlip = false;
@@ -719,6 +721,11 @@ void App::createFeature(int sketchId, int shapeId) {
         // Inside (nut) when the circle sits in solid material seen from above, outside (bolt) when there is a rod
         f.threadInside = false;
     }
+    if (f.type == FeatureType::Coil) {
+        f.coilWire  = std::clamp(std::round(holeD * 0.1f * 2) / 2, 0.5f, 4.0f);
+        f.pitch     = f.coilWire * 2.5f;
+        f.coilTurns = 5;
+    }
     if (f.type == FeatureType::Hole) {
         f.cut        = true;
         f.holeFlip   = holeFlip;
@@ -756,6 +763,16 @@ void App::focusMainField(const Feature& f) {
         std::snprintf(buf, sizeof(buf), "%g", f.move.x);
         m_fieldBuf   = buf;
         if (auto it = f.exprs.find("moveX"); it != f.exprs.end()) m_fieldBuf = it->second;
+        m_fieldFresh = true;
+        m_focusFrame = m_frame;
+        return;
+    }
+    if (f.type == FeatureType::Coil) {
+        m_focusField = 1;
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%g", f.coilTurns);
+        m_fieldBuf   = buf;
+        if (auto it = f.exprs.find("coilTurns"); it != f.exprs.end()) m_fieldBuf = it->second;
         m_fieldFresh = true;
         m_focusFrame = m_frame;
         return;

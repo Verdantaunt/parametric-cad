@@ -1154,6 +1154,8 @@ void App::drawToolbar() {
         bool threadOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Thread;
         if (tool(58, Icon::Thread, "Thread", "Thread\nA metric screw thread at a sketch circle:\noutside (bolt) on a rod, or inside (nut).", threadOn))
             startFeature(FeatureType::Thread);
+        bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
+        if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Mirror);
@@ -1467,7 +1469,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
         if (hover) {
             std::string tipBody;
@@ -1778,10 +1780,17 @@ void App::drawPropertiesBody(float x) {
                                           : m_newFeatureType == FeatureType::Loft ? "Loft"
                                           : m_newFeatureType == FeatureType::Hole ? "Hole"
                                           : m_newFeatureType == FeatureType::Thread ? "Thread"
+                                          : m_newFeatureType == FeatureType::Coil ? "Coil"
                                           : m_newFeatureType == FeatureType::Sweep ? "Sweep" : "Revolve");
         if (m_newFeatureType == FeatureType::Sweep) {
             panelText(m_loftFirstSketch < 0 ? "Click the shape to sweep (a closed shape)." : "Now click the path: a line, arcs or an outline in another sketch.", kText);
             panelText("Tip: draw the shape on a plane across the start of the path, e.g. the path on Top and a circle on Front at the path's first point.", kSubtle);
+            if (panelButton("Cancel")) enterModel();
+            break;
+        }
+        if (m_newFeatureType == FeatureType::Coil) {
+            panelText("Click a circle in a sketch. The coil winds around it, starting on the sketch.", kText);
+            panelText("Tip: for a spring, draw the circle on the Top plane. Set turns, pitch (rise per turn) and wire thickness after.", kSubtle);
             if (panelButton("Cancel")) enterModel();
             break;
         }
@@ -1965,6 +1974,16 @@ void App::drawPropertiesBody(float x) {
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+        } else if (f->type == FeatureType::Coil) {
+            panelNumber(1, "Turns", f->coilTurns);
+            panelNumber(2, "Pitch (mm per turn)", f->pitch);
+            panelNumber(3, "Wire (mm)", f->coilWire);
+            int sq = f->coilSquare ? 1 : 0;
+            if (panelToggle("Wire shape", "Round", "Square", sq)) { f->coilSquare = sq == 1; m_dirty = true; rebuild(); }
+            if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
+            std::string t = "Height " + fmt(f->pitch * f->coilTurns + f->coilWire) + " mm";
+            panelText(t.c_str(), kSubtle);
+            panelText("Cut makes a spiral groove instead. Printed springs work best with square wire and a pitch of 2-3 times the wire.", kSubtle);
         } else if (f->type == FeatureType::Thread) {
             const Feature* sk = m_doc.find(f->sketchId);
             float dia = 0;
@@ -2345,6 +2364,9 @@ void App::drawPropertiesBody(float x) {
             const char* axes[3] = {"X", "Y", "Z"};
             std::string t = "Split Body" + std::to_string(std::max(1, f->body)) + " across " + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm" +
                             (f->combineOp == 0 ? ", other half to Body" + std::to_string(f->sourceId) : std::string(", other half removed"));
+            panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Coil) {
+            std::string t = "Coil, " + fmt(f->coilTurns) + " turns, pitch " + fmt(f->pitch) + " mm, " + (f->coilSquare ? "square " : "round ") + fmt(f->coilWire) + " mm wire";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::PressPull) {
             std::string t = std::string(f->distance >= 0 ? "Pull a face of Body" : "Push a face of Body") + std::to_string(std::max(1, f->body)) + " " + fmt(std::fabs(f->distance)) + " mm";

@@ -558,6 +558,17 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(16.5f, 5.5f, 1, 0.4f);
         break;
     }
+    case Icon::Coil: {
+        // a spring seen from the side: slanted loops, the front strokes in blue
+        Pen b = p; b.c = blue;
+        for (int k = 0; k < 4; k++) {
+            float y = 5 + k * 4;
+            p.line(6, y + 2, 18, y);
+            b.line(18, y, 6, y + 4);
+        }
+        p.line(6, 21, 18, 21);
+        break;
+    }
     case Icon::Trim: {
         // two crossing lines, one end beyond the crossing cut away (dashed, blue scissors cut)
         p.line(3, 20, 21, 4);

@@ -349,5 +349,26 @@ Document makeDemo(int n) {
         e1.sketchId = s1.id; e1.shapeId = biggest; e1.distance = 6;
         doc.features.push_back(e1);
     }
+    if (n == 12) {
+        // A spring standing on a round base: a disc, then a square-wire coil on its top face.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {0, 0}, 30));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Base";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 3;
+        doc.features.push_back(e1);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 3, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.hidden = true; s2.attachFeature = e1.id;
+        s2.shapes.push_back(makeCircle(s2.nextShapeId++, {0, 0}, 22));
+        doc.features.push_back(s2);
+        Feature c;
+        c.id = doc.nextId++; c.type = FeatureType::Coil; c.name = "Coil1"; c.sketchId = s2.id; c.shapeId = 1;
+        c.coilTurns = 6; c.pitch = 5; c.coilWire = 2; c.coilSquare = true;
+        doc.features.push_back(c);
+    }
     return doc;
 }
