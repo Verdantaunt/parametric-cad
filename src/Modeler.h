@@ -46,6 +46,10 @@ std::vector<Triangle3> layoutForPrint(const BuildResult& r, float gap = 5, float
 // isn't lying on the bed, the lowest level of the part)? overhangArea adds up those triangles.
 bool   isOverhang(const Triangle3& t, float angle, float bedY);
 double overhangArea(const BuildResult& r, float angle);
+// The way up that needs the least support for one body: tries each big flat face (and the six sides)
+// face down, scores support area minus half the area resting on the bed. Returns the direction that
+// should point down (0, -1, 0 = as it is now), and the support area as it is and that way down.
+Vector3 bestWayDown(const BuildResult& r, int body, float angle, double& supportNow, double& supportBest);
 // Wall thickness for 3D printing: for every triangle, how far it is straight through the material to the
 // next surface (from the triangle's middle, against its normal). Values over maxDist come back as maxDist.
 std::vector<float> wallThickness(const BuildResult& r, float maxDist);

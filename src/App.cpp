@@ -1234,6 +1234,32 @@ void App::startLayFlat() {
     m_focusField      = -1;
 }
 
+void App::bestWayUp() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.empty) { message("Make a solid first"); return; }
+    int body = currentBody();
+    double now = 0, best = 0;
+    Vector3 down = bestWayDown(m_build, body, m_overhangAngle, now, best);
+    if (down.y < -0.999f) {
+        message("It is already the best way up (" + std::to_string((int)std::lround(now)) + " mm\xC2\xB2 needs support)");
+        return;
+    }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id    = m_doc.nextId++;
+    f.type  = FeatureType::LayFlat;
+    f.name  = "Best way up";
+    f.body  = body;
+    f.angle = 0;
+    f.edges = {{{0, 0, 0}, {0, 0, 0}, down, {0, 0, 0}, false}};
+    addFeature(f);
+    rebuild();
+    m_selectedFeature = f.id;
+    message("Turned for printing: support " + std::to_string((int)std::lround(now)) + " -> " + std::to_string((int)std::lround(best)) +
+            " mm\xC2\xB2. Undo or delete \"Best way up\" to turn it back.");
+}
+
 // Press pull: click a flat face, then type how far to pull it out (or push it in, below 0).
 void App::startPressPull() {
     if (m_mode == Mode::EditFeature) finishFeature(true);

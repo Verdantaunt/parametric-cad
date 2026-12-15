@@ -933,7 +933,7 @@ void App::drawOverhangPanel() {
     if (!m_overhang) return;
     // area that needs support, for the read-out
     double area = overhangArea(m_build, m_overhangAngle);
-    float w = 470, h = 40;
+    float w = 600, h = 40;
     float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;
     if (!theme.navBar) y += 46;
     if (m_section) y -= h + 6;  // sit above the section bar
@@ -950,6 +950,7 @@ void App::drawOverhangPanel() {
     uiDrawText("\xC2\xB0", (int)(bx + 100), (int)y + 11, 16, kSubtle);
     std::string t = area < 0.5 ? std::string("no support needed") : fmt((float)std::round(area)) + " mm\xC2\xB2 needs support";
     uiDrawText(t.c_str(), (int)(bx + 116), (int)y + 12, 15, area < 0.5 ? kText : Color{236, 140, 40, 255});
+    if (button({x + w - 132, y + 8, 98, 24}, "Best way up", false, !m_build.empty)) bestWayUp();
     if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_overhang = false;
 }
 

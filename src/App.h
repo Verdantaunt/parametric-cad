@@ -375,6 +375,7 @@ private:
     int             m_buildCount = 0;         // goes up on every rebuild
     void            drawThinPanel();
     void            drawExplodePanel();
+    void            bestWayUp();             // adds a Lay flat that turns the body the way needing least support
     bool            m_explodeOn = false;     // exploded view: bodies pushed apart from the middle (view only)
     float           m_explode = 0.5f;        // how far, 0..1
     bool            m_explodeDrag = false;

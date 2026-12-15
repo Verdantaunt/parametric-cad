@@ -4,6 +4,12 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.9.0
+
+- **Best way up** (button in the Overhang bar, INSPECT > Overhang): tries every big flat face and the six
+  sides face down, and turns the body the way that needs the least support (and rests most on the bed).
+  It adds a normal *Lay flat* step called "Best way up", so undo or delete it to turn the part back.
+
 ## v1.8.0
 
 - **Exploded view** (new button in the bottom view bar): pushes the bodies apart from the middle so you

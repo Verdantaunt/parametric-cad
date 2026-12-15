@@ -197,6 +197,7 @@ Change any number later and everything after it rebuilds.
 - [x] v1.6: drag arrow for extrude distance
 - [x] v1.7: trace a picture into sketch outlines
 - [x] v1.8: exploded view
+- [x] v1.9: best way up for printing
 - [ ] Slicer
 
 ## Making a new release

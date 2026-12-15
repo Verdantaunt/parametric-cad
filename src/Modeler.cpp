@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <tuple>
 #include <map>
 
 using manifold::CrossSection;
@@ -1554,6 +1555,56 @@ bool isOverhang(const Triangle3& t, float angle, float bedY) {
     if (t.normal.y >= limit) return false;
     float bed = bedY + 0.01f;
     return !(t.a.y < bed && t.b.y < bed && t.c.y < bed);
+}
+
+Vector3 bestWayDown(const BuildResult& r, int body, float angle, double& supportNow, double& supportBest) {
+    std::vector<const Triangle3*> tris;
+    for (size_t i = 0; i < r.bodyIds.size(); i++)
+        if (r.bodyIds[i] == body || (body <= 0 && i == 0))
+            for (size_t t = r.bodyTris[i].first; t < r.bodyTris[i].second; t++) tris.push_back(&r.tris[t]);
+    supportNow = supportBest = 0;
+    if (tris.empty()) return {0, -1, 0};
+    // candidate directions: the six sides, plus every flat face bigger than 2% of the surface
+    std::map<std::tuple<int, int, int>, std::pair<Vector3, double>> faces;
+    double total = 0;
+    for (const Triangle3* t : tris) {
+        double a = 0.5 * Vector3Length(Vector3CrossProduct(Vector3Subtract(t->b, t->a), Vector3Subtract(t->c, t->a)));
+        total += a;
+        auto key = std::make_tuple((int)std::lround(t->normal.x * 50), (int)std::lround(t->normal.y * 50), (int)std::lround(t->normal.z * 50));
+        auto& e = faces[key];
+        e.first = Vector3Add(e.first, Vector3Scale(t->normal, (float)a));
+        e.second += a;
+    }
+    std::vector<Vector3> dirs = {{0, -1, 0}, {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (auto& [k, e] : faces)
+        if (e.second > 0.02 * total && Vector3Length(e.first) > 1e-6f) dirs.push_back(Vector3Normalize(e.first));
+    float limit = -std::sin(std::clamp(angle, 0.0f, 89.0f) * DEG2RAD);
+    auto score = [&](Vector3 down, double& support) {
+        Quaternion q = QuaternionFromVector3ToVector3(down, {0, -1, 0});
+        float bed = 1e30f;
+        for (const Triangle3* t : tris)
+            for (Vector3 v : {t->a, t->b, t->c}) bed = std::min(bed, Vector3RotateByQuaternion(v, q).y);
+        double sup = 0, contact = 0;
+        for (const Triangle3* t : tris) {
+            Vector3 n = Vector3RotateByQuaternion(t->normal, q);
+            if (n.y >= limit) continue;
+            double a = 0.5 * Vector3Length(Vector3CrossProduct(Vector3Subtract(t->b, t->a), Vector3Subtract(t->c, t->a)));
+            bool onBed = true;
+            for (Vector3 v : {t->a, t->b, t->c}) onBed = onBed && Vector3RotateByQuaternion(v, q).y < bed + 0.01f;
+            if (onBed) contact += a; else sup += a;
+        }
+        support = sup;
+        return sup - 0.5 * contact;
+    };
+    double best = 1e300;
+    Vector3 bestDir = {0, -1, 0};
+    for (size_t i = 0; i < dirs.size(); i++) {
+        double sup;
+        double sc = score(dirs[i], sup);
+        if (i == 0) supportNow = sup;
+        if (sc < best - 1e-6) { best = sc; bestDir = dirs[i]; supportBest = sup; }
+    }
+    return bestDir;
 }
 
 double overhangArea(const BuildResult& r, float angle) {

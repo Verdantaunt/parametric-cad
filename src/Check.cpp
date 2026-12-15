@@ -1119,6 +1119,42 @@ int checkTrace() {
     return ok ? 0 : 1;
 }
 
+// Best way up: a T standing on its stem (a 40 x 40 x 5 plate on a 10 x 10 x 20 stem) needs 1500 mm2 of
+// support under the plate; upside down, plate on the bed, it needs none.
+int checkBestWayUp() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Stem"; s1.plane = topPlane(); s1.planeName = "Top";
+    s1.shapes = {makeRect(1, {-5, -5}, 10, 10, 0)};
+    doc.features.push_back(s1);
+    Feature e1;
+    e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Stem"; e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 20;
+    doc.features.push_back(e1);
+    Feature s2 = s1;
+    s2.id = doc.nextId++; s2.name = "Plate"; s2.plane.origin = {0, 20, 0}; s2.planeOffset = 20;
+    s2.shapes = {makeRect(1, {-20, -20}, 40, 40, 0)};
+    doc.features.push_back(s2);
+    Feature e2 = e1;
+    e2.id = doc.nextId++; e2.name = "Plate"; e2.sketchId = s2.id; e2.distance = 5;
+    doc.features.push_back(e2);
+    BuildResult r = buildModel(doc);
+    double now = 0, best = 0;
+    Vector3 down = bestWayDown(r, 1, 45, now, best);
+    Feature lf;
+    lf.id = doc.nextId++; lf.type = FeatureType::LayFlat; lf.name = "Best way up"; lf.body = 1;
+    lf.edges = {{{0, 0, 0}, {0, 0, 0}, down, {0, 0, 0}, false}};
+    doc.features.push_back(lf);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    BuildResult r2 = buildModel(back);
+    double after = overhangArea(r2, 45);
+    bool ok = std::fabs(now - 1500) < 5 && best < 1 && down.y > 0.99f && after < 1;
+    std::printf("%s %-24s support %.0f -> %.0f mm2 (want 1500 -> 0), down (%.2f, %.2f, %.2f), rebuilt %.0f\n", ok ? "ok  " : "FAIL",
+                "best-way-up", now, best, down.x, down.y, down.z, after);
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1651,6 +1687,7 @@ int runCheck(int argc, char** argv) {
     failures += checkPrintLayout();
     failures += checkHull();
     failures += checkTrace();
+    failures += checkBestWayUp();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();
