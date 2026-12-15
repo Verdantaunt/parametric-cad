@@ -480,6 +480,8 @@ Document makeDemo(int n) {
         Shape t;
         t.id = s1.nextShapeId++; t.type = ShapeType::Text; t.text = "PARAMETRIC  CAD  *  2026  *"; t.h = 6;
         t.sourceShape = ring.id;
+        t.closed = true;  // letters on the inside, round the lower half, so they read from the front
+        t.w = 72;
         s1.shapes.push_back(t);
         Shape mid;
         mid.id = s1.nextShapeId++; mid.type = ShapeType::Text; mid.text = "77"; mid.h = 18; mid.pos = {-9, -6};

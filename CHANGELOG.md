@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.80.0
+
+**Save a picture of the part**
+
+- MAKE drop-down list: **Picture (PNG)** saves the part as it is in view, without the toolbars and panels, at twice the window's size with smooth edges. Handy to show a design to someone or post it.
+- Uses the current view, colours, theme, grid, x-ray and section settings.
+- Demo 17 (the coin) now has its lettering readable from the front.
+
 ## v0.79.0
 
 **Box with lid**

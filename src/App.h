@@ -84,6 +84,8 @@ private:
     void exportStl();
     void exportStlPerBody(const std::string& path = "");
     void export3mf();
+    void exportPicture();                          // asks for a file, the picture is made at the next frame
+    bool renderPicture(const std::string& path);   // the part as it is in view, without the panels, as PNG
     void importSvg(const std::string& path);
     void exportDxf(const std::string& path);
     void chooseFont(int shapeId, const std::string& path = "");  // a .ttf/.otf for a text shape
@@ -386,5 +388,6 @@ private:
     double      m_messageTime = -100;
     int         m_frame = 0;
     std::string m_screenshot;
+    std::string m_picturePending;  // a picture to render at the start of the next frame
     std::string m_scriptExport;
 };

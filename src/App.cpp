@@ -93,14 +93,16 @@ static void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shade
 // ---------------------------------------------------------------------------
 App::App(int argc, char** argv) {
     int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
-    int themeArg = -1, editArg = 0;
+    int themeArg = -1, editArg = 0, viewArg = -1;
     std::string openPath;
     bool forceAutosave = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strncmp(argv[i], "--demo", 6)) demoNo = argv[i][6] ? std::atoi(argv[i] + 6) : 1;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
+        else if (!std::strcmp(argv[i], "--picture") && i + 1 < argc) m_picturePending = argv[++i];  // tests: save a picture
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
+        else if (!std::strcmp(argv[i], "--view") && i + 1 < argc) viewArg = std::atoi(argv[++i]);  // screenshots: 0-3 like the keys
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
         else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
@@ -150,6 +152,7 @@ App::App(int argc, char** argv) {
     if (m_autosaveOn && openPath.empty() && !demoNo) recoverAutosave();
     rebuild();
     if (!m_build.empty) fitView();
+    if (viewArg >= 0) setStandardView(viewArg);
     updateTitle();
     // --edit N: open feature number N (1 = first) for editing, handy for screenshots
     if (editArg > 0 && editArg <= (int)m_doc.features.size()) {
@@ -601,6 +604,19 @@ void App::export3mf() {
     if (path.empty()) return;
     if (write3mf(path, mfBodies())) message("Exported " + path);
     else message("Could not write " + path);
+}
+
+void App::exportPicture() {
+    if (m_build.tris.empty()) { message("Nothing to take a picture of yet"); return; }
+    std::string def = "part.png";
+    if (!m_path.empty()) {
+        size_t slash = m_path.find_last_of("/\\");
+        std::string name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
+        size_t dot = name.find_last_of('.');
+        def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".png";
+    }
+    std::string path = saveFileDialog("PNG picture", "png", def);
+    if (!path.empty()) m_picturePending = path;
 }
 
 void App::exportStl() {

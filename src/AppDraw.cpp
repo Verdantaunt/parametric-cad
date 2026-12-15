@@ -1408,6 +1408,7 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer.", false, !m_build.empty)) exportStl();
         if (listTool(79, Icon::Export, "STL, one file per body", false, m_build.bodyIds.size() > 1)) exportStlPerBody();
+        if (listTool(94, Icon::Paint, "Picture (PNG)", false, !m_build.empty)) exportPicture();
         if (tool(57, Icon::Export, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.", false, !m_build.empty)) export3mf();
         groupEnd(g, "MAKE");
     }
@@ -3067,6 +3068,31 @@ void App::drawStatus() {
     }
 }
 
+// The part as it is in view, twice the window's size, without panels, toolbars or the view cube:
+// for showing a design to someone. Rendered off screen at 4x and shrunk to 2x for smooth edges.
+bool App::renderPicture(const std::string& path) {
+    int W = GetScreenWidth() * 2, H = GetScreenHeight() * 2;
+    RenderTexture2D rt = LoadRenderTexture(W * 2, H * 2);
+    if (rt.id == 0) return false;
+    BeginTextureMode(rt);
+    ClearBackground(col::bgTop);
+    DrawRectangleGradientV(0, 0, W * 2, H * 2, col::bgTop, col::bgBottom);
+    Vector3 cam = m_orbit.camera().position;
+    SetShaderValue(m_shader, m_viewPosLoc, &cam, SHADER_UNIFORM_VEC3);
+    BeginMode3D(m_orbit.camera());
+    if (m_showGrid) drawGrid(topPlane(), 200, false);
+    drawPart();
+    EndMode3D();
+    EndTextureMode();
+    Image img = LoadImageFromTexture(rt.texture);
+    UnloadRenderTexture(rt);
+    ImageFlipVertical(&img);
+    ImageResize(&img, W, H);
+    bool ok = ExportImage(img, path.c_str());
+    UnloadImage(img);
+    return ok;
+}
+
 void App::draw() {
     m_tipId = -1;
     // An open menu sits on top of everything, so it gets the click before the widgets under it.
@@ -3079,6 +3105,12 @@ void App::draw() {
         }
         m_mouseUsed = true;
         m_menuClickTaken = true;
+    }
+    if (!m_picturePending.empty() && m_frame >= 3) {
+        std::string path = m_picturePending;
+        m_picturePending.clear();
+        if (renderPicture(path)) message("Saved picture " + path);
+        else message("Could not write " + path);
     }
     drawViewCube();  // renders into its own texture, before the main frame
     BeginDrawing();
