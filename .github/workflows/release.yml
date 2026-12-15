@@ -73,10 +73,13 @@ jobs:
           exit 1
 
       - name: Build
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
         run: |
           cmake -S . -B build-win \
             -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake \
             -DCMAKE_BUILD_TYPE=Release \
+            -DPCAD_VERSION="$VERSION" \
             -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++ -mwindows"
           cmake --build build-win -j4
           x86_64-w64-mingw32-strip build-win/ParametricCAD.exe

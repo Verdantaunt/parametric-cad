@@ -127,6 +127,8 @@ App::App(int argc, char** argv) {
     float camYaw = 0, camPitch = 0, camZoom = 1;
     std::string openPath;
     bool forceAutosave = false;
+    int fakeUpdate = -1;
+    std::string fakeTag;
     for (int i = 1; i < argc; i++) {
         if (!std::strncmp(argv[i], "--demo", 6)) demoNo = argv[i][6] ? std::atoi(argv[i] + 6) : 1;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
@@ -168,6 +170,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) m_scriptTrace = argv[++i];
         else if (!std::strcmp(argv[i], "--canvas") && i + 1 < argc) m_scriptCanvas = argv[++i];
         else if (!std::strcmp(argv[i], "--autosave")) forceAutosave = true;  // testing
+        else if (!std::strcmp(argv[i], "--fake-update") && i + 2 < argc) { fakeUpdate = std::atoi(argv[++i]); fakeTag = argv[++i]; }  // screenshots
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
     }
     // Only a normal start (no test flags) keeps an autosave copy, and only if it isn't switched off in Settings
@@ -236,6 +239,18 @@ App::App(int argc, char** argv) {
             if (!line.empty() && m_recent.size() < 8) m_recent.push_back(line);
     }
     if (m_autosaveOn && openPath.empty() && !demoNo) recoverAutosave();
+    // Updates: tidy up after one, then (on a normal start) look for the next in the background
+    m_updater.loadToken();
+    if (upd::Updater::cleanUpAfterUpdate()) message(std::string("Updated to ") + upd::currentVersion() + ". See what's new in Settings > Updates.");
+    if (fakeUpdate >= 0) {
+        m_updater.fake((upd::State)fakeUpdate, fakeTag,
+                       "- **Motion study.** Hinges swing, gravity pulls, parts stop when they touch.\n"
+                       "- **Updates from GitHub**: the program finds and installs new versions itself.\n"
+                       "  - nested detail that is left out\n- New logo.");
+        m_updateSeen = (upd::State)fakeUpdate;
+    } else if (m_autosaveAllowed && m_updateCheckOnStart) {
+        m_updater.check();
+    }
     rebuild();
     if (!m_build.empty) fitView();
     if (viewArg >= 0) setStandardView(viewArg);
@@ -265,11 +280,12 @@ App::~App() {
 
 void App::run() {
     while (true) {
-        if (WindowShouldClose()) {
-            if (m_dirty && askSaveChanges()) saveDocument(false);
+        if (WindowShouldClose() || m_quitRequested) {
+            if (m_dirty && !m_quitRequested && askSaveChanges()) saveDocument(false);
             clearAutosave();  // closed on purpose: nothing to recover next time
             break;
         }
+        updateUpdater();
         if (m_autosaveOn && GetTime() - m_lastAutosave > 60.0 * std::max(1, m_autosaveMinutes)) autosave();
         if (!m_scriptMesh.empty() && m_frame == 1) {  // testing: import a mesh as a body
             startImport(m_scriptMesh);
@@ -477,6 +493,7 @@ void App::loadSettings() {
         else if (key == "material") m_material = std::clamp((int)v, 0, 3);
         else if (key == "infill") m_infill = std::clamp(v, 0.0f, 100.0f);
         else if (key == "versions") m_versionOnSave = v != 0;
+        else if (key == "updatecheck") m_updateCheckOnStart = v != 0;
     }
 }
 
@@ -492,7 +509,8 @@ void App::saveSettings() const {
         << "start " << (m_showStart ? 1 : 0) << "\n"
         << "material " << m_material << "\n"
         << "infill " << m_infill << "\n"
-        << "versions " << (m_versionOnSave ? 1 : 0) << "\n";
+        << "versions " << (m_versionOnSave ? 1 : 0) << "\n"
+        << "updatecheck " << (m_updateCheckOnStart ? 1 : 0) << "\n";
 }
 
 void App::resetSettings() {
@@ -507,6 +525,7 @@ void App::resetSettings() {
     m_material = 0;
     m_infill = 20;
     m_versionOnSave = true;
+    m_updateCheckOnStart = true;
     saveSettings();
     if (ui::currentTheme() != 0) pickTheme(0);
     setUiScale(0);
@@ -3639,4 +3658,30 @@ void App::frame() {
         handleViewportClick();
     }
     draw();
+}
+
+// ---------------------------------------------------------------------------
+// Updates: the updater works in the background; here we only tell the user what it found.
+// ---------------------------------------------------------------------------
+void App::updateUpdater() {
+    upd::State s = m_updater.state();
+    if (s == m_updateSeen) return;
+    m_updateSeen = s;
+    upd::Release r = m_updater.release();
+    if (s == upd::State::Available)
+        message("ParametricCAD " + r.tag + " is out. Click Update at the top right (or Settings > Updates).");
+    else if (s == upd::State::Ready)
+        message(r.tag + " is downloaded. Restart to use it: Settings > Updates > Restart now.");
+    else if (s == upd::State::Failed && m_settingsOpen && m_settingsTab == 4)
+        message("Update: " + m_updater.error());
+}
+
+void App::restartForUpdate() {
+    if (m_updater.state() != upd::State::Ready) return;
+    if (m_dirty && askSaveChanges()) {
+        saveDocument(false);
+        if (m_dirty) return;  // saving was cancelled or went wrong: stay
+    }
+    if (m_updater.installAndRestart(m_path)) m_quitRequested = true;
+    else message("Update: " + m_updater.error());
 }

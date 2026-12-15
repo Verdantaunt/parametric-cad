@@ -20,6 +20,29 @@ Every part below is a built-in example: open it from **Examples** in the start p
 Grab `ParametricCAD.exe` from the [latest release](https://github.com/Verdantaunt/parametric-cad/releases/latest) and double-click it.
 No install needed. If Windows SmartScreen complains, click **More info → Run anyway** (the exe isn't signed).
 
+### Updates
+
+From v1.15.0 the program updates itself. On start it looks for a newer release on GitHub; when there is one, a blue
+**Update** button shows at the top right. Click it, wait for the download, then **Restart now**. Your designs and
+settings are not touched. Everything is also in **Settings > Updates** (gear, or Ctrl + ,), where you can switch the
+check at start off and look by hand with **Check now**.
+
+Keep `ParametricCAD.exe` in a folder you can write to (Documents, Desktop, your own Programs folder), not in
+`C:\Program Files`, or the new version can't be put in place.
+
+**While the repository is private**, GitHub only answers with a token. Make one once:
+
+1. Open [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new)
+   (Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token).
+2. Name: `ParametricCAD updates`. Expiration: as long as you like (up to a year; make a new one when it runs out).
+3. Repository access: **Only select repositories** > `parametric-cad`.
+4. Permissions > Repository permissions > **Contents: Read-only**. Nothing else.
+5. **Generate token** and copy it (`github_pat_...`).
+6. In the program: Settings > Updates > **Paste token**.
+
+The token is saved in `github-token.txt` next to the exe and only sent to `api.github.com`. It can only read this
+repository. **Remove token** deletes it; if the repo becomes public, no token is needed at all.
+
 ## How to use it
 
 Everything is in millimetres. Your part is built from a **timeline** (bottom strip): sketches, and the extrudes/revolves made from them.

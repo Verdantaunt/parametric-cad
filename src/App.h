@@ -10,6 +10,7 @@
 #include "raylib.h"
 #include "Ui.h"
 #include "VersionStore.h"
+#include "Updater.h"
 
 #include <map>
 #include <set>
@@ -368,6 +369,14 @@ private:
     bool            m_autosaveAllowed = false; // a normal start (not a test run)
     int             m_autosaveMinutes = 1;     // 0 = off
     bool            m_showStart = true;        // the start panel on an empty design
+    // Updates from GitHub releases (Settings > Updates, and a button in the app bar when one is out)
+    upd::Updater    m_updater;
+    bool            m_updateCheckOnStart = true;  // look for a new version on a normal start
+    upd::State      m_updateSeen = upd::State::Idle;  // to tell the user once when the state changes
+    bool            m_quitRequested = false;   // restarting into a new version
+    void            updateUpdater();           // every frame: report what the updater found
+    void            restartForUpdate();
+    void            drawUpdatesPage(float x, float cx, float cy, float cw, float rowH);
     void            drawSettingsPanel();
     void            loadSettings();
     void            saveSettings() const;

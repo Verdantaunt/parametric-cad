@@ -10,6 +10,7 @@
 #include "Motion.h"
 #include "StlExport.h"
 #include "VersionStore.h"
+#include "Updater.h"
 #include "raylib.h"
 #include "raymath.h"
 
@@ -1691,6 +1692,29 @@ int checkAllEdges() {
     return ok ? 0 : 1;
 }
 
+// Updates: version order and reading GitHub's release answer (no network here)
+int checkUpdater() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const char* what) { if (!ok) bad.push_back(what); };
+    want(upd::compareVersions("v1.15.0", "v1.14.2") > 0, "1.15 > 1.14.2");
+    want(upd::compareVersions("v1.9.0", "v1.10.0") < 0, "1.9 < 1.10");
+    want(upd::compareVersions("v2.0", "2.0.0") == 0, "v2.0 == 2.0.0");
+    want(upd::compareVersions("v0.1.0", "dev") > 0, "any release > dev");
+    want(upd::compareVersions("dev", "dev") == 0, "dev == dev");
+    upd::Release r;
+    std::string err;
+    std::string json = R"({"tag_name":"v1.15.0","body":"## Hi\n- **Motion** study\n  - nested\n- Logo",
+        "assets":[{"name":"notes.txt","url":"x","size":3},{"name":"ParametricCAD.exe","url":"https://api.github.com/repos/a/b/releases/assets/7","size":1234}]})";
+    want(upd::parseRelease(json, r, err) && r.tag == "v1.15.0" && r.size == 1234 && r.assetUrl.find("/assets/7") != std::string::npos, "parse release");
+    want(upd::shortNotes(r.notes, 5) == "Hi\n- Motion study\n- Logo\n", "short notes");
+    want(!upd::parseRelease(R"({"message":"Not Found"})", r, err) && err.find("Not Found") != std::string::npos, "404 answer");
+    want(!upd::parseRelease(R"({"tag_name":"v1","assets":[]})", r, err), "release without exe");
+    want(!upd::parseRelease("<html>", r, err), "not json");
+    bool ok = bad.empty();
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "updater", ok ? "versions, release answer" : bad[0].c_str());
+    return ok ? 0 : 1;
+}
+
 // Version history: save versions, branches, restore, and sync to a second folder (a stand-in for a server)
 int checkVersionHistory() {
     namespace fs = std::filesystem;
@@ -1909,6 +1933,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSuppress();
     failures += checkAllEdges();
     failures += checkVersionHistory();
+    failures += checkUpdater();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }
