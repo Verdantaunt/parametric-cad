@@ -558,6 +558,20 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(16.5f, 5.5f, 1, 0.4f);
         break;
     }
+    case Icon::Honeycomb: {
+        // three hexagons in a cluster, one in blue
+        auto hex = [](const Pen& q, float cx, float cy, float r) {
+            for (int k = 0; k < 6; k++) {
+                float a0 = PI / 2 + k * PI / 3, a1 = a0 + PI / 3;
+                q.line(cx + r * std::cos(a0), cy + r * std::sin(a0), cx + r * std::cos(a1), cy + r * std::sin(a1));
+            }
+        };
+        hex(p, 7.5f, 8, 4.5f);
+        hex(p, 16.5f, 8, 4.5f);
+        Pen b = p; b.c = blue;
+        hex(b, 12, 16, 4.5f);
+        break;
+    }
     case Icon::Extend: {
         // a wall on the right, a line running up to it, the added bit in blue with an arrow
         p.line(20, 3, 20, 21);

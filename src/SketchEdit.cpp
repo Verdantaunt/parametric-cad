@@ -639,3 +639,67 @@ bool nearestOnCurve(const Feature& sketch, Vector2 p, float tol, Vector2& out) {
         }
     return found;
 }
+
+// --- Honeycomb -----------------------------------------------------------------------------------
+
+std::vector<Shape> honeycomb(const Feature& sketch, int shapeId, float cell, float wall, float margin, std::string& error) {
+    std::vector<Shape> out;
+    Polygon2 outer;
+    std::vector<Polygon2> holes;
+    if (!regionFor(sketch, shapeId, outer, holes)) { error = "Select a closed shape to fill"; return out; }
+    if (cell < 1) { error = "Make the cells at least 1 mm"; return out; }
+    if (wall < 0.2f || wall > cell * 0.8f) { error = "The wall must be between 0.2 mm and most of the cell size"; return out; }
+    float flat = cell - wall;           // across the flats of one hexagon
+    float R = flat / std::sqrt(3.0f);   // centre to corner
+    float lo_x = 1e30f, lo_y = 1e30f, hi_x = -1e30f, hi_y = -1e30f;
+    for (Vector2 p : outer) { lo_x = std::min(lo_x, p.x); hi_x = std::max(hi_x, p.x); lo_y = std::min(lo_y, p.y); hi_y = std::max(hi_y, p.y); }
+    Vector2 mid = {(lo_x + hi_x) / 2, (lo_y + hi_y) / 2};
+    float dy = cell * std::sqrt(3.0f) / 2;
+    int nx = (int)std::ceil((hi_x - lo_x) / cell / 2) + 2, ny = (int)std::ceil((hi_y - lo_y) / dy / 2) + 2;
+    if ((size_t)nx * ny > 40000) { error = "That would be too many cells: make them bigger"; return out; }
+    auto distToLoop = [](Vector2 p, const Polygon2& l) {
+        float best = 1e30f;
+        for (size_t k = 0; k < l.size(); k++) {
+            Vector2 a = l[k], ab = Vector2Subtract(l[(k + 1) % l.size()], a);
+            float t = Clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-12f), 0, 1);
+            best = std::min(best, Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))));
+        }
+        return best;
+    };
+    // try a few ways of laying the grid over the shape (symmetric ones first), keep the one that fits most cells
+    std::vector<Shape> best;
+    for (int variant = 0; variant < 4; variant++) {
+    out.clear();
+    float yOff = (variant & 1) ? dy / 2 : 0;
+    bool symmetric = variant < 2;
+    for (int j = -ny; j <= ny; j++)
+        for (int i = -nx; i <= nx; i++) {
+            float xs = symmetric ? ((j & 1) ? cell / 4 : -cell / 4) : ((j & 1) ? cell / 2 : 0);
+            Vector2 c = {mid.x + i * cell + xs, mid.y + j * dy + yOff};
+            if (c.x < lo_x - cell || c.x > hi_x + cell || c.y < lo_y - cell || c.y > hi_y + cell) continue;
+            Polygon2 hex;
+            for (int k = 0; k < 6; k++) hex.push_back({c.x + R * std::cos(PI / 2 + k * PI / 3), c.y + R * std::sin(PI / 2 + k * PI / 3)});
+            bool ok = true;
+            for (Vector2 p : hex)
+                if (!pointInPolygon(p, outer) || distToLoop(p, outer) < margin) { ok = false; break; }
+            for (size_t h = 0; ok && h < holes.size(); h++) {
+                for (Vector2 p : hex)
+                    if (pointInPolygon(p, holes[h]) || distToLoop(p, holes[h]) < margin) { ok = false; break; }
+                for (size_t k = 0; ok && k < holes[h].size(); k++)  // a small hole inside the hexagon
+                    if (pointInPolygon(holes[h][k], hex) || distToLoop(holes[h][k], hex) < margin) ok = false;
+            }
+            for (size_t k = 0; ok && k < outer.size(); k++)  // a spike of the outline poking into it
+                if (pointInPolygon(outer[k], hex)) ok = false;
+            if (!ok) continue;
+            Shape s;
+            s.type = ShapeType::Polygon;
+            s.pos = c;
+            s.diameter = 2 * R;
+            s.sides = 6;
+            out.push_back(s);
+        }
+    if (out.size() > best.size()) best = out;
+    }
+    if (best.empty()) error = "No cells fit: make them smaller or the margin narrower";
+    return best;
+}

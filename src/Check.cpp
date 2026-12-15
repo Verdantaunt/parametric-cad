@@ -537,6 +537,32 @@ int checkExtend() {
     return ok ? 0 : 1;
 }
 
+// Honeycomb: fill a 100 x 60 plate with 10 mm cells, extrude it 3 mm; the cells become holes.
+int checkHoneycomb() {
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+    sk.shapes = {makeRect(1, {0, 0}, 100, 60)};
+    sk.nextShapeId = 2;
+    std::string err;
+    std::vector<Shape> cells = honeycomb(sk, 1, 10, 2, 3, err);
+    for (Shape c : cells) { c.id = sk.nextShapeId++; sk.shapes.push_back(c); }
+    doc.features.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = sk.id; e.shapeId = 1; e.distance = 3;
+    doc.features.push_back(e);
+    Stats st = measure(doc);
+    float R = 8 / std::sqrt(3.0f);
+    double want = (6000 - cells.size() * 1.5 * std::sqrt(3.0) * R * R) * 3;
+    bool inside = true;
+    for (const Shape& c : cells)
+        for (Vector2 p : shapeOutline(c))
+            if (p.x < 3 - 1e-3f || p.x > 97 + 1e-3f || p.y < 3 - 1e-3f || p.y > 57 + 1e-3f) inside = false;
+    bool ok = err.empty() && cells.size() > 30 && inside && std::fabs(st.volume - want) < 1 && st.openEdges == 0;
+    std::printf("%s %-24s %zu cells, %.1f mm3 (want %.1f)%s\n", ok ? "ok  " : "FAIL", "honeycomb", cells.size(), st.volume, want, err.empty() ? "" : (" - " + err).c_str());
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -640,6 +666,7 @@ int runCheck(int argc, char** argv) {
     failures += checkCoil();
     failures += checkDxf();
     failures += checkExtend();
+    failures += checkHoneycomb();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

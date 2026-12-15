@@ -1495,6 +1495,26 @@ void App::applySketchPattern() {
     rebuild();
 }
 
+void App::applyHoneycomb() {
+    Feature* sk = currentSketch();
+    if (!sk) return;
+    std::string err;
+    std::vector<Shape> cells = honeycomb(*sk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err);
+    if (!err.empty()) { message(err); return; }
+    beginChange();
+    sk = currentSketch();
+    for (Shape c : cells) {
+        c.id = sk->nextShapeId++;
+        sk->shapes.push_back(c);
+    }
+    m_selectedShape = m_hcSource;
+    m_tool = SketchTool::Select;
+    m_hcSource = -1;
+    m_dirty = true;
+    message(std::to_string(cells.size()) + " hexagons added: extrude the shape and they become holes, or cut them");
+    rebuild();
+}
+
 void App::startSketchMirror() {
     if (m_selectedShape < 0) { message("Select a shape first, then Mirror and click the line to mirror across"); return; }
     int src = m_selectedShape;
@@ -2377,6 +2397,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_W)) setSketchTool(SketchTool::Spline);
         if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
+        else if (enter && m_tool == SketchTool::Honeycomb) applyHoneycomb();
         else if (enter) finishSketch();
     } else {
         if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);

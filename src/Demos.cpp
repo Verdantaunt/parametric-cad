@@ -370,5 +370,21 @@ Document makeDemo(int n) {
         c.coilTurns = 6; c.pitch = 5; c.coilWire = 2; c.coilSquare = true;
         doc.features.push_back(c);
     }
+    if (n == 13) {
+        // A light honeycomb panel: a rounded plate with a mounting hole in each corner, filled with hexagons.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-60, -40}, 120, 80, 8));
+        for (Vector2 c : {Vector2{-52, -32}, Vector2{52, -32}, Vector2{52, 32}, Vector2{-52, 32}})
+            s1.shapes.push_back(makeCircle(s1.nextShapeId++, c, 4.5f));
+        std::string err;
+        for (Shape c : honeycomb(s1, 1, 12, 2, 4, err)) { c.id = s1.nextShapeId++; s1.shapes.push_back(c); }
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Panel";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 4;
+        doc.features.push_back(e1);
+    }
     return doc;
 }

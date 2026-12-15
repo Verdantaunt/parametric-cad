@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.46.0
+
+**Honeycomb fill**
+
+- New **Honeycomb fill** in the sketch (select a closed shape, then **MODIFY** drop-down list → **Honeycomb fill**). It fills the shape with hexagons, so the extruded part gets a honeycomb of holes: light, stiff panels, lids, vents and grilles that print fast.
+- Set the **Cell size**, the **Wall** left between cells and a solid **Margin** around the edge and around any holes in the shape. The cells show as you change the numbers, with a count, and the layout that fits the most cells is picked for you (symmetric when it can be).
+- New example: `--demo13`, a honeycomb panel with four mounting holes.
+
 ## v0.45.0
 
 **Extend, and better snapping in sketches**

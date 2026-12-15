@@ -1122,6 +1122,14 @@ void App::drawToolbar() {
             setSketchTool(SketchTool::Dimension);
         if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, m_selectedShape >= 0 || m_tool == SketchTool::Pattern))
             startSketchPattern();
+        bool closedSel = false;
+        if (const Feature* csk = m_doc.find(m_sketchId))
+            for (const Shape& s : csk->shapes)
+                if (s.id == m_selectedShape && isProfile(s)) closedSel = true;
+        if (listTool(76, Icon::Honeycomb, "Honeycomb fill", m_tool == SketchTool::Honeycomb, closedSel || m_tool == SketchTool::Honeycomb)) {
+            m_hcSource = m_selectedShape;
+            setSketchTool(SketchTool::Honeycomb);
+        }
         if (tool(26, Icon::Delete, "Delete", "Delete the selected shape  (Del)", false, m_selectedShape >= 0)) deleteSelectedShape();
         if (tool(72, Icon::Trim, "Trim", "Trim  (Y)\nClick a piece of a line, arc or circle to cut it\nback to where it crosses other shapes.\nAreas closed by separate lines can be extruded.", m_tool == SketchTool::Trim))
             setSketchTool(SketchTool::Trim);
@@ -2231,6 +2239,20 @@ void App::drawPropertiesBody(float x) {
                 }
                 m_panelY += 6;
             }
+            if (m_tool == SketchTool::Honeycomb) {
+                panelText("Fill the selected shape with hexagons", kText);
+                panelNumber(21, "Cell size (mm)", m_hcCell);
+                panelNumber(22, "Wall (mm)", m_hcWall);
+                panelNumber(23, "Margin (mm)", m_hcMargin);
+                std::string err;
+                size_t n = 0;
+                if (const Feature* csk = currentSketch()) n = honeycomb(*csk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err).size();
+                panelText(err.empty() ? (std::to_string(n) + " hexagons fit. Extrude the shape and they become holes.").c_str() : err.c_str(), err.empty() ? kSubtle : kError);
+                panelText("Light, stiff panels: the wall is what is left between cells, the margin a solid rim around the edge and any holes.", kSubtle);
+                if (panelButton("Apply")) { applyHoneycomb(); return; }
+                if (panelButton("Cancel")) { m_tool = SketchTool::Select; m_hcSource = -1; return; }
+                m_panelY += 8;
+            }
             if (m_tool == SketchTool::Pattern) {
                 panelText("Pattern copies of the selected shape", kText);
                 if (panelToggle("Type", "Row", "Circle", m_spCircular)) {}
@@ -2490,6 +2512,9 @@ void App::drawStatus() {
             hint = m_dimFirstShape < 0 ? "Click the first point (a corner, end, centre, or the origin)."
                                        : "Now click a point on the shape to place. Then type the X and Y distances in the panel.";
             break;
+        case SketchTool::Honeycomb:
+            hint = "Set the cell size, wall and margin, then Apply (or Enter).";
+            break;
         case SketchTool::Pattern:
             hint = "Set the count and spacing in the panel, then Apply (or Enter). Esc: cancel.";
             break;
@@ -2603,6 +2628,19 @@ void App::draw() {
                     rlDrawRenderBatchActive();
                     rlEnableDepthTest();
                 }
+    if (m_mode == Mode::Sketch && m_tool == SketchTool::Honeycomb)
+        if (const Feature* sk = currentSketch()) {
+            std::string err;
+            rlDrawRenderBatchActive();
+            rlDisableDepthTest();
+            for (const Shape& m : honeycomb(*sk, m_hcSource, m_hcCell, m_hcWall, m_hcMargin, err)) {
+                Polygon2 o = shapeOutline(m);
+                for (size_t i = 0; i < o.size(); i++)
+                    DrawLine3D(sk->plane.to3D(o[i], 0.05f), sk->plane.to3D(o[(i + 1) % o.size()], 0.05f), Fade(kHighlight, 0.8f));
+            }
+            rlDrawRenderBatchActive();
+            rlEnableDepthTest();
+        }
     if (m_mode == Mode::Sketch && m_tool == SketchTool::Pattern)
         if (const Feature* sk = currentSketch()) {
             std::string err;

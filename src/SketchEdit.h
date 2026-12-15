@@ -37,6 +37,10 @@ int trimPick(const Feature& sketch, Vector2 p, float tol);
 // `from` and `to` are the end before and after. False when no straight end is near or nothing is hit.
 bool extendAt(const Feature& sketch, Vector2 p, float tol, Shape& out, Vector2& from, Vector2& to);
 
+// Honeycomb: hexagons (`cell` apart, centre to centre, with `wall` between them) filling the closed
+// shape or area `shapeId`, keeping `margin` clear of its outline and its holes. Ids are left at 0.
+std::vector<Shape> honeycomb(const Feature& sketch, int shapeId, float cell, float wall, float margin, std::string& error);
+
 // For snapping while drawing: points where shapes cross (cached), and the nearest point on any curve.
 const std::vector<Vector2>& sketchCrossings(const Feature& sketch);
 bool nearestOnCurve(const Feature& sketch, Vector2 p, float tol, Vector2& out);
