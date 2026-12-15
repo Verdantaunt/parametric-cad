@@ -160,6 +160,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.69: body names, show only one body
 - [x] v0.70: clearance between bodies
 - [x] v0.71: fillet all edges of a face
+- [x] v0.72: lithophanes from pictures
 - [ ] Slicer
 
 ## Making a new release

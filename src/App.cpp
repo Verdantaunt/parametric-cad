@@ -1208,6 +1208,46 @@ void App::startImport(const std::string& given) {
     message("Inserted " + f.meshFile + ", " + std::to_string(f.meshTris.size() / 3) + " triangles" + note);
 }
 
+void App::startLithophane(const std::string& given) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    std::string path = given.empty() ? openFileDialog("Picture", "png;*.jpg;*.jpeg;*.bmp") : given;
+    if (path.empty()) return;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { message("Could not open " + path); return; }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    std::string bytes = ss.str();
+    if (bytes.size() > 8 * 1024 * 1024) { message("That picture is too big (over 8 MB): make it smaller first"); return; }
+    size_t dot = path.find_last_of('.');
+    std::string ext = dot == std::string::npos ? ".png" : path.substr(dot);
+    for (char& ch : ext) ch = (char)std::tolower((unsigned char)ch);
+    ImportedMesh test;
+    std::string err;
+    if (!lithophaneMesh(bytes, ext, 100, 0.8f, 3, false, test, err)) { message("Could not read that picture (PNG, JPG or BMP)"); return; }
+    enterModel();
+    beginChange();
+    Feature f;
+    f.id          = m_doc.nextId++;
+    f.type        = FeatureType::Import;
+    f.name        = "Lithophane" + std::to_string(f.id);
+    f.meshFile    = path.substr(path.find_last_of("/\\") + 1);
+    f.canvasData  = toBase64(bytes);
+    f.canvasExt   = ext;
+    f.canvasWidth = 100;
+    f.thin        = 0.8f;
+    f.distance    = 3.0f;
+    f.body        = m_build.empty ? 1 : maxBody(-1) + 1;
+    addFeature(f);
+    rebuild();
+    fitView();
+    m_mode            = Mode::EditFeature;
+    m_featureId       = f.id;
+    m_featureIsNew    = true;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    message("Lithophane made from " + f.meshFile + ": set its width and thickness in the panel");
+}
+
 void App::startBodyShell() {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first, then hollow it out"); return; }

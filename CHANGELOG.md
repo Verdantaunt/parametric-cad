@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.72.0
+
+**Lithophanes from pictures**
+
+- New **Lithophane from a picture** in the part CREATE drop-down list: pick a PNG, JPG or BMP and it becomes a plate whose thickness follows the picture. Dark parts are thick, light parts thin, so the picture appears when you hold the print up to a light.
+- Set the **width**, the **thinnest** and **thickest** spots (0.8 and 3 mm to start) and whether dark or light parts are thick. The picture is kept in the project, so you can change these later.
+- It's a normal body: cut it, add a frame around it, put a hole in it for hanging. Print it standing up with 100% infill in white.
+
 ## v0.71.0
 
 **Fillet a whole face at once**

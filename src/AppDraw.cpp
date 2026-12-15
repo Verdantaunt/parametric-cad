@@ -1309,6 +1309,7 @@ void App::drawToolbar() {
         if (listTool(77, Icon::Rib, "Rib", ribOn, !m_build.empty)) startFeature(FeatureType::Rib);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
+        if (listTool(89, Icon::Open, "Lithophane from a picture", false)) startLithophane("");
         if (listTool(85, Icon::Extrude, "Box", false)) addPrimitive(0);
         if (listTool(86, Icon::Extrude, "Cylinder", false)) addPrimitive(1);
         if (listTool(87, Icon::Revolve, "Sphere", false)) addPrimitive(2);
@@ -2176,7 +2177,7 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (f->type == FeatureType::Import) {
-            std::string t = f->meshFile + ", " + std::to_string(f->meshTris.size() / 3) + " triangles";
+            std::string t = f->meshFile + (f->canvasData.empty() ? ", " + std::to_string(f->meshTris.size() / 3) + " triangles" : std::string(" (picture)"));
             panelText(t.c_str(), kSubtle);
             panelBody(*f, "Body", f->body, f->cut, !f->cut);
             int op = f->cut ? 1 : 0;
@@ -2185,6 +2186,14 @@ void App::drawPropertiesBody(float x) {
                 if (!f->cut && f->body == 0) f->body = 1;
                 rebuild();
             }
+            if (!f->canvasData.empty()) {  // lithophane
+                panelNumber(24, "Width (mm)", f->canvasWidth);
+                panelNumber(2, "Thinnest (mm)", f->thin);
+                panelNumber(1, "Thickest (mm)", f->distance);
+                int inv = f->holeFlip ? 1 : 0;
+                if (panelToggle("Thick where", "Dark", "Light", inv)) { f->holeFlip = inv == 1; m_dirty = true; rebuild(); }
+                panelText("Print it standing up, 100% infill, in white. Lit from behind, dark parts of the picture show dark. Usual sizes: 0.8 to 3 mm.", kSubtle);
+            } else {
             panelNumber(1, "Scale", f->scale);
             float before = f->scale;
             int unit = f->scale == 1 ? 0 : f->scale == 10 ? 1 : std::fabs(f->scale - 25.4f) < 1e-4f ? 2 : -1;
@@ -2193,6 +2202,7 @@ void App::drawPropertiesBody(float x) {
             int place = f->meshPlace ? 1 : 0;
             if (panelToggle("Position", "As in file", "On ground", place)) { f->meshPlace = place == 1; m_dirty = true; rebuild(); }
             panelText("The mesh becomes a solid body you can cut, join, fillet edges of, joint and export. It has to be closed (watertight).", kSubtle);
+            }
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
                 panelText(m_build.errors[idx].c_str(), kError);

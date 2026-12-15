@@ -7,6 +7,7 @@
 #include "MeshImport.h"
 #include "Modeler.h"
 #include "StlExport.h"
+#include "raylib.h"
 #include "raymath.h"
 
 #include <algorithm>
@@ -769,6 +770,31 @@ int checkGaps() {
     return ok ? 0 : 1;
 }
 
+// Lithophane: an all-black picture gives the thickest plate, all white the thinnest
+int checkLithophane() {
+    auto make = [](Color c) {
+        Image img = GenImageColor(20, 10, c);
+        int size = 0;
+        unsigned char* png = ExportImageToMemory(img, ".png", &size);
+        std::string bytes((const char*)png, size);
+        MemFree(png);
+        UnloadImage(img);
+        Document d;
+        Feature f;
+        f.id = d.nextId++; f.type = FeatureType::Import; f.name = "Lithophane1";
+        f.canvasData = toBase64(bytes); f.canvasExt = ".png"; f.canvasWidth = 100; f.thin = 0.8f; f.distance = 3;
+        d.features.push_back(f);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(d), back, err);
+        return measure(back).volume;
+    };
+    double black = make(BLACK), white = make(WHITE);
+    bool ok = std::fabs(black - 15000) < 1 && std::fabs(white - 4000) < 1;
+    std::printf("%s %-24s black %.1f, white %.1f mm3 (want 15000, 4000)\n", ok ? "ok  " : "FAIL", "lithophane", black, white);
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -1003,6 +1029,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSectionLoops();
     failures += checkBodyNames();
     failures += checkGaps();
+    failures += checkLithophane();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

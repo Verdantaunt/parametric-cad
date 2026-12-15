@@ -157,3 +157,66 @@ std::string meshToText(const std::vector<float>& v) { return toB64((const unsign
 std::string meshToText(const std::vector<uint32_t>& v) { return toB64((const unsigned char*)v.data(), v.size() * sizeof(uint32_t)); }
 bool        meshFromText(const std::string& s, std::vector<float>& v) { return fromText(s, v); }
 bool        meshFromText(const std::string& s, std::vector<uint32_t>& v) { return fromText(s, v); }
+
+#include "raylib.h"
+#include <algorithm>
+#include <cmath>
+
+bool lithophaneMesh(const std::string& bytes, const std::string& ext, float width, float minT, float maxT, bool invert,
+                    ImportedMesh& out, std::string& error) {
+    out = {};
+    Image img = LoadImageFromMemory(ext.c_str(), (const unsigned char*)bytes.data(), (int)bytes.size());
+    if (!img.data || img.width < 2 || img.height < 2) { if (img.data) UnloadImage(img); error = "Could not read the picture"; return false; }
+    if (width <= 0.1f) width = 0.1f;
+    if (maxT < minT + 0.05f) maxT = minT + 0.05f;
+    if (minT < 0.2f) minT = 0.2f;
+    int nx = std::min(img.width, 260);
+    int ny = std::max(2, (int)std::lround(nx * (double)img.height / img.width));
+    if (ny > 400) { ny = 400; nx = std::max(2, (int)std::lround(ny * (double)img.width / img.height)); }
+    float depth = width * img.height / (float)img.width;
+    float dx = width / (nx - 1), dy = depth / (ny - 1);
+    Color* px = LoadImageColors(img);
+    auto lum = [&](int i, int j) {  // j = 0 is the bottom row of the picture
+        int x = std::clamp((int)std::lround(i * (img.width - 1) / (double)(nx - 1)), 0, img.width - 1);
+        int y = std::clamp((int)std::lround((ny - 1 - j) * (img.height - 1) / (double)(ny - 1)), 0, img.height - 1);
+        Color c = px[y * img.width + x];
+        float a = c.a / 255.0f;  // see-through counts as white
+        float l = (0.299f * c.r + 0.587f * c.g + 0.114f * c.b) / 255.0f;
+        return l * a + (1 - a);
+    };
+    // top surface
+    for (int j = 0; j < ny; j++)
+        for (int i = 0; i < nx; i++) {
+            float l = lum(i, j);
+            float t = minT + (maxT - minT) * (invert ? l : 1 - l);
+            out.verts.insert(out.verts.end(), {i * dx - width / 2, j * dy - depth / 2, t});
+        }
+    UnloadImageColors(px);
+    UnloadImage(img);
+    auto top = [&](int i, int j) { return (uint32_t)(j * nx + i); };
+    for (int j = 0; j + 1 < ny; j++)
+        for (int i = 0; i + 1 < nx; i++) {
+            out.tris.insert(out.tris.end(), {top(i, j), top(i + 1, j), top(i + 1, j + 1)});
+            out.tris.insert(out.tris.end(), {top(i, j), top(i + 1, j + 1), top(i, j + 1)});
+        }
+    // the ring around the edge, counter-clockwise seen from above, with a corner on the ground under each
+    std::vector<std::pair<int, int>> ring;
+    for (int i = 0; i < nx - 1; i++) ring.push_back({i, 0});
+    for (int j = 0; j < ny - 1; j++) ring.push_back({nx - 1, j});
+    for (int i = nx - 1; i > 0; i--) ring.push_back({i, ny - 1});
+    for (int j = ny - 1; j > 0; j--) ring.push_back({0, j});
+    uint32_t base = (uint32_t)(out.verts.size() / 3);
+    for (auto [i, j] : ring) out.verts.insert(out.verts.end(), {i * dx - width / 2, j * dy - depth / 2, 0.0f});
+    uint32_t centre = (uint32_t)(out.verts.size() / 3);
+    out.verts.insert(out.verts.end(), {0.0f, 0.0f, 0.0f});
+    size_t n = ring.size();
+    for (size_t k = 0; k < n; k++) {
+        size_t k1 = (k + 1) % n;
+        uint32_t bp = base + (uint32_t)k, bq = base + (uint32_t)k1;
+        uint32_t tp = top(ring[k].first, ring[k].second), tq = top(ring[k1].first, ring[k1].second);
+        out.tris.insert(out.tris.end(), {bp, bq, tq});
+        out.tris.insert(out.tris.end(), {bp, tq, tp});
+        out.tris.insert(out.tris.end(), {centre, bq, bp});  // the floor, as a fan
+    }
+    return true;
+}

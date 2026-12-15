@@ -1078,6 +1078,10 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Combine) { jf["combineOp"] = f.combineOp; jf["keepTool"] = f.keepTool; }
             if (f.type == FeatureType::Import) {
                 jf["meshFile"] = f.meshFile;
+                if (!f.canvasData.empty()) {  // lithophane: the picture and its sizes, the mesh is made from them
+                    jf["canvasData"] = f.canvasData; jf["canvasExt"] = f.canvasExt; jf["canvasWidth"] = f.canvasWidth;
+                    jf["thin"] = f.thin; jf["holeFlip"] = f.holeFlip;
+                }
                 jf["meshVerts"] = meshToText(f.meshVerts);
                 jf["meshTris"] = meshToText(f.meshTris);
                 jf["scale"] = f.scale;
@@ -1224,6 +1228,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (f.type == FeatureType::Scale) f.scale = jf.value("scale", 1.0f);
                 if (f.type == FeatureType::Import) {
                     f.meshFile = jf.value("meshFile", std::string());
+                    f.canvasData = jf.value("canvasData", std::string());
+                    f.canvasExt = jf.value("canvasExt", std::string(".png"));
+                    f.canvasWidth = jf.value("canvasWidth", 100.0f);
+                    f.thin = jf.value("thin", 0.8f);
                     if (!meshFromText(jf.value("meshVerts", std::string()), f.meshVerts) || !meshFromText(jf.value("meshTris", std::string()), f.meshTris)) {
                         error = "The mesh in " + f.name + " is damaged";
                         return false;

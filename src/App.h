@@ -281,6 +281,7 @@ private:
     bool                 m_hasClip = false;
     Vector2              m_clipAnchor{};
     void                 copyShape();
+    void                 startLithophane(const std::string& given);
     void                 exportSectionDxf(const std::string& given);
     float                m_xfAngle = 90, m_xfScale = 2;  // sketch panel: turn / scale the selected shape
     void                 transformSelected(bool scale);

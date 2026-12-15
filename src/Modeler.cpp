@@ -1,4 +1,5 @@
 #include "Modeler.h"
+#include "MeshImport.h"
 #include "raymath.h"
 
 #include <manifold/cross_section.h>
@@ -1439,17 +1440,24 @@ BuildResult buildModel(const Document& original) {
         }
         Manifold& part = bodies[std::max(1, f.body)];
         if (f.type == FeatureType::Import) {
-            if (f.meshTris.empty()) { r.errors[i] = "The mesh is empty"; continue; }
-            float s = f.scale > 0 ? f.scale : 1;
+            ImportedMesh litho;  // a lithophane is made from its picture every time
+            if (!f.canvasData.empty()) {
+                std::string err;
+                if (!lithophaneMesh(fromBase64(f.canvasData), f.canvasExt, f.canvasWidth, f.thin, f.distance, f.holeFlip, litho, err)) { r.errors[i] = err; continue; }
+            }
+            const std::vector<float>& verts = f.canvasData.empty() ? f.meshVerts : litho.verts;
+            const std::vector<uint32_t>& triIdx = f.canvasData.empty() ? f.meshTris : litho.tris;
+            if (triIdx.empty()) { r.errors[i] = "The mesh is empty"; continue; }
+            float s = f.scale > 0 && f.canvasData.empty() ? f.scale : 1;
             manifold::MeshGL mg;
             mg.numProp = 3;
-            mg.vertProperties.reserve(f.meshVerts.size());
-            for (size_t k = 0; k + 2 < f.meshVerts.size(); k += 3) {  // files are Z-up, our world is Y-up
-                mg.vertProperties.push_back(f.meshVerts[k] * s);
-                mg.vertProperties.push_back(f.meshVerts[k + 2] * s);
-                mg.vertProperties.push_back(-f.meshVerts[k + 1] * s);
+            mg.vertProperties.reserve(verts.size());
+            for (size_t k = 0; k + 2 < verts.size(); k += 3) {  // files are Z-up, our world is Y-up
+                mg.vertProperties.push_back(verts[k] * s);
+                mg.vertProperties.push_back(verts[k + 2] * s);
+                mg.vertProperties.push_back(-verts[k + 1] * s);
             }
-            mg.triVerts = f.meshTris;
+            mg.triVerts = triIdx;
             Manifold m(mg);
             if (m.Status() != Manifold::Error::NoError) {
                 mg.Merge();  // corners that are only nearly the same
