@@ -129,7 +129,8 @@ std::string fileToRef(const std::string& file) {
     return out;
 }
 
-const char kMagic[] = "PCADOBJ1";  // file header: then the deflated object
+const char kMagic[] = "PCADOBJ1";   // old file header: then the deflated object
+const char kMagic2[] = "PCADOBJ2";  // header, sha256 of the deflated bytes (64 hex), then those bytes
 
 // raylib's (de)compress prints a line every time: keep the log quiet while it works
 struct QuietLog {
@@ -158,10 +159,19 @@ bool FolderStore::hasObject(const std::string& id) {
 bool FolderStore::readObject(const std::string& id, std::string& data) {
     if (!validId(id)) return false;
     std::string file;
-    if (!readFile(objectPath(id), file) || file.compare(0, 8, kMagic) != 0) return false;
+    if (!readFile(objectPath(id), file)) return false;
+    size_t start = 8;
+    if (file.compare(0, 8, kMagic2) == 0) {
+        // Check the packed bytes before unpacking them: raylib's inflate has no bounds checks
+        // and overruns its stack on a damaged stream, so it must only ever see intact data.
+        if (file.size() < 8 + 64 || sha256(file.substr(8 + 64)) != file.substr(8, 64)) return false;
+        start = 8 + 64;
+    } else if (file.compare(0, 8, kMagic) != 0) {
+        return false;
+    }
     int size = 0;
     QuietLog quiet;
-    unsigned char* raw = DecompressData((const unsigned char*)file.data() + 8, (int)file.size() - 8, &size);
+    unsigned char* raw = DecompressData((const unsigned char*)file.data() + start, (int)(file.size() - start), &size);
     if (!raw) return false;
     data.assign((const char*)raw, size);
     MemFree(raw);
@@ -175,8 +185,9 @@ bool FolderStore::writeObject(const std::string& id, const std::string& data) {
     QuietLog quiet;
     unsigned char* packed = CompressData((const unsigned char*)data.data(), (int)data.size(), &size);
     if (!packed) return false;
-    std::string file(kMagic, 8);
-    file.append((const char*)packed, size);
+    std::string body((const char*)packed, size);
+    std::string file(kMagic2, 8);
+    file += sha256(body) + body;
     MemFree(packed);
     return writeFileSafe(objectPath(id), file);
 }
