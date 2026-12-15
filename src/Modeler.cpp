@@ -1834,3 +1834,62 @@ std::vector<Gap> findGaps(const BuildResult& r, double searchLength) {
         }
     return out;
 }
+
+// ---------------------------------------------------------------------------------------------------
+// Wall thickness: a ray from each triangle's middle goes inwards; the first surface it meets within
+// maxDist is the far side of the wall. Triangles are put in a grid so each ray only tests its neighbours.
+std::vector<float> wallThickness(const BuildResult& r, float maxDist) {
+    size_t n = r.tris.size();
+    std::vector<float> out(n, maxDist);
+    if (n == 0 || maxDist <= 0) return out;
+    Vector3 lo = r.boundsMin, hi = r.boundsMax;
+    float diag = Vector3Distance(lo, hi);
+    float cell = std::max({maxDist, diag / 96.0f, 1e-3f});
+    int nx = std::max(1, (int)std::ceil((hi.x - lo.x) / cell) + 1), ny = std::max(1, (int)std::ceil((hi.y - lo.y) / cell) + 1),
+        nz = std::max(1, (int)std::ceil((hi.z - lo.z) / cell) + 1);
+    auto idx = [&](int x, int y, int z) { return ((size_t)z * ny + y) * nx + x; };
+    auto cellOf = [&](float v, float l, int count) { return std::clamp((int)std::floor((v - l) / cell), 0, count - 1); };
+    std::vector<std::vector<int>> grid((size_t)nx * ny * nz);
+    for (size_t t = 0; t < n; t++) {
+        const Triangle3& tr = r.tris[t];
+        Vector3 a = Vector3Min(tr.a, Vector3Min(tr.b, tr.c)), b = Vector3Max(tr.a, Vector3Max(tr.b, tr.c));
+        for (int z = cellOf(a.z, lo.z, nz); z <= cellOf(b.z, lo.z, nz); z++)
+            for (int y = cellOf(a.y, lo.y, ny); y <= cellOf(b.y, lo.y, ny); y++)
+                for (int x = cellOf(a.x, lo.x, nx); x <= cellOf(b.x, lo.x, nx); x++) grid[idx(x, y, z)].push_back((int)t);
+    }
+    std::vector<size_t> stamp(n, (size_t)-1);
+    for (size_t t = 0; t < n; t++) {
+        const Triangle3& tr = r.tris[t];
+        Vector3 c = Vector3Scale(Vector3Add(tr.a, Vector3Add(tr.b, tr.c)), 1.0f / 3);
+        Vector3 d = Vector3Negate(tr.normal);
+        Vector3 end = Vector3Add(c, Vector3Scale(d, maxDist));
+        Vector3 a = Vector3Min(c, end), b = Vector3Max(c, end);
+        float best = maxDist;
+        for (int z = cellOf(a.z, lo.z, nz); z <= cellOf(b.z, lo.z, nz); z++)
+            for (int y = cellOf(a.y, lo.y, ny); y <= cellOf(b.y, lo.y, ny); y++)
+                for (int x = cellOf(a.x, lo.x, nx); x <= cellOf(b.x, lo.x, nx); x++)
+                    for (int o : grid[idx(x, y, z)]) {
+                        if ((size_t)o == t || stamp[o] == t) continue;
+                        stamp[o] = t;
+                        const Triangle3& q = r.tris[o];
+                        // the far side of the wall faces away from us (its outside points the way the ray goes)
+                        if (Vector3DotProduct(q.normal, d) <= 0) continue;
+                        // Moller-Trumbore
+                        Vector3 e1 = Vector3Subtract(q.b, q.a), e2 = Vector3Subtract(q.c, q.a);
+                        Vector3 pv = Vector3CrossProduct(d, e2);
+                        float det = Vector3DotProduct(e1, pv);
+                        if (std::fabs(det) < 1e-12f) continue;
+                        float inv = 1.0f / det;
+                        Vector3 tv = Vector3Subtract(c, q.a);
+                        float u = Vector3DotProduct(tv, pv) * inv;
+                        if (u < -1e-5f || u > 1 + 1e-5f) continue;
+                        Vector3 qv = Vector3CrossProduct(tv, e1);
+                        float v = Vector3DotProduct(d, qv) * inv;
+                        if (v < -1e-5f || u + v > 1 + 1e-5f) continue;
+                        float dist = Vector3DotProduct(e2, qv) * inv;
+                        if (dist > 1e-4f && dist < best) best = dist;
+                    }
+        out[t] = best;
+    }
+    return out;
+}

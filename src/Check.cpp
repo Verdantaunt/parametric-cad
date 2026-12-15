@@ -937,6 +937,27 @@ int checkHinge() {
     return ok ? 0 : 1;
 }
 
+// Wall thickness: the box with lid has 2 mm walls and a 1.5 mm lip; nothing is thinner than 1.5 mm
+// and the walls read 2 mm
+int checkWallThickness() {
+    Document doc;
+    addPrimitiveFeatures(doc, 6, 1);
+    BuildResult r = buildModel(doc);
+    std::vector<float> th = wallThickness(r, 5.0f);
+    float lo = 99;
+    double at2 = 0, total = 0;
+    for (size_t i = 0; i < th.size(); i++) {
+        lo = std::min(lo, th[i]);
+        const Triangle3& t = r.tris[i];
+        double a = Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) / 2;
+        total += a;
+        if (std::fabs(th[i] - 2) < 0.01f) at2 += a;
+    }
+    bool ok = th.size() == r.tris.size() && lo > 1.45f && at2 > 0.3 * total;
+    std::printf("%s %-24s thinnest %.2f mm (want 1.5), %.0f%% of the surface on 2 mm walls\n", ok ? "ok  " : "FAIL", "wall-thickness", lo, 100 * at2 / total);
+    return ok ? 0 : 1;
+}
+
 int checkMoveCopy() {
     Document doc;
     addPrimitiveFeatures(doc, 0, 1);
@@ -1359,6 +1380,7 @@ int runCheck(int argc, char** argv) {
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();
+    failures += checkWallThickness();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

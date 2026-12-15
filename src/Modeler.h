@@ -43,6 +43,9 @@ std::vector<BodyStats> bodyStats(const BuildResult& r);
 // isn't lying on the bed, the lowest level of the part)? overhangArea adds up those triangles.
 bool   isOverhang(const Triangle3& t, float angle, float bedY);
 double overhangArea(const BuildResult& r, float angle);
+// Wall thickness for 3D printing: for every triangle, how far it is straight through the material to the
+// next surface (from the triangle's middle, against its normal). Values over maxDist come back as maxDist.
+std::vector<float> wallThickness(const BuildResult& r, float maxDist);
 // Interference: where two bodies take up the same space.
 struct Overlap {
     int                    bodyA = 0, bodyB = 0;

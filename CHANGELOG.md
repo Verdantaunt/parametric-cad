@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.94.0
+
+**Thin wall check**
+
+- INSPECT drop-down list: **Thin walls (print check)** colours every wall thinner than a limit red, and walls under twice the limit yellow. A bar at the bottom sets the limit (1 mm to start; with a 0.4 mm nozzle, walls under about 0.8 mm print badly or not at all) and shows how much surface is too thin.
+- It measures straight through the material from each face, so it also finds thin floors, thin skins over holes and weak spots round pins.
+
 ## v0.93.0
 
 **Print-in-place hinge**

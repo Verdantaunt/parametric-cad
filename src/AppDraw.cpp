@@ -695,6 +695,27 @@ void App::drawPart() const {
             }
         }
     }
+    if (m_thin && !m_build.empty) {
+        // Thin walls: red where the wall is thinner than the limit, fading to yellow up to twice the limit.
+        if (m_thinFor != m_buildCount || m_thinValues.size() != m_build.tris.size()) {
+            m_thinValues = wallThickness(m_build, 10.0f);
+            m_thinFor = m_buildCount;
+        }
+        float lim = std::max(0.05f, m_thinLimit);
+        for (size_t b = 0; b < m_build.bodyIds.size(); b++) {
+            if (m_hiddenBodies.count(m_build.bodyIds[b])) continue;
+            Matrix mm = motionMatrix(m_build.bodyIds[b]);
+            for (size_t k = m_build.bodyTris[b].first; k < m_build.bodyTris[b].second && k < m_thinValues.size(); k++) {
+                float th = m_thinValues[k];
+                if (th >= 2 * lim) continue;
+                Color tc = th < lim ? Color{220, 50, 40, 255} : Color{235, 200, 60, 255};
+                const Triangle3& t = m_build.tris[k];
+                Vector3 a = Vector3Transform(t.a, mm), bb = Vector3Transform(t.b, mm), c = Vector3Transform(t.c, mm);
+                auto lift = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(t.normal, 0.02f)); };
+                DrawTriangle3D(lift(a), lift(bb), lift(c), tc);
+            }
+        }
+    }
     if (m_interference && !m_overlaps.empty()) {
         // the shared lumps, drawn see-through on top so they show inside the bodies
         rlDrawRenderBatchActive();
@@ -871,6 +892,36 @@ void App::drawOverhangPanel() {
     std::string t = area < 0.5 ? std::string("no support needed") : fmt((float)std::round(area)) + " mm\xC2\xB2 needs support";
     uiDrawText(t.c_str(), (int)(bx + 116), (int)y + 12, 15, area < 0.5 ? kText : Color{236, 140, 40, 255});
     if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_overhang = false;
+}
+
+void App::drawThinPanel() {
+    if (!m_thin) return;
+    double thinArea = 0;
+    for (size_t k = 0; k < m_thinValues.size() && k < m_build.tris.size(); k++)
+        if (m_thinValues[k] < m_thinLimit) {
+            const Triangle3& t = m_build.tris[k];
+            thinArea += Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) / 2;
+        }
+    float w = 520, h = 40;
+    float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;
+    if (!theme.navBar) y += 46;
+    if (m_section) y -= h + 6;
+    if (m_overhang) y -= h + 6;  // above the overhang bar
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    uiDrawText("Thinner than", (int)x + 8, (int)y + 11, 16, kText);
+    float bx = x + 106;
+    if (button({bx, y + 8, 22, 24}, "-", false, true)) m_thinLimit = std::max(0.1f, m_thinLimit - 0.2f);
+    numberField(853, {bx + 24, y + 8, 50, 24}, m_thinLimit);
+    if (button({bx + 76, y + 8, 22, 24}, "+", false, true)) m_thinLimit = std::min(10.0f, m_thinLimit + 0.2f);
+    m_thinLimit = std::clamp(m_thinLimit, 0.1f, 5.0f);
+    uiDrawText("mm", (int)(bx + 102), (int)y + 11, 16, kSubtle);
+    std::string t = thinArea < 0.5 ? std::string("no thin walls (yellow: under twice that)")
+                                   : fmt((float)std::round(thinArea)) + " mm\xC2\xB2 too thin (red)";
+    uiDrawText(t.c_str(), (int)(bx + 134), (int)y + 12, 15, thinArea < 0.5 ? kText : Color{230, 70, 60, 255});
+    if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_thin = false;
 }
 
 void App::drawInterferencePanel() {
@@ -1515,6 +1566,7 @@ void App::drawToolbar() {
             m_massPanel = !m_massPanel;
         if (tool(68, Icon::Overhang, "Overhang", "Overhang\nShow in orange the faces that point down too steeply\nto print without support (45\xC2\xB0 by default).", m_overhang, !m_build.empty))
             m_overhang = !m_overhang;
+        if (listTool(97, Icon::Shell, "Thin walls (print check)", m_thin, !m_build.empty)) m_thin = !m_thin;
         if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
@@ -3770,6 +3822,7 @@ void App::draw() {
     drawSectionPanel();
     drawInterferencePanel();
     drawOverhangPanel();
+    drawThinPanel();
     drawMassPanel();
     drawColorPicker();
     drawToolbar();

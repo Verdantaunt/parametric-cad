@@ -353,6 +353,12 @@ private:
     void            drawMassPanel();
     bool            m_overhang = false;       // colour faces that need support when printed
     float           m_overhangAngle = 45;     // degrees from upright a face may lean before it needs support
+    bool            m_thin = false;           // colour walls thinner than m_thinLimit
+    float           m_thinLimit = 1.0f;
+    mutable std::vector<float> m_thinValues;  // wall thickness per triangle of m_build (worked out when shown)
+    mutable int     m_thinFor = -1;           // the build m_thinValues belong to
+    int             m_buildCount = 0;         // goes up on every rebuild
+    void            drawThinPanel();
     void            drawOverhangPanel();
     bool            m_interference = false;   // the interference panel is open
     std::vector<Gap>     m_gaps;  // interference panel: clearances under 5 mm
