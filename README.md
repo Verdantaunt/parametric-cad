@@ -144,6 +144,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.53: tilted sketch planes
 - [x] v0.54: any font for text
 - [x] v0.55: suppress features in the timeline
+- [x] v0.56: roll back the timeline, insert features in the middle
 - [ ] Slicer
 
 ## Making a new release

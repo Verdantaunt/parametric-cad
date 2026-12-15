@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.56.0
+
+**Roll back the timeline**
+
+- Drag the marker at the end of the timeline (bottom of the window) to the left to roll the part back: it shows how it looked at that point, and the later features turn grey.
+- New sketches and features you make while rolled back go in at the marker, before the later ones, the way it works in Fusion. Drag the marker to the end again to see everything.
+- Double-clicking a feature that is rolled back rolls the timeline forward to it first, so you see what you edit.
+
 ## v0.55.0
 
 **Suppress features**

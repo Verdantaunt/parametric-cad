@@ -1544,8 +1544,28 @@ void App::drawTimelineStrip() {
     }
     x += 16;
     DrawLine((int)x - 10, (int)y + 8, (int)x - 10, (int)y + kStripH - 8, col::border);
+    float x0 = x;
+    int marker = m_rollback >= 0 && m_rollback < n ? m_rollback : n;  // features from here on are rolled back
+    // Dragging the end-of-history marker rolls the timeline back (or forward again)
+    if (m_dragMarker) {
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_dragMarker = false;
+        else {
+            int want = std::clamp((int)std::lround((m.x - x0) / 31.0f), 0, n);
+            int now = want >= n ? -1 : want;
+            if (now != m_rollback) {
+                if (m_mode == Mode::EditFeature) finishFeature(true);
+                if (m_mode == Mode::Sketch) finishSketch();
+                if (m_mode != Mode::Model) enterModel();
+                m_rollback = now;
+                rebuild();
+                message(now < 0 ? "Timeline back at the end: everything is built" : "Rolled back: new features go in at the marker. Drag it to the end to see everything again.");
+            }
+            marker = m_rollback >= 0 ? m_rollback : n;
+        }
+    }
     for (size_t i = 0; i < m_doc.features.size(); i++) {
         const Feature& f = m_doc.features[i];
+        if ((int)i == marker) x += 10;  // room for the marker
         Rectangle r = {x, y + 5, 30, 30};
         bool hover = CheckCollisionPointRec(m, r);
         bool sel = f.id == m_selectedFeature || f.id == m_featureId || f.id == m_sketchId;
@@ -1558,7 +1578,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
                 : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : Icon::Mirror;
-        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : f.suppressed ? col::faint : col::text);
+        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : (f.suppressed || (int)i >= marker) ? col::faint : col::text);
         if (f.suppressed) DrawLineEx({r.x + 4, r.y + r.height - 5}, {r.x + r.width - 4, r.y + 5}, 2.0f, col::error);  // crossed out
         if (hover) {
             std::string tipBody;
@@ -1602,10 +1622,15 @@ void App::drawTimelineStrip() {
     }
     if (m_doc.features.empty()) text("Your features will line up here.", x, y + 13, 13, col::faint);
     else {
-        // End-of-history marker
-        float mx = x + 3;
-        DrawRectangle((int)mx, (int)y + 6, 3, kStripH - 12, col::subtle);
-        DrawTriangle({mx - 4, y + 4}, {mx + 1.5f, y + 10}, {mx + 7, y + 4}, col::subtle);
+        // End-of-history marker: drag it left to roll the timeline back
+        float mx = marker >= n ? x + 3 : x0 + marker * 31 + 3;
+        Rectangle grab = {mx - 6, y + 2, 15, (float)kStripH - 4};
+        bool hover = CheckCollisionPointRec(m, grab);
+        Color mc = m_dragMarker || hover ? col::accent : (marker < n ? col::accent : col::subtle);
+        DrawRectangle((int)mx, (int)y + 6, 3, kStripH - 12, mc);
+        DrawTriangle({mx - 4, y + 4}, {mx + 1.5f, y + 10}, {mx + 7, y + 4}, mc);
+        if (hover) setTip(950, grab, "Timeline marker", "Drag left to roll back: the part is shown as it was at that point,\nand new features go in there. Drag to the end to see everything.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; m_dragMarker = true; }
     }
 }
 

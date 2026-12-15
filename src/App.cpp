@@ -104,6 +104,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
         else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
         else if (!std::strcmp(argv[i], "--keys")) m_keysPanel = true;
+        else if (!std::strcmp(argv[i], "--rollback") && i + 1 < argc) m_rollback = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_motionStart = -1.3; }  // screenshots: mid-swing
@@ -402,11 +403,28 @@ void App::beginChange() {
     updateTitle();
 }
 
+void App::addFeature(const Feature& f) {
+    if (m_rollback >= 0 && m_rollback < (int)m_doc.features.size()) {
+        m_doc.features.insert(m_doc.features.begin() + m_rollback, f);
+        m_rollback++;
+    } else {
+        m_rollback = -1;
+        m_doc.features.push_back(f);
+    }
+}
+
 void App::rebuild() {
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
     g_previewShell = editingFaces() ? m_featureId : -1;
-    m_build = buildModel(m_doc);
+    if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
+    if (m_rollback >= 0) {  // rolled back: build as if the later features weren't there yet
+        Document upTo = m_doc;
+        for (size_t i = m_rollback; i < upTo.features.size(); i++) upTo.features[i].suppressed = true;
+        m_build = buildModel(upTo);
+    } else {
+        m_build = buildModel(m_doc);
+    }
     if (m_interference) runInterference();  // keep the interference results up to date
     for (auto& [id, plane] : m_build.sketchPlanes)
         if (Feature* s = m_doc.find(id)) s->plane = plane;
@@ -458,6 +476,7 @@ void App::redo() {
 void App::newDocument() {
     beginChange();  // so Ctrl+Z brings the old one back
     m_doc = Document{};
+    m_rollback = -1;
     m_path.clear();
     m_dirty = false;
     enterModel();
@@ -479,6 +498,7 @@ void App::openDocument() {
     m_undo.clear();
     m_redo.clear();
     m_doc  = d;
+    m_rollback = -1;
     m_path = path;
     m_dirty = false;
     m_selectedFeature = -1;
@@ -571,7 +591,7 @@ void App::createSketch(const SketchPlane& plane, const std::string& planeName) {
     f.name      = m_doc.newName(FeatureType::Sketch);
     f.plane     = plane;
     f.planeName = planeName;
-    m_doc.features.push_back(f);
+    addFeature(f);
     rebuild();
     editSketch(f.id);
     lookAt(plane);
@@ -662,7 +682,7 @@ void App::startCopy(FeatureType type) {
     f.angle    = 360.0f;
     f.direction = type == FeatureType::Mirror ? 2 : 0;
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
-    m_doc.features.push_back(f);
+    addFeature(f);
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -763,7 +783,7 @@ void App::createFeature(int sketchId, int shapeId) {
         }
     }
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
-    m_doc.features.push_back(f);
+    addFeature(f);
     if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
     rebuild();
     m_mode            = Mode::EditFeature;
@@ -897,7 +917,7 @@ void App::startJoint() {
     f.name     = m_doc.newName(f.type);
     f.distance = 0;
     f.angle    = 0;
-    m_doc.features.push_back(f);
+    addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id);
     rebuild();
     m_mode            = Mode::EditFeature;
@@ -922,7 +942,7 @@ void App::startMove() {
     f.name  = m_doc.newName(f.type);
     f.angle = 0;
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
-    m_doc.features.push_back(f);
+    addFeature(f);
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -965,7 +985,7 @@ void App::startCombine() {
     f.body      = m_build.bodyIds.front();
     f.sourceId  = m_build.bodyIds.back();
     f.combineOp = 1;
-    m_doc.features.push_back(f);
+    addFeature(f);
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -986,7 +1006,7 @@ void App::startLayFlat() {
     f.name  = m_doc.newName(f.type);
     f.body  = currentBody();
     f.angle = 0;
-    m_doc.features.push_back(f);
+    addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id);
     rebuild();
     m_mode            = Mode::EditFeature;
@@ -1009,7 +1029,7 @@ void App::startPressPull() {
     f.name     = m_doc.newName(f.type);
     f.body     = currentBody();
     f.distance = 5;
-    m_doc.features.push_back(f);
+    addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id);
     rebuild();
     m_mode            = Mode::EditFeature;
@@ -1046,7 +1066,7 @@ void App::startSplitScale(FeatureType type) {
     } else {
         f.scale = 1;
     }
-    m_doc.features.push_back(f);
+    addFeature(f);
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -1084,7 +1104,7 @@ void App::startImport(const std::string& given) {
     std::string note;
     if (span > 0 && span < 0.5f) { f.scale = 1000; note = " (looked like metres: scaled by 1000)"; }
     else if (span > 0 && span < 3) { f.scale = 25.4f; note = " (looked like inches: scaled by 25.4)"; }
-    m_doc.features.push_back(f);
+    addFeature(f);
     rebuild();
     if (!m_build.empty) fitView();
     m_mode            = Mode::EditFeature;
@@ -1106,7 +1126,7 @@ void App::startBodyShell() {
     f.name = m_doc.newName(f.type);
     f.wall = 2;
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
-    m_doc.features.push_back(f);
+    addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id);
     rebuild();
     m_mode            = Mode::EditFeature;
@@ -1135,7 +1155,7 @@ void App::startEdgeFillet(bool chamfer) {
         f.name = "Chamfer" + std::to_string(n);
     }
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
-    m_doc.features.push_back(f);
+    addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id);
     rebuild();
     m_mode            = Mode::EditFeature;
@@ -1232,6 +1252,10 @@ std::vector<EdgeRef> App::edgePick(int seg) const {
 void App::editFeature(int id) {
     Feature* f = m_doc.find(id);
     if (!f) return;
+    if (int idx = m_doc.indexOf(id); m_rollback >= 0 && idx >= m_rollback) {  // rolled back past it: roll forward to it
+        m_rollback = idx + 1 >= (int)m_doc.features.size() ? -1 : idx + 1;
+        rebuild();
+    }
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
     if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id);
     enterModel();

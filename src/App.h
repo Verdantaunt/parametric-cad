@@ -71,7 +71,10 @@ private:
     void updateHover();
 
     // ---- document changes ----
-    void beginChange();   // call before changing m_doc (records undo)
+    void beginChange();
+    void addFeature(const Feature& f);  // at the timeline marker (the end, unless rolled back)
+    int  m_rollback = -1;               // timeline rolled back: only features before this index are built (-1 = all)
+    bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void rebuild();
     void undo();
     void redo();
