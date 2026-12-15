@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.55.0
+
+**Suppress features**
+
+- **Right-click** a feature in the timeline at the bottom to switch it off (suppress it). The part is rebuilt as if that feature weren't there, but it stays in the timeline with all its settings, crossed out in red. Right-click it again to switch it back on.
+- Handy to compare with and without a fillet or a hole, to find which feature breaks something, or to keep an idea around without deleting it. Saved with the file.
+
 ## v0.54.0
 
 **Any font for text**

@@ -1331,6 +1331,7 @@ BuildResult buildModel(const Document& original) {
     };
     for (size_t i = 0; i < doc.features.size(); i++) {
         const Feature& f = doc.features[i];
+        if (f.suppressed) continue;  // switched off in the timeline
         if (f.type == FeatureType::Sketch) {
             // A sketch on a flat face that isn't an extrude end follows that face when it moves
             // (for example a side face of a box that got wider): slide the sketch along its normal.

@@ -1558,17 +1558,32 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
                 : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : Icon::Mirror;
-        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : col::text);
+        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : f.suppressed ? col::faint : col::text);
+        if (f.suppressed) DrawLineEx({r.x + 4, r.y + r.height - 5}, {r.x + r.width - 4, r.y + 5}, 2.0f, col::error);  // crossed out
         if (hover) {
             std::string tipBody;
             if (f.type == FeatureType::Extrude) tipBody = (f.cut ? "Cut, " : "Join, ") + fmt(f.distance) + " mm";
             if (f.type == FeatureType::Revolve) tipBody = fmt(f.angle) + " deg";
             if (f.type == FeatureType::Pattern) tipBody = std::to_string(f.count) + " copies";
             if (err) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Problem: ") + m_build.errors[i];
-            tipBody += (tipBody.empty() ? "" : "\n") + std::string("Double-click to edit");
+            if (f.suppressed) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Suppressed: switched off, the part is built without it");
+            tipBody += (tipBody.empty() ? "" : "\n") + std::string("Double-click to edit, right-click to switch it off or on");
             static std::string s_body;
             s_body = tipBody;
             setTip(1000 + f.id, r, f.name.c_str(), s_body.c_str());
+        }
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (m_mode == Mode::EditFeature) finishFeature(true);
+            if (m_mode == Mode::Sketch) finishSketch();
+            if (m_mode != Mode::Model) enterModel();
+            beginChange();
+            Feature* t = m_doc.find(f.id);
+            t->suppressed = !t->suppressed;
+            m_selectedFeature = t->id;
+            message(t->name + (t->suppressed ? " switched off (suppressed): right-click it again to switch it back on" : " switched back on"));
+            rebuild();
+            return;
         }
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;

@@ -690,6 +690,23 @@ int checkFonts() {
     return ok ? 0 : 1;
 }
 
+// Suppress: switching a feature off builds the part as if it weren't there, and survives save and open.
+int checkSuppress() {
+    Document doc = makeDemo(6), without = doc;
+    size_t k = 0;
+    for (size_t i = 0; i < doc.features.size(); i++)
+        if (doc.features[i].type == FeatureType::Hole) k = i;
+    doc.features[k].suppressed = true;
+    without.features.erase(without.features.begin() + k);
+    Document back;
+    std::string err;
+    double a = measure(doc).volume, b = measure(without).volume;
+    bool ok = std::fabs(a - b) < 1e-3 && loadDocument(saveDocument(doc), back, err) && back.features[k].suppressed && std::fabs(measure(back).volume - a) < 1e-3 &&
+              std::fabs(a - measure(makeDemo(6)).volume) > 1;
+    std::printf("%s %-24s %.1f mm3 with the hole switched off (want %.1f)\n", ok ? "ok  " : "FAIL", "suppress", a, b);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -800,6 +817,7 @@ int runCheck(int argc, char** argv) {
     failures += checkCanvas();
     failures += checkTilt();
     failures += checkFonts();
+    failures += checkSuppress();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

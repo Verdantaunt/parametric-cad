@@ -915,6 +915,7 @@ std::string saveDocument(const Document& doc) {
         jf["id"]     = f.id;
         jf["name"]   = f.name;
         jf["hidden"] = f.hidden;
+        if (f.suppressed) jf["suppressed"] = true;
         if (!f.exprs.empty()) jf["exprs"] = f.exprs;
         if (f.type == FeatureType::Sketch) {
             jf["type"]  = "sketch";
@@ -1060,6 +1061,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             f.id     = jf.at("id").get<int>();
             f.name   = jf.value("name", "");
             f.hidden = jf.value("hidden", false);
+            f.suppressed = jf.value("suppressed", false);
             if (jf.contains("exprs")) f.exprs = jf.at("exprs").get<std::map<std::string, std::string>>();
             std::string type = jf.at("type").get<std::string>();
             if (type == "sketch") {

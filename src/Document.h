@@ -115,6 +115,7 @@ struct Feature {
     FeatureType type = FeatureType::Sketch;
     std::string name;
     bool        hidden = false;
+    bool        suppressed = false;  // switched off: kept in the timeline but skipped when building
     // Sketch
     SketchPlane        plane;
     float              planeOffset = 0;  // sketch slid this far along its normal
