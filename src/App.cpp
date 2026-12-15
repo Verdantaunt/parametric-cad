@@ -5,6 +5,7 @@
 #include "Demos.h"
 #include "MeshImport.h"
 #include "SvgImport.h"
+#include "DxfIO.h"
 #include "FileDialog.h"
 #include "StlExport.h"
 #include "ThreeMfExport.h"
@@ -1840,13 +1841,36 @@ void App::renameParameter(const std::string& from, const std::string& to) {
 
 // Bring the outlines of an SVG drawing (a logo, a shape from Inkscape) into the open sketch.
 void App::importSvg(const std::string& given) {
-    if (!currentSketch()) { message("Open a sketch first, then import the SVG into it"); return; }
-    std::string path = given.empty() ? openFileDialog("SVG drawing", "svg") : given;
+    if (!currentSketch()) { message("Open a sketch first, then import the drawing into it"); return; }
+    std::string path = given.empty() ? openFileDialog("SVG or DXF drawing", "svg;*.dxf") : given;
     if (path.empty()) return;
     std::ifstream in(path, std::ios::binary);
     if (!in) { message("Could not open " + path); return; }
     std::stringstream ss;
     ss << in.rdbuf();
+    std::string ext = path.size() > 4 ? path.substr(path.size() - 4) : "";
+    for (char& ch : ext) ch = (char)std::tolower((unsigned char)ch);
+    if (ext == ".dxf") {
+        std::vector<Shape> shapes;
+        std::string error;
+        if (!readDxf(ss.str(), shapes, error)) { message(error); return; }
+        beginChange();
+        Feature* sk = currentSketch();
+        float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
+        for (Shape& s : shapes) {
+            s.id = sk->nextShapeId++;
+            sk->shapes.push_back(s);
+            for (const Polygon2& l : shapeLoops(s, sk->shapes))
+                for (Vector2 p : l) { minX = std::min(minX, p.x); maxX = std::max(maxX, p.x); minY = std::min(minY, p.y); maxY = std::max(maxY, p.y); }
+        }
+        m_selectedShape = -1;
+        m_tool = SketchTool::Select;
+        rebuild();
+        char size[64];
+        std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
+        message("Imported " + std::to_string(shapes.size()) + " shape(s) from the DXF, " + size);
+        return;
+    }
     std::vector<SvgLoop> loops;
     std::string error;
     bool realUnits = false;
@@ -1884,6 +1908,17 @@ void App::importSvg(const std::string& given) {
     char size[64];
     std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
     message("Imported " + std::to_string(loops.size()) + " shape(s), " + size + note);
+}
+
+void App::exportDxf(const std::string& given) {
+    const Feature* sk = currentSketch();
+    if (!sk) { message("Open a sketch first, then export it as DXF"); return; }
+    std::string path = given.empty() ? saveFileDialog("DXF drawing", "dxf", sk->name + ".dxf") : given;
+    if (path.empty()) return;
+    std::ofstream out(path, std::ios::binary);
+    if (!out) { message("Could not write " + path); return; }
+    out << writeDxf(*sk);
+    message("Saved the sketch as " + path + " (in mm)");
 }
 
 void App::offsetSelectedShape() {

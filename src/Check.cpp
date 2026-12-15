@@ -1,5 +1,6 @@
 #include "Check.h"
 #include "SketchEdit.h"
+#include "DxfIO.h"
 #include "Demos.h"
 #include "MeshImport.h"
 #include "Modeler.h"
@@ -475,6 +476,47 @@ int checkCoil() {
     return ok ? 0 : 1;
 }
 
+// DXF: demo 11's trimmed sketch out and back in (the loose pieces join into one closed outline with
+// its arc), and a small hand-written inch drawing made of separate lines.
+int checkDxf() {
+    int fails = 0;
+    Document d = makeDemo(11);
+    const Feature& sk = d.features[0];
+    float want = 0;
+    for (const SketchRegion& r : sketchRegions(sk)) want = std::max(want, std::fabs(signedArea(r.shape.pts)));
+    std::vector<Shape> back;
+    std::string err;
+    bool ok = readDxf(writeDxf(sk), back, err);
+    float got = 0;
+    int circles = 0, closed = 0;
+    for (const Shape& s : back) {
+        if (s.type == ShapeType::Circle) circles++;
+        else if (shapeClosed(s)) { closed++; got = std::fabs(signedArea(shapeOutline(s))); }
+    }
+    ok = ok && circles == 1 && closed == 1 && std::fabs(got - want) < want * 0.002f;
+    std::printf("%s %-24s %zu shape(s) back, outline %.1f mm2 (want 2, %.1f)%s\n", ok ? "ok  " : "FAIL", "dxf-round-trip", back.size(), got, want, err.empty() ? "" : (" - " + err).c_str());
+    fails += ok ? 0 : 1;
+    const char* inch =
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
+        "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n0\n"
+        "0\nLINE\n8\n0\n10\n1\n20\n1\n11\n1\n21\n0\n"
+        "0\nLINE\n8\n0\n10\n1\n20\n1\n11\n0\n21\n1\n"
+        "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n0\n21\n1\n"
+        "0\nCIRCLE\n8\n0\n10\n0.5\n20\n0.5\n40\n0.25\n"
+        "0\nENDSEC\n0\nEOF\n";
+    back.clear();
+    ok = readDxf(inch, back, err);
+    float area = 0, dia = 0;
+    for (const Shape& s : back) {
+        if (s.type == ShapeType::Circle) dia = s.diameter;
+        else if (shapeClosed(s)) area = std::fabs(signedArea(shapeOutline(s)));
+    }
+    ok = ok && back.size() == 2 && std::fabs(area - 645.16f) < 0.01f && std::fabs(dia - 12.7f) < 1e-3f;
+    std::printf("%s %-24s %zu shape(s), square %.2f mm2, hole %.2f mm (want 2, 645.16, 12.70)\n", ok ? "ok  " : "FAIL", "dxf-inch-lines", back.size(), area, dia);
+    fails += ok ? 0 : 1;
+    return fails;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -576,6 +618,7 @@ int runCheck(int argc, char** argv) {
     failures += checkPressPull();
     failures += checkRegionsAndTrim();
     failures += checkCoil();
+    failures += checkDxf();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.44.0
+
+**DXF import and export**
+
+- The sketch's **Import** button now reads **DXF** files as well as SVG: lines, arcs, circles, polylines (with arcs), splines and ellipses, in real size. Inch, cm and metre drawings are converted to mm.
+- Loose lines and arcs whose ends meet are joined into one shape, and closed when they come back to the start, so a DXF outline is ready to extrude straight away.
+- New **Export sketch as DXF** (in the sketch's **CREATE** drop-down list): saves the open sketch as a DXF in mm, with real arcs and circles. Good for laser cutters, CNC software, or taking a profile into another CAD program. Construction lines are left out.
+- Blocks, text and hatches in DXF files are not read yet.
+
 ## v0.43.0
 
 **Coils and springs**

@@ -132,6 +132,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.41: press pull a face
 - [x] v0.42: sketch trim, closed areas from separate lines
 - [x] v0.43: coils and springs
+- [x] v0.44: DXF import and export
 - [ ] Slicer
 
 ## Making a new release

@@ -80,6 +80,7 @@ private:
     void exportStl();
     void export3mf();
     void importSvg(const std::string& path);
+    void exportDxf(const std::string& path);
     std::vector<MfBody> mfBodies() const;
 
     // ---- modes ----
