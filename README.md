@@ -189,6 +189,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.98: sweep with twist and end size
 - [x] v0.99: knurled grip pattern on round extrudes
 - [x] v1.0: start panel with examples and recent files
+- [x] v1.1: loft through any number of shapes
 - [ ] Slicer
 
 ## Making a new release

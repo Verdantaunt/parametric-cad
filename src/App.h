@@ -349,6 +349,7 @@ private:
     bool            m_showEdges = true;
     bool            m_massPanel = false;      // the Properties panel: size, volume, weight
     bool            m_keysPanel = false;      // F1: list of keyboard shortcuts
+    bool            m_loftAdding = false;     // editing a loft: the next click picks one more shape
     bool            m_startClosed = false;    // the start panel on an empty design was closed
     void            drawStartPanel();
     void            drawKeysPanel();

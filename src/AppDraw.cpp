@@ -2485,6 +2485,15 @@ void App::drawPropertiesBody(float x) {
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
             panelText("Holes in the shapes are ignored.", kSubtle);
+            if (f->type == FeatureType::Loft) {
+                for (size_t k = 0; k < f->loftMore.size(); k++) {
+                    const Feature* sk = m_doc.find(f->loftMore[k].first);
+                    std::string t = "then " + (sk ? sk->name : std::string("?"));
+                    panelText(t.c_str(), kSubtle);
+                }
+                if (panelButton(m_loftAdding ? "Click a shape... (Esc: stop)" : "Add a shape to go through")) m_loftAdding = !m_loftAdding;
+                if (!f->loftMore.empty() && panelButton("Remove the last shape")) { f->loftMore.pop_back(); m_dirty = true; rebuild(); }
+            }
             if (f->type == FeatureType::Sweep) {
                 panelNumber(105, "Twist (deg)", f->twist);
                 panelNumber(106, "End size (%)", f->endScale);
@@ -3662,7 +3671,7 @@ void App::draw() {
     }
     if (m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && m_loftFirstSketch >= 0)
         if (const Feature* f = m_doc.find(m_loftFirstSketch)) drawRegionFill(*f, m_loftFirstShape, {40, 120, 220, 110});
-    if (m_mode == Mode::PickProfile && m_hoverSketch >= 0)
+    if ((m_mode == Mode::PickProfile || (m_mode == Mode::EditFeature && m_loftAdding)) && m_hoverSketch >= 0)
         if (const Feature* f = m_doc.find(m_hoverSketch)) {
             bool multi = false;
             for (const Shape& s : f->shapes)

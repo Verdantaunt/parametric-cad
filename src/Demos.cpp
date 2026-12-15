@@ -501,6 +501,27 @@ Document makeDemo(int n) {
     }
     if (n == 18) addPrimitiveFeatures(doc, 6, 1);
     if (n == 21) addPrimitiveFeatures(doc, 7, 1);  // a print-in-place hinge
+    if (n == 25) {
+        // A bottle lofted through four shapes: round foot, wider belly, rounded square shoulder, round neck.
+        struct Sec { float y; Shape s; };
+        std::vector<Sec> secs = {{0, makeCircle(1, {0, 0}, 50)}, {40, makeCircle(1, {0, 0}, 62)},
+                                 {85, makeRect(1, {-17, -17}, 34, 34, 8)}, {110, makeCircle(1, {0, 0}, 22)}};
+        std::vector<int> ids;
+        const char* names[] = {"Foot", "Belly", "Shoulder", "Neck"};
+        for (size_t k = 0; k < secs.size(); k++) {
+            Feature sk;
+            sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = names[k];
+            sk.plane = topPlane(); sk.plane.origin = {0, secs[k].y, 0}; sk.planeOffset = secs[k].y; sk.planeName = "Top"; sk.hidden = true;
+            sk.shapes.push_back(secs[k].s);
+            sk.nextShapeId = 2;
+            doc.features.push_back(sk);
+            ids.push_back(sk.id);
+        }
+        Feature l;
+        l.id = doc.nextId++; l.type = FeatureType::Loft; l.name = "Bottle";
+        l.sketchId = ids[0]; l.shapeId = 1; l.sketchId2 = ids[1]; l.shapeId2 = 1; l.loftMore = {{ids[2], 1}, {ids[3], 1}};
+        doc.features.push_back(l);
+    }
     if (n == 24) {
         // A thumb wheel for an M5 bolt: diamond grip round the edge and a hex pocket for the bolt head.
         Feature s1;
@@ -604,6 +625,6 @@ const char* demoName(int n) {
         "Plate with a boss", "Flange", "Tapered box with lid lip", "Name tag", "Loft: square to round",
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
-        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel"};
+        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }

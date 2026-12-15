@@ -959,6 +959,43 @@ int checkKnurl() {
     return ok ? 0 : 1;
 }
 
+// Loft through three circles: equal ones (r 10 at heights 0, 10, 20) give a plain cylinder of 6283 mm3;
+// a bigger middle one (r 20) bulges out to exactly 40 wide at the middle and comes back in.
+int checkLoftMany() {
+    auto run = [](float midD, double& width, std::string& err) {
+        Document doc;
+        int ids[3];
+        for (int k = 0; k < 3; k++) {
+            Feature s;
+            s.id = doc.nextId++; s.type = FeatureType::Sketch; s.name = "Sketch" + std::to_string(k + 1);
+            s.plane = topPlane(); s.plane.origin = {0, 10.0f * k, 0}; s.planeOffset = 10.0f * k; s.planeName = "Top";
+            s.shapes = {makeCircle(1, {0, 0}, k == 1 ? midD : 20)};
+            doc.features.push_back(s);
+            ids[k] = s.id;
+        }
+        Feature l;
+        l.id = doc.nextId++; l.type = FeatureType::Loft; l.name = "Loft1";
+        l.sketchId = ids[0]; l.shapeId = 1; l.sketchId2 = ids[1]; l.shapeId2 = 1; l.loftMore = {{ids[2], 1}};
+        doc.features.push_back(l);
+        Document back;
+        loadDocument(saveDocument(doc), back, err);
+        BuildResult b = buildModel(back);
+        err.clear();
+        for (const std::string& x : b.errors) if (!x.empty()) err = x;
+        float lo = 1e9f, hi = -1e9f;
+        for (const Triangle3& t : b.tris)
+            for (Vector3 v : {t.a, t.b, t.c}) { lo = std::min(lo, v.x); hi = std::max(hi, v.x); }
+        width = hi - lo;
+        return measure(back).volume;
+    };
+    std::string e1, e2;
+    double w1, w2;
+    double v1 = run(20, w1, e1), v2 = run(40, w2, e2);
+    bool ok = e1.empty() && e2.empty() && std::fabs(v1 - 6283) < 40 && std::fabs(w2 - 40) < 0.1 && v2 > 1.5 * v1;
+    std::printf("%s %-24s %.0f mm3 (want 6283), bulge %.1f wide (want 40), %.0f mm3 %s\n", ok ? "ok  " : "FAIL", "loft-three-shapes", v1, w2, v2, (e1 + e2).c_str());
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1485,6 +1522,7 @@ int runCheck(int argc, char** argv) {
     failures += checkRevolveLine();
     failures += checkSweepTwist();
     failures += checkKnurl();
+    failures += checkLoftMany();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();

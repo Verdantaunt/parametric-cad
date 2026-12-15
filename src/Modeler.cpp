@@ -203,43 +203,55 @@ static Vector3 newellNormal(const std::vector<Vector3>& r) {
     return n;
 }
 
-static Manifold makeLoft(const Feature& f, const Feature& skA, const Feature& skB, std::string& error) {
-    Polygon2 a, b;
-    std::vector<Polygon2> ha, hb;
-    if (!regionFor(skA, f.shapeId, a, ha) || !regionFor(skB, f.shapeId2, b, hb)) {
-        error = "One of its shapes is gone or not closed";
-        return Manifold();
-    }
-    if (skA.id == skB.id) { error = "Pick shapes from two different sketches"; return Manifold(); }
+// Loft through two or more shapes, in order. With more than two the skin bends smoothly through the
+// middle ones (Catmull-Rom between matching points).
+static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs, std::string& error) {
     const int N = 192;
-    Polygon2 ra = resample(orient(a, true), N), rb = resample(orient(b, true), N);
-    std::vector<Vector3> A(N), B(N);
-    Vector3 cA{}, cB{};
-    for (int i = 0; i < N; i++) {
-        A[i] = skA.plane.to3D(ra[i]);
-        B[i] = skB.plane.to3D(rb[i]);
-        cA = Vector3Add(cA, A[i]);
-        cB = Vector3Add(cB, B[i]);
+    size_t K = secs.size();
+    std::vector<Polygon2> r2(K);
+    std::vector<std::vector<Vector3>> R(K, std::vector<Vector3>(N));
+    std::vector<Vector3> c(K, Vector3{});
+    for (size_t k = 0; k < K; k++) {
+        Polygon2 o;
+        std::vector<Polygon2> hs;
+        if (!secs[k].first || !regionFor(*secs[k].first, secs[k].second, o, hs)) {
+            error = "One of its shapes is gone or not closed";
+            return Manifold();
+        }
+        if (k > 0 && secs[k].first->id == secs[k - 1].first->id) { error = "Pick each shape from a different sketch"; return Manifold(); }
+        r2[k] = resample(orient(o, true), N);
+        for (int i = 0; i < N; i++) {
+            R[k][i] = secs[k].first->plane.to3D(r2[k][i]);
+            c[k] = Vector3Add(c[k], R[k][i]);
+        }
+        c[k] = Vector3Scale(c[k], 1.0f / N);
     }
-    cA = Vector3Scale(cA, 1.0f / N);
-    cB = Vector3Scale(cB, 1.0f / N);
-    Vector3 dir = Vector3Subtract(cB, cA);
-    if (Vector3Length(dir) < 1e-3f || std::fabs(Vector3DotProduct(Vector3Normalize(dir), skA.plane.n)) < 0.02f) {
-        error = "The two shapes need some distance between them (put them on different planes)";
-        return Manifold();
+    for (size_t k = 0; k + 1 < K; k++) {
+        Vector3 d = Vector3Subtract(c[k + 1], c[k]);
+        if (Vector3Length(d) < 1e-3f || std::fabs(Vector3DotProduct(Vector3Normalize(d), secs[k].first->plane.n)) < 0.02f) {
+            error = "The shapes need some distance between them (put them on different planes)";
+            return Manifold();
+        }
     }
-    // Both rings turn the same way around the direction from A to B.
-    bool revA = Vector3DotProduct(newellNormal(A), dir) < 0, revB = Vector3DotProduct(newellNormal(B), dir) < 0;
-    if (revA) { std::reverse(A.begin(), A.end()); std::reverse(ra.begin(), ra.end()); }
-    if (revB) { std::reverse(B.begin(), B.end()); std::reverse(rb.begin(), rb.end()); }
-    // Line up the start points so the skin doesn't twist.
-    int shift = 0;
-    float best = 1e30f;
-    for (int s = 0; s < N; s++) {
-        float sum = 0;
-        for (int i = 0; i < N; i += 4)
-            sum += Vector3DistanceSqr(Vector3Subtract(A[i], cA), Vector3Subtract(B[(i + s) % N], cB));
-        if (sum < best) { best = sum; shift = s; }
+    auto dirAt = [&](size_t k) { return k + 1 < K ? Vector3Subtract(c[k + 1], c[k]) : Vector3Subtract(c[k], c[k - 1]); };
+    // Every ring turns the same way around the direction of travel, and each starts where the one
+    // before it starts, so the skin doesn't twist.
+    for (size_t k = 0; k < K; k++) {
+        if (Vector3DotProduct(newellNormal(R[k]), dirAt(k)) < 0) {
+            std::reverse(R[k].begin(), R[k].end());
+            std::reverse(r2[k].begin(), r2[k].end());
+        }
+        if (k == 0) continue;
+        int shift = 0;
+        float best = 1e30f;
+        for (int sh = 0; sh < N; sh++) {
+            float sum = 0;
+            for (int i = 0; i < N; i += 4)
+                sum += Vector3DistanceSqr(Vector3Subtract(R[k - 1][i], c[k - 1]), Vector3Subtract(R[k][(i + sh) % N], c[k]));
+            if (sum < best) { best = sum; shift = sh; }
+        }
+        std::rotate(R[k].begin(), R[k].begin() + shift, R[k].end());
+        std::rotate(r2[k].begin(), r2[k].begin() + shift, r2[k].end());
     }
     manifold::MeshGL mesh;
     mesh.numProp = 3;
@@ -248,22 +260,41 @@ static Manifold makeLoft(const Feature& f, const Feature& skA, const Feature& sk
         mesh.vertProperties.push_back(p.y);
         mesh.vertProperties.push_back(p.z);
     };
-    // Rings in between (straight lines from A to B) keep the triangles small, so the skin shades smoothly.
-    const int levels = 12;
-    for (int k = 0; k <= levels; k++) {
-        if (k == levels) break;  // B goes last, see below
-        float t = (float)k / levels;
-        for (int i = 0; i < N; i++) addVert(Vector3Lerp(A[i], B[(i + shift) % N], t));
+    // Rings in between keep the triangles small, so the skin shades smoothly.
+    const int levels = K > 2 ? 16 : 12;
+    auto cr = [](Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t) {
+        float t2 = t * t, t3 = t2 * t;
+        Vector3 r{};
+        auto add = [&](Vector3 v, float w) { r = Vector3Add(r, Vector3Scale(v, w)); };
+        add(p0, -0.5f * t3 + t2 - 0.5f * t);
+        add(p1, 1.5f * t3 - 2.5f * t2 + 1);
+        add(p2, -1.5f * t3 + 2 * t2 + 0.5f * t);
+        add(p3, 0.5f * t3 - 0.5f * t2);
+        return r;
+    };
+    uint32_t rings = 0;
+    for (size_t k = 0; k + 1 < K; k++) {
+        for (int l = 0; l < levels; l++) {
+            float t = (float)l / levels;
+            for (int i = 0; i < N; i++) {
+                Vector3 p1 = R[k][i], p2 = R[k + 1][i];
+                if (K == 2) { addVert(Vector3Lerp(p1, p2, t)); continue; }
+                Vector3 p0 = k > 0 ? R[k - 1][i] : Vector3Subtract(Vector3Scale(p1, 2), p2);
+                Vector3 p3 = k + 2 < K ? R[k + 2][i] : Vector3Subtract(Vector3Scale(p2, 2), p1);
+                addVert(cr(p0, p1, p2, p3, t));
+            }
+            rings++;
+        }
     }
-    for (int i = 0; i < N; i++) addVert(B[(i + shift) % N]);
-    const uint32_t lastRing = (uint32_t)(levels * N);
+    for (int i = 0; i < N; i++) addVert(R[K - 1][i]);
+    const uint32_t lastRing = rings * N;
     auto vert = [&](uint32_t i) {
         return Vector3{mesh.vertProperties[3 * i], mesh.vertProperties[3 * i + 1], mesh.vertProperties[3 * i + 2]};
     };
     auto tri = [&](uint32_t x, uint32_t y, uint32_t z) {
         mesh.triVerts.push_back(x); mesh.triVerts.push_back(y); mesh.triVerts.push_back(z);
     };
-    for (uint32_t k = 0; k < (uint32_t)levels; k++) {
+    for (uint32_t k = 0; k < rings; k++) {
         uint32_t a0 = k * N, b0 = (k + 1) * N;
         for (uint32_t i = 0; i < (uint32_t)N; i++) {
             uint32_t j = (i + 1) % N;
@@ -271,12 +302,12 @@ static Manifold makeLoft(const Feature& f, const Feature& skA, const Feature& sk
             tri(a0 + i, b0 + j, b0 + i);
         }
     }
-    // Caps, each facing away from the other end.
-    auto cap = [&](const Polygon2& ring2D, uint32_t base, int rot, bool facePositive) {
+    // Caps, each facing out of the part.
+    auto cap = [&](const Polygon2& ring2D, uint32_t base, Vector3 outward) {
         std::vector<Vector2> t = triangulate(ring2D, {});
         auto indexOf = [&](Vector2 p) -> int64_t {
             for (int i = 0; i < N; i++)
-                if (ring2D[i].x == p.x && ring2D[i].y == p.y) return base + (uint32_t)((i - rot + N) % N);
+                if (ring2D[i].x == p.x && ring2D[i].y == p.y) return base + (uint32_t)i;
             return -1;
         };
         for (size_t i = 0; i + 2 < t.size(); i += 3) {
@@ -284,13 +315,12 @@ static Manifold makeLoft(const Feature& f, const Feature& skA, const Feature& sk
             if (x < 0 || y < 0 || z < 0) continue;
             Vector3 nrm = Vector3CrossProduct(Vector3Subtract(vert((uint32_t)y), vert((uint32_t)x)),
                                               Vector3Subtract(vert((uint32_t)z), vert((uint32_t)x)));
-            bool pos = Vector3DotProduct(nrm, dir) > 0;
-            if (pos == facePositive) tri((uint32_t)x, (uint32_t)y, (uint32_t)z);
+            if (Vector3DotProduct(nrm, outward) > 0) tri((uint32_t)x, (uint32_t)y, (uint32_t)z);
             else tri((uint32_t)x, (uint32_t)z, (uint32_t)y);
         }
     };
-    cap(ra, 0, 0, false);
-    cap(rb, lastRing, shift, true);
+    cap(r2[0], 0, Vector3Negate(dirAt(0)));
+    cap(r2[K - 1], lastRing, dirAt(K - 1));
     Manifold m(mesh);
     if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) {
         error = "Could not loft between these shapes";
@@ -1854,8 +1884,16 @@ BuildResult buildModel(const Document& original) {
                 r.errors[i] = "Its second sketch is missing";
                 continue;
             }
-            solid = f.type == FeatureType::Loft ? makeLoft(f, doc.features[si], doc.features[si2], error)
-                                                : makeSweep(f, doc.features[si], doc.features[si2], error);
+            if (f.type == FeatureType::Loft) {
+                std::vector<std::pair<const Feature*, int>> secs = {{&doc.features[si], f.shapeId}, {&doc.features[si2], f.shapeId2}};
+                for (auto [sk, sh] : f.loftMore) {
+                    int sx = doc.indexOf(sk);
+                    secs.push_back({sx >= 0 && sx < (int)i && doc.features[sx].type == FeatureType::Sketch ? &doc.features[sx] : nullptr, sh});
+                }
+                solid = makeLoft(secs, error);
+            } else {
+                solid = makeSweep(f, doc.features[si], doc.features[si2], error);
+            }
         } else {
             if (f.type == FeatureType::Thread) {
                 Manifold clear;

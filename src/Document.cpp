@@ -1189,6 +1189,11 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
+            if (!f.loftMore.empty()) {
+                json lm = json::array();
+                for (auto [a, b] : f.loftMore) lm.push_back({a, b});
+                jf["loftMore"] = lm;
+            }
             jf["taper"] = f.taper; if (f.twist != 0) jf["twist"] = f.twist; if (f.endScale != 100) jf["endScale"] = f.endScale; if (f.wrapRadius > 0) { jf["wrapRadius"] = f.wrapRadius; jf["wrapAxis"] = f.wrapAxis; } if (f.knurl > 0) { jf["knurl"] = f.knurl; jf["knurlStraight"] = f.knurlStraight; } if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd; if (f.shellOpenStart) jf["shellOpenStart"] = true;
@@ -1350,6 +1355,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.coilSquare = jf.value("coilSquare", false);
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
+                if (jf.contains("loftMore"))
+                    for (const auto& e : jf["loftMore"])
+                        if (e.is_array() && e.size() == 2) f.loftMore.push_back({e[0].get<int>(), e[1].get<int>()});
                 f.taper = jf.value("taper", 0.0f);
                 f.twist = jf.value("twist", 0.0f);
                 f.endScale = jf.value("endScale", 100.0f);

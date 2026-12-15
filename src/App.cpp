@@ -1493,6 +1493,7 @@ void App::editFeature(int id) {
 }
 
 void App::finishFeature(bool keep) {
+    m_loftAdding = false;
     if (m_motionOnly >= 0) m_motionPlaying = false;  // the joint dialog's Play ends with the dialog
     if (!keep && !m_undo.empty()) {
         m_doc = m_undo.back();
@@ -1547,7 +1548,11 @@ void App::deleteFeature(int id) {
         // Features built from this sketch can't exist without it.
         for (size_t i = 0; i < m_doc.features.size();)
             if (m_doc.features[i].sketchId == id || m_doc.features[i].sketchId2 == id) m_doc.features.erase(m_doc.features.begin() + i);
-            else i++;
+            else {
+                auto& lm = m_doc.features[i].loftMore;  // a loft just loses that one shape
+                lm.erase(std::remove_if(lm.begin(), lm.end(), [id](const std::pair<int, int>& p) { return p.first == id; }), lm.end());
+                i++;
+            }
     }
     m_selectedFeature = -1;
     enterModel();
@@ -2519,6 +2524,7 @@ void App::moveFeature(int id, int dir) {
     const Feature& early = m_doc.features[std::min(i, j)];
     const Feature& late  = m_doc.features[std::max(i, j)];
     bool uses = late.sketchId == early.id || late.sketchId2 == early.id || late.attachFeature == early.id ||
+                std::any_of(late.loftMore.begin(), late.loftMore.end(), [&](const std::pair<int, int>& p) { return p.first == early.id; }) ||
                 ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror) && late.sourceId == early.id);
     if (uses) { message(late.name + " is built from " + early.name + ", so it has to come after it"); return; }
     auto errorCount = [&] {
@@ -2660,6 +2666,7 @@ void App::updateHover() {
     case Mode::EditFeature:
         m_hoverEdge = -1;
         m_hoverFace = -1;
+        if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
         if (pickingFace()) {
             Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
             float best = 1e30f;
@@ -2896,6 +2903,19 @@ void App::handleViewportClick() {
         m_measurePts.push_back(m_measureHover);
         break;
     case Mode::EditFeature: {
+        if (m_loftAdding) {
+            Feature* f = m_doc.find(m_featureId);
+            if (!f || f->type != FeatureType::Loft) { m_loftAdding = false; break; }
+            if (m_hoverSketch < 0) { message("Click inside a closed shape"); break; }
+            int lastSketch = f->loftMore.empty() ? f->sketchId2 : f->loftMore.back().first;
+            if (m_hoverSketch == lastSketch) { message("Pick a shape in a different sketch"); break; }
+            if (m_doc.indexOf(m_hoverSketch) > m_doc.indexOf(f->id)) { message("That sketch comes after the loft in the timeline"); break; }
+            f->loftMore.push_back({m_hoverSketch, m_hoverProfile});
+            m_loftAdding = false;
+            m_dirty = true;
+            rebuild();
+            break;
+        }
         if (editingPressPull()) {
             if (m_hoverFace < 0) break;
             Feature* f = m_doc.find(m_featureId);
@@ -3026,7 +3046,8 @@ void App::handleShortcuts() {
     bool esc   = IsKeyPressed(KEY_ESCAPE);
 
     if (m_mode == Mode::EditFeature) {
-        if (enter) finishFeature(true);
+        if (esc && m_loftAdding) m_loftAdding = false;  // stop picking, keep the loft
+        else if (enter) finishFeature(true);
         else if (esc) finishFeature(false);
         return;
     }

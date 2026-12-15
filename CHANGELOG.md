@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.1.0
+
+- **Loft through more than two shapes**: edit a loft and press *Add a shape to go through*, then click a
+  shape in another sketch. Add as many as you like; the skin bends smoothly through all of them in order.
+  *Remove the last shape* takes one off again, and deleting a sketch only drops that one shape.
+- New example: **Bottle lofted through four shapes** (round foot, belly, rounded-square shoulder, neck).
+
 ## v1.0.0
 
 One hundred releases since the cube-only v0.1, so this one gets the big number.
