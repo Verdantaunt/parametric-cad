@@ -1,4 +1,4 @@
-# ParametricCAD
+# <img src="assets/logo/logo-256.png" alt="" width="56" align="absmiddle"> ParametricCAD
 
 A small CAD program for designing 3D-printable parts: sketch on the ground, extrude into solids, export STL.
 Learning project, written in C++ with [raylib](https://www.raylib.com/).

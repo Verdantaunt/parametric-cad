@@ -1,0 +1,2 @@
+// Windows resources: the logo becomes the icon of ParametricCAD.exe (Explorer, taskbar, shortcuts).
+IDI_APP ICON "../assets/logo/logo.ico"

@@ -40,6 +40,7 @@ FetchContent_MakeAvailable(raylib manifold json)
 include(cmake/embed.cmake)
 embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf  font_regular  ${CMAKE_BINARY_DIR}/gen/font_regular.cpp)
 embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/Inter-SemiBold.ttf font_semibold ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp)
+embed_file(${CMAKE_SOURCE_DIR}/assets/logo/logo-256.png        logo_png      ${CMAKE_BINARY_DIR}/gen/logo_png.cpp)
 
 # --- Our program ------------------------------------------------------------
 add_executable(ParametricCAD
@@ -67,10 +68,13 @@ add_executable(ParametricCAD
     src/Expr.cpp
     ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
+    ${CMAKE_BINARY_DIR}/gen/logo_png.cpp
 )
 target_link_libraries(ParametricCAD PRIVATE raylib manifold::manifold nlohmann_json::nlohmann_json)
 if(WIN32)
     target_link_libraries(ParametricCAD PRIVATE comdlg32)  # Windows open/save dialogs
+    enable_language(RC)
+    target_sources(ParametricCAD PRIVATE src/app.rc)        # logo as the .exe icon in Explorer
 endif()
 
 if(MSVC)

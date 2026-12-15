@@ -346,6 +346,7 @@ private:
     Rectangle       m_dialogRect{};
     float           m_dialogH = 200;
     RenderTexture2D m_cube{};
+    Texture2D m_logo{};  // the logo, drawn at the left of the app bar
     int             m_cubeHover = -1;
     int             m_tipId = -1, m_tipIdLast = -1;
     double          m_tipStart = 0;
