@@ -4,18 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## v1.15.0
+## v1.16.0
 
-A big one: things can move now, the program updates itself, every save is kept as a version, and it has a logo.
-(v1.14.0 was never released on its own, so its version history is in here too.)
-
-### Automatic updates
 - **Updates by itself.** On start the program looks on GitHub for a newer release. When there is one, a blue
   **Update** button shows at the top right: click it, wait for the download and press **Restart now**. The open
   design comes back after the restart (you're asked to save first). Also in the new **Settings > Updates** tab:
   which version you have, *Check now*, switch the check at start on or off, and what's new in the next version.
   While the repository is private, paste a read-only GitHub token there once (see the README).
   This version still has to be downloaded by hand; the ones after it come by themselves.
+
+## v1.15.0
+
+Things can move now, every save is kept as a version, and the program has a logo.
+(v1.14.0 was never released on its own, so its version history is in here too.)
 
 ### Motion: hinges, gravity and contact
 - **Hinges.** A joint's Motion can now be **Hinge**: after clicking the two faces, click an edge of the
