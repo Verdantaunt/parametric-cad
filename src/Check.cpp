@@ -615,6 +615,22 @@ int checkJoinFillet() {
     return ok ? 0 : 1;
 }
 
+// Canvas pictures survive save and open (base64 inside the .pcad).
+int checkCanvas() {
+    std::string bytes;
+    for (int i = 0; i < 1000; i++) bytes.push_back((char)(i * 37 % 256));
+    Document doc = makeDemo(1);
+    doc.features[0].canvasData = toBase64(bytes);
+    doc.features[0].canvasExt = ".png";
+    doc.features[0].canvasWidth = 42;
+    Document back;
+    std::string err;
+    bool ok = loadDocument(saveDocument(doc), back, err) && fromBase64(back.features[0].canvasData) == bytes && back.features[0].canvasWidth == 42 &&
+              fromBase64(toBase64("ab")) == "ab" && fromBase64(toBase64("abc")) == "abc";
+    std::printf("%s %-24s picture kept through save and open\n", ok ? "ok  " : "FAIL", "canvas");
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -722,6 +738,7 @@ int runCheck(int argc, char** argv) {
     failures += checkRib();
     failures += checkHolePresets();
     failures += checkJoinFillet();
+    failures += checkCanvas();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

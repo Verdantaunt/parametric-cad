@@ -115,6 +115,11 @@ struct Feature {
     // Sketch
     SketchPlane        plane;
     float              planeOffset = 0;  // sketch slid this far along its normal
+    // Canvas: a picture on the sketch plane to trace over (the file's bytes, base64), its width in mm,
+    // where its centre is, and how see-through it is (0..100 %)
+    std::string        canvasData, canvasExt;
+    float              canvasWidth = 100, canvasOpacity = 50;
+    Vector2            canvasPos{0, 0};
     std::string        planeName;
     std::vector<Shape> shapes;
     int                nextShapeId = 1;
@@ -230,6 +235,8 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
 void applySketchDims(Feature& sketch);
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out);
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
+std::string toBase64(const std::string& bytes);
+std::string fromBase64(const std::string& text);
 // Screw hole presets (sizes for 3D printing): set a Hole's size, type and depth for a screw.
 constexpr int kScrewCount = 7;
 extern const char* const kScrewNames[kScrewCount];

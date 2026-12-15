@@ -109,6 +109,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
+        else if (!std::strcmp(argv[i], "--canvas") && i + 1 < argc) m_scriptCanvas = argv[++i];
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
     }
 
@@ -171,6 +172,11 @@ void App::run() {
             createSketch(topPlane(), "Top");
             importSvg(m_scriptSvg);
             m_scriptSvg.clear();
+        }
+        if (!m_scriptCanvas.empty() && m_frame == 1) {  // testing: a picture on a new sketch
+            if (!currentSketch()) createSketch(topPlane(), "Top");
+            setCanvas(m_scriptCanvas);
+            m_scriptCanvas.clear();
         }
         frame();
         m_frame++;
@@ -1980,6 +1986,32 @@ void App::importSvg(const std::string& given) {
     char size[64];
     std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
     message("Imported " + std::to_string(loops.size()) + " shape(s), " + size + note);
+}
+
+void App::setCanvas(const std::string& given) {
+    if (!currentSketch()) { message("Open a sketch first, then put a picture on it"); return; }
+    std::string path = given.empty() ? openFileDialog("Picture", "png;*.jpg;*.jpeg;*.bmp") : given;
+    if (path.empty()) return;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { message("Could not open " + path); return; }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    std::string bytes = ss.str();
+    if (bytes.size() > 8 * 1024 * 1024) { message("That picture is too big (over 8 MB): make it smaller first"); return; }
+    size_t dot = path.find_last_of('.');
+    std::string ext = dot == std::string::npos ? ".png" : path.substr(dot);
+    for (char& ch : ext) ch = (char)std::tolower((unsigned char)ch);
+    Image img = LoadImageFromMemory(ext.c_str(), (const unsigned char*)bytes.data(), (int)bytes.size());
+    if (!img.data) { message("Could not read that picture (PNG, JPG or BMP)"); return; }
+    UnloadImage(img);
+    beginChange();
+    Feature* sk = currentSketch();
+    sk->canvasData = toBase64(bytes);
+    sk->canvasExt = ext;
+    sk->canvasWidth = 100;
+    sk->canvasPos = {0, 0};
+    m_dirty = true;
+    message("Picture added: set its width in the panel so a known length matches, then trace over it");
 }
 
 void App::exportDxf(const std::string& given) {

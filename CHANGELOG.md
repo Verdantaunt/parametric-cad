@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.50.0
+
+**Canvas: trace over a picture**
+
+- New **Canvas (picture to trace)** in the sketch's **CREATE** drop-down list. Pick a PNG, JPG or BMP (a photo of a part, a drawing, a scan) and it lies flat on the sketch plane, a little see-through, so you can draw over it.
+- In the sketch panel set the picture's **Width** in mm (measure something known in the photo and make it match), move it with **Centre X / Y**, and set the **Opacity**. **Remove picture** takes it away.
+- The picture is saved inside the .pcad file, so it opens on any computer. It only shows with its sketch and never becomes part of the solid or the STL.
+
 ## v0.49.0
 
 **Round corners between separate lines, and a shortcut list**

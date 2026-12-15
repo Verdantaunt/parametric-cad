@@ -138,6 +138,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.47: ribs
 - [x] v0.48: screw hole presets (clearance, counterbore, countersink, heat-set inserts)
 - [x] v0.49: fillet between separate lines, F1 shortcut list
+- [x] v0.50: canvas pictures to trace over
 - [ ] Slicer
 
 ## Making a new release

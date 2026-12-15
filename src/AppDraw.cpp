@@ -505,6 +505,45 @@ void App::drawRegionFill(const Feature& sketch, int shapeId, Color c) const {
     rlEnableBackfaceCulling();
 }
 
+// The sketch's picture (canvas), drawn flat on its plane, a little see-through.
+void App::drawCanvas(const Feature& sk, bool active) const {
+    if (sk.canvasData.empty()) return;
+    CanvasTex& c = m_canvasTex[sk.id];
+    size_t key = std::hash<std::string>{}(sk.canvasData);
+    if (c.key != key) {
+        if (c.tex.id) UnloadTexture(c.tex);
+        c = CanvasTex{};
+        std::string bytes = fromBase64(sk.canvasData);
+        Image img = LoadImageFromMemory(sk.canvasExt.c_str(), (const unsigned char*)bytes.data(), (int)bytes.size());
+        if (img.data) {
+            c.tex = LoadTextureFromImage(img);
+            SetTextureFilter(c.tex, TEXTURE_FILTER_BILINEAR);
+            UnloadImage(img);
+        }
+        c.key = key;
+    }
+    if (!c.tex.id || c.tex.width <= 0) return;
+    float w = sk.canvasWidth, h = w * c.tex.height / c.tex.width;
+    Vector2 p = sk.canvasPos;
+    float a = std::clamp(sk.canvasOpacity, 0.0f, 100.0f) / 100.0f * (active ? 1.0f : 0.6f);
+    Vector3 q[4] = {sk.plane.to3D({p.x - w / 2, p.y + h / 2}, -0.02f), sk.plane.to3D({p.x - w / 2, p.y - h / 2}, -0.02f),
+                    sk.plane.to3D({p.x + w / 2, p.y - h / 2}, -0.02f), sk.plane.to3D({p.x + w / 2, p.y + h / 2}, -0.02f)};
+    float uv[4][2] = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
+    rlDrawRenderBatchActive();
+    rlDisableBackfaceCulling();
+    rlSetTexture(c.tex.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(255, 255, 255, (unsigned char)(a * 255));
+    for (int k = 0; k < 4; k++) {
+        rlTexCoord2f(uv[k][0], uv[k][1]);
+        rlVertex3f(q[k].x, q[k].y, q[k].z);
+    }
+    rlEnd();
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+}
+
 void App::drawSketch(const Feature& sk, bool active) const {
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.001f)); };
@@ -1143,6 +1182,7 @@ void App::drawToolbar() {
         if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
         if (tool(40, Icon::Open, "Import", "Import SVG / DXF\nBring the outlines of an SVG drawing (a logo,\nan Inkscape shape) or a DXF (from CAD or a laser\ncutter program) into this sketch.", false)) importSvg("");
         if (listTool(74, Icon::Export, "Export sketch as DXF", false)) exportDxf("");
+        if (listTool(78, Icon::Open, "Canvas (picture to trace)", false)) setCanvas("");
         if (tool(34, Icon::Project, "Project", "Project  (J)\nClick a flat face of the part to copy its outline\n(and holes) into this sketch.", m_tool == SketchTool::Project, !m_build.empty))
             setSketchTool(SketchTool::Project);
         if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet  (D)\nClick a corner of a line shape to round it.\nSet the radius in the dialog.", m_tool == SketchTool::Fillet))
@@ -2334,6 +2374,16 @@ void App::drawPropertiesBody(float x) {
             }
             panelText("Draw with Line (L), Rectangle (R), Circle (C), Slot (O) or Polygon (P). While drawing, type numbers for exact sizes.", kSubtle);
             panelText("Use Select (S): click a shape to change its numbers, or drag it to move it. Changes update the part right away.", kSubtle);
+            if (!sk->canvasData.empty()) {
+                panelText("Picture (canvas)", kText);
+                panelNumber(24, "  Width (mm)", sk->canvasWidth);
+                sk->canvasWidth = std::max(0.1f, sk->canvasWidth);
+                panelNumber(25, "  Centre X", sk->canvasPos.x);
+                panelNumber(26, "  Centre Y", sk->canvasPos.y);
+                panelNumber(27, "  Opacity (%)", sk->canvasOpacity);
+                if (panelButton("Remove picture")) { beginChange(); currentSketch()->canvasData.clear(); return; }
+                m_panelY += 6;
+            }
             float off = sk->planeOffset;
             if (panelNumber(15, "Plane offset (mm)", off)) {
                 // Slide the whole sketch along its normal (for lofts, or sketching above something).
@@ -2784,12 +2834,13 @@ void App::draw() {
         if (f.type != FeatureType::Sketch) continue;
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
         bool show = !f.hidden || isActive || m_mode == Mode::PickProfile || f.id == m_selectedFeature;
-        if (show && !isActive) drawSketch(f, false);
+        if (show && !isActive) { drawCanvas(f, false); drawSketch(f, false); }
     }
     // The sketch being edited is drawn on top of everything, so it never hides inside the part.
     if (m_mode == Mode::Sketch && active) {
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
+        drawCanvas(*active, true);
         drawSketch(*active, true);
         drawInProgress();
         rlDrawRenderBatchActive();

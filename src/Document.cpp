@@ -664,6 +664,47 @@ static bool strictlyInside(const Polygon2& inner, const Polygon2& outer) {
     return true;
 }
 
+std::string toBase64(const std::string& in) {
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < in.size(); i += 3) {
+        unsigned v = (unsigned char)in[i] << 16;
+        if (i + 1 < in.size()) v |= (unsigned char)in[i + 1] << 8;
+        if (i + 2 < in.size()) v |= (unsigned char)in[i + 2];
+        out.push_back(t[(v >> 18) & 63]);
+        out.push_back(t[(v >> 12) & 63]);
+        out.push_back(i + 1 < in.size() ? t[(v >> 6) & 63] : '=');
+        out.push_back(i + 2 < in.size() ? t[v & 63] : '=');
+    }
+    return out;
+}
+
+std::string fromBase64(const std::string& in) {
+    auto val = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    };
+    std::string out;
+    unsigned buf = 0;
+    int bits = 0;
+    for (char c : in) {
+        int v = val(c);
+        if (v < 0) continue;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back((char)((buf >> bits) & 0xFF));
+        }
+    }
+    return out;
+}
+
 // Screw holes sized for 3D printing (a little looser than machining tables): M2 .. M8.
 const char* const kScrewNames[kScrewCount] = {"M2", "M2.5", "M3", "M4", "M5", "M6", "M8"};
 static const float kFree[kScrewCount]      = {2.4f, 2.9f, 3.4f, 4.5f, 5.5f, 6.6f, 9.0f};    // clearance
@@ -764,7 +805,7 @@ using NumberVisitor = std::function<void(const std::string& key, float& v)>;
 static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
-    fn("spacing", f.spacing); fn("planeOffset", f.planeOffset);
+    fn("spacing", f.spacing); fn("planeOffset", f.planeOffset); fn("canvasWidth", f.canvasWidth);
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
@@ -872,6 +913,10 @@ std::string saveDocument(const Document& doc) {
             jf["type"]  = "sketch";
             jf["planeName"] = f.planeName;
             jf["planeOffset"] = f.planeOffset;
+            if (!f.canvasData.empty()) {
+                jf["canvasData"] = f.canvasData; jf["canvasExt"] = f.canvasExt; jf["canvasWidth"] = f.canvasWidth;
+                jf["canvasOpacity"] = f.canvasOpacity; jf["canvasX"] = f.canvasPos.x; jf["canvasY"] = f.canvasPos.y;
+            }
             jf["plane"] = {{"origin", vec3(f.plane.origin)}, {"u", vec3(f.plane.u)}, {"v", vec3(f.plane.v)}, {"n", vec3(f.plane.n)}};
             jf["nextShapeId"] = f.nextShapeId;
             jf["attachFeature"] = f.attachFeature;
@@ -1006,6 +1051,11 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.type = FeatureType::Sketch;
                 f.planeName = jf.value("planeName", "");
                 f.planeOffset = jf.value("planeOffset", 0.0f);
+                f.canvasData = jf.value("canvasData", std::string());
+                f.canvasExt = jf.value("canvasExt", std::string(".png"));
+                f.canvasWidth = jf.value("canvasWidth", 100.0f);
+                f.canvasOpacity = jf.value("canvasOpacity", 50.0f);
+                f.canvasPos = {jf.value("canvasX", 0.0f), jf.value("canvasY", 0.0f)};
                 const json& p = jf.at("plane");
                 f.plane = {toVec3(p.at("origin")), toVec3(p.at("u")), toVec3(p.at("v")), toVec3(p.at("n"))};
                 f.nextShapeId = jf.value("nextShapeId", 1);

@@ -9,6 +9,7 @@
 #include "raylib.h"
 #include "Ui.h"
 
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -127,6 +128,10 @@ private:
     void draw();
     void drawGrid(const SketchPlane& plane, float extent, bool sketchGrid) const;
     void drawSketch(const Feature& sketch, bool active) const;
+    void drawCanvas(const Feature& sketch, bool active) const;
+    void setCanvas(const std::string& path);   // put a picture on the open sketch to trace over
+    struct CanvasTex { size_t key = 0; Texture2D tex{}; };
+    mutable std::map<int, CanvasTex> m_canvasTex;  // sketch id -> its picture, loaded once
     void drawRegionFill(const Feature& sketch, int shapeId, Color c) const;
     void drawPart() const;
     void drawOriginPlanes() const;
@@ -194,6 +199,7 @@ private:
     BuildResult           m_build;
     std::string           m_scriptMesh;  // --mesh: import this mesh at start
     std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
+    std::string           m_scriptCanvas;  // --canvas: put this picture on a new sketch at start
     std::vector<PartMesh> m_parts;  // one mesh per body, in m_build.bodyIds order
     std::string           m_path;
     bool                  m_dirty = false;
