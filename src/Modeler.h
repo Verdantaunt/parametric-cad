@@ -39,6 +39,9 @@ struct BodyStats {
     Vector3 centre{0, 0, 0};  // centre of mass (solid of even density)
 };
 std::vector<BodyStats> bodyStats(const BuildResult& r);
+// Every body set down on the ground (height 0) and spread out in rows with `gap` between them,
+// rows no wider than bedWidth (when the bodies fit): one set of triangles ready for a print plate.
+std::vector<Triangle3> layoutForPrint(const BuildResult& r, float gap = 5, float bedWidth = 220);
 // 3D printing: does triangle t point down more steeply than `angle` degrees past upright (and
 // isn't lying on the bed, the lowest level of the part)? overhangArea adds up those triangles.
 bool   isOverhang(const Triangle3& t, float angle, float bedY);

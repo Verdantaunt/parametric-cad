@@ -1040,6 +1040,37 @@ int checkSnapHook() {
     return ok ? 0 : 1;
 }
 
+// Print layout: the box with lid (lid sits above the box in the design) comes out as two bodies on the
+// ground, side by side, not overlapping, with the same volume.
+int checkPrintLayout() {
+    Document doc = makeDemo(18);
+    applyParameters(doc);
+    updateAttachedPlanes(doc);
+    BuildResult r = buildModel(doc);
+    std::vector<Triangle3> t = layoutForPrint(r);
+    float lowest = 1e9f;
+    double vol = 0, want = 0;
+    for (const Triangle3& x : t) {
+        for (Vector3 v : {x.a, x.b, x.c}) lowest = std::min(lowest, v.y);
+        vol += Vector3DotProduct(x.a, Vector3CrossProduct(x.b, x.c)) / 6.0;
+    }
+    for (const Triangle3& x : r.tris) want += Vector3DotProduct(x.a, Vector3CrossProduct(x.b, x.c)) / 6.0;
+    // each body's own lowest point is on the ground: check the second body too
+    float lowB = 1e9f, maxXA = -1e9f, minXB = 1e9f;
+    if (r.bodyTris.size() == 2) {
+        size_t na = r.bodyTris[0].second - r.bodyTris[0].first;
+        for (size_t i = 0; i < t.size(); i++)
+            for (Vector3 v : {t[i].a, t[i].b, t[i].c}) {
+                if (i < na) maxXA = std::max(maxXA, v.x);
+                else { lowB = std::min(lowB, v.y); minXB = std::min(minXB, v.x); }
+            }
+    }
+    bool ok = t.size() == r.tris.size() && std::fabs(lowest) < 1e-3f && std::fabs(lowB) < 1e-3f && minXB - maxXA > 4.9f && std::fabs(vol - want) < 1;
+    std::printf("%s %-24s %d bodies, ground %.2f / %.2f, gap %.1f, %.0f of %.0f mm3\n", ok ? "ok  " : "FAIL", "print-layout",
+                (int)r.bodyTris.size(), lowest, lowB, minXB - maxXA, vol, want);
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1569,6 +1600,7 @@ int runCheck(int argc, char** argv) {
     failures += checkLoftMany();
     failures += checkPipe();
     failures += checkSnapHook();
+    failures += checkPrintLayout();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();

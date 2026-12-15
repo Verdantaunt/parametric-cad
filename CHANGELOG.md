@@ -4,6 +4,12 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.4.0
+
+- **STL, laid out for printing** (MAKE drop-down): every body set down on the ground and spread out side
+  by side (5 mm apart, rows up to 220 mm wide) in one STL, centred on the plate. A box and its lid, or a
+  hinge's two leaves, go to the slicer in one file without moving anything in your design.
+
 ## v1.3.0
 
 - **Snap-fit hook** (CREATE drop-down): a springy beam with a catch on a small base, ready to join to

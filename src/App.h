@@ -353,6 +353,7 @@ private:
     bool            m_loftAdding = false;     // editing a loft: the next click picks one more shape
     bool            m_startClosed = false;    // the start panel on an empty design was closed
     void            drawStartPanel();
+    void            exportPrintLayout(const std::string& given = "");  // all bodies on the ground, side by side, one STL
     void            drawKeysPanel();
     int             m_material = 0;           // PLA, PETG, ABS, TPU
     float           m_infill = 20;            // % for the weight estimate

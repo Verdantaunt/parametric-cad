@@ -728,6 +728,17 @@ void App::exportStlPerBody(const std::string& given) {
     message("Exported " + std::to_string(written) + " STL file(s): " + path + "_Body1.stl ...");
 }
 
+// All bodies set down side by side in one STL, so a box and its lid (or a hinge's leaves) go on the
+// print plate in one go without moving anything in the design.
+void App::exportPrintLayout(const std::string& given) {
+    if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
+    std::string path = given.empty() ? saveFileDialog("STL file (laid out for printing)", "stl", "plate.stl") : given;
+    if (path.empty()) return;
+    std::vector<Triangle3> tris = layoutForPrint(m_build);
+    if (writeStl(path, tris)) message("Exported " + std::to_string(m_build.bodyIds.size()) + " bodies side by side to " + path);
+    else message("Could not write " + path);
+}
+
 // ---------------------------------------------------------------------------
 // Modes
 // ---------------------------------------------------------------------------

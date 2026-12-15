@@ -1626,6 +1626,7 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer.", false, !m_build.empty)) exportStl();
         if (listTool(79, Icon::Export, "STL, one file per body", false, m_build.bodyIds.size() > 1)) exportStlPerBody();
+        if (listTool(101, Icon::Export, "STL, laid out for printing", false, !m_build.empty)) exportPrintLayout();
         if (listTool(94, Icon::Paint, "Picture (PNG)", false, !m_build.empty)) exportPicture();
         if (listTool(95, Icon::Orbit, "Spinning picture (GIF)", false, !m_build.empty)) exportTurntable();
         if (tool(57, Icon::Export, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.", false, !m_build.empty)) export3mf();

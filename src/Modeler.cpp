@@ -1484,6 +1484,49 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     return cut;
 }
 
+std::vector<Triangle3> layoutForPrint(const BuildResult& r, float gap, float bedWidth) {
+    std::vector<Triangle3> out;
+    float x = 0, z = 0, rowDepth = 0;
+    size_t rowStart = 0;
+    std::vector<float> rowWidths;
+    std::vector<std::pair<size_t, size_t>> rows;
+    for (size_t i = 0; i < r.bodyTris.size(); i++) {
+        auto [a, b] = r.bodyTris[i];
+        if (b <= a) continue;
+        Vector3 lo = {1e30f, 1e30f, 1e30f}, hi = {-1e30f, -1e30f, -1e30f};
+        for (size_t t = a; t < b; t++)
+            for (Vector3 v : {r.tris[t].a, r.tris[t].b, r.tris[t].c}) { lo = Vector3Min(lo, v); hi = Vector3Max(hi, v); }
+        float w = hi.x - lo.x, d = hi.z - lo.z;
+        if (x > 0 && x + w > bedWidth) {  // next row
+            rows.push_back({rowStart, out.size()});
+            rowWidths.push_back(x - gap);
+            z += rowDepth + gap;
+            x = 0;
+            rowDepth = 0;
+            rowStart = out.size();
+        }
+        Vector3 shift = {x - lo.x, -lo.y, z - lo.z};
+        for (size_t t = a; t < b; t++) {
+            Triangle3 tr = r.tris[t];
+            tr.a = Vector3Add(tr.a, shift); tr.b = Vector3Add(tr.b, shift); tr.c = Vector3Add(tr.c, shift);
+            out.push_back(tr);
+        }
+        x += w + gap;
+        rowDepth = std::max(rowDepth, d);
+    }
+    rows.push_back({rowStart, out.size()});
+    rowWidths.push_back(std::max(0.0f, x - gap));
+    // centre the whole plate on the origin, rows centred under each other
+    float depth = z + rowDepth;
+    for (size_t k = 0; k < rows.size(); k++) {
+        Vector3 c = {-rowWidths[k] / 2, 0, -depth / 2};
+        for (size_t t = rows[k].first; t < rows[k].second; t++) {
+            out[t].a = Vector3Add(out[t].a, c); out[t].b = Vector3Add(out[t].b, c); out[t].c = Vector3Add(out[t].c, c);
+        }
+    }
+    return out;
+}
+
 std::vector<BodyStats> bodyStats(const BuildResult& r) {
     std::vector<BodyStats> out;
     for (size_t b = 0; b < r.bodyIds.size(); b++) {
