@@ -629,6 +629,28 @@ static bool strictlyInside(const Polygon2& inner, const Polygon2& outer) {
     return true;
 }
 
+// Screw holes sized for 3D printing (a little looser than machining tables): M2 .. M8.
+const char* const kScrewNames[kScrewCount] = {"M2", "M2.5", "M3", "M4", "M5", "M6", "M8"};
+static const float kFree[kScrewCount]      = {2.4f, 2.9f, 3.4f, 4.5f, 5.5f, 6.6f, 9.0f};    // clearance
+static const float kBoreD[kScrewCount]     = {4.4f, 5.1f, 6.2f, 7.8f, 9.4f, 11.0f, 14.0f};  // socket head + room
+static const float kBoreH[kScrewCount]     = {2.3f, 2.8f, 3.3f, 4.3f, 5.3f, 6.3f, 8.3f};
+static const float kSinkD[kScrewCount]     = {4.7f, 5.8f, 7.0f, 9.3f, 11.5f, 13.7f, 18.2f}; // flat head, 90 degrees
+static const float kInsertD[kScrewCount]   = {3.2f, 3.6f, 4.0f, 5.6f, 6.4f, 8.0f, 9.7f};    // heat-set inserts
+static const float kInsertH[kScrewCount]   = {4.5f, 5.1f, 6.2f, 8.6f, 10.0f, 13.2f, 13.2f};
+static const float kTap[kScrewCount]       = {1.7f, 2.1f, 2.5f, 3.3f, 4.2f, 5.0f, 6.8f};    // screw cuts its own thread
+
+void applyHolePreset(Feature& f, int screw, int kind) {
+    if (screw < 0 || screw >= kScrewCount) return;
+    f.holeScrew = screw;
+    f.holeKind  = kind;
+    f.holeType  = kind == 1 ? 1 : kind == 2 ? 2 : 0;
+    f.holeDia   = kind == 3 ? kInsertD[screw] : kind == 4 ? kTap[screw] : kFree[screw];
+    f.holeD2    = kind == 1 ? kBoreD[screw] : kind == 2 ? kSinkD[screw] : f.holeD2;
+    f.holeDepth2 = kind == 1 ? kBoreH[screw] : f.holeDepth2;
+    if (kind == 3) { f.holeThrough = false; f.distance = kInsertH[screw]; }
+    for (const char* k : {"holeDia", "holeD2", "holeDepth2", "distance"}) f.exprs.erase(k);
+}
+
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes) {
     const Shape* target = nullptr;
     for (const Shape& s : sketch.shapes)
@@ -708,7 +730,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("planeOffset", f.planeOffset);
-    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("edgeSize", f.edgeSize);
+    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
     fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("scale", f.scale);
@@ -889,7 +911,7 @@ std::string saveDocument(const Document& doc) {
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd;
             jf["holeType"] = f.holeType; jf["holeThrough"] = f.holeThrough;
-            jf["holeD2"] = f.holeD2; jf["holeDepth2"] = f.holeDepth2; jf["holeFlip"] = f.holeFlip;
+            jf["holeD2"] = f.holeD2; jf["holeDepth2"] = f.holeDepth2; jf["holeDia"] = f.holeDia; jf["holeScrew"] = f.holeScrew; jf["holeKind"] = f.holeKind; jf["holeFlip"] = f.holeFlip;
             jf["sourceId"]  = f.sourceId;
             jf["circular"]  = f.circular;
             jf["count"]     = f.count;
@@ -1024,6 +1046,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.shellOpenEnd = jf.value("shellOpenEnd", true);
                 f.holeType = jf.value("holeType", 0); f.holeThrough = jf.value("holeThrough", true);
                 f.holeD2 = jf.value("holeD2", 12.0f); f.holeDepth2 = jf.value("holeDepth2", 4.0f);
+                f.holeDia = jf.value("holeDia", 0.0f); f.holeScrew = jf.value("holeScrew", -1); f.holeKind = jf.value("holeKind", 0);
                 f.holeFlip = jf.value("holeFlip", false);
                 f.sourceId  = jf.value("sourceId", -1);
                 f.circular  = jf.value("circular", false);

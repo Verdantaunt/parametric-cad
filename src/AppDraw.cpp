@@ -2082,6 +2082,15 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
             if (!f->edges.empty() && panelButton("Clear edges")) { f->edges.clear(); rebuild(); }
         } else if (f->type == FeatureType::Hole) {
+            int screw = f->holeScrew;
+            std::vector<const char*> names(kScrewNames, kScrewNames + kScrewCount);
+            if (panelChoice("Screw", names, screw)) { applyHolePreset(*f, screw, f->holeKind); m_dirty = true; rebuild(); }
+            if (f->holeScrew >= 0) {
+                int kind = f->holeKind;
+                if (panelChoice("For", {"Free", "Bore", "Sink", "Insert", "Tap"}, kind)) { applyHolePreset(*f, f->holeScrew, kind); m_dirty = true; rebuild(); }
+                panelNumber(4, "Hole diameter", f->holeDia);
+                if (panelButton("Use the circle's size")) { f->holeScrew = -1; f->holeDia = 0; f->exprs.erase("holeDia"); m_dirty = true; rebuild(); }
+            }
             int thr = f->holeThrough ? 1 : 0;
             if (panelToggle("Extent", "Depth", "Through", thr)) { f->holeThrough = thr == 1; rebuild(); }
             if (!f->holeThrough) panelNumber(1, "Depth (mm)", f->distance);
@@ -2090,7 +2099,8 @@ void App::drawPropertiesBody(float x) {
             if (f->holeType != 0) panelNumber(2, f->holeType == 1 ? "  Bore diameter" : "  Sink diameter", f->holeD2);
             if (f->holeType == 1) panelNumber(3, "  Bore depth", f->holeDepth2);
             if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
-            panelText("The hole size comes from the circle: change the circle to change the hole.", kSubtle);
+            panelText(f->holeScrew < 0 ? "The hole size comes from the circle, or pick a screw: the sizes suit 3D printing (Insert = heat-set insert, Tap = the screw cuts its own thread)."
+                                       : "Sizes for 3D printing, a little looser than machining tables. Change any number to fine-tune for your printer.", kSubtle);
         } else if (f->type == FeatureType::Extrude) {
             panelNumber(1, "Distance (mm)", f->distance);
             int sym = f->symmetric ? 1 : 0;

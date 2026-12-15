@@ -573,6 +573,35 @@ int checkRib() {
     return ok ? 0 : 1;
 }
 
+// Screw presets: an M3 counterbored hole through a 10 mm plate, and an M3 heat-set insert hole.
+int checkHolePresets() {
+    auto make = [](int kind) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        s1.shapes = {makeRect(1, {-10, -10}, 20, 20)};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10;
+        doc.features.push_back(e);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2";
+        s2.plane = planeFromFace({0, 10, 0}, {0, 1, 0}); s2.planeName = "Face"; s2.attachFeature = e.id;
+        s2.shapes = {makeCircle(1, {0, 0}, 6)};
+        doc.features.push_back(s2);
+        Feature h;
+        h.id = doc.nextId++; h.type = FeatureType::Hole; h.name = "Hole1"; h.sketchId = s2.id; h.shapeId = 1; h.cut = true;
+        applyHolePreset(h, 2, kind);  // M3
+        doc.features.push_back(h);
+        return 4000 - measure(doc).volume;
+    };
+    double bore = make(1), insert = make(3);
+    double wantBore = PI * 1.7 * 1.7 * 10 + PI * (3.1 * 3.1 - 1.7 * 1.7) * 3.3, wantInsert = PI * 2 * 2 * 6.2;
+    bool ok = std::fabs(bore - wantBore) < wantBore * 0.01 && std::fabs(insert - wantInsert) < wantInsert * 0.01;
+    std::printf("%s %-24s M3 c-bore took %.1f mm3, insert %.1f mm3 (want %.1f, %.1f)\n", ok ? "ok  " : "FAIL", "hole-presets", bore, insert, wantBore, wantInsert);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -678,6 +707,7 @@ int runCheck(int argc, char** argv) {
     failures += checkExtend();
     failures += checkHoneycomb();
     failures += checkRib();
+    failures += checkHolePresets();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

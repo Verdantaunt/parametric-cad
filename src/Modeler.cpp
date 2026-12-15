@@ -308,7 +308,7 @@ static Manifold makeHole(const Feature& f, const Feature& sk, std::string& error
         if (s.id == f.shapeId) c = &s;
     if (!c) { error = "Its circle is gone"; return Manifold(); }
     if (c->type != ShapeType::Circle) { error = "A hole needs a circle"; return Manifold(); }
-    double r = c->diameter / 2;
+    double r = (f.holeDia > 0 ? f.holeDia : c->diameter) / 2;
     if (r <= 0.01) { error = "The circle is too small"; return Manifold(); }
     double depth = f.holeThrough ? 20000.0 : std::fabs(f.distance);
     if (depth < 1e-3) { error = "Depth is zero"; return Manifold(); }

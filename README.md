@@ -136,6 +136,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.45: sketch extend, snap to crossings and curves
 - [x] v0.46: honeycomb fill
 - [x] v0.47: ribs
+- [x] v0.48: screw hole presets (clearance, counterbore, countersink, heat-set inserts)
 - [ ] Slicer
 
 ## Making a new release

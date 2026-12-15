@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.48.0
+
+**Screw hole presets**
+
+- The **Hole** dialog has a **Screw** row: **M2** to **M8**. Pick one and the hole gets the right size for that screw, so you don't have to look up tables.
+- Then choose what the hole is **For**: **Free** (the screw slides through), **Bore** (counterbore for a socket head), **Sink** (countersink for a flat head), **Insert** (a heat-set insert, with the right depth) or **Tap** (the screw cuts its own thread into the plastic).
+- The sizes are meant for 3D printing, a little looser than machining tables. Every number can still be changed to suit your printer, and **Use the circle's size** goes back to the old way.
+
 ## v0.47.0
 
 **Ribs**

@@ -142,6 +142,9 @@ struct Feature {
     bool  holeThrough = true;   // through everything instead of a set depth
     float holeD2 = 12;          // counterbore / countersink diameter
     float holeDepth2 = 4;       // counterbore depth
+    float holeDia = 0;          // hole diameter; 0 = the circle's size
+    int   holeScrew = -1;       // screw size preset picked (index into the preset table), -1 none
+    int   holeKind = 0;         // preset kind: 0 free fit, 1 counterbore, 2 countersink, 3 heat-set insert, 4 tap
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
     // Edge fillet / chamfer on picked edges of the part
     std::vector<EdgeRef> edges;
@@ -224,6 +227,10 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
 void applySketchDims(Feature& sketch);
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out);
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
+// Screw hole presets (sizes for 3D printing): set a Hole's size, type and depth for a screw.
+constexpr int kScrewCount = 7;
+extern const char* const kScrewNames[kScrewCount];
+void applyHolePreset(Feature& f, int screw, int kind);
 
 // Parameters and formulas: evaluate params, then put every formula's result into its number.
 // Returns the first problem found (empty if all fine).
