@@ -2,6 +2,7 @@
 
 #include "App.h"
 #include "GifWriter.h"
+#include "Demos.h"
 #include "FileDialog.h"
 #include "SketchEdit.h"
 #include "Ui.h"
@@ -1170,6 +1171,33 @@ void App::drawToolbar() {
         }
         x += 12;
     }
+    {
+        // Examples: the built-in parts, to look at how they're made
+        Rectangle r = {x, 5, 28, 26};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        if (hover) DrawRectangleRec(r, col::appBarHover);
+        bool keep = theme.colorIcons;
+        theme.colorIcons = false;
+        icon(Icon::Folder, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
+        theme.colorIcons = keep;
+        if (hover) setTip(7, r, "Examples", "Open one of the built-in example parts\nto see how it's made (double-click features\nin the timeline).");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (m_menuOpen == 91) m_menuOpen = -1;
+            else {
+                m_menuOpen = 91;
+                m_menuRect.x = x;
+                m_menuItems.clear();
+                for (int k = 1; k <= kDemoCount; k++) m_menuItems.push_back({2000 + k, Icon::Body, demoName(k), "", true, false});
+            }
+        }
+        x += 30;
+    }
+    if (m_menuPick > 2000 && m_menuPick <= 2000 + kDemoCount) {
+        int n = m_menuPick - 2000;
+        m_menuPick = -1;
+        openExample(n);
+    }
     if (m_menuPick >= 1000 && m_menuPick < 1000 + (int)m_recent.size()) {
         std::string p = m_recent[m_menuPick - 1000];
         m_menuPick = -1;
@@ -1834,7 +1862,7 @@ void App::drawMenu() {
     if (IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }
     const float rowH = 30, w = 250;
     float h = m_menuItems.size() * rowH + 8;
-    Rectangle r = {m_menuRect.x, m_menuOpen == 90 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
+    Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
     if (r.x + w > GetScreenWidth() - 4) r.x = GetScreenWidth() - 4 - w;
     m_menuRect = r;
     DrawRectangle((int)r.x + 2, (int)r.y + 3, (int)w, (int)h, col::shadow);

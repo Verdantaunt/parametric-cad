@@ -538,3 +538,12 @@ Document makeDemo(int n) {
     }  // a box with a push-on lid, sized by parameters
     return doc;
 }
+
+const char* demoName(int n) {
+    static const char* names[] = {"",
+        "Plate with a boss", "Flange", "Tapered box with lid lip", "Name tag", "Loft: square to round",
+        "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
+        "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
+        "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering"};
+    return n >= 1 && n <= kDemoCount ? names[n] : "";
+}

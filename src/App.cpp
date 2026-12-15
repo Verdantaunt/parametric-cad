@@ -544,6 +544,20 @@ void App::rememberRecent(const std::string& path) {
     for (const std::string& p : m_recent) out << p << "\n";
 }
 
+void App::openExample(int n) {
+    beginChange();  // Ctrl+Z brings back what was open before
+    m_doc = makeDemo(n);
+    m_rollback = -1;
+    m_path.clear();
+    m_dirty = false;
+    m_selectedFeature = -1;
+    enterModel();
+    rebuild();
+    fitView();
+    updateTitle();
+    message(std::string("Example: ") + demoName(n) + "  (Ctrl+Z goes back to what you had)");
+}
+
 void App::openDocument() {
     std::string path = openFileDialog("ParametricCAD project", "pcad");
     if (path.empty()) return;

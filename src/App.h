@@ -81,6 +81,7 @@ private:
     void newDocument();
     void openDocument();
     void openPath(const std::string& path);   // open a .pcad file (from the dialog or the recent list)
+    void openExample(int n);                  // a built-in example part, as a new unsaved design
     void rememberRecent(const std::string& path);
     std::vector<std::string> m_recent;        // last opened / saved files, newest first (recent.txt next to the exe)
     void saveDocument(bool saveAs);

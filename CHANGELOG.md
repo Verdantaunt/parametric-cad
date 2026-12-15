@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.90.0
+
+**Examples menu**
+
+- New folder button at the top left, next to Open: **Examples** lists all 20 built-in example parts (gears, coin, twisted vase, box with lid, bolt and nut, spring, ...). Click one to open it as a new, unsaved design.
+- Double-click its features in the timeline to see how it was made. Ctrl+Z brings back what you had open before.
+- Until now the examples could only be opened from the command line.
+
 ## v0.89.0
 
 **Revolve around any line**
