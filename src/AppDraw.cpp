@@ -816,7 +816,8 @@ void App::drawKeysPanel() {
         {"A", "Pattern"}, {"I", "Mirror"}, {"M", "Measure"}, {"F", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save as)"}, {"Ctrl+O / Ctrl+N", "Open / new"},
-        {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"}};
+        {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
+        {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"O", "Slot"}, {"P", "Polygon"},
         {"T", "Text"}, {"J", "Project a face"}, {"D", "Fillet a corner"}, {"Y", "Trim"}, {"U", "Extend"},
@@ -824,7 +825,7 @@ void App::drawKeysPanel() {
         {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste a shape"}, {"Ctrl+D", "Duplicate a shape"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
     int nm = sizeof(model) / sizeof(model[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
     float lh = 20, colW = 330, w = colW * 2 + 30, h = 64 + lh * std::max(nm, ns);
-    float x = kViewLeft + ((float)GetScreenWidth() - kViewLeft - w) / 2, y = (float)kToolbarH + 20;
+    float x = kViewLeft + (ui::screenW() - kViewLeft - w) / 2, y = (float)kToolbarH + 20;
     Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
     DrawRectangleLinesEx(r, 1.0f, col::border);
@@ -850,7 +851,7 @@ void App::drawStartPanel() {
     int rowsEx = (kDemoCount + 2) / 3;
     float lh = 26, w = 640;
     float h = 108 + (nRecent ? 30 + lh * nRecent : 0) + 30 + lh * rowsEx + 12;
-    float x = kViewLeft + ((float)GetScreenWidth() - kViewLeft - w) / 2, y = (float)kToolbarH + 30;
+    float x = kViewLeft + (ui::screenW() - kViewLeft - w) / 2, y = (float)kToolbarH + 30;
     Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
     DrawRectangleLinesEx(r, 1.0f, col::border);
@@ -934,7 +935,7 @@ void App::drawOverhangPanel() {
     // area that needs support, for the read-out
     double area = overhangArea(m_build, m_overhangAngle);
     float w = 600, h = 40;
-    float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;
+    float x = kViewLeft + 90, y = ui::screenH() - kStatusH - 46 - h - 8;
     if (!theme.navBar) y += 46;
     if (m_section) y -= h + 6;  // sit above the section bar
     Rectangle r = {x, y, w, h};
@@ -963,7 +964,7 @@ void App::drawThinPanel() {
             thinArea += Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) / 2;
         }
     float w = 520, h = 40;
-    float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;
+    float x = kViewLeft + 90, y = ui::screenH() - kStatusH - 46 - h - 8;
     if (!theme.navBar) y += 46;
     if (m_section) y -= h + 6;
     if (m_overhang) y -= h + 6;  // above the overhang bar
@@ -987,7 +988,7 @@ void App::drawThinPanel() {
 void App::drawExplodePanel() {
     if (!m_explodeOn) return;
     float w = 420, h = 40;
-    float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;
+    float x = kViewLeft + 90, y = ui::screenH() - kStatusH - 46 - h - 8;
     if (!theme.navBar) y += 46;
     if (m_section) y -= h + 6;
     if (m_overhang) y -= h + 6;
@@ -1052,7 +1053,7 @@ void App::drawSectionPanel() {
     if (!m_section) return;
     // a small floating box at the bottom left of the view
     float w = 410, h = 40;
-    float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;  // right of the axis triad
+    float x = kViewLeft + 90, y = ui::screenH() - kStatusH - 46 - h - 8;  // right of the axis triad
     if (!theme.navBar) y += 46;
     Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
@@ -1108,8 +1109,8 @@ bool App::extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPer
     float d = f->symmetric ? std::fabs(f->distance) : f->distance;
     float grow = f->symmetric && f->distance < 0 ? -1.0f : 1.0f;
     Vector3 a = sk->plane.to3D(c, d), b = sk->plane.to3D(c, d + grow);
-    tip = GetWorldToScreen(a, m_orbit.camera());
-    Vector2 tb = GetWorldToScreen(b, m_orbit.camera());
+    tip = ui::toScreen(a, m_orbit.camera());
+    Vector2 tb = ui::toScreen(b, m_orbit.camera());
     Vector2 v = Vector2Subtract(tb, tip);
     pxPerMm = Vector2Length(v);
     if (pxPerMm < 0.05f) return false;  // looking straight down the arrow
@@ -1121,7 +1122,7 @@ bool App::extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPer
 }
 
 void App::drawLabel(Vector3 at, const std::string& text) const {
-    Vector2 s = GetWorldToScreen(at, m_orbit.camera());
+    Vector2 s = ui::toScreen(at, m_orbit.camera());
     int w = uiMeasure(text.c_str(), 18);
     DrawRectangle((int)s.x - w / 2 - 5, (int)s.y - 12, w + 10, 22, col::label);
     DrawRectangleLines((int)s.x - w / 2 - 5, (int)s.y - 12, w + 10, 22, col::labelBorder);
@@ -1281,7 +1282,7 @@ bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const c
 }
 
 void App::drawToolbar() {
-    int W = GetScreenWidth();
+    int W = ui::screenWi();
     Vector2 mouse = GetMousePosition();
     bool sketching = m_mode == Mode::Sketch;
 
@@ -1394,6 +1395,40 @@ void App::drawToolbar() {
     // Right side: theme switch and the program name
     float brandW = textWidth("ParametricCAD", 12, Weight::Bold);
     text("ParametricCAD", (float)W - brandW - 14, 11, 12, col::appBarFaint, Weight::Bold);
+    {
+        // UI size: automatic or a fixed percentage (also Ctrl + / Ctrl - / Ctrl 0)
+        Rectangle r = {(float)W - brandW - 84, 5, 30, 26};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        if (hover || m_menuOpen == 92) DrawRectangleRec(r, col::appBarHover);
+        text("A", r.x + 5, r.y + 9, 12, col::appBarText, Weight::Bold);
+        text("A", r.x + 13, r.y + 4, 18, col::appBarText, Weight::Bold);
+        static std::string s_tip;
+        s_tip = "UI size: " + std::string(ui::scaleSetting() == 0 ? "automatic, " : "") + std::to_string((int)std::lround(ui::scale() * 100)) + "%";
+        if (hover && m_menuOpen != 92) setTip(8, r, s_tip.c_str(), "Bigger or smaller toolbar, panels and text.\nAutomatic follows the screen and window size.\nCtrl + / Ctrl - / Ctrl 0 (automatic).\nF11: fullscreen.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (m_menuOpen == 92) m_menuOpen = -1;
+            else {
+                m_menuOpen = 92;
+                m_menuRect.x = r.x;
+                m_menuItems.clear();
+                int autoNow = (int)std::lround(ui::autoScale() * 100);
+                m_menuItems.push_back({3000, Icon::Fit, "Automatic (" + std::to_string(autoNow) + "%)", "Ctrl 0", true, ui::scaleSetting() == 0});
+                for (int p : {100, 125, 150, 175, 200, 250})
+                    m_menuItems.push_back({3000 + p, Icon::ZoomIn, std::to_string(p) + "%", p == 100 ? "small" : (p == 250 ? "huge" : ""), true, ui::scaleSetting() == p});
+                m_menuItems.push_back({2999, Icon::Fit, IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE) ? "Leave fullscreen" : "Fullscreen", "F11", true, false});
+            }
+        }
+    }
+    if (m_menuPick >= 3000 && m_menuPick <= 3300) {
+        int p = m_menuPick - 3000;
+        m_menuPick = -1;
+        setUiScale(p);
+    }
+    if (m_menuPick == 2999) {
+        m_menuPick = -1;
+        ToggleBorderlessWindowed();
+    }
     {
         Rectangle r = {(float)W - brandW - 50, 5, 28, 26};
         bool hover = CheckCollisionPointRec(mouse, r);
@@ -1713,7 +1748,7 @@ void App::drawToolbar() {
 // Left: browser
 // ---------------------------------------------------------------------------
 void App::drawTimeline() {
-    int H = GetScreenHeight();
+    int H = ui::screenHi();
     const bool floating = theme.floatingBrowser;
     // L/BW: left edge and width of the browser; it is either a docked column or a card over the 3D view.
     const float L = floating ? 10.0f : 0.0f;
@@ -1899,7 +1934,7 @@ void App::drawTimeline() {
 // Bottom: timeline strip
 // ---------------------------------------------------------------------------
 void App::drawTimelineStrip() {
-    int W = GetScreenWidth(), H = GetScreenHeight();
+    int W = ui::screenWi(), H = ui::screenHi();
     float y = (float)H - kStatusH;
     DrawRectangle(0, (int)y, W, kStripH, col::strip);
     DrawLine(0, (int)y, W, (int)y, col::border);
@@ -2037,8 +2072,8 @@ void App::drawMenu() {
     if (IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }
     const float rowH = 30, w = 250;
     float h = m_menuItems.size() * rowH + 8;
-    Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
-    if (r.x + w > GetScreenWidth() - 4) r.x = GetScreenWidth() - 4 - w;
+    Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 || m_menuOpen == 92 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
+    if (r.x + w > ui::screenWi() - 4) r.x = ui::screenWi() - 4 - w;
     m_menuRect = r;
     DrawRectangle((int)r.x + 2, (int)r.y + 3, (int)w, (int)h, col::shadow);
     DrawRectangleRec(r, col::dialog);
@@ -2078,7 +2113,7 @@ void App::drawAxisTriad() {
     Vector3 f = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
     Vector3 r = Vector3Normalize(Vector3CrossProduct(f, cam.up));
     Vector3 u = Vector3CrossProduct(r, f);
-    Vector2 o = {(float)kViewLeft + 48, (float)GetScreenHeight() - kStatusH - 48};
+    Vector2 o = {(float)kViewLeft + 48, ui::screenH() - kStatusH - 48};
     struct Ax { Vector3 d; const char* name; Color c; };
     Ax axes[3] = {{{1, 0, 0}, "X", {220, 70, 60, 255}}, {{0, 1, 0}, "Y", {90, 190, 80, 255}}, {{0, 0, 1}, "Z", {70, 130, 230, 255}}};
     // Draw the ones pointing away first so the near ones sit on top
@@ -2100,7 +2135,7 @@ void App::drawAxisTriad() {
 // ---------------------------------------------------------------------------
 void App::drawNavBar() {
     if (!theme.navBar) { m_navRect = {}; return; }
-    int W = GetScreenWidth(), H = GetScreenHeight();
+    int W = ui::screenWi(), H = ui::screenHi();
     bool sketching = m_mode == Mode::Sketch;
     int count = sketching ? 11 : 10;
     float bs = 30, gap = 2, sep = 12;
@@ -2143,7 +2178,7 @@ void App::drawNavBar() {
 // View cube (top right): click a face to look from that side
 // ---------------------------------------------------------------------------
 void App::drawViewCube() {
-    int W = GetScreenWidth();
+    int W = ui::screenWi();
     (void)W;
     Rectangle area = cubeRect();
     Camera3D main = m_orbit.camera();
@@ -2263,8 +2298,8 @@ void App::drawTooltip() {
     for (size_t i = 0; i < lines.size(); i++) w = std::max(w, textWidth(lines[i], 13, i == 0 ? Weight::Bold : Weight::Regular));
     float h = lines.size() * 18.0f + 12;
     float x = m_tipRect.x, y = m_tipRect.y + m_tipRect.height + 6;
-    if (x + w + 20 > GetScreenWidth()) x = GetScreenWidth() - w - 24;
-    if (y + h > GetScreenHeight()) y = m_tipRect.y - h - 6;
+    if (x + w + 20 > ui::screenWi()) x = ui::screenWi() - w - 24;
+    if (y + h > ui::screenHi()) y = m_tipRect.y - h - 6;
     DrawRectangleRec({x, y, w + 20, h}, col::tooltip);
     DrawRectangleLinesEx({x, y, w + 20, h}, 1.0f, {0, 0, 0, 255});
     for (size_t i = 0; i < lines.size(); i++)
@@ -2273,7 +2308,7 @@ void App::drawTooltip() {
 
 void App::drawProperties() {
     if (!panelVisible()) return;
-    int W = GetScreenWidth();
+    int W = ui::screenWi();
     float x = (float)(W - kPanelW - 14), y = (float)kToolbarH + 10;
     m_dialogRect = {x, y, (float)kPanelW, m_dialogH};
     box({x + 2, y + 4, (float)kPanelW, m_dialogH}, 3, col::shadow);
@@ -2287,7 +2322,7 @@ void App::drawProperties() {
 }
 
 void App::drawPropertiesBody(float x) {
-    int W = GetScreenWidth();
+    int W = ui::screenWi();
     (void)W;
 
     switch (m_mode) {
@@ -3385,7 +3420,7 @@ void App::drawPropertiesBody(float x) {
 }
 
 void App::drawStatus() {
-    int h = GetScreenHeight(), w = GetScreenWidth();
+    int h = ui::screenHi(), w = ui::screenWi();
     DrawRectangle(0, h - kStatusBarH, w, kStatusBarH, col::strip);
     DrawLine(0, h - kStatusBarH, w, h - kStatusBarH, col::ribbonLine);
 
@@ -3630,8 +3665,9 @@ void App::draw() {
     }
     drawViewCube();  // renders into its own texture, before the main frame
     BeginDrawing();
+    ui::beginUiSpace();  // 2D in UI pixels (the 3D view below still fills the whole window)
     ClearBackground(col::bgTop);
-    DrawRectangleGradientV(0, kToolbarH, GetScreenWidth(), GetScreenHeight() - kToolbarH - kStatusH, col::bgTop, col::bgBottom);
+    DrawRectangleGradientV(0, kToolbarH, ui::screenWi(), ui::screenHi() - kToolbarH - kStatusH, col::bgTop, col::bgBottom);
 
     Vector3 cam = m_orbit.camera().position;
     SetShaderValue(m_shader, m_viewPosLoc, &cam, SHADER_UNIFORM_VEC3);
@@ -3823,7 +3859,7 @@ void App::draw() {
     // Overlays in screen space
     if (m_mode == Mode::Sketch && active && m_mouseOnPlane && mouseInViewport() && m_tool != SketchTool::Select) {
         Vector2 cur = sketchPoint();
-        Vector2 s = GetWorldToScreen(active->plane.to3D(cur, 0.05f), m_orbit.camera());
+        Vector2 s = ui::toScreen(active->plane.to3D(cur, 0.05f), m_orbit.camera());
         if (m_snapped) DrawCircleLines((int)s.x, (int)s.y, 7, kHighlight);
         else DrawCircle((int)s.x, (int)s.y, 3, kHighlight);
         bool hasA, hasB;
@@ -3860,8 +3896,8 @@ void App::draw() {
             const SketchDim& d = active->dims[i];
             Vector2 a, b;
             if (!dimPoint(*active, d.shapeA, d.ptA, a) || !dimPoint(*active, d.shapeB, d.ptB, b)) continue;
-            Vector2 sa = GetWorldToScreen(active->plane.to3D(a), m_orbit.camera());
-            Vector2 sb = GetWorldToScreen(active->plane.to3D(b), m_orbit.camera());
+            Vector2 sa = ui::toScreen(active->plane.to3D(a), m_orbit.camera());
+            Vector2 sb = ui::toScreen(active->plane.to3D(b), m_orbit.camera());
             float len = Vector2Distance(sa, sb);
             for (float t = 0; t < len; t += 8)
                 DrawLineEx(Vector2Lerp(sa, sb, t / len), Vector2Lerp(sa, sb, std::min(len, t + 4) / len), 1.5f, kAccent);
@@ -3870,7 +3906,7 @@ void App::draw() {
         if (m_tool == SketchTool::Dimension) {
             auto mark = [&](int shape, int pt, Color c) {
                 Vector2 p;
-                if (shape >= 0 && dimPoint(*active, shape, pt, p)) DrawCircleV(GetWorldToScreen(active->plane.to3D(p), m_orbit.camera()), 5, c);
+                if (shape >= 0 && dimPoint(*active, shape, pt, p)) DrawCircleV(ui::toScreen(active->plane.to3D(p), m_orbit.camera()), 5, c);
             };
             mark(m_dimFirstShape, m_dimFirstPt, kAccent);
             mark(m_dimHoverShape, m_dimHoverPt, kHighlight);

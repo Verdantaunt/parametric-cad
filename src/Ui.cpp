@@ -1,7 +1,9 @@
 #include "Ui.h"
 #include "raymath.h"
+#include "rlgl.h"
 
 #include <cmath>
+#include <algorithm>
 #include <cstddef>
 #include <map>
 #include <vector>
@@ -16,13 +18,74 @@ namespace ui {
 static std::map<int, Font> g_regular, g_bold;
 static const int kSizes[] = {12, 13, 14, 15, 16, 18, 20, 22, 26};
 
+// ---------------------------------------------------------------------------
+// UI size
+// ---------------------------------------------------------------------------
+static float g_scale = 1.0f;
+static int   g_scaleSetting = 0;  // 0 = auto
+static int   g_fontOversample = 2;  // font pictures are made at this many times their size
+
+float scale() { return g_scale; }
+int   scaleSetting() { return g_scaleSetting; }
+void  setScaleSetting(int percent) { g_scaleSetting = percent <= 0 ? 0 : std::clamp(percent, 50, 300); }
+
+float autoScale() {
+    // The monitor's own scale (Windows "Display > Scale", 125%, 150%...)
+    Vector2 dpi = GetWindowScaleDPI();
+    float d = std::max(1.0f, dpi.x);
+    // The layout was made for a window of about 1500 x 900. A bigger window (fullscreen on a
+    // 1440p or 4K screen) grows the UI with it, half as fast as the window, so it gets bigger
+    // without wasting the extra room.
+    float w = GetScreenWidth() / d, h = GetScreenHeight() / d;
+    float f = std::min(w / 1600.0f, h / 950.0f);
+    float grow = f > 1 ? 1 + (f - 1) * 0.5f : 1.0f;
+    float s = d * grow;
+    return std::round(s * 20) / 20;  // steps of 5%, so it doesn't jitter while resizing
+}
+
+void updateScale() {
+    float s = g_scaleSetting > 0 ? g_scaleSetting / 100.0f : autoScale();
+    // Never so big that the UI no longer fits in the window (about 1000 x 620 UI pixels at least)
+    float fit = std::min(GetScreenWidth() / 1000.0f, GetScreenHeight() / 620.0f);
+    if (fit > 0) s = std::min(s, std::max(fit, 0.75f));
+    s = std::clamp(s, 0.75f, 3.0f);
+    g_scale = s;
+    SetMouseScale(1.0f / s, 1.0f / s);
+    // Big UI: make the font pictures sharper
+    int over = s <= 1.34f ? 2 : (s <= 2.01f ? 3 : 4);
+    if (over != g_fontOversample && !g_regular.empty()) {
+        g_fontOversample = over;
+        unloadFonts();
+        loadFonts();
+    }
+    g_fontOversample = over;
+}
+
+void beginUiSpace() {
+    rlDrawRenderBatchActive();
+    rlMatrixMode(RL_PROJECTION);
+    rlLoadIdentity();
+    rlOrtho(0, screenW(), screenH(), 0, 0.0, 1.0);
+    rlMatrixMode(RL_MODELVIEW);
+    rlLoadIdentity();
+}
+
+float screenW() { return GetScreenWidth() / g_scale; }
+float screenH() { return GetScreenHeight() / g_scale; }
+int   screenWi() { return (int)std::ceil(screenW() - 0.01f); }
+int   screenHi() { return (int)std::ceil(screenH() - 0.01f); }
+
+Vector2 toScreen(Vector3 p, Camera c) { return GetWorldToScreenEx(p, c, (int)std::lround(screenW()), (int)std::lround(screenH())); }
+Ray toWorldRay(Vector2 p, Camera c) { return GetScreenToWorldRayEx(p, c, (int)std::lround(screenW()), (int)std::lround(screenH())); }
+
 void loadFonts() {
     std::vector<int> cps;
     for (int c = 32; c < 256; c++) cps.push_back(c);
     for (int s : kSizes) {
-        Font r = LoadFontFromMemory(".ttf", font_regular, (int)font_regular_size, s * 2, cps.data(), (int)cps.size());
-        Font b = LoadFontFromMemory(".ttf", font_semibold, (int)font_semibold_size, s * 2, cps.data(), (int)cps.size());
-        // Rendered at 2x and scaled down: crisp and smooth.
+        int px = s * g_fontOversample;
+        Font r = LoadFontFromMemory(".ttf", font_regular, (int)font_regular_size, px, cps.data(), (int)cps.size());
+        Font b = LoadFontFromMemory(".ttf", font_semibold, (int)font_semibold_size, px, cps.data(), (int)cps.size());
+        // Rendered bigger than needed and scaled down: crisp and smooth.
         SetTextureFilter(r.texture, TEXTURE_FILTER_BILINEAR);
         SetTextureFilter(b.texture, TEXTURE_FILTER_BILINEAR);
         g_regular[s] = r;
@@ -49,7 +112,8 @@ static const Font& pick(int size, Weight w) {
 }
 
 void text(const std::string& s, float x, float y, int size, Color c, Weight w) {
-    DrawTextEx(pick(size, w), s.c_str(), {std::round(x), std::round(y)}, (float)size, 0.0f, c);
+    // land on whole screen pixels so the letters stay sharp
+    DrawTextEx(pick(size, w), s.c_str(), {std::round(x * g_scale) / g_scale, std::round(y * g_scale) / g_scale}, (float)size, 0.0f, c);
 }
 
 float textWidth(const std::string& s, int size, Weight w) {

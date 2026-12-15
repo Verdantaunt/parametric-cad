@@ -4,6 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.11.0
+
+- **The UI no longer gets tiny in fullscreen.** Toolbar, browser, panels, text and icons now scale with
+  the screen. The program follows the Windows display scale (125 %, 150 %, ...) and grows a bit more when
+  the window is big, for example fullscreen on a 1440p or 4K monitor. Text is redrawn sharper at bigger
+  sizes, and the 3D view still uses every pixel of the screen.
+- **UI size button** (the small "AA" at the top right, next to the theme switch): *Automatic* or a fixed
+  100 % to 250 %. Your choice is remembered (in `uisize.txt` next to the program).
+  Shortcuts: **Ctrl +** bigger, **Ctrl -** smaller, **Ctrl 0** back to automatic.
+- **F11** switches fullscreen on and off (also in the UI size menu).
+- On a high-DPI screen the window now opens at a sensible size, and it can't be made so small that the
+  toolbar no longer fits. If you pick a size that is too big for the window, it shrinks to fit.
+
 ## v1.10.0
 
 - **Wall round an open line**: select an open line, arc chain or spline and press Offset (G). Instead of
