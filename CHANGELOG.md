@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased
+
+- **Two new showcase examples** in Examples: a *gearbox* (filleted base with counterbored screw holes and
+  engraved lettering, meshing gears on bosses, a knurled knob, a threaded stud with a nut: five coloured bodies)
+  and a *rocket* (turned body with an arc nose cone, four fins in a circular pattern, lettering and portholes
+  bent round the tube).
+- Several examples now have colours (gears, bolt and nut, coin, vase, hinge, Voronoi panel and more).
+- New README pictures made from these examples.
+- For screenshots: `--camera yaw pitch zoom` and `--section-at axis offset`.
+
 ## v1.13.0
 
 - **Settings window.** Click the gear at the top right (next to "AA"), or press **Ctrl + ,**. Four tabs:
