@@ -9,6 +9,7 @@
 #include "OrbitCamera.h"
 #include "raylib.h"
 #include "Ui.h"
+#include "VersionStore.h"
 
 #include <map>
 #include <set>
@@ -371,6 +372,27 @@ private:
     void            saveSettings() const;
     void            resetSettings();
     void            clearRecent();
+    // Version history (clock button, Ctrl+H): git-style versions and branches in <design>.pcad-history
+    bool            m_historyOpen = false;
+    Rectangle       m_historyRect{};
+    bool            m_versionOnSave = true;    // every Ctrl+S also saves a version (Settings > Files)
+    std::string     m_versionMsg;              // "describe this version" field
+    std::string     m_branchName;              // "new branch" field
+    bool            m_branchNaming = false;    // the new-branch field is showing
+    std::string     m_branchFrom;              // ...and the version it starts from
+    std::string     m_historySel;              // id of the picked version
+    float           m_historyScroll = 0;
+    std::string     m_historyFor;              // the design path the cached history below belongs to
+    std::string     m_historyBranch;
+    std::vector<std::string> m_historyBranches;
+    std::vector<vc::Commit>  m_historyLog;
+    void            drawHistoryPanel();
+    void            refreshHistory();
+    void            toggleHistory();
+    bool            saveVersion(const std::string& message, bool quiet);  // the open design as a version
+    void            restoreVersion(std::string id);
+    void            switchBranch(std::string name);       // by value: callers pass names from lists this clears
+    void            createBranch(std::string name, std::string from);
     bool            m_newPipe = false;        // the sweep being started is a round pipe (one pick: the path)
     bool            m_loftAdding = false;     // editing a loft: the next click picks one more shape
     bool            m_startClosed = false;    // the start panel on an empty design was closed

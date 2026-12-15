@@ -9,6 +9,7 @@
 #include "Modeler.h"
 #include "Motion.h"
 #include "StlExport.h"
+#include "VersionStore.h"
 #include "raylib.h"
 #include "raymath.h"
 
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -1648,6 +1650,72 @@ int checkAllEdges() {
     return ok ? 0 : 1;
 }
 
+// Version history: save versions, branches, restore, and sync to a second folder (a stand-in for a server)
+int checkVersionHistory() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const char* what) { if (!ok) bad.push_back(what); };
+    want(vc::sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 abc");
+    want(vc::sha256(std::string(1000, 'a')) == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3", "sha256 1000a");
+    fs::path dir = fs::temp_directory_path() / "pcad-check-history";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    std::string designPath = (dir / "part.pcad").string();
+    vc::Repo repo(vc::Repo::folderFor(designPath));
+    want(!repo.exists(), "no history yet");
+    Document doc = makeDemo(1);
+    std::string t1 = saveDocument(doc), err;
+    std::string c1 = repo.commit(t1, "first", "tester", err);
+    want(!c1.empty() && repo.exists() && repo.branch() == "main", "first version");
+    bool same = false;
+    want(repo.commit(t1, "again", "tester", err, &same) == c1 && same, "no version without changes");
+    Document doc2 = doc;
+    doc2.features.back().name = "Renamed";
+    std::string t2 = saveDocument(doc2);
+    std::string c2 = repo.commit(t2, "second", "tester", err);
+    vc::Commit cm;
+    want(repo.readCommit(c2, cm) && cm.parents.size() == 1 && cm.parents[0] == c1 && cm.changes.find("changed Renamed") != std::string::npos, "second version + changes");
+    // a branch from the first version, with its own change
+    want(repo.createBranch("Ny idé", c1).empty() && repo.switchBranch("Ny idé").empty(), "branch");
+    want(repo.createBranch("ny IDé", c1).empty() == false, "same name refused");
+    want(!repo.createBranch("a/b", c1).empty(), "bad name refused");
+    Document doc3 = doc;
+    doc3.features.pop_back();
+    std::string c3 = repo.commit(saveDocument(doc3), "", "tester", err);
+    want(repo.readCommit(c3, cm) && cm.parents[0] == c1 && cm.changes.find("removed") != std::string::npos, "version on branch");
+    want(repo.log().size() == 2 && repo.log(repo.branchId("main")).size() == 2, "log per branch");
+    want(repo.branches().size() == 2 && repo.branches()[0] == "main", "branch list");
+    std::string back;
+    Document loaded;
+    want(repo.readDesign(c2, back) && back == t2 && loadDocument(back, loaded, err), "restore old version");
+    // sync main to another folder, then into a fresh copy
+    vc::FolderStore remote((dir / "remote").string());
+    want(vc::push(repo, remote, "main") == vc::SyncResult::Done, "push");
+    want(vc::push(repo, remote, "main") == vc::SyncResult::UpToDate, "push again");
+    vc::Repo other((dir / "other-history").string());
+    want(vc::pull(other, remote, "main") == vc::SyncResult::Done && other.headId() == c2 && other.readDesign(c1, back) && back == t1, "pull");
+    other.commit(t1, "other side", "tester", err);  // both sides move on: refused, nothing lost
+    repo.switchBranch("main");
+    repo.commit(saveDocument(doc3), "this side", "tester", err);
+    want(vc::push(repo, remote, "main") == vc::SyncResult::Done, "push 2");
+    want(vc::push(other, remote, "main") == vc::SyncResult::Diverged, "diverged");
+    want(repo.deleteBranch("main") != "" && repo.deleteBranch("Ny idé").empty() && repo.branches().size() == 1, "delete branch");
+    // a damaged object reads as missing
+    std::string obj = (fs::path(repo.store().folder()) / "objects" / c1.substr(0, 2) / c1.substr(2)).string();
+    {
+        std::fstream f(obj, std::ios::binary | std::ios::in | std::ios::out);
+        f.seekg(20);
+        char b = (char)f.get();
+        f.seekp(20);
+        f.put((char)(b ^ 0xFF));
+    }
+    want(!repo.readCommit(c1, cm), "damaged object noticed");
+    fs::remove_all(dir, ec);
+    std::printf("%s %-24s %s\n", bad.empty() ? "ok  " : "FAIL", "version-history", bad.empty() ? "" : bad[0].c_str());
+    return bad.empty() ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -1798,6 +1866,7 @@ int runCheck(int argc, char** argv) {
     failures += checkFonts();
     failures += checkSuppress();
     failures += checkAllEdges();
+    failures += checkVersionHistory();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

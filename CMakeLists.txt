@@ -52,6 +52,7 @@ add_executable(ParametricCAD
     src/DxfIO.cpp
     src/Console.cpp
     src/AppDraw.cpp
+    src/AppHistory.cpp
     src/Document.cpp
     src/Modeler.cpp
     src/Motion.cpp
@@ -66,6 +67,7 @@ add_executable(ParametricCAD
     src/Ui.cpp
     src/TextOutline.cpp
     src/Expr.cpp
+    src/VersionStore.cpp
     ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
 )
