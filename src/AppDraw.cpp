@@ -945,6 +945,22 @@ void App::drawInProgress() {
                            p.to3D({c.x + r * std::cos(a1), c.y + r * std::sin(a1)}, 0.05f), kHighlight);
             }
     }
+    if (m_tool == SketchTool::Ellipse && m_started) {
+        Vector2 axis = m_c3Pts.empty() ? (Vector2Distance(m_start, m_mouse2D) > 1e-4f ? Vector2Normalize(Vector2Subtract(m_mouse2D, m_start)) : Vector2{1, 0})
+                                       : Vector2Normalize(Vector2Subtract(m_c3Pts[0], m_start));
+        Vector2 n = {-axis.y, axis.x};
+        Shape s;
+        s.type = ShapeType::Ellipse;
+        s.pos = m_start;
+        s.rotation = std::atan2(axis.y, axis.x) * RAD2DEG;
+        s.w = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_c3Pts.empty() ? m_mouse2D : m_c3Pts[0]);
+        s.h = hasB ? std::fabs(b) : (m_c3Pts.empty() ? s.w / 2 : 2 * std::fabs(Vector2DotProduct(Vector2Subtract(m_mouse2D, m_start), n)));
+        if (s.w > 1e-4f && s.h > 1e-4f) {
+            Polygon2 o = shapeOutline(s);
+            for (size_t i = 0; i < o.size(); i++) DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), kHighlight);
+        }
+        DrawSphere(p.to3D(m_start, 0.05f), pixelSize() * 2.5f, kHighlight);
+    }
     if (m_tool == SketchTool::RectCenter && m_started) {
         Vector2 d = Vector2Subtract(m_mouse2D, m_start);
         float w = hasA ? std::fabs(a) : 2 * std::fabs(d.x);
@@ -1208,6 +1224,7 @@ void App::drawToolbar() {
         if (tool(22, Icon::Circle, "Circle", "Circle  (C)\nCentre, then size. Type a diameter.", m_tool == SketchTool::Circle)) setSketchTool(SketchTool::Circle);
         if (listTool(80, Icon::Circle, "3-point circle", m_tool == SketchTool::Circle3)) setSketchTool(SketchTool::Circle3);
         if (listTool(81, Icon::Rect, "Centre rectangle", m_tool == SketchTool::RectCenter)) setSketchTool(SketchTool::RectCenter);
+        if (listTool(82, Icon::Circle, "Ellipse", m_tool == SketchTool::Ellipse)) setSketchTool(SketchTool::Ellipse);
         if (tool(23, Icon::Slot, "Slot", "Slot  (O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
         if (tool(24, Icon::Polygon, "Polygon", "Polygon  (P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
@@ -2352,6 +2369,13 @@ void App::drawPropertiesBody(float x) {
                 panelNumber(14, "Width", s->diameter);
                 break;
             }
+            case ShapeType::Ellipse:
+                panelNumber(10, "Centre X", s->pos.x);
+                panelNumber(11, "Centre Y", s->pos.y);
+                panelNumber(12, "Width", s->w);
+                panelNumber(13, "Height", s->h);
+                panelNumber(15, "Rotation (deg)", s->rotation);
+                break;
             case ShapeType::Polygon: {
                 panelNumber(10, "Centre X", s->pos.x);
                 panelNumber(11, "Centre Y", s->pos.y);
@@ -2716,6 +2740,10 @@ void App::drawStatus() {
         case SketchTool::Circle3:
             hint = m_c3Pts.empty() ? "Click the first point on the circle." : (m_c3Pts.size() == 1 ? "Click the second point." : "Click the third point: the circle goes through all three.");
             break;
+        case SketchTool::Ellipse:
+            hint = !m_started ? "Click the centre of the ellipse." : (m_c3Pts.empty() ? "Click the end of the long side (sets width and angle), or type width, Tab, height, Enter." : "Click to set the height, or type it + Enter.");
+            if (m_started) fields = {"Width", "Height"};
+            break;
         case SketchTool::RectCenter:
             hint = m_started ? "Click a corner, or type width, Tab, height, Enter." : "Click the centre of the rectangle.";
             if (m_started) fields = {"Width", "Height"};
@@ -3064,6 +3092,9 @@ void App::draw() {
             case ShapeType::Circle:
             case ShapeType::Polygon:
                 drawLabel(p.to3D(s.pos), "D " + fmt(s.diameter));
+                break;
+            case ShapeType::Ellipse:
+                drawLabel(p.to3D(s.pos), fmt(std::fabs(s.w)) + " x " + fmt(std::fabs(s.h)));
                 break;
             case ShapeType::Slot:
                 drawLabel(p.to3D(Vector2Scale(Vector2Add(s.pos, s.pos2), 0.5f)),

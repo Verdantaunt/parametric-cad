@@ -297,7 +297,8 @@ bool toChain(const Shape& s, Chain& c) {
         break;
     case ShapeType::Rect:
     case ShapeType::Polygon:
-        if (s.radius <= 0) {
+    case ShapeType::Ellipse:
+        if (s.radius <= 0 || s.type == ShapeType::Ellipse) {
             c.pts = shapeOutline(s);
             c.closed = true;
             c.bulges.assign(c.pts.size(), 0.0f);

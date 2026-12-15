@@ -1846,6 +1846,34 @@ void App::sketchCommit(bool fromEnter) {
         addShape(makeCircle(0, c, 2 * r));
         return;
     }
+    case SketchTool::Ellipse: {
+        // centre, then the end of the long axis (sets width and angle), then the height
+        if (!m_started) {
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; m_c3Pts.clear(); }
+            return;
+        }
+        if (m_c3Pts.empty() && !hasA) {
+            if (fromEnter || Vector2Distance(m_start, m_mouse2D) < 1e-4f) return;
+            m_c3Pts.push_back(m_mouse2D);
+            return;
+        }
+        Vector2 axis = m_c3Pts.empty() ? Vector2{1, 0} : Vector2Normalize(Vector2Subtract(m_c3Pts[0], m_start));
+        float w = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_c3Pts[0]);
+        Vector2 n = {-axis.y, axis.x};
+        float h = hasB ? std::fabs(b) : (m_c3Pts.empty() ? w / 2 : 2 * std::fabs(Vector2DotProduct(Vector2Subtract(m_mouse2D, m_start), n)));
+        if (w < 1e-4f || h < 1e-4f) return;
+        Shape s;
+        s.type = ShapeType::Ellipse;
+        s.pos = m_start;
+        s.w = w;
+        s.h = h;
+        s.rotation = std::atan2(axis.y, axis.x) * RAD2DEG;
+        m_started = false;
+        m_c3Pts.clear();
+        m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
+        addShape(s);
+        return;
+    }
     case SketchTool::RectCenter: {
         if (!m_started) {
             if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
@@ -2649,7 +2677,7 @@ void App::handleShortcuts() {
         }
         if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_fields[m_activeField].empty())
             m_fields[m_activeField].pop_back();
-        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Rect || m_tool == SketchTool::RectCenter || m_tool == SketchTool::Slot)) m_activeField = 1 - m_activeField;
+        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Rect || m_tool == SketchTool::RectCenter || m_tool == SketchTool::Slot || m_tool == SketchTool::Ellipse)) m_activeField = 1 - m_activeField;
         if (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) {
             // Switch between straight and curved without breaking the chain.
             if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);

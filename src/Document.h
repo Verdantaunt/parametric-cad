@@ -29,7 +29,7 @@ SketchPlane planeFromFace(Vector3 point, Vector3 normal);
 // Tip the plane by `deg` degrees about its own X axis (u), through its origin.
 void        tiltPlane(SketchPlane& p, float deg);
 
-enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset };
+enum class ShapeType { Polyline, Rect, Circle, Slot, Polygon, Text, Offset, Ellipse };  // Ellipse: centre pos, full sizes w x h, rotation
 
 // A rule on one line segment of a polyline (segment i runs from point i to point i+1).
 enum class ConstraintType { Length, Horizontal, Vertical, Perpendicular, Equal, Parallel, Tangent };

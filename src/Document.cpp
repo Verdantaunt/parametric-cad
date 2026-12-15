@@ -76,6 +76,7 @@ const char* shapeTypeName(ShapeType t) {
     case ShapeType::Text:    return "Text";
     case ShapeType::Offset:  return "Offset";
     case ShapeType::Polygon: return "Polygon";
+    case ShapeType::Ellipse: return "Ellipse";
     default:                return "Line";
     }
 }
@@ -111,6 +112,18 @@ Polygon2 shapeOutline(const Shape& s) {
         for (int k = 0; k <= n; k++) {  // round end at pos
             float a = base + PI / 2 + PI * k / n;
             p.push_back({s.pos.x + r * std::cos(a), s.pos.y + r * std::sin(a)});
+        }
+        return p;
+    }
+    case ShapeType::Ellipse: {
+        Polygon2 p;
+        const int n = 96;
+        float a = s.rotation * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
+        float rx = std::fabs(s.w) / 2, ry = std::fabs(s.h) / 2;
+        for (int i = 0; i < n; i++) {
+            float t = i * 2.0f * PI / n;
+            float x = rx * std::cos(t), y = ry * std::sin(t);
+            p.push_back({s.pos.x + x * ca - y * sa, s.pos.y + x * sa + y * ca});
         }
         return p;
     }
@@ -406,6 +419,7 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     case ShapeType::Offset: error = "Mirror the original shape, then offset the copy"; return s;
     case ShapeType::Circle: m.pos = R(s.pos); break;
     case ShapeType::Slot:   m.pos = R(s.pos); m.pos2 = R(s.pos2); break;
+    case ShapeType::Ellipse:
     case ShapeType::Polygon: {
         m.pos = R(s.pos);
         float phi = std::atan2(d.y, d.x) * RAD2DEG;
@@ -456,6 +470,7 @@ Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) 
     case ShapeType::Circle: m.pos = R(s.pos); break;
     case ShapeType::Slot:   m.pos = R(s.pos); m.pos2 = R(s.pos2); break;
     case ShapeType::Polygon:
+    case ShapeType::Ellipse:
     case ShapeType::Text:   m.pos = R(s.pos); m.rotation = s.rotation + degrees; break;
     case ShapeType::Rect: {
         Vector2 p[4] = {R(s.pos), R({s.pos.x + s.w, s.pos.y}), R({s.pos.x + s.w, s.pos.y + s.h}), R({s.pos.x, s.pos.y + s.h})};
@@ -588,6 +603,11 @@ std::vector<Vector2> shapeKeyPoints(const Shape& s) {
         std::vector<Vector2> pts = shapeOutline(t);
         pts.push_back(s.pos);
         return pts;
+    }
+    case ShapeType::Ellipse: {
+        float a = s.rotation * DEG2RAD;
+        Vector2 u = {std::cos(a) * s.w / 2, std::sin(a) * s.w / 2}, v = {-std::sin(a) * s.h / 2, std::cos(a) * s.h / 2};
+        return {s.pos, Vector2Add(s.pos, u), Vector2Subtract(s.pos, u), Vector2Add(s.pos, v), Vector2Subtract(s.pos, v)};
     }
     case ShapeType::Polyline: return s.pts;
     }
@@ -986,7 +1006,7 @@ std::string saveDocument(const Document& doc) {
             for (const Shape& s : f.shapes) {
                 json js;
                 js["id"] = s.id;
-                const char* names[] = {"polyline", "rect", "circle", "slot", "polygon", "text", "offset"};
+                const char* names[] = {"polyline", "rect", "circle", "slot", "polygon", "text", "offset", "ellipse"};
                 js["type"] = names[(int)s.type];
                 js["text"] = s.text;
                 if (!s.font.empty()) js["font"] = s.font;
@@ -1140,7 +1160,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     std::string st = js.at("type").get<std::string>();
                     s.type = st == "rect" ? ShapeType::Rect : st == "circle" ? ShapeType::Circle
                            : st == "slot" ? ShapeType::Slot : st == "polygon" ? ShapeType::Polygon
-                           : st == "text" ? ShapeType::Text : st == "offset" ? ShapeType::Offset : ShapeType::Polyline;
+                           : st == "text" ? ShapeType::Text : st == "offset" ? ShapeType::Offset : st == "ellipse" ? ShapeType::Ellipse : ShapeType::Polyline;
                     s.text = js.value("text", "");
                     s.font = js.value("font", "");
                     s.sourceShape = js.value("sourceShape", -1);

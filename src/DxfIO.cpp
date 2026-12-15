@@ -248,6 +248,16 @@ bool readDxf(const std::string& text, std::vector<Shape>& shapes, std::string& e
             double span = t1 - t0;
             while (span <= 0) span += 2 * PI;
             bool full = span > 2 * PI - 1e-6;
+            if (full) {  // a whole ellipse stays an ellipse (editable sizes)
+                Vector2 pc = P(c.x, c.y, mir), pa = P(c.x + maj.x, c.y + maj.y, mir), pb = P(c.x + mn.x, c.y + mn.y, mir);
+                Shape el;
+                el.type = ShapeType::Ellipse;
+                el.pos = pc;
+                el.w = 2 * Vector2Distance(pc, pa);
+                el.h = 2 * Vector2Distance(pc, pb);
+                el.rotation = std::atan2(pa.y - pc.y, pa.x - pc.x) * RAD2DEG;
+                if (el.w > 1e-6f && el.h > 1e-6f) { shapes.push_back(el); continue; }
+            }
             int n = std::max(8, (int)std::ceil(span / (2 * PI) * 96));
             Polygon2 pts;
             for (int k = 0; k < (full ? n : n + 1); k++) {

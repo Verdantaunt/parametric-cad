@@ -645,6 +645,27 @@ int checkThinExtrude() {
     return ok ? 0 : 1;
 }
 
+// Ellipse 40 x 20, tilted 30 degrees, 10 mm tall; kept through save and open
+int checkEllipse() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    Shape el;
+    el.id = 1; el.type = ShapeType::Ellipse; el.pos = {5, 5}; el.w = 40; el.h = 20; el.rotation = 30;
+    s1.shapes = {el};
+    doc.features.push_back(s1);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10;
+    doc.features.push_back(e);
+    Document back;
+    std::string err;
+    bool saved = loadDocument(saveDocument(doc), back, err) && back.features[0].shapes[0].type == ShapeType::Ellipse && back.features[0].shapes[0].h == 20;
+    double v = measure(back).volume;
+    bool ok = saved && std::fabs(v - 6283.2) < 10;
+    std::printf("%s %-24s %.1f mm3 (want about 6283)\n", ok ? "ok  " : "FAIL", "ellipse", v);
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -872,6 +893,7 @@ int runCheck(int argc, char** argv) {
     failures += checkCanvas();
     failures += checkCircle3();
     failures += checkThinExtrude();
+    failures += checkEllipse();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

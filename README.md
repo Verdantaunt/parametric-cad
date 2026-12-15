@@ -150,6 +150,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.59: 3-point circle, centre rectangle
 - [x] v0.60: autosave and crash recovery
 - [x] v0.61: thin extrude (walls from open lines)
+- [x] v0.62: ellipses
 - [ ] Slicer
 
 ## Making a new release

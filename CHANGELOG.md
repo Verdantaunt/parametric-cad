@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.62.0
+
+**Ellipses**
+
+- New **Ellipse** in the sketch CREATE drop-down list: click the centre, then the end of the long side (that sets the width and the angle), then the height. Or type width, Tab, height, Enter.
+- Select an ellipse to change its centre, width, height and rotation in the panel. It works like any closed shape: extrude, cut, revolve, mirror, pattern, trim.
+- Whole ellipses in DXF files now come in as real ellipses you can resize, instead of a string of short lines.
+
 ## v0.61.0
 
 **Walls from open lines (thin extrude)**
