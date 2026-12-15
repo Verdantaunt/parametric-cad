@@ -496,5 +496,6 @@ Document makeDemo(int n) {
             doc.features.push_back(e);
         }
     }
+    if (n == 18) addPrimitiveFeatures(doc, 6, 1);  // a box with a push-on lid, sized by parameters
     return doc;
 }

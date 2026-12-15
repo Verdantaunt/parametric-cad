@@ -1391,7 +1391,81 @@ static int addFastener(Document& doc, bool nut, int body, int insertAt) {
     return fs.back().id;
 }
 
+// A box with a lid that pushes on, for electronics and odds and ends. Its sizes are parameters
+// (box_w, box_d, box_h, box_wall, box_play) so the whole thing resizes from the Parameters window.
+static int addEnclosure(Document& doc, int body, int insertAt) {
+    std::string pre = "box";
+    for (int n = 2; ; n++) {
+        bool taken = false;
+        for (const Param& p : doc.params) taken |= p.name == pre + "_w";
+        if (!taken) break;
+        pre = "box" + std::to_string(n);
+    }
+    const float W = 60, D = 40, H = 30, wall = 2, play = 0.2f, lipH = 4, lipWall = 1.5f, r = 3;
+    std::string w = pre + "_w", d = pre + "_d", h = pre + "_h", wl = pre + "_wall", pl = pre + "_play";
+    doc.params.push_back({w, "60", 0, ""});
+    doc.params.push_back({d, "40", 0, ""});
+    doc.params.push_back({h, "30", 0, ""});
+    doc.params.push_back({wl, "2", 0, ""});
+    doc.params.push_back({pl, "0.2", 0, ""});
+    int lidBody = body + 1;
+    for (const Feature& f : doc.features) lidBody = std::max(lidBody, f.body + 1);
+    std::vector<Feature> fs;
+    auto rect = [](int id, float x, float y, float rw, float rh, float rad) {
+        Shape s; s.id = id; s.type = ShapeType::Rect; s.pos = {x, y}; s.w = rw; s.h = rh; s.radius = rad; return s;
+    };
+    // the box
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Box sketch";
+    sk.plane = topPlane(); sk.planeName = "Top"; sk.hidden = true;
+    Shape b = rect(sk.nextShapeId++, -W / 2, -D / 2, W, D, r);
+    b.exprs = {{"x", "-" + w + " / 2"}, {"y", "-" + d + " / 2"}, {"w", w}, {"h", d}};
+    sk.shapes.push_back(b);
+    fs.push_back(sk);
+    Feature e;
+    e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Box";
+    e.sketchId = sk.id; e.shapeId = b.id; e.distance = H; e.shell = true; e.wall = wall; e.shellOpenEnd = true; e.body = body;
+    e.exprs = {{"distance", h}, {"wall", wl}};
+    fs.push_back(e);
+    // the lid, lying next to the box ready to print: a plate and a lip that fits inside the box
+    Feature ls;
+    ls.id = doc.nextId++; ls.type = FeatureType::Sketch; ls.name = "Lid sketch";
+    ls.plane = topPlane(); ls.planeName = "Top"; ls.hidden = true;
+    Shape plate = rect(ls.nextShapeId++, W / 2 + 10, -D / 2, W, D, r);
+    plate.exprs = {{"x", w + " / 2 + 10"}, {"y", "-" + d + " / 2"}, {"w", w}, {"h", d}};
+    ls.shapes.push_back(plate);
+    fs.push_back(ls);
+    Feature le;
+    le.id = doc.nextId++; le.type = FeatureType::Extrude; le.name = "Lid";
+    le.sketchId = ls.id; le.shapeId = plate.id; le.distance = wall; le.body = lidBody;
+    le.exprs = {{"distance", wl}};
+    fs.push_back(le);
+    Feature lips;
+    lips.id = doc.nextId++; lips.type = FeatureType::Sketch; lips.name = "Lip sketch";
+    lips.plane = topPlane(); lips.plane.origin = {0, wall, 0}; lips.planeOffset = wall; lips.planeName = "Top"; lips.hidden = true;
+    lips.exprs = {{"planeOffset", wl}};
+    float in = wall + play;
+    Shape lip = rect(lips.nextShapeId++, W / 2 + 10 + in, -D / 2 + in, W - 2 * in, D - 2 * in, std::max(0.5f, r - in));
+    std::string inE = "(" + wl + " + " + pl + ")";
+    lip.exprs = {{"x", w + " / 2 + 10 + " + inE}, {"y", "-" + d + " / 2 + " + inE}, {"w", w + " - 2 * " + inE}, {"h", d + " - 2 * " + inE}};
+    lips.shapes.push_back(lip);
+    fs.push_back(lips);
+    Feature lipE;
+    lipE.id = doc.nextId++; lipE.type = FeatureType::Extrude; lipE.name = "Lip";
+    lipE.sketchId = lips.id; lipE.shapeId = lip.id; lipE.distance = lipH; lipE.shell = true; lipE.wall = lipWall; lipE.shellOpenEnd = true; lipE.body = lidBody;
+    fs.push_back(lipE);
+    bool used = false;
+    for (const Feature& f : doc.features) used |= f.body == body && f.type != FeatureType::Sketch;
+    if (!used && !doc.bodyNames.count(body)) doc.bodyNames[body] = "Box";
+    doc.bodyNames[lidBody] = "Lid";
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return e.id;
+}
+
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
+    if (kind == 6) return addEnclosure(doc, body, insertAt);
     if (kind == 4 || kind == 5) return addFastener(doc, kind == 5, body, insertAt);
     static const char* names[] = {"Box", "Cylinder", "Sphere", "Torus"};
     Feature sk;

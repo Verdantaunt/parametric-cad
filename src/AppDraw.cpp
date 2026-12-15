@@ -1330,6 +1330,7 @@ void App::drawToolbar() {
         if (listTool(88, Icon::Revolve, "Torus", false)) addPrimitive(3);
         if (listTool(91, Icon::Thread, "Bolt (M5)", false)) addPrimitive(4);
         if (listTool(92, Icon::Thread, "Nut (M5)", false)) addPrimitive(5);
+        if (listTool(93, Icon::Shell, "Box with lid", false)) addPrimitive(6);
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Mirror);

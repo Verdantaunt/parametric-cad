@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.79.0
+
+**Box with lid**
+
+- The part CREATE drop-down list has **Box with lid**: a rounded box with 2 mm walls and a push-on lid lying next to it, ready to print. The lid's lip fits inside the box with 0.2 mm play.
+- Its sizes are parameters: change **box_w**, **box_d**, **box_h**, **box_wall** and **box_play** in **Parameters** and the box and lid both follow. A second box gets box2_w and so on.
+- Box and lid are separate bodies (named Box and Lid), so they export and print as two parts.
+- New demo 18 shows it.
+
 ## v0.78.0
 
 **Grid pattern**

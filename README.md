@@ -167,6 +167,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.76: centre of mass
 - [x] v0.77: text along a curve
 - [x] v0.78: grid pattern (rows)
+- [x] v0.79: box with lid (parametric enclosure)
 - [ ] Slicer
 
 ## Making a new release

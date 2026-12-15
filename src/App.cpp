@@ -2433,7 +2433,8 @@ void App::addPrimitive(int kind) {
                                  "Sphere added. Its size: double-click its sketch in the timeline",
                                  "Torus added. Ring and tube size: double-click its sketch in the timeline",
                                  "M5 x 16 bolt added, with a printable thread. Length: double-click Shaft in the timeline",
-                                 "M5 nut added, with a printable thread (0.2 mm play, change it in the thread)"};
+                                 "M5 nut added, with a printable thread (0.2 mm play, change it in the thread)",
+                                 "Box with lid added. Change box_w, box_d, box_h, box_wall and box_play in Parameters to resize it"};
     message(tips[kind]);
 }
 

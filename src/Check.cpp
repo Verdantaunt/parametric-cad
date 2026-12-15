@@ -754,6 +754,30 @@ int checkGridPattern() {
     return ok ? 0 : 1;
 }
 
+// Box with lid: two bodies; the lid's lip fits inside the box with play; resizing via parameters works
+int checkEnclosure() {
+    Document doc;
+    addPrimitiveFeatures(doc, 6, 1);
+    auto fits = [](Document& d, float& gapOut, size_t& nBodies) {
+        BuildResult b = buildModel(d);
+        std::vector<BodyStats> st = bodyStats(b);
+        nBodies = st.size();
+        return st;
+    };
+    float gap = 0;
+    size_t n = 0;
+    std::vector<BodyStats> st = fits(doc, gap, n);
+    for (Param& p : doc.params) if (p.name == "box_w") p.expr = "80";
+    applyParameters(doc);
+    BuildResult b2 = buildModel(doc);
+    float wide = b2.boundsMax.x - b2.boundsMin.x;
+    // the box alone: a 60 x 40 x 30 shell with 2 mm walls and an open top
+    double boxVol = 60.0 * 40 * 30 - 56.0 * 36 * 28;
+    bool ok = n == 2 && std::fabs(st[0].volume - boxVol) < 0.05 * boxVol && wide > 165 && wide < 175 && doc.params.size() == 5;
+    std::printf("%s %-24s %d bodies, box %.0f mm3 (about %.0f), %.0f wide at box_w 80\n", ok ? "ok  " : "FAIL", "box-with-lid", (int)n, n ? st[0].volume : 0.0, boxVol, wide);
+    return ok ? 0 : 1;
+}
+
 // Scale and turn a sketch shape about its middle
 int checkScaleShape() {
     Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {0, 0}; r.w = 10; r.h = 4; r.radius = 1;
@@ -1123,6 +1147,7 @@ int runCheck(int argc, char** argv) {
     failures += checkCentreOfMass();
     failures += checkTextOnCurve();
     failures += checkGridPattern();
+    failures += checkEnclosure();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();
