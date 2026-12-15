@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.73.0
+
+**Gears**
+
+- New **Gear** in the sketch CREATE drop-down list: set the number of **teeth**, the **module** (tooth size), a **bore** for the axle and the **play**, then click where the centre goes. You get a proper involute spur gear outline, ready to extrude.
+- Gears mesh when they have the same module and their centres are (teeth 1 + teeth 2) x module / 2 apart. The panel shows the pitch and outside diameter.
+- The play (0.2 mm to start) thins the teeth a little so printed gears turn freely. **Interference** shows the actual gap.
+- New example: **demo 16**, two meshing gears.
+
 ## v0.72.0
 
 **Lithophanes from pictures**

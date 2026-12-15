@@ -1894,6 +1894,16 @@ void App::sketchCommit(bool fromEnter) {
         addShape(makeRect(0, pos, std::fabs(w), std::fabs(h)));
         return;
     }
+    case SketchTool::Gear: {
+        if (fromEnter) return;
+        std::vector<Shape> parts = gearShapes(m_mouse2D, (int)std::lround(m_gearTeeth), m_gearModule, m_gearBore, m_gearPlay);
+        beginChange();
+        Feature* target = currentSketch();
+        for (Shape s : parts) { s.id = target->nextShapeId++; target->shapes.push_back(s); }
+        rebuild();
+        message("Gear added: extrude it (the bore becomes a hole). Two gears mesh when their centres are (teeth1 + teeth2) x module / 2 apart");
+        return;
+    }
     case SketchTool::Paste: {
         if (fromEnter || !m_hasClip) return;
         Shape s = m_clip;

@@ -704,3 +704,55 @@ std::vector<Shape> honeycomb(const Feature& sketch, int shapeId, float cell, flo
     if (best.empty()) error = "No cells fit: make them smaller or the margin narrower";
     return best;
 }
+
+std::vector<Shape> gearShapes(Vector2 c, int teeth, float module, float bore, float backlash) {
+    std::vector<Shape> out;
+    int z = std::clamp(teeth, 6, 200);
+    double m = std::max(0.1f, module);
+    double alpha = 20.0 * PI / 180;
+    double r = m * z / 2, ra = r + m, rf = std::max(r - 1.25 * m, 0.1 * r), rb = r * std::cos(alpha);
+    double inv = std::tan(alpha) - alpha;
+    double half = PI / (2 * z) + inv - std::max(0.0f, backlash) / 4 / r;  // half the tooth's angle at the base circle, thinned for play
+    double tmax = std::sqrt(std::max(0.0, (ra / rb) * (ra / rb) - 1));
+    double r0 = std::max(rf, rb);       // the involute starts at the base circle
+    double t0 = r0 > rb ? std::sqrt((r0 / rb) * (r0 / rb) - 1) : 0;
+    auto polar = [&](double rad, double ang) { return Vector2{c.x + (float)(rad * std::cos(ang)), c.y + (float)(rad * std::sin(ang))}; };
+    auto theta = [&](double t) { return std::atan2(std::sin(t) - t * std::cos(t), std::cos(t) + t * std::sin(t)); };
+    const int nf = 8;
+    Shape g;
+    g.type = ShapeType::Polyline;
+    g.closed = true;
+    for (int k = 0; k < z; k++) {
+        double phi = 2 * PI * k / z;
+        g.pts.push_back(polar(rf, phi - half));                      // root, then up one side
+        for (int i = 0; i <= nf; i++) {
+            double t = t0 + (tmax - t0) * i / nf;
+            g.pts.push_back(polar(rb * std::sqrt(1 + t * t), phi - half + theta(t)));
+        }
+        double tipA = phi - half + theta(tmax), tipB = phi + half - theta(tmax);
+        for (int i = 1; i < 3; i++) g.pts.push_back(polar(ra, tipA + (tipB - tipA) * i / 3));
+        for (int i = nf; i >= 0; i--) {                               // and down the other
+            double t = t0 + (tmax - t0) * i / nf;
+            g.pts.push_back(polar(rb * std::sqrt(1 + t * t), phi + half - theta(t)));
+        }
+        g.pts.push_back(polar(rf, phi + half));
+        double next = 2 * PI * (k + 1) / z - half;                    // along the root to the next tooth
+        for (int i = 1; i < 3; i++) g.pts.push_back(polar(rf, phi + half + (next - phi - half) * i / 3));
+    }
+    // drop points that landed on top of each other (root and involute start when rf >= rb)
+    Polygon2 clean;
+    for (Vector2 p : g.pts)
+        if (clean.empty() || Vector2Distance(clean.back(), p) > 1e-4f) clean.push_back(p);
+    if (clean.size() > 2 && Vector2Distance(clean.front(), clean.back()) < 1e-4f) clean.pop_back();
+    g.pts = clean;
+    g.bulges.assign(g.pts.size(), 0.0f);
+    out.push_back(g);
+    if (bore > 0 && bore < 2 * rf) {
+        Shape h;
+        h.type = ShapeType::Circle;
+        h.pos = c;
+        h.diameter = bore;
+        out.push_back(h);
+    }
+    return out;
+}

@@ -446,5 +446,27 @@ Document makeDemo(int n) {
         p.sourceId = e2.id; p.alongPath = true; p.sketchId2 = s2.id; p.shapeId2 = arc.id; p.count = 9;
         doc.features.push_back(p);
     }
+    if (n == 16) {
+        // Two spur gears that mesh: 24 and 12 teeth, module 2, centres (24 + 12) x 2 / 2 = 36 mm apart.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Gears";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        for (Shape g : gearShapes({0, 0}, 24, 2, 8, 0.4f)) { g.id = s1.nextShapeId++; s1.shapes.push_back(g); }
+        std::string err;
+        for (Shape g : gearShapes({36, 0}, 12, 2, 5, 0.4f)) {
+            g = rotateShape(g, {36, 0}, 180.0f / 12, err);  // a gap faces the big gear's tooth
+            g.id = s1.nextShapeId++;
+            s1.shapes.push_back(g);
+        }
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Big gear";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 6;
+        doc.features.push_back(e1);
+        Feature e2;
+        e2.id = doc.nextId++; e2.type = FeatureType::Extrude; e2.name = "Small gear";
+        e2.sketchId = s1.id; e2.shapeId = 3; e2.distance = 6; e2.body = 2;
+        doc.features.push_back(e2);
+    }
     return doc;
 }

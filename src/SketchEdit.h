@@ -44,3 +44,8 @@ std::vector<Shape> honeycomb(const Feature& sketch, int shapeId, float cell, flo
 // For snapping while drawing: points where shapes cross (cached), and the nearest point on any curve.
 const std::vector<Vector2>& sketchCrossings(const Feature& sketch);
 bool nearestOnCurve(const Feature& sketch, Vector2 p, float tol, Vector2& out);
+
+// A spur gear outline (involute teeth, 20 degree pressure angle) centred on c: `teeth` teeth, tooth size
+// `module` (pitch diameter = module x teeth), plus a bore circle when bore > 0.
+// backlash: the play between two meshing teeth (each gear takes half), so printed gears don't bind.
+std::vector<Shape> gearShapes(Vector2 c, int teeth, float module, float bore, float backlash = 0.2f);

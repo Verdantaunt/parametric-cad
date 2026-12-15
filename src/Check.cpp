@@ -795,6 +795,26 @@ int checkLithophane() {
     return ok ? 0 : 1;
 }
 
+// Gear: 20 teeth, module 2: outside diameter 44, area close to the pitch circle's, a clean outline
+int checkGear() {
+    std::vector<Shape> g = gearShapes({0, 0}, 20, 2, 5);
+    float rmax = 0;
+    for (Vector2 p : g[0].pts) rmax = std::max(rmax, Vector2Length(p));
+    Document d;
+    Feature s1;
+    s1.id = d.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    for (Shape s : g) { s.id = s1.nextShapeId++; s1.shapes.push_back(s); }
+    d.features.push_back(s1);
+    Feature e;
+    e.id = d.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 1;
+    d.features.push_back(e);
+    Stats st = measure(d);
+    double pitch = PI * 20 * 20 - PI * 2.5 * 2.5;
+    bool ok = g.size() == 2 && std::fabs(rmax - 22) < 0.01f && st.errors.empty() && st.openEdges == 0 && st.volume > pitch * 0.9 && st.volume < pitch * 1.05;
+    std::printf("%s %-24s outside r %.2f, %.1f mm3 for 1 mm (pitch circle %.1f)\n", ok ? "ok  " : "FAIL", "gear", rmax, st.volume, pitch);
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -1030,6 +1050,7 @@ int runCheck(int argc, char** argv) {
     failures += checkBodyNames();
     failures += checkGaps();
     failures += checkLithophane();
+    failures += checkGear();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

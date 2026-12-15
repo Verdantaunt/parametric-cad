@@ -939,6 +939,12 @@ void App::drawInProgress() {
         Polygon2 o = shapeOutline(s);
         for (size_t i = 0; i < o.size(); i++) DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), kHighlight);
     }
+    if (m_tool == SketchTool::Gear) {
+        for (const Shape& s : gearShapes(m_mouse2D, (int)std::lround(m_gearTeeth), m_gearModule, m_gearBore, m_gearPlay)) {
+            Polygon2 o = shapeOutline(s);
+            for (size_t i = 0; i < o.size(); i++) DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), Fade(kHighlight, 0.7f));
+        }
+    }
     if (m_tool == SketchTool::Paste && m_hasClip) {
         Shape s = m_clip;
         translateShape(s, Vector2Subtract(m_mouse2D, m_clipAnchor));
@@ -1240,6 +1246,7 @@ void App::drawToolbar() {
         if (listTool(80, Icon::Circle, "3-point circle", m_tool == SketchTool::Circle3)) setSketchTool(SketchTool::Circle3);
         if (listTool(81, Icon::Rect, "Centre rectangle", m_tool == SketchTool::RectCenter)) setSketchTool(SketchTool::RectCenter);
         if (listTool(82, Icon::Circle, "Ellipse", m_tool == SketchTool::Ellipse)) setSketchTool(SketchTool::Ellipse);
+        if (listTool(90, Icon::Polygon, "Gear", m_tool == SketchTool::Gear)) setSketchTool(SketchTool::Gear);
         if (tool(23, Icon::Slot, "Slot", "Slot  (O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
         if (tool(24, Icon::Polygon, "Polygon", "Polygon  (P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
@@ -2548,6 +2555,20 @@ void App::drawPropertiesBody(float x) {
                 }
                 m_panelY += 6;
             }
+            if (m_tool == SketchTool::Gear) {
+                panelText("Spur gear: set the sizes, then click where its centre goes", kText);
+                panelNumber(31, "Teeth", m_gearTeeth);
+                m_gearTeeth = std::clamp(std::round(m_gearTeeth), 6.0f, 200.0f);
+                panelNumber(32, "Module (mm)", m_gearModule);
+                m_gearModule = std::max(0.2f, m_gearModule);
+                panelNumber(33, "Bore (mm)", m_gearBore);
+                panelNumber(34, "Play (mm)", m_gearPlay);
+                m_gearPlay = std::clamp(m_gearPlay, 0.0f, m_gearModule);
+                std::string t = "Pitch diameter " + fmt(m_gearTeeth * m_gearModule) + " mm, outside " + fmt((m_gearTeeth + 2) * m_gearModule) + " mm.";
+                panelText(t.c_str(), kSubtle);
+                panelText("Gears that mesh need the same module. For printing, 1 mm or more works well.", kSubtle);
+                m_panelY += 8;
+            }
             if (m_tool == SketchTool::Honeycomb) {
                 panelText("Fill the selected shape with hexagons", kText);
                 panelNumber(21, "Cell size (mm)", m_hcCell);
@@ -2865,6 +2886,9 @@ void App::drawStatus() {
             break;
         case SketchTool::Circle3:
             hint = m_c3Pts.empty() ? "Click the first point on the circle." : (m_c3Pts.size() == 1 ? "Click the second point." : "Click the third point: the circle goes through all three.");
+            break;
+        case SketchTool::Gear:
+            hint = "Click where the centre of the gear goes. Sizes are in the panel. Esc: done.";
             break;
         case SketchTool::Paste:
             hint = "Click where the copy goes (its middle follows the cursor). Esc: cancel.";

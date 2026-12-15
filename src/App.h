@@ -55,7 +55,7 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear };
 
 class App {
 public:
@@ -255,6 +255,7 @@ private:
     void                 startSketchMirror();
     int                  m_hcSource = -1;            // sketch Honeycomb: the shape to fill, and how
     float                m_hcCell = 10, m_hcWall = 2, m_hcMargin = 3;
+    float                m_gearTeeth = 20, m_gearModule = 1.5f, m_gearBore = 5, m_gearPlay = 0.2f;  // sketch Gear tool
     void                 applyHoneycomb();
     int                  m_spSource = -1;            // sketch Pattern: the shape to copy, and how
     int                  m_spCircular = 0;
