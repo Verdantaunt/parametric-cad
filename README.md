@@ -142,6 +142,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.51: drag sketch points, connected ends follow
 - [x] v0.52: sketch chamfers, midpoint and quadrant snapping
 - [x] v0.53: tilted sketch planes
+- [x] v0.54: any font for text
 - [ ] Slicer
 
 ## Making a new release

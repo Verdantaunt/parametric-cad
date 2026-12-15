@@ -82,6 +82,7 @@ private:
     void export3mf();
     void importSvg(const std::string& path);
     void exportDxf(const std::string& path);
+    void chooseFont(int shapeId, const std::string& path = "");  // a .ttf/.otf for a text shape
     std::vector<MfBody> mfBodies() const;
 
     // ---- modes ----

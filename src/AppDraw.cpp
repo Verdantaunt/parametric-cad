@@ -2280,6 +2280,12 @@ void App::drawPropertiesBody(float x) {
                 panelNumber(10, "X", s->pos.x);
                 panelNumber(11, "Y", s->pos.y);
                 panelNumber(15, "Rotation (deg)", s->rotation);
+                {
+                    std::string t = "Font: " + (s->font.empty() ? std::string("built-in (Inter)") : s->font);
+                    panelText(t.c_str(), kText);
+                    if (panelButton("Choose font file...")) { chooseFont(s->id); return; }
+                    if (!s->font.empty() && panelButton("Built-in font")) { beginChange(); for (Shape& o : currentSketch()->shapes) if (o.id == s->id) o.font.clear(); rebuild(); return; }
+                }
                 panelText("Extrude the text to emboss it. Draw it inside another shape to engrave it (or extrude it as Cut).", kSubtle);
                 break;
             case ShapeType::Offset:

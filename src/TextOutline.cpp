@@ -1,6 +1,7 @@
 #include "TextOutline.h"
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include "raylib.h"
 
 #define STBTT_STATIC
@@ -9,10 +10,32 @@
 
 extern const unsigned char font_semibold[];
 
-std::vector<Polygon2> textOutline(const std::string& text, float height) {
+static std::map<std::string, std::string>& fontFiles() {
+    static std::map<std::string, std::string> files;  // name -> the font file's bytes (stb_truetype reads them in place)
+    return files;
+}
+
+bool registerFont(const std::string& name, const std::string& bytes) {
+    stbtt_fontinfo test;
+    const unsigned char* data = (const unsigned char*)bytes.data();
+    int offset = stbtt_GetFontOffsetForIndex(data, 0);
+    if (bytes.size() < 12 || offset < 0 || !stbtt_InitFont(&test, data, offset)) return false;
+    fontFiles()[name] = bytes;
+    return true;
+}
+
+std::vector<Polygon2> textOutline(const std::string& text, float height, const std::string& fontName) {
     std::vector<Polygon2> loops;
     stbtt_fontinfo font;
-    if (!stbtt_InitFont(&font, font_semibold, stbtt_GetFontOffsetForIndex(font_semibold, 0))) return loops;
+    bool custom = false;
+    if (!fontName.empty()) {
+        auto it = fontFiles().find(fontName);
+        if (it != fontFiles().end()) {
+            const unsigned char* data = (const unsigned char*)it->second.data();
+            custom = stbtt_InitFont(&font, data, stbtt_GetFontOffsetForIndex(data, 0)) != 0;
+        }
+    }
+    if (!custom && !stbtt_InitFont(&font, font_semibold, stbtt_GetFontOffsetForIndex(font_semibold, 0))) return loops;
     float scale = stbtt_ScaleForPixelHeight(&font, height);
     float x = 0;
     int prev = 0;

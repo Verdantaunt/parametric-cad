@@ -1,6 +1,7 @@
 #include "Check.h"
 #include "SketchEdit.h"
 #include "DxfIO.h"
+#include "TextOutline.h"
 #include "Demos.h"
 #include "MeshImport.h"
 #include "Modeler.h"
@@ -661,6 +662,34 @@ int checkTilt() {
     return ok ? 0 : 1;
 }
 
+// Fonts: a system font (if this machine has one) gives other letter shapes than the built-in one, and
+// travels inside the saved file.
+int checkFonts() {
+    const char* candidates[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                                "C:/Windows/Fonts/arial.ttf"};
+    std::string bytes;
+    for (const char* c : candidates)
+        if (readFile(c, bytes) && !bytes.empty()) break;
+    if (bytes.empty()) { std::printf("skip %-24s no system font found\n", "fonts"); return 0; }
+    bool reg = registerFont("TestFont", bytes) && !registerFont("Junk", "not a font at all");
+    auto area = [](const std::vector<Polygon2>& loops) { double a = 0; for (const Polygon2& l : loops) a += signedArea(l); return std::fabs(a); };
+    double builtIn = area(textOutline("Hg", 10)), custom = area(textOutline("Hg", 10, "TestFont")), unknown = area(textOutline("Hg", 10, "Nope"));
+    Document doc;
+    Feature sk;
+    sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane();
+    Shape t;
+    t.id = 1; t.type = ShapeType::Text; t.text = "Hg"; t.h = 10; t.font = "TestFont";
+    sk.shapes = {t};
+    doc.features.push_back(sk);
+    doc.fonts["TestFont"] = toBase64(bytes);
+    Document back;
+    std::string err;
+    bool saved = loadDocument(saveDocument(doc), back, err) && back.fonts.count("TestFont") && back.features[0].shapes[0].font == "TestFont";
+    bool ok = reg && std::fabs(custom - builtIn) > 1 && std::fabs(unknown - builtIn) < 1e-6 && saved;
+    std::printf("%s %-24s built-in %.1f mm2, other font %.1f mm2\n", ok ? "ok  " : "FAIL", "fonts", builtIn, custom);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 void attachParentConsole();  // Console.cpp
@@ -770,6 +799,7 @@ int runCheck(int argc, char** argv) {
     failures += checkJoinFillet();
     failures += checkCanvas();
     failures += checkTilt();
+    failures += checkFonts();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

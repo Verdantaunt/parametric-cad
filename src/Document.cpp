@@ -494,7 +494,7 @@ bool isMultiLoop(const Shape& s) { return s.type == ShapeType::Text || s.type ==
 
 std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) {
     if (s.type == ShapeType::Text) {
-        std::vector<Polygon2> loops = textOutline(s.text, std::max(0.1f, s.h));
+        std::vector<Polygon2> loops = textOutline(s.text, std::max(0.1f, s.h), s.font);
         float a = s.rotation * DEG2RAD, ca = std::cos(a), sa = std::sin(a);
         for (Polygon2& l : loops)
             for (Vector2& p : l) p = {s.pos.x + p.x * ca - p.y * sa, s.pos.y + p.x * sa + p.y * ca};
@@ -936,6 +936,7 @@ std::string saveDocument(const Document& doc) {
                 const char* names[] = {"polyline", "rect", "circle", "slot", "polygon", "text", "offset"};
                 js["type"] = names[(int)s.type];
                 js["text"] = s.text;
+                if (!s.font.empty()) js["font"] = s.font;
                 js["sourceShape"] = s.sourceShape;
                 js["pos"] = vec2(s.pos);
                 js["pos2"] = vec2(s.pos2);
@@ -1019,6 +1020,7 @@ std::string saveDocument(const Document& doc) {
     json params = json::array();
     for (const Param& p : doc.params) params.push_back({{"name", p.name}, {"expr", p.expr}});
     root["params"] = params;
+    if (!doc.fonts.empty()) root["fonts"] = doc.fonts;
     if (doc.color.a) root["color"] = {doc.color.r, doc.color.g, doc.color.b};
     if (!doc.bodyColors.empty()) {
         json bc = json::object();
@@ -1041,6 +1043,11 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         if (root.contains("bodyColors"))
             for (const auto& [k, c] : root.at("bodyColors").items())
                 d.bodyColors[std::stoi(k)] = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
+        if (root.contains("fonts"))
+            for (const auto& [name, data] : root.at("fonts").items()) {
+                d.fonts[name] = data.get<std::string>();
+                registerFont(name, fromBase64(d.fonts[name]));
+            }
         if (root.contains("params"))
             for (const json& jp : root.at("params")) {
                 Param p;
@@ -1081,6 +1088,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                            : st == "slot" ? ShapeType::Slot : st == "polygon" ? ShapeType::Polygon
                            : st == "text" ? ShapeType::Text : st == "offset" ? ShapeType::Offset : ShapeType::Polyline;
                     s.text = js.value("text", "");
+                    s.font = js.value("font", "");
                     s.sourceShape = js.value("sourceShape", -1);
                     s.pos = toVec2(js.at("pos"));
                     if (js.contains("pos2")) s.pos2 = toVec2(js.at("pos2"));

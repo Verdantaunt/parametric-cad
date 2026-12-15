@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.54.0
+
+**Any font for text**
+
+- Text in sketches can use any TrueType or OpenType font. Select a text shape, then **Choose font file...** in its panel and pick a .ttf or .otf (Windows keeps its fonts in C:\Windows\Fonts, or use one downloaded from Google Fonts). **Built-in font** goes back to Inter.
+- The font is saved inside the .pcad file, so the text looks the same on another computer. Fonts no text uses any more are left out of the file.
+- Great for name tags, key rings and labels with some character.
+
 ## v0.53.0
 
 **Tilted sketch planes**

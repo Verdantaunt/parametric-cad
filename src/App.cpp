@@ -6,6 +6,7 @@
 #include "MeshImport.h"
 #include "SvgImport.h"
 #include "DxfIO.h"
+#include "TextOutline.h"
 #include "FileDialog.h"
 #include "StlExport.h"
 #include "ThreeMfExport.h"
@@ -2058,6 +2059,34 @@ void App::setCanvas(const std::string& given) {
     sk->canvasPos = {0, 0};
     m_dirty = true;
     message("Picture added: set its width in the panel so a known length matches, then trace over it");
+}
+
+void App::chooseFont(int shapeId, const std::string& given) {
+    if (!currentSketch()) return;
+    std::string path = given.empty() ? openFileDialog("Font", "ttf;*.otf") : given;
+    if (path.empty()) return;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { message("Could not open " + path); return; }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    std::string bytes = ss.str();
+    size_t slash = path.find_last_of("/\\"), dot = path.find_last_of('.');
+    std::string name = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    if (dot != std::string::npos && dot > (slash == std::string::npos ? 0 : slash)) name = name.substr(0, name.size() - (path.size() - dot));
+    if (!registerFont(name, bytes)) { message("That file isn't a font this program can read (TrueType or OpenType)"); return; }
+    beginChange();
+    m_doc.fonts[name] = toBase64(bytes);
+    for (Shape& s : currentSketch()->shapes)
+        if (s.id == shapeId) s.font = name;
+    // fonts no text uses any more are dropped from the file
+    std::set<std::string> used;
+    for (const Feature& f : m_doc.features)
+        for (const Shape& s : f.shapes)
+            if (!s.font.empty()) used.insert(s.font);
+    for (auto it = m_doc.fonts.begin(); it != m_doc.fonts.end();) it = used.count(it->first) ? std::next(it) : m_doc.fonts.erase(it);
+    m_dirty = true;
+    rebuild();
+    message("Font " + name + " is used and saved inside the file");
 }
 
 void App::exportDxf(const std::string& given) {

@@ -74,6 +74,7 @@ struct Shape {
     float radius = 0;
     // Text: the letters (height in `h`, rotation in `rotation`, baseline start in `pos`)
     std::string text;
+    std::string font;  // text: a font kept in the document (Document::fonts), "" = built-in
     // Offset: an outline at distance `w` (positive = outward) around shape `sourceShape`
     int sourceShape = -1;
     // Numbers typed as formulas (key -> formula), like "w" -> "width * 2". Re-evaluated on every rebuild.
@@ -216,6 +217,7 @@ struct Document {
     int                  nextId = 1;
     Color                color{0, 0, 0, 0};  // the part's colour; alpha 0 = the theme's grey
     std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
+    std::map<std::string, std::string> fonts;  // fonts used by text shapes: name -> font file, base64
     Color bodyColor(int body) const {
         if (body <= 1) return color;
         auto it = bodyColors.find(body);
