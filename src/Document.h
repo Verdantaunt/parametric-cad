@@ -162,6 +162,7 @@ struct Feature {
     float wall      = 2.0f;   // shell wall thickness
     float thin      = 0.0f;   // extrude of an open line: wall thickness around it (0 = a closed shape)
     bool  shellOpenEnd = true;  // leave the far end open (a box), else closed (a hollow block)
+    bool  shellOpenStart = false;  // leave the sketch end open too (a tube)
     // Hole (made from a sketch circle; depth in `distance`)
     int   holeType = 0;         // 0 simple, 1 counterbore, 2 countersink
     bool  holeThrough = true;   // through everything instead of a set depth

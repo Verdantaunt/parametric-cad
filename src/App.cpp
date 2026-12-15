@@ -2557,7 +2557,8 @@ void App::addPrimitive(int kind) {
                                  "M5 x 16 bolt added, with a printable thread. Length: double-click Shaft in the timeline",
                                  "M5 nut added, with a printable thread (0.2 mm play, change it in the thread)",
                                  "Box with lid added. Change box_w, box_d, box_h, box_wall and box_play in Parameters to resize it",
-                                 "Hinge added: print it flat in one go, then snap it loose. Change hinge_l, hinge_w and hinge_play in Parameters"};
+                                 "Hinge added: print it flat in one go, then snap it loose. Change hinge_l, hinge_w and hinge_play in Parameters",
+                                 "Tube added: set its height and wall here. Diameter: double-click its sketch in the timeline"};
     message(tips[kind]);
 }
 

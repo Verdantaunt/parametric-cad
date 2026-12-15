@@ -989,6 +989,19 @@ int checkVoronoi() {
     return ok ? 0 : 1;
 }
 
+// Tube: a 20 mm cylinder 20 high with 2 mm walls and both ends open is pi (10^2 - 8^2) 20 = 2261.9 mm3
+int checkTube() {
+    Document doc;
+    addPrimitiveFeatures(doc, 8, 1);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    double v = measure(back).volume;
+    bool ok = std::fabs(v - 2261.9) < 15;
+    std::printf("%s %-24s %.1f mm3 (want about 2261.9)\n", ok ? "ok  " : "FAIL", "tube-open-both-ends", v);
+    return ok ? 0 : 1;
+}
+
 int checkMoveCopy() {
     Document doc;
     addPrimitiveFeatures(doc, 0, 1);
@@ -1413,6 +1426,7 @@ int runCheck(int argc, char** argv) {
     failures += checkHinge();
     failures += checkWallThickness();
     failures += checkVoronoi();
+    failures += checkTube();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

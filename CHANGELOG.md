@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.97.0
+
+**Tubes: hollow with both ends open**
+
+- A hollow **Extrude** can now leave the start open too (**Start: Open / Closed**, under End). Open at both ends it's a tube, a sleeve, a ring, a frame or a cookie cutter outline, from any shape.
+- The part CREATE drop-down list has **Tube**: a 20 mm tube with 2 mm walls to start from.
+
 ## v0.96.0
 
 **Duplicate a feature**

@@ -1496,6 +1496,7 @@ void App::drawToolbar() {
         if (listTool(89, Icon::Open, "Lithophane from a picture", false)) startLithophane("");
         if (listTool(85, Icon::Extrude, "Box", false)) addPrimitive(0);
         if (listTool(86, Icon::Extrude, "Cylinder", false)) addPrimitive(1);
+        if (listTool(98, Icon::Shell, "Tube", false)) addPrimitive(8);
         if (listTool(87, Icon::Revolve, "Sphere", false)) addPrimitive(2);
         if (listTool(88, Icon::Revolve, "Torus", false)) addPrimitive(3);
         if (listTool(91, Icon::Thread, "Bolt (M5)", false)) addPrimitive(4);
@@ -2656,6 +2657,8 @@ void App::drawPropertiesBody(float x) {
                 panelNumber(6, "  Wall", f->wall);
                 int open = f->shellOpenEnd ? 0 : 1;
                 if (panelToggle("  End", "Open", "Closed", open)) { f->shellOpenEnd = open == 0; rebuild(); }
+                int openS = f->shellOpenStart ? 0 : 1;
+                if (panelToggle("  Start", "Open", "Closed", openS)) { f->shellOpenStart = openS == 0; rebuild(); }
             }
         }
         int idx = m_doc.indexOf(f->id);

@@ -899,7 +899,9 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
                                      .Offset(-t, CrossSection::JoinType::Miter);
             if (inner.IsEmpty()) { error = "Wall is too thick for this shape"; return Manifold(); }
             double total = f.symmetric ? 2 * h : h;
-            double depth = f.shellOpenEnd ? total - t + 1.0 : total - 2 * t;
+            // the cavity runs from z0 (above the bottom wall, or below the start when that end is open)
+            double z0 = f.shellOpenStart ? -1.0 : t;
+            double depth = (f.shellOpenEnd ? total + 1.0 : total - t) - z0;
             if (depth <= 0) { error = "Wall is too thick for this height"; return Manifold(); }
             Manifold cavity;
             if (f.taper != 0.0f) {
@@ -914,7 +916,7 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
                 Feature tf;
                 tf.taper = f.taper;
                 // The cavity starts t higher, so its outline must already be pulled in by that much taper.
-                float pre = t * std::tan(f.taper * DEG2RAD);
+                float pre = (float)z0 * std::tan(f.taper * DEG2RAD);
                 std::vector<Manifold> pieces;
                 for (const Polygon2& o : outers) {
                     std::vector<Polygon2> hs;
@@ -927,16 +929,16 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
                     Manifold piece = loftExtrude(oo, hh2, 0.0f, (float)depth, tf, e2);
                     if (e2.empty()) pieces.push_back(piece);
                 }
-                cavity = Manifold::BatchBoolean(pieces, manifold::OpType::Add).Translate({0, 0, t});
+                cavity = Manifold::BatchBoolean(pieces, manifold::OpType::Add).Translate({0, 0, z0});
             } else if (twisted) {
                 // the same turn and growth per mm as the outside, starting where the bottom wall ends
                 double rate = f.twist / total;
-                double s0 = 1 + (endS - 1) * t / total, s1 = 1 + (endS - 1) * (t + depth) / total;
+                double s0 = 1 + (endS - 1) * z0 / total, s1 = 1 + (endS - 1) * (z0 + depth) / total;
                 if (s0 < 1e-3 || s1 < 1e-3) { error = "The end is too small to hollow out"; return Manifold(); }
                 Manifold c = twistExtrude(inner.ToPolygons(), depth, rate * depth, s0, s1 / s0).Translate({-mid.x, -mid.y, 0});
-                cavity = c.Rotate(0, 0, rate * t).Translate({mid.x, mid.y, t});
+                cavity = c.Rotate(0, 0, rate * z0).Translate({mid.x, mid.y, z0});
             } else {
-                cavity = Manifold::Extrude(inner.ToPolygons(), depth).Translate({0, 0, t});
+                cavity = Manifold::Extrude(inner.ToPolygons(), depth).Translate({0, 0, z0});
             }
             m = m - cavity;
         }

@@ -1191,7 +1191,7 @@ std::string saveDocument(const Document& doc) {
             jf["shapeId2"]  = f.shapeId2;
             jf["taper"] = f.taper; if (f.twist != 0) jf["twist"] = f.twist; if (f.endScale != 100) jf["endScale"] = f.endScale; if (f.wrapRadius > 0) { jf["wrapRadius"] = f.wrapRadius; jf["wrapAxis"] = f.wrapAxis; } if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
-            jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd;
+            jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd; if (f.shellOpenStart) jf["shellOpenStart"] = true;
             jf["holeType"] = f.holeType; jf["holeThrough"] = f.holeThrough;
             jf["holeD2"] = f.holeD2; jf["holeDepth2"] = f.holeDepth2; jf["holeDia"] = f.holeDia; jf["holeScrew"] = f.holeScrew; jf["holeKind"] = f.holeKind; jf["holeFlip"] = f.holeFlip;
             jf["sourceId"]  = f.sourceId;
@@ -1360,6 +1360,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.startEdge = jf.value("startEdge", 0); f.startSize = jf.value("startSize", 2.0f);
                 f.shell = jf.value("shell", false); f.wall = jf.value("wall", 2.0f);
                 f.shellOpenEnd = jf.value("shellOpenEnd", true);
+                f.shellOpenStart = jf.value("shellOpenStart", false);
                 f.holeType = jf.value("holeType", 0); f.holeThrough = jf.value("holeThrough", true);
                 f.holeD2 = jf.value("holeD2", 12.0f); f.holeDepth2 = jf.value("holeDepth2", 4.0f);
                 f.holeDia = jf.value("holeDia", 0.0f); f.holeScrew = jf.value("holeScrew", -1); f.holeKind = jf.value("holeKind", 0);
@@ -1592,6 +1593,12 @@ static int addHinge(Document& doc, int body, int insertAt) {
 }
 
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
+    if (kind == 8) {  // a tube: a cylinder hollowed out with both ends open
+        int id = addPrimitiveFeatures(doc, 1, body, insertAt);
+        for (Feature& f : doc.features)
+            if (f.id == id) { f.shell = true; f.wall = 2; f.shellOpenEnd = true; f.shellOpenStart = true; f.name = "Tube" + std::to_string(id); }
+        return id;
+    }
     if (kind == 7) return addHinge(doc, body, insertAt);
     if (kind == 6) return addEnclosure(doc, body, insertAt);
     if (kind == 4 || kind == 5) return addFastener(doc, kind == 5, body, insertAt);

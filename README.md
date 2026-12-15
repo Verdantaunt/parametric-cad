@@ -185,6 +185,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.94: thin wall check
 - [x] v0.95: Voronoi fill
 - [x] v0.96: duplicate features
+- [x] v0.97: tubes (hollow, both ends open)
 - [ ] Slicer
 
 ## Making a new release
