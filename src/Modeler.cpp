@@ -967,6 +967,29 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
     // Revolve. Manifold spins the 2D shape around its Y axis (x = radius), and Y becomes Z.
     float angle = Clamp(f.angle, -360.0f, 360.0f);
     if (std::fabs(angle) < 0.01f) { error = "Angle is zero"; return Manifold(); }
+    // Around a line drawn in the sketch: move everything so the line becomes the Y axis.
+    SketchPlane pl = p;
+    if (f.axis == 2) {
+        const Shape* line = nullptr;
+        for (const Shape& s : sketch.shapes)
+            if (s.id == f.shapeId2 && s.type == ShapeType::Polyline && s.pts.size() >= 2) line = &s;
+        if (!line) { error = "Pick the line to spin around"; return Manifold(); }
+        Vector2 a = line->pts[0], d = Vector2Subtract(line->pts[1], line->pts[0]);
+        if (Vector2Length(d) < 1e-6f) { error = "The axis line has no length"; return Manifold(); }
+        d = Vector2Normalize(d);
+        Vector2 perp = {d.y, -d.x};
+        auto toLocal = [&](Polygon2& poly) {
+            for (Vector2& q : poly) {
+                Vector2 r = Vector2Subtract(q, a);
+                q = {Vector2DotProduct(r, perp), Vector2DotProduct(r, d)};
+            }
+        };
+        toLocal(outer);
+        for (Polygon2& h : holes) toLocal(h);
+        pl.u = Vector3Add(Vector3Scale(p.u, perp.x), Vector3Scale(p.v, perp.y));
+        pl.v = Vector3Add(Vector3Scale(p.u, d.x), Vector3Scale(p.v, d.y));
+        pl.origin = Vector3Add(p.origin, Vector3Add(Vector3Scale(p.u, a.x), Vector3Scale(p.v, a.y)));
+    }
     bool swap = (f.axis == 0);  // around the sketch X axis: radius is the sketch Y
     float minR = 1e30f, maxR = -1e30f;
     for (Vector2 v : outer) {
@@ -978,12 +1001,12 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
     bool mirror = maxR <= 1e-4f;
     Manifold m = Manifold::Revolve(toPolygons(outer, holes, swap, mirror), 96, std::fabs(angle));
     // Map revolve space (x, y, z) back onto the sketch plane.
-    Vector3 radial = swap ? p.v : p.u;
-    Vector3 axial  = swap ? p.u : p.v;
+    Vector3 radial = swap ? pl.v : pl.u;
+    Vector3 axial  = swap ? pl.u : pl.v;
     if (mirror) radial = Vector3Negate(radial);
     Vector3 third = Vector3CrossProduct(axial, radial);
     if (angle < 0) third = Vector3Negate(third);
-    return m.Transform(frame(radial, third, axial, p.origin));
+    return m.Transform(frame(radial, third, axial, pl.origin));
 }
 
 static void finish(const Manifold& part, BuildResult& r, int bodyId) {

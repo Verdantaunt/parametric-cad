@@ -870,6 +870,32 @@ int checkStar() {
     return ok ? 0 : 1;
 }
 
+// Revolve around a drawn line: a 10 x 10 square 10..20 from the line gives pi (20^2 - 10^2) 10 = 9424.8 mm3
+// whichever side or direction the line has; 5..15 from a flat line below it gives 6283.2 mm3
+int checkRevolveLine() {
+    auto vol = [](Vector2 a, Vector2 b) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = frontPlane(); s1.planeName = "Front";
+        Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {10, 0}; r.w = 10; r.h = 10;
+        Shape l; l.id = 2; l.type = ShapeType::Polyline; l.pts = {a, b}; l.bulges = {0}; l.construction = true;
+        s1.shapes = {r, l};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Revolve; e.name = "Revolve1"; e.sketchId = s1.id; e.shapeId = 1;
+        e.angle = 360; e.axis = 2; e.shapeId2 = 2;
+        doc.features.push_back(e);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        return measure(back).volume;
+    };
+    double v1 = vol({0, 0}, {0, 10}), v2 = vol({30, 5}, {30, -3}), v3 = vol({0, -5}, {5, -5});
+    bool ok = std::fabs(v1 - 9424.8) < 30 && std::fabs(v2 - 9424.8) < 30 && std::fabs(v3 - 6283.2) < 20;
+    std::printf("%s %-24s %.0f, %.0f, %.0f mm3 (want 9425, 9425, 6283)\n", ok ? "ok  " : "FAIL", "revolve-around-line", v1, v2, v3);
+    return ok ? 0 : 1;
+}
+
 // Angle rule: a corner locked at 45 and 120 degrees, saved and loaded, solves to those angles
 int checkAngleRule() {
     auto corner = [](float want, int formula) {
@@ -1271,6 +1297,7 @@ int runCheck(int argc, char** argv) {
     failures += checkEndScale();
     failures += checkWrap();
     failures += checkStar();
+    failures += checkRevolveLine();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

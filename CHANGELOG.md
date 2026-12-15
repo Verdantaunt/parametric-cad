@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.89.0
+
+**Revolve around any line**
+
+- **Revolve** can spin around a line you drew in the sketch, not only the sketch's X or Y axis: set **Axis** to **Line** and pick the line with **< >**. The line can be anywhere and at any angle (its first segment is used).
+- Draw the axis as a helper line (X) so it doesn't get in the way. Handy for rings, wheels with a hole, pulleys, or a profile drawn away from the origin.
+
 ## v0.88.0
 
 **Spinning picture (GIF)**

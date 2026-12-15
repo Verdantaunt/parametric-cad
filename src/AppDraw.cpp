@@ -2490,7 +2490,42 @@ void App::drawPropertiesBody(float x) {
         } else {
             panelNumber(1, "Angle (deg)", f->angle);
             int axis = f->axis;
-            if (panelToggle("Axis", "X axis", "Y axis", axis)) f->axis = axis;
+            if (panelChoice("Axis", {"X axis", "Y axis", "Line"}, axis)) {
+                f->axis = axis;
+                if (axis == 2) {  // start with the last line drawn in the sketch
+                    f->shapeId2 = -1;
+                    if (const Feature* sk = m_doc.find(f->sketchId))
+                        for (const Shape& s : sk->shapes)
+                            if (s.type == ShapeType::Polyline && s.id != f->shapeId && !s.closed) f->shapeId2 = s.id;
+                }
+                rebuild();
+            }
+            if (f->axis == 2) {
+                // any open line of the sketch can be the axis (its first segment): step through them
+                std::vector<int> lines;
+                const Feature* sk = m_doc.find(f->sketchId);
+                if (sk)
+                    for (const Shape& s : sk->shapes)
+                        if (s.type == ShapeType::Polyline && s.id != f->shapeId && !s.closed) lines.push_back(s.id);
+                int cur = -1;
+                for (size_t k = 0; k < lines.size(); k++)
+                    if (lines[k] == f->shapeId2) cur = (int)k;
+                std::string label = "(none)";
+                if (sk)
+                    for (size_t k = 0; k < sk->shapes.size(); k++)
+                        if (sk->shapes[k].id == f->shapeId2) label = std::string(sk->shapes[k].construction ? "Helper line " : "Line ") + std::to_string(k + 1);
+                uiDrawText("  Axis line", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+                float bx = m_panelX + m_panelW - 170;
+                if (button({bx, m_panelY, 24, 24}, "<", false, !lines.empty()) && !lines.empty()) {
+                    f->shapeId2 = lines[cur <= 0 ? lines.size() - 1 : cur - 1]; rebuild();
+                }
+                textCentered(label.c_str(), {bx + 26, m_panelY + 4, 118, 16}, 14, kText);
+                if (button({bx + 146, m_panelY, 24, 24}, ">", false, !lines.empty()) && !lines.empty()) {
+                    f->shapeId2 = lines[cur < 0 || cur + 1 >= (int)lines.size() ? 0 : cur + 1]; rebuild();
+                }
+                m_panelY += 30;
+                if (lines.empty()) panelText("Draw a line in the sketch first (a helper line, X, is best).", kSubtle);
+            }
         }
         int op = f->cut ? 1 : 0;
         if (f->type != FeatureType::Hole && f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Move && f->type != FeatureType::Thread && f->type != FeatureType::Split && f->type != FeatureType::Scale && f->type != FeatureType::Rib && panelToggle("Operation", "Join", "Cut", op)) {
