@@ -596,6 +596,13 @@ void icon(Icon which, Rectangle r, Color c) {
         }
         break;
     }
+    case Icon::History: {
+        // a clock with an arrow running back round it
+        p.arc(12, 12, 8.5f, 200, 500);
+        p.line(12, 12, 12, 7); p.line(12, 12, 15.5f, 14);
+        p.line(2.2f, 8.5f, 4.2f, 11.8f); p.line(4.2f, 11.8f, 7.6f, 10.6f);
+        break;
+    }
     case Icon::Theme: {
         p.circle(12, 12, 9);
         DrawCircleSector(p.p(12, 12), 9 * s, 0, 180, 24, c);
