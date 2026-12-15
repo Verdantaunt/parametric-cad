@@ -854,25 +854,38 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
             if (multi) { error = "Taper/rounded edges don't work on text or offsets yet"; return Manifold(); }
         }
         Manifold m;
-        bool twisted = std::fabs(f.twist) > 1e-3f;
-        if (twisted && fancy) { error = "Twist can't be mixed with taper or rounded edges"; return Manifold(); }
-        // Twist turns around the middle of the shape's bounding box.
+        bool twisted = std::fabs(f.twist) > 1e-3f || std::fabs(f.endScale - 100.0f) > 1e-3f;
+        if (twisted && fancy) { error = "Twist and end size can't be mixed with taper or rounded edges"; return Manifold(); }
+        double endS = std::max(0.0f, f.endScale) / 100.0;
+        // Twist and end size work around the middle of the shape's bounding box.
         Vector2 mid{0, 0};
         if (twisted) {
             Vector2 lo = outer[0], hi = outer[0];
             for (Vector2 q : outer) { lo = Vector2Min(lo, q); hi = Vector2Max(hi, q); }
             mid = Vector2Scale(Vector2Add(lo, hi), 0.5f);
         }
-        auto twistExtrude = [&](const Polygons& polys, double height, double degrees) {
-            Polygons moved = polys;
+        // polys scaled by `pre` around the middle, then extruded with a turn and an end scale
+        auto twistExtrude = [&](const Polygons& polys, double height, double degrees, double pre = 1.0, double top = 1.0) {
+            // Long straight sides are cut into short pieces first: a turned side is a curved surface, and
+            // wide flat triangles across it would fold into visible creases.
+            Polygons moved;
+            for (const auto& sp : polys) {
+                manifold::SimplePolygon out;
+                for (size_t i = 0; i < sp.size(); i++) {
+                    manifold::vec2 a = sp[i], b = sp[(i + 1) % sp.size()];
+                    int pieces = std::fabs(degrees) > 1e-3 ? std::clamp((int)std::ceil(std::hypot(b.x - a.x, b.y - a.y) / 1.0), 1, 200) : 1;
+                    for (int k = 0; k < pieces; k++) out.push_back(a + (b - a) * (double(k) / pieces));
+                }
+                moved.push_back(out);
+            }
             for (auto& sp : moved)
-                for (auto& v : sp) { v.x -= mid.x; v.y -= mid.y; }
+                for (auto& v : sp) { v.x = (v.x - mid.x) * pre; v.y = (v.y - mid.y) * pre; }
             int divs = std::max(1, (int)std::ceil(std::fabs(degrees) / 3.0));
-            return Manifold::Extrude(moved, height, divs, degrees).Translate({mid.x, mid.y, 0});
+            return Manifold::Extrude(moved, height, divs, degrees, manifold::vec2(top, top)).Translate({mid.x, mid.y, 0});
         };
         double total0 = f.symmetric ? 2 * h : h;
         if (twisted) {
-            m = twistExtrude(toPolygons(outer, holes, false, false), total0, f.twist);
+            m = twistExtrude(toPolygons(outer, holes, false, false), total0, f.twist, 1.0, endS);
         } else if (fancy) {
             // Built along +z from 0 (sketch) to the far end; flipped afterwards for negative distances.
             m = loftExtrude(outer, holes, 0.0f, (float)(f.symmetric ? 2 * h : h), f, error);
@@ -916,9 +929,11 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
                 }
                 cavity = Manifold::BatchBoolean(pieces, manifold::OpType::Add).Translate({0, 0, t});
             } else if (twisted) {
-                // the same turn per mm as the outside, starting already turned by the bottom wall's share
+                // the same turn and growth per mm as the outside, starting where the bottom wall ends
                 double rate = f.twist / total;
-                Manifold c = twistExtrude(inner.ToPolygons(), depth, rate * depth).Translate({-mid.x, -mid.y, 0});
+                double s0 = 1 + (endS - 1) * t / total, s1 = 1 + (endS - 1) * (t + depth) / total;
+                if (s0 < 1e-3 || s1 < 1e-3) { error = "The end is too small to hollow out"; return Manifold(); }
+                Manifold c = twistExtrude(inner.ToPolygons(), depth, rate * depth, s0, s1 / s0).Translate({-mid.x, -mid.y, 0});
                 cavity = c.Rotate(0, 0, rate * t).Translate({mid.x, mid.y, t});
             } else {
                 cavity = Manifold::Extrude(inner.ToPolygons(), depth).Translate({0, 0, t});
@@ -965,12 +980,15 @@ static void finish(const Manifold& part, BuildResult& r, int bodyId) {
                        mesh.vertProperties[i * mesh.numProp + 2]};
     };
     std::vector<Vector3> normals(nTri);
+    std::vector<float> areas(nTri);
     std::map<std::pair<uint32_t, uint32_t>, std::vector<size_t>> edgeTris;
     for (size_t t = 0; t < nTri; t++) {
         uint32_t ia = mesh.triVerts[3 * t], ib = mesh.triVerts[3 * t + 1], ic = mesh.triVerts[3 * t + 2];
         Vector3 a = vert(ia), b = vert(ib), c = vert(ic);
-        Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a)));
+        Vector3 cr = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
+        Vector3 n = Vector3Normalize(cr);
         normals[t] = n;
+        areas[t] = Vector3Length(cr) / 2;
         r.tris.push_back({a, b, c, n});
         uint32_t ids[3] = {ia, ib, ic};
         for (int k = 0; k < 3; k++) {
@@ -981,7 +999,9 @@ static void finish(const Manifold& part, BuildResult& r, int bodyId) {
     // Sharp edges: where the two neighbouring triangles bend by more than ~25 degrees.
     std::vector<int> sharpCount(mesh.vertProperties.size() / mesh.numProp, 0);
     for (const auto& [edge, tris] : edgeTris) {
-        bool sharp = tris.size() != 2 || Vector3DotProduct(normals[tris[0]], normals[tris[1]]) < 0.9f;
+        // (a sliver triangle's normal is mostly rounding noise: it doesn't make an edge on its own)
+        bool sliver = tris.size() == 2 && std::min(areas[tris[0]], areas[tris[1]]) < 1e-3f;
+        bool sharp = tris.size() != 2 || (!sliver && Vector3DotProduct(normals[tris[0]], normals[tris[1]]) < 0.9f);
         if (!sharp) continue;
         r.edges.push_back({vert(edge.first), vert(edge.second)});
         bool convex = false;

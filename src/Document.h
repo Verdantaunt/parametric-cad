@@ -146,6 +146,7 @@ struct Feature {
     // Extrude finishing
     float taper     = 0.0f;   // draft angle in degrees (positive narrows toward the end)
     float twist     = 0.0f;   // extrude: turn the shape this many degrees from start to end, around its middle
+    float endScale  = 100.0f; // extrude: size of the far end in % of the sketch (grows or shrinks around the middle)
     int   endEdge   = 0;      // 0 none, 1 round (fillet), 2 chamfer: edges at the far end
     float endSize   = 2.0f;
     int   startEdge = 0;      // same, at the sketch end

@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.84.0
+
+**Extrude end size**
+
+- **Extrude** has **End size (%)**: the far end grows or shrinks around the middle of the shape. 0% makes a point (a pyramid or cone from any shape), 50% a frustum, 150% a flared shape.
+- Works together with **Twist** and **Hollow**: a twisted vase that opens up towards the top is still one extrude.
+- Twisted extrudes are smoother and more exact now: no more creases on flat sides, and the volume is right to 0.1%.
+- Demo 19's vase now flares out 30% towards the top.
+
 ## v0.83.0
 
 **Angle rule for corners**

@@ -797,9 +797,32 @@ int checkTwist() {
         return measure(back).volume;
     };
     double v0 = vol(0, false), v1 = vol(90, false), h0 = vol(0, true), h1 = vol(90, true), h2 = vol(-120, true);
-    // (the twisted sides are cut into flat triangles, which adds or loses about 1%)
-    bool ok = std::fabs(v1 - v0) < 0.025 * v0 && std::fabs(h1 - h0) < 0.025 * h0 && std::fabs(h2 - h0) < 0.025 * h0 && h1 < v1 * 0.5;
+    bool ok = std::fabs(v1 - v0) < 0.005 * v0 && std::fabs(h1 - h0) < 0.005 * h0 && std::fabs(h2 - h0) < 0.005 * h0 && h1 < v1 * 0.5;
     std::printf("%s %-24s solid %.0f / %.0f, hollow %.0f / %.0f / %.0f mm3\n", ok ? "ok  " : "FAIL", "twisted-extrude", v0, v1, h0, h1, h2);
+    return ok ? 0 : 1;
+}
+
+// End size: a 20 mm square 30 high shrinking to 50% is a frustum (7000 mm3), to 0% a pyramid (4000 mm3)
+int checkEndScale() {
+    auto vol = [](float endScale, float twist) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {5, 5}; r.w = 20; r.h = 20;
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 30;
+        e.endScale = endScale; e.twist = twist;
+        doc.features.push_back(e);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        return measure(back).volume;
+    };
+    double a = vol(50, 0), b = vol(0, 0), c = vol(150, 45);
+    bool ok = std::fabs(a - 7000) < 5 && std::fabs(b - 4000) < 5 && c > 15000 && c < 21000;
+    std::printf("%s %-24s %.0f and %.0f mm3 (want 7000, 4000), twisted 150%%: %.0f\n", ok ? "ok  " : "FAIL", "extrude-end-size", a, b, c);
     return ok ? 0 : 1;
 }
 
@@ -1201,6 +1224,7 @@ int runCheck(int argc, char** argv) {
     failures += checkEnclosure();
     failures += checkTwist();
     failures += checkAngleRule();
+    failures += checkEndScale();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();
