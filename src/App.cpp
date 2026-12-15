@@ -16,6 +16,7 @@
 #include "rlgl.h"
 
 #include <algorithm>
+#include <unordered_map>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -73,11 +74,31 @@ static void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shade
     mesh.vertexCount   = mesh.triangleCount * 3;
     mesh.vertices = (float*)MemAlloc(mesh.vertexCount * 3 * sizeof(float));
     mesh.normals  = (float*)MemAlloc(mesh.vertexCount * 3 * sizeof(float));
+    // Smooth shading: each corner gets the average normal of the triangles meeting there that bend
+    // less than about 35 degrees from this one (weighted by area). Sharp edges stay sharp; curved
+    // faces (cylinders, fillets, twists) look round instead of striped.
+    std::unordered_map<uint64_t, std::vector<int>> at;  // position -> triangles touching it
+    auto key = [](Vector3 v) {
+        auto q = [](float x) { return (uint64_t)(int64_t)std::llround(x * 1000.0f) & 0x1FFFFF; };
+        return q(v.x) | (q(v.y) << 21) | (q(v.z) << 42);
+    };
+    std::vector<Vector3> weighted(tris.size());
+    for (size_t i = 0; i < tris.size(); i++) {
+        const Triangle3& t = tris[i];
+        weighted[i] = Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a));  // length = 2 x area
+        for (Vector3 v : {t.a, t.b, t.c}) at[key(v)].push_back((int)i);
+    }
+    const float crease = std::cos(35.0f * DEG2RAD);
     int k = 0;
-    for (const Triangle3& t : tris) {
+    for (size_t i = 0; i < tris.size(); i++) {
+        const Triangle3& t = tris[i];
         for (Vector3 v : {t.a, t.b, t.c}) {
-            mesh.vertices[k] = v.x;        mesh.vertices[k + 1] = v.y;        mesh.vertices[k + 2] = v.z;
-            mesh.normals[k]  = t.normal.x; mesh.normals[k + 1]  = t.normal.y; mesh.normals[k + 2]  = t.normal.z;
+            Vector3 n = {0, 0, 0};
+            for (int j : at[key(v)])
+                if (Vector3DotProduct(tris[j].normal, t.normal) > crease) n = Vector3Add(n, weighted[j]);
+            n = Vector3Length(n) > 1e-12f ? Vector3Normalize(n) : t.normal;
+            mesh.vertices[k] = v.x; mesh.vertices[k + 1] = v.y; mesh.vertices[k + 2] = v.z;
+            mesh.normals[k]  = n.x; mesh.normals[k + 1]  = n.y; mesh.normals[k + 2]  = n.z;
             k += 3;
         }
     }

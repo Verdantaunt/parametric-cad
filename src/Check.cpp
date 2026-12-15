@@ -778,6 +778,31 @@ int checkEnclosure() {
     return ok ? 0 : 1;
 }
 
+// Twisted extrude: twisting keeps the volume (every slice is the same shape, turned), solid or hollow
+int checkTwist() {
+    auto vol = [](float twist, bool shell) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r; r.id = 1; r.type = ShapeType::Polygon; r.pos = {30, 10}; r.diameter = 40; r.sides = 5;
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 60;
+        e.twist = twist; e.shell = shell; e.wall = 2;
+        doc.features.push_back(e);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        return measure(back).volume;
+    };
+    double v0 = vol(0, false), v1 = vol(90, false), h0 = vol(0, true), h1 = vol(90, true), h2 = vol(-120, true);
+    // (the twisted sides are cut into flat triangles, which adds or loses about 1%)
+    bool ok = std::fabs(v1 - v0) < 0.025 * v0 && std::fabs(h1 - h0) < 0.025 * h0 && std::fabs(h2 - h0) < 0.025 * h0 && h1 < v1 * 0.5;
+    std::printf("%s %-24s solid %.0f / %.0f, hollow %.0f / %.0f / %.0f mm3\n", ok ? "ok  " : "FAIL", "twisted-extrude", v0, v1, h0, h1, h2);
+    return ok ? 0 : 1;
+}
+
 // Scale and turn a sketch shape about its middle
 int checkScaleShape() {
     Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {0, 0}; r.w = 10; r.h = 4; r.radius = 1;
@@ -1148,6 +1173,7 @@ int runCheck(int argc, char** argv) {
     failures += checkTextOnCurve();
     failures += checkGridPattern();
     failures += checkEnclosure();
+    failures += checkTwist();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

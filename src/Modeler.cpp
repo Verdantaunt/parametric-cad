@@ -854,7 +854,26 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
             if (multi) { error = "Taper/rounded edges don't work on text or offsets yet"; return Manifold(); }
         }
         Manifold m;
-        if (fancy) {
+        bool twisted = std::fabs(f.twist) > 1e-3f;
+        if (twisted && fancy) { error = "Twist can't be mixed with taper or rounded edges"; return Manifold(); }
+        // Twist turns around the middle of the shape's bounding box.
+        Vector2 mid{0, 0};
+        if (twisted) {
+            Vector2 lo = outer[0], hi = outer[0];
+            for (Vector2 q : outer) { lo = Vector2Min(lo, q); hi = Vector2Max(hi, q); }
+            mid = Vector2Scale(Vector2Add(lo, hi), 0.5f);
+        }
+        auto twistExtrude = [&](const Polygons& polys, double height, double degrees) {
+            Polygons moved = polys;
+            for (auto& sp : moved)
+                for (auto& v : sp) { v.x -= mid.x; v.y -= mid.y; }
+            int divs = std::max(1, (int)std::ceil(std::fabs(degrees) / 3.0));
+            return Manifold::Extrude(moved, height, divs, degrees).Translate({mid.x, mid.y, 0});
+        };
+        double total0 = f.symmetric ? 2 * h : h;
+        if (twisted) {
+            m = twistExtrude(toPolygons(outer, holes, false, false), total0, f.twist);
+        } else if (fancy) {
             // Built along +z from 0 (sketch) to the far end; flipped afterwards for negative distances.
             m = loftExtrude(outer, holes, 0.0f, (float)(f.symmetric ? 2 * h : h), f, error);
             if (!error.empty()) return Manifold();
@@ -896,6 +915,11 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
                     if (e2.empty()) pieces.push_back(piece);
                 }
                 cavity = Manifold::BatchBoolean(pieces, manifold::OpType::Add).Translate({0, 0, t});
+            } else if (twisted) {
+                // the same turn per mm as the outside, starting already turned by the bottom wall's share
+                double rate = f.twist / total;
+                Manifold c = twistExtrude(inner.ToPolygons(), depth, rate * depth).Translate({-mid.x, -mid.y, 0});
+                cavity = c.Rotate(0, 0, rate * t).Translate({mid.x, mid.y, t});
             } else {
                 cavity = Manifold::Extrude(inner.ToPolygons(), depth).Translate({0, 0, t});
             }

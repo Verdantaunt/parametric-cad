@@ -170,6 +170,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.79: box with lid (parametric enclosure)
 - [x] v0.80: save a picture (PNG) of the part
 - [x] v0.81: recent files
+- [x] v0.82: twisted extrude, smooth shading
 - [ ] Slicer
 
 ## Making a new release

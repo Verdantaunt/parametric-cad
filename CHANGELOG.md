@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.82.0
+
+**Twisted extrude, smooth shading**
+
+- **Extrude** has **Twist (deg)**: the shape turns around its middle on the way up. Twisted vases, pen holders, spiral columns, drill-bit looking things. Works with Hollow, so a twisted vase with an open top is one extrude.
+- Curved surfaces (cylinders, fillets, holes, twists, spheres) are now shaded smoothly instead of in stripes. Sharp edges stay sharp.
+- New demo 19: a twisted vase.
+
 ## v0.81.0
 
 **Recent files**

@@ -2457,6 +2457,7 @@ void App::drawPropertiesBody(float x) {
                 if (f->thin < 0.05f) f->thin = 0.05f;
             }
             panelNumber(3, "Taper (deg)", f->taper);
+            panelNumber(105, "Twist (deg)", f->twist);
             int ee = f->endEdge;
             if (panelChoice("End edges", {"None", "Round", "Bevel"}, ee)) { f->endEdge = ee; rebuild(); }
             if (f->endEdge) panelNumber(4, f->endEdge == 1 ? "  Radius" : "  Size", f->endSize);

@@ -498,6 +498,20 @@ Document makeDemo(int n) {
             doc.features.push_back(e);
         }
     }
-    if (n == 18) addPrimitiveFeatures(doc, 6, 1);  // a box with a push-on lid, sized by parameters
+    if (n == 18) addPrimitiveFeatures(doc, 6, 1);
+    if (n == 19) {
+        // A twisted vase: a rounded hexagon turned 120 degrees on the way up, hollow with an open top.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Base";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        Shape hex;
+        hex.id = s1.nextShapeId++; hex.type = ShapeType::Polygon; hex.sides = 6; hex.diameter = 60; hex.radius = 8;
+        s1.shapes.push_back(hex);
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Vase";
+        e.sketchId = s1.id; e.shapeId = hex.id; e.distance = 100; e.twist = 120; e.shell = true; e.wall = 1.6f;
+        doc.features.push_back(e);
+    }  // a box with a push-on lid, sized by parameters
     return doc;
 }
