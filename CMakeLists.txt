@@ -59,6 +59,7 @@ add_executable(ParametricCAD
     src/StlExport.cpp
     src/ThreeMfExport.cpp
     src/SvgImport.cpp
+    src/GifWriter.cpp
     src/FileDialog.cpp
     src/Ui.cpp
     src/TextOutline.cpp

@@ -30,6 +30,8 @@ public:
     // Jump to a view: look at `target` from direction (yaw, pitch) at `distance`.
     void setView(Vector3 target, float yawDeg, float pitchDeg, float distance);
     Vector3 target() const { return m_target; }
+    float yaw() const { return m_yaw; }
+    float pitch() const { return m_pitch; }
 
     // Zoom by a factor (<1 moves closer), keeping the direction.
     void zoom(float factor);

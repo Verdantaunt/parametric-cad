@@ -1,6 +1,8 @@
 // Drawing: the 3D view, the toolbar, the timeline, the properties panel and small widgets.
 
 #include "App.h"
+#include "GifWriter.h"
+#include "FileDialog.h"
 #include "SketchEdit.h"
 #include "Ui.h"
 
@@ -1498,6 +1500,7 @@ void App::drawToolbar() {
         if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer.", false, !m_build.empty)) exportStl();
         if (listTool(79, Icon::Export, "STL, one file per body", false, m_build.bodyIds.size() > 1)) exportStlPerBody();
         if (listTool(94, Icon::Paint, "Picture (PNG)", false, !m_build.empty)) exportPicture();
+        if (listTool(95, Icon::Orbit, "Spinning picture (GIF)", false, !m_build.empty)) exportTurntable();
         if (tool(57, Icon::Export, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.", false, !m_build.empty)) export3mf();
         groupEnd(g, "MAKE");
     }
@@ -3227,10 +3230,10 @@ void App::drawStatus() {
 
 // The part as it is in view, twice the window's size, without panels, toolbars or the view cube:
 // for showing a design to someone. Rendered off screen at 4x and shrunk to 2x for smooth edges.
-bool App::renderPicture(const std::string& path) {
-    int W = GetScreenWidth() * 2, H = GetScreenHeight() * 2;
+Image App::renderView(int W, int H) {
     RenderTexture2D rt = LoadRenderTexture(W * 2, H * 2);
-    if (rt.id == 0) return false;
+    if (rt.id == 0) return Image{};
+    // the camera keeps its field of view; a different shape of picture shows more or less at the sides
     BeginTextureMode(rt);
     ClearBackground(col::bgTop);
     DrawRectangleGradientV(0, 0, W * 2, H * 2, col::bgTop, col::bgBottom);
@@ -3245,9 +3248,46 @@ bool App::renderPicture(const std::string& path) {
     UnloadRenderTexture(rt);
     ImageFlipVertical(&img);
     ImageResize(&img, W, H);
+    return img;
+}
+
+bool App::renderPicture(const std::string& path) {
+    Image img = renderView(GetScreenWidth() * 2, GetScreenHeight() * 2);
+    if (!img.data) return false;
     bool ok = ExportImage(img, path.c_str());
     UnloadImage(img);
     return ok;
+}
+
+// 36 pictures, 10 degrees apart, once round the part, as a looping GIF (about 3 seconds).
+bool App::renderTurntable(const std::string& path) {
+    const int frames = 36;
+    int W = 640, H = std::max(240, (int)(640.0f * GetScreenHeight() / std::max(1, GetScreenWidth())));
+    H = std::min(H, 480);
+    float yaw = m_orbit.yaw(), pitch = m_orbit.pitch(), dist = m_orbit.distance();
+    Vector3 target = m_orbit.target();
+    // spin round the middle of the part, far enough back that it stays in the picture all the way round
+    Vector3 mid = Vector3Scale(Vector3Add(m_build.boundsMin, m_build.boundsMax), 0.5f);
+    float radius = std::max(1.0f, Vector3Distance(m_build.boundsMin, m_build.boundsMax) / 2);
+    float spinDist = radius / std::sin(22.5f * DEG2RAD) * 0.95f;
+    std::vector<std::vector<uint8_t>> pics;
+    for (int k = 0; k < frames; k++) {
+        m_orbit.setView(mid, yaw + 360.0f * k / frames, pitch, spinDist);
+        Image img = renderView(W, H);
+        if (!img.data) break;
+        ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        const uint8_t* d = (const uint8_t*)img.data;
+        pics.emplace_back(d, d + (size_t)W * H * 4);
+        UnloadImage(img);
+    }
+    m_orbit.setView(target, yaw, pitch, dist);
+    return (int)pics.size() == frames && writeGif(path, W, H, pics, 8);
+}
+
+void App::exportTurntable() {
+    if (m_build.tris.empty()) { message("Nothing to film yet"); return; }
+    std::string path = saveFileDialog("Animated GIF", "gif", "part-spin.gif");
+    if (!path.empty()) m_turntablePending = path;
 }
 
 void App::draw() {
@@ -3262,6 +3302,12 @@ void App::draw() {
         }
         m_mouseUsed = true;
         m_menuClickTaken = true;
+    }
+    if (!m_turntablePending.empty() && m_frame >= 3) {
+        std::string path = m_turntablePending;
+        m_turntablePending.clear();
+        if (renderTurntable(path)) message("Saved spinning picture " + path);
+        else message("Could not write " + path);
     }
     if (!m_picturePending.empty() && m_frame >= 3) {
         std::string path = m_picturePending;

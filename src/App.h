@@ -89,6 +89,10 @@ private:
     void export3mf();
     void exportPicture();                          // asks for a file, the picture is made at the next frame
     bool renderPicture(const std::string& path);   // the part as it is in view, without the panels, as PNG
+    Image renderView(int w, int h);                // the 3D view alone, rendered at 2x and shrunk to w x h
+    void exportTurntable();                        // asks for a file: an animated GIF of the part spinning
+    bool renderTurntable(const std::string& path);
+    std::string m_turntablePending;
     void importSvg(const std::string& path);
     void exportDxf(const std::string& path);
     void chooseFont(int shapeId, const std::string& path = "");  // a .ttf/.otf for a text shape

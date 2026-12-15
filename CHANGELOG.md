@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.88.0
+
+**Spinning picture (GIF)**
+
+- MAKE drop-down list: **Spinning picture (GIF)** saves an animated GIF of the part turning once round (36 pictures, about 3 seconds, loops forever). Send it to someone or post it: it plays everywhere, also on phones.
+- It spins round the middle of the part from the current viewing height, using the current colours and view settings.
+
 ## v0.87.0
 
 **Parameter sliders**

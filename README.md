@@ -176,6 +176,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.85: wrap extrudes round a cylinder (text on round parts)
 - [x] v0.86: star shapes
 - [x] v0.87: parameter sliders
+- [x] v0.88: spinning picture (animated GIF)
 - [ ] Slicer
 
 ## Making a new release
