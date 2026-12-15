@@ -135,6 +135,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--keys")) m_keysPanel = true;
         else if (!std::strcmp(argv[i], "--section")) m_section = true;  // screenshots
         else if (!std::strcmp(argv[i], "--xray")) m_xray = true;  // screenshots
+        else if (!std::strcmp(argv[i], "--explode")) m_explodeOn = true;  // screenshots
         else if (!std::strcmp(argv[i], "--ortho")) m_orbit.setOrtho(true);  // screenshots
         else if (!std::strcmp(argv[i], "--rollback") && i + 1 < argc) m_rollback = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
@@ -504,6 +505,13 @@ void App::rebuild() {
         auto [a, b] = m_build.bodyTris[i];
         std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
         uploadPart(m_parts[i], tris, m_shader);
+    }
+    m_bodyCentres.assign(m_build.bodyIds.size(), Vector3{});
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
+        Vector3 lo = {1e30f, 1e30f, 1e30f}, hi = {-1e30f, -1e30f, -1e30f};
+        for (size_t t = m_build.bodyTris[i].first; t < m_build.bodyTris[i].second; t++)
+            for (Vector3 v : {m_build.tris[t].a, m_build.tris[t].b, m_build.tris[t].c}) { lo = Vector3Min(lo, v); hi = Vector3Max(hi, v); }
+        if (lo.x <= hi.x) m_bodyCentres[i] = Vector3Scale(Vector3Add(lo, hi), 0.5f);
     }
 }
 

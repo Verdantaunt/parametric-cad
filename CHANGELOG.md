@@ -4,6 +4,12 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.8.0
+
+- **Exploded view** (new button in the bottom view bar): pushes the bodies apart from the middle so you
+  can see how a box and lid, a hinge, or a bolt and nut fit together. Slide to set how far. It is view
+  only: nothing in the design moves, and pictures/GIFs taken meanwhile show it exploded.
+
 ## v1.7.0
 
 - **Trace a picture into outlines** (SKETCH, Import drop-down): pick a PNG/JPG of a logo, a drawing or a

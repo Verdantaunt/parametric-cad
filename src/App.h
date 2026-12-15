@@ -374,6 +374,12 @@ private:
     mutable int     m_thinFor = -1;           // the build m_thinValues belong to
     int             m_buildCount = 0;         // goes up on every rebuild
     void            drawThinPanel();
+    void            drawExplodePanel();
+    bool            m_explodeOn = false;     // exploded view: bodies pushed apart from the middle (view only)
+    float           m_explode = 0.5f;        // how far, 0..1
+    bool            m_explodeDrag = false;
+    Vector3         explodeOffset(int body) const;
+    std::vector<Vector3> m_bodyCentres;      // middle of each body's bounding box, in m_build.bodyIds order
     void            drawOverhangPanel();
     bool            m_interference = false;   // the interference panel is open
     std::vector<Gap>     m_gaps;  // interference panel: clearances under 5 mm

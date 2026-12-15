@@ -646,15 +646,32 @@ float App::motionValue(const Feature& j) const {
 
 // How far to move a body from where the model puts it, while motion plays. Uses the last joint
 // that places the body; the body is turned about (or slid along) the face it sits on.
+// Exploded view: each body moves away from the middle of the whole design, along the line from the
+// middle to its own centre (bodies sitting right in the middle spread out upwards instead).
+Vector3 App::explodeOffset(int body) const {
+    if (!m_explodeOn || m_explode <= 0 || m_build.bodyIds.size() < 2 || m_mode != Mode::Model) return {0, 0, 0};
+    Vector3 mid = Vector3Scale(Vector3Add(m_build.boundsMin, m_build.boundsMax), 0.5f);
+    float size = Vector3Distance(m_build.boundsMin, m_build.boundsMax);
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
+        if (m_build.bodyIds[i] != body || i >= m_bodyCentres.size()) continue;
+        Vector3 d = Vector3Subtract(m_bodyCentres[i], mid);
+        if (Vector3Length(d) < size * 0.02f) d = {0, ((float)i - (m_build.bodyIds.size() - 1) / 2.0f) * size * 0.3f, 0};
+        return Vector3Scale(d, m_explode * 1.5f);
+    }
+    return {0, 0, 0};
+}
+
 Matrix App::motionMatrix(int body) const {
-    if (!m_motionPlaying) return MatrixIdentity();
+    Vector3 ex = explodeOffset(body);
+    Matrix out = MatrixTranslate(ex.x, ex.y, ex.z);
+    if (!m_motionPlaying) return out;
     const Feature* j = nullptr;
     for (const Feature& f : m_doc.features)
         if (f.type == FeatureType::Joint && f.body == body && f.edges.size() >= 2) j = &f;
-    if (!j || !j->motion || (m_motionOnly >= 0 && j->id != m_motionOnly)) return MatrixIdentity();
+    if (!j || !j->motion || (m_motionOnly >= 0 && j->id != m_motionOnly)) return out;
     int idx = m_doc.indexOf(j->id);
-    if (idx < 0 || idx >= (int)m_build.errors.size() || !m_build.errors[idx].empty()) return MatrixIdentity();
-    return jointMotion(*j, motionValue(*j));
+    if (idx < 0 || idx >= (int)m_build.errors.size() || !m_build.errors[idx].empty()) return out;
+    return MatrixMultiply(jointMotion(*j, motionValue(*j)), out);
 }
 
 void App::drawPart() const {
@@ -737,7 +754,7 @@ void App::drawPart() const {
             if (k < m_build.edgeBody.size() && m_hiddenBodies.count(m_build.edgeBody[k])) continue;
             if (hidden(e.first) && hidden(e.second)) continue;
             Vector3 a = e.first, b = e.second;
-            if (m_motionPlaying && k < m_build.edgeBody.size()) {
+            if ((m_motionPlaying || m_explodeOn) && k < m_build.edgeBody.size()) {
                 Matrix mm = motionMatrix(m_build.edgeBody[k]);
                 a = Vector3Transform(a, mm);
                 b = Vector3Transform(b, mm);
@@ -964,6 +981,35 @@ void App::drawThinPanel() {
                                    : fmt((float)std::round(thinArea)) + " mm\xC2\xB2 too thin (red)";
     uiDrawText(t.c_str(), (int)(bx + 134), (int)y + 12, 15, thinArea < 0.5 ? kText : Color{230, 70, 60, 255});
     if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_thin = false;
+}
+
+void App::drawExplodePanel() {
+    if (!m_explodeOn) return;
+    float w = 420, h = 40;
+    float x = kViewLeft + 90, y = (float)GetScreenHeight() - kStatusH - 46 - h - 8;
+    if (!theme.navBar) y += 46;
+    if (m_section) y -= h + 6;
+    if (m_overhang) y -= h + 6;
+    if (m_thin) y -= h + 6;
+    Rectangle r = {x, y, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    uiDrawText("Exploded view", (int)x + 8, (int)y + 11, 16, kText);
+    Rectangle bar = {x + 130, y + 18, 220, 4};
+    DrawRectangleRec(bar, col::border);
+    DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * m_explode), (int)bar.height, kAccent);
+    Rectangle knob = {bar.x + bar.width * m_explode - 5, y + 12, 10, 16};
+    DrawRectangleRec(knob, m_explodeDrag ? kAccent : col::text);
+    DrawRectangleLinesEx(knob, 1.0f, col::border);
+    Vector2 mp = GetMousePosition();
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, {bar.x - 6, y + 8, bar.width + 12, 24})) m_explodeDrag = true;
+    if (m_explodeDrag) {
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_explode = std::clamp((mp.x - bar.x) / bar.width, 0.0f, 1.0f);
+        else m_explodeDrag = false;
+    }
+    if (m_build.bodyIds.size() < 2) uiDrawText("needs 2+ bodies", (int)(bar.x + bar.width + 10), (int)y + 12, 13, kSubtle);
+    if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_explodeOn = false;
 }
 
 void App::drawInterferencePanel() {
@@ -2088,6 +2134,7 @@ void App::drawNavBar() {
     if (btn(807, Icon::Edges, m_showEdges ? "Shaded without edges" : "Shaded with edges", m_showEdges)) m_showEdges = !m_showEdges;
     if (btn(809, Icon::XRay, m_xray ? "Solid view" : "See-through view  (X-ray)\nShows hidden edges and what is inside.", m_xray)) m_xray = !m_xray;
     if (btn(810, Icon::Ortho, m_orbit.ortho() ? "Perspective view" : "Orthographic view\nNo perspective: parallel lines stay parallel,\nlike a technical drawing.", m_orbit.ortho())) m_orbit.setOrtho(!m_orbit.ortho());
+    if (btn(811, Icon::Move, m_explodeOn ? "Close the exploded view" : "Exploded view\nPushes the bodies apart to see how they fit together.\nView only: nothing in the design moves.", m_explodeOn)) m_explodeOn = !m_explodeOn;
     if (btn(808, Icon::Section, m_section ? "Close the section view" : "Section view\nCut the part open on screen to see inside.", m_section)) m_section = !m_section;
 }
 
@@ -3953,6 +4000,7 @@ void App::draw() {
     drawInterferencePanel();
     drawOverhangPanel();
     drawThinPanel();
+    drawExplodePanel();
     drawMassPanel();
     drawColorPicker();
     drawToolbar();
