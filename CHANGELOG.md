@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.60.0
+
+**Autosave: no more lost work after a crash**
+
+- While you work, ParametricCAD keeps a copy of your unsaved changes every minute (autosave.pcad, next to the program).
+- If the program crashes or the computer turns off, the next start asks whether to bring that work back. Say yes and it opens with everything you had, ready to save.
+- Saving, or closing the program normally, removes the copy, so you are only asked when something really went wrong.
+
 ## v0.59.0
 
 **3-point circles and centre rectangles**

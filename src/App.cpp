@@ -95,6 +95,7 @@ App::App(int argc, char** argv) {
     int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
     int themeArg = -1, editArg = 0;
     std::string openPath;
+    bool forceAutosave = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strncmp(argv[i], "--demo", 6)) demoNo = argv[i][6] ? std::atoi(argv[i] + 6) : 1;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
@@ -112,8 +113,11 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (!std::strcmp(argv[i], "--canvas") && i + 1 < argc) m_scriptCanvas = argv[++i];
+        else if (!std::strcmp(argv[i], "--autosave")) forceAutosave = true;  // testing
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
     }
+    // Only a normal start (no test flags) keeps an autosave copy
+    m_autosaveOn = forceAutosave || (argc == 1 || (argc == 2 && !openPath.empty()));
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1500, 900, "ParametricCAD");
@@ -140,6 +144,7 @@ App::App(int argc, char** argv) {
         if (loadDocument(ss.str(), m_doc, err)) m_path = openPath;
         else message(err);
     }
+    if (m_autosaveOn && openPath.empty() && !demoNo) recoverAutosave();
     rebuild();
     if (!m_build.empty) fitView();
     updateTitle();
@@ -164,8 +169,10 @@ void App::run() {
     while (true) {
         if (WindowShouldClose()) {
             if (m_dirty && askSaveChanges()) saveDocument(false);
+            clearAutosave();  // closed on purpose: nothing to recover next time
             break;
         }
+        if (m_autosaveOn && GetTime() - m_lastAutosave > 60.0) autosave();
         if (!m_scriptMesh.empty() && m_frame == 1) {  // testing: import a mesh as a body
             startImport(m_scriptMesh);
             m_scriptMesh.clear();
@@ -519,7 +526,49 @@ void App::saveDocument(bool saveAs) {
     m_path  = path;
     m_dirty = false;
     updateTitle();
+    clearAutosave();
     message("Saved " + path);
+}
+
+static std::string autosavePath() { return std::string(GetApplicationDirectory()) + "autosave.pcad"; }
+static std::string autosaveNamePath() { return std::string(GetApplicationDirectory()) + "autosave-name.txt"; }
+
+void App::autosave() {
+    m_lastAutosave = GetTime();
+    if (!m_dirty) return;
+    std::string text = ::saveDocument(m_doc);
+    if (text == m_lastAutosaveText) return;
+    std::ofstream out(autosavePath(), std::ios::binary);
+    if (!out) return;  // a read-only folder: just no autosave
+    out << text;
+    m_lastAutosaveText = text;
+    std::ofstream name(autosaveNamePath(), std::ios::binary);
+    name << m_path;
+}
+
+void App::clearAutosave() {
+    if (!m_autosaveOn) return;
+    std::remove(autosavePath().c_str());
+    std::remove(autosaveNamePath().c_str());
+    m_lastAutosaveText.clear();
+}
+
+void App::recoverAutosave() {
+    std::ifstream in(autosavePath(), std::ios::binary);
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    in.close();
+    Document d;
+    std::string err;
+    if (!loadDocument(ss.str(), d, err)) { clearAutosave(); return; }
+    if (!askRecover()) { clearAutosave(); return; }
+    m_doc = d;
+    std::ifstream name(autosaveNamePath(), std::ios::binary);
+    std::getline(name, m_path);
+    m_dirty = true;  // still unsaved
+    m_lastAutosaveText = ss.str();
+    message("Brought back the unsaved work from last time. Save it with Ctrl+S.");
 }
 
 std::vector<MfBody> App::mfBodies() const {

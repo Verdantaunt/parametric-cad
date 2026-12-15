@@ -208,6 +208,13 @@ private:
     std::vector<PartMesh> m_parts;  // one mesh per body, in m_build.bodyIds order
     std::string           m_path;
     bool                  m_dirty = false;
+    // Autosave: a copy of unsaved work every minute, offered back after a crash
+    bool                  m_autosaveOn = false;
+    double                m_lastAutosave = 0;
+    std::string           m_lastAutosaveText;
+    void                  autosave();
+    void                  clearAutosave();
+    void                  recoverAutosave();
 
     Mode        m_mode = Mode::Model;
     SketchTool  m_tool = SketchTool::Select;

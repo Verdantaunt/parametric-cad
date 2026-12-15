@@ -8,3 +8,6 @@ std::string openFileDialog(const char* description, const char* extension);
 
 // "Save changes before closing?" Returns true for yes.
 bool askSaveChanges();
+
+// "Bring back unsaved work from last time?" Returns true for yes.
+bool askRecover();
