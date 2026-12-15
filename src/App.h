@@ -30,6 +30,7 @@ constexpr int kCubeSize   = 128;  // view cube
 // Switch theme (colours + layout) at runtime.
 void applyLayout();
 int  loadThemeSetting();
+int  loadUiScaleSetting();
 
 // One entry of a toolbar drop-down menu.
 struct MenuItem {
@@ -419,6 +420,8 @@ private:
     std::vector<MenuItem> m_menuItems;
     void            setTheme(int index);
     void            cycleTheme();
+    void            setUiScale(int percent);  // 0 = automatic
+    void            stepUiScale(int dir);
 
     std::string m_message;
     double      m_messageTime = -100;

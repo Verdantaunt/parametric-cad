@@ -117,6 +117,7 @@ static std::string recentPath() { return std::string(GetApplicationDirectory()) 
 
 App::App(int argc, char** argv) {
     int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
+    int uiScaleArg = -1, sizeW = 0, sizeH = 0;
     int themeArg = -1, editArg = 0, viewArg = -1, shapeArg = 0;
     std::string openPath;
     bool forceAutosave = false;
@@ -126,6 +127,8 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--picture") && i + 1 < argc) m_picturePending = argv[++i];  // tests: save a picture
         else if (!std::strcmp(argv[i], "--gif") && i + 1 < argc) m_turntablePending = argv[++i];  // tests: save a spinning GIF
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--size") && i + 2 < argc) { sizeW = std::atoi(argv[++i]); sizeH = std::atoi(argv[++i]); }  // screenshots: window size
+        else if (!std::strcmp(argv[i], "--uiscale") && i + 1 < argc) uiScaleArg = std::atoi(argv[++i]);  // screenshots: UI size in %
         else if (!std::strcmp(argv[i], "--menu") && i + 1 < argc) m_menuOpen = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--shape") && i + 1 < argc) shapeArg = std::atoi(argv[++i]);  // screenshots: select shape N of the edited sketch
         else if (!std::strcmp(argv[i], "--view") && i + 1 < argc) viewArg = std::atoi(argv[++i]);  // screenshots: 0-3 like the keys
@@ -155,10 +158,27 @@ App::App(int argc, char** argv) {
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1500, 900, "ParametricCAD");
+    {
+        // On a high-DPI monitor (Windows scale 125%, 150%...) start with a window of the same
+        // size on screen as on a normal one, but never bigger than the monitor.
+        float dpi = std::max(1.0f, GetWindowScaleDPI().x);
+        int mon = GetCurrentMonitor();
+        int mw = GetMonitorWidth(mon), mh = GetMonitorHeight(mon);
+        if (dpi > 1.01f && mw > 0 && mh > 0) {
+            int w = std::min((int)(1500 * dpi), mw * 9 / 10), h = std::min((int)(900 * dpi), mh * 85 / 100);
+            SetWindowSize(w, h);
+            Vector2 mp = GetMonitorPosition(mon);
+            SetWindowPosition((int)mp.x + (mw - w) / 2, (int)mp.y + (mh - h) / 2);
+        }
+        SetWindowMinSize((int)(900 * std::min(dpi, 1.25f)), (int)(560 * std::min(dpi, 1.25f)));
+        if (sizeW > 0 && sizeH > 0) SetWindowSize(sizeW, sizeH);
+    }
     SetExitKey(KEY_NULL);  // Esc cancels things instead of quitting
     SetTargetFPS(60);
     rlSetClipPlanes(0.5, 50000.0);
 
+    ui::setScaleSetting(uiScaleArg >= 0 ? uiScaleArg : loadUiScaleSetting());
+    ui::updateScale();
     ui::loadFonts();
     setTheme(themeArg >= 0 ? themeArg : loadThemeSetting());
     m_cube = LoadRenderTexture(kCubeSize * 2, kCubeSize * 2);
@@ -282,6 +302,40 @@ int loadThemeSetting() {
     return 0;
 }
 
+// UI size: 0 = automatic, otherwise percent. Kept in uisize.txt next to the program.
+static std::string uiScaleSettingPath() { return std::string(GetApplicationDirectory()) + "uisize.txt"; }
+
+int loadUiScaleSetting() {
+    std::ifstream in(uiScaleSettingPath());
+    int p = 0;
+    if (in >> p) return p;
+    return 0;
+}
+
+void App::setUiScale(int percent) {
+    ui::setScaleSetting(percent);
+    std::ofstream out(uiScaleSettingPath());
+    if (out) out << ui::scaleSetting() << "\n";
+    ui::updateScale();
+    int now = (int)std::lround(ui::scale() * 100);
+    if (ui::scaleSetting() == 0) message("UI size: automatic (" + std::to_string(now) + "%)");
+    else if (now != ui::scaleSetting()) message("UI size: " + std::to_string(ui::scaleSetting()) + "% (" + std::to_string(now) + "% fits this window)");
+    else message("UI size: " + std::to_string(now) + "%");
+}
+
+// Ctrl + / Ctrl -: one step bigger or smaller than what is used now
+void App::stepUiScale(int dir) {
+    static const int steps[] = {75, 90, 100, 110, 125, 150, 175, 200, 250, 300};
+    int now = (int)std::lround(ui::scale() * 100);
+    int pick = now;
+    if (dir > 0) {
+        for (int st : steps) if (st > now) { pick = st; break; }
+    } else {
+        for (int k = (int)(sizeof(steps) / sizeof(steps[0])) - 1; k >= 0; k--) if (steps[k] < now) { pick = steps[k]; break; }
+    }
+    setUiScale(pick);
+}
+
 void applyLayout() {
     kRibbonH  = 68;
     kToolbarH = kAppBarH + kTabH + kRibbonH;
@@ -306,7 +360,7 @@ bool App::panelVisible() const {
 
 bool App::mouseInViewport() const {
     Vector2 m = GetMousePosition();
-    if (!(m.x > kViewLeft && m.x < GetScreenWidth() && m.y > kToolbarH && m.y < GetScreenHeight() - kStatusH)) return false;
+    if (!(m.x > kViewLeft && m.x < ui::screenWi() && m.y > kToolbarH && m.y < ui::screenHi() - kStatusH)) return false;
     if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
     if (ui::theme.floatingBrowser && CheckCollisionPointRec(m, m_browserRect)) return false;
     if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
@@ -317,14 +371,14 @@ bool App::mouseInViewport() const {
 }
 
 Rectangle App::cubeRect() const {
-    float x = (float)GetScreenWidth() - kCubeSize - 14 - (panelVisible() ? kPanelW + 14 : 0);
+    float x = ui::screenW() - kCubeSize - 14 - (panelVisible() ? kPanelW + 14 : 0);
     return {x, (float)kToolbarH + 8, (float)kCubeSize, (float)kCubeSize};
 }
 
 float App::pixelSize() const {
-    if (m_orbit.ortho()) return m_orbit.camera().fovy / (float)GetScreenHeight();
+    if (m_orbit.ortho()) return m_orbit.camera().fovy / ui::screenH();
     float fovy = m_orbit.camera().fovy * DEG2RAD;
-    return 2.0f * m_orbit.distance() * std::tan(fovy / 2) / (float)GetScreenHeight();
+    return 2.0f * m_orbit.distance() * std::tan(fovy / 2) / ui::screenH();
 }
 
 float App::typed(int field, bool& has) const {
@@ -363,7 +417,7 @@ void App::fitView() {
 }
 
 bool App::pickPart(Vector3& point, Vector3& normal, float& distance) const {
-    Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+    Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
     distance = 1e30f;
     bool hit = false;
     for (const Triangle3& t : m_build.tris) {
@@ -425,7 +479,7 @@ int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
 }
 
 bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
-    Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+    Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
     float best = 1e30f;
     sketchId = shapeId = -1;
     for (const Feature& f : m_doc.features) {
@@ -1755,7 +1809,7 @@ void App::sketchClick() {
             for (const Shape& s : sk->shapes) {
                 if (s.type != ShapeType::Polyline) continue;
                 for (size_t i = 0; i < s.pts.size(); i++) {
-                    float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
+                    float d = Vector2Distance(ui::toScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
                     if (d < best) { best = d; m_selectedShape = s.id; m_dragPoint = (int)i; }
                 }
             }
@@ -2732,7 +2786,7 @@ void App::updateHover() {
     m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = -1;
     m_measureHoverValid = false;
     if (!mouseInViewport()) return;
-    Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+    Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
 
     switch (m_mode) {
     case Mode::PickPlane: {
@@ -2764,7 +2818,7 @@ void App::updateHover() {
         m_hoverFace = -1;
         if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
         if (pickingFace()) {
-            Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+            Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
             float best = 1e30f;
             for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
                 const Triangle3& t = m_edgeBuild.tris[k];
@@ -2778,15 +2832,15 @@ void App::updateHover() {
             Vector2 mouse = GetMousePosition();
             float best = 9.0f;
             for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
-                Vector2 a = GetWorldToScreen(m_edgeBuild.edges[k].first, m_orbit.camera());
-                Vector2 b = GetWorldToScreen(m_edgeBuild.edges[k].second, m_orbit.camera());
+                Vector2 a = ui::toScreen(m_edgeBuild.edges[k].first, m_orbit.camera());
+                Vector2 b = ui::toScreen(m_edgeBuild.edges[k].second, m_orbit.camera());
                 Vector2 ab = Vector2Subtract(b, a);
                 float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
                 float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
                 if (d < best) { best = d; m_hoverEdge = (int)k; }
             }
             if (m_hoverEdge < 0) {  // over a face instead: clicking it picks all its edges
-                Ray ray = GetScreenToWorldRay(mouse, m_orbit.camera());
+                Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
                 float bestD = 1e30f;
                 for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
                     const Triangle3& t = m_edgeBuild.tris[k];
@@ -2829,7 +2883,7 @@ void App::updateHover() {
                     int n = (int)s.pts.size();
                     for (int i = 0; i < n; i++) {
                         if (!s.closed && (i == 0 || i == n - 1)) continue;
-                        float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
+                        float d = Vector2Distance(ui::toScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
                         if (d < best) { best = d; m_cornerShape = s.id; m_cornerVertex = i; m_cornerShape2 = m_cornerVertex2 = -1; }
                     }
                 }
@@ -2842,7 +2896,7 @@ void App::updateHover() {
                             for (int eb = 0; eb < 2; eb++) {
                                 Vector2 pa = ea ? a.pts.back() : a.pts.front(), pb = eb ? b.pts.back() : b.pts.front();
                                 if (Vector2Distance(pa, pb) > 1e-3f) continue;
-                                float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(pa), m_orbit.camera()), mouse);
+                                float d = Vector2Distance(ui::toScreen(sk->plane.to3D(pa), m_orbit.camera()), mouse);
                                 if (d < best) {
                                     best = d;
                                     m_cornerShape = a.id; m_cornerVertex = ea ? (int)a.pts.size() - 1 : 0;
@@ -2860,7 +2914,7 @@ void App::updateHover() {
                 float best = 12.0f;
                 auto consider = [&](int shape, int pt, Vector2 p) {
                     if (m_dimFirstShape >= 0 && shape == m_dimFirstShape) return;  // the second point is on another shape
-                    float d = Vector2Distance(GetWorldToScreen(sk->plane.to3D(p), m_orbit.camera()), mouse);
+                    float d = Vector2Distance(ui::toScreen(sk->plane.to3D(p), m_orbit.camera()), mouse);
                     if (d < best) { best = d; m_dimHoverShape = shape; m_dimHoverPt = pt; }
                 };
                 for (const Shape& s : sk->shapes) {
@@ -2876,8 +2930,8 @@ void App::updateHover() {
                 Vector2 mouse = GetMousePosition();
                 float best = 10.0f;
                 auto consider = [&](Vector2 a, Vector2 b) {
-                    Vector2 sa = GetWorldToScreen(sk->plane.to3D(a), m_orbit.camera());
-                    Vector2 sb = GetWorldToScreen(sk->plane.to3D(b), m_orbit.camera());
+                    Vector2 sa = ui::toScreen(sk->plane.to3D(a), m_orbit.camera());
+                    Vector2 sb = ui::toScreen(sk->plane.to3D(b), m_orbit.camera());
                     Vector2 ab = Vector2Subtract(sb, sa);
                     float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, sa), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
                     float dd = Vector2Distance(mouse, Vector2Add(sa, Vector2Scale(ab, t)));
@@ -2912,7 +2966,7 @@ void App::updateHover() {
         Vector2 mouse = GetMousePosition();
         float best = 14.0f;
         auto consider = [&](Vector3 p) {
-            Vector2 s = GetWorldToScreen(p, m_orbit.camera());
+            Vector2 s = ui::toScreen(p, m_orbit.camera());
             float d = Vector2Distance(s, mouse);
             if (d < best) { best = d; m_measureHover = p; m_measureHoverValid = true; }
         };
@@ -2922,7 +2976,7 @@ void App::updateHover() {
                 for (const Shape& s : f.shapes)
                     for (Vector2 p : shapeKeyPoints(s)) consider(f.plane.to3D(p));
         // flat face under the cursor: area and edge length
-        Ray ray = GetScreenToWorldRay(mouse, m_orbit.camera());
+        Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
         int face = -1;
         float faceD = 1e30f;
         Vector3 faceHit{};
@@ -3124,7 +3178,11 @@ void App::handleShortcuts() {
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     bool fieldFocused = m_focusField >= 0;
 
+    if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();  // fullscreen on/off
     if (ctrl) {
+        if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD)) stepUiScale(+1);
+        if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) stepUiScale(-1);
+        if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setUiScale(0);
         if (IsKeyPressed(KEY_Z)) { if (shift) redo(); else undo(); }
         if (IsKeyPressed(KEY_Y)) redo();
         if (IsKeyPressed(KEY_S)) saveDocument(shift);
@@ -3233,6 +3291,7 @@ void App::handleShortcuts() {
 }
 
 void App::frame() {
+    ui::updateScale();  // window may have been resized, maximized or moved to another monitor
     m_chars.clear();
     for (int ch = GetCharPressed(); ch != 0; ch = GetCharPressed()) m_chars.push_back(ch);
     m_mouseUsed = false;
@@ -3249,7 +3308,7 @@ void App::frame() {
     m_mouseOnPlane = false;
     if (Feature* sk = currentSketch()) {
         Vector2 raw;
-        Ray ray = GetScreenToWorldRay(GetMousePosition(), m_orbit.camera());
+        Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
         if (sk->plane.intersect(ray, raw)) {
             m_mouseOnPlane = true;
             m_mouseRaw2D = raw;

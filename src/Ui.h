@@ -8,6 +8,23 @@ namespace ui {
 
 enum class Weight { Regular, Bold };
 
+// ---- UI size ------------------------------------------------------------------
+// All 2D drawing and mouse positions are in "UI pixels". On a big or high-DPI screen one UI pixel
+// covers several screen pixels, so the toolbar, panels and text keep a sensible size.
+// The 3D view always uses every screen pixel.
+float scale();                 // screen pixels per UI pixel (1 = no scaling)
+int   scaleSetting();          // 0 = automatic, otherwise percent (100, 125, ...)
+void  setScaleSetting(int percent);
+float autoScale();             // what "automatic" picks for this window and monitor
+void  updateScale();           // once per frame, before input: picks the scale and scales the mouse
+void  beginUiSpace();          // after BeginDrawing: 2D drawing in UI pixels from here on
+float screenW();               // window size in UI pixels
+float screenH();
+int   screenWi();              // the same, rounded up (whole UI pixels that cover the window)
+int   screenHi();
+Vector2 toScreen(Vector3 p, Camera c);   // GetWorldToScreen, in UI pixels
+Ray     toWorldRay(Vector2 p, Camera c); // GetScreenToWorldRay, from UI pixels
+
 void  loadFonts();
 void  unloadFonts();
 void  text(const std::string& s, float x, float y, int size, Color c, Weight w = Weight::Regular);
