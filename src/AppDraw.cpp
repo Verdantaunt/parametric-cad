@@ -848,9 +848,9 @@ void App::drawKeysPanel() {
 // Changes take effect at once and are saved straight away (settings.txt, theme.txt, uisize.txt).
 void App::drawSettingsPanel() {
     if (!m_settingsOpen) { m_settingsRect = {}; return; }
-    static const char* tabs[] = {"Appearance", "View & mouse", "Files", "3D printing"};
+    static const char* tabs[] = {"Appearance", "View & mouse", "Files", "3D printing", "Updates"};
     const float rowH = 32, w = 620, labelW = 170;
-    float h = 32 + 34 + 6 * rowH + 20 + 44;  // title, tabs, the tallest page (5 rows and a hint), footer
+    float h = 32 + 34 + 7 * rowH + 20 + 44;  // title, tabs, the tallest page (Updates), footer
     float x = kViewLeft + (ui::screenW() - kViewLeft - w) / 2;
     float y = std::max((float)kToolbarH + 8, (ui::screenH() - kStatusH - h + kToolbarH) / 2);
     Rectangle r = {x, y, w, h};
@@ -865,7 +865,7 @@ void App::drawSettingsPanel() {
     float tx = x + 10, ty = y + 40;
     float pageTop = ty + 26;
     DrawLine((int)x + 1, (int)pageTop, (int)(x + w - 1), (int)pageTop, col::border);
-    for (int t = 0; t < 4; t++) {
+    for (int t = 0; t < 5; t++) {
         float tw = textWidth(tabs[t], 13, Weight::Bold) + 28;
         Rectangle tr = {tx, ty + (m_settingsTab == t ? 0 : 3), tw, 26.0f - (m_settingsTab == t ? 0 : 3) + (m_settingsTab == t ? 1 : 0)};
         bool hover = CheckCollisionPointRec(GetMousePosition(), tr);
@@ -943,6 +943,8 @@ void App::drawSettingsPanel() {
         cy += rowH;
         uiDrawText("Autosave keeps a copy of unsaved work and offers it back after a crash.", (int)cx, (int)cy + 4, 13, kSubtle);
         uiDrawText("Versions: see them all with the clock button (Ctrl+H).", (int)cx, (int)cy + 22, 13, kSubtle);
+    } else if (m_settingsTab == 4) {
+        drawUpdatesPage(x, cx, cy, cw, rowH);
     } else {
         int p = choice("Material", {"PLA", "PETG", "ABS", "TPU"}, m_material, 300);
         if (p >= 0) { m_material = p; saveSettings(); }
@@ -960,6 +962,107 @@ void App::drawSettingsPanel() {
     if (button({x + 12, fy, 150, 28}, "Reset to defaults")) resetSettings();
     uiDrawText("Changes work straight away and are remembered.", (int)x + 174, (int)fy + 7, 13, kSubtle);
     if (button({x + w - 102, fy, 90, 28}, "Close")) m_settingsOpen = false;
+}
+
+// Settings > Updates: which version this is, look for a newer one on GitHub, download it
+// and restart into it. A token is only needed while the repository is private.
+void App::drawUpdatesPage(float x, float cx, float cy, float cw, float rowH) {
+    using upd::State;
+    auto label = [&](const char* t) { uiDrawText(t, (int)x + 20, (int)cy + 4, 15, kText); };
+    State st = m_updater.state();
+    upd::Release rel = m_updater.release();
+    bool busy = st == State::Checking || st == State::Downloading;
+
+    label("This version");
+    std::string mine = upd::currentVersion();
+    uiDrawText(mine == "dev" ? "dev (built by hand, not a release)" : mine.c_str(), (int)cx, (int)cy + 4, 15, kText);
+    cy += rowH;
+
+    label("Look at start");
+    for (int i = 0; i < 2; i++) {
+        bool on = (i == 0) == m_updateCheckOnStart;
+        if (button({cx + i * 114, cy, 110, 24}, i == 0 ? "On" : "Off", on) && !on) { m_updateCheckOnStart = i == 0; saveSettings(); }
+    }
+    cy += rowH;
+
+    label("GitHub");
+    std::string status;
+    Color sc = kSubtle;
+    switch (st) {
+        case State::Idle:        status = "Not checked yet"; break;
+        case State::Checking:    status = "Looking on GitHub..."; break;
+        case State::UpToDate:    status = "Up to date: " + rel.tag + " is the newest"; break;
+        case State::Available:   status = rel.tag + " is out!"; sc = kAccent; break;
+        case State::Downloading: status = "Downloading " + rel.tag + "..."; break;
+        case State::Ready:       status = rel.tag + " is downloaded and ready"; sc = kAccent; break;
+        case State::Failed:      status = m_updater.error(); sc = kError; break;
+    }
+    float bw = 190;
+    if (st == State::Available) {
+        std::string t = "Download " + rel.tag;
+        if (button({cx, cy, bw, 24}, t.c_str(), true)) m_updater.download();
+    } else if (st == State::Ready) {
+        if (button({cx, cy, bw, 24}, "Restart now", true)) restartForUpdate();
+    } else if (st == State::Downloading) {
+        Rectangle bar = {cx, cy + 4, bw, 16};
+        DrawRectangleRec(bar, col::field);
+        DrawRectangleRec({bar.x, bar.y, bar.width * m_updater.progress(), bar.height}, kAccent);
+        DrawRectangleLinesEx(bar, 1.0f, kBorder);
+    } else {
+        if (button({cx, cy, bw, 24}, "Check now", false, !busy)) m_updater.check();
+    }
+    // the status line, wrapped to two lines if it is long (error messages)
+    {
+        float tx = cx + bw + 12, maxW = cw - bw - 12;
+        std::string line1 = status, line2;
+        while (textWidth(line1, 13) > maxW) {
+            size_t cut = line1.rfind(' ');
+            if (cut == std::string::npos) break;
+            line2 = line1.substr(cut + 1) + (line2.empty() ? "" : " " + line2);
+            line1 = line1.substr(0, cut);
+        }
+        uiDrawText(line1.c_str(), (int)tx, (int)cy + (line2.empty() ? 5 : -3), 13, sc);
+        if (!line2.empty()) uiDrawText(line2.c_str(), (int)tx, (int)cy + 13, 13, sc);
+    }
+    cy += rowH;
+
+    label("Private repo");
+    if (m_updater.token().empty()) {
+        if (button({cx, cy, bw, 24}, "Paste token")) {
+            const char* clip = GetClipboardText();
+            std::string t = clip ? clip : "";
+            if (t.size() < 20) message("Copy the token on GitHub first, then click Paste token");
+            else { m_updater.setToken(t); message("Token saved"); m_updater.check(); }
+        }
+        uiDrawText("Only while the repository is private: a read-only", (int)(cx + bw + 12), (int)cy - 3, 13, kSubtle);
+        uiDrawText("GitHub token (Contents: Read). See README.", (int)(cx + bw + 12), (int)cy + 13, 13, kSubtle);
+    } else {
+        if (button({cx, cy, bw, 24}, "Remove token")) { m_updater.setToken(""); message("Token removed"); }
+        std::string t = m_updater.token();
+        std::string shown = "Token saved (" + t.substr(0, std::min<size_t>(8, t.size())) + "...)";
+        uiDrawText(shown.c_str(), (int)(cx + bw + 12), (int)cy + 5, 13, kSubtle);
+    }
+    cy += rowH + 4;
+
+    if (!rel.notes.empty() && st != State::UpToDate && st != State::Idle && st != State::Failed) {
+        std::string head = "New in " + rel.tag + ":";
+        text(head, x + 20, cy, 13, kText, Weight::Bold);
+        cy += 20;
+        std::string notes = upd::shortNotes(rel.notes, 4);
+        size_t pos = 0;
+        while (pos < notes.size()) {
+            size_t end = notes.find('\n', pos);
+            if (end == std::string::npos) end = notes.size();
+            std::string line = notes.substr(pos, end - pos);
+            while (!line.empty() && textWidth(line, 13) > cw + 150) line = line.substr(0, line.size() - 5) + "...";
+            uiDrawText(line.c_str(), (int)x + 28, (int)cy, 13, kSubtle);
+            cy += 18;
+            pos = end + 1;
+        }
+    } else {
+        uiDrawText("New versions come from the Releases page on GitHub. Your designs and settings", (int)x + 20, (int)cy, 13, kSubtle);
+        uiDrawText("stay as they are; the old program is swapped for the new one and restarted.", (int)x + 20, (int)cy + 18, 13, kSubtle);
+    }
 }
 
 // On an empty design: ways to begin (sketch, open, recent files, examples). Goes away once there is a feature.
@@ -1544,6 +1647,29 @@ void App::drawToolbar() {
             m_settingsOpen = !m_settingsOpen;
             m_historyOpen = false;
             m_menuOpen = -1;
+        }
+    }
+    {
+        // A new version is out: a coloured button next to the clock (opens Settings > Updates)
+        upd::State us = m_updater.state();
+        if (us == upd::State::Available || us == upd::State::Downloading || us == upd::State::Ready) {
+            const char* lbl = us == upd::State::Ready ? "Restart to update" : us == upd::State::Downloading ? "Downloading..." : "Update";
+            float bw = textWidth(lbl, 12, Weight::Bold) + 20;
+            Rectangle r = {(float)W - brandW - 160 - bw, 7, bw, 22};
+            bool hover = CheckCollisionPointRec(mouse, r);
+            DrawRectangleRounded(r, 0.5f, 6, hover ? ColorBrightness(kAccent, 0.15f) : kAccent);
+            textCentered(lbl, r, 12, WHITE, Weight::Bold);
+            static std::string s_upTip;
+            s_upTip = "ParametricCAD " + m_updater.release().tag + " is out (you have " + upd::currentVersion() + ")";
+            if (hover) setTip(11, r, s_upTip.c_str(), "Open Settings > Updates to download it\nand restart into the new version.");
+            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+                m_mouseUsed = true;
+                m_menuOpen = -1;
+                m_historyOpen = false;
+                m_settingsOpen = true;
+                m_settingsTab = 4;
+                if (us == upd::State::Available) m_updater.download();
+            }
         }
     }
     {

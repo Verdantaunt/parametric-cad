@@ -6,6 +6,12 @@ so **add a section here before releasing a new version**.
 
 ## Unreleased
 
+- **Updates by itself.** On start the program looks on GitHub for a newer release. When there is one, a blue
+  **Update** button shows at the top right: click it, wait for the download and press **Restart now**. The open
+  design comes back after the restart (you're asked to save first). Also in the new **Settings > Updates** tab:
+  which version you have, *Check now*, switch the check at start on or off, and what's new in the next version.
+  While the repository is private, paste a read-only GitHub token there once (see the README).
+  This version still has to be downloaded by hand; the ones after it come by themselves.
 - **Two new showcase examples** in Examples: a *gearbox* (filleted base with counterbored screw holes and
   engraved lettering, meshing gears on bosses, a knurled knob, a threaded stud with a nut: five coloured bodies)
   and a *rocket* (turned body with an arc nose cone, four fins in a circular pattern, lettering and portholes

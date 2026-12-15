@@ -68,13 +68,17 @@ add_executable(ParametricCAD
     src/TextOutline.cpp
     src/Expr.cpp
     src/VersionStore.cpp
+    src/Updater.cpp
     ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
     ${CMAKE_BINARY_DIR}/gen/logo_png.cpp
 )
 target_link_libraries(ParametricCAD PRIVATE raylib manifold::manifold nlohmann_json::nlohmann_json)
+# The release workflow passes the version (-DPCAD_VERSION=v1.2.3) so the updater knows what it is.
+set(PCAD_VERSION "dev" CACHE STRING "Version this build is released as")
+target_compile_definitions(ParametricCAD PRIVATE PCAD_VERSION="${PCAD_VERSION}")
 if(WIN32)
-    target_link_libraries(ParametricCAD PRIVATE comdlg32)  # Windows open/save dialogs
+    target_link_libraries(ParametricCAD PRIVATE comdlg32 winhttp)  # open/save dialogs, update downloads
     enable_language(RC)
     target_sources(ParametricCAD PRIVATE src/app.rc)        # logo as the .exe icon in Explorer
 endif()
