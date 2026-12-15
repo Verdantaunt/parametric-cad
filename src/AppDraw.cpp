@@ -1525,7 +1525,7 @@ void App::drawToolbar() {
         if (tool(42, Icon::Revolve, "Revolve", "Revolve  (V)\nSpin a shape around a sketch axis.", rev)) startFeature(FeatureType::Revolve);
         bool loft = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft;
         if (tool(52, Icon::Loft, "Loft", "Loft\nA smooth skin between two shapes on different planes,\nlike a square base turning into a round top.", loft)) startFeature(FeatureType::Loft);
-        bool sweepOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep;
+        bool sweepOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && !m_newPipe;
         if (tool(55, Icon::Sweep, "Sweep", "Sweep\nSlide a shape along a path: pipes, handles, rails.\nClick the shape, then the path (a line or arcs).", sweepOn)) startFeature(FeatureType::Sweep);
         bool holeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Hole;
         bool threadOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Thread;
@@ -1535,6 +1535,8 @@ void App::drawToolbar() {
         if (listTool(77, Icon::Rib, "Rib", ribOn, !m_build.empty)) startFeature(FeatureType::Rib);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
+        bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
+        if (listTool(99, Icon::Sweep, "Pipe along a path", pipeOn)) { startFeature(FeatureType::Sweep); m_newPipe = m_mode == Mode::PickProfile; }
         if (listTool(89, Icon::Open, "Lithophane from a picture", false)) startLithophane("");
         if (listTool(85, Icon::Extrude, "Box", false)) addPrimitive(0);
         if (listTool(86, Icon::Extrude, "Cylinder", false)) addPrimitive(1);
@@ -2228,7 +2230,13 @@ void App::drawPropertiesBody(float x) {
                                           : m_newFeatureType == FeatureType::Thread ? "Thread"
                                           : m_newFeatureType == FeatureType::Coil ? "Coil"
                                           : m_newFeatureType == FeatureType::Rib ? "Rib"
-                                          : m_newFeatureType == FeatureType::Sweep ? "Sweep" : "Revolve");
+                                          : m_newFeatureType == FeatureType::Sweep ? (m_newPipe ? "Pipe" : "Sweep") : "Revolve");
+        if (m_newFeatureType == FeatureType::Sweep && m_newPipe) {
+            panelText("Click a path: a line, arcs, a spline or an outline. A round pipe follows it.", kText);
+            panelText("Set its width and wall afterwards (wall 0 = solid rod).", kSubtle);
+            if (panelButton("Cancel")) enterModel();
+            break;
+        }
         if (m_newFeatureType == FeatureType::Sweep) {
             panelText(m_loftFirstSketch < 0 ? "Click the shape to sweep (a closed shape)." : "Now click the path: a line, arcs or an outline in another sketch.", kText);
             panelText("Tip: draw the shape on a plane across the start of the path, e.g. the path on Top and a circle on Front at the path's first point.", kSubtle);
@@ -2483,8 +2491,14 @@ void App::drawPropertiesBody(float x) {
             const Feature* b = m_doc.find(f->sketchId2);
             std::string t = (f->type == FeatureType::Sweep ? "Shape from " : "From ") + (a ? a->name : std::string("?")) +
                             (f->type == FeatureType::Sweep ? ", path from " : " to ") + (b ? b->name : std::string("?"));
+            if (f->pipeD > 0) t = "Round pipe along a path in " + (b ? b->name : std::string("?"));
             panelText(t.c_str(), kSubtle);
-            panelText("Holes in the shapes are ignored.", kSubtle);
+            if (f->pipeD > 0) {
+                if (panelNumber(110, "Pipe width (mm)", f->pipeD) && f->pipeD < 0.2f) f->pipeD = 0.2f;
+                if (panelNumber(111, "Wall (0 = solid)", f->pipeWall) && f->pipeWall < 0) f->pipeWall = 0;
+            } else {
+                panelText("Holes in the shapes are ignored.", kSubtle);
+            }
             if (f->type == FeatureType::Loft) {
                 for (size_t k = 0; k < f->loftMore.size(); k++) {
                     const Feature* sk = m_doc.find(f->loftMore[k].first);

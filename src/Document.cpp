@@ -995,7 +995,7 @@ bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std
 using NumberVisitor = std::function<void(const std::string& key, float& v)>;
 
 static void visitNumbers(Feature& f, const NumberVisitor& fn) {
-    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl);
+    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
@@ -1189,6 +1189,7 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
+            if (f.pipeD > 0) { jf["pipeD"] = f.pipeD; jf["pipeWall"] = f.pipeWall; }
             if (!f.loftMore.empty()) {
                 json lm = json::array();
                 for (auto [a, b] : f.loftMore) lm.push_back({a, b});
@@ -1355,6 +1356,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.coilSquare = jf.value("coilSquare", false);
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
+                f.pipeD = jf.value("pipeD", 0.0f);
+                f.pipeWall = jf.value("pipeWall", 0.0f);
                 if (jf.contains("loftMore"))
                     for (const auto& e : jf["loftMore"])
                         if (e.is_array() && e.size() == 2) f.loftMore.push_back({e[0].get<int>(), e[1].get<int>()});

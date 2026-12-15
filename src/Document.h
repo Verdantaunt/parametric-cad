@@ -143,6 +143,8 @@ struct Feature {
     // Loft: the second profile. Sweep: the path.
     int   sketchId2 = -1;
     int   shapeId2  = -1;
+    float pipeD = 0;     // sweep: a round pipe this wide along the path, no shape needed (0 = sweep the shape)
+    float pipeWall = 0;  // pipe: wall thickness for a hollow pipe (0 = solid rod)
     std::vector<std::pair<int, int>> loftMore;  // loft: more shapes after the second (sketch id, shape id), in order
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding

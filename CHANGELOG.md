@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.2.0
+
+- **Pipe along a path** (CREATE drop-down): click any line, arc chain, spline or outline and a round pipe
+  follows it. No profile sketch needed. Set *Pipe width* and *Wall* (0 = a solid rod, more = a hollow
+  tube whose bore runs cleanly out of both ends). Closed outlines give a closed ring. Twist does nothing
+  to a round pipe, but *End size* makes it taper.
+
 ## v1.1.0
 
 - **Loft through more than two shapes**: edit a loft and press *Add a shape to go through*, then click a

@@ -431,7 +431,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         for (const Shape& s : f.shapes)
             if (s.id == id) closed = isProfile(s);
         if (id >= kRegionIdBase) closed = true;
-        bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && m_loftFirstSketch >= 0) || m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Extrude);
+        bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && (m_loftFirstSketch >= 0 || m_newPipe)) || m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Extrude);
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
     }
@@ -814,6 +814,7 @@ void App::startFeature(FeatureType type) {
     enterModel();
     m_newFeatureType = type;
     m_loftFirstSketch = m_loftFirstShape = -1;
+    m_newPipe = false;
     if (type == FeatureType::Loft || type == FeatureType::Sweep) {
         // A loft (or sweep) needs two shapes: a selected one counts as the first.
         if (sketchId >= 0) { m_loftFirstSketch = sketchId; m_loftFirstShape = shapeId; }
@@ -904,6 +905,13 @@ void App::createFeature(int sketchId, int shapeId) {
         f.sketchId2 = sketchId;
         f.shapeId2  = shapeId;
         if (Feature* s = m_doc.find(m_loftFirstSketch)) s->hidden = true;
+        if (m_newPipe) {
+            f.sketchId = f.sketchId2 = sketchId;
+            f.shapeId = f.shapeId2 = shapeId;
+            f.pipeD = 8;
+            if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
+            m_newPipe = false;
+        }
     }
     f.distance = 10.0f;
     f.angle    = 360.0f;
@@ -2882,7 +2890,7 @@ void App::handleViewportClick() {
         break;
     case Mode::PickProfile: {
         if (m_hoverSketch < 0) { message("Click inside a closed shape"); break; }
-        bool twoPicks = m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep;
+        bool twoPicks = (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && !m_newPipe;
         if (twoPicks && m_loftFirstSketch < 0) {
             m_loftFirstSketch = m_hoverSketch;
             m_loftFirstShape  = m_hoverProfile;

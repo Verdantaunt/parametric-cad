@@ -539,10 +539,12 @@ static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error
 // ---------------------------------------------------------------------------
 // Sweep: slide a closed shape along a path (a line, arcs, or any outline).
 // ---------------------------------------------------------------------------
-static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error) {
+// pipeR > 0: sweep a circle of that radius instead of the shape (a pipe), with the path's ends pushed
+// out by extendEnds (so a hollow pipe's bore cuts cleanly through its end faces).
+static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error, float pipeR = 0, float extendEnds = 0) {
     Polygon2 prof;
     std::vector<Polygon2> holes;
-    if (!regionFor(skP, f.shapeId, prof, holes)) { error = "Its shape is gone or not closed"; return Manifold(); }
+    if (pipeR <= 0 && !regionFor(skP, f.shapeId, prof, holes)) { error = "Its shape is gone or not closed"; return Manifold(); }
     const Shape* pathShape = nullptr;
     for (const Shape& s : skPath.shapes)
         if (s.id == f.shapeId2) pathShape = &s;
@@ -577,6 +579,11 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
         fine.push_back(P.back());
         P = fine;
     }
+    if (extendEnds > 0 && !closedPath) {
+        Vector3 d0 = Vector3Normalize(Vector3Subtract(P[1], P[0])), d1 = Vector3Normalize(Vector3Subtract(P[P.size() - 1], P[P.size() - 2]));
+        P[0] = Vector3Subtract(P[0], Vector3Scale(d0, extendEnds));
+        P.back() = Vector3Add(P.back(), Vector3Scale(d1, extendEnds));
+    }
     // distance along the path at each point, 0..1
     std::vector<float> along(P.size(), 0.0f);
     for (size_t i = 1; i < P.size(); i++) along[i] = along[i - 1] + Vector3Distance(P[i - 1], P[i]);
@@ -602,14 +609,22 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
         N0 = Vector3Subtract(skP.plane.v, Vector3Scale(T[0], Vector3DotProduct(skP.plane.v, T[0])));
     }
     N0 = Vector3Normalize(N0);
-    if (std::fabs(Vector3DotProduct(skP.plane.n, T[0])) < 0.2f) {
+    if (pipeR <= 0 && std::fabs(Vector3DotProduct(skP.plane.n, T[0])) < 0.2f) {
         error = "Draw the shape on a plane that crosses the start of the path";
         return Manifold();
+    }
+    if (pipeR > 0) {  // any direction square to the path will do for a circle
+        Vector3 ref = std::fabs(T[0].y) < 0.9f ? Vector3{0, 1, 0} : Vector3{1, 0, 0};
+        N0 = Vector3Normalize(Vector3CrossProduct(ref, T[0]));
     }
     Vector3 B0 = Vector3CrossProduct(T[0], N0);
     // Shape coordinates in that start frame
     Polygon2 local;
-    for (Vector2 q : orient(prof, true)) {
+    if (pipeR > 0) {
+        int segs = std::clamp((int)std::ceil(2 * PI * pipeR / 0.8f), 24, 96);
+        for (int i = 0; i < segs; i++) local.push_back({pipeR * std::cos(2 * PI * i / segs), pipeR * std::sin(2 * PI * i / segs)});
+    }
+    for (Vector2 q : pipeR > 0 ? Polygon2{} : orient(prof, true)) {
         Vector3 d = Vector3Subtract(skP.plane.to3D(q), start);
         local.push_back({Vector3DotProduct(d, N0), Vector3DotProduct(d, B0)});
     }
@@ -1891,6 +1906,16 @@ BuildResult buildModel(const Document& original) {
                     secs.push_back({sx >= 0 && sx < (int)i && doc.features[sx].type == FeatureType::Sketch ? &doc.features[sx] : nullptr, sh});
                 }
                 solid = makeLoft(secs, error);
+            } else if (f.pipeD > 0) {
+                float R = f.pipeD / 2;
+                solid = makeSweep(f, doc.features[si], doc.features[si2], error, R);
+                if (error.empty() && f.pipeWall > 0) {
+                    if (f.pipeWall >= R) error = "The wall is as thick as the pipe";
+                    else {
+                        Manifold bore = makeSweep(f, doc.features[si], doc.features[si2], error, R - f.pipeWall, 0.5f);
+                        if (error.empty()) solid = solid - bore;
+                    }
+                }
             } else {
                 solid = makeSweep(f, doc.features[si], doc.features[si2], error);
             }

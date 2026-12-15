@@ -996,6 +996,34 @@ int checkLoftMany() {
     return ok ? 0 : 1;
 }
 
+// Pipe along a path, no shape sketch: 10 wide along a straight 40 line is pi 25 40 = 3141.6 mm3, with a
+// 2 mm wall pi (25 - 9) 40 = 2010.6; round a closed 100 x 60 rounded rectangle it is a closed ring.
+int checkPipe() {
+    auto run = [](bool loop, float wall, std::string& err) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Path"; s1.plane = frontPlane(); s1.planeName = "Front";
+        if (loop) s1.shapes = {makeRect(1, {-50, -30}, 100, 60, 15)};
+        else { Shape l; l.id = 1; l.type = ShapeType::Polyline; l.pts = {{0, 0}, {40, 0}}; l.bulges = {0}; s1.shapes = {l}; }
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Sweep; e.name = "Pipe1"; e.sketchId = e.sketchId2 = s1.id; e.shapeId = e.shapeId2 = 1;
+        e.pipeD = 10; e.pipeWall = wall;
+        doc.features.push_back(e);
+        Document back;
+        loadDocument(saveDocument(doc), back, err);
+        Stats st = measure(back);
+        err = st.errors.empty() ? "" : st.errors[0];
+        if (st.openEdges) err += " open edges";
+        return st.volume;
+    };
+    std::string e1, e2, e3;
+    double a = run(false, 0, e1), b = run(false, 2, e2), c = run(true, 2, e3);
+    bool ok = e1.empty() && e2.empty() && e3.empty() && std::fabs(a - 3141.6) < 30 && std::fabs(b - 2010.6) < 25 && c > 10000;
+    std::printf("%s %-24s %.0f and %.0f mm3 (want 3142, 2011), ring %.0f %s\n", ok ? "ok  " : "FAIL", "pipe-along-path", a, b, c, (e1 + e2 + e3).c_str());
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1523,6 +1551,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSweepTwist();
     failures += checkKnurl();
     failures += checkLoftMany();
+    failures += checkPipe();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();
