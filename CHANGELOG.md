@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.64.0
+
+**Ready-made solids: box, cylinder, sphere, torus**
+
+- The CREATE drop-down list (part mode) has **Box**, **Cylinder**, **Sphere** and **Torus**. One click puts a 20 mm solid at the origin, sitting on the ground, and opens its dialog.
+- They are normal sketch + extrude / revolve features, so everything stays editable: change the height in the dialog, the other sizes in their sketch (double-click it in the timeline), and fillet, cut or pattern them like anything else.
+- If the timeline is rolled back, the new solid goes in at the marker.
+
 ## v0.63.0
 
 **Copy and paste sketch shapes**

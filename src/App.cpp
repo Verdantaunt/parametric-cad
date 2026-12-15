@@ -2294,6 +2294,23 @@ void App::offsetSelectedShape() {
     m_fieldUndoTaken = true;
 }
 
+void App::addPrimitive(int kind) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    enterModel();
+    beginChange();
+    int at = (m_rollback >= 0 && m_rollback < (int)m_doc.features.size()) ? m_rollback : -1;
+    int id = addPrimitiveFeatures(m_doc, kind, currentBody(), at);
+    if (at >= 0) m_rollback += 2;
+    rebuild();
+    if (m_build.empty == false && m_doc.features.size() == 2) fitView();
+    editFeature(id);
+    static const char* tips[] = {"Box added: set its height here. Width and depth: double-click its sketch in the timeline",
+                                 "Cylinder added: set its height here. Diameter: double-click its sketch in the timeline",
+                                 "Sphere added. Its size: double-click its sketch in the timeline",
+                                 "Torus added. Ring and tube size: double-click its sketch in the timeline"};
+    message(tips[kind]);
+}
+
 void App::copyShape() {
     Feature* sk = currentSketch();
     if (!sk || m_selectedShape < 0) { message("Select a shape first, then Ctrl+C to copy it"); return; }

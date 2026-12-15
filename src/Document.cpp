@@ -1247,3 +1247,45 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         return false;
     }
 }
+
+int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
+    static const char* names[] = {"Box", "Cylinder", "Sphere", "Torus"};
+    Feature sk;
+    sk.id = doc.nextId++;
+    sk.type = FeatureType::Sketch;
+    sk.name = doc.newName(FeatureType::Sketch);
+    bool upright = kind >= 2;  // sphere and torus: a profile on the Front plane spun around the vertical axis
+    sk.plane = upright ? frontPlane() : topPlane();
+    sk.planeName = upright ? "Front" : "Top";
+    sk.hidden = true;
+    Shape s;
+    s.id = sk.nextShapeId++;
+    if (kind == 0) { s.type = ShapeType::Rect; s.pos = {-10, -10}; s.w = 20; s.h = 20; }
+    else if (kind == 1) { s.type = ShapeType::Circle; s.pos = {0, 0}; s.diameter = 20; }
+    else if (kind == 2) {  // half a circle, 20 across, resting on the ground
+        s.type = ShapeType::Polyline;
+        s.closed = true;
+        s.pts = {{0, 0}, {10, 10}, {0, 20}};
+        float q = std::tan(PI / 8);  // a quarter circle per segment
+        s.bulges = {q, q, 0};
+    } else { s.type = ShapeType::Circle; s.pos = {15, 3}; s.diameter = 6; }  // tube 6 across, 15 from the middle
+    sk.shapes = {s};
+    Feature f;
+    f.id = doc.nextId++;
+    f.type = kind <= 1 ? FeatureType::Extrude : FeatureType::Revolve;
+    f.name = std::string(names[kind]) + std::to_string(f.id);
+    f.sketchId = sk.id;
+    f.shapeId = s.id;
+    f.distance = 20;
+    f.angle = 360;
+    f.axis = 1;  // around the sketch's vertical axis
+    f.body = body;
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) {
+        doc.features.insert(doc.features.begin() + insertAt, f);
+        doc.features.insert(doc.features.begin() + insertAt, sk);
+    } else {
+        doc.features.push_back(sk);
+        doc.features.push_back(f);
+    }
+    return f.id;
+}

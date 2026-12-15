@@ -1303,6 +1303,10 @@ void App::drawToolbar() {
         if (listTool(77, Icon::Rib, "Rib", ribOn, !m_build.empty)) startFeature(FeatureType::Rib);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
+        if (listTool(85, Icon::Extrude, "Box", false)) addPrimitive(0);
+        if (listTool(86, Icon::Extrude, "Cylinder", false)) addPrimitive(1);
+        if (listTool(87, Icon::Revolve, "Sphere", false)) addPrimitive(2);
+        if (listTool(88, Icon::Revolve, "Torus", false)) addPrimitive(3);
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Mirror);

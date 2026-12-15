@@ -241,6 +241,8 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
 // Move shapes so the sketch's dimensions hold (in order: a shape can follow one that follows another).
 void applySketchDims(Feature& sketch);
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out);
+// Ready-made solids: a sketch plus an extrude or revolve (0 box, 1 cylinder, 2 sphere, 3 torus). Appends to doc, returns the solid's feature id.
+int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt = -1);
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
 // An open line thickened into a wall `thickness` wide (centred on the line). False for anything else.
 bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes);

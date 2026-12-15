@@ -666,6 +666,21 @@ int checkEllipse() {
     return ok ? 0 : 1;
 }
 
+// Ready-made solids: box, cylinder, sphere and torus with their default sizes
+int checkPrimitives() {
+    const double want[4] = {8000, 6283.2, 4188.8, 2*PI*PI*15*9};
+    int fails = 0;
+    for (int k = 0; k < 4; k++) {
+        Document doc;
+        addPrimitiveFeatures(doc, k, 1);
+        double v = measure(doc).volume;
+        bool ok = std::fabs(v - want[k]) < want[k] * 0.01;
+        std::printf("%s %-24s kind %d: %.1f mm3 (want about %.1f)\n", ok ? "ok  " : "FAIL", "primitive", k, v, want[k]);
+        fails += ok ? 0 : 1;
+    }
+    return fails;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -894,6 +909,7 @@ int runCheck(int argc, char** argv) {
     failures += checkCircle3();
     failures += checkThinExtrude();
     failures += checkEllipse();
+    failures += checkPrimitives();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();
