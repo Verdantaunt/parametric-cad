@@ -416,5 +416,35 @@ Document makeDemo(int n) {
         rib.sketchId = s2.id; rib.shapeId = 1; rib.distance = 3;
         doc.features.push_back(rib);
     }
+    if (n == 15) {
+        // A plate with a row of pegs following an arc: one peg, patterned along a construction curve.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        s1.shapes.push_back(makeRect(s1.nextShapeId++, {-50, -25}, 100, 50, 5));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {-40, -15}, 5));
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Plate";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 3;
+        doc.features.push_back(e1);
+        Feature e2;
+        e2.id = doc.nextId++; e2.type = FeatureType::Extrude; e2.name = "Peg";
+        e2.sketchId = s1.id; e2.shapeId = 2; e2.distance = 12;
+        doc.features.push_back(e2);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Path";
+        s2.plane = topPlane(); s2.planeName = "Top"; s2.hidden = true;
+        Shape arc;
+        arc.id = s2.nextShapeId++; arc.construction = true;
+        arc.pts = {{-40, -15}, {40, -15}};
+        arc.bulges = {-0.5f};
+        s2.shapes.push_back(arc);
+        doc.features.push_back(s2);
+        Feature p;
+        p.id = doc.nextId++; p.type = FeatureType::Pattern; p.name = "Pattern1";
+        p.sourceId = e2.id; p.alongPath = true; p.sketchId2 = s2.id; p.shapeId2 = arc.id; p.count = 9;
+        doc.features.push_back(p);
+    }
     return doc;
 }

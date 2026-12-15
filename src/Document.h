@@ -200,6 +200,8 @@ struct Feature {
     // Pattern / Mirror: copy another feature's material
     int   sourceId  = -1;
     bool  circular  = false;  // pattern: around an axis instead of in a line
+    bool  alongPath = false;  // pattern: spread along a sketch curve (sketchId2 / shapeId2) from end to end
+    bool  pathTurn  = true;   // pattern along a path: turn each copy with the curve
     int   count     = 3;
     float spacing   = 20.0f;
     int   direction = 0;      // pattern: 0 = X, 1 = Y, 2 = Z (up). Mirror: 0 = Top, 1 = Front, 2 = Right plane

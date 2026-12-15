@@ -681,6 +681,42 @@ int checkPrimitives() {
     return fails;
 }
 
+// Pattern along a path: a 2 mm cube copied 4 times along a 30 mm line, then 6 times around a circle
+int checkPathPattern() {
+    auto make = [](bool circle) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r; r.id = 1; r.type = ShapeType::Rect; r.pos = {-1, -1}; r.w = 2; r.h = 2;
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 2;
+        doc.features.push_back(e);
+        Feature s2;
+        s2.id = doc.nextId++; s2.type = FeatureType::Sketch; s2.name = "Sketch2"; s2.plane = topPlane(); s2.planeName = "Top";
+        Shape l; l.id = 1;
+        if (circle) { l.type = ShapeType::Circle; l.pos = {20, 0}; l.diameter = 40; }  // passes through the cube at 0,0
+        else { l.type = ShapeType::Polyline; l.pts = {{0, 0}, {30, 0}}; l.bulges = {0}; }
+        s2.shapes = {l};
+        doc.features.push_back(s2);
+        Feature p;
+        p.id = doc.nextId++; p.type = FeatureType::Pattern; p.name = "Pattern1"; p.sourceId = e.id; p.alongPath = true;
+        p.sketchId2 = s2.id; p.shapeId2 = 1; p.count = circle ? 6 : 4;
+        doc.features.push_back(p);
+        Document back;
+        std::string err;
+        loadDocument(saveDocument(doc), back, err);
+        BuildResult b = buildModel(back);
+        return std::pair<double, double>{measure(back).volume, b.boundsMax.x - b.boundsMin.x};
+    };
+    auto [v1, x1] = make(false);
+    auto [v2, x2] = make(true);
+    bool ok = std::fabs(v1 - 32) < 0.1 && std::fabs(x1 - 32) < 0.1 && std::fabs(v2 - 48) < 0.5 && std::fabs(x2 - 42) < 1.5;
+    std::printf("%s %-24s line %.1f mm3, %.1f long; circle %.1f mm3, %.1f wide (want 32, 32; 48, about 41.5)\n", ok ? "ok  " : "FAIL", "pattern-along-path", v1, x1, v2, x2);
+    return ok ? 0 : 1;
+}
+
 int checkCircle3() {
     Vector2 c;
     float r;
@@ -910,6 +946,7 @@ int runCheck(int argc, char** argv) {
     failures += checkThinExtrude();
     failures += checkEllipse();
     failures += checkPrimitives();
+    failures += checkPathPattern();
     failures += checkTilt();
     failures += checkFonts();
     failures += checkSuppress();

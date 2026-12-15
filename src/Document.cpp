@@ -1076,6 +1076,7 @@ std::string saveDocument(const Document& doc) {
             jf["holeD2"] = f.holeD2; jf["holeDepth2"] = f.holeDepth2; jf["holeDia"] = f.holeDia; jf["holeScrew"] = f.holeScrew; jf["holeKind"] = f.holeKind; jf["holeFlip"] = f.holeFlip;
             jf["sourceId"]  = f.sourceId;
             jf["circular"]  = f.circular;
+            if (f.alongPath) { jf["alongPath"] = true; jf["pathTurn"] = f.pathTurn; }
             jf["count"]     = f.count;
             jf["spacing"]   = f.spacing;
             jf["direction"] = f.direction;
@@ -1227,6 +1228,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.holeFlip = jf.value("holeFlip", false);
                 f.sourceId  = jf.value("sourceId", -1);
                 f.circular  = jf.value("circular", false);
+                f.alongPath = jf.value("alongPath", false);
+                f.pathTurn  = jf.value("pathTurn", true);
                 f.count     = jf.value("count", 3);
                 f.spacing   = jf.value("spacing", 20.0f);
                 f.direction = jf.value("direction", 0);

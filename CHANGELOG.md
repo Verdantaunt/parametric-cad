@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v0.66.0
+
+**Pattern along a path**
+
+- **Pattern** has a third type next to Line and Circle: **Path**. Pick any sketch curve (a line, arc, spline, circle, even a hidden construction line) with the < > buttons, and the copies are spread evenly along it from start to end, or all the way round a closed curve.
+- **Turn along** turns each copy with the curve (like chairs around a round table), **Keep angle** only moves them.
+- New example: **demo 15**, a plate with a row of pegs following an arc.
+
 ## v0.65.0
 
 **Rename and reorder features**

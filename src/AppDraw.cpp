@@ -2029,12 +2029,50 @@ void App::drawPropertiesBody(float x) {
             if (f->type == FeatureType::Pattern) {
                 float cnt = (float)f->count;
                 if (panelNumber(1, "Count", cnt)) { f->count = std::max(1, (int)std::lround(cnt)); rebuild(); }
-                int circ = f->circular ? 1 : 0;
-                if (panelToggle("Type", "Line", "Circle", circ)) { f->circular = circ == 1; rebuild(); }
-                if (!f->circular) panelNumber(2, "Spacing (mm)", f->spacing);
-                else panelNumber(2, "Total angle", f->angle);
-                int dir = f->direction;
-                if (panelChoice(f->circular ? "Around" : "Direction", {"X", "Y", "Z"}, dir)) { f->direction = dir; rebuild(); }
+                int kind = f->alongPath ? 2 : f->circular ? 1 : 0;
+                if (panelChoice("Type", {"Line", "Circle", "Path"}, kind)) {
+                    f->circular = kind == 1;
+                    f->alongPath = kind == 2;
+                    if (f->alongPath && f->sketchId2 < 0) {  // start with the last curve drawn
+                        for (const Feature& s : m_doc.features)
+                            if (s.type == FeatureType::Sketch && !s.shapes.empty()) { f->sketchId2 = s.id; f->shapeId2 = s.shapes.back().id; }
+                    }
+                    rebuild();
+                }
+                if (f->alongPath) {
+                    // every sketch shape can be the path: step through them with < >
+                    std::vector<std::pair<int, int>> paths;
+                    for (const Feature& s : m_doc.features)
+                        if (s.type == FeatureType::Sketch)
+                            for (const Shape& sh : s.shapes) paths.push_back({s.id, sh.id});
+                    int cur = -1;
+                    for (size_t k = 0; k < paths.size(); k++)
+                        if (paths[k].first == f->sketchId2 && paths[k].second == f->shapeId2) cur = (int)k;
+                    std::string label = "(none)";
+                    if (const Feature* s = m_doc.find(f->sketchId2))
+                        for (size_t k = 0; k < s->shapes.size(); k++)
+                            if (s->shapes[k].id == f->shapeId2) label = s->name + ": " + shapeTypeName(s->shapes[k].type) + " " + std::to_string(k + 1);
+                    uiDrawText("Path", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
+                    float bx = m_panelX + m_panelW - 190;
+                    if (button({bx, m_panelY, 24, 24}, "<", false, !paths.empty()) && !paths.empty()) {
+                        int k = cur <= 0 ? (int)paths.size() - 1 : cur - 1;
+                        f->sketchId2 = paths[k].first; f->shapeId2 = paths[k].second; rebuild();
+                    }
+                    textCentered(label.c_str(), {bx + 26, m_panelY + 4, 138, 16}, 14, kText);
+                    if (button({bx + 166, m_panelY, 24, 24}, ">", false, !paths.empty()) && !paths.empty()) {
+                        int k = cur < 0 || cur + 1 >= (int)paths.size() ? 0 : cur + 1;
+                        f->sketchId2 = paths[k].first; f->shapeId2 = paths[k].second; rebuild();
+                    }
+                    m_panelY += 30;
+                    int turn = f->pathTurn ? 0 : 1;
+                    if (panelToggle("Copies", "Turn along", "Keep angle", turn)) { f->pathTurn = turn == 0; rebuild(); }
+                    panelText("Copies are spread evenly from the start of the curve to its end (all the way round a closed one). Hidden sketches count too.", kSubtle);
+                } else {
+                    if (!f->circular) panelNumber(2, "Spacing (mm)", f->spacing);
+                    else panelNumber(2, "Total angle", f->angle);
+                    int dir = f->direction;
+                    if (panelChoice(f->circular ? "Around" : "Direction", {"X", "Y", "Z"}, dir)) { f->direction = dir; rebuild(); }
+                }
             } else {
                 int pl = f->direction;
                 if (panelChoice("Across", {"Top", "Front", "Right"}, pl)) { f->direction = pl; rebuild(); }
@@ -3052,6 +3090,16 @@ void App::draw() {
         drawOriginPlanes();
     }
     if (m_mode == Mode::Measure) drawMeasure();
+    if (m_mode == Mode::EditFeature)  // pattern along a path: show the path
+        if (const Feature* f = m_doc.find(m_featureId); f && f->type == FeatureType::Pattern && f->alongPath)
+            if (const Feature* sk = m_doc.find(f->sketchId2))
+                for (const Shape& sh : sk->shapes)
+                    if (sh.id == f->shapeId2) {
+                        Polygon2 o = shapeOutline(sh);
+                        bool closed = shapeClosed(sh);
+                        for (size_t i = 0; i + (closed ? 0 : 1) < o.size(); i++)
+                            DrawLine3D(sk->plane.to3D(o[i], 0.1f), sk->plane.to3D(o[(i + 1) % o.size()], 0.1f), kHighlight);
+                    }
     EndMode3D();
 
     // Overlays in screen space

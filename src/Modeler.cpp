@@ -994,6 +994,47 @@ struct FeatureSolid {
 };
 
 // Copies of another feature's material: in a row, around an axis, or mirrored.
+static void axisRotation(Vector3 k, double deg, double R[3][3]);
+
+// Copies spread along a 3D polyline: same arc-length steps from the start to the end (a closed curve
+// shares them around). With pathTurn, each copy turns about `n` as the curve turns.
+static Manifold copiesAlongPath(const Feature& f, const Manifold& src, const std::vector<Vector3>& path, bool closed, Vector3 n, std::string& error) {
+    int count = std::max(1, std::min(f.count, 200));
+    if (count < 2) { error = "Count must be at least 2"; return Manifold(); }
+    std::vector<Vector3> pts = path;
+    if (closed && !pts.empty()) pts.push_back(pts[0]);
+    std::vector<double> acc = {0};
+    for (size_t i = 1; i < pts.size(); i++) acc.push_back(acc.back() + Vector3Distance(pts[i - 1], pts[i]));
+    double L = acc.empty() ? 0 : acc.back();
+    if (pts.size() < 2 || L < 1e-6) { error = "The path is too short"; return Manifold(); }
+    auto at = [&](double s, Vector3& p, Vector3& t) {
+        size_t k = 1;
+        while (k + 1 < pts.size() && acc[k] < s) k++;
+        double seg = acc[k] - acc[k - 1];
+        double u = seg > 1e-9 ? (s - acc[k - 1]) / seg : 0;
+        p = Vector3Lerp(pts[k - 1], pts[k], (float)std::clamp(u, 0.0, 1.0));
+        t = Vector3Normalize(Vector3Subtract(pts[k], pts[k - 1]));
+    };
+    Vector3 p0, t0;
+    at(0, p0, t0);
+    std::vector<Manifold> parts = {src};
+    for (int i = 1; i < count; i++) {
+        double s = L * i / (closed ? count : count - 1);
+        Vector3 p, t;
+        at(std::min(s, L), p, t);
+        Manifold m = src.Translate(v3(Vector3Negate(p0)));
+        if (f.pathTurn) {
+            double ang = std::atan2(Vector3DotProduct(Vector3CrossProduct(t0, t), n), Vector3DotProduct(t0, t)) * 180 / PI;
+            double R[3][3];
+            axisRotation(n, ang, R);
+            mat3x4 T(manifold::vec3(R[0][0], R[1][0], R[2][0]), manifold::vec3(R[0][1], R[1][1], R[2][1]), manifold::vec3(R[0][2], R[1][2], R[2][2]), manifold::vec3(0, 0, 0));
+            m = m.Transform(T);
+        }
+        parts.push_back(m.Translate(v3(p)));
+    }
+    return Manifold::BatchBoolean(parts, manifold::OpType::Add);
+}
+
 static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& error) {
     if (f.type == FeatureType::Mirror) {
         Vector3 n = f.direction == 0 ? Vector3{0, 1, 0} : f.direction == 1 ? Vector3{0, 0, 1} : Vector3{1, 0, 0};
@@ -1436,10 +1477,22 @@ BuildResult buildModel(const Document& original) {
             continue;
         }
         if (f.type == FeatureType::Pattern || f.type == FeatureType::Mirror) {
+            auto makeAll = [&](const Manifold& src, std::string& error) {
+                if (f.type != FeatureType::Pattern || !f.alongPath) return makeCopies(f, src, error);
+                const Feature* sk = doc.find(f.sketchId2);
+                const Shape* sh = nullptr;
+                if (sk)
+                    for (const Shape& s : sk->shapes)
+                        if (s.id == f.shapeId2) sh = &s;
+                if (!sh) { error = "Pick a sketch line for the path"; return Manifold(); }
+                std::vector<Vector3> path;
+                for (Vector2 q : shapeOutline(*sh)) path.push_back(sk->plane.to3D(q));
+                return copiesAlongPath(f, src, path, shapeClosed(*sh), sk->plane.n, error);
+            };
             if (f.sourceId == 0) {  // copy the whole part built so far
                 if (part.IsEmpty()) { r.errors[i] = "Nothing to copy yet"; continue; }
                 std::string error;
-                Manifold copies = makeCopies(f, part, error);
+                Manifold copies = makeAll(part, error);
                 if (!error.empty()) { r.errors[i] = error; continue; }
                 part = part + copies;
                 solids[f.id] = {copies, false};
@@ -1448,7 +1501,7 @@ BuildResult buildModel(const Document& original) {
             auto it = solids.find(f.sourceId);
             if (it == solids.end()) { r.errors[i] = "The feature it copies is missing or broken"; continue; }
             std::string error;
-            Manifold copies = makeCopies(f, it->second.solid, error);
+            Manifold copies = makeAll(it->second.solid, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
             solids[f.id] = {copies, it->second.cut};
             if (it->second.cut) cutFrom(f, copies);

@@ -154,6 +154,7 @@ Change any number later and everything after it rebuilds.
 - [x] v0.63: copy / paste sketch shapes
 - [x] v0.64: box, cylinder, sphere, torus
 - [x] v0.65: rename and reorder features
+- [x] v0.66: pattern along a path
 - [ ] Slicer
 
 ## Making a new release
