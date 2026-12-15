@@ -1693,6 +1693,7 @@ BuildResult buildModel(const Document& original) {
             Manifold tool = s->second;
             if (f.combineOp == 1) t->second = t->second - tool;
             else if (f.combineOp == 2) t->second = t->second ^ tool;
+            else if (f.combineOp == 3) t->second = Manifold::Hull({t->second, tool});  // shrink-wrap round both
             else t->second = t->second + tool;
             if (t->second.IsEmpty()) r.errors[i] = "Nothing is left of the target body";
             if (!f.keepTool) bodies.erase(s);

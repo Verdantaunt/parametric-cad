@@ -1071,6 +1071,31 @@ int checkPrintLayout() {
     return ok ? 0 : 1;
 }
 
+// Hull of two bodies: two 10 mm cubes 20 apart (x 0..10 and 20..30) wrap into one 30 x 10 x 10 block = 3000 mm3.
+int checkHull() {
+    Document doc;
+    Feature s1;
+    s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+    s1.shapes = {makeRect(1, {0, 0}, 10, 10, 0), makeRect(2, {20, 0}, 10, 10, 0)};
+    doc.features.push_back(s1);
+    for (int k = 0; k < 2; k++) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Cube" + std::to_string(k + 1);
+        e.sketchId = s1.id; e.shapeId = k + 1; e.distance = 10; e.body = k + 1;
+        doc.features.push_back(e);
+    }
+    Feature c;
+    c.id = doc.nextId++; c.type = FeatureType::Combine; c.name = "Hull1"; c.body = 1; c.sourceId = 2; c.combineOp = 3;
+    doc.features.push_back(c);
+    Document back;
+    std::string err;
+    loadDocument(saveDocument(doc), back, err);
+    Stats st = measure(back);
+    bool ok = st.errors.empty() && st.bodies == 1 && std::fabs(st.volume - 3000) < 1;
+    std::printf("%s %-24s %d body, %.0f mm3 (want 1, 3000)\n", ok ? "ok  " : "FAIL", "hull-bodies", st.bodies, st.volume);
+    return ok ? 0 : 1;
+}
+
 // Gear shape: stays a gear after saving; its outline is the same as the gear tool's, moved and turned
 int checkGearShape() {
     Document doc;
@@ -1601,6 +1626,7 @@ int runCheck(int argc, char** argv) {
     failures += checkPipe();
     failures += checkSnapHook();
     failures += checkPrintLayout();
+    failures += checkHull();
     failures += checkGearShape();
     failures += checkMoveCopy();
     failures += checkHinge();

@@ -4,6 +4,12 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.5.0
+
+- **Hull** in Combine: wraps one tight skin round two bodies, like shrink-wrap. Two round bosses become a
+  smooth link or strap, a small and a big cylinder a tapered arm, a ball and a disc a cone. Pick it as the
+  fourth *Operation* in Combine (MODIFY).
+
 ## v1.4.0
 
 - **STL, laid out for printing** (MAKE drop-down): every body set down on the ground and spread out side

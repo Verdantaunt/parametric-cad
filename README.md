@@ -193,6 +193,7 @@ Change any number later and everything after it rebuilds.
 - [x] v1.2: pipe along a path
 - [x] v1.3: snap-fit hook
 - [x] v1.4: STL laid out for printing
+- [x] v1.5: hull of two bodies
 - [ ] Slicer
 
 ## Making a new release

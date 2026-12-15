@@ -442,7 +442,7 @@ bool App::panelToggle(const char* label, const char* a, const char* b, int& valu
 
 bool App::panelChoice(const char* label, const std::vector<const char*>& options, int& value) {
     uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
-    float total = 170, gap = 4;
+    float total = options.size() > 3 ? m_panelW - 80 : 170, gap = 4;
     float bw = (total - gap * (options.size() - 1)) / options.size();
     float x = m_panelX + m_panelW - total;
     bool changed = false;
@@ -2473,10 +2473,11 @@ void App::drawPropertiesBody(float x) {
             panelBody(*f, "Target", f->body, false, false);
             panelBody(*f, "Tool", f->sourceId, false, false);
             int op = f->combineOp;
-            if (panelChoice("Operation", {"Join", "Cut", "Intersect"}, op)) f->combineOp = op;
+            if (panelChoice("Operation", {"Join", "Cut", "Intersect", "Hull"}, op)) f->combineOp = op;
             int keep = f->keepTool ? 1 : 0;
             if (panelToggle("Tool body", "Use up", "Keep", keep)) { f->keepTool = keep == 1; rebuild(); }
-            panelText(f->combineOp == 1 ? "Cuts the tool body's shape out of the target (handy for moulds and sockets)."
+            panelText(f->combineOp == 3 ? "Wraps one tight skin round both bodies, like shrink-wrap: two round bosses become a smooth link, a small and a big ball a cone."
+                      : f->combineOp == 1 ? "Cuts the tool body's shape out of the target (handy for moulds and sockets)."
                       : f->combineOp == 2 ? "Keeps only the material that both bodies share."
                                           : "Melts the tool body into the target.", kSubtle);
             int idx = m_doc.indexOf(f->id);
@@ -3255,8 +3256,8 @@ void App::drawPropertiesBody(float x) {
                              : f->motion == 2 ? ", slides " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + " mm" : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Combine) {
-            const char* ops[3] = {"Join", "Cut", "Intersect"};
-            std::string t = std::string(ops[std::clamp(f->combineOp, 0, 2)]) + " " + m_doc.bodyName(f->sourceId) + " into " + m_doc.bodyName(f->body);
+            const char* ops[4] = {"Join", "Cut", "Intersect", "Hull round"};
+            std::string t = std::string(ops[std::clamp(f->combineOp, 0, 3)]) + " " + m_doc.bodyName(f->sourceId) + (f->combineOp == 3 ? " and " : " into ") + m_doc.bodyName(f->body);
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Pattern || f->type == FeatureType::Mirror) {
             const Feature* src = m_doc.find(f->sourceId);
