@@ -776,6 +776,23 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(16.2f, 9.5f, 0.6f, -0.8f);
         break;
     }
+    case Icon::Hinge: {
+        // a door hinge seen from the front: two leaves with screw holes, the knuckles in blue
+        p.rect(2, 5, 8, 14);
+        p.rect(14, 5, 8, 14);
+        p.fillCircle(6, 9, 1.1f); p.fillCircle(6, 15, 1.1f);
+        p.fillCircle(18, 9, 1.1f); p.fillCircle(18, 15, 1.1f);
+        Pen b = p; b.c = blue;
+        b.rect(10, 3, 4, 5); b.rect(10, 10, 4, 4); b.rect(10, 16, 4, 5);
+        break;
+    }
+    case Icon::Play: {
+        // a play triangle with a small swinging arc above it
+        Pen b = p; b.c = blue;
+        b.tri(8, 6, 8, 20, 19, 13);
+        p.arc(12, 13, 10.5f, 200, 340);
+        break;
+    }
     case Icon::Combine: {
         // two overlapping boxes, the shared part in blue
         p.rect(3, 3, 12, 12);

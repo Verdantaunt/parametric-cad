@@ -54,6 +54,7 @@ add_executable(ParametricCAD
     src/Console.cpp
     src/AppDraw.cpp
     src/AppHistory.cpp
+    src/AppSelect.cpp
     src/Document.cpp
     src/Modeler.cpp
     src/Motion.cpp

@@ -742,6 +742,141 @@ Document makeDemo(int n) {
         j2->linkJoint = bigId;
         j2->linkRatio = -2;
     }
+    // Mechanisms 33-36: parts modelled where they belong, joined by "as built" joints (nothing is
+    // snapped into place, the joints only say how the parts move). Turn joints turn about the centre
+    // of the face they sit on, so every pivot has a small round pad centred on its axis.
+    const SketchPlane topAt = topPlane(), frontAt = frontPlane(), rightAt = rightPlane();
+    auto top = [&](float y) { SketchPlane p = topAt; p.origin = {0, y, 0}; return p; };
+    auto front = [&](float z) { SketchPlane p = frontAt; p.origin = {0, 0, z}; return p; };
+    auto right = [&](float x) { SketchPlane p = rightAt; p.origin = {x, 0, 0}; return p; };  // sketch (a, b) = world (x, b, -a)
+    auto slot = [](Vector2 a, Vector2 b, float d) {
+        Shape sh;
+        sh.type = ShapeType::Slot; sh.pos = a; sh.pos2 = b; sh.diameter = d;
+        return sh;
+    };
+    auto built = [&](const char* name, int body, int onto, Vector3 p1, Vector3 n1, Vector3 p2, Vector3 n2, int motion, float from, float to) {
+        Feature* j = joint(name, body, onto, p1, n1, p2, n2, motion, from, to);
+        j->asBuilt = true;
+        return j;
+    };
+    if (n == 33) {
+        // Robot arm: base, turntable, upper arm, forearm and gripper. Four turn joints in a chain:
+        // each part carries the ones after it. Try Gravity: the arm folds down until it touches.
+        extrude("Base", sketchOn(top(0), "Top", 0, {makeCircle(0, {0, 0}, 90)}), 1, 12, 1);
+        extrude("Turntable", sketchOn(top(12), "Top", 12, {makeCircle(0, {0, 0}, 64)}), 1, 8, 2);
+        extrude("Column", sketchOn(top(20), "Top", 20, {makeRect(0, {-12, -12}, 24, 24, 3)}), 1, 60, 2);
+        extrude("Shoulder pad", sketchOn(front(12), "Front", 12, {makeCircle(0, {0, 70}, 20)}), 1, 3, 2);
+        extrude("Shoulder disc", sketchOn(front(15), "Front", 15, {makeCircle(0, {0, 70}, 20)}), 1, 4, 3);
+        extrude("Upper arm", sketchOn(front(19), "Front", 19, {slot({0, 70}, {0, 130}, 18)}), 1, 8, 3);
+        extrude("Elbow pad", sketchOn(front(27), "Front", 27, {makeCircle(0, {0, 130}, 16)}), 1, 3, 3);
+        extrude("Elbow disc", sketchOn(front(30), "Front", 30, {makeCircle(0, {0, 130}, 16)}), 1, 4, 4);
+        int fa = sketchOn(front(34), "Front", 34, {makeRect(0, {0, 123}, 55, 14, 0), makeCircle(0, {0, 130}, 14)});
+        extrude("Forearm", fa, 1, 7, 4);
+        extrude("Forearm end", fa, 2, 7, 4);
+        extrude("Wrist pad", sketchOn(right(55), "Right", 55, {makeCircle(0, {-37.5f, 130}, 10)}), 1, 3, 4);
+        extrude("Wrist disc", sketchOn(right(58), "Right", 58, {makeCircle(0, {-37.5f, 130}, 10)}), 1, 3, 5);
+        extrude("Gripper", sketchOn(right(61), "Right", 61, {makeRect(0, {-45, 120}, 15, 20, 2)}), 1, 6, 5);
+        int fg = sketchOn(right(67), "Right", 67, {makeRect(0, {-41, 134}, 7, 5, 0), makeRect(0, {-41, 121}, 7, 5, 0)});
+        extrude("Finger 1", fg, 1, 14, 5);
+        extrude("Finger 2", fg, 2, 14, 5);
+        built("Base turn", 2, 1, {0, 12, 0}, {0, -1, 0}, {0, 12, 0}, {0, 1, 0}, 1, -150, 150);
+        built("Shoulder", 3, 2, {0, 70, 15}, {0, 0, -1}, {0, 70, 15}, {0, 0, 1}, 1, -100, 100);
+        built("Elbow", 4, 3, {0, 130, 30}, {0, 0, -1}, {0, 130, 30}, {0, 0, 1}, 1, -135, 135);
+        built("Wrist", 5, 4, {58, 130, 37.5f}, {-1, 0, 0}, {58, 130, 37.5f}, {1, 0, 0}, 1, -180, 180);
+        doc.color = {70, 74, 82, 255};
+        doc.bodyColors[2] = {236, 128, 36, 255};
+        doc.bodyColors[3] = {230, 230, 235, 255};
+        doc.bodyColors[4] = {236, 128, 36, 255};
+        doc.bodyColors[5] = {48, 150, 220, 255};
+        doc.bodyNames[1] = "Base"; doc.bodyNames[2] = "Turntable"; doc.bodyNames[3] = "Upper arm";
+        doc.bodyNames[4] = "Forearm"; doc.bodyNames[5] = "Gripper";
+    }
+    if (n == 34) {
+        // Gear train: four gears on pegs, turned by a crank on the first. The other three follow it
+        // through motion links (24 teeth against 12: twice as fast, the other way round).
+        int pl = sketchOn(top(0), "Top", 0, {makeRect(0, {-30, -20}, 168, 40, 4)});
+        extrude("Plate", pl, 1, 4, 1);
+        int pg = sketchOn(top(4), "Top", 4, {makeCircle(0, {0, 0}, 7), makeCircle(0, {36, 0}, 4), makeCircle(0, {72, 0}, 7), makeCircle(0, {108, 0}, 4)});
+        for (int k = 1; k <= 4; k++) extrude(("Peg " + std::to_string(k)).c_str(), pg, k, 8, 1);
+        struct G { float x; int teeth; float bore; float rot; const char* name; };
+        G gears[4] = {{0, 24, 8, 0, "Gear 1"}, {36, 12, 5, 15, "Gear 2"}, {72, 24, 8, 0, "Gear 3"}, {108, 12, 5, 15, "Gear 4"}};
+        for (int k = 0; k < 4; k++) {
+            Shape g;
+            g.type = ShapeType::Gear; g.pos = {gears[k].x, 0}; g.sides = gears[k].teeth; g.w = 2; g.h = 0.4f; g.rotation = gears[k].rot;
+            int sk = sketchOn(top(6), "Top", 6, {g, makeCircle(0, {gears[k].x, 0}, gears[k].bore)});
+            extrude(gears[k].name, sk, 1, 6, 2 + k);
+        }
+        extrude("Crank arm", sketchOn(top(12), "Top", 12, {slot({0, 0}, {18, 0}, 8)}), 1, 3, 2);
+        extrude("Crank handle", sketchOn(top(15), "Top", 15, {makeCircle(0, {18, 0}, 6)}), 1, 14, 2);
+        Feature* j1 = built("Crank", 2, 1, {0, 6, 0}, {0, -1, 0}, {0, 12, 0}, {0, 1, 0}, 1, 0, 360);
+        int drive = j1->id;
+        const float ratio[3] = {-2, 1, -2};
+        for (int k = 1; k < 4; k++) {
+            Feature* j = built((std::string(gears[k].name) + " turn").c_str(), 2 + k, 1, {gears[k].x, 6, 0}, {0, -1, 0}, {gears[k].x, 12, 0}, {0, 1, 0}, 1, 0, 720);
+            j->linkJoint = drive;
+            j->linkRatio = ratio[k - 1];
+        }
+        doc.color = {78, 92, 112, 255};
+        doc.bodyColors[2] = {236, 128, 36, 255};
+        doc.bodyColors[3] = {48, 150, 220, 255};
+        doc.bodyColors[4] = {150, 200, 90, 255};
+        doc.bodyColors[5] = {220, 70, 60, 255};
+        doc.bodyNames[1] = "Plate"; doc.bodyNames[2] = "Gear 1 + crank"; doc.bodyNames[3] = "Gear 2";
+        doc.bodyNames[4] = "Gear 3"; doc.bodyNames[5] = "Gear 4";
+    }
+    if (n == 35) {
+        // Cabinet: a drawer on a slider at the bottom, two doors on hinges at the top, and a latch
+        // that turns on the right door (it swings along with the door).
+        int cab = sketchOn(front(0), "Front", 0, {makeRect(0, {-50, 0}, 100, 90, 0)});
+        extrude("Cabinet", cab, 1, 60, 1, true);  // shelled: open at the front
+        extrude("Shelf", sketchOn(front(2), "Front", 2, {makeRect(0, {-48, 44}, 96, 2, 0)}), 1, 58, 1);
+        extrude("Drawer", sketchOn(top(4), "Top", 4, {makeRect(0, {-45, -56}, 90, 52, 0)}), 1, 36, 2, true);  // open at the top
+        extrude("Drawer front", sketchOn(front(56), "Front", 56, {makeRect(0, {-48, 3}, 96, 40, 0)}), 1, 3, 2);
+        extrude("Drawer handle", sketchOn(front(59), "Front", 59, {makeRect(0, {-15, 20}, 30, 6, 3)}), 1, 8, 2);
+        extrude("Left door", sketchOn(front(60), "Front", 60, {makeRect(0, {-50, 46.5f}, 49.5f, 43, 0)}), 1, 3, 3);
+        extrude("Left knob", sketchOn(front(63), "Front", 63, {makeCircle(0, {-8, 68}, 8)}), 1, 8, 3);
+        extrude("Right door", sketchOn(front(60), "Front", 60, {makeRect(0, {0.5f, 46.5f}, 49.5f, 43, 0)}), 1, 3, 4);
+        extrude("Latch boss", sketchOn(front(63), "Front", 63, {makeCircle(0, {8, 68}, 10)}), 1, 2, 4);
+        extrude("Latch", sketchOn(front(65), "Front", 65, {makeRect(0, {6, 60}, 4, 16, 2)}), 1, 4, 5);
+        built("Drawer slide", 2, 1, {0, 22, 4}, {0, 0, -1}, {0, 23, 2}, {0, 0, 1}, 2, 0, 45);
+        Feature* l = built("Left hinge", 3, 1, {-25, 68, 60}, {0, 0, -1}, {0, 45, 60}, {0, 0, 1}, 3, 0, 120);  // (the hinge line is kept relative to the rim's centre)
+        l->hingeA = {-50, 46, 60}; l->hingeB = {-50, 90, 60};
+        Feature* r = built("Right hinge", 4, 1, {25, 68, 60}, {0, 0, -1}, {0, 45, 60}, {0, 0, 1}, 3, 0, 120);
+        r->hingeA = {50, 46, 60}; r->hingeB = {50, 90, 60};
+        built("Latch turn", 5, 4, {8, 68, 65}, {0, 0, -1}, {8, 68, 65}, {0, 0, 1}, 1, 0, 90);
+        doc.color = {196, 150, 100, 255};
+        doc.bodyColors[2] = {170, 120, 75, 255};
+        doc.bodyColors[3] = {214, 170, 120, 255};
+        doc.bodyColors[4] = {214, 170, 120, 255};
+        doc.bodyColors[5] = {200, 202, 208, 255};
+        doc.bodyNames[1] = "Cabinet"; doc.bodyNames[2] = "Drawer"; doc.bodyNames[3] = "Left door";
+        doc.bodyNames[4] = "Right door"; doc.bodyNames[5] = "Latch";
+    }
+    if (n == 36) {
+        // Tower crane: the tower slews on its base, the jib tips up and down on the tower, and the
+        // trolley with the hook runs along under the jib. A turn, a turn and a slider, stacked.
+        extrude("Base", sketchOn(top(0), "Top", 0, {makeRect(0, {-30, -30}, 60, 60, 4)}), 1, 10, 1);
+        extrude("Slew ring", sketchOn(top(10), "Top", 10, {makeCircle(0, {0, 0}, 40)}), 1, 4, 2);
+        extrude("Tower", sketchOn(top(14), "Top", 14, {makeRect(0, {-8, -8}, 16, 16, 0)}), 1, 90, 2);
+        extrude("Jib pad", sketchOn(front(8), "Front", 8, {makeCircle(0, {0, 96}, 12)}), 1, 3, 2);
+        extrude("Jib pivot", sketchOn(front(11), "Front", 11, {makeCircle(0, {0, 96}, 12)}), 1, 3, 3);
+        int jb = sketchOn(front(14), "Front", 14, {makeRect(0, {-35, 92}, 150, 8, 0), makeRect(0, {-35, 76}, 15, 16, 0), makeRect(0, {112, 78}, 3, 14, 0)});
+        extrude("Jib", jb, 1, 6, 3);
+        extrude("Counterweight", jb, 2, 6, 3);
+        extrude("End stop", jb, 3, 6, 3);
+        int tr = sketchOn(front(14), "Front", 14, {makeRect(0, {80, 82}, 20, 10, 0), makeRect(0, {84, 40}, 12, 10, 3)});
+        extrude("Trolley", tr, 1, 6, 4);
+        extrude("Hook block", tr, 2, 6, 4);
+        extrude("Cable", sketchOn(front(16), "Front", 16, {makeRect(0, {89, 50}, 2, 32, 0)}), 1, 2, 4);
+        built("Slew", 2, 1, {0, 10, 0}, {0, -1, 0}, {0, 10, 0}, {0, 1, 0}, 1, -180, 180);
+        built("Jib luff", 3, 2, {0, 96, 11}, {0, 0, -1}, {0, 96, 11}, {0, 0, 1}, 1, -15, 25);
+        built("Trolley run", 4, 3, {100, 87, 17}, {1, 0, 0}, {112, 85, 17}, {-1, 0, 0}, 2, 0, 95);
+        doc.color = {110, 116, 124, 255};
+        doc.bodyColors[2] = {240, 190, 40, 255};
+        doc.bodyColors[3] = {240, 190, 40, 255};
+        doc.bodyColors[4] = {60, 64, 70, 255};
+        doc.bodyNames[1] = "Base"; doc.bodyNames[2] = "Tower"; doc.bodyNames[3] = "Jib"; doc.bodyNames[4] = "Trolley and hook";
+    }
     if (n == 19) {
         // A twisted vase: a rounded hexagon turned 120 degrees and 30% wider at the top, hollow with an open top.
         Feature s1;
@@ -932,6 +1067,13 @@ const char* demoName(int n) {
         "Turned spool", "M8 bolt and nut", "Socket, plug and lid", "Box with a turning knob", "Round knob",
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
         "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes",
-        "Showcase: gearbox", "Showcase: rocket", "Hinged box (motion study)", "Laptop with a hinged screen", "Pendulum", "Drawer in a cabinet", "Gears turning together"};
+        "Showcase: gearbox", "Showcase: rocket", "Hinged box (motion study)", "Laptop with a hinged screen", "Pendulum", "Drawer in a cabinet", "Gears turning together",
+        "Robot arm (4 joints)", "Gear train with crank (linked joints)", "Cabinet: drawer, doors, latch", "Tower crane (turn, tip, slide)"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
+}
+
+const std::vector<int>& listedDemos() {
+    // the bigger examples: mechanisms with several joints first, then the showcase parts
+    static const std::vector<int> list = {33, 34, 35, 36, 26, 27, 7, 21};
+    return list;
 }

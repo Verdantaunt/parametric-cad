@@ -202,7 +202,7 @@ private:
     void    startPressPull();
     bool    editingPressPull() const;
     bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || editingPressPull(); }
-    void    startJoint();
+    void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
     static Vector3 faceCentre(const BuildResult& b, int tri);
     int     currentBody() const;
@@ -471,13 +471,42 @@ private:
     void            drawColorPicker();
     bool            m_browserOpen = true;
     float           m_browserH = 400;
+    float           m_browserScroll = 0, m_browserContentH = 0;
+    std::map<std::string, bool> m_browserFolded;  // folder rows folded away (by label)
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
     Rectangle       m_navRect{};       // floating view toolbar
     void            drawNavBar();
     void            drawMenu();
     void            rowLine();
     void            drawAxisTriad();
-    int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group
+    int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
+    int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
+    // Selection in the 3D view: bodies picked by clicking or by dragging a box (Shift/Ctrl add)
+    std::set<int>   m_selBodies;
+    int             m_hoverBody = -1;
+    bool            m_boxPending = false;  // left button down on empty space: a drag becomes a box
+    bool            m_boxSel = false;
+    Vector2         m_boxStart{};
+    std::set<int>   m_selShapes;           // sketch: shapes picked by a box (with m_selectedShape)
+    int             pickBody() const;      // the body under the mouse, -1 = none
+    void            updateBoxSelect();
+    void            finishBoxSelect(Vector2 end);
+    void            drawBoxSelect() const;
+    // Right-click menu
+    Vector2         m_rightDown{};
+    bool            m_rightMoved = false;
+    bool            m_rightArmed = false;   // right button went down in the 3D view: a click (not a drag) opens the menu
+    Vector2         m_ctxPos{};
+    void            openContextMenu();
+    void            runContextPick(int id);
+    // Export dialog: which bodies go into the STL / 3MF, and how
+    bool            m_exportOpen = false;
+    int             m_exportFormat = 0;    // 0 STL, 1 3MF
+    int             m_exportSplit = 0;     // STL: 0 one file, 1 one file per body, 2 laid out for printing
+    std::set<int>   m_exportBodies;
+    void            openExportDialog(int format);
+    void            drawExportDialog();
+    void            runExport();
     int             m_menuPick = -1;   // tool id picked from a menu, run on the next frame
     Rectangle       m_menuRect{};
     bool            m_menuClickTaken = false;

@@ -1225,6 +1225,7 @@ std::string saveDocument(const Document& doc) {
                 }
                 if (f.linkJoint >= 0) { jf["linkJoint"] = f.linkJoint; jf["linkRatio"] = f.linkRatio; }
             }
+            if (f.type == FeatureType::Joint && f.asBuilt) jf["asBuilt"] = true;
             if (f.type == FeatureType::Coil) { jf["pitch"] = f.pitch; jf["coilTurns"] = f.coilTurns; jf["coilWire"] = f.coilWire; jf["coilSquare"] = f.coilSquare; }
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
             jf["sketchId2"] = f.sketchId2;
@@ -1441,6 +1442,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.hingeAngle = jf.value("hingeAngle", 0.0f);
                 f.linkJoint = jf.value("linkJoint", -1);
                 f.linkRatio = jf.value("linkRatio", 1.0f);
+                f.asBuilt = jf.value("asBuilt", false);
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);
@@ -1687,6 +1689,14 @@ static int addHinge(Document& doc, int body, int insertAt) {
     ps.shapes.push_back(pin);
     fs.push_back(ps);
     fs.push_back(extrude("Pin", ps, pin.id, bodyA, L, 40));
+    // Leaf B swings about the pin (as built: nothing moves in the model), so the motion study can open it
+    Feature j;
+    j.id = doc.nextId++; j.type = FeatureType::Joint; j.name = pre == "hinge" ? "Hinge" : "Hinge " + pre.substr(5);
+    j.body = bodyB; j.sourceId = bodyA; j.asBuilt = true; j.distance = 0; j.angle = 0;
+    j.edges.push_back({{0, T, D / 2 + 0.4f + 7.5f}, {}, {0, 1, 0}, {}, false});     // top of leaf B
+    j.edges.push_back({{0, T, -(D / 2 + 0.4f + 7.5f)}, {}, {0, 1, 0}, {}, false});  // top of leaf A
+    j.motion = 3; j.hingeA = {-20, T, 0}; j.hingeB = {20, T, 0}; j.motionMin = 0; j.motionMax = 180;
+    fs.push_back(j);
     doc.bodyNames[bodyB] = "Leaf B";
     bool used = false;
     for (const Feature& f : doc.features) used |= f.body == bodyA && f.type != FeatureType::Sketch;
