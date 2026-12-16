@@ -3755,7 +3755,12 @@ void App::frame() {
         }
     }
     if (m_drawingWs) drawingInput();
+    // (read before draw(): EndDrawing() inside it polls the next frame's input)
+    bool leftPressed = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     draw();
+    // A panel over the 3D view (motion study sliders, exploded view, section...) took this click:
+    // it must not start a box selection or select what is behind the panel.
+    if (m_mouseUsed && leftPressed) m_boxPending = m_boxSel = false;
 }
 
 // ---------------------------------------------------------------------------
