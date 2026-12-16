@@ -4,6 +4,11 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.18.1
+
+- Dragging a slider in the motion study (or using any panel over the 3D view) no longer starts a box
+  selection.
+
 ## v1.18.0
 
 Joints, hinges and the motion study are easy to find now, and selecting things works like in other CAD programs.
@@ -36,8 +41,6 @@ Joints, hinges and the motion study are easy to find now, and selecting things w
   *Gear train with crank* (one driven joint, three linked gears), *Cabinet* (drawer slider, two door hinges and a
   latch that turns on a door) and *Tower crane* (slewing tower, tipping jib, trolley on a slider). The showcase
   gearbox and rocket, the bolt and nut and the print-in-place hinge stay.
-- **Fix:** dragging a slider in the motion study (or using any panel over the 3D view) no longer starts a box
-  selection.
 
 ## v1.17.0
 
