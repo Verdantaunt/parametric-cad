@@ -2,6 +2,7 @@
 #include "ImageTrace.h"
 #include "Geometry.h"
 #include "SketchEdit.h"
+#include "SketchSolver.h"
 #include "DxfIO.h"
 #include "TextOutline.h"
 #include "Demos.h"
@@ -1878,6 +1879,111 @@ int checkVersionHistory() {
 
 }  // namespace
 
+// Sketch solver: rules between shapes (coincident, perpendicular, tangent, distances with formulas),
+// dragging, degrees of freedom, conflicts, saving
+int checkSketchSolver() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto line = [](int id, Vector2 a, Vector2 b) {
+        Shape l; l.id = id; l.type = ShapeType::Polyline; l.pts = {a, b}; l.bulges = {0};
+        return l;
+    };
+    auto P = [](int shape, int i) { return SketchRef{shape, RefKind::Point, i}; };
+    auto L = [](int shape, int i) { return SketchRef{shape, RefKind::Line, i}; };
+    auto rule = [](RuleType t, std::vector<SketchRef> refs, float v = 0, int flag = 0) {
+        SketchRule r; r.type = t; r.refs = refs; r.value = v; r.flag = flag;
+        return r;
+    };
+    // 1) a right triangle from three separate lines, drawn crooked
+    {
+        Document doc;
+        Feature sk; sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane();
+        sk.shapes = {line(1, {1, 2}, {28, 5}), line(2, {29, 4}, {33, 38}), line(3, {31, 41}, {-2, 1})};
+        sk.rules = {rule(RuleType::Coincident, {P(1, 0), {0, RefKind::Origin, 0}}),
+                    rule(RuleType::Coincident, {P(1, 1), P(2, 0)}), rule(RuleType::Coincident, {P(2, 1), P(3, 0)}),
+                    rule(RuleType::Coincident, {P(3, 1), P(1, 0)}), rule(RuleType::Horizontal, {L(1, 0)}),
+                    rule(RuleType::Perpendicular, {L(1, 0), L(2, 0)}), rule(RuleType::Distance, {L(1, 0)}, 30),
+                    rule(RuleType::Distance, {L(2, 0)}, 40)};
+        doc.params.push_back({"leg", "40", 0, ""});
+        sk.rules.back().exprs["value"] = "leg";
+        doc.features.push_back(sk);
+        Document back;
+        std::string err;
+        want(loadDocument(saveDocument(doc), back, err) && back.features[0].rules.size() == 8 &&
+             back.features[0].rules.back().exprs.count("value"), "rules saved and opened again");
+        back.params[0].expr = "45";
+        std::string perr = applyParameters(back);
+        const Feature& f = back.features[0];
+        float hyp = Vector2Distance(f.shapes[2].pts[0], f.shapes[2].pts[1]);
+        want(perr.empty(), "triangle solves (" + perr + ")");
+        want(std::fabs(hyp - std::sqrt(30.0f * 30 + 45 * 45)) < 0.01f, "hypotenuse " + std::to_string(hyp) + " (want 54.08)");
+        want(Vector2Length(f.shapes[0].pts[0]) < 1e-3f, "first corner on the origin");
+        SketchFreedom fr = sketchFreedom(f);
+        want(fr.valid && fr.dof == 0 && fr.shapeFixed(1) && fr.shapeFixed(2) && fr.shapeFixed(3),
+             "triangle fully constrained (dof " + std::to_string(fr.dof) + ")");
+        // take the length off one leg: one degree of freedom comes back and those lines are free again
+        Feature g = f;
+        g.rules.pop_back();
+        SketchFreedom fg = sketchFreedom(g);
+        want(fg.dof == 1 && fg.shapeFixed(1) && !fg.shapeFixed(2), "one dof after removing a length (dof " + std::to_string(fg.dof) + ")");
+    }
+    // 2) a circle tangent to the X axis and to a vertical line, diameter from a formula
+    {
+        Document doc;
+        doc.params.push_back({"d", "20", 0, ""});
+        Feature sk; sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane();
+        Shape c; c.id = 1; c.type = ShapeType::Circle; c.pos = {13, 7}; c.diameter = 9;
+        sk.shapes = {c, line(2, {50, -10}, {50, 40})};
+        sk.rules = {rule(RuleType::Tangent, {{0, RefKind::AxisX, 0}, {1, RefKind::Circle, 0}}, 0, 1),
+                    rule(RuleType::Tangent, {L(2, 0), {1, RefKind::Circle, 0}}, 0, 1), rule(RuleType::Vertical, {L(2, 0)}),
+                    rule(RuleType::Diameter, {{1, RefKind::Circle, 0}}, 9)};
+        sk.rules.back().exprs["value"] = "d";
+        doc.features.push_back(sk);
+        applyParameters(doc);
+        const Shape& r = doc.features[0].shapes[0];
+        const Shape& l = doc.features[0].shapes[1];
+        want(std::fabs(r.diameter - 20) < 1e-3f && std::fabs(r.pos.y - 10) < 1e-3f && std::fabs(std::fabs(l.pts[0].x - r.pos.x) - 10) < 1e-3f,
+             "tangent circle at y " + std::to_string(r.pos.y) + ", d " + std::to_string(r.diameter));
+    }
+    // 3) a rectangle on the origin with two lengths: fully constrained, size follows the formula
+    {
+        Document doc;
+        doc.params.push_back({"w", "40", 0, ""});
+        Feature sk; sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane();
+        Shape rc; rc.id = 1; rc.type = ShapeType::Rect; rc.pos = {3, 4}; rc.w = 10; rc.h = 10;
+        sk.shapes = {rc};
+        sk.rules = {rule(RuleType::Coincident, {P(1, 0), {0, RefKind::Origin, 0}}), rule(RuleType::Distance, {L(1, 0)}, 10),
+                    rule(RuleType::Distance, {L(1, 1)}, 25)};
+        sk.rules[1].exprs["value"] = "w";
+        doc.features.push_back(sk);
+        applyParameters(doc);
+        const Shape& r = doc.features[0].shapes[0];
+        SketchFreedom fr = sketchFreedom(doc.features[0]);
+        want(std::fabs(r.w - 40) < 1e-3f && std::fabs(r.h - 25) < 1e-3f && Vector2Length(r.pos) < 1e-3f, "rectangle sized by rules");
+        want(fr.dof == 0 && fr.shapeFixed(1), "rectangle fully constrained");
+    }
+    // 4) drag: a line hinged on the origin with a fixed length swings round to the mouse
+    {
+        Feature sk; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {line(1, {0, 0}, {30, 0})};
+        sk.rules = {rule(RuleType::Coincident, {P(1, 0), {0, RefKind::Origin, 0}}), rule(RuleType::Distance, {L(1, 0)}, 30)};
+        solveSketchRules(sk, 1, 1, {0, 50});
+        Vector2 e = sk.shapes[0].pts[1];
+        want(std::fabs(Vector2Length(e) - 30) < 1e-3f && std::fabs(e.x) < 0.5f && e.y > 29, "drag swings the line (" + std::to_string(e.x) + ", " + std::to_string(e.y) + ")");
+    }
+    // 5) two lengths on one line can't both hold
+    {
+        Feature sk; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {line(1, {0, 0}, {30, 0})};
+        sk.rules = {rule(RuleType::Distance, {L(1, 0)}, 10), rule(RuleType::Distance, {L(1, 0)}, 20)};
+        want(!solveSketchRules(sk), "conflicting lengths are reported");
+    }
+    std::printf("%s %-24s", bad.empty() ? "ok  " : "FAIL", "sketch-solver");
+    if (bad.empty()) std::printf(" triangle, tangent circle, rectangle, drag, conflict\n");
+    else { std::printf("\n"); for (const std::string& b : bad) std::printf("       - %s\n", b.c_str()); }
+    return bad.empty() ? 0 : 1;
+}
+
 void attachParentConsole();  // Console.cpp
 
 int runCheck(int argc, char** argv) {
@@ -2004,6 +2110,7 @@ int runCheck(int argc, char** argv) {
     failures += checkEnclosure();
     failures += checkTwist();
     failures += checkAngleRule();
+    failures += checkSketchSolver();
     failures += checkEndScale();
     failures += checkWrap();
     failures += checkStar();

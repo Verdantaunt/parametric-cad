@@ -1,0 +1,964 @@
+// The sketch solver (see SketchSolver.h).
+//
+// Every shape is a short list of numbers (its "params": points, sizes, turns). The rules, the shapes' own line
+// rules and the sketch dimensions each give one or two "residuals": numbers that are 0 when the rule holds.
+// A damped Gauss-Newton search (Levenberg-Marquardt) changes the params until all residuals are ~0, while
+// moving everything as little as possible. All of it runs in double precision on a copy of the params, so
+// the small steps used to measure slopes are not lost in float rounding.
+//
+// Degrees of freedom: the slopes of all residuals (the Jacobian) at the solved sketch tell which param
+// changes keep every rule true. Those changes form the "null space"; a param that takes no part in any of
+// them can't move: it is fixed. A shape whose params are all fixed is fully constrained.
+
+#include "SketchSolver.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
+
+namespace {
+
+struct V2 {
+    double x = 0, y = 0;
+};
+V2     operator+(V2 a, V2 b) { return {a.x + b.x, a.y + b.y}; }
+V2     operator-(V2 a, V2 b) { return {a.x - b.x, a.y - b.y}; }
+V2     operator*(V2 a, double k) { return {a.x * k, a.y * k}; }
+double dot(V2 a, V2 b) { return a.x * b.x + a.y * b.y; }
+double cross(V2 a, V2 b) { return a.x * b.y - a.y * b.x; }
+double len(V2 a) { return std::sqrt(a.x * a.x + a.y * a.y); }
+V2     unit(V2 a) {
+    double l = len(a);
+    return l > 1e-12 ? a * (1.0 / l) : V2{1, 0};
+}
+const double kDeg = 3.14159265358979323846 / 180.0;
+
+// ---------------------------------------------------------------------------
+// Params of a shape and the geometry they make
+// ---------------------------------------------------------------------------
+int polyCount(const Shape& s) { return (int)s.pts.size(); }
+int segCount(const Shape& s) { return segmentCount(s); }
+
+// Layout: polyline x0 y0 x1 y1 ... then one bulge per segment; rect x y w h; circle x y d; slot x y x2 y2 d;
+// polygon x y d rot; ellipse x y w h rot; text / gear x y; offset nothing.
+int paramCount(const Shape& s) {
+    switch (s.type) {
+    case ShapeType::Polyline: return polyCount(s) * 2 + segCount(s);
+    case ShapeType::Rect:     return 4;
+    case ShapeType::Circle:   return 3;
+    case ShapeType::Slot:     return 5;
+    case ShapeType::Polygon:  return 4;
+    case ShapeType::Ellipse:  return 5;
+    case ShapeType::Text:
+    case ShapeType::Gear:     return 2;
+    case ShapeType::Offset:   return 0;
+    }
+    return 0;
+}
+
+// The float a param lives in, and the formula key that would pin it.
+float* paramSlot(Shape& s, int i, std::string& key) {
+    switch (s.type) {
+    case ShapeType::Polyline: {
+        int n = polyCount(s);
+        if (i < n * 2) {
+            key = "p" + std::to_string(i / 2) + (i % 2 ? "y" : "x");
+            return i % 2 ? &s.pts[i / 2].y : &s.pts[i / 2].x;
+        }
+        int seg = i - n * 2;
+        if (s.bulges.size() < (size_t)segCount(s)) s.bulges.resize(segCount(s), 0.0f);
+        key = "";
+        return &s.bulges[seg];
+    }
+    case ShapeType::Rect: {
+        float* f[] = {&s.pos.x, &s.pos.y, &s.w, &s.h};
+        const char* k[] = {"x", "y", "w", "h"};
+        key = k[i];
+        return f[i];
+    }
+    case ShapeType::Circle: {
+        float* f[] = {&s.pos.x, &s.pos.y, &s.diameter};
+        const char* k[] = {"x", "y", "diameter"};
+        key = k[i];
+        return f[i];
+    }
+    case ShapeType::Slot: {
+        float* f[] = {&s.pos.x, &s.pos.y, &s.pos2.x, &s.pos2.y, &s.diameter};
+        const char* k[] = {"x", "y", "x2", "y2", "diameter"};
+        key = k[i];
+        return f[i];
+    }
+    case ShapeType::Polygon: {
+        float* f[] = {&s.pos.x, &s.pos.y, &s.diameter, &s.rotation};
+        const char* k[] = {"x", "y", "diameter", "rotation"};
+        key = k[i];
+        return f[i];
+    }
+    case ShapeType::Ellipse: {
+        float* f[] = {&s.pos.x, &s.pos.y, &s.w, &s.h, &s.rotation};
+        const char* k[] = {"x", "y", "w", "h", "rotation"};
+        key = k[i];
+        return f[i];
+    }
+    case ShapeType::Text:
+    case ShapeType::Gear: {
+        float* f[] = {&s.pos.x, &s.pos.y};
+        const char* k[] = {"x", "y"};
+        key = k[i];
+        return f[i];
+    }
+    case ShapeType::Offset: break;
+    }
+    key = "";
+    return nullptr;
+}
+
+double paramValue(const Shape& s, int i) {
+    std::string key;
+    float* f = paramSlot(const_cast<Shape&>(s), i, key);
+    return f ? *f : 0.0;
+}
+
+// Can the solver move this param at all? (Formulas win; a straight polyline segment stays straight.)
+bool paramMovable(const Shape& s, int i) {
+    std::string key;
+    float* f = paramSlot(const_cast<Shape&>(s), i, key);
+    if (!f) return false;
+    if (!key.empty() && s.exprs.count(key)) return false;
+    if (s.type == ShapeType::Polyline && i >= polyCount(s) * 2) {
+        if (s.spline) return false;
+        return std::fabs(*f) > 1e-5f;  // only arcs bend
+    }
+    if (s.type == ShapeType::Polyline && s.spline) return true;
+    return true;
+}
+
+// Geometry from params P (the full list of one shape).
+int keyPointCount(const Shape& s) {
+    switch (s.type) {
+    case ShapeType::Polyline: return polyCount(s);
+    case ShapeType::Rect:     return 5;
+    case ShapeType::Circle:   return 1;
+    case ShapeType::Slot:     return 2;
+    case ShapeType::Polygon: {
+        int n = std::max(3, std::min(s.sides, 64));
+        return (s.starInner > 0.01f ? 2 * n : n) + 1;
+    }
+    case ShapeType::Ellipse: return 5;
+    case ShapeType::Text:
+    case ShapeType::Gear:    return 1;
+    case ShapeType::Offset:  return 0;
+    }
+    return 0;
+}
+
+bool keyPoint(const Shape& s, const double* P, int i, V2& out) {
+    if (i < 0 || i >= keyPointCount(s)) return false;
+    switch (s.type) {
+    case ShapeType::Polyline: out = {P[2 * i], P[2 * i + 1]}; return true;
+    case ShapeType::Rect: {
+        V2 c[5] = {{P[0], P[1]}, {P[0] + P[2], P[1]}, {P[0] + P[2], P[1] + P[3]}, {P[0], P[1] + P[3]},
+                   {P[0] + P[2] / 2, P[1] + P[3] / 2}};
+        out = c[i];
+        return true;
+    }
+    case ShapeType::Circle:
+    case ShapeType::Text:
+    case ShapeType::Gear: out = {P[0], P[1]}; return true;
+    case ShapeType::Slot: out = i == 0 ? V2{P[0], P[1]} : V2{P[2], P[3]}; return true;
+    case ShapeType::Polygon: {
+        int n = std::max(3, std::min(s.sides, 64));
+        bool star = s.starInner > 0.01f;
+        int corners = star ? 2 * n : n;
+        if (i == corners) { out = {P[0], P[1]}; return true; }
+        double r = P[2] / 2, a;
+        if (star) {
+            a = (P[3] + 90.0) * kDeg + (i / 2) * 2.0 * 3.14159265358979323846 / n;
+            if (i % 2) { a += 3.14159265358979323846 / n; r *= std::min(s.starInner, 99.0f) / 100.0; }
+        } else {
+            a = (P[3] + 90.0) * kDeg + i * 2.0 * 3.14159265358979323846 / n;
+        }
+        out = {P[0] + r * std::cos(a), P[1] + r * std::sin(a)};
+        return true;
+    }
+    case ShapeType::Ellipse: {
+        double a = P[4] * kDeg;
+        V2 c = {P[0], P[1]}, u = {std::cos(a) * P[2] / 2, std::sin(a) * P[2] / 2},
+           v = {-std::sin(a) * P[3] / 2, std::cos(a) * P[3] / 2};
+        V2 k[5] = {c, c + u, c - u, c + v, c - v};
+        out = k[i];
+        return true;
+    }
+    case ShapeType::Offset: return false;
+    }
+    return false;
+}
+
+bool lineOf(const Shape& s, const double* P, int i, V2& a, V2& b) {
+    switch (s.type) {
+    case ShapeType::Polyline: {
+        int n = polyCount(s);
+        if (i < 0 || i >= segCount(s)) return false;
+        return keyPoint(s, P, i, a) && keyPoint(s, P, (i + 1) % n, b);
+    }
+    case ShapeType::Rect:
+        if (i < 0 || i > 3) return false;
+        return keyPoint(s, P, i, a) && keyPoint(s, P, (i + 1) % 4, b);
+    case ShapeType::Polygon: {
+        int corners = keyPointCount(s) - 1;
+        if (i < 0 || i >= corners) return false;
+        return keyPoint(s, P, i, a) && keyPoint(s, P, (i + 1) % corners, b);
+    }
+    case ShapeType::Slot:
+        if (i != 0) return false;
+        return keyPoint(s, P, 0, a) && keyPoint(s, P, 1, b);
+    case ShapeType::Ellipse:
+        if (i == 0) return keyPoint(s, P, 2, a) && keyPoint(s, P, 1, b);
+        if (i == 1) return keyPoint(s, P, 4, a) && keyPoint(s, P, 3, b);
+        return false;
+    default: return false;
+    }
+}
+
+bool circleOf(const Shape& s, const double* P, int i, V2& c, double& r) {
+    switch (s.type) {
+    case ShapeType::Circle:
+        if (i != 0) return false;
+        c = {P[0], P[1]}; r = std::fabs(P[2]) / 2;
+        return true;
+    case ShapeType::Slot:
+        if (i < 0 || i > 1) return false;
+        c = i == 0 ? V2{P[0], P[1]} : V2{P[2], P[3]}; r = std::fabs(P[4]) / 2;
+        return true;
+    case ShapeType::Polygon:
+        if (i != 0) return false;
+        c = {P[0], P[1]}; r = std::fabs(P[2]) / 2;
+        return true;
+    case ShapeType::Gear:
+        if (i != 0) return false;
+        c = {P[0], P[1]}; r = std::fabs(s.w) * s.sides / 2.0;  // pitch circle: module x teeth / 2
+        return true;
+    case ShapeType::Polyline: {
+        int n = polyCount(s), nseg = segCount(s);
+        if (i < 0 || i >= nseg || s.spline) return false;
+        double bulge = P[2 * n + i];
+        if (std::fabs(bulge) < 1e-9) return false;
+        V2 a = {P[2 * i], P[2 * i + 1]}, b = {P[2 * ((i + 1) % n)], P[2 * ((i + 1) % n) + 1]};
+        V2 d = b - a;
+        double l = len(d);
+        if (l < 1e-9) return false;
+        double sweep = 4.0 * std::atan(bulge);
+        V2 left = {-d.y / l, d.x / l};
+        double h = (l / 2) / std::tan(sweep / 2);
+        c = (a + b) * 0.5 + left * h;
+        r = (l / 2) / std::fabs(std::sin(sweep / 2));
+        return true;
+    }
+    default: return false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The working set: every shape's params as doubles, and which of them the solver moves
+// ---------------------------------------------------------------------------
+struct Work {
+    const Feature*            sk = nullptr;
+    std::map<int, int>        byId;    // shape id -> index in shapes
+    std::vector<std::vector<double>> P;  // per shape, all params
+    struct Var { int shape, param; };
+    std::vector<Var>          vars;
+
+    const Shape* shape(int id, int& idx) const {
+        auto it = byId.find(id);
+        if (it == byId.end()) return nullptr;
+        idx = it->second;
+        return &sk->shapes[idx];
+    }
+    void set(const std::vector<double>& x) {
+        for (size_t k = 0; k < vars.size(); k++) P[vars[k].shape][vars[k].param] = x[k];
+    }
+    std::vector<double> get() const {
+        std::vector<double> x(vars.size());
+        for (size_t k = 0; k < vars.size(); k++) x[k] = P[vars[k].shape][vars[k].param];
+        return x;
+    }
+
+    bool point(const SketchRef& r, V2& out) const {
+        if (r.kind == RefKind::Origin) { out = {0, 0}; return true; }
+        int i;
+        const Shape* s = shape(r.shape, i);
+        if (!s) return false;
+        if (r.kind == RefKind::Circle) {  // a circle used as a point: its centre
+            double rad;
+            return circleOf(*s, P[i].data(), r.index, out, rad);
+        }
+        if (r.kind != RefKind::Point) return false;
+        return keyPoint(*s, P[i].data(), r.index, out);
+    }
+    bool line(const SketchRef& r, V2& a, V2& b) const {
+        if (r.kind == RefKind::AxisX) { a = {0, 0}; b = {1, 0}; return true; }
+        if (r.kind == RefKind::AxisY) { a = {0, 0}; b = {0, 1}; return true; }
+        if (r.kind != RefKind::Line) return false;
+        int i;
+        const Shape* s = shape(r.shape, i);
+        return s && lineOf(*s, P[i].data(), r.index, a, b);
+    }
+    bool circle(const SketchRef& r, V2& c, double& rad) const {
+        if (r.kind != RefKind::Circle) return false;
+        int i;
+        const Shape* s = shape(r.shape, i);
+        return s && circleOf(*s, P[i].data(), r.index, c, rad);
+    }
+};
+
+void loadWork(Work& w, const Feature& sk) {
+    w.sk = &sk;
+    w.byId.clear();
+    w.P.assign(sk.shapes.size(), {});
+    for (size_t i = 0; i < sk.shapes.size(); i++) {
+        const Shape& s = sk.shapes[i];
+        w.byId[s.id] = (int)i;
+        int n = paramCount(s);
+        w.P[i].resize(n);
+        for (int k = 0; k < n; k++) w.P[i][k] = paramValue(s, k);
+    }
+}
+
+bool isPointRef(const SketchRef& r) { return r.kind == RefKind::Point || r.kind == RefKind::Origin || r.kind == RefKind::Circle; }
+bool isLineRef(const SketchRef& r) { return r.kind == RefKind::Line || r.kind == RefKind::AxisX || r.kind == RefKind::AxisY; }
+bool isCircleRef(const SketchRef& r) { return r.kind == RefKind::Circle; }
+
+double wrapPi(double a) {
+    while (a > 3.14159265358979323846) a -= 2 * 3.14159265358979323846;
+    while (a < -3.14159265358979323846) a += 2 * 3.14159265358979323846;
+    return a;
+}
+
+// The residuals of one rule, appended to out. Missing geometry gives no residuals.
+void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out) {
+    const auto& R = r.refs;
+    auto n = R.size();
+    V2 p, q, a, b, a2, b2, c, c2;
+    double rad, rad2;
+    switch (r.type) {
+    case RuleType::Coincident:
+    case RuleType::Concentric:
+        if (n == 2 && w.point(R[0], p) && w.point(R[1], q)) { out.push_back(p.x - q.x); out.push_back(p.y - q.y); }
+        break;
+    case RuleType::PointOnLine:
+        if (n == 2 && w.point(R[0], p) && w.line(R[1], a, b)) out.push_back(cross(unit(b - a), p - a));
+        break;
+    case RuleType::PointOnCircle:
+        if (n == 2 && w.point(R[0], p) && w.circle(R[1], c, rad)) out.push_back(len(p - c) - rad);
+        break;
+    case RuleType::Midpoint:
+        if (n == 2 && w.point(R[0], p) && w.line(R[1], a, b)) {
+            V2 m = (a + b) * 0.5;
+            out.push_back(p.x - m.x);
+            out.push_back(p.y - m.y);
+        }
+        break;
+    case RuleType::Horizontal:
+    case RuleType::Vertical: {
+        bool ok = n == 1 ? w.line(R[0], a, b) : n == 2 && w.point(R[0], a) && w.point(R[1], b);
+        if (ok) out.push_back(r.type == RuleType::Horizontal ? a.y - b.y : a.x - b.x);
+        break;
+    }
+    case RuleType::Parallel:
+    case RuleType::Perpendicular:
+        if (n == 2 && w.line(R[0], a, b) && w.line(R[1], a2, b2)) {
+            V2 u = unit(b - a), v = unit(b2 - a2);
+            double scale = std::max(1.0, (len(b - a) + len(b2 - a2)) / 2);
+            out.push_back((r.type == RuleType::Parallel ? cross(u, v) : dot(u, v)) * scale);
+        }
+        break;
+    case RuleType::Tangent:
+        if (n != 2) break;
+        if (isLineRef(R[0]) && w.line(R[0], a, b) && w.circle(R[1], c, rad))
+            out.push_back(cross(unit(b - a), c - a) * (r.flag < 0 ? -1 : 1) - rad);
+        else if (isLineRef(R[1]) && w.line(R[1], a, b) && w.circle(R[0], c, rad))
+            out.push_back(cross(unit(b - a), c - a) * (r.flag < 0 ? -1 : 1) - rad);
+        else if (w.circle(R[0], c, rad) && w.circle(R[1], c2, rad2))
+            out.push_back(r.flag == 1 ? len(c - c2) - std::fabs(rad - rad2) : len(c - c2) - (rad + rad2));
+        break;
+    case RuleType::Equal:
+        if (n != 2) break;
+        if (w.line(R[0], a, b) && w.line(R[1], a2, b2)) out.push_back(len(b - a) - len(b2 - a2));
+        else if (w.circle(R[0], c, rad) && w.circle(R[1], c2, rad2)) out.push_back(rad - rad2);
+        break;
+    case RuleType::Symmetric:
+        if (n == 3 && w.point(R[0], p) && w.point(R[1], q) && w.line(R[2], a, b)) {
+            V2 u = unit(b - a), m = (p + q) * 0.5;
+            out.push_back(cross(u, m - a));
+            out.push_back(dot(u, q - p));
+        }
+        break;
+    case RuleType::Fix:
+        if (n == 1 && w.point(R[0], p)) { out.push_back(p.x - r.at.x); out.push_back(p.y - r.at.y); }
+        break;
+    case RuleType::Distance: {
+        double v = r.value;
+        if (n == 1 && w.line(R[0], a, b)) out.push_back(len(b - a) - v);
+        else if (n == 2 && isPointRef(R[0]) && isPointRef(R[1]) && w.point(R[0], p) && w.point(R[1], q)) out.push_back(len(q - p) - v);
+        else if (n == 2 && isPointRef(R[0]) && w.point(R[0], p) && w.line(R[1], a, b))
+            out.push_back(cross(unit(b - a), p - a) * (r.flag < 0 ? -1 : 1) - v);
+        else if (n == 2 && w.line(R[0], a, b) && w.line(R[1], a2, b2))
+            out.push_back(cross(unit(b - a), (a2 + b2) * 0.5 - a) * (r.flag < 0 ? -1 : 1) - v);
+        break;
+    }
+    case RuleType::HDistance:
+    case RuleType::VDistance: {
+        bool ok = n == 1 ? w.line(R[0], a, b) : n == 2 && w.point(R[0], a) && w.point(R[1], b);
+        if (ok) {
+            double d = r.type == RuleType::HDistance ? b.x - a.x : b.y - a.y;
+            out.push_back(d * (r.flag < 0 ? -1 : 1) - r.value);
+        }
+        break;
+    }
+    case RuleType::Angle:
+        if (n == 2 && w.line(R[0], a, b) && w.line(R[1], a2, b2)) {
+            V2 u = b - a, v = b2 - a2;
+            double ang = std::atan2(cross(u, v), dot(u, v));
+            double want = r.value * kDeg * (r.flag < 0 ? -1 : 1);
+            double scale = std::max(1.0, (len(u) + len(v)) / 2);
+            out.push_back(wrapPi(ang - want) * scale);
+        }
+        break;
+    case RuleType::Diameter:
+    case RuleType::Radius:
+        if (n == 1 && w.circle(R[0], c, rad)) out.push_back((r.type == RuleType::Diameter ? 2 * rad : rad) - r.value);
+        break;
+    }
+}
+
+// The polyline's own segment rules (Shape::cons), as residuals.
+void consResiduals(const Shape& s, const double* P, std::vector<double>& out) {
+    int nseg = segCount(s), n = polyCount(s);
+    if (s.type != ShapeType::Polyline || nseg == 0) return;
+    auto pt = [&](int i) { return V2{P[2 * (i % n)], P[2 * (i % n) + 1]}; };
+    auto prevSeg = [&](int seg) { return seg > 0 ? seg - 1 : s.closed ? nseg - 1 : -1; };
+    for (const SketchConstraint& c : s.cons) {
+        if (c.seg < 0 || c.seg >= nseg) continue;
+        V2 a = pt(c.seg), b = pt(c.seg + 1);
+        switch (c.type) {
+        case ConstraintType::Length: out.push_back(len(b - a) - std::max(0.01f, c.value)); break;
+        case ConstraintType::Horizontal: out.push_back(a.y - b.y); break;
+        case ConstraintType::Vertical: out.push_back(a.x - b.x); break;
+        case ConstraintType::Equal:
+            if (c.seg2 >= 0 && c.seg2 < nseg && c.seg2 != c.seg) out.push_back(len(b - a) - len(pt(c.seg2 + 1) - pt(c.seg2)));
+            break;
+        case ConstraintType::Parallel:
+            if (c.seg2 >= 0 && c.seg2 < nseg && c.seg2 != c.seg) {
+                V2 a2 = pt(c.seg2), b2 = pt(c.seg2 + 1);
+                out.push_back(cross(unit(b - a), unit(b2 - a2)) * std::max(1.0, (len(b - a) + len(b2 - a2)) / 2));
+            }
+            break;
+        case ConstraintType::Perpendicular:
+        case ConstraintType::Angle: {
+            int pv = prevSeg(c.seg);
+            if (pv < 0) break;
+            V2 u = pt(pv) - a, v = b - a;
+            double lu = len(u), lv = len(v);
+            if (lu < 1e-9 || lv < 1e-9) break;
+            double want = c.type == ConstraintType::Perpendicular ? 90.0 : std::clamp((double)c.value, 0.5, 179.5);
+            double now = std::acos(std::clamp(dot(u, v) / (lu * lv), -1.0, 1.0)) / kDeg;
+            out.push_back((now - want) * kDeg * std::max(1.0, (lu + lv) / 2));
+            break;
+        }
+        case ConstraintType::Tangent: {
+            int pv = prevSeg(c.seg);
+            if (pv < 0) break;
+            double bp = P[2 * n + pv], bt = P[2 * n + c.seg];
+            // direction of travel leaving the previous segment and starting this one
+            auto endDir = [](V2 p0, V2 p1, double bulge) {
+                double sweep = 4.0 * std::atan(bulge);
+                V2 d = unit(p1 - p0);
+                double t = sweep / 2;  // the end tangent is the chord turned by half the sweep
+                return V2{d.x * std::cos(t) - d.y * std::sin(t), d.x * std::sin(t) + d.y * std::cos(t)};
+            };
+            auto startDir = [](V2 p0, V2 p1, double bulge) {
+                double sweep = 4.0 * std::atan(bulge);
+                V2 d = unit(p1 - p0);
+                double t = -sweep / 2;
+                return V2{d.x * std::cos(t) - d.y * std::sin(t), d.x * std::sin(t) + d.y * std::cos(t)};
+            };
+            V2 t1 = endDir(pt(pv), pt(pv + 1), bp), t2 = startDir(a, b, bt);
+            out.push_back(cross(t1, t2) * std::max(1.0, len(b - a)));
+            break;
+        }
+        }
+    }
+}
+
+// Every residual the sketch has. With onlyShapes set: shape rules and dims are limited to those shapes.
+void allResiduals(const Work& w, const std::set<int>* onlyShapes, std::vector<double>& out) {
+    out.clear();
+    const Feature& sk = *w.sk;
+    for (const SketchRule& r : sk.rules) ruleResiduals(w, r, out);
+    for (size_t i = 0; i < sk.shapes.size(); i++) {
+        const Shape& s = sk.shapes[i];
+        if (s.cons.empty() || (onlyShapes && !onlyShapes->count(s.id))) continue;
+        consResiduals(s, w.P[i].data(), out);
+    }
+    for (const SketchDim& d : sk.dims) {
+        if (onlyShapes && !onlyShapes->count(d.shapeA) && !onlyShapes->count(d.shapeB)) continue;
+        V2 a, b;
+        SketchRef ra{d.shapeA, d.shapeA == 0 ? RefKind::Origin : RefKind::Point, d.ptA};
+        SketchRef rb{d.shapeB, RefKind::Point, d.ptB};
+        if (!w.point(ra, a) || !w.point(rb, b)) continue;
+        out.push_back(b.x - a.x - d.dx);
+        out.push_back(b.y - a.y - d.dy);
+    }
+}
+
+// Solve a small symmetric positive definite system A x = b (n x n, row major) in place. False if singular.
+bool solveSpd(std::vector<double>& A, std::vector<double>& b, int n) {
+    // Gaussian elimination with partial pivoting (robust enough for the damped normal equations)
+    for (int c = 0; c < n; c++) {
+        int piv = c;
+        for (int r = c + 1; r < n; r++)
+            if (std::fabs(A[r * n + c]) > std::fabs(A[piv * n + c])) piv = r;
+        if (std::fabs(A[piv * n + c]) < 1e-14) return false;
+        if (piv != c) {
+            for (int k = 0; k < n; k++) std::swap(A[c * n + k], A[piv * n + k]);
+            std::swap(b[c], b[piv]);
+        }
+        for (int r = c + 1; r < n; r++) {
+            double f = A[r * n + c] / A[c * n + c];
+            if (f == 0) continue;
+            for (int k = c; k < n; k++) A[r * n + k] -= f * A[c * n + k];
+            b[r] -= f * b[c];
+        }
+    }
+    for (int c = n - 1; c >= 0; c--) {
+        double s = b[c];
+        for (int k = c + 1; k < n; k++) s -= A[c * n + k] * b[k];
+        b[c] = s / A[c * n + c];
+    }
+    return true;
+}
+
+// Numeric Jacobian of the residuals over the vars (m x n, row major), at x.
+void jacobian(Work& w, const std::set<int>* only, std::vector<double> x, const std::vector<double>& r0,
+              std::vector<double>& J) {
+    size_t m = r0.size(), n = x.size();
+    J.assign(m * n, 0.0);
+    std::vector<double> r;
+    for (size_t k = 0; k < n; k++) {
+        double h = 1e-6 * std::max(1.0, std::fabs(x[k]));
+        double old = x[k];
+        x[k] = old + h;
+        w.set(x);
+        allResiduals(w, only, r);
+        x[k] = old;
+        if (r.size() != m) continue;
+        for (size_t i = 0; i < m; i++) J[i * n + k] = (r[i] - r0[i]) / h;
+    }
+    w.set(x);
+}
+
+// Levenberg-Marquardt: minimise |r|^2 (+ the drag pull). Every step also pays mu |step|^2 (a "proximal" step),
+// which picks the smallest move among the many that fix the residuals: shapes the rules don't need to move stay
+// put, and slopes that are only measured approximately can't send a point flying. Returns the largest residual.
+double minimise(Work& w, const std::set<int>* only, std::vector<double>& x, double mu, int dragVar, V2 dragTo,
+                int iterations) {
+    std::vector<double> x0 = x;
+    size_t n = x.size();
+    const double dragW = 0.1;
+    auto cost = [&](const std::vector<double>& xx, std::vector<double>& r) {
+        w.set(xx);
+        allResiduals(w, only, r);
+        double c = 0;
+        for (double v : r) c += v * v;
+        for (size_t k = 0; k < n; k++) c += mu * (xx[k] - x0[k]) * (xx[k] - x0[k]);
+        if (dragVar >= 0) {
+            double dx = xx[dragVar] - dragTo.x, dy = xx[dragVar + 1] - dragTo.y;
+            c += dragW * dragW * (dx * dx + dy * dy);
+        }
+        return c;
+    };
+    std::vector<double> r, J, rTry;
+    double c = cost(x, r);
+    double lambda = 1e-3;
+    for (int it = 0; it < iterations; it++) {
+        double worst = 0;
+        for (double v : r) worst = std::max(worst, std::fabs(v));
+        bool dragDone = dragVar < 0 || (std::fabs(x[dragVar] - dragTo.x) < 1e-7 && std::fabs(x[dragVar + 1] - dragTo.y) < 1e-7);
+        if (worst < 1e-9 && dragDone) break;
+        x0 = x;  // each step starts from where the last one ended
+        c = cost(x, r);
+        jacobian(w, only, x, r, J);
+        size_t m = r.size();
+        // normal equations: (J'J + mu I + drag) d = -(J'r + mu (x - x0) + drag)
+        std::vector<double> A(n * n, 0.0), g(n, 0.0);
+        for (size_t i = 0; i < m; i++) {
+            const double* row = &J[i * n];
+            for (size_t a = 0; a < n; a++) {
+                if (row[a] == 0) continue;
+                g[a] += row[a] * r[i];
+                for (size_t b = 0; b < n; b++) A[a * n + b] += row[a] * row[b];
+            }
+        }
+        for (size_t k = 0; k < n; k++) { A[k * n + k] += mu; g[k] += mu * (x[k] - x0[k]); }
+        if (dragVar >= 0) {
+            for (int k = 0; k < 2; k++) {
+                int v = dragVar + k;
+                A[v * n + v] += dragW * dragW;
+                g[v] += dragW * dragW * (x[v] - (k == 0 ? dragTo.x : dragTo.y));
+            }
+        }
+        bool improved = false;
+        for (int tries = 0; tries < 12; tries++) {
+            std::vector<double> M = A, d(n);
+            for (size_t k = 0; k < n; k++) { M[k * n + k] += lambda * (A[k * n + k] + 1e-9); d[k] = -g[k]; }
+            if (!solveSpd(M, d, (int)n)) { lambda *= 10; continue; }
+            std::vector<double> xt = x;
+            for (size_t k = 0; k < n; k++) xt[k] += d[k];
+            double ct = cost(xt, rTry);
+            if (ct < c) {
+                x = xt; r = rTry; c = ct;
+                lambda = std::max(1e-12, lambda / 10);
+                improved = true;
+                break;
+            }
+            lambda *= 10;
+        }
+        if (!improved) break;
+    }
+    w.set(x);
+    allResiduals(w, only, r);
+    double worst = 0;
+    for (double v : r) worst = std::max(worst, std::fabs(v));
+    return worst;
+}
+
+// Which params of which shapes a set of refs touches (for picking the solver's variables).
+void touch(const Work& w, const SketchRef& r, std::set<std::pair<int, int>>& out) {
+    if (r.kind == RefKind::Origin || r.kind == RefKind::AxisX || r.kind == RefKind::AxisY) return;
+    int i;
+    const Shape* s = w.shape(r.shape, i);
+    if (!s) return;
+    if (s->type != ShapeType::Polyline) {
+        for (int k = 0; k < paramCount(*s); k++) out.insert({i, k});
+        return;
+    }
+    int n = polyCount(*s);
+    auto pt = [&](int p) { p = ((p % n) + n) % n; out.insert({i, 2 * p}); out.insert({i, 2 * p + 1}); };
+    if (r.kind == RefKind::Point) pt(r.index);
+    else if (r.kind == RefKind::Line) { pt(r.index); pt(r.index + 1); }
+    else if (r.kind == RefKind::Circle) { pt(r.index); pt(r.index + 1); out.insert({i, 2 * n + r.index}); }
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Public
+// ---------------------------------------------------------------------------
+bool solveSketchRules(Feature& sk, int dragShape, int dragPoint, Vector2 dragTo) {
+    if (sk.rules.empty() && dragShape < 0) return true;
+    Work w;
+    loadWork(w, sk);
+    // the variables: params the rules (and the involved shapes' own rules) reach
+    std::set<std::pair<int, int>> want;
+    std::set<int> involved;
+    for (const SketchRule& r : sk.rules)
+        for (const SketchRef& ref : r.refs) {
+            touch(w, ref, want);
+            if (ref.kind == RefKind::Point || ref.kind == RefKind::Line || ref.kind == RefKind::Circle) involved.insert(ref.shape);
+        }
+    if (dragShape >= 0) {
+        touch(w, {dragShape, RefKind::Point, dragPoint}, want);
+        involved.insert(dragShape);
+    }
+    for (size_t i = 0; i < sk.shapes.size(); i++) {
+        const Shape& s = sk.shapes[i];
+        if (!involved.count(s.id) || s.type != ShapeType::Polyline) continue;
+        int n = polyCount(s);
+        for (const SketchConstraint& c : s.cons) {  // the points the shape's own rules couple
+            for (int seg : {c.seg, c.seg2, c.seg - 1}) {
+                if (seg < 0 || seg >= segCount(s)) continue;
+                for (int p : {seg, (seg + 1) % n}) { want.insert({(int)i, 2 * p}); want.insert({(int)i, 2 * p + 1}); }
+                if (c.type == ConstraintType::Tangent) want.insert({(int)i, 2 * n + seg});
+            }
+        }
+    }
+    for (auto [i, k] : want)
+        if (paramMovable(sk.shapes[i], k)) w.vars.push_back({i, k});
+    if (w.vars.empty()) return true;
+
+    int dragVar = -1;
+    V2 target = {dragTo.x, dragTo.y};
+    if (dragShape >= 0) {
+        // drag a point: shapes other than polylines move as a whole when their key point is pulled,
+        // so pull the point through its own params with a small helper: find which vars it depends on
+        int si;
+        const Shape* s = w.shape(dragShape, si);
+        if (s && s->type == ShapeType::Polyline) {
+            for (size_t k = 0; k < w.vars.size(); k++)
+                if (w.vars[k].shape == si && w.vars[k].param == 2 * dragPoint) {
+                    if (k + 1 < w.vars.size() && w.vars[k + 1].param == 2 * dragPoint + 1) dragVar = (int)k;
+                    break;
+                }
+        } else if (s) {
+            // move the whole shape's position by the offset of its key point (sizes stay)
+            V2 now;
+            keyPoint(*s, w.P[si].data(), dragPoint, now);
+            V2 shift = target - now;
+            for (size_t k = 0; k < w.vars.size(); k++)
+                if (w.vars[k].shape == si && w.vars[k].param < 2) {
+                    if (w.vars[k].param == 0 && k + 1 < w.vars.size() && w.vars[k + 1].param == 1) {
+                        dragVar = (int)k;
+                        target = {w.P[si][0] + shift.x, w.P[si][1] + shift.y};
+                    }
+                    break;
+                }
+        }
+    }
+
+    std::vector<double> x = w.get();
+    double worst;
+    if (dragVar >= 0) {
+        minimise(w, &involved, x, 1e-3, dragVar, target, 40);
+        worst = minimise(w, &involved, x, 1e-3, -1, {}, 60);  // then make the rules exact again
+    } else {
+        worst = minimise(w, &involved, x, 1e-3, -1, {}, 80);
+    }
+    // write back
+    for (size_t k = 0; k < w.vars.size(); k++) {
+        std::string key;
+        Shape& s = sk.shapes[w.vars[k].shape];
+        if (float* f = paramSlot(s, w.vars[k].param, key)) *f = (float)x[k];
+    }
+    for (Shape& s : sk.shapes) {
+        if (s.type == ShapeType::Circle || s.type == ShapeType::Slot || s.type == ShapeType::Polygon) s.diameter = std::fabs(s.diameter);
+    }
+    return worst < 1e-3;
+}
+
+bool SketchFreedom::shapeFixed(int id) const {
+    return std::find(fixedShapes.begin(), fixedShapes.end(), id) != fixedShapes.end();
+}
+bool SketchFreedom::pointFixed(int id, int pt) const {
+    for (const auto& [sid, pts] : fixedPoints)
+        if (sid == id) return pt >= 0 && pt < (int)pts.size() && pts[pt];
+    return shapeFixed(id);
+}
+
+SketchFreedom sketchFreedom(const Feature& sk) {
+    SketchFreedom out;
+    Work w;
+    loadWork(w, sk);
+    for (size_t i = 0; i < sk.shapes.size(); i++)
+        for (int k = 0; k < paramCount(sk.shapes[i]); k++)
+            if (paramMovable(sk.shapes[i], k)) w.vars.push_back({(int)i, k});
+    size_t n = w.vars.size();
+    if (n > 400) return out;  // too big to check every frame
+    out.valid = true;
+    std::vector<double> x = w.get(), r, J;
+    allResiduals(w, nullptr, r);
+    size_t m = r.size();
+    jacobian(w, nullptr, x, r, J);
+    // reduced row echelon form of J, to find the free directions
+    std::vector<int> pivotCol;
+    size_t row = 0;
+    double scale = 0;
+    for (double v : J) scale = std::max(scale, std::fabs(v));
+    double tol = std::max(1e-9, scale * 1e-6);
+    std::vector<char> isPivot(n, 0);
+    for (size_t c = 0; c < n && row < m; c++) {
+        size_t piv = row;
+        for (size_t i = row + 1; i < m; i++)
+            if (std::fabs(J[i * n + c]) > std::fabs(J[piv * n + c])) piv = i;
+        if (std::fabs(J[piv * n + c]) < tol) continue;
+        if (piv != row)
+            for (size_t k = 0; k < n; k++) std::swap(J[row * n + k], J[piv * n + k]);
+        double d = J[row * n + c];
+        for (size_t k = 0; k < n; k++) J[row * n + k] /= d;
+        for (size_t i = 0; i < m; i++) {
+            if (i == row) continue;
+            double f = J[i * n + c];
+            if (f == 0) continue;
+            for (size_t k = 0; k < n; k++) J[i * n + k] -= f * J[row * n + k];
+        }
+        pivotCol.push_back((int)c);
+        isPivot[c] = 1;
+        row++;
+    }
+    out.dof = (int)(n - pivotCol.size());
+    // a var is fixed when no free direction moves it: free var -> moves; pivot var moves when its row
+    // has a (non-tiny) entry in a free column
+    std::vector<char> moves(n, 0);
+    for (size_t c = 0; c < n; c++)
+        if (!isPivot[c]) moves[c] = 1;
+    for (size_t i = 0; i < pivotCol.size(); i++)
+        for (size_t c = 0; c < n; c++)
+            if (!isPivot[c] && std::fabs(J[i * n + c]) > 1e-6) { moves[pivotCol[i]] = 1; break; }
+    std::map<std::pair<int, int>, bool> varMoves;
+    for (size_t k = 0; k < n; k++) varMoves[{w.vars[k].shape, w.vars[k].param}] = moves[k];
+    auto paramMoves = [&](int i, int k) {
+        auto it = varMoves.find({i, k});
+        return it != varMoves.end() && it->second;
+    };
+    for (size_t i = 0; i < sk.shapes.size(); i++) {
+        const Shape& s = sk.shapes[i];
+        if (s.type == ShapeType::Offset) continue;  // decided below, from its source
+        bool fixed = true;
+        for (int k = 0; k < paramCount(s); k++)
+            if (paramMoves((int)i, k)) fixed = false;
+        if (fixed) out.fixedShapes.push_back(s.id);
+        if (s.type == ShapeType::Polyline) {
+            std::vector<char> pts(s.pts.size());
+            for (size_t p = 0; p < s.pts.size(); p++) pts[p] = !paramMoves((int)i, 2 * (int)p) && !paramMoves((int)i, 2 * (int)p + 1);
+            out.fixedPoints.push_back({s.id, pts});
+        }
+    }
+    for (const Shape& s : sk.shapes)
+        if (s.type == ShapeType::Offset && out.shapeFixed(s.sourceShape)) out.fixedShapes.push_back(s.id);
+    return out;
+}
+
+bool refPoint(const Feature& sk, const SketchRef& r, Vector2& out) {
+    Work w;
+    loadWork(w, sk);
+    V2 p;
+    if (!w.point(r, p)) return false;
+    out = {(float)p.x, (float)p.y};
+    return true;
+}
+bool refLine(const Feature& sk, const SketchRef& r, Vector2& a, Vector2& b) {
+    Work w;
+    loadWork(w, sk);
+    V2 p, q;
+    if (!w.line(r, p, q)) return false;
+    a = {(float)p.x, (float)p.y};
+    b = {(float)q.x, (float)q.y};
+    return true;
+}
+bool refCircle(const Feature& sk, const SketchRef& r, Vector2& c, float& radius) {
+    Work w;
+    loadWork(w, sk);
+    V2 p;
+    double rad;
+    if (!w.circle(r, p, rad)) return false;
+    c = {(float)p.x, (float)p.y};
+    radius = (float)rad;
+    return true;
+}
+
+int ruleRefCount(RuleType t) {
+    switch (t) {
+    case RuleType::Fix: case RuleType::Diameter: case RuleType::Radius: return 1;
+    case RuleType::Symmetric: return 3;
+    default: return 2;
+    }
+}
+
+const char* ruleName(RuleType t) {
+    switch (t) {
+    case RuleType::Coincident:    return "Coincident";
+    case RuleType::PointOnLine:   return "Point on line";
+    case RuleType::PointOnCircle: return "Point on circle";
+    case RuleType::Midpoint:      return "Midpoint";
+    case RuleType::Horizontal:    return "Horizontal";
+    case RuleType::Vertical:      return "Vertical";
+    case RuleType::Parallel:      return "Parallel";
+    case RuleType::Perpendicular: return "Perpendicular";
+    case RuleType::Tangent:       return "Tangent";
+    case RuleType::Concentric:    return "Concentric";
+    case RuleType::Equal:         return "Equal";
+    case RuleType::Symmetric:     return "Symmetric";
+    case RuleType::Fix:           return "Fix";
+    case RuleType::Distance:      return "Distance";
+    case RuleType::HDistance:     return "Horizontal distance";
+    case RuleType::VDistance:     return "Vertical distance";
+    case RuleType::Angle:         return "Angle";
+    case RuleType::Diameter:      return "Diameter";
+    case RuleType::Radius:        return "Radius";
+    }
+    return "Rule";
+}
+
+const char* ruleGlyph(RuleType t) {
+    switch (t) {
+    case RuleType::Coincident:    return "\xE2\x97\x8F";  // filled dot
+    case RuleType::PointOnLine:   return "\xE2\x97\x8F";
+    case RuleType::PointOnCircle: return "\xE2\x97\x8F";
+    case RuleType::Midpoint:      return "M";
+    case RuleType::Horizontal:    return "H";
+    case RuleType::Vertical:      return "V";
+    case RuleType::Parallel:      return "//";
+    case RuleType::Perpendicular: return "\xE2\x8A\xA5";  // up tack
+    case RuleType::Tangent:       return "T";
+    case RuleType::Concentric:    return "\xE2\x97\x8E";  // bullseye
+    case RuleType::Equal:         return "=";
+    case RuleType::Symmetric:     return "[]";
+    case RuleType::Fix:           return "\xF0\x9F\x94\x92";
+    default:                      return "";
+    }
+}
+
+bool ruleHasValue(RuleType t) {
+    return t == RuleType::Distance || t == RuleType::HDistance || t == RuleType::VDistance || t == RuleType::Angle ||
+           t == RuleType::Diameter || t == RuleType::Radius;
+}
+
+bool ruleAccepts(RuleType t, const std::vector<SketchRef>& R) {
+    size_t n = R.size();
+    auto P = [&](size_t i) { return i < n && isPointRef(R[i]); };
+    auto L = [&](size_t i) { return i < n && isLineRef(R[i]); };
+    auto C = [&](size_t i) { return i < n && isCircleRef(R[i]); };
+    switch (t) {
+    case RuleType::Coincident:    return n == 2 && P(0) && P(1) && !(R[0] == R[1]);
+    case RuleType::Concentric:    return n == 2 && C(0) && (C(1) || P(1)) && !(R[0] == R[1]);
+    case RuleType::PointOnLine:   return n == 2 && P(0) && L(1);
+    case RuleType::PointOnCircle: return n == 2 && P(0) && C(1) && R[0].shape != R[1].shape;
+    case RuleType::Midpoint:      return n == 2 && P(0) && L(1);
+    case RuleType::Horizontal:
+    case RuleType::Vertical:      return (n == 1 && R[0].kind == RefKind::Line) || (n == 2 && P(0) && P(1) && !(R[0] == R[1]));
+    case RuleType::Parallel:
+    case RuleType::Perpendicular: return n == 2 && L(0) && L(1) && !(R[0] == R[1]);
+    case RuleType::Tangent:       return n == 2 && ((L(0) && C(1)) || (C(0) && L(1)) || (C(0) && C(1) && !(R[0] == R[1])));
+    case RuleType::Equal:         return n == 2 && ((L(0) && L(1)) || (C(0) && C(1))) && !(R[0] == R[1]);
+    case RuleType::Symmetric:     return n == 3 && P(0) && P(1) && L(2) && !(R[0] == R[1]);
+    case RuleType::Fix:           return n == 1 && R[0].kind == RefKind::Point;
+    case RuleType::Distance:
+        return (n == 1 && R[0].kind == RefKind::Line) || (n == 2 && P(0) && P(1) && !(R[0] == R[1])) ||
+               (n == 2 && P(0) && L(1)) || (n == 2 && L(0) && L(1) && !(R[0] == R[1]));
+    case RuleType::HDistance:
+    case RuleType::VDistance:     return (n == 1 && R[0].kind == RefKind::Line) || (n == 2 && P(0) && P(1) && !(R[0] == R[1]));
+    case RuleType::Angle:         return n == 2 && L(0) && L(1) && !(R[0] == R[1]);
+    case RuleType::Diameter:
+    case RuleType::Radius:        return n == 1 && C(0);
+    }
+    return false;
+}
+
+float ruleMeasure(const Feature& sk, const SketchRule& r) {
+    Work w;
+    loadWork(w, sk);
+    SketchRule probe = r;
+    probe.value = 0;
+    probe.flag = 1;
+    std::vector<double> out;
+    ruleResiduals(w, probe, out);
+    if (out.empty()) return 0;
+    double v = out[0];
+    if (r.type == RuleType::Angle) {
+        double scale = 1;
+        V2 a, b, a2, b2;
+        if (w.line(r.refs[0], a, b) && w.line(r.refs[1], a2, b2)) scale = std::max(1.0, (len(b - a) + len(b2 - a2)) / 2);
+        v = v / scale / kDeg;
+    }
+    return (float)v;
+}
+
+void dropRulesFor(Feature& sk, int shapeId) {
+    sk.rules.erase(std::remove_if(sk.rules.begin(), sk.rules.end(), [&](const SketchRule& r) {
+                       for (const SketchRef& ref : r.refs)
+                           if ((ref.kind == RefKind::Point || ref.kind == RefKind::Line || ref.kind == RefKind::Circle) && ref.shape == shapeId)
+                               return true;
+                       return false;
+                   }),
+                   sk.rules.end());
+}

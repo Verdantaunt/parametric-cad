@@ -1,5 +1,6 @@
 #include "Document.h"
 #include "SketchEdit.h"
+#include "SketchSolver.h"
 #include "MeshImport.h"
 #include "raymath.h"
 #include "TextOutline.h"
@@ -1097,6 +1098,10 @@ std::string applyParameters(Document& doc) {
                 first = f.name + ": its constraints can't all be met";
         }
         if (f.type == FeatureType::Sketch && !f.dims.empty()) applySketchDims(f);
+        if (f.type == FeatureType::Sketch && !f.rules.empty()) {
+            for (SketchRule& r : f.rules) apply(r.exprs, "value", r.value);
+            if (!solveSketchRules(f) && first.empty()) first = f.name + ": its rules can't all be met";
+        }
     }
     return first;
 }
@@ -1111,6 +1116,8 @@ std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std:
             visitNumbers(s, [&](const std::string& k, float& v) { if (&v == p) { found = &s.exprs; key = k; } });
             if (found) return found;
         }
+        for (SketchRule& r : f.rules)
+            if (&r.value == p) { key = "value"; return &r.exprs; }
     }
     return nullptr;
 }
@@ -1185,6 +1192,21 @@ std::string saveDocument(const Document& doc) {
                 json ds = json::array();
                 for (const SketchDim& d : f.dims) ds.push_back({d.shapeA, d.ptA, d.shapeB, d.ptB, d.dx, d.dy});
                 jf["dims"] = ds;
+            }
+            if (!f.rules.empty()) {
+                json rs = json::array();
+                for (const SketchRule& r : f.rules) {
+                    json refs = json::array();
+                    for (const SketchRef& ref : r.refs) refs.push_back({ref.shape, (int)ref.kind, ref.index});
+                    json jr = {{"t", (int)r.type}, {"r", refs}};
+                    if (r.value != 0) jr["v"] = r.value;
+                    if (r.flag != 0) jr["f"] = r.flag;
+                    if (r.type == RuleType::Fix) jr["at"] = vec2(r.at);
+                    if (!r.exprs.empty()) jr["e"] = r.exprs;
+                    if (r.labelOffset.x != 0 || r.labelOffset.y != 0) jr["lo"] = vec2(r.labelOffset);
+                    rs.push_back(jr);
+                }
+                jf["rules"] = rs;
             }
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
@@ -1375,6 +1397,18 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("dims"))
                     for (const json& jd : jf.at("dims"))
                         f.dims.push_back({jd[0].get<int>(), jd[1].get<int>(), jd[2].get<int>(), jd[3].get<int>(), jd[4].get<float>(), jd[5].get<float>()});
+                if (jf.contains("rules"))
+                    for (const json& jr : jf.at("rules")) {
+                        SketchRule r;
+                        r.type = (RuleType)jr.value("t", 0);
+                        for (const json& ref : jr.at("r")) r.refs.push_back({ref[0].get<int>(), (RefKind)ref[1].get<int>(), ref[2].get<int>()});
+                        r.value = jr.value("v", 0.0f);
+                        r.flag = jr.value("f", 0);
+                        if (jr.contains("at")) r.at = toVec2(jr.at("at"));
+                        if (jr.contains("e")) r.exprs = jr.at("e").get<std::map<std::string, std::string>>();
+                        if (jr.contains("lo")) r.labelOffset = toVec2(jr.at("lo"));
+                        f.rules.push_back(r);
+                    }
                 for (const json& js : jf.at("shapes")) {
                     Shape s;
                     s.id = js.at("id").get<int>();

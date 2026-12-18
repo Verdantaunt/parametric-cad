@@ -1,0 +1,50 @@
+#pragma once
+// The sketch solver: rules between shapes (coincident, tangent, concentric, distances, angles...) for a whole
+// sketch, solved together, plus a check of how much every shape can still move (its degrees of freedom).
+//
+// Rules point at things in the sketch with a SketchRef:
+//   Point  = key point `index` of shape `shape` (the same numbering as shapeKeyPoints: polyline points,
+//            rect corners 0..3 + centre 4, circle centre 0, slot ends 0/1, polygon corners + centre...)
+//   Line   = straight edge `index` of a shape (polyline segment, rect side, polygon side, slot centre line,
+//            ellipse axis 0 = long / 1 = short)
+//   Circle = circle `index` of a shape (circle, slot end 0/1, polygon's outer circle, gear pitch circle,
+//            the arc of polyline segment `index`)
+//   Origin, AxisX, AxisY = the sketch origin and its axes (they never move)
+// The numbers each shape is made of (points, sizes, turns) are what the solver moves. A number with a
+// formula stays as its formula says.
+
+#include "Document.h"
+#include <string>
+#include <vector>
+
+// A solve of one sketch. `dragShape`/`dragPoint` >= 0: that key point is pulled towards `dragTo`
+// (and everything that hangs on it follows). Returns false if the rules can't all be met (the sketch is then
+// left as close as the solver got).
+bool solveSketchRules(Feature& sketch, int dragShape = -1, int dragPoint = -1, Vector2 dragTo = {0, 0});
+
+// How free a sketch still is. Worked out from the rules, the shapes' own line rules and dimensions.
+struct SketchFreedom {
+    bool             valid = false;   // false when the sketch is too big to check
+    int              dof = 0;         // numbers that can still change without breaking a rule
+    std::vector<int> fixedShapes;     // ids of shapes that can't move or change at all ("fully constrained")
+    // for polylines: per shape id, which points can't move (1) - lines between two fixed points are fixed
+    std::vector<std::pair<int, std::vector<char>>> fixedPoints;
+    bool shapeFixed(int id) const;
+    bool pointFixed(int id, int pt) const;
+};
+SketchFreedom sketchFreedom(const Feature& sketch);
+
+// Resolve refs (for drawing and picking). False if the ref no longer exists.
+bool refPoint(const Feature& sketch, const SketchRef& r, Vector2& out);
+bool refLine(const Feature& sketch, const SketchRef& r, Vector2& a, Vector2& b);
+bool refCircle(const Feature& sketch, const SketchRef& r, Vector2& centre, float& radius);
+int  ruleRefCount(RuleType t);                   // 1..3 things the rule needs
+const char* ruleName(RuleType t);
+const char* ruleGlyph(RuleType t);               // short mark drawn next to the geometry
+bool ruleHasValue(RuleType t);                   // a dimension (distance, angle, diameter)
+// Can rule `t` take these refs (in this order)? Used by the rule tools while clicking.
+bool ruleAccepts(RuleType t, const std::vector<SketchRef>& refs);
+// The value a new dimension rule would get from the sketch as it is now.
+float ruleMeasure(const Feature& sketch, const SketchRule& r);
+// Remove rules that point at shape `id` (or at points/segments past its end).
+void dropRulesFor(Feature& sketch, int shapeId);

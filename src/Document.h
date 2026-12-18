@@ -51,6 +51,27 @@ struct SketchDim {
     float dx = 0, dy = 0;
 };
 
+// Rules between shapes of a sketch (solved together by SketchSolver.cpp). A SketchRef names a point, a straight
+// line or a circle of a shape, or the sketch origin / axes. See SketchSolver.h for the numbering.
+enum class RefKind { Point, Line, Circle, Origin, AxisX, AxisY };
+struct SketchRef {
+    int     shape = 0;
+    RefKind kind = RefKind::Point;
+    int     index = 0;
+    bool operator==(const SketchRef& o) const { return shape == o.shape && kind == o.kind && index == o.index; }
+};
+enum class RuleType { Coincident, PointOnLine, PointOnCircle, Midpoint, Horizontal, Vertical, Parallel, Perpendicular,
+                      Tangent, Concentric, Equal, Symmetric, Fix, Distance, HDistance, VDistance, Angle, Diameter, Radius };
+struct SketchRule {
+    RuleType               type = RuleType::Coincident;
+    std::vector<SketchRef> refs;
+    float                  value = 0;   // dimensions: the distance / angle (degrees) / diameter
+    int                    flag = 0;    // which way round (tangent: 1 = inside; H/V distance and angle: sign)
+    Vector2                at{};        // Fix: where the point is held
+    std::map<std::string, std::string> exprs;  // dimensions: "value" typed as a formula
+    Vector2                labelOffset{0, 0};  // where the dimension's number sits, from its default place
+};
+
 struct EdgeRef {
     Vector3 a{}, b{}, n1{}, n2{};
     bool    concave = false;  // inside corner: rounding adds material instead of cutting it
@@ -136,6 +157,7 @@ struct Feature {
     int                attachFeature = -1;  // sketch sits on an end face of this extrude...
     int                attachCap = 1;       // ...0 = the low end, 1 = the high end (moves with it)
     std::vector<SketchDim> dims;            // positions of shapes relative to each other
+    std::vector<SketchRule> rules;          // rules between shapes (SketchSolver.h)
     // Extrude / Revolve
     int   sketchId = -1;
     int   shapeId  = -1;
