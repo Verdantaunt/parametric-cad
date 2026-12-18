@@ -295,13 +295,13 @@ void App::drawStressPanel() {
 
     // force size and direction
     txt("Force", lx + 16, ly + 3, 15, col::text);
-    numberField(870, {cx, ly, 70, 24}, m_stressForce);
+    numberField(970, {cx, ly, 70, 24}, m_stressForce);
     m_stressForce = std::clamp(m_stressForce, 0.001f, 1e7f);
     txt("N", cx + 76, ly + 4, 15, col::subtle);
     txt("(" + num(m_stressForce / 9.81f, m_stressForce < 98 ? 1 : 0) + " kg)", cx + 92, ly + 4, 13, col::subtle);
     if (button({x + w - 110, ly, 100, 24}, kDirNames[m_stressDir])) m_stressDir = (m_stressDir + 1) % 6;
     if (CheckCollisionPointRec(mp, {x + w - 110, ly, 100, 24}))
-        setTip(9870, {x + w - 110, ly, 100, 24}, "Direction of the force", "Click to step through: push into the face,\npull it out, down, up, along X, along Z.");
+        setTip(9970, {x + w - 110, ly, 100, 24}, "Direction of the force", "Click to step through: push into the face,\npull it out, down, up, along X, along Z.");
     ly += rowH;
     // material
     txt("Material", lx + 16, ly + 3, 15, col::text);

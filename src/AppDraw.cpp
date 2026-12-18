@@ -2314,7 +2314,7 @@ void App::drawToolbar() {
         }
         groupEnd(g, "CHECK");
         g = groupStart();
-        if (tool(134, Icon::Stress, "Stress", "Stress study\nHold some faces still, push on others: the part is\ncoloured by how hard the material works, with the\nsafety factor (PLA, PETG, ABS or steel).", m_stressOpen, !m_build.empty || m_stressOpen))
+        if (tool(160, Icon::Stress, "Stress", "Stress study\nHold some faces still, push on others: the part is\ncoloured by how hard the material works, with the\nsafety factor (PLA, PETG, ABS or steel).", m_stressOpen, !m_build.empty || m_stressOpen))
             openStress(!m_stressOpen);
         groupEnd(g, "STRESS");
         g = groupStart();
