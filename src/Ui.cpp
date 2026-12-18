@@ -868,6 +868,12 @@ void icon(Icon which, Rectangle r, Color c) {
         p.fillCircle(12, 16, 1.4f);
         break;
     }
+    case Icon::Search: {
+        // a magnifying glass
+        p.circle(10, 10, 6);
+        p.line(14.5f, 14.5f, 20.5f, 20.5f);
+        break;
+    }
     case Icon::Combine: {
         // two overlapping boxes, the shared part in blue
         p.rect(3, 3, 12, 12);

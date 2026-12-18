@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.20.0
+
+- **Search commands.** Press `Ctrl+K` (or `S` when no sketch is open), or click the magnifier in the top bar, and
+  type part of a tool's name: *fillet*, *hinge*, *section*, *stl*... The list shows every tool that matches,
+  which tab it is on and its shortcut. `Enter` or a click runs it (it switches to the right tab for you).
+  Tools that can't be used right now are greyed out. In a sketch it finds the sketch tools.
+- **Undo list.** The small arrow next to Undo shows the last 20 changes by name ("Edit Sketch1", "Add Fillet2",
+  "Colours", "Parameters"...). Pick one to undo it and everything after it in one go; `Ctrl+Y` brings them back.
+
 ## v1.19.0
 
 Sketches now work like in real CAD: rules between shapes, dimensions that drive the geometry, and a colour that

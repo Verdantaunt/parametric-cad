@@ -552,6 +552,7 @@ bool App::mouseInViewport() const {
     if (ui::theme.floatingBrowser && CheckCollisionPointRec(m, m_browserRect)) return false;
     if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
     if (m_menuOpen >= 0) return false;  // a click closes the menu first
+    if (m_cmdOpen) return false;        // the command search is open
     if (m_exportOpen) return false;     // the export dialog waits for an answer
     if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
     if (m_historyOpen && CheckCollisionPointRec(m, m_historyRect)) return false;
@@ -3483,6 +3484,8 @@ void App::handleShortcuts() {
     bool fieldFocused = m_focusField >= 0;
 
     if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();  // fullscreen on/off
+    if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
+    if (commandKeys()) return;  // the search box takes the keyboard while it's open
     if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; m_historyOpen = false; return; }
     if (ctrl && IsKeyPressed(KEY_H)) { toggleHistory(); return; }
     if (m_historyOpen) {
@@ -3623,6 +3626,7 @@ void App::handleShortcuts() {
         else if (enter) finishSketch();
     } else {
         if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+        if (!ctrl && IsKeyPressed(KEY_S) && m_mode == Mode::Model) { openCommandSearch(true); return; }  // S: search commands
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
     }
     if (IsKeyPressed(KEY_K)) startSketch();

@@ -61,6 +61,16 @@ enum class Mode {
     Measure,
 };
 
+// Command search (AppCommands.cpp): a tool found by name, and where its button lives
+constexpr int kCtxSketch = 10, kCtxDrawing = 20;  // design tabs are 0..4
+struct CmdEntry {
+    int         id = 0;
+    ui::Icon    icon = ui::Icon::Select;
+    std::string label, tip, shortcut;
+    int         ctx = 0;
+    bool        enabled = true;
+};
+
 // The sketch rule tools (AppRules.cpp)
 enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicular, RkHorizVert, RkEqual,
                 RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCount };
@@ -516,6 +526,22 @@ private:
     void                   autoCoincide(Feature& sk, int shapeId);
     bool                   dragWithRules(Feature& sk, int shapeId, int point, Vector2 target);
     const char*            ruleHint() const;
+
+    // Command search and the undo list (AppCommands.cpp)
+    std::map<int, CmdEntry> m_cmdIndex;          // every ribbon tool seen so far, by id
+    bool                   m_cmdOpen = false, m_cmdIndexing = false, m_cmdIndexedAll = false;
+    std::string            m_cmdQuery;
+    int                    m_cmdSel = 0;
+    void                   recordCommand(int id, ui::Icon ic, const char* label, const char* tip, const std::string& shortcut, bool enabled, bool sketching);
+    void                   openCommandSearch(bool open);
+    void                   indexCommands();
+    std::vector<CmdEntry>  commandMatches() const;
+    void                   runCommand(const CmdEntry& e);
+    bool                   commandKeys();
+    void                   drawCommandSearch();
+    std::string            describeChange(const Document& before, const Document& after) const;
+    void                   openUndoList(float x);
+    void                   undoSteps(int steps);
     int             pickBody() const;      // the body under the mouse, -1 = none
     void            updateBoxSelect();
     void            finishBoxSelect(Vector2 end);

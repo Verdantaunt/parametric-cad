@@ -831,7 +831,7 @@ void App::drawKeysPanel() {
         {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save as)"}, {"Ctrl+O / Ctrl+N", "Open / new"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
-        {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
+        {"Ctrl+K", "Search commands"}, {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"O", "Slot"}, {"P", "Polygon"},
         {"T", "Text"}, {"J", "Project a face"}, {"D", "Fillet a corner"}, {"Y", "Trim"}, {"U", "Extend"},
@@ -1633,6 +1633,7 @@ void App::drawMeasure() {
 // Top: dark app bar, tabs, ribbon with grouped tools
 // ---------------------------------------------------------------------------
 void App::setTip(int id, Rectangle r, const char* title, const char* body) {
+    if (m_cmdIndexing) return;
     m_tipId    = id;
     m_tipRect  = r;
     m_tipTitle = title;
@@ -1640,6 +1641,7 @@ void App::setTip(int id, Rectangle r, const char* title, const char* body) {
 }
 
 bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const char* tip, bool active, bool enabled) {
+    if (m_cmdIndexing) return false;  // the command search is only reading the button list
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
     // Flat until hovered (raised) or active (sunken), like a classic toolbar
@@ -1766,7 +1768,27 @@ void App::drawToolbar() {
     DrawLine((int)x + 3, 10, (int)x + 3, kAppBarH - 10, col::ribbonLine);
     x += 8;
     if (quick(5, Icon::Undo, "Undo  (Ctrl+Z)", !m_undo.empty())) undo();
+    {
+        // a small arrow next to Undo: the last steps by name, to jump back several at once
+        Rectangle r = {x - 2, 5, 12, 26};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        if (hover) DrawRectangleRec(r, col::appBarHover);
+        float cx = r.x + 2, cy = r.y + 12;
+        DrawTriangle({cx, cy}, {cx + 4, cy + 5}, {cx + 8, cy}, m_undo.empty() ? col::appBarFaint : col::appBarText);
+        if (hover) setTip(13, r, "Undo list", "The last changes by name: pick one to undo it\nand everything after it.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            openUndoList(r.x - 30);
+        }
+        x += 12;
+    }
     if (quick(6, Icon::Redo, "Redo  (Ctrl+Y)", !m_redo.empty())) redo();
+    if (quick(14, Icon::Search, "Search commands  (Ctrl+K)\nType part of a tool's name and run it,\nwhatever tab its button is on.")) openCommandSearch(!m_cmdOpen);
+    if (m_menuPick > 6000 && m_menuPick <= 6300) {  // undo list
+        int steps = m_menuPick - 6000;
+        m_menuPick = -1;
+        undoSteps(steps);
+    }
 
     // Document tab, like a browser tab
     {
@@ -2020,6 +2042,7 @@ void App::drawToolbar() {
         size_t o = first.rfind('('), c = first.rfind(')');
         if (o != std::string::npos && c != std::string::npos && c > o) sc = first.substr(o + 1, c - o - 1);
         items.push_back({id, ic, label, sc, enabled, active});
+        recordCommand(id, ic, label, tip, sc, enabled, sketching);
         // Icon with a small caption underneath; wide enough for the caption
         float bw = std::max(44.0f, textWidth(label, 11) + 10);
         bool r = iconButton(id, {x, ry + 2, bw, bh}, (int)ic, label, tip, active, enabled);
@@ -2033,6 +2056,12 @@ void App::drawToolbar() {
     // A tool that is only in its group's drop-down list (no button on the ribbon).
     auto listTool = [&](int id, Icon ic, const char* label, bool active, bool enabled = true) {
         items.push_back({id, ic, label, "", enabled, active});
+        {
+            std::string l = label, sc;  // "Project a face  (J)": the shortcut in brackets at the end
+            size_t o = l.rfind('('), c = l.rfind(')');
+            if (o != std::string::npos && c == l.size() - 1 && c - o <= 9) sc = l.substr(o + 1, c - o - 1);
+            recordCommand(id, ic, label, "", sc, enabled, sketching);
+        }
         if (m_menuPick == id) {
             m_menuPick = -1;
             return enabled;
@@ -2141,6 +2170,7 @@ void App::drawToolbar() {
             float gx = x;
             auto miniTool = [&](int id, Icon ic, const char* label, const char* tip, bool active) {
                 items.push_back({id, ic, label, "", true, active});
+                recordCommand(id, ic, label, tip, "", true, sketching);
                 Rectangle r = {gx + (mini / 2) * 25.0f, ry + 2 + (mini % 2) * 24.0f, 24, 22};
                 mini++;
                 x = std::max(x, r.x + r.width + 1);
@@ -2835,7 +2865,7 @@ void App::drawMenu() {
     if (IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }
     const float rowH = 30, w = 250;
     float h = m_menuItems.size() * rowH + 8;
-    Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 || m_menuOpen == 92 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
+    Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 || m_menuOpen == 92 || m_menuOpen == 95 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
     if (m_menuOpen == 93) {  // right-click menu: at the mouse, kept on screen
         r.y = m_ctxPos.y;
         if (r.y + h > ui::screenH() - 4) r.y = std::max((float)kToolbarH, ui::screenH() - 4 - h);
@@ -4495,6 +4525,7 @@ void App::draw() {
         drawKeysPanel();
         drawSettingsPanel();
         drawHistoryPanel();
+        drawCommandSearch();
         drawMenu();
         drawTooltip();
         EndDrawing();
@@ -4917,6 +4948,7 @@ void App::draw() {
     drawKeysPanel();
     drawSettingsPanel();
     drawHistoryPanel();
+    drawCommandSearch();
     drawMenu();
     drawTooltip();
     EndDrawing();
