@@ -41,15 +41,29 @@ jobs:
             fi
           done
 
-  check:
+  notes:
     if: ${{ !inputs.notes_only }}
-    uses: ./.github/workflows/check.yml
-
-  windows-exe:
-    if: ${{ !inputs.notes_only }}
-    needs: check   # no release if the self-check fails
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release notes exist
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: scripts/release-notes.sh "$VERSION"
+
+  check:   # Linux self-check, then the exe is built and tested on Windows (check.yml + windows.yml)
+    if: ${{ !inputs.notes_only }}
+    needs: notes
+    uses: ./.github/workflows/check.yml
+    with:
+      version: ${{ inputs.version || github.ref_name }}
+
+  publish:
+    if: ${{ !inputs.notes_only }}
+    needs: check   # no release if the self-check fails on Linux or Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -58,31 +72,10 @@ jobs:
           VERSION: ${{ inputs.version || github.ref_name }}
         run: scripts/release-notes.sh "$VERSION" > notes.md
 
-      - name: Install MinGW-w64 (Windows cross-compiler)
-        timeout-minutes: 15
-        run: |
-          # the Ubuntu mirrors sometimes hang or fail: try a few times before giving up
-          for try in 1 2 3 4; do
-            if timeout 240 sudo apt-get -o Acquire::Retries=3 update && \
-               timeout 300 sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends mingw-w64; then
-              exit 0
-            fi
-            echo "apt failed (try $try), waiting before the next try"
-            sleep $((try * 15))
-          done
-          exit 1
-
-      - name: Build
-        env:
-          VERSION: ${{ inputs.version || github.ref_name }}
-        run: |
-          cmake -S . -B build-win \
-            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DPCAD_VERSION="$VERSION" \
-            -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++ -mwindows"
-          cmake --build build-win -j4
-          x86_64-w64-mingw32-strip build-win/ParametricCAD.exe
+      - uses: actions/download-artifact@v4
+        with:
+          name: ParametricCAD-exe
+          path: build-win
 
       - name: Publish release
         env:

@@ -1,12 +1,18 @@
 # Builds the program on Linux and runs its self-check (ParametricCAD --check) on every push and pull request.
 # The check builds the example parts in src/Demos.cpp and fails if a feature breaks, a part leaks
 # (is not watertight) or a volume differs from tests/expected.txt.
+# The windows job builds the real .exe and runs it on a Windows machine (see windows.yml).
 name: Check
 
 on:
   push:
   pull_request:
   workflow_call:
+    inputs:
+      version:
+        description: "Version baked into the Windows exe"
+        type: string
+        default: ""
 
 jobs:
   check:
@@ -31,3 +37,9 @@ jobs:
         run: |
           shopt -s nullglob   # tests/models may be empty
           ./build/ParametricCAD --check tests/models/*.pcad
+
+  windows:   # pull requests and releases only (Windows minutes cost double)
+    if: ${{ github.event_name != 'push' || startsWith(github.ref, 'refs/tags/') }}
+    uses: ./.github/workflows/windows.yml
+    with:
+      version: ${{ inputs.version || '' }}

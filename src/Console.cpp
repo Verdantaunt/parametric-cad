@@ -7,6 +7,9 @@
 #include <cstdio>
 
 void attachParentConsole() {
+    // Output already goes somewhere (redirected to a file or pipe, as in CI): keep it there.
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN) return;
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {
         std::freopen("CONOUT$", "w", stdout);
         std::freopen("CONOUT$", "w", stderr);

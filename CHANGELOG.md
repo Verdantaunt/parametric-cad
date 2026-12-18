@@ -33,6 +33,12 @@ tells you when a sketch is fully defined.
   parameters and the whole plate, holes included, follows.
 - The old X/Y position dimension is still there: CONSTRAIN list > *Position*. *Import* and *Project* moved into the
   CREATE list so the ribbon still fits on a 1280 pixel wide screen.
+## v1.18.2
+
+- Every release is now tested on a real Windows PC before it is published: the self-check runs there, and the
+  program has to open, build an example and save a screenshot. Crashes that only happen on Windows are caught
+  before you download.
+- `ParametricCAD.exe --check > out.txt` now writes the self-check results to the file instead of the console.
 
 ## v1.18.1
 
