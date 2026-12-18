@@ -2048,8 +2048,9 @@ int checkComponents() {
     fs::copy_file(fs::u8path(partFile), moved / "parts" / "bracket.pcad", ec);
     Document movedAsm = back;
     movedAsm.features[0].linkPath = "/nowhere/bracket.pcad";
-    want(componentFile(movedAsm.features[0], (moved / "assembly.pcad").u8string()) == (moved / "parts" / "bracket.pcad").u8string(),
-         "found by its relative path after the folder moved");
+    std::string found = componentFile(movedAsm.features[0], (moved / "assembly.pcad").u8string());
+    want(fs::equivalent(fs::u8path(found), moved / "parts" / "bracket.pcad", ec) && found.find("/nowhere") == std::string::npos,
+         "found by its relative path after the folder moved (" + found + ")");
 
     // a design that holds itself (through another one): an error, no endless loop
     Document loopA, loopB;
