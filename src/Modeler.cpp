@@ -1,6 +1,7 @@
 #include "Modeler.h"
 #include "MeshImport.h"
 #include "Motion.h"
+#include "SheetMetal.h"
 #include "raymath.h"
 
 #include <manifold/cross_section.h>
@@ -2145,6 +2146,25 @@ BuildResult buildModel(const Document& original) {
             solids[f.id] = {cut, true};
             if (!fillers.empty()) part = part + fill;
             if (!cutters.empty()) part = part - cut;
+            continue;
+        }
+        if (f.type == FeatureType::Flange || f.type == FeatureType::Bend) {
+            // built together with its sheet (below), which also reports what is wrong with it
+            int sx = doc.indexOf(f.sourceId);
+            if (sx < 0 || sx > (int)i || doc.features[sx].type != FeatureType::SheetMetal) r.errors[i] = "Its sheet is missing";
+            else if (doc.features[sx].suppressed) r.errors[i] = "Its sheet is switched off";
+            continue;
+        }
+        if (f.type == FeatureType::SheetMetal) {
+            sheet::Layout L;
+            std::string err;
+            if (!sheet::layout(doc, f.id, L, err)) { r.errors[i] = err; continue; }
+            for (auto& [id, e] : L.errors)
+                if (int k = doc.indexOf(id); k >= 0) r.errors[k] = e;
+            Manifold m = sheet::solid(L, f.sheetFlat);
+            if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) { r.errors[i] = "Could not make the sheet"; continue; }
+            solids[f.id] = {m, false};
+            part = part + m;
             continue;
         }
         int si = doc.indexOf(f.sketchId);
