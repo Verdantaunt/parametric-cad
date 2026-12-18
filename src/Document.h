@@ -300,9 +300,16 @@ struct DrawingSheet {
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y; }
 };
 
+// A variant (design table row): a named set of parameter values, like S / M / L of the same part.
+struct Variant {
+    std::string                        name;
+    std::map<std::string, std::string> values;  // parameter name -> its value or formula in this variant
+};
+
 struct Document {
     std::vector<Feature> features;
     std::vector<Param>   params;
+    std::vector<Variant> variants;   // the design table (Parameters panel)
     int                  nextId = 1;
     Color                color{0, 0, 0, 0};  // the part's colour; alpha 0 = the theme's grey
     std::map<int, std::string> bodyNames;    // names given to bodies ("" / missing = BodyN)
@@ -352,6 +359,11 @@ void applyHolePreset(Feature& f, int screw, int kind);
 // Parameters and formulas: evaluate params, then put every formula's result into its number.
 // Returns the first problem found (empty if all fine).
 std::string applyParameters(Document& doc);
+// Variants: the current parameter values as a new variant; switch to one (sets the parameters, run
+// applyParameters after); which variant the parameters match right now (-1 = none).
+Variant captureVariant(const Document& doc, const std::string& name);
+void    useVariant(Document& doc, int index);
+int     currentVariant(const Document& doc);
 bool        evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error);
 // Find which formula slot a number field edits (owner's formula map + key), by the number's address.
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);

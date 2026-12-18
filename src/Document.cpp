@@ -1285,6 +1285,11 @@ std::string saveDocument(const Document& doc) {
     json params = json::array();
     for (const Param& p : doc.params) params.push_back({{"name", p.name}, {"expr", p.expr}});
     root["params"] = params;
+    if (!doc.variants.empty()) {
+        json vs = json::array();
+        for (const Variant& v : doc.variants) vs.push_back({{"name", v.name}, {"values", v.values}});
+        root["variants"] = vs;
+    }
     if (!doc.fonts.empty()) root["fonts"] = doc.fonts;
     if (doc.color.a) root["color"] = {doc.color.r, doc.color.g, doc.color.b};
     if (!doc.bodyNames.empty()) {
@@ -1371,6 +1376,13 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 p.name = jp.value("name", "");
                 p.expr = jp.value("expr", "0");
                 d.params.push_back(p);
+            }
+        if (root.contains("variants"))
+            for (const json& jv : root.at("variants")) {
+                Variant v;
+                v.name = jv.value("name", "");
+                if (jv.contains("values")) v.values = jv.at("values").get<std::map<std::string, std::string>>();
+                d.variants.push_back(v);
             }
         for (const json& jf : root.at("features")) {
             Feature f;
@@ -1838,4 +1850,36 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
         doc.features.push_back(f);
     }
     return f.id;
+}
+
+// ---------------------------------------------------------------------------
+// Variants (design table)
+// ---------------------------------------------------------------------------
+Variant captureVariant(const Document& doc, const std::string& name) {
+    Variant v;
+    v.name = name;
+    for (const Param& p : doc.params) v.values[p.name] = p.expr;
+    return v;
+}
+
+void useVariant(Document& doc, int index) {
+    if (index < 0 || index >= (int)doc.variants.size()) return;
+    for (Param& p : doc.params) {  // parameters the variant doesn't name keep their value
+        auto it = doc.variants[index].values.find(p.name);
+        if (it != doc.variants[index].values.end()) p.expr = it->second;
+    }
+}
+
+int currentVariant(const Document& doc) {
+    for (size_t i = 0; i < doc.variants.size(); i++) {
+        bool same = true, any = false;
+        for (const Param& p : doc.params) {
+            auto it = doc.variants[i].values.find(p.name);
+            if (it == doc.variants[i].values.end()) continue;
+            any = true;
+            if (it->second != p.expr) { same = false; break; }
+        }
+        if (same && any) return (int)i;
+    }
+    return -1;
 }

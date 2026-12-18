@@ -168,6 +168,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--drawing")) m_drawingWs = true;  // start in the DRAWING workspace
         else if (!std::strcmp(argv[i], "--drawing-export") && i + 1 < argc) m_scriptDrawing = argv[++i];  // tests: write the drawing (.pdf/.dxf)
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
+        else if (!std::strcmp(argv[i], "--variant") && i + 1 < argc) m_scriptVariant = std::atoi(argv[++i]) - 1;  // tests
         else if (!std::strcmp(argv[i], "--component") && i + 1 < argc) m_scriptComponent = argv[++i];  // tests: insert a design
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) m_scriptTrace = argv[++i];
@@ -296,6 +297,10 @@ void App::run() {
         }
         updateUpdater();
         if (m_autosaveOn && GetTime() - m_lastAutosave > 60.0 * std::max(1, m_autosaveMinutes)) autosave();
+        if (m_scriptVariant >= 0 && m_frame == 1) {  // testing: switch to a variant
+            switchVariant(m_scriptVariant);
+            m_scriptVariant = -1;
+        }
         if (!m_scriptComponent.empty() && m_frame == 1) {  // testing: insert a design as a linked component
             insertComponent(m_scriptComponent);
             m_scriptComponent.clear();
@@ -1027,6 +1032,47 @@ void App::exportStlPerBody(const std::string& given) {
         if (writeStl(path + "_Body" + std::to_string(m_build.bodyIds[i]) + ".stl", tris)) written++;
     }
     message("Exported " + std::to_string(written) + " STL file(s): " + path + "_Body1.stl ...");
+}
+
+// Variants (design table): switch the parameters to a saved set, and export every variant at once.
+void App::switchVariant(int index) {
+    if (index < 0 || index >= (int)m_doc.variants.size()) return;
+    beginChange();
+    useVariant(m_doc, index);
+    m_lastVariant = index;
+    m_dirty = true;
+    rebuild();
+    message("Variant " + m_doc.variants[index].name + (m_paramError.empty() ? "" : ": " + m_paramError));
+}
+
+void App::exportVariants(const std::string& given) {
+    if (m_doc.variants.empty()) { message("No variants yet: save the parameters as a variant first"); return; }
+    std::string def = "part.stl";
+    if (!m_path.empty()) {
+        size_t slash = m_path.find_last_of("/\\");
+        std::string name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
+        size_t dot = name.find_last_of('.');
+        def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".stl";
+    }
+    std::string path = given.empty() ? saveFileDialog("STL files (one per variant)", "stl", def) : given;
+    if (path.empty()) return;
+    if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
+    int written = 0;
+    std::string problems;
+    for (size_t i = 0; i < m_doc.variants.size(); i++) {
+        Document d = m_doc;
+        useVariant(d, (int)i);
+        std::string err = applyParameters(d);
+        BuildResult b = buildModel(d);
+        std::string name;  // the variant's name, safe for a file name
+        for (char ch : m_doc.variants[i].name) name += std::isalnum((unsigned char)ch) || ch == '-' || ch == '_' ? ch : '_';
+        if (name.empty()) name = std::to_string(i + 1);
+        if (b.tris.empty()) { problems += (problems.empty() ? "" : ", ") + m_doc.variants[i].name; continue; }
+        if (writeStl(path + "_" + name + ".stl", b.tris)) written++;
+    }
+    std::string msg = "Exported " + std::to_string(written) + " STL file(s): " + path + "_<variant>.stl";
+    if (!problems.empty()) msg += ". Nothing to export for: " + problems;
+    message(msg);
 }
 
 // All bodies set down side by side in one STL, so a box and its lid (or a hinge's leaves) go on the
@@ -2716,6 +2762,13 @@ void App::renameParameter(const std::string& from, const std::string& to) {
         for (auto& [k, e] : f.exprs) e = replaceName(e, from, to);
         for (Shape& s : f.shapes)
             for (auto& [k, e] : s.exprs) e = replaceName(e, from, to);
+        for (SketchRule& r : f.rules)
+            for (auto& [k, e] : r.exprs) e = replaceName(e, from, to);
+    }
+    for (Variant& v : m_doc.variants) {  // the design table: same column under its new name
+        for (auto& [k, e] : v.values) e = replaceName(e, from, to);
+        auto it = v.values.find(from);
+        if (it != v.values.end()) { std::string e = it->second; v.values.erase(it); v.values[to] = e; }
     }
 }
 

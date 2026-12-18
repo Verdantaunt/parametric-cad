@@ -860,6 +860,10 @@ Document makeDemo(int n) {
         doc.params.push_back({"arm", "18", 0, ""});
         doc.params.push_back({"foot", "16", 0, ""});
         doc.params.push_back({"hole", "6", 0, ""});
+        // the design table: three sizes of the same bracket (Parameters panel, Use)
+        doc.variants.push_back({"S", {{"length", "50"}, {"height", "32"}, {"arm", "14"}, {"foot", "12"}, {"hole", "4"}}});
+        doc.variants.push_back({"M", {{"length", "70"}, {"height", "45"}, {"arm", "18"}, {"foot", "16"}, {"hole", "6"}}});
+        doc.variants.push_back({"L", {{"length", "100"}, {"height", "64"}, {"arm", "26"}, {"foot", "22"}, {"hole", "8"}}});
         Feature s1;
         s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
         s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;

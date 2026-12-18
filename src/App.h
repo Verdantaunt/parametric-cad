@@ -108,6 +108,8 @@ private:
     void saveDocument(bool saveAs);
     void exportStl();
     void exportStlPerBody(const std::string& path = "");
+    void exportVariants(const std::string& path = "");   // one STL per design-table variant
+    void switchVariant(int index);
     void export3mf();
     void exportPicture();                          // asks for a file, the picture is made at the next frame
     bool renderPicture(const std::string& path);   // the part as it is in view, without the panels, as PNG
@@ -245,6 +247,8 @@ private:
     BuildResult           m_build;
     std::string           m_scriptMesh;  // --mesh: import this mesh at start
     std::string           m_scriptComponent;  // --component: insert this design at start
+    int                   m_scriptVariant = -1;  // --variant N: switch to variant N at start (tests)
+    int                   m_lastVariant = -1;    // the variant picked last (for "Update")
     std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
     std::string           m_scriptTrace;  // --trace: trace this picture into a new sketch at start
     std::string           m_scriptCanvas;  // --canvas: put this picture on a new sketch at start

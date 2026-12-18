@@ -265,6 +265,7 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 - [x] v1.19: sketch solver: rules between shapes, driving dimensions, fully constrained colour
 - [x] v1.20: search commands (Ctrl+K), undo list
 - [x] v1.21: linked components (insert another design, updates when it changes)
+- [x] v1.22: variants / design table (S/M/L of one part, export them all)
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 

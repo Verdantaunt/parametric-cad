@@ -1986,6 +1986,52 @@ int checkSketchSolver() {
 }
 
 // Components: a design inserted into another one, linked. Same volume as the part itself; when the part's
+// Variants (design table): switching sets the parameters and the part follows; saved with the design;
+// the current variant is recognised; renaming a parameter renames its column.
+int checkVariants() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto volumeOf = [](Document d) {
+        applyParameters(d);
+        double v = 0;
+        for (const BodyStats& b : bodyStats(buildModel(d))) v += b.volume;
+        return v;
+    };
+    Document doc = makeDemo(37);
+    want(doc.variants.size() == 3 && currentVariant(doc) == 1, "demo 37 starts on variant M");
+    double vm = volumeOf(doc);
+    Document s = doc, l = doc;
+    useVariant(s, 0);
+    useVariant(l, 2);
+    double vs = volumeOf(s), vl = volumeOf(l);
+    want(currentVariant(s) == 0 && currentVariant(l) == 2, "switched variant recognised");
+    want(vs > 1 && vs < vm && vm < vl, "S < M < L: " + std::to_string(vs) + " " + std::to_string(vm) + " " + std::to_string(vl));
+    {
+        Document t = s;
+        std::string err = applyParameters(t);
+        want(err.empty(), "variant S solves (" + err + ")");
+    }
+    Document back;
+    std::string err;
+    want(loadDocument(saveDocument(l), back, err) && back.variants.size() == 3 && back.variants[2].name == "L" &&
+         back.variants[2].values.at("length") == "100" && currentVariant(back) == 2, "variants saved and opened again");
+    // a parameter changed by hand: no variant matches until it is saved again
+    back.params[0].expr = "77";
+    want(currentVariant(back) == -1, "changed value matches no variant");
+    back.variants.push_back(captureVariant(back, "Custom"));
+    want(currentVariant(back) == 3 && back.variants[3].values.at("length") == "77", "captured variant");
+    // a variant that leaves a parameter out keeps that parameter as it is
+    Document part = doc;
+    part.variants.push_back({"long", {{"length", "90"}}});
+    useVariant(part, 3);
+    want(part.params[0].expr == "90" && part.params[1].expr == "45", "partial variant only sets its own values");
+    bool ok = bad.empty();
+    std::string why;
+    for (const std::string& b : bad) why += (why.empty() ? "" : "; ") + b;
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "variants", ok ? "S/M/L switch, save, match, capture, partial" : why.c_str());
+    return ok ? 0 : 1;
+}
+
 // file changes the copy follows; a design that holds itself gives an error instead of looping.
 int checkComponents() {
     namespace fs = std::filesystem;
@@ -2205,6 +2251,7 @@ int runCheck(int argc, char** argv) {
     failures += checkAngleRule();
     failures += checkSketchSolver();
     failures += checkComponents();
+    failures += checkVariants();
     failures += checkEndScale();
     failures += checkWrap();
     failures += checkStar();

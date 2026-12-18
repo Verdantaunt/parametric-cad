@@ -4149,6 +4149,69 @@ void App::drawPropertiesBody(float x) {
             m_fieldUndoTaken = true;
         }
         if (!m_paramError.empty()) panelText(("Problem: " + m_paramError).c_str(), kError);
+        // Variants: the design table. Each row is a named set of these values (S / M / L...).
+        m_panelY += 6;
+        DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
+        m_panelY += 6;
+        panelText("VARIANTS (design table)", kText);
+        int cur = currentVariant(m_doc);
+        int dropVar = -1;
+        for (size_t i = 0; i < m_doc.variants.size(); i++) {
+            Variant& v = m_doc.variants[i];
+            bool on = cur == (int)i;
+            Rectangle mark = {m_panelX, m_panelY + 2, 4, 20};
+            if (on) DrawRectangleRec(mark, kAccent);
+            std::string name = v.name;
+            float useW = 46, nameW = m_panelW - useW - 40;
+            if (textField(1200 + (int)i, {m_panelX + 8, m_panelY, nameW, 24}, name) && name != v.name) {
+                if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                v.name = name;
+                m_dirty = true;
+            }
+            std::string sum;  // what it sets, for the tip
+            for (const Param& p : m_doc.params) {
+                auto it = v.values.find(p.name);
+                if (it != v.values.end()) sum += (sum.empty() ? "" : "\n") + p.name + " = " + it->second;
+            }
+            Rectangle useR = {m_panelX + 12 + nameW, m_panelY, useW, 24};
+            if (button(useR, on ? "On" : "Use", on)) switchVariant((int)i);
+            if (CheckCollisionPointRec(GetMousePosition(), useR)) setTip(1400 + (int)i, useR, ("Variant " + v.name).c_str(), sum.c_str());
+            Rectangle del = {m_panelX + m_panelW - 20, m_panelY + 2, 20, 20};
+            bool hv = CheckCollisionPointRec(GetMousePosition(), del);
+            icon(Icon::Delete, del, hv ? col::error : col::subtle);
+            if (hv) setTip(1300 + (int)i, del, "Delete variant", nullptr);
+            if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { dropVar = (int)i; m_mouseUsed = true; }
+            m_panelY += 28;
+        }
+        if (dropVar >= 0) {
+            beginChange();
+            m_doc.variants.erase(m_doc.variants.begin() + dropVar);
+            if (m_lastVariant >= dropVar) m_lastVariant--;
+            m_focusField = -1;
+            m_dirty = true;
+        }
+        if (m_doc.variants.empty())
+            panelText("Save the values above as a variant, change them, save again: then switch between sizes with one click and export them all.", kSubtle);
+        if (!m_doc.params.empty() && panelButton("Save values as new variant")) {
+            beginChange();
+            static const char* sizes[] = {"S", "M", "L", "XL"};
+            size_t n = m_doc.variants.size();
+            std::string nm = n < 4 ? sizes[n] : "Variant " + std::to_string(n + 1);
+            m_doc.variants.push_back(captureVariant(m_doc, nm));
+            m_lastVariant = (int)n;
+            m_dirty = true;
+            message("Saved the parameters as variant " + nm + " (click its name to rename it)");
+        }
+        if (cur < 0 && m_lastVariant >= 0 && m_lastVariant < (int)m_doc.variants.size()) {
+            std::string up = "Update " + m_doc.variants[m_lastVariant].name + " with these values";
+            if (panelButton(up.c_str())) {
+                beginChange();
+                std::string nm = m_doc.variants[m_lastVariant].name;
+                m_doc.variants[m_lastVariant] = captureVariant(m_doc, nm);
+                m_dirty = true;
+            }
+        }
+        if (m_doc.variants.size() > 1 && panelButton("Export STL of every variant")) exportVariants();
         if (panelButton("Done")) enterModel();
         break;
     }

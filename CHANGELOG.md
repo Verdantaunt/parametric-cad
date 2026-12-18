@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.22.0
+
+- **Variants (design table).** In the Parameters panel, *Save values as new variant* stores the current
+  parameter values under a name (S, M, L... click the name to change it). Change the values, save again, and
+  you have a family of sizes of the same part. *Use* switches between them with one click and the part rebuilds.
+- *Export STL of every variant* writes one STL per variant in one go (`part_S.stl`, `part_M.stl`, ...).
+- The variant you are on is marked. Change a value by hand and *Update S with these values* stores it.
+- Hover *Use* to see what a variant sets. Variants are saved in the design. Renaming a parameter keeps its
+  values in every variant (and in sketch dimensions, which forgot to follow before).
+- The example *L plate held by sketch rules* now comes in S, M and L.
+
 ## v1.21.0
 
 - **Linked components.** Insert another design (.pcad) into this one as a body: ASSEMBLE tab, *Component*
