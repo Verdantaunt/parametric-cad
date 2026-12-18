@@ -714,6 +714,21 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(11, 1, 0, -1);
         break;
     }
+    case Icon::Stress: {
+        // a beam held in a wall, bending under an orange arrow, coloured blue to red
+        p.line(3, 3, 3, 21);
+        p.line(3, 6, 1, 8); p.line(3, 11, 1, 13); p.line(3, 16, 1, 18);
+        Pen hot = p; hot.c = Color{225, 60, 50, 255}; hot.w = p.w * 2.2f;
+        hot.line(4, 10, 9, 10.5f);
+        Pen mid = hot; mid.c = Color{240, 200, 50, 255};
+        mid.line(9, 10.5f, 14, 11.5f);
+        Pen cold = hot; cold.c = Color{60, 130, 230, 255};
+        cold.line(14, 11.5f, 20, 13.5f);
+        Pen o = p; o.c = Color{236, 140, 40, 255};
+        o.line(20, 3, 20, 9);
+        o.arrowHead(20, 10, 0, 1);
+        break;
+    }
     case Icon::Mass: {
         // a weight with a handle, "g" in blue
         p.line(7, 8, 17, 8); p.line(7, 8, 4, 21); p.line(17, 8, 20, 21); p.line(4, 21, 20, 21);

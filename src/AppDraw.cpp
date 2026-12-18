@@ -675,7 +675,7 @@ void App::drawPart() const {
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthMask(); rlDisableBackfaceCulling(); }
     for (size_t i = 0; i < m_parts.size(); i++) {
         int id = m_build.bodyIds[i];
-        if (!m_parts[i].loaded || m_hiddenBodies.count(id)) continue;
+        if (!m_parts[i].loaded || m_hiddenBodies.count(id) || stressHidesBody(id)) continue;
         Color bc = m_doc.bodyColor(id);
         Color c = bc.a ? bc : kPartColor;
         if (m_mode == Mode::Sketch) c = bc.a ? Fade(bc, 0.85f) : col::partSketch;
@@ -725,6 +725,7 @@ void App::drawPart() const {
             }
         }
     }
+    drawStressOverlay();
     if (m_interference && !m_overlaps.empty()) {
         // the shared lumps, drawn see-through on top so they show inside the bodies
         rlDrawRenderBatchActive();
@@ -2312,6 +2313,10 @@ void App::drawToolbar() {
             else runInterference();
         }
         groupEnd(g, "CHECK");
+        g = groupStart();
+        if (tool(134, Icon::Stress, "Stress", "Stress study\nHold some faces still, push on others: the part is\ncoloured by how hard the material works, with the\nsafety factor (PLA, PETG, ABS or steel).", m_stressOpen, !m_build.empty || m_stressOpen))
+            openStress(!m_stressOpen);
+        groupEnd(g, "STRESS");
         g = groupStart();
         jointTools(false);
         groupEnd(g, "JOINTS");
@@ -4867,6 +4872,7 @@ void App::draw() {
     drawThinPanel();
     drawExplodePanel();
     drawMotionStudyPanel();
+    drawStressPanel();
     drawMassPanel();
     drawColorPicker();
     drawToolbar();

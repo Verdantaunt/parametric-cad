@@ -140,6 +140,24 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 
 ![The gearbox as a technical drawing](docs/drawing.png)
 
+### Stress study: will it hold?
+
+**SIMULATE > Stress.** Click the faces that are held still (screwed or glued down, blue), then the faces a force
+pushes on (orange). Type the force in newtons, pick its direction (push in, pull out, down, up, along X or Z) and
+a material: **PLA, PETG, ABS or steel**. The part is filled with small cubes and worked out as a linear elastic
+solid (finite elements) in the background, usually in a second or two.
+
+- **Colour map** from blue (relaxed) to red (working hardest), with the highest stress labelled in the view.
+- **Safety factor:** how many times stronger the part is than it needs to be. Green above 2, orange between 1 and 2,
+  red below 1 (it breaks).
+- **Most movement** in mm, and **Show bent shape** to see how it bends (exaggerated so you can see it).
+- Change the force and the numbers update at once; **Detail** (coarse, normal, fine) trades speed for accuracy.
+
+It is an estimate: printed parts are weaker across their layers than these material numbers, so print the part so the
+force runs along the layers, or keep a safety factor of 2 or more.
+
+![Stress study on the L bracket](docs/stress.png)
+
 ## Roadmap
 
 - [x] v0.1: 3D window and camera
@@ -262,6 +280,7 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 - [x] v1.16: updates itself from GitHub releases
 - [x] v1.17: technical drawings: views with hidden lines, dimensions, title block, PDF and DXF
 - [x] v1.18: ASSEMBLE / SIMULATE / INSPECT / MAKE tabs, select in the 3D view, box select, right-click menu, export picks bodies, joints in the browser, mechanism examples
+- [x] Stress study: fixed faces, force, PLA/PETG/ABS/steel, colour map and safety factor
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 

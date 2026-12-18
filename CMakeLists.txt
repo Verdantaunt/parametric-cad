@@ -58,6 +58,8 @@ add_executable(ParametricCAD
     src/Document.cpp
     src/Modeler.cpp
     src/Motion.cpp
+    src/Stress.cpp
+    src/AppStress.cpp
     src/OrbitCamera.cpp
     src/Geometry.cpp
     src/StlExport.cpp

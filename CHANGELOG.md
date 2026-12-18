@@ -4,6 +4,21 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Next: stress study
+
+Will the part hold? **SIMULATE > Stress** works it out.
+
+- **Pick the faces that are held still** (screwed or glued down) and **the faces a force pushes on**. One click picks
+  a whole face, also a curved one like the inside of a hole. Click a picked face again to take it away.
+- **Force** in newtons (the panel shows it in kg too), pointing into the face, out of it, down, up, along X or along Z.
+- **Material:** PLA, PETG, ABS or steel.
+- The part turns into a **colour map** from blue to red, with the highest stress marked, and the panel shows the
+  **safety factor** (green: holds, orange: close, red: breaks), the highest stress and how far the part moves.
+- **Show bent shape** draws the part bent the way the force bends it (made bigger so you can see it).
+- It runs in the background (a progress bar, Stop button) and changing the force updates the numbers at once.
+- Behind it: linear finite elements on small cubes, checked against the textbook answer for a beam
+  (within 5%). Printed parts are weaker across their layers, so keep a safety factor of 2 or more.
+
 ## v1.18.1
 
 - Dragging a slider in the motion study (or using any panel over the 3D view) no longer starts a box

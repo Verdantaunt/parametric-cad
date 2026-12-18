@@ -12,6 +12,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "Drawing.h"
+#include "Stress.h"
 #include "raylib.h"
 #include "raymath.h"
 
@@ -795,6 +796,52 @@ int checkThinExtrude() {
     bool ok = saved && std::fabs(v - 797.85) < 3;
     std::printf("%s %-24s %.1f mm3 (want about 797.9)\n", ok ? "ok  " : "FAIL", "thin-extrude", v);
     return ok ? 0 : 1;
+}
+
+// Stress study: a 100 x 10 x 10 PLA beam held at one end, 10 N down on the other. Textbook answer:
+// bends 1.14 mm at the tip, 6 MPa at the root. Face picking: an end is 2 triangles, a cylinder wall many.
+int checkStress() {
+    auto part = [](ShapeType type) {
+        Document doc;
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
+        Shape r;
+        r.id = 1; r.type = type;
+        if (type == ShapeType::Rect) { r.pos = {0, 0}; r.w = 100; r.h = 10; }
+        else { r.pos = {0, 0}; r.diameter = 20; }
+        s1.shapes = {r};
+        doc.features.push_back(s1);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10;
+        doc.features.push_back(e);
+        return buildModel(doc);
+    };
+    BuildResult beam = part(ShapeType::Rect);
+    int lo = -1, hi = -1;
+    for (size_t k = 0; k < beam.tris.size(); k++) {
+        if (beam.tris[k].normal.x < -0.99f) lo = (int)k;
+        if (beam.tris[k].normal.x > 0.99f) hi = (int)k;
+    }
+    fea::Setup s;
+    s.tris = beam.tris;
+    if (lo >= 0) s.fixedTris = fea::smoothFace(beam.tris, 0, beam.tris.size(), lo);
+    if (hi >= 0) s.loadTris = fea::smoothFace(beam.tris, 0, beam.tris.size(), hi);
+    s.force = {0, -10, 0};
+    s.material = fea::materials()[0];
+    s.targetElements = 15000;
+    fea::Result r = fea::solve(s);
+    bool ok = r.ok && s.fixedTris.size() == 2 && s.loadTris.size() == 2 && std::fabs(r.maxDisp - 1.143f) < 0.15f && std::fabs(r.maxStress - 6.0f) < 1.5f;
+    std::printf("%s %-24s tip %.3f mm (want 1.14), %.2f MPa (want 6), %d cubes, %d steps %s\n", ok ? "ok  " : "FAIL", "stress-beam",
+                r.maxDisp, r.maxStress, r.elements, r.iterations, r.error.c_str());
+    BuildResult rod = part(ShapeType::Circle);
+    int side = -1;
+    for (size_t k = 0; k < rod.tris.size(); k++) if (std::fabs(rod.tris[k].normal.y) < 0.01f) side = (int)k;
+    size_t wall = side >= 0 ? fea::smoothFace(rod.tris, 0, rod.tris.size(), side).size() : 0;
+    size_t total = 0;
+    for (const Triangle3& t : rod.tris) if (std::fabs(t.normal.y) < 0.01f) total++;
+    bool ok2 = wall > 0 && wall == total;
+    std::printf("%s %-24s %zu of %zu side triangles\n", ok2 ? "ok  " : "FAIL", "stress-face-pick", wall, total);
+    return (ok ? 0 : 1) + (ok2 ? 0 : 1);
 }
 
 // Ellipse 40 x 20, tilted 30 degrees, 10 mm tall; kept through save and open
@@ -1966,6 +2013,7 @@ int runCheck(int argc, char** argv) {
         std::printf("wrote %s\n", expectedPath.c_str());
     }
     failures += checkJointFollows();
+    failures += checkStress();
     failures += checkSketchFollows();
     failures += checkJointMotion();
     failures += checkHingeMotion();

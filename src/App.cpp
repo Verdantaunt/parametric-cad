@@ -159,6 +159,8 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--ortho")) m_orbit.setOrtho(true);  // screenshots
         else if (!std::strcmp(argv[i], "--rollback") && i + 1 < argc) m_rollback = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
+        else if (!std::strcmp(argv[i], "--stress")) { m_stressOpen = m_stressAutoPending = true; }  // screenshots: study the first body
+        else if (!std::strcmp(argv[i], "--stress-bent")) { m_stressOpen = m_stressAutoPending = m_stressDeform = true; }
         else if (!std::strcmp(argv[i], "--thin") && i + 1 < argc) { m_thin = true; m_thinLimit = (float)std::atof(argv[++i]); }  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_studyTime = 1.3; }  // screenshots: mid-swing
@@ -3266,6 +3268,7 @@ void App::updateHover() {
 void App::handleViewportClick() {
     switch (m_mode) {
     case Mode::Model:
+        if (m_stressOpen && m_stressPick) { stressClick(); break; }  // stress study: clicks pick faces
         // a click (on release) picks the body or sketch under the mouse; a drag becomes a box
         m_boxPending = true;
         m_boxStart = GetMousePosition();
