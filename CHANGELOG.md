@@ -4,7 +4,7 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: sheet metal
+## v1.19.0
 
 A new **SHEET METAL** tab for bent parts made from flat sheet.
 
