@@ -262,6 +262,7 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 - [x] v1.16: updates itself from GitHub releases
 - [x] v1.17: technical drawings: views with hidden lines, dimensions, title block, PDF and DXF
 - [x] v1.18: ASSEMBLE / SIMULATE / INSPECT / MAKE tabs, select in the 3D view, box select, right-click menu, export picks bodies, joints in the browser, mechanism examples
+- [x] v1.19: sketch solver: rules between shapes, driving dimensions, fully constrained colour
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 

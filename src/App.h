@@ -12,6 +12,7 @@
 #include "Ui.h"
 #include "VersionStore.h"
 #include "Updater.h"
+#include "SketchSolver.h"
 
 #include <map>
 #include <set>
@@ -60,7 +61,11 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear };
+// The sketch rule tools (AppRules.cpp)
+enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicular, RkHorizVert, RkEqual,
+                RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCount };
+
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule };
 
 class App {
 public:
@@ -488,6 +493,29 @@ private:
     bool            m_boxSel = false;
     Vector2         m_boxStart{};
     std::set<int>   m_selShapes;           // sketch: shapes picked by a box (with m_selectedShape)
+
+    // Sketch rules and dimensions between shapes (AppRules.cpp, solver in SketchSolver.cpp)
+    int                    m_ruleKind = RkDimension;
+    std::vector<SketchRef> m_rulePicks;            // what has been clicked for the rule being made
+    SketchRef              m_ruleHover{};          // under the mouse
+    bool                   m_ruleHoverOk = false;
+    int                    m_hoverRule = -1;       // rule mark / dimension number under the mouse
+    int                    m_selRule = -1;         // picked rule (Del removes it)
+    mutable std::vector<std::pair<int, Rectangle>> m_ruleRects;  // where each rule's mark was drawn
+    mutable SketchFreedom  m_freedom;              // degrees of freedom of the open sketch
+    mutable size_t         m_freedomKey = 0;
+    mutable int            m_freedomSketch = -1;
+    void                   startRuleTool(int kind);
+    void                   updateRuleHover();
+    void                   ruleClick(bool fromEnter);
+    bool                   ruleMarkClick();        // a click on a rule mark selects it (true = click used)
+    void                   deleteRule(int index);
+    void                   drawRuleOverlay(const Feature& sk) const;
+    void                   rulePanel(Feature* sk);
+    const SketchFreedom&   freedom(const Feature& sk) const;
+    void                   autoCoincide(Feature& sk, int shapeId);
+    bool                   dragWithRules(Feature& sk, int shapeId, int point, Vector2 target);
+    const char*            ruleHint() const;
     int             pickBody() const;      // the body under the mouse, -1 = none
     void            updateBoxSelect();
     void            finishBoxSelect(Vector2 end);

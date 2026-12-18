@@ -852,6 +852,49 @@ Document makeDemo(int n) {
         doc.bodyNames[1] = "Cabinet"; doc.bodyNames[2] = "Drawer"; doc.bodyNames[3] = "Left door";
         doc.bodyNames[4] = "Right door"; doc.bodyNames[5] = "Latch";
     }
+    if (n == 37) {
+        // An L-shaped plate drawn roughly, then pinned down by sketch rules: every corner joined, sides flat or
+        // upright, sizes from parameters, holes placed from the edges. Change a parameter and it all follows.
+        doc.params.push_back({"length", "70", 0, ""});
+        doc.params.push_back({"height", "45", 0, ""});
+        doc.params.push_back({"arm", "18", 0, ""});
+        doc.params.push_back({"foot", "16", 0, ""});
+        doc.params.push_back({"hole", "6", 0, ""});
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        Shape l; l.id = s1.nextShapeId++; l.type = ShapeType::Polyline; l.closed = true;
+        l.pts = {{1, -1}, {66, 2}, {68, 15}, {20, 14}, {17, 43}, {-2, 41}};  // drawn by hand: nothing quite straight
+        l.bulges.assign(6, 0.0f);
+        s1.shapes.push_back(l);
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {9, 31}, 5));
+        s1.shapes.push_back(makeCircle(s1.nextShapeId++, {57, 9}, 5));
+        auto P = [](int sh, int i) { return SketchRef{sh, RefKind::Point, i}; };
+        auto L = [](int sh, int i) { return SketchRef{sh, RefKind::Line, i}; };
+        auto C = [](int sh) { return SketchRef{sh, RefKind::Circle, 0}; };
+        auto rule = [&](RuleType t, std::vector<SketchRef> refs, float v = 0, const char* formula = nullptr, int flag = 1) {
+            SketchRule r; r.type = t; r.refs = refs; r.value = v; r.flag = flag;
+            if (formula) r.exprs["value"] = formula;
+            s1.rules.push_back(r);
+        };
+        rule(RuleType::Coincident, {P(1, 0), {0, RefKind::Origin, 0}});
+        for (int k = 0; k < 6; k++) rule(k % 2 ? RuleType::Vertical : RuleType::Horizontal, {L(1, k)});
+        rule(RuleType::Distance, {L(1, 0)}, 70, "length");
+        rule(RuleType::Distance, {L(1, 5)}, 45, "height");
+        rule(RuleType::Distance, {L(1, 4)}, 18, "arm");
+        rule(RuleType::Distance, {L(1, 1)}, 16, "foot");
+        rule(RuleType::Diameter, {C(2)}, 6, "hole");
+        rule(RuleType::Equal, {C(2), C(3)});
+        rule(RuleType::Distance, {C(2), L(1, 5)}, 9, "arm / 2");       // in the middle of the arm
+        rule(RuleType::Distance, {C(2), L(1, 4)}, 9, "arm / 2");       // as far down from the top
+        rule(RuleType::Distance, {C(3), L(1, 0)}, 8, "foot / 2");      // in the middle of the foot
+        rule(RuleType::Distance, {C(3), L(1, 1)}, 8, "foot / 2");      // and as far in from the end
+        doc.features.push_back(s1);
+        Feature e1;
+        e1.id = doc.nextId++; e1.type = FeatureType::Extrude; e1.name = "Plate";
+        e1.sketchId = s1.id; e1.shapeId = 1; e1.distance = 5;
+        doc.features.push_back(e1);
+    }
     if (n == 36) {
         // Tower crane: the tower slews on its base, the jib tips up and down on the tower, and the
         // trolley with the hook runs along under the jib. A turn, a turn and a slider, stacked.
@@ -1068,12 +1111,12 @@ const char* demoName(int n) {
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
         "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes",
         "Showcase: gearbox", "Showcase: rocket", "Hinged box (motion study)", "Laptop with a hinged screen", "Pendulum", "Drawer in a cabinet", "Gears turning together",
-        "Robot arm (4 joints)", "Gear train with crank (linked joints)", "Cabinet: drawer, doors, latch", "Tower crane (turn, tip, slide)"};
+        "Robot arm (4 joints)", "Gear train with crank (linked joints)", "Cabinet: drawer, doors, latch", "Tower crane (turn, tip, slide)", "L plate held by sketch rules"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }
 
 const std::vector<int>& listedDemos() {
     // the bigger examples: mechanisms with several joints first, then the showcase parts
-    static const std::vector<int> list = {33, 34, 35, 36, 26, 27, 7, 21};
+    static const std::vector<int> list = {33, 34, 35, 36, 37, 26, 27, 7, 21};
     return list;
 }

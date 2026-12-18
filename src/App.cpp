@@ -1077,6 +1077,7 @@ void App::setSketchTool(SketchTool t) {
     }
     sketchCancel();
     m_dimFirstShape = -1;
+    m_rulePicks.clear();
     m_tool = t;
     if (t != SketchTool::Select) m_selectedShape = -1;
 }
@@ -2008,6 +2009,7 @@ void App::sketchCancel() {
             s.bulges = m_lineBulges;
             s.cons = m_lineCons;
             sk->shapes.push_back(s);
+            if (!s.spline) autoCoincide(*sk, s.id);
         }
     }
     m_linePts.clear();
@@ -2022,6 +2024,8 @@ void App::sketchCancel() {
 }
 
 void App::sketchClick() {
+    if (ruleMarkClick()) return;  // a rule's mark or a dimension number: select it
+    m_selRule = -1;
     if (m_tool == SketchTool::Select) {
         Feature* sk = currentSketch();
         m_selectedShape = (sk && m_mouseOnPlane) ? pickShape(*sk, m_mouseRaw2D) : -1;
@@ -2285,6 +2289,7 @@ void App::sketchCommit(bool fromEnter) {
         Feature* target = currentSketch();
         s.id = target->nextShapeId++;
         target->shapes.push_back(s);
+        autoCoincide(*target, s.id);  // corners snapped onto other shapes stay joined to them
         rebuild();  // a new shape inside an extruded one becomes a hole straight away
     };
 
@@ -2508,6 +2513,9 @@ void App::sketchCommit(bool fromEnter) {
         return;
     case SketchTool::Pattern:
         return;  // set up in the panel, applied with its button or Enter
+    case SketchTool::Rule:
+        ruleClick(fromEnter);
+        return;
     case SketchTool::Dimension: {
         if (fromEnter) return;
         if (m_dimHoverShape < 0) { message("Click a corner, end or centre point of a shape (or the origin)"); return; }
@@ -2593,6 +2601,7 @@ void App::sketchCommit(bool fromEnter) {
         for (size_t i = 0; i < sk->dims.size();)  // its points moved: dimensions on it go
             if (sk->dims[i].shapeA == id || sk->dims[i].shapeB == id) sk->dims.erase(sk->dims.begin() + i);
             else i++;
+        dropRulesFor(*sk, id);  // and rules on it (its points are numbered differently now)
         if (m_selectedShape == id) m_selectedShape = -1;
         m_trimShape = -1;
         m_trimPreview.clear();
@@ -2623,7 +2632,9 @@ void App::sketchCommit(bool fromEnter) {
         int removeId = s2 ? m_cornerShape2 : -1;
         for (Shape& o : sk->shapes)
             if (o.id == m_cornerShape) o = test;
+        dropRulesFor(*sk, m_cornerShape);  // new corner points: rules on the old ones no longer fit
         if (removeId >= 0) {
+            dropRulesFor(*sk, removeId);
             for (size_t i = 0; i < sk->shapes.size(); i++)
                 if (sk->shapes[i].id == removeId) { sk->shapes.erase(sk->shapes.begin() + i); break; }
             for (size_t i = 0; i < sk->dims.size();)
@@ -3015,6 +3026,8 @@ void App::deleteSelectedShape() {
     for (size_t i = 0; i < sk->shapes.size();)
         if (gone.count(sk->shapes[i].id)) sk->shapes.erase(sk->shapes.begin() + i);
         else i++;
+    for (int id : gone) dropRulesFor(*sk, id);  // rules on them go too
+    m_selRule = -1;
     for (size_t i = 0; i < sk->dims.size();)  // dimensions to or from them go too
         if (gone.count(sk->dims[i].shapeA) || gone.count(sk->dims[i].shapeB)) sk->dims.erase(sk->dims.begin() + i);
         else i++;
@@ -3600,10 +3613,12 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_X)) toggleConstruction();
         if (IsKeyPressed(KEY_I)) startSketchMirror();
-        if (IsKeyPressed(KEY_B)) setSketchTool(SketchTool::Dimension);
+        if (IsKeyPressed(KEY_B)) startRuleTool(RkDimension);
         if (IsKeyPressed(KEY_W)) setSketchTool(SketchTool::Spline);
-        if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
-        if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
+        if ((IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) && m_selRule >= 0) deleteRule(m_selRule);
+        else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
+        if (enter && m_tool == SketchTool::Rule) ruleClick(true);
+        else if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
         else if (enter && m_tool == SketchTool::Honeycomb) applyHoneycomb();
         else if (enter) finishSketch();
     } else {
@@ -3665,7 +3680,26 @@ void App::frame() {
                     if (s.id == m_selectedShape && m_dragPoint < (int)s.pts.size()) d = Vector2Subtract(t, s.pts[m_dragPoint]);
                 target = t;
             }
-            if (Vector2Length(d) > 1e-4f) {
+            bool ruled = false;  // the shape has rules: the solver moves it, and what hangs on it follows
+            if (Vector2Length(d) > 1e-4f && !m_selShapes.count(m_selectedShape)) {
+                const Shape* ds = nullptr;
+                for (const Shape& s : sk->shapes)
+                    if (s.id == m_selectedShape) ds = &s;
+                if (ds && (m_dragPoint >= 0 || ds->type != ShapeType::Polyline)) {
+                    Feature test = *sk;
+                    int pt = m_dragPoint >= 0 ? m_dragPoint : 0;
+                    std::vector<Vector2> k = shapeKeyPoints(*ds);
+                    Vector2 want = m_dragPoint >= 0 ? target : (k.empty() ? target : Vector2Add(k[0], d));
+                    if (dragWithRules(test, m_selectedShape, pt, want)) {
+                        if (!m_dragMoved) { beginChange(); m_dragMoved = true; sk = currentSketch(); }
+                        sk->shapes = test.shapes;
+                        m_dragLast = target;
+                        rebuild();
+                        ruled = true;
+                    }
+                }
+            }
+            if (!ruled && Vector2Length(d) > 1e-4f) {
                 if (!m_dragMoved) { beginChange(); m_dragMoved = true; }
                 for (Shape& s : sk->shapes) {
                     if (s.id == m_selectedShape) {
@@ -3690,6 +3724,7 @@ void App::frame() {
 
     handleShortcuts();
     updateHover();
+    updateRuleHover();
     // Dragging the extrude arrow
     bool onArrow = false;
     if (m_mode == Mode::EditFeature) {

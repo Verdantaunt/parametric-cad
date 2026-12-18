@@ -602,9 +602,12 @@ void App::drawCanvas(const Feature& sk, bool active) const {
 void App::drawSketch(const Feature& sk, bool active) const {
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.001f)); };
+    // the open sketch: shapes that can't move any more (fully constrained) are drawn in the text colour
+    const SketchFreedom* fr = active && m_mode == Mode::Sketch ? &freedom(sk) : nullptr;
     for (const Shape& s : sk.shapes) {
         bool sel = active && (s.id == m_selectedShape || s.id == m_hoverShape || m_selShapes.count(s.id));
-        Color c = sel ? kHighlight : s.construction ? kConstruction : shapeClosed(s) ? kSketch : kOpenLine;
+        bool fixed = fr && fr->valid && fr->shapeFixed(s.id);
+        Color c = sel ? kHighlight : s.construction ? kConstruction : fixed ? kText : shapeClosed(s) ? kSketch : kOpenLine;
         if (!active && m_mode == Mode::Sketch) c = Fade(c, 0.35f);
         float dash = pixelSize() * 6;  // construction lines are dashed, a few pixels per dash
         float run = 0;                 // distance along the outline, so dashes carry over short segments
@@ -832,7 +835,7 @@ void App::drawKeysPanel() {
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"O", "Slot"}, {"P", "Polygon"},
         {"T", "Text"}, {"J", "Project a face"}, {"D", "Fillet a corner"}, {"Y", "Trim"}, {"U", "Extend"},
-        {"S", "Select / move"}, {"G", "Offset"}, {"I", "Mirror"}, {"B", "Dimension"}, {"X", "Construction on/off"},
+        {"S", "Select / move"}, {"G", "Offset"}, {"I", "Mirror"}, {"B", "Dimension (drives the sketch)"}, {"X", "Construction on/off"},
         {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste a shape"}, {"Ctrl+D", "Duplicate a shape"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
     int nm = sizeof(model) / sizeof(model[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
     float lh = 20, colW = 330, w = colW * 2 + 30, h = 64 + lh * std::max(nm, ns);
@@ -2097,12 +2100,11 @@ void App::drawToolbar() {
         if (tool(23, Icon::Slot, "Slot", "Slot  (O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
         if (tool(24, Icon::Polygon, "Polygon", "Polygon  (P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
-        if (tool(40, Icon::Open, "Import", "Import SVG / DXF\nBring the outlines of an SVG drawing (a logo,\nan Inkscape shape) or a DXF (from CAD or a laser\ncutter program) into this sketch.", false)) importSvg("");
+        if (listTool(40, Icon::Open, "Import SVG / DXF", false)) importSvg("");
         if (listTool(74, Icon::Export, "Export sketch as DXF", false)) exportDxf("");
         if (listTool(78, Icon::Open, "Canvas (picture to trace)", false)) setCanvas("");
         if (listTool(102, Icon::Open, "Trace a picture into outlines", false)) tracePicture("");
-        if (tool(34, Icon::Project, "Project", "Project  (J)\nClick a flat face of the part to copy its outline\n(and holes) into this sketch.", m_tool == SketchTool::Project, !m_build.empty))
-            setSketchTool(SketchTool::Project);
+        if (listTool(34, Icon::Project, "Project a face  (J)", m_tool == SketchTool::Project, !m_build.empty)) setSketchTool(SketchTool::Project);
         if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet / chamfer  (D)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
             setSketchTool(SketchTool::Fillet);
         groupEnd(g, "CREATE");
@@ -2111,8 +2113,6 @@ void App::drawToolbar() {
         if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape,\nor a wall of that thickness round an open line.", false, m_selectedShape >= 0)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, m_selectedShape >= 0 || m_tool == SketchTool::Mirror))
             startSketchMirror();
-        if (tool(38, Icon::Measure, "Dimension", "Sketch dimension  (B)\nClick a point, then a point on another shape:\nthe second shape stays at that distance (X and Y).", m_tool == SketchTool::Dimension))
-            setSketchTool(SketchTool::Dimension);
         if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, m_selectedShape >= 0 || m_tool == SketchTool::Pattern))
             startSketchPattern();
         bool closedSel = false;
@@ -2131,6 +2131,36 @@ void App::drawToolbar() {
         if (tool(75, Icon::Extend, "Extend", "Extend  (U)\nClick near the end of a line to lengthen it\nuntil it meets the next shape.", m_tool == SketchTool::Extend))
             setSketchTool(SketchTool::Extend);
         groupEnd(g, "MODIFY");
+        g = groupStart();
+        {
+            bool rt = m_tool == SketchTool::Rule;
+            auto on = [&](int k) { return rt && m_ruleKind == k; };
+            if (tool(140, Icon::Dimension, "Dimension", "Sketch dimension  (B)\nClick a line for its length, a circle for its diameter,\ntwo points or lines for the distance (or the angle).\nType the value: the sketch changes to match.\nFormulas and parameters work too.", on(RkDimension))) startRuleTool(RkDimension);
+            // the rules as small icons in two rows, like a classic CAD constraint palette (names in the tooltips)
+            int mini = 0;
+            float gx = x;
+            auto miniTool = [&](int id, Icon ic, const char* label, const char* tip, bool active) {
+                items.push_back({id, ic, label, "", true, active});
+                Rectangle r = {gx + (mini / 2) * 25.0f, ry + 2 + (mini % 2) * 24.0f, 24, 22};
+                mini++;
+                x = std::max(x, r.x + r.width + 1);
+                bool hit = iconButton(id, r, (int)ic, "", tip, active, true);
+                if (m_menuPick == id) { m_menuPick = -1; return true; }
+                return hit;
+            };
+            if (miniTool(141, Icon::Coincident, "Coincident", "Coincident\nClick a point, then the point, line or circle\nit should sit on. They stay together.", on(RkCoincident))) startRuleTool(RkCoincident);
+            if (miniTool(145, Icon::HorizVert, "Horizontal / vertical", "Horizontal / vertical\nClick a line to lay it flat or stand it upright\n(whichever is closer), or two points to line them up.", on(RkHorizVert))) startRuleTool(RkHorizVert);
+            if (miniTool(142, Icon::Tangent, "Tangent", "Tangent\nClick a line or circle and a circle or arc:\nthey touch and flow smoothly into each other.", on(RkTangent))) startRuleTool(RkTangent);
+            if (miniTool(146, Icon::Equal, "Equal", "Equal\nClick two lines (same length) or two circles\nor arcs (same size).", on(RkEqual))) startRuleTool(RkEqual);
+            if (miniTool(143, Icon::Parallel, "Parallel", "Parallel\nClick two lines (or a line and an axis).", on(RkParallel))) startRuleTool(RkParallel);
+            if (miniTool(144, Icon::Perpendicular, "Perpendicular", "Perpendicular\nClick two lines (or a line and an axis):\nthey stay square to each other.", on(RkPerpendicular))) startRuleTool(RkPerpendicular);
+            if (miniTool(147, Icon::Concentric, "Concentric", "Concentric\nClick two circles or arcs: same centre.", on(RkConcentric))) startRuleTool(RkConcentric);
+            if (miniTool(148, Icon::Midpoint, "Midpoint", "Midpoint\nClick a point and a line: the point sits\nin the middle of the line.", on(RkMidpoint))) startRuleTool(RkMidpoint);
+            if (listTool(149, Icon::Symmetric, "Symmetric (mirror two points)", on(RkSymmetric))) startRuleTool(RkSymmetric);
+            if (listTool(150, Icon::Fix, "Fix (hold a point in place)", on(RkFix))) startRuleTool(RkFix);
+            if (listTool(38, Icon::Measure, "Position (X / Y from another shape)", m_tool == SketchTool::Dimension)) setSketchTool(SketchTool::Dimension);
+        }
+        groupEnd(g, "CONSTRAIN");
         g = groupStart();
         if (tool(27, Icon::Extrude, "Extrude", "Extrude  (E)", false)) startFeature(FeatureType::Extrude);
         if (tool(28, Icon::Revolve, "Revolve", "Revolve  (V)", false)) startFeature(FeatureType::Revolve);
@@ -3825,6 +3855,9 @@ void App::drawPropertiesBody(float x) {
             }
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
+            rulePanel(sk);
+            sk = currentSketch();
+            if (!sk) return;
             if (m_tool == SketchTool::Dimension || !sk->dims.empty()) {
                 panelText(sk->dims.empty() ? "Dimensions: click two points to place one shape from another."
                                            : "Dimensions (the second shape follows the first):", m_tool == SketchTool::Dimension ? kText : kSubtle);
@@ -4283,6 +4316,9 @@ void App::drawStatus() {
         case SketchTool::Spline:
             hint = m_linePts.empty() ? "Click where the curve starts." : "Click more points. Click the first point to close the curve, Enter to stop.";
             break;
+        case SketchTool::Rule:
+            hint = ruleHint();
+            break;
         case SketchTool::Dimension:
             hint = m_dimFirstShape < 0 ? "Click the first point (a corner, end, centre, or the origin)."
                                        : "Now click a point on the shape to place. Then type the X and Y distances in the panel.";
@@ -4708,6 +4744,7 @@ void App::draw() {
             drawLabel(p.to3D(m_start), "D " + fmt(d) + " mm");
         }
     }
+    if (m_mode == Mode::Sketch && active) drawRuleOverlay(*active);
     if (m_mode == Mode::Sketch && active) {
         // dimensions: a dotted line between the two points, with the X and Y distances
         for (size_t i = 0; i < active->dims.size(); i++) {

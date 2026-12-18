@@ -4,6 +4,36 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.19.0
+
+Sketches now work like in real CAD: rules between shapes, dimensions that drive the geometry, and a colour that
+tells you when a sketch is fully defined.
+
+- **New CONSTRAIN group** on the SKETCH tab. **Dimension** (`B`) plus small buttons for **Coincident**,
+  **Horizontal / vertical**, **Tangent**, **Equal**, **Parallel**, **Perpendicular**, **Concentric** and
+  **Midpoint**. **Symmetric** and **Fix** are in the group's list.
+- **Rules work between different shapes**, not only inside one line shape: join the end of a line to a circle,
+  make a line touch an arc, keep two holes the same size, put a point on the X axis, and so on. The origin and the
+  red and green axes can be clicked too.
+- **Dimensions drive the sketch.** Click a line for its length, a circle for its diameter, two points or a point
+  and a line for a distance, two lines for the angle (or the distance between them if they are parallel). Type
+  the number and the sketch changes to match. Formulas and parameters work (`width / 2`), so a parameter can
+  resize a whole sketch.
+- **Fully constrained shapes turn white** (black in the light theme). The panel says how many degrees of freedom
+  are left, like "3 degrees of freedom left", or "Fully constrained".
+- **Drag a point and everything follows the rules:** a line hinged on the origin with a fixed length swings
+  round, joined corners stay joined.
+- **Corners you snap together while drawing are joined automatically** (a rectangle drawn from the origin stays on
+  the origin, a line drawn from the end of another stays attached).
+- **Rule marks in the sketch** (H, V, //, T, =...) and dimension numbers. Click one to select it (its geometry
+  lights up), `Del` removes it; click a dimension number to type a new value. The panel lists every rule with its
+  value and an x to delete it.
+- A rule that would fight the rules already there is not added (you get a message instead).
+- **New example: "L plate held by sketch rules"** (Examples menu): change `length`, `arm` or `hole` in the
+  parameters and the whole plate, holes included, follows.
+- The old X/Y position dimension is still there: CONSTRAIN list > *Position*. *Import* and *Project* moved into the
+  CREATE list so the ribbon still fits on a 1280 pixel wide screen.
+
 ## v1.18.1
 
 - Dragging a slider in the motion study (or using any panel over the 3D view) no longer starts a box

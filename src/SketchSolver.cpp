@@ -846,6 +846,40 @@ bool refCircle(const Feature& sk, const SketchRef& r, Vector2& c, float& radius)
     return true;
 }
 
+std::vector<SketchEntity> sketchEntities(const Feature& sk) {
+    std::vector<SketchEntity> out;
+    Work w;
+    loadWork(w, sk);
+    auto f = [](V2 v) { return Vector2{(float)v.x, (float)v.y}; };
+    for (size_t i = 0; i < sk.shapes.size(); i++) {
+        const Shape& s = sk.shapes[i];
+        const double* P = w.P[i].data();
+        int kc = keyPointCount(s);
+        for (int k = 0; k < kc; k++) {
+            V2 p;
+            if (keyPoint(s, P, k, p)) out.push_back({{s.id, RefKind::Point, k}, f(p), f(p), 0});
+        }
+        bool straightSides = s.type == ShapeType::Rect || s.type == ShapeType::Polygon ||
+                             (s.type == ShapeType::Polyline && !s.spline);
+        if (straightSides) {
+            for (int k = 0; k < 256; k++) {
+                V2 a, b;
+                if (!lineOf(s, P, k, a, b)) break;
+                if (s.type == ShapeType::Polyline && std::fabs(P[2 * polyCount(s) + k]) > 1e-6) continue;  // an arc
+                out.push_back({{s.id, RefKind::Line, k}, f(a), f(b), 0});
+            }
+        }
+        int nc = s.type == ShapeType::Polyline ? segCount(s) : s.type == ShapeType::Slot ? 2 : 1;
+        if ((s.type == ShapeType::Polyline && s.spline) || s.type == ShapeType::Polygon) nc = 0;  // no circle you can see
+        for (int k = 0; k < nc; k++) {
+            V2 c;
+            double r;
+            if (circleOf(s, P, k, c, r)) out.push_back({{s.id, RefKind::Circle, k}, f(c), f(c), (float)r});
+        }
+    }
+    return out;
+}
+
 int ruleRefCount(RuleType t) {
     switch (t) {
     case RuleType::Fix: case RuleType::Diameter: case RuleType::Radius: return 1;

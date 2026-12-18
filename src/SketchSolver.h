@@ -38,6 +38,14 @@ SketchFreedom sketchFreedom(const Feature& sketch);
 bool refPoint(const Feature& sketch, const SketchRef& r, Vector2& out);
 bool refLine(const Feature& sketch, const SketchRef& r, Vector2& a, Vector2& b);
 bool refCircle(const Feature& sketch, const SketchRef& r, Vector2& centre, float& radius);
+// Everything in a sketch a rule can point at, worked out in one go (for picking and drawing).
+// Point: at a. Line: a to b. Circle: centre a, radius r.
+struct SketchEntity {
+    SketchRef ref;
+    Vector2   a{}, b{};
+    float     r = 0;
+};
+std::vector<SketchEntity> sketchEntities(const Feature& sketch);
 int  ruleRefCount(RuleType t);                   // 1..3 things the rule needs
 const char* ruleName(RuleType t);
 const char* ruleGlyph(RuleType t);               // short mark drawn next to the geometry

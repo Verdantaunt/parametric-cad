@@ -793,6 +793,81 @@ void icon(Icon which, Rectangle r, Color c) {
         p.arc(12, 13, 10.5f, 200, 340);
         break;
     }
+    // Sketch rules: grey geometry, the rule itself in blue
+    case Icon::Coincident: {
+        // two lines whose ends meet in a blue dot
+        p.line(3, 19, 12, 10); p.line(12, 10, 21, 16);
+        Pen b = p; b.c = blue;
+        b.fillCircle(12, 10, 2.6f);
+        break;
+    }
+    case Icon::Tangent: {
+        // a circle with a straight line just touching it
+        p.circle(11, 13, 6.5f);
+        Pen b = p; b.c = blue;
+        b.line(2, 6.5f, 22, 6.5f);
+        break;
+    }
+    case Icon::Parallel: {
+        p.line(4, 19, 14, 5);
+        Pen b = p; b.c = blue;
+        b.line(10, 19, 20, 5);
+        break;
+    }
+    case Icon::Perpendicular: {
+        p.line(4, 20, 20, 20);
+        Pen b = p; b.c = blue;
+        b.line(12, 20, 12, 4);
+        p.line(12, 15, 17, 15); p.line(17, 15, 17, 20);
+        break;
+    }
+    case Icon::HorizVert: {
+        // a line laid flat and one stood upright
+        Pen b = p; b.c = blue;
+        b.line(3, 18, 15, 18);
+        b.line(19, 4, 19, 20);
+        p.fillCircle(3, 18, 1.6f); p.fillCircle(15, 18, 1.6f);
+        p.fillCircle(19, 4, 1.6f); p.fillCircle(19, 20, 1.6f);
+        break;
+    }
+    case Icon::Equal: {
+        p.line(3, 6, 13, 6); p.line(11, 18, 21, 18);
+        Pen b = p; b.c = blue;
+        b.line(15, 9, 21, 9); b.line(15, 13, 21, 13);
+        break;
+    }
+    case Icon::Concentric: {
+        p.circle(12, 12, 9);
+        Pen b = p; b.c = blue;
+        b.circle(12, 12, 4.5f);
+        b.fillCircle(12, 12, 1.4f);
+        break;
+    }
+    case Icon::Midpoint: {
+        p.line(3, 16, 21, 16);
+        p.line(3, 13, 3, 19); p.line(21, 13, 21, 19);
+        Pen b = p; b.c = blue;
+        b.tri(12, 12, 8.5f, 18, 15.5f, 18);
+        b.line(12, 4, 12, 11);
+        break;
+    }
+    case Icon::Symmetric: {
+        // two dots mirrored across a dashed centre line
+        Pen b = p; b.c = blue;
+        b.line(12, 2, 12, 6); b.line(12, 9, 12, 13); b.line(12, 16, 12, 20);
+        p.fillCircle(5, 11, 2.2f); p.fillCircle(19, 11, 2.2f);
+        p.line(7, 11, 10, 11); p.line(14, 11, 17, 11);
+        break;
+    }
+    case Icon::Fix: {
+        // a padlock
+        Pen b = p; b.c = blue;
+        b.arc(12, 10, 4.5f, 180, 360);
+        b.line(7.5f, 10, 7.5f, 12); b.line(16.5f, 10, 16.5f, 12);
+        p.rect(5, 12, 14, 9);
+        p.fillCircle(12, 16, 1.4f);
+        break;
+    }
     case Icon::Combine: {
         // two overlapping boxes, the shared part in blue
         p.rect(3, 3, 12, 12);
