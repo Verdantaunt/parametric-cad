@@ -4,12 +4,25 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## v1.18.2
+## v1.19.1
 
 - Every release is now tested on a real Windows PC before it is published: the self-check runs there, and the
   program has to open, build an example and save a screenshot. Crashes that only happen on Windows are caught
   before you download.
 - `ParametricCAD.exe --check > out.txt` now writes the self-check results to the file instead of the console.
+
+## Unreleased: sheet metal
+
+A new **SHEET METAL** tab for bent parts made from flat sheet.
+
+- **Sheet** turns a closed sketch shape into a flat plate, with its own thickness, inside bend radius and K-factor.
+- **Flange** bends a strip up (or down) from an edge you click, at any angle up to 180°. Flanges can go on the tips of
+  other flanges, for lips and channels.
+- **Bend** folds the sheet along a line drawn across it in a sketch.
+- **Unfold / Refold** shows the flat pattern, exactly the size to cut.
+- **Flat DXF** saves the flat pattern for a laser cutter: outline on layer CUT, bend lines with direction, angle and
+  radius on layer BEND.
+- Two new examples: a mounting bracket and a Z bracket (Examples on the SHEET METAL tab).
 
 ## v1.18.1
 
