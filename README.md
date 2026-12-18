@@ -140,6 +140,23 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 
 ![The gearbox as a technical drawing](docs/drawing.png)
 
+### Rendering
+
+Pick **RENDER** in the workspace menu (or **Render** on the MAKE tab) for pictures that look like the real thing:
+
+- **Materials:** click a body, then a ball in the material library: glossy or matte plastic, PLA print with
+  layer lines, rubber, car paint, ceramic, brushed / polished / anodised aluminium, steel, chrome, gold, copper,
+  brass, oak and glass. Plastics and paint keep the body's own colour. No body picked = every body.
+- **Light:** Studio, Outdoor (sky and sun), Dark studio or White. The light also shows up in reflections.
+  Turn it, raise or lower it, and make the shadows harder or softer with the sliders.
+- **Floor:** catches the shadow, darkens softly where the part stands on it, and can reflect the part (soft or mirror).
+- **In-canvas render:** while nothing moves, the view keeps getting smoother (soft shadows, clean edges).
+- **Render PNG** (`R`): up to 3840 x 2160, Draft / Good / Best quality.
+
+Materials and the scene are saved in the `.pcad` file.
+
+![The gearbox rendered: brushed aluminium, gold, PLA and chrome](docs/render.png)
+
 ## Roadmap
 
 - [x] v0.1: 3D window and camera
@@ -262,6 +279,7 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 - [x] v1.16: updates itself from GitHub releases
 - [x] v1.17: technical drawings: views with hidden lines, dimensions, title block, PDF and DXF
 - [x] v1.18: ASSEMBLE / SIMULATE / INSPECT / MAKE tabs, select in the 3D view, box select, right-click menu, export picks bodies, joints in the browser, mechanism examples
+- [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 

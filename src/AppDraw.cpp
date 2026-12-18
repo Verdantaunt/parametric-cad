@@ -1,6 +1,7 @@
 // Drawing: the 3D view, the toolbar, the timeline, the properties panel and small widgets.
 
 #include "App.h"
+#include "Render.h"
 #include "GifWriter.h"
 #include "Demos.h"
 #include "FileDialog.h"
@@ -1744,10 +1745,11 @@ void App::drawToolbar() {
         }
         x += 30;
     }
-    if (m_menuPick == -2 || m_menuPick == -4) {  // workspace menu
-        bool drawing = m_menuPick == -4;
+    if (m_menuPick == -2 || m_menuPick == -4 || m_menuPick == -5) {  // workspace menu
+        int pick = m_menuPick;
         m_menuPick = -1;
-        enterDrawing(drawing);
+        enterRender(pick == -5);
+        enterDrawing(pick == -4);
     }
     if (m_menuPick > 2000 && m_menuPick <= 2000 + kDemoCount) {
         int n = m_menuPick - 2000;
@@ -1917,12 +1919,12 @@ void App::drawToolbar() {
         bool open = m_menuOpen == 0;
         DrawRectangleRec(r, hover || open ? col::hover : col::ribbon);
         bevel({r.x + 2, r.y + 2, r.width - 4, r.height - 4}, open);
-        const char* wsName = m_drawingWs ? "DRAWING" : "DESIGN";
-        icon(m_drawingWs ? Icon::Drawing : Icon::Body, {r.x + (wsW - 40) / 2, ty + 18, 40, 40}, col::text);
+        const char* wsName = m_drawingWs ? "DRAWING" : m_renderWs ? "RENDER" : "DESIGN";
+        icon(m_drawingWs ? Icon::Drawing : m_renderWs ? Icon::Render : Icon::Body, {r.x + (wsW - 40) / 2, ty + 18, 40, 40}, col::text);
         textCentered(wsName, {r.x, ty + 64, wsW - 12, 16}, 13, col::text, Weight::Bold);
         float cx = r.x + wsW / 2 + textWidth(wsName, 13, Weight::Bold) / 2 - 2, cy = ty + 73;
         DrawTriangle({cx, cy - 2}, {cx + 4, cy + 3}, {cx + 8, cy - 2}, col::subtle);
-        if (hover) setTip(8, r, "Workspace", "Design: sketches and solids.\nDrawing: technical drawing of the part (PDF, DXF).\nThe slicer workspace comes later.");
+        if (hover) setTip(8, r, "Workspace", "Design: sketches and solids.\nRender: materials, light and shadows, nice pictures.\nDrawing: technical drawing of the part (PDF, DXF).\nThe slicer workspace comes later.");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
             if (open) m_menuOpen = -1;
@@ -1930,7 +1932,8 @@ void App::drawToolbar() {
                 m_menuOpen = 0;
                 m_menuRect.x = 4;
                 m_menuItems.clear();
-                m_menuItems.push_back({-2, Icon::Body, "Design", "", true, !m_drawingWs});
+                m_menuItems.push_back({-2, Icon::Body, "Design", "", true, !m_drawingWs && !m_renderWs});
+                m_menuItems.push_back({-5, Icon::Render, "Render", "", true, m_renderWs});
                 m_menuItems.push_back({-4, Icon::Drawing, "Drawing", "", true, m_drawingWs});
                 m_menuItems.push_back({-3, Icon::Export, "Slicer (coming later)", "", false, false});
             }
@@ -1958,6 +1961,7 @@ void App::drawToolbar() {
         return tx + w + 1;
     };
     if (m_drawingWs) tab(wsW + 8, "DRAWING", true);
+    else if (m_renderWs) tab(wsW + 8, "RENDER", true);
     else if (sketching) tab(tab(wsW + 8, "SOLID", false, 0), "SKETCH", true);
     else {
         // DESIGN tabs: each shows its own set of tool groups
@@ -2062,7 +2066,29 @@ void App::drawToolbar() {
         }
     };
 
-    if (m_drawingWs) {
+    if (m_renderWs) {
+        RenderScene& rs = m_doc.render;
+        bool partOk = !m_build.empty;
+        float g = groupStart();
+        if (tool(200, Icon::Bulb, rnd::kEnvNames[rs.env], "Light\nStudio, outdoor, dark studio or white. It lights the part\nand shows in its reflections. Click for the next one.", false)) { beginChange(); rs.env = (rs.env + 1) % rnd::kEnvCount; m_dirty = true; }
+        if (tool(201, Icon::Plane, "Floor", "Floor\nA floor under the part that catches its shadow. On / off.", rs.floor)) { beginChange(); rs.floor = !rs.floor; m_dirty = true; }
+        if (tool(202, Icon::Mirror, rs.reflect == 2 ? "Mirror" : rs.reflect == 1 ? "Soft refl." : "No refl.", "Floor reflection\nOff, soft or mirror. Click for the next one.", rs.reflect > 0, rs.floor)) { beginChange(); rs.reflect = (rs.reflect + 1) % 3; m_dirty = true; }
+        groupEnd(g, "SCENE");
+        g = groupStart();
+        if (tool(203, Icon::Material, "Plastic", "Material: glossy plastic\nOn the selected bodies (or all). More in the library\non the right.", false, partOk)) applyMaterial(0);
+        if (tool(204, Icon::Material, "Aluminium", "Material: brushed aluminium", false, partOk)) applyMaterial(rnd::findMaterial("Aluminium, brushed"));
+        if (listTool(205, Icon::Material, "Chrome", false, partOk)) applyMaterial(rnd::findMaterial("Chrome"));
+        if (listTool(206, Icon::Material, "Wood", false, partOk)) applyMaterial(rnd::findMaterial("Wood, oak"));
+        if (listTool(207, Icon::Material, "Glass", false, partOk)) applyMaterial(rnd::findMaterial("Glass"));
+        groupEnd(g, "MATERIALS");
+        g = groupStart();
+        if (tool(208, Icon::Orbit, "Refine", "In-canvas render\nWhile nothing moves the view keeps getting smoother\n(soft shadows, clean edges). Off = fastest view.", m_renderRefine)) m_renderRefine = !m_renderRefine;
+        if (tool(209, Icon::Render, "Render PNG", "Render PNG  (R)\nA big picture, size and quality from the panel.", false, partOk)) exportRender();
+        groupEnd(g, "RENDER");
+        g = groupStart();
+        if (tool(210, Icon::Finish, "Back to design", "Back to the DESIGN workspace\nMaterials and the scene are kept in the design.", false)) enterRender(false);
+        groupEnd(g, "FINISH");
+    } else if (m_drawingWs) {
         float g = groupStart();
         if (tool(110, Icon::Select, "Select", "Select / move  (S)\nDrag a view to move it (side and top views stay\nlined up with the front view). Drag a dimension\nto move it, Del deletes it.", m_dwgTool == 0)) { m_dwgTool = 0; m_dwgStep = 0; }
         if (tool(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick two corners or line ends in a view, then where\nthe dimension goes. Click a circle for its diameter.", m_dwgTool == 1, !m_build.empty)) { m_dwgTool = 1; m_dwgStep = 0; }
@@ -2353,6 +2379,7 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(94, Icon::Paint, "Picture", "Picture (PNG)\nThe part as it is in view.", false, partOk)) exportPicture();
         if (tool(95, Icon::Orbit, "Spin GIF", "Spinning picture (GIF)\nAn animated turntable of the part.", false, partOk)) exportTurntable();
+        if (tool(211, Icon::Render, "Render", "RENDER workspace\nMaterials, light, soft shadows, reflections\nand big PNG pictures.", false, partOk)) enterRender(true);
         groupEnd(g, "PICTURES");
         g = groupStart();
         if (tool(130, Icon::Drawing, "Drawing", "Technical drawing\nViews, dimensions and a title block (PDF, DXF).", false, partOk)) enterDrawing(true);
@@ -4308,6 +4335,10 @@ void App::drawStatus() {
         hint = drawingHint();
         fields.clear();
     }
+    if (m_renderWs) {
+        hint = renderHint();
+        fields.clear();
+    }
     text(hint, 12, (float)h - kStatusBarH + 5, 12, col::subtle);
 
     // Right side: read-outs in fixed cells, like an engineering status bar
@@ -4447,6 +4478,10 @@ void App::draw() {
         m_picturePending.clear();
         if (renderPicture(path)) message("Saved picture " + path);
         else message("Could not write " + path);
+    }
+    if (m_renderWs) {
+        drawRenderWorkspace();
+        return;
     }
     if (m_drawingWs) {
         BeginDrawing();

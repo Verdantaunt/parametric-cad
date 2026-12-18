@@ -4,6 +4,24 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: render workspace
+
+A new **RENDER** workspace (workspace menu top left, or **Render** on the MAKE tab) makes pictures of your part
+that look like the real thing.
+
+- **Material library.** Click a body, then a material: glossy or matte plastic, PLA print (you can see the
+  0.2 mm layer lines), rubber, car paint, white ceramic, brushed, polished or anodised aluminium, steel, chrome,
+  gold, copper, brass, oak (with grain) and glass. Plastics and paint use the body's own colour.
+  With no body picked the material goes on every body.
+- **Light.** Studio, Outdoor (blue sky and sun), Dark studio and White. The light shows up in shiny surfaces.
+  Sliders turn the light, raise it and make the shadows harder or softer; Brightness for the rest.
+- **Floor.** Catches the shadow, gets a soft dark patch where the part stands, and can reflect the part
+  (Soft or Mirror). Turn it off for a part floating in the environment.
+- **In-canvas render.** While nothing moves the view keeps getting smoother: softer shadows and clean edges.
+  Switch it off with **Refine** for the fastest view.
+- **Render PNG** (`R`): 1280x720 up to 3840x2160 (4K), or twice the size of the view; Draft, Good or Best quality.
+- Materials and the scene are saved in the design (old versions of the program just ignore them).
+
 ## v1.18.1
 
 - Dragging a slider in the motion study (or using any panel over the 3D view) no longer starts a box

@@ -808,6 +808,26 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(3, 12, 6, 9); p.line(3, 12, 6, 15); p.line(21, 12, 18, 9); p.line(21, 12, 18, 15);
         break;
     }
+    case Icon::Render: {
+        // a lit ball on a floor, with its shadow and a light above
+        if (tinted) { Pen f = p; f.c = Fade(soft, 0.35f); f.fillCircle(11, 12, 6); }
+        p.circle(11, 12, 6);
+        Pen b = p; b.c = blue;
+        b.fillCircle(9, 10, 1.6f);      // highlight
+        p.line(3, 20, 21, 20);
+        Pen sh = p; sh.c = Fade(p.c, 0.45f);
+        sh.line(12, 20, 19, 20); sh.line(13, 21.5f, 18, 21.5f);
+        b.line(19, 2, 19, 5); b.line(17.5f, 3.5f, 20.5f, 3.5f);
+        break;
+    }
+    case Icon::Material: {
+        // a shaded ball: dark side, light side, a sharp highlight
+        p.circle(12, 12, 8);
+        p.arc(12, 12, 5.5f, 200, 340);
+        Pen b = p; b.c = blue;
+        b.fillCircle(9, 8.5f, 2.0f);
+        break;
+    }
     case Icon::Drawing: {
         // a sheet of paper with two views and a title block in the corner
         if (tinted) p.fillRect(3, 5, 18, 14, Fade(soft, 0.35f));

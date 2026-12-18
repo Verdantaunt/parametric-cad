@@ -273,6 +273,23 @@ struct DrawingSheet {
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y; }
 };
 
+// RENDER workspace: materials and the scene around the part. Saved in the design.
+struct RenderScene {
+    int   env = 0;              // rnd::kEnvNames
+    bool  floor = true;         // a floor under the part that catches its shadow
+    int   reflect = 1;          // floor reflection: 0 off, 1 soft, 2 mirror
+    bool  plainBack = false;    // plain backdrop instead of the blurred environment
+    float lightTurn = 80;       // degrees round the part
+    float lightHeight = 50;     // degrees above the floor
+    float softness = 0.45f;     // 0 hard shadows .. 1 very soft
+    float brightness = 1.0f;    // exposure
+    int   size = 2;             // rnd::kSizeNames
+    int   quality = 1;          // rnd::kQualityNames
+    std::map<int, int> materials;  // body -> rnd::kMaterials index (missing = glossy plastic)
+    bool used() const { return env || !floor || reflect != 1 || plainBack || lightTurn != 80 || lightHeight != 50 ||
+                               softness != 0.45f || brightness != 1.0f || size != 2 || quality != 1 || !materials.empty(); }
+};
+
 struct Document {
     std::vector<Feature> features;
     std::vector<Param>   params;
@@ -285,6 +302,7 @@ struct Document {
     }
     std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
     DrawingSheet         drawing;            // the technical drawing (DRAWING workspace)
+    RenderScene          render;             // materials and scene (RENDER workspace)
     std::map<std::string, std::string> fonts;  // fonts used by text shapes: name -> font file, base64
     Color bodyColor(int body) const {
         if (body <= 1) return color;

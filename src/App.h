@@ -13,7 +13,9 @@
 #include "VersionStore.h"
 #include "Updater.h"
 
+#include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -550,6 +552,39 @@ private:
     void            drawingInput();
     void            drawDrawingSheet();
     void            drawDrawingPanel();
+
+    // RENDER workspace (AppRender.cpp): materials, environment light, soft shadows, floor, big PNGs
+public:
+    struct RenderGpu;
+    struct RenderGpuFree { void operator()(RenderGpu* g) const; };
+private:
+    std::unique_ptr<RenderGpu, RenderGpuFree> m_rgpu;  // shaders and render targets, made on first use
+    bool            m_renderWs = false;
+    bool            m_renderRefine = true;   // keep refining the view while nothing moves
+    int             m_renderPasses = 0;      // passes averaged in the view so far
+    int             m_renderMatHover = -1;
+    int             m_renderSlider = -1;     // panel slider being dragged
+    std::string     m_renderPending;         // a PNG to render at the start of a coming frame
+    int             m_renderPendingFrame = 0;
+    std::string     m_scriptRender;          // tests: --render-export f
+    int             m_scriptRenderSamples = 0;
+    void            enterRender(bool on);
+    void            ensureRenderGpu();
+    void            fillRenderItems(bool view);
+    uint64_t        renderSceneStamp() const;
+    void            renderViewPasses();
+    void            showRenderView();
+    bool            renderPng(const std::string& path, int W, int H, int samples);
+    void            exportRender(const std::string& given = "");
+    void            runPendingRender();
+    void            makeMaterialPreviews();
+    bool            renderPanelHit() const;
+    std::string     renderHint() const;
+    void            renderClick();
+    void            renderKeys();
+    void            applyMaterial(int m);
+    void            drawRenderWorkspace();
+    void            drawRenderPanel();
 
     std::string m_message;
     double      m_messageTime = -100;

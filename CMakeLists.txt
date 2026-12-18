@@ -73,6 +73,8 @@ add_executable(ParametricCAD
     src/Updater.cpp
     src/Drawing.cpp
     src/AppDrawing.cpp
+    src/Render.cpp
+    src/AppRender.cpp
     ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
     ${CMAKE_BINARY_DIR}/gen/logo_png.cpp

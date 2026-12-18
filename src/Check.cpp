@@ -1,4 +1,6 @@
 #include "Check.h"
+#include "Render.h"
+#include <set>
 #include "ImageTrace.h"
 #include "Geometry.h"
 #include "SketchEdit.h"
@@ -1810,6 +1812,47 @@ int checkDrawing() {
     return ok ? 0 : 1;
 }
 
+// RENDER workspace: the material library and the scene saved in the design (the pictures need a window)
+int checkRender() {
+    std::vector<std::string> bad;
+    auto want = [&](bool c, const char* what) { if (!c) bad.push_back(what); };
+    std::set<std::string> names;
+    for (int i = 0; i < rnd::kMaterialCount; i++) {
+        const rnd::Material& m = rnd::kMaterials[i];
+        names.insert(m.name);
+        want(m.rough >= 0 && m.rough <= 1 && m.metal >= 0 && m.metal <= 1 && m.coat >= 0 && m.coat <= 1, "material values 0..1");
+        want(rnd::findMaterial(m.name) == i, "find material by name");
+    }
+    want((int)names.size() == rnd::kMaterialCount, "material names unique");
+    want(&rnd::material(-1) == &rnd::material(rnd::kDefaultMaterial) && &rnd::material(999) == &rnd::material(rnd::kDefaultMaterial), "unknown material = default");
+    Color grey = {200, 200, 200, 255}, red = {200, 20, 20, 255};
+    want(ColorIsEqual(rnd::shownColour(rnd::material(0), red, grey), red), "plastic takes the body colour");
+    want(ColorIsEqual(rnd::shownColour(rnd::material(0), Color{0, 0, 0, 0}, grey), grey), "plastic without colour = grey");
+    int chrome = rnd::findMaterial("Chrome");
+    want(chrome >= 0 && ColorIsEqual(rnd::shownColour(rnd::material(chrome), red, grey), rnd::material(chrome).base), "metal keeps its colour");
+    int w, h;
+    rnd::sizeOf(4, 800, 600, w, h);
+    want(w == 3840 && h == 2160, "4K size");
+    rnd::sizeOf(0, 800, 600, w, h);
+    want(w == 1600 && h == 1200, "view x2 size");
+    want(rnd::samplesFor(0) < rnd::samplesFor(1) && rnd::samplesFor(1) < rnd::samplesFor(2), "quality steps");
+    // saved in the design, materials by name
+    Document doc = makeDemo(26), back;
+    want(!doc.render.used(), "defaults not saved");
+    doc.render.env = 2;
+    doc.render.reflect = 2;
+    doc.render.lightTurn = 123;
+    doc.render.materials[1] = chrome;
+    doc.render.materials[3] = rnd::findMaterial("Wood, oak");
+    std::string err;
+    want(loadDocument(saveDocument(doc), back, err), "load design with render settings");
+    want(back.render.env == 2 && back.render.reflect == 2 && back.render.lightTurn == 123 && back.render.materials.size() == 2 &&
+         back.render.materials[1] == chrome && back.render.materials[3] == rnd::findMaterial("Wood, oak"), "render settings saved");
+    bool ok = bad.empty();
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "render", ok ? "materials, sizes, saved scene" : bad[0].c_str());
+    return ok ? 0 : 1;
+}
+
 // Version history: save versions, branches, restore, and sync to a second folder (a stand-in for a server)
 int checkVersionHistory() {
     namespace fs = std::filesystem;
@@ -2031,6 +2074,7 @@ int runCheck(int argc, char** argv) {
     failures += checkVersionHistory();
     failures += checkUpdater();
     failures += checkDrawing();
+    failures += checkRender();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

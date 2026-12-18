@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "Render.h"
 #include "ImageTrace.h"
 #include "SketchEdit.h"
 #include "Demos.h"
@@ -126,6 +127,9 @@ App::App(int argc, char** argv) {
     bool camArg = false;
     float camYaw = 0, camPitch = 0, camZoom = 1;
     std::string openPath;
+    std::vector<int> renderArgs;
+    std::vector<float> lightArgs;
+    std::vector<std::pair<int, int>> materialArgs;
     bool forceAutosave = false;
     int fakeUpdate = -1;
     std::string fakeTag;
@@ -166,6 +170,18 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--joint") && i + 2 < argc) { m_scriptJoint = std::atoi(argv[i + 1]); m_scriptJointValue = (float)std::atof(argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (!std::strcmp(argv[i], "--drawing")) m_drawingWs = true;  // start in the DRAWING workspace
+        else if (!std::strcmp(argv[i], "--render")) m_renderWs = true;    // start in the RENDER workspace
+        else if (!std::strcmp(argv[i], "--render-export") && i + 1 < argc) m_scriptRender = argv[++i];  // tests: render a PNG
+        else if (!std::strcmp(argv[i], "--render-samples") && i + 1 < argc) m_scriptRenderSamples = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--render-scene") && i + 4 < argc) {  // tests: light, floor reflection, size, plain backdrop
+            renderArgs = {std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), std::atoi(argv[i + 3]), std::atoi(argv[i + 4])};
+            i += 4;
+        }
+        else if (!std::strcmp(argv[i], "--render-light") && i + 3 < argc) {  // tests: turn, height, softness
+            lightArgs = {(float)std::atof(argv[i + 1]), (float)std::atof(argv[i + 2]), (float)std::atof(argv[i + 3])};
+            i += 3;
+        }
+        else if (!std::strcmp(argv[i], "--material") && i + 2 < argc) { materialArgs.push_back({std::atoi(argv[i + 1]), std::atoi(argv[i + 2])}); i += 2; }  // tests: body, material
         else if (!std::strcmp(argv[i], "--drawing-export") && i + 1 < argc) m_scriptDrawing = argv[++i];  // tests: write the drawing (.pdf/.dxf)
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
@@ -256,6 +272,14 @@ App::App(int argc, char** argv) {
     rebuild();
     if (!m_build.empty) fitView();
     if (viewArg >= 0) setStandardView(viewArg);
+    if (renderArgs.size() == 4) {
+        m_doc.render.env = std::clamp(renderArgs[0], 0, 3);
+        m_doc.render.reflect = std::clamp(renderArgs[1], 0, 2);
+        m_doc.render.size = std::clamp(renderArgs[2], 0, 4);
+        m_doc.render.plainBack = renderArgs[3] != 0;
+    }
+    for (auto [b, m] : materialArgs) m_doc.render.materials[b] = m;
+    if (lightArgs.size() == 3) { m_doc.render.lightTurn = lightArgs[0]; m_doc.render.lightHeight = lightArgs[1]; m_doc.render.softness = lightArgs[2]; }
     if (camArg) m_orbit.setView(m_orbit.target(), camYaw, camPitch, m_orbit.distance() / std::max(0.05f, camZoom));
     updateTitle();
     // --edit N: open feature number N (1 = first) for editing, handy for screenshots
@@ -271,6 +295,7 @@ App::App(int argc, char** argv) {
 }
 
 App::~App() {
+    m_rgpu.reset();  // shaders and render targets go before the window does
     for (PartMesh& p : m_parts)
         if (p.loaded) UnloadModel(p.model);
     UnloadShader(m_shader);
@@ -315,6 +340,14 @@ void App::run() {
                 write3mf(m_scriptExport, mfBodies());
             else
                 writeStl(m_scriptExport, m_build.tris);
+            if (m_screenshot.empty()) break;
+        }
+        if (!m_scriptRender.empty() && m_frame == 3) {
+            int w, h;
+            rnd::sizeOf(m_doc.render.size, GetScreenWidth(), GetScreenHeight(), w, h);
+            double t0 = GetTime();
+            bool ok = renderPng(m_scriptRender, w, h, m_scriptRenderSamples > 0 ? m_scriptRenderSamples : 16);
+            std::printf("%s %s (%d x %d, %.1f s)\n", ok ? "Rendered" : "Could not render", m_scriptRender.c_str(), w, h, GetTime() - t0);
             if (m_screenshot.empty()) break;
         }
         if (!m_scriptDrawing.empty() && m_frame == 2) {
@@ -546,6 +579,7 @@ bool App::panelVisible() const {
 
 bool App::mouseInViewport() const {
     if (m_drawingWs) return false;  // the sheet has its own mouse handling
+    if (renderPanelHit()) return false;
     Vector2 m = GetMousePosition();
     if (!(m.x > kViewLeft && m.x < ui::screenWi() && m.y > kToolbarH && m.y < ui::screenHi() - kStatusH)) return false;
     if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
@@ -3529,6 +3563,14 @@ void App::handleShortcuts() {
         drawingKeys();
         return;
     }
+    if (m_renderWs) {
+        if (fieldFocused) {
+            if (enter || esc) m_focusField = -1;
+            return;
+        }
+        renderKeys();
+        return;
+    }
 
     if (m_mode == Mode::EditFeature) {
         if (esc && m_loftAdding) m_loftAdding = false;  // stop picking, keep the loft
@@ -3726,7 +3768,8 @@ void App::frame() {
     }
     if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !onArrow) {
         if (m_focusField >= 0 && m_mode != Mode::EditFeature) m_focusField = -1;
-        handleViewportClick();
+        if (m_renderWs) renderClick();  // picks bodies for materials
+        else handleViewportClick();
     }
     if (m_boxPending) updateBoxSelect();
     // Right button: dragging orbits the view, a click without moving opens the menu
