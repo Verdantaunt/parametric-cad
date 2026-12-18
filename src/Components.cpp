@@ -53,7 +53,8 @@ std::string componentRelPath(const std::string& file, const std::string& docPath
 
 std::string componentFile(const Feature& f, const std::string& docPath) {
     if (!f.linkRel.empty() && !docPath.empty()) {
-        fs::path p = fs::u8path(docPath).parent_path() / fs::u8path(f.linkRel);
+        fs::path p = (fs::u8path(docPath).parent_path() / fs::u8path(f.linkRel)).lexically_normal();
+        p.make_preferred();  // one kind of slash (Windows: backslashes)
         std::error_code ec;
         if (fs::exists(p, ec)) return p.u8string();
     }
