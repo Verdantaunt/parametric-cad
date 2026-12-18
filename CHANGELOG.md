@@ -19,6 +19,19 @@ Will the part hold? **SIMULATE > Stress** works it out.
 - Behind it: linear finite elements on small cubes, checked against the textbook answer for a beam
   (within 5%). Printed parts are weaker across their layers, so keep a safety factor of 2 or more.
 
+## Unreleased: sheet metal
+
+A new **SHEET METAL** tab for bent parts made from flat sheet.
+
+- **Sheet** turns a closed sketch shape into a flat plate, with its own thickness, inside bend radius and K-factor.
+- **Flange** bends a strip up (or down) from an edge you click, at any angle up to 180°. Flanges can go on the tips of
+  other flanges, for lips and channels.
+- **Bend** folds the sheet along a line drawn across it in a sketch.
+- **Unfold / Refold** shows the flat pattern, exactly the size to cut.
+- **Flat DXF** saves the flat pattern for a laser cutter: outline on layer CUT, bend lines with direction, angle and
+  radius on layer BEND.
+- Two new examples: a mounting bracket and a Z bracket (Examples on the SHEET METAL tab).
+
 ## v1.18.1
 
 - Dragging a slider in the motion study (or using any panel over the 3D view) no longer starts a box
