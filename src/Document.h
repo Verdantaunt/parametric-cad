@@ -233,6 +233,11 @@ struct Feature {
     std::string           meshFile;       // the file's name, for showing
     float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
     bool                  meshPlace = true;  // centre it on the origin and stand it on the ground
+    // Component: an Import whose mesh is built from another design file (Components.cpp). The mesh above is the
+    // last copy, so the design still opens without the file; it is built again when the file changes.
+    std::string           linkPath;          // the .pcad file, as picked (absolute)
+    std::string           linkRel;           // the same, relative to this design's folder ("" if not under it)
+    long long             linkStamp = 0;     // the file's change time when the copy was made
     // Split: cut body `body` with a plane square to world axis `moveAxis` (0 X, 1 Y up, 2 Z) at
     // `distance`. The side the axis points to stays; the other goes to body `sourceId` (combineOp 0)
     // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.

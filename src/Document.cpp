@@ -1237,6 +1237,7 @@ std::string saveDocument(const Document& doc) {
                 jf["meshTris"] = meshToText(f.meshTris);
                 jf["scale"] = f.scale;
                 jf["meshPlace"] = f.meshPlace;
+                if (!f.linkPath.empty()) { jf["linkPath"] = f.linkPath; jf["linkRel"] = f.linkRel; jf["linkStamp"] = f.linkStamp; }
             }
             if (f.type == FeatureType::Joint && f.motion) {
                 jf["motion"] = f.motion; jf["motionMin"] = f.motionMin; jf["motionMax"] = f.motionMax;
@@ -1463,6 +1464,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                         return false;
                     }
                     f.scale = jf.value("scale", 1.0f);
+                    f.linkPath = jf.value("linkPath", std::string());
+                    f.linkRel = jf.value("linkRel", std::string());
+                    f.linkStamp = jf.value("linkStamp", 0LL);
                     f.meshPlace = jf.value("meshPlace", true);
                 }
                 f.motion = jf.value("motion", 0);

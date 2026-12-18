@@ -13,6 +13,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "SketchSolver.h"
+#include "Components.h"
 
 #include <map>
 #include <set>
@@ -243,6 +244,7 @@ private:
     std::vector<Document> m_undo, m_redo;
     BuildResult           m_build;
     std::string           m_scriptMesh;  // --mesh: import this mesh at start
+    std::string           m_scriptComponent;  // --component: insert this design at start
     std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
     std::string           m_scriptTrace;  // --trace: trace this picture into a new sketch at start
     std::string           m_scriptCanvas;  // --canvas: put this picture on a new sketch at start
@@ -542,6 +544,11 @@ private:
     std::string            describeChange(const Document& before, const Document& after) const;
     void                   openUndoList(float x);
     void                   undoSteps(int steps);
+
+    // Components: other design files inserted as linked bodies (Components.cpp, App side in AppCommands.cpp)
+    double                 m_lastLinkCheck = 0;
+    void                   insertComponent(const std::string& given);
+    void                   checkComponents(bool force);   // rebuild the copies of changed component files
     int             pickBody() const;      // the body under the mouse, -1 = none
     void            updateBoxSelect();
     void            finishBoxSelect(Vector2 end);

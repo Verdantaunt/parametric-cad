@@ -168,6 +168,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--drawing")) m_drawingWs = true;  // start in the DRAWING workspace
         else if (!std::strcmp(argv[i], "--drawing-export") && i + 1 < argc) m_scriptDrawing = argv[++i];  // tests: write the drawing (.pdf/.dxf)
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
+        else if (!std::strcmp(argv[i], "--component") && i + 1 < argc) m_scriptComponent = argv[++i];  // tests: insert a design
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) m_scriptTrace = argv[++i];
         else if (!std::strcmp(argv[i], "--canvas") && i + 1 < argc) m_scriptCanvas = argv[++i];
@@ -231,7 +232,13 @@ App::App(int argc, char** argv) {
         std::stringstream ss;
         ss << in.rdbuf();
         std::string err;
-        if (loadDocument(ss.str(), m_doc, err)) { m_path = openPath; rememberRecent(openPath); }
+        if (loadDocument(ss.str(), m_doc, err)) {
+            m_path = openPath;
+            rememberRecent(openPath);
+            std::string notes;
+            if (refreshComponents(m_doc, m_path, false, notes) > 0) m_dirty = true;  // linked parts that changed meanwhile
+            if (!notes.empty()) message("Components: " + notes);
+        }
         else message(err);
     }
     {
@@ -289,6 +296,10 @@ void App::run() {
         }
         updateUpdater();
         if (m_autosaveOn && GetTime() - m_lastAutosave > 60.0 * std::max(1, m_autosaveMinutes)) autosave();
+        if (!m_scriptComponent.empty() && m_frame == 1) {  // testing: insert a design as a linked component
+            insertComponent(m_scriptComponent);
+            m_scriptComponent.clear();
+        }
         if (!m_scriptMesh.empty() && m_frame == 1) {  // testing: import a mesh as a body
             startImport(m_scriptMesh);
             m_scriptMesh.clear();
@@ -313,6 +324,8 @@ void App::run() {
         if (!m_scriptExport.empty() && m_frame == 2) {
             if (m_scriptExport.size() > 4 && m_scriptExport.substr(m_scriptExport.size() - 4) == ".3mf")
                 write3mf(m_scriptExport, mfBodies());
+            else if (m_scriptExport.size() > 5 && m_scriptExport.substr(m_scriptExport.size() - 5) == ".pcad")
+                std::ofstream(m_scriptExport, std::ios::binary) << ::saveDocument(m_doc);  // tests: the design file
             else
                 writeStl(m_scriptExport, m_build.tris);
             if (m_screenshot.empty()) break;
@@ -860,17 +873,27 @@ void App::openPath(const std::string& path) {
     m_dirty = false;
     m_selectedFeature = -1;
     enterModel();
+    std::string linkNotes;
+    int linked = refreshComponents(m_doc, m_path, false, linkNotes);  // parts that changed while this was closed
+    m_lastLinkCheck = GetTime();
     rebuild();
     fitView();
     updateTitle();
     rememberRecent(path);
-    message("Opened " + path);
+    if (!linkNotes.empty()) message("Opened " + path + ". Components: " + linkNotes);
+    else if (linked) { m_dirty = true; message("Opened " + path + " and updated " + std::to_string(linked) + (linked == 1 ? " component" : " components") + " whose file changed"); }
+    else message("Opened " + path);
 }
 
 void App::saveDocument(bool saveAs) {
     std::string path = m_path;
     if (path.empty() || saveAs) path = saveFileDialog("ParametricCAD project", "pcad", "part.pcad");
     if (path.empty()) return;
+    for (Feature& f : m_doc.features)  // components: remember where they are from this file's folder
+        if (f.type == FeatureType::Import && !f.linkPath.empty()) {
+            std::string file = componentFile(f, m_path);
+            if (fileStamp(file)) { f.linkPath = file; f.linkRel = componentRelPath(file, path); }
+        }
     std::ofstream out(path, std::ios::binary);
     if (!out) { message("Could not save " + path); return; }
     out << ::saveDocument(m_doc);
@@ -3653,6 +3676,7 @@ void App::frame() {
     if (m_selectedFeature >= 0 && !m_doc.find(m_selectedFeature)) m_selectedFeature = -1;
 
     updateMotion(GetFrameTime());
+    if (m_mode != Mode::EditFeature) checkComponents(false);  // a linked part's file changed?
 
     bool inView = mouseInViewport();
     m_orbit.setEnabled(inView);

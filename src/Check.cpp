@@ -1,4 +1,5 @@
 #include "Check.h"
+#include "Components.h"
 #include "ImageTrace.h"
 #include "Geometry.h"
 #include "SketchEdit.h"
@@ -1984,6 +1985,98 @@ int checkSketchSolver() {
     return bad.empty() ? 0 : 1;
 }
 
+// Components: a design inserted into another one, linked. Same volume as the part itself; when the part's
+// file changes the copy follows; a design that holds itself gives an error instead of looping.
+int checkComponents() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto volumeOf = [](const Document& d) {
+        double v = 0;
+        for (const BodyStats& b : bodyStats(buildModel(d))) v += b.volume;
+        return v;
+    };
+    std::error_code ec;
+    fs::path dir = fs::temp_directory_path(ec) / "pcad-component-check";
+    fs::create_directories(dir / "parts", ec);
+    std::string partFile = (dir / "parts" / "bracket.pcad").u8string();
+    std::string asmFile = (dir / "assembly.pcad").u8string();
+    auto write = [](const std::string& file, const Document& d) {
+        std::ofstream(fs::u8path(file), std::ios::binary) << saveDocument(d);
+    };
+    Document part = makeDemo(1);
+    applyParameters(part);
+    double partVol = volumeOf(part);
+    write(partFile, part);
+
+    Document assy;
+    Feature f;
+    f.id = assy.nextId++; f.type = FeatureType::Import; f.name = "bracket"; f.meshPlace = false; f.body = 1;
+    f.linkPath = partFile;
+    f.linkRel = componentRelPath(partFile, asmFile);
+    assy.features.push_back(f);
+    std::string notes;
+    int n = refreshComponents(assy, asmFile, false, notes);
+    double v1 = volumeOf(assy);
+    want(n == 1 && notes.empty(), "component built (" + notes + ")");
+    want(f.linkRel == "parts/bracket.pcad", "relative path " + f.linkRel);
+    want(std::fabs(v1 - partVol) < partVol * 1e-4, "same volume as the part: " + std::to_string(v1) + " vs " + std::to_string(partVol));
+
+    // saved and opened again: the copy and the link come back
+    Document back;
+    std::string err;
+    want(loadDocument(saveDocument(assy), back, err) && back.features[0].linkRel == f.linkRel &&
+         std::fabs(volumeOf(back) - partVol) < partVol * 1e-4, "saved with its link and copy");
+    n = refreshComponents(back, asmFile, false, notes);
+    want(n == 0, "nothing to update when the file didn't change");
+
+    // the part gets thicker: the assembly follows
+    for (Feature& pf : part.features)
+        if (pf.type == FeatureType::Extrude && !pf.cut) { pf.distance *= 2; break; }
+    double partVol2 = volumeOf(part);
+    write(partFile, part);
+    fs::last_write_time(fs::u8path(partFile), fs::last_write_time(fs::u8path(partFile), ec) + std::chrono::seconds(5), ec);
+    n = refreshComponents(back, asmFile, false, notes);
+    double v2 = volumeOf(back);
+    want(n == 1 && std::fabs(v2 - partVol2) < partVol2 * 1e-4 && std::fabs(partVol2 - partVol) > 1,
+         "follows the changed part: " + std::to_string(v2) + " vs " + std::to_string(partVol2));
+
+    // the folder moved: found again by the relative path
+    fs::path moved = dir / "moved";
+    fs::remove_all(moved, ec);
+    fs::create_directories(moved / "parts", ec);
+    fs::copy_file(fs::u8path(partFile), moved / "parts" / "bracket.pcad", ec);
+    Document movedAsm = back;
+    movedAsm.features[0].linkPath = "/nowhere/bracket.pcad";
+    want(componentFile(movedAsm.features[0], (moved / "assembly.pcad").u8string()) == (moved / "parts" / "bracket.pcad").u8string(),
+         "found by its relative path after the folder moved");
+
+    // a design that holds itself (through another one): an error, no endless loop
+    Document loopA, loopB;
+    Feature la = f; la.linkPath = (dir / "loopB.pcad").u8string(); la.linkRel = ""; loopA.features = {la};
+    Feature lb = f; lb.linkPath = (dir / "loopA.pcad").u8string(); lb.linkRel = ""; loopB.features = {lb};
+    write(la.linkPath, loopB);
+    write(lb.linkPath, loopA);
+    notes.clear();
+    n = refreshComponents(loopA, lb.linkPath, true, notes);
+    want(n == 0 && notes.find("itself") != std::string::npos, "design holding itself refused (" + notes + ")");
+
+    // missing file: keeps the last copy and says so
+    Document gone = back;
+    gone.features[0].linkPath = (dir / "nothere.pcad").u8string();
+    gone.features[0].linkRel = "";
+    notes.clear();
+    refreshComponents(gone, asmFile, true, notes);
+    want(notes.find("can't find") != std::string::npos && !gone.features[0].meshTris.empty(), "missing file keeps the copy");
+    fs::remove_all(dir, ec);
+
+    bool ok = bad.empty();
+    std::string why;
+    for (const std::string& b : bad) why += (why.empty() ? "" : "; ") + b;
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "components", ok ? "linked part, update, moved folder, loop, missing" : why.c_str());
+    return ok ? 0 : 1;
+}
+
 void attachParentConsole();  // Console.cpp
 
 int runCheck(int argc, char** argv) {
@@ -2111,6 +2204,7 @@ int runCheck(int argc, char** argv) {
     failures += checkTwist();
     failures += checkAngleRule();
     failures += checkSketchSolver();
+    failures += checkComponents();
     failures += checkEndScale();
     failures += checkWrap();
     failures += checkStar();

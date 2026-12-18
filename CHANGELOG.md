@@ -4,6 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.21.0
+
+- **Linked components.** Insert another design (.pcad) into this one as a body: ASSEMBLE tab, *Component*
+  (or SOLID, CREATE list, *Insert design*). It stays linked: change and save the other design and the copy here
+  updates by itself, also while both are open. Use it for a bolt, a bracket or a motor mount that turns up in
+  several designs.
+- Components can hold components. A design that would hold itself is refused instead of hanging.
+- The link is kept as a path relative to your design, so moving the whole folder (or sending it to someone) keeps
+  it working. If the file is gone, the last copy stays and the panel says so.
+- Click the component in the timeline for *Update now*, *Open that design* and *Unlink (keep a copy)*. Move it
+  with Move or snap it with a joint like any other body.
+- For now the component comes in as one body in one colour, even if its design has several bodies.
+
 ## v1.20.0
 
 - **Search commands.** Press `Ctrl+K` (or `S` when no sketch is open), or click the magnifier in the top bar, and

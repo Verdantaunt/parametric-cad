@@ -2226,6 +2226,7 @@ void App::drawToolbar() {
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
         if (listTool(99, Icon::Sweep, "Pipe along a path", pipeOn)) { startFeature(FeatureType::Sweep); m_newPipe = m_mode == Mode::PickProfile; }
+        if (listTool(151, Icon::Open, "Insert design (linked component)", false)) insertComponent("");
         if (listTool(89, Icon::Open, "Lithophane from a picture", false)) startLithophane("");
         if (listTool(85, Icon::Extrude, "Box", false)) addPrimitive(0);
         if (listTool(86, Icon::Extrude, "Cylinder", false)) addPrimitive(1);
@@ -2318,6 +2319,7 @@ void App::drawToolbar() {
         jointTools(false);
         groupEnd(g, "JOINTS");
         g = groupStart();
+        if (tool(151, Icon::Open, "Component", "Insert a design as a component\nAnother .pcad file becomes a body here, linked:\nchange and save that file and it updates here too.", false)) insertComponent("");
         if (tool(96, Icon::Hinge, "Hinge part", "Print-in-place hinge\nTwo leaves on a pin that print as one piece\nand turn straight off the printer.", false)) addPrimitive(7);
         if (tool(100, Icon::Rib, "Snap hook", "Snap-fit hook\nA springy hook that clicks into a slot.", false)) addPrimitive(9);
         if (tool(93, Icon::Shell, "Box + lid", "Box with lid\nA box and a push-on lid, sized by parameters.", false)) addPrimitive(6);
@@ -3377,6 +3379,42 @@ void App::drawPropertiesBody(float x) {
                                  : "Face centres are lined up and the faces turned to touch. Gap moves the body away along the face.", kSubtle);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && f->edges.size() >= 2)
+                panelText(m_build.errors[idx].c_str(), kError);
+            m_panelY += 8;
+            panelText("Enter = OK, Esc = Cancel", kSubtle);
+            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("Cancel")) { finishFeature(false); return; }
+            break;
+        }
+        if (f->type == FeatureType::Import && !f->linkPath.empty()) {  // linked component
+            std::string t = "Linked to " + f->meshFile;
+            panelText(t.c_str(), kText);
+            std::string where = componentFile(*f, m_path);
+            panelText(where.c_str(), kSubtle);
+            if (!fileStamp(where)) panelText("That file is gone or moved: showing the last copy.", kError);
+            panelBody(*f, "Body", f->body, f->cut, !f->cut);
+            int op = f->cut ? 1 : 0;
+            if (panelToggle("Operation", "Join", "Cut", op)) {
+                f->cut = op == 1;
+                if (!f->cut && f->body == 0) f->body = 1;
+                rebuild();
+            }
+            if (panelButton("Update now")) checkComponents(true);
+            if (panelButton("Open that design")) {
+                std::string w = where;
+                finishFeature(true);
+                if (m_dirty && askSaveChanges()) saveDocument(false);
+                openPath(w);
+                return;
+            }
+            if (panelButton("Unlink (keep a copy)")) {
+                f->linkPath.clear(); f->linkRel.clear(); f->linkStamp = 0;
+                m_dirty = true;
+                message("Unlinked: it is a plain mesh body now and won't follow that file any more");
+            }
+            panelText("Saving the other design updates this one by itself. Move it with Move, or snap it with a joint.", kSubtle);
+            int idx = m_doc.indexOf(f->id);
+            if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
