@@ -140,6 +140,23 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 
 ![The gearbox as a technical drawing](docs/drawing.png)
 
+### Sheet metal
+
+The **SHEET METAL** tab (next to MAKE) makes bent parts from flat sheet: brackets, trays, covers.
+
+- **Sheet:** click a closed sketch shape. It becomes a flat plate (holes in it are kept). The sheet has its
+  **thickness**, inside **bend radius** and **K-factor** (where the neutral layer sits; 0.44 suits most steel and aluminium).
+- **Flange:** click an edge of the sheet (they light up), set length, angle and up or down. A flange's tip edge
+  can get a flange of its own, so lips and channels are easy.
+- **Bend:** draw a line across the plate in a sketch and click it. The sheet folds along it (the smaller side moves).
+- **Unfold** shows the flat pattern; **Flat DXF** saves it with the cut outline on layer `CUT` and the bend lines
+  with `UP 90 R1.5` notes on layer `BEND`, ready for a laser cutter and a press brake.
+
+Bends take exactly the flat length the radius and K-factor say, so the unfolded part is the right size to cut.
+Two examples are under **Examples** on the tab.
+
+![A sheet metal bracket](docs/sheet-metal.png)
+
 ## Roadmap
 
 - [x] v0.1: 3D window and camera
@@ -262,9 +279,9 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 - [x] v1.16: updates itself from GitHub releases
 - [x] v1.17: technical drawings: views with hidden lines, dimensions, title block, PDF and DXF
 - [x] v1.18: ASSEMBLE / SIMULATE / INSPECT / MAKE tabs, select in the 3D view, box select, right-click menu, export picks bodies, joints in the browser, mechanism examples
-- [x] v1.19: sketch solver: rules between shapes, driving dimensions, fully constrained colour
-- [x] v1.20: search commands (Ctrl+K), undo list
-- [x] v1.21: linked components (insert another design, updates when it changes)
+- [x] v1.20: sketch solver: rules between shapes, driving dimensions, fully constrained colour
+- [x] v1.21: search commands (Ctrl+K), undo list
+- [x] v1.22: linked components (insert another design, updates when it changes)
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 
@@ -286,6 +303,8 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/AppDraw.cpp` | Drawing the 3D view and the panels, plus the small UI widgets. |
 | `src/Drawing.*` | Technical drawings: views with hidden lines, layout, dimensions, title block, PDF and DXF writers. |
 | `src/AppDrawing.cpp` | The DRAWING workspace on screen: the sheet, its panel and the dimension tool. |
+| `src/SheetMetal.*` | Sheet metal: flanges and bends worked out on the flat pattern, folding, the flat-pattern DXF. |
+| `src/AppSheet.cpp` | The SHEET METAL tab on screen: tools, edge picking and dialogs. |
 | `src/AppSelect.cpp` | Selecting in the 3D view: clicking bodies, box select, the right-click menu, the export window. |
 | `src/Document.*` | The timeline: sketches, shapes, features, and the `.pcad` file format. |
 | `src/Modeler.*` | Rebuilds the solid from the timeline using [Manifold](https://github.com/elalish/manifold). |

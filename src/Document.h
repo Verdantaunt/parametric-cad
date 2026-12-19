@@ -134,7 +134,8 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
-enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import, Split, Scale, LayFlat, PressPull, Coil, Rib };
+enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import, Split, Scale, LayFlat, PressPull, Coil, Rib,
+                         SheetMetal, Flange, Bend };  // sheet metal (src/SheetMetal.cpp)
 
 struct Feature {
     int         id = 0;
@@ -265,7 +266,21 @@ struct Feature {
     int   count2     = 1;
     float spacing2   = 20.0f;
     int   direction2 = 2;
+    // Sheet metal (src/SheetMetal.cpp). SheetMetal: a plate from closed sketch shape (sketchId/shapeId),
+    // sheetThickness thick on the sketch's normal side (holeFlip: the other side), with the rules every
+    // bend of it uses: inside bendRadius and kFactor (where the neutral line sits, 0..1 of the thickness).
+    // sheetFlat shows it unfolded. Flange: on edge (edgeOwner, edgeSeg) of sheet sourceId: edgeOwner 0 = segment
+    // edgeSeg of the plate's outline, else the tip edge of that flange; length `distance` after the bend,
+    // bent `angle` degrees, up (away from the sketch side the plate sits on) or down (holeFlip).
+    // Bend: folds sheet sourceId along sketch line (sketchId/shapeId) by `angle`, down if holeFlip;
+    // the smaller side moves, symmetric = the other side.
+    float sheetThickness = 1.5f;
+    float bendRadius     = 1.5f;
+    float kFactor        = 0.44f;
+    bool  sheetFlat      = false;
+    int   edgeOwner = 0, edgeSeg = 0;
 };
+inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal || t == FeatureType::Flange || t == FeatureType::Bend; }
 
 // A named number the user can use in any field, like "wall = 2" or "width = 40 + wall * 2".
 struct Param {
