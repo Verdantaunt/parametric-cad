@@ -13,6 +13,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "Drawing.h"
+#include "SheetMetal.h"
 #include "raylib.h"
 #include "raymath.h"
 
@@ -1986,6 +1987,134 @@ int checkSketchSolver() {
 
 void attachParentConsole();  // Console.cpp
 
+
+// Sheet metal: with K-factor 0.5 bending keeps the volume, so a folded part weighs what its flat
+// pattern does (area x thickness). Checks a flange, a bend along a line, a four-sided tray, the flat
+// view and the flat-pattern DXF.
+int checkSheetMetal() {
+    int fails = 0;
+    const float t = 2, R = 2;
+    auto makeDoc = [&](float w, float h) {
+        Document doc;
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane(); sk.planeName = "Top";
+        sk.shapes = {makeRect(1, {0, 0}, w, h)};
+        sk.nextShapeId = 2;
+        doc.features.push_back(sk);
+        Feature sm;
+        sm.id = doc.nextId++; sm.type = FeatureType::SheetMetal; sm.name = "Sheet1"; sm.sketchId = sk.id; sm.shapeId = 1;
+        sm.sheetThickness = t; sm.bendRadius = R; sm.kFactor = 0.5f;
+        doc.features.push_back(sm);
+        return doc;
+    };
+    // the outline segment whose middle is nearest p
+    auto edgeNear = [](const Document& doc, int sheetId, Vector2 p) {
+        sheet::Layout L;
+        std::string err;
+        int best = -1;
+        float bd = 1e9f;
+        if (!sheet::layout(doc, sheetId, L, err)) return -1;
+        for (const sheet::Edge& e : L.edges) {
+            float d = Vector2Distance(Vector2Scale(Vector2Add(e.a, e.b), 0.5f), p);
+            if (e.owner == 0 && d < bd) { bd = d; best = e.seg; }
+        }
+        return best;
+    };
+    auto flange = [&](Document& doc, int sheetId, int seg, float length) {
+        Feature f;
+        f.id = doc.nextId++; f.type = FeatureType::Flange; f.name = "Flange" + std::to_string(f.id); f.sourceId = sheetId;
+        f.edgeOwner = 0; f.edgeSeg = seg; f.distance = length; f.angle = 90;
+        doc.features.push_back(f);
+    };
+    auto report = [&](bool ok, const char* name, const std::string& text, const Stats& st) {
+        std::printf("%s %-24s %s%s\n", ok ? "ok  " : "FAIL", name, text.c_str(), st.errors.empty() ? "" : (" - " + st.errors[0]).c_str());
+        fails += ok ? 0 : 1;
+    };
+    char buf[200];
+    float W = sheet::bendAllowance(90, R, 0.5f, t);
+    {   // one flange, 20 long, on the long side at y = 0 of a 60 x 40 plate
+        Document doc = makeDoc(60, 40);
+        int sheetId = doc.features[1].id;
+        flange(doc, sheetId, edgeNear(doc, sheetId, {30, 0}), 20);
+        Stats st = measure(doc);
+        BuildResult r = buildModel(doc);
+        double want = (60 * 40 + 60 * (W + 20)) * t;
+        float hgt = r.boundsMax.y - r.boundsMin.y;
+        bool ok = st.errors.empty() && st.openEdges == 0 && std::fabs(st.volume - want) < want * 0.003 && std::fabs(hgt - (t + R + 20)) < 0.01f;
+        std::snprintf(buf, sizeof buf, "%.1f mm3, %.2f mm tall (want %.1f, %.2f)", st.volume, hgt, want, t + R + 20);
+        report(ok, "sheet-flange", buf, st);
+        // flat view: the flat pattern, area x thickness, flat on the ground
+        doc.features[1].sheetFlat = true;
+        Stats fl = measure(doc);
+        BuildResult rf = buildModel(doc);
+        float fh = rf.boundsMax.y - rf.boundsMin.y;
+        ok = fl.errors.empty() && fl.openEdges == 0 && std::fabs(fl.volume - want) < want * 1e-4 && std::fabs(fh - t) < 1e-3f;
+        std::snprintf(buf, sizeof buf, "%.1f mm3, %.2f mm tall (want %.1f, %.1f)", fl.volume, fh, want, t);
+        report(ok, "sheet-unfold", buf, fl);
+        // the flat-pattern DXF reads back as one closed outline of the same area
+        sheet::Layout L;
+        std::string err;
+        sheet::layout(doc, sheetId, L, err);
+        std::string dxf = sheet::flatDxf(L);
+        std::vector<Shape> back;
+        bool read = readDxf(dxf, back, err);
+        float area = 0;
+        int closed = 0;
+        for (const Shape& s : back)
+            if (shapeClosed(s)) { closed++; area += std::fabs(signedArea(shapeOutline(s))); }
+        double wantA = 60 * 40 + 60 * (W + 20);
+        ok = read && closed == 1 && std::fabs(area - wantA) < wantA * 1e-4 && L.bendLines.size() == 1 && dxf.find("UP 90 R2") != std::string::npos;
+        std::snprintf(buf, sizeof buf, "%d outline(s), %.1f mm2, %zu bend line(s) (want 1, %.1f, 1)", closed, area, L.bendLines.size(), wantA);
+        report(ok, "sheet-flat-dxf", buf, Stats{});
+    }
+    {   // a bend along a line 30 mm from the end of a 100 x 40 plate: the short end folds up
+        Document doc = makeDoc(100, 40);
+        int sheetId = doc.features[1].id;
+        Shape ln;
+        ln.id = doc.features[0].nextShapeId++; ln.pts = {{30, -5}, {30, 45}};
+        doc.features[0].shapes.push_back(ln);
+        Feature b;
+        b.id = doc.nextId++; b.type = FeatureType::Bend; b.name = "Bend1"; b.sourceId = sheetId; b.sketchId = doc.features[0].id; b.shapeId = ln.id; b.angle = 90;
+        doc.features.push_back(b);
+        Stats st = measure(doc);
+        BuildResult r = buildModel(doc);
+        double want = 100 * 40 * t;
+        float hgt = r.boundsMax.y - r.boundsMin.y, wid = r.boundsMax.x - r.boundsMin.x;
+        float wantH = t + R + 30 - W / 2, wantW = 100 - 30 - W / 2 + R + t;
+        bool ok = st.errors.empty() && st.openEdges == 0 && std::fabs(st.volume - want) < want * 0.003 && std::fabs(hgt - wantH) < 0.01f && std::fabs(wid - wantW) < 0.01f;
+        std::snprintf(buf, sizeof buf, "%.1f mm3, %.2f x %.2f mm (want %.1f, %.2f x %.2f)", st.volume, wid, hgt, want, wantW, wantH);
+        report(ok, "sheet-bend-line", buf, st);
+    }
+    {   // a tray: flanges on all four sides of a 50 x 50 plate, then a lip on one flange's tip
+        Document doc = makeDoc(50, 50);
+        int sheetId = doc.features[1].id;
+        for (Vector2 p : {Vector2{25, 0}, Vector2{50, 25}, Vector2{25, 50}, Vector2{0, 25}}) flange(doc, sheetId, edgeNear(doc, sheetId, p), 15);
+        Feature lip;
+        lip.id = doc.nextId++; lip.type = FeatureType::Flange; lip.name = "Lip"; lip.sourceId = sheetId;
+        lip.edgeOwner = doc.features[2].id; lip.edgeSeg = 0; lip.distance = 8; lip.angle = 90;
+        doc.features.push_back(lip);
+        Stats st = measure(doc);
+        double want = (50 * 50 + 4 * 50 * (W + 15) + 50 * (W + 8)) * t;
+        bool ok = st.errors.empty() && st.openEdges == 0 && st.bodies == 1 && std::fabs(st.volume - want) < want * 0.003;
+        std::snprintf(buf, sizeof buf, "%.1f mm3 (want %.1f)", st.volume, want);
+        report(ok, "sheet-tray", buf, st);
+        // saved and opened again it is the same part
+        Document back;
+        std::string lerr;
+        bool loaded = loadDocument(saveDocument(doc), back, lerr);
+        Stats sb = loaded ? measure(back) : Stats{};
+        ok = loaded && std::fabs(sb.volume - st.volume) < 1e-3;
+        std::snprintf(buf, sizeof buf, "%.1f mm3 after save + open (want %.1f)", sb.volume, st.volume);
+        report(ok, "sheet-save-open", buf, sb);
+        // a fifth flange on an edge that has one already is refused
+        flange(doc, sheetId, edgeNear(doc, sheetId, {25, 0}), 10);
+        BuildResult r = buildModel(doc);
+        ok = !r.errors.back().empty();
+        report(ok, "sheet-edge-taken", ok ? "refused: " + r.errors.back() : std::string("not refused"), Stats{});
+    }
+    return fails;
+}
+
 int runCheck(int argc, char** argv) {
     bool check = false, update = false;
     std::string expectedPath = "tests/expected.txt";
@@ -2138,6 +2267,7 @@ int runCheck(int argc, char** argv) {
     failures += checkVersionHistory();
     failures += checkUpdater();
     failures += checkDrawing();
+    failures += checkSheetMetal();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

@@ -3,6 +3,7 @@
 
 #include "Document.h"
 #include "Drawing.h"
+#include "SheetMetal.h"
 #include "Expr.h"
 #include "Modeler.h"
 #include "Motion.h"
@@ -604,6 +605,31 @@ private:
     void            drawingInput();
     void            drawDrawingSheet();
     void            drawDrawingPanel();
+
+
+    // SHEET METAL tab (AppSheet.cpp): sheet from a sketch, flanges, bends, unfold, flat DXF
+    struct SheetPickEdge { int owner = 0, seg = 0; Vector3 a{}, b{}; };
+    std::vector<SheetPickEdge> m_sheetPickEdges;  // edges the flange being edited can go on
+    int             m_sheetPickBuild = -1;        // m_buildCount they were worked out at
+    int             m_sheetHoverEdge = -1;
+    std::string     m_scriptSheetDxf;             // testing: --sheet-dxf f
+    int             currentSheet() const;
+    bool            editingFlange() const;
+    void            startSheet();
+    void            startFlange();
+    void            startBend();
+    bool            sheetPickOk(int sketchId, int shapeId);
+    void            setupSheetFeature(Feature& f);
+    void            focusSheetField(const Feature& f);
+    std::string     sheetSummary(const Feature& f) const;
+    void            toggleUnfold();
+    void            exportFlatDxf(const std::string& given = "");
+    void            refreshSheetPick();
+    void            sheetHover();
+    void            sheetClick();
+    void            drawSheetEdges3D();
+    void            drawSheetPickPanel(float x);
+    bool            drawSheetDialog(Feature* f);
 
     std::string m_message;
     double      m_messageTime = -100;
