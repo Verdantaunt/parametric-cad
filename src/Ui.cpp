@@ -653,6 +653,38 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(16.5f, 5.5f, 1, 0.4f);
         break;
     }
+    case Icon::Sheet: {
+        // a thin plate seen at an angle, its thickness picked out in blue
+        p.line(3, 13, 13, 7); p.line(13, 7, 21, 11); p.line(21, 11, 11, 17); p.line(11, 17, 3, 13);
+        Pen b = p; b.c = blue;
+        b.line(3, 13, 3, 15); b.line(3, 15, 11, 19); b.line(11, 19, 21, 13); b.line(21, 13, 21, 11); b.line(11, 17, 11, 19);
+        break;
+    }
+    case Icon::Flange: {
+        // a plate with a blue flange bent up from its right edge
+        p.line(2, 19, 15, 19); p.line(2, 16, 14, 16); p.line(2, 16, 2, 19);
+        Pen b = p; b.c = blue;
+        b.arc(14, 13, 3, 0, 90); b.arc(14, 13, 6, 0, 90);
+        b.line(17, 13, 17, 3); b.line(20, 13, 20, 3); b.line(17, 3, 20, 3);
+        break;
+    }
+    case Icon::Bend: {
+        // a plate folded along a dashed blue line, the folded part tipped up
+        p.line(2, 19, 12, 19); p.line(12, 19, 20, 9); p.line(2, 19, 6, 15); p.line(6, 15, 14, 15); p.line(14, 15, 22, 5); p.line(20, 9, 22, 5);
+        Pen b = p; b.c = blue;
+        b.line(12, 19, 12.7f, 17.6f); b.line(13.3f, 16.4f, 14, 15);
+        b.arc(13, 17, 6, 280, 330);
+        break;
+    }
+    case Icon::Unfold: {
+        // a folded L opening out flat, a blue arrow showing which way
+        p.line(3, 4, 3, 18); p.line(3, 18, 12, 18);
+        p.line(12, 20, 22, 20);
+        Pen b = p; b.c = blue;
+        b.arc(3, 18, 11, 270, 360);
+        b.arrowHead(14, 18, 0, 1);
+        break;
+    }
     case Icon::Rib: {
         // an L bracket seen from the side with a blue triangular web in its corner
         p.line(4, 3, 4, 21); p.line(4, 21, 21, 21); p.line(8, 3, 8, 17); p.line(8, 17, 21, 17);

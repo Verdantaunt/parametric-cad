@@ -51,6 +51,7 @@ add_executable(ParametricCAD
     src/MeshImport.cpp
     src/SketchEdit.cpp
     src/DxfIO.cpp
+    src/SheetMetal.cpp
     src/Console.cpp
     src/AppDraw.cpp
     src/AppHistory.cpp
@@ -75,6 +76,7 @@ add_executable(ParametricCAD
     src/AppDrawing.cpp
     src/Render.cpp
     src/AppRender.cpp
+    src/AppSheet.cpp
     ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
     ${CMAKE_BINARY_DIR}/gen/logo_png.cpp

@@ -80,7 +80,9 @@ enum class Icon {
     Line, Rect, Circle, Slot, Polygon, Select, Delete, LookAt, Finish,
     Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset, Arc, Loft, Params, Hole, Sweep, Project, Section, Move, Paint, Thread, Spline, Combine, Joint, Motion, Interference, Mesh, Split, Scale, Overhang, Mass, LayFlat, PressPull, Trim, Coil, Extend, Honeycomb, Rib,
     Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff, XRay, Ortho, Settings, History,
-    Drawing, Dimension, Hinge, Play, Render, Material,
+    Drawing, Dimension, Hinge, Play,
+    Sheet, Flange, Bend, Unfold,
+    Render, Material,
 };
 
 // Draw an icon inside r (square works best).

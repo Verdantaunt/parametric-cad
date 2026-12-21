@@ -21,6 +21,18 @@ that look like the real thing.
   Switch it off with **Refine** for the fastest view.
 - **Render PNG** (`R`): 1280x720 up to 3840x2160 (4K), or twice the size of the view; Draft, Good or Best quality.
 - Materials and the scene are saved in the design (old versions of the program just ignore them).
+## Unreleased: sheet metal
+
+A new **SHEET METAL** tab for bent parts made from flat sheet.
+
+- **Sheet** turns a closed sketch shape into a flat plate, with its own thickness, inside bend radius and K-factor.
+- **Flange** bends a strip up (or down) from an edge you click, at any angle up to 180°. Flanges can go on the tips of
+  other flanges, for lips and channels.
+- **Bend** folds the sheet along a line drawn across it in a sketch.
+- **Unfold / Refold** shows the flat pattern, exactly the size to cut.
+- **Flat DXF** saves the flat pattern for a laser cutter: outline on layer CUT, bend lines with direction, angle and
+  radius on layer BEND.
+- Two new examples: a mounting bracket and a Z bracket (Examples on the SHEET METAL tab).
 
 ## v1.18.1
 
