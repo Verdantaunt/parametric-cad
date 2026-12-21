@@ -146,6 +146,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--view") && i + 1 < argc) viewArg = std::atoi(argv[++i]);  // screenshots: 0-3 like the keys
         else if (!std::strcmp(argv[i], "--edit") && i + 1 < argc) editArg = std::atoi(argv[++i]);  // for screenshots
         else if (!std::strcmp(argv[i], "--tool") && i + 1 < argc) m_menuPick = std::atoi(argv[++i]);  // screenshots: start a tool
+        else if (!std::strcmp(argv[i], "--tab") && i + 1 < argc) m_designTab = std::atoi(argv[++i]);  // screenshots: DESIGN tab (5 = SHEET METAL)
         else if (!std::strcmp(argv[i], "--properties")) m_massPanel = true;  // screenshots
         else if (!std::strcmp(argv[i], "--keys")) m_keysPanel = true;
         else if (!std::strcmp(argv[i], "--history")) m_historyOpen = true;  // screenshots
@@ -167,6 +168,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (!std::strcmp(argv[i], "--drawing")) m_drawingWs = true;  // start in the DRAWING workspace
         else if (!std::strcmp(argv[i], "--drawing-export") && i + 1 < argc) m_scriptDrawing = argv[++i];  // tests: write the drawing (.pdf/.dxf)
+        else if (!std::strcmp(argv[i], "--sheet-dxf") && i + 1 < argc) m_scriptSheetDxf = argv[++i];  // tests: write the flat pattern
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--variant") && i + 1 < argc) m_scriptVariant = std::atoi(argv[++i]) - 1;  // tests
         else if (!std::strcmp(argv[i], "--component") && i + 1 < argc) m_scriptComponent = argv[++i];  // tests: insert a design
@@ -333,6 +335,11 @@ void App::run() {
                 std::ofstream(m_scriptExport, std::ios::binary) << ::saveDocument(m_doc);  // tests: the design file
             else
                 writeStl(m_scriptExport, m_build.tris);
+            if (m_screenshot.empty()) break;
+        }
+        if (!m_scriptSheetDxf.empty() && m_frame == 2) {
+            exportFlatDxf(m_scriptSheetDxf);
+            std::printf("%s\n", m_message.c_str());
             if (m_screenshot.empty()) break;
         }
         if (!m_scriptDrawing.empty() && m_frame == 2) {
@@ -704,7 +711,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         for (const Shape& s : f.shapes)
             if (s.id == id) closed = isProfile(s);
         if (id >= kRegionIdBase) closed = true;
-        bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && (m_loftFirstSketch >= 0 || m_newPipe)) || m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Extrude);
+        bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && (m_loftFirstSketch >= 0 || m_newPipe)) || m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Bend || m_newFeatureType == FeatureType::Extrude);
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
     }
@@ -1243,6 +1250,7 @@ void App::createFeature(int sketchId, int shapeId) {
                 if (s.id == shapeId) open = !shapeClosed(s);
         if (!open) { message("Click an open line for the rib"); return; }
     }
+    if (isSheetFeature(m_newFeatureType) && !sheetPickOk(sketchId, shapeId)) return;
     float holeD = circle ? circle->diameter : 0.0f;
     bool holeFlip = false;
     if (circle && !m_build.empty) {
@@ -1317,6 +1325,7 @@ void App::createFeature(int sketchId, int shapeId) {
         }
     }
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
+    if (isSheetFeature(f.type)) setupSheetFeature(f);
     addFeature(f);
     if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
     rebuild();
@@ -1330,6 +1339,7 @@ void App::createFeature(int sketchId, int shapeId) {
 
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
+    if (isSheetFeature(f.type)) { focusSheetField(f); return; }
     if (f.type == FeatureType::Move) {
         m_focusField = 1;
         char buf[32];
@@ -3163,6 +3173,7 @@ void App::updateHover() {
     case Mode::EditFeature:
         m_hoverEdge = -1;
         m_hoverFace = -1;
+        if (editingFlange()) { sheetHover(); break; }
         if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
         if (pickingFace()) {
             Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
@@ -3398,6 +3409,7 @@ void App::handleViewportClick() {
         m_measurePts.push_back(m_measureHover);
         break;
     case Mode::EditFeature: {
+        if (editingFlange()) { sheetClick(); break; }
         if (m_loftAdding) {
             Feature* f = m_doc.find(m_featureId);
             if (!f || f->type != FeatureType::Loft) { m_loftAdding = false; break; }

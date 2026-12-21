@@ -852,7 +852,7 @@ Document makeDemo(int n) {
         doc.bodyNames[1] = "Cabinet"; doc.bodyNames[2] = "Drawer"; doc.bodyNames[3] = "Left door";
         doc.bodyNames[4] = "Right door"; doc.bodyNames[5] = "Latch";
     }
-    if (n == 37) {
+    if (n == 39) {
         // An L-shaped plate drawn roughly, then pinned down by sketch rules: every corner joined, sides flat or
         // upright, sizes from parameters, holes placed from the edges. Change a parameter and it all follows.
         doc.params.push_back({"length", "70", 0, ""});
@@ -1105,6 +1105,58 @@ Document makeDemo(int n) {
         doc.bodyColors[4] = {30, 90, 170, 255};
         doc.bodyNames[1] = "Tube"; doc.bodyNames[2] = "Nose and fins"; doc.bodyNames[3] = "Nozzle"; doc.bodyNames[4] = "Decals";
     }
+    if (n == 37 || n == 38) {
+        // Sheet metal. 37: a mounting bracket, a plate with four holes and a cut-out, flanges up
+        // on both short sides and lips turned outwards on them. 38: a Z bracket, a strip bent up
+        // along one sketch line and down along another.
+        Feature s1;
+        s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Plate outline";
+        s1.plane = topPlane(); s1.planeName = "Top"; s1.hidden = true;
+        Feature sm;
+        sm.id = 0; sm.type = FeatureType::SheetMetal; sm.name = "Sheet1";
+        sm.sheetThickness = 1.5f; sm.bendRadius = 1.5f; sm.kFactor = 0.44f;
+        if (n == 37) {
+            s1.shapes.push_back(makeRect(s1.nextShapeId++, {-45, -30}, 90, 60));
+            for (float x : {-30.0f, 30.0f})
+                for (float y : {-18.0f, 18.0f}) s1.shapes.push_back(makeCircle(s1.nextShapeId++, {x, y}, 5));
+            s1.shapes.push_back(makeRect(s1.nextShapeId++, {-12, -8}, 24, 16, 3));
+            doc.features.push_back(s1);
+            sm.id = doc.nextId++; sm.sketchId = s1.id; sm.shapeId = 1;
+            doc.features.push_back(sm);
+            // the rectangle's sides run (-45,-30) -> (45,-30) -> (45,30) -> (-45,30): 1 and 3 are the short ones
+            int tips[2];
+            for (int side = 0; side < 2; side++) {
+                Feature f;
+                f.id = doc.nextId++; f.type = FeatureType::Flange; f.name = side ? "Left flange" : "Right flange";
+                f.sourceId = sm.id; f.edgeOwner = 0; f.edgeSeg = side ? 3 : 1; f.distance = 28; f.angle = 90;
+                doc.features.push_back(f);
+                tips[side] = f.id;
+            }
+            for (int side = 0; side < 2; side++) {
+                Feature f;
+                f.id = doc.nextId++; f.type = FeatureType::Flange; f.name = side ? "Left lip" : "Right lip";
+                f.sourceId = sm.id; f.edgeOwner = tips[side]; f.edgeSeg = 0; f.distance = 12; f.angle = 90; f.holeFlip = true;
+                doc.features.push_back(f);
+            }
+        } else {
+            s1.shapes.push_back(makeRect(s1.nextShapeId++, {-60, -20}, 120, 40));
+            s1.shapes.push_back(makeCircle(s1.nextShapeId++, {0, 0}, 8));
+            for (float x : {-20.0f, 20.0f}) {
+                Shape l; l.id = s1.nextShapeId++; l.pts = {{x, -25}, {x, 25}};
+                s1.shapes.push_back(l);
+            }
+            doc.features.push_back(s1);
+            sm.id = doc.nextId++; sm.sketchId = s1.id; sm.shapeId = 1;
+            doc.features.push_back(sm);
+            for (int k = 0; k < 2; k++) {
+                Feature b;
+                b.id = doc.nextId++; b.type = FeatureType::Bend; b.name = k ? "Bend down" : "Bend up";
+                b.sourceId = sm.id; b.sketchId = s1.id; b.shapeId = 3 + k; b.angle = 90; b.holeFlip = k == 1;
+                doc.features.push_back(b);
+            }
+        }
+        doc.color = {176, 184, 194, 255};
+    }
     return doc;
 }
 
@@ -1115,12 +1167,13 @@ const char* demoName(int n) {
         "Tab drawn by trimming", "Spring on a base", "Honeycomb panel", "L bracket with rib", "Pegs along an arc",
         "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes",
         "Showcase: gearbox", "Showcase: rocket", "Hinged box (motion study)", "Laptop with a hinged screen", "Pendulum", "Drawer in a cabinet", "Gears turning together",
-        "Robot arm (4 joints)", "Gear train with crank (linked joints)", "Cabinet: drawer, doors, latch", "Tower crane (turn, tip, slide)", "L plate held by sketch rules"};
+        "Robot arm (4 joints)", "Gear train with crank (linked joints)", "Cabinet: drawer, doors, latch", "Tower crane (turn, tip, slide)",
+        "Sheet metal mounting bracket", "Sheet metal Z bracket", "L plate held by sketch rules"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }
 
 const std::vector<int>& listedDemos() {
     // the bigger examples: mechanisms with several joints first, then the showcase parts
-    static const std::vector<int> list = {33, 34, 35, 36, 37, 26, 27, 7, 21};
+    static const std::vector<int> list = {33, 34, 35, 36, 39, 26, 27, 37, 7, 21};
     return list;
 }

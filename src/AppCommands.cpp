@@ -22,8 +22,8 @@ std::string lower(std::string s) {
 }
 
 const char* ctxName(int ctx) {
-    static const char* tabs[] = {"SOLID", "ASSEMBLE", "SIMULATE", "INSPECT", "MAKE"};
-    if (ctx >= 0 && ctx < 5) return tabs[ctx];
+    static const char* tabs[] = {"SOLID", "ASSEMBLE", "SIMULATE", "INSPECT", "MAKE", "SHEET METAL"};
+    if (ctx >= 0 && ctx < 6) return tabs[ctx];
     if (ctx == kCtxSketch) return "SKETCH";
     if (ctx == kCtxDrawing) return "DRAWING";
     return "";
@@ -66,7 +66,7 @@ void App::indexCommands() {
     m_menuPick = -1;
     m_menuOpen = -1;
     BeginScissorMode(0, 0, 1, 1);
-    for (int t = 0; t < 5; t++) {
+    for (int t = 0; t < 6; t++) {  // every DESIGN tab, SHEET METAL included
         m_designTab = t;
         drawToolbar();
     }
