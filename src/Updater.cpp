@@ -225,6 +225,7 @@ static bool httpGet(std::wstring url, const std::string& token, bool binary, std
                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) { error = "Can't start the network (WinHTTP)"; return false; }
     bool ok = false;
+    bool useToken = !token.empty(), refused = false;
     for (int hop = 0; hop < 6; hop++) {
         URL_COMPONENTS uc{};
         uc.dwStructSize = sizeof(uc);
@@ -253,7 +254,7 @@ static bool httpGet(std::wstring url, const std::string& token, bool binary, std
         if (github) {
             headers += binary ? L"Accept: application/octet-stream\r\n" : L"Accept: application/vnd.github+json\r\n";
             headers += L"X-GitHub-Api-Version: 2022-11-28\r\n";
-            if (!token.empty()) headers += L"Authorization: Bearer " + widen(token) + L"\r\n";
+            if (useToken) headers += L"Authorization: Bearer " + widen(token) + L"\r\n";
         }
         bool sent = WinHttpSendRequest(req, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
                                        headers.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
@@ -278,6 +279,14 @@ static bool httpGet(std::wstring url, const std::string& token, bool binary, std
             url = loc;
             continue;
         }
+        if (status == 401 && github && useToken) {
+            // An old or wrong token is refused even when the repository is public: try without it.
+            useToken = false;
+            refused = true;
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(conn);
+            continue;
+        }
         if (status != 200) {
             std::string answer;
             DWORD avail = 0;
@@ -287,8 +296,8 @@ static bool httpGet(std::wstring url, const std::string& token, bool binary, std
                 if (!WinHttpReadData(req, &chunk[0], avail, &got) || !got) break;
                 answer.append(chunk.data(), got);
             }
-            if (status == 404) error = "Not found: the repository is private (add a token below) or has no releases yet";
-            else if (status == 401) error = "GitHub didn't accept the token (wrong, or expired?)";
+            if (status == 401 || (status == 404 && refused)) error = "GitHub didn't accept the token (wrong, or expired?)";
+            else if (status == 404) error = "Not found: the repository is private (add a token below) or has no releases yet";
             else if (status == 403) error = "GitHub said no (403): too many checks this hour, or the token lacks access to Contents";
             else error = "GitHub answered " + std::to_string(status);
             WinHttpCloseHandle(req);

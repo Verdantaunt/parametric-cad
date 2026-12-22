@@ -33,6 +33,11 @@ Built from recordings of Fusion in use.
   nothing when you picked a tool from the SHEET METAL tab while another tab was open.
 - **Fixed:** Delete on the sketch toolbar was grey when a sketch rule was selected, though the `Del` key worked.
 
+## Unreleased: ready for a public repository
+
+- **Updates:** an old or expired GitHub token no longer stops the update check when the repository is public.
+- Licence texts for the libraries and fonts are in `THIRD-PARTY-NOTICES.txt`, next to the program on the release page.
+
 ## Unreleased: faster with large models, and a round of bug fixes
 
 **Faster**
