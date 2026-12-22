@@ -1,6 +1,7 @@
 #include "Document.h"
 #include "Render.h"
 #include "SketchEdit.h"
+#include "SketchSolver.h"
 #include "MeshImport.h"
 #include "raymath.h"
 #include "TextOutline.h"
@@ -1099,6 +1100,10 @@ std::string applyParameters(Document& doc) {
                 first = f.name + ": its constraints can't all be met";
         }
         if (f.type == FeatureType::Sketch && !f.dims.empty()) applySketchDims(f);
+        if (f.type == FeatureType::Sketch && !f.rules.empty()) {
+            for (SketchRule& r : f.rules) apply(r.exprs, "value", r.value);
+            if (!solveSketchRules(f) && first.empty()) first = f.name + ": its rules can't all be met";
+        }
     }
     return first;
 }
@@ -1113,6 +1118,8 @@ std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std:
             visitNumbers(s, [&](const std::string& k, float& v) { if (&v == p) { found = &s.exprs; key = k; } });
             if (found) return found;
         }
+        for (SketchRule& r : f.rules)
+            if (&r.value == p) { key = "value"; return &r.exprs; }
     }
     return nullptr;
 }
@@ -1188,6 +1195,21 @@ std::string saveDocument(const Document& doc) {
                 for (const SketchDim& d : f.dims) ds.push_back({d.shapeA, d.ptA, d.shapeB, d.ptB, d.dx, d.dy});
                 jf["dims"] = ds;
             }
+            if (!f.rules.empty()) {
+                json rs = json::array();
+                for (const SketchRule& r : f.rules) {
+                    json refs = json::array();
+                    for (const SketchRef& ref : r.refs) refs.push_back({ref.shape, (int)ref.kind, ref.index});
+                    json jr = {{"t", (int)r.type}, {"r", refs}};
+                    if (r.value != 0) jr["v"] = r.value;
+                    if (r.flag != 0) jr["f"] = r.flag;
+                    if (r.type == RuleType::Fix) jr["at"] = vec2(r.at);
+                    if (!r.exprs.empty()) jr["e"] = r.exprs;
+                    if (r.labelOffset.x != 0 || r.labelOffset.y != 0) jr["lo"] = vec2(r.labelOffset);
+                    rs.push_back(jr);
+                }
+                jf["rules"] = rs;
+            }
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
                             : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : "mirror";
@@ -1217,6 +1239,7 @@ std::string saveDocument(const Document& doc) {
                 jf["meshTris"] = meshToText(f.meshTris);
                 jf["scale"] = f.scale;
                 jf["meshPlace"] = f.meshPlace;
+                if (!f.linkPath.empty()) { jf["linkPath"] = f.linkPath; jf["linkRel"] = f.linkRel; jf["linkStamp"] = f.linkStamp; }
             }
             if (f.type == FeatureType::Joint && f.motion) {
                 jf["motion"] = f.motion; jf["motionMin"] = f.motionMin; jf["motionMax"] = f.motionMax;
@@ -1266,6 +1289,11 @@ std::string saveDocument(const Document& doc) {
     json params = json::array();
     for (const Param& p : doc.params) params.push_back({{"name", p.name}, {"expr", p.expr}});
     root["params"] = params;
+    if (!doc.variants.empty()) {
+        json vs = json::array();
+        for (const Variant& v : doc.variants) vs.push_back({{"name", v.name}, {"values", v.values}});
+        root["variants"] = vs;
+    }
     if (!doc.fonts.empty()) root["fonts"] = doc.fonts;
     if (doc.color.a) root["color"] = {doc.color.r, doc.color.g, doc.color.b};
     if (!doc.bodyNames.empty()) {
@@ -1382,6 +1410,13 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 p.expr = jp.value("expr", "0");
                 d.params.push_back(p);
             }
+        if (root.contains("variants"))
+            for (const json& jv : root.at("variants")) {
+                Variant v;
+                v.name = jv.value("name", "");
+                if (jv.contains("values")) v.values = jv.at("values").get<std::map<std::string, std::string>>();
+                d.variants.push_back(v);
+            }
         for (const json& jf : root.at("features")) {
             Feature f;
             f.id     = jf.at("id").get<int>();
@@ -1408,6 +1443,18 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("dims"))
                     for (const json& jd : jf.at("dims"))
                         f.dims.push_back({jd[0].get<int>(), jd[1].get<int>(), jd[2].get<int>(), jd[3].get<int>(), jd[4].get<float>(), jd[5].get<float>()});
+                if (jf.contains("rules"))
+                    for (const json& jr : jf.at("rules")) {
+                        SketchRule r;
+                        r.type = (RuleType)jr.value("t", 0);
+                        for (const json& ref : jr.at("r")) r.refs.push_back({ref[0].get<int>(), (RefKind)ref[1].get<int>(), ref[2].get<int>()});
+                        r.value = jr.value("v", 0.0f);
+                        r.flag = jr.value("f", 0);
+                        if (jr.contains("at")) r.at = toVec2(jr.at("at"));
+                        if (jr.contains("e")) r.exprs = jr.at("e").get<std::map<std::string, std::string>>();
+                        if (jr.contains("lo")) r.labelOffset = toVec2(jr.at("lo"));
+                        f.rules.push_back(r);
+                    }
                 for (const json& js : jf.at("shapes")) {
                     Shape s;
                     s.id = js.at("id").get<int>();
@@ -1462,6 +1509,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                         return false;
                     }
                     f.scale = jf.value("scale", 1.0f);
+                    f.linkPath = jf.value("linkPath", std::string());
+                    f.linkRel = jf.value("linkRel", std::string());
+                    f.linkStamp = jf.value("linkStamp", 0LL);
                     f.meshPlace = jf.value("meshPlace", true);
                 }
                 f.motion = jf.value("motion", 0);
@@ -1839,4 +1889,36 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
         doc.features.push_back(f);
     }
     return f.id;
+}
+
+// ---------------------------------------------------------------------------
+// Variants (design table)
+// ---------------------------------------------------------------------------
+Variant captureVariant(const Document& doc, const std::string& name) {
+    Variant v;
+    v.name = name;
+    for (const Param& p : doc.params) v.values[p.name] = p.expr;
+    return v;
+}
+
+void useVariant(Document& doc, int index) {
+    if (index < 0 || index >= (int)doc.variants.size()) return;
+    for (Param& p : doc.params) {  // parameters the variant doesn't name keep their value
+        auto it = doc.variants[index].values.find(p.name);
+        if (it != doc.variants[index].values.end()) p.expr = it->second;
+    }
+}
+
+int currentVariant(const Document& doc) {
+    for (size_t i = 0; i < doc.variants.size(); i++) {
+        bool same = true, any = false;
+        for (const Param& p : doc.params) {
+            auto it = doc.variants[i].values.find(p.name);
+            if (it == doc.variants[i].values.end()) continue;
+            any = true;
+            if (it->second != p.expr) { same = false; break; }
+        }
+        if (same && any) return (int)i;
+    }
+    return -1;
 }

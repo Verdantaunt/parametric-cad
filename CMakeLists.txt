@@ -50,15 +50,21 @@ add_executable(ParametricCAD
     src/Check.cpp
     src/MeshImport.cpp
     src/SketchEdit.cpp
+    src/SketchSolver.cpp
     src/DxfIO.cpp
     src/SheetMetal.cpp
     src/Console.cpp
     src/AppDraw.cpp
     src/AppHistory.cpp
     src/AppSelect.cpp
+    src/AppRules.cpp
+    src/AppCommands.cpp
+    src/Components.cpp
     src/Document.cpp
     src/Modeler.cpp
     src/Motion.cpp
+    src/Stress.cpp
+    src/AppStress.cpp
     src/OrbitCamera.cpp
     src/Geometry.cpp
     src/StlExport.cpp

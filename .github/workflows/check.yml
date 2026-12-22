@@ -1,12 +1,28 @@
-# Builds the program on Linux and runs its self-check (ParametricCAD --check) on every push and pull request.
+# Builds the program on Linux and runs its self-check (ParametricCAD --check) on every pull request.
 # The check builds the example parts in src/Demos.cpp and fails if a feature breaks, a part leaks
 # (is not watertight) or a volume differs from tests/expected.txt.
+# The windows job builds the real .exe and runs it on a Windows machine (see windows.yml). It runs before
+# every release, not on pull requests. To run it earlier: Actions tab -> Check -> Run workflow -> pick a branch.
+#
+# GitHub gives a private repo a limited number of free minutes a month, and every job is rounded up to a
+# whole minute. So: no run on "push" (the pull request already tests the same code), no run when only
+# text or pictures changed, and a new push cancels the run it replaces.
 name: Check
 
 on:
-  push:
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        description: "Version baked into the Windows exe"
+        type: string
+        default: ""
+
+concurrency:   # a newer push to the same pull request stops the older run; releases are never stopped
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -20,9 +36,20 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+            ccache libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+
+      - uses: actions/cache@v4   # keeps compiled files, so raylib and Manifold are not rebuilt every time
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-linux-
 
       - name: Build
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 200M
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j4
@@ -31,3 +58,9 @@ jobs:
         run: |
           shopt -s nullglob   # tests/models may be empty
           ./build/ParametricCAD --check tests/models/*.pcad
+
+  windows:   # releases and runs started by hand only (this is more than half the cost of a full run)
+    if: ${{ github.event_name != 'pull_request' }}
+    uses: ./.github/workflows/windows.yml
+    with:
+      version: ${{ inputs.version || '' }}

@@ -603,9 +603,12 @@ void App::drawCanvas(const Feature& sk, bool active) const {
 void App::drawSketch(const Feature& sk, bool active) const {
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.001f)); };
+    // the open sketch: shapes that can't move any more (fully constrained) are drawn in the text colour
+    const SketchFreedom* fr = active && m_mode == Mode::Sketch ? &freedom(sk) : nullptr;
     for (const Shape& s : sk.shapes) {
         bool sel = active && (s.id == m_selectedShape || s.id == m_hoverShape || m_selShapes.count(s.id));
-        Color c = sel ? kHighlight : s.construction ? kConstruction : shapeClosed(s) ? kSketch : kOpenLine;
+        bool fixed = fr && fr->valid && fr->shapeFixed(s.id);
+        Color c = sel ? kHighlight : s.construction ? kConstruction : fixed ? kText : shapeClosed(s) ? kSketch : kOpenLine;
         if (!active && m_mode == Mode::Sketch) c = Fade(c, 0.35f);
         float dash = pixelSize() * 6;  // construction lines are dashed, a few pixels per dash
         float run = 0;                 // distance along the outline, so dashes carry over short segments
@@ -676,7 +679,7 @@ void App::drawPart() const {
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthMask(); rlDisableBackfaceCulling(); }
     for (size_t i = 0; i < m_parts.size(); i++) {
         int id = m_build.bodyIds[i];
-        if (!m_parts[i].loaded || m_hiddenBodies.count(id)) continue;
+        if (!m_parts[i].loaded || m_hiddenBodies.count(id) || stressHidesBody(id)) continue;
         Color bc = m_doc.bodyColor(id);
         Color c = bc.a ? bc : kPartColor;
         if (m_mode == Mode::Sketch) c = bc.a ? Fade(bc, 0.85f) : col::partSketch;
@@ -726,6 +729,7 @@ void App::drawPart() const {
             }
         }
     }
+    drawStressOverlay();
     if (m_interference && !m_overlaps.empty()) {
         // the shared lumps, drawn see-through on top so they show inside the bodies
         rlDrawRenderBatchActive();
@@ -829,11 +833,11 @@ void App::drawKeysPanel() {
         {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save as)"}, {"Ctrl+O / Ctrl+N", "Open / new"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
-        {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
+        {"Ctrl+K", "Search commands"}, {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"O", "Slot"}, {"P", "Polygon"},
         {"T", "Text"}, {"J", "Project a face"}, {"D", "Fillet a corner"}, {"Y", "Trim"}, {"U", "Extend"},
-        {"S", "Select / move"}, {"G", "Offset"}, {"I", "Mirror"}, {"B", "Dimension"}, {"X", "Construction on/off"},
+        {"S", "Select / move"}, {"G", "Offset"}, {"I", "Mirror"}, {"B", "Dimension (drives the sketch)"}, {"X", "Construction on/off"},
         {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste a shape"}, {"Ctrl+D", "Duplicate a shape"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
     int nm = sizeof(model) / sizeof(model[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
     float lh = 20, colW = 330, w = colW * 2 + 30, h = 64 + lh * std::max(nm, ns);
@@ -1631,6 +1635,7 @@ void App::drawMeasure() {
 // Top: dark app bar, tabs, ribbon with grouped tools
 // ---------------------------------------------------------------------------
 void App::setTip(int id, Rectangle r, const char* title, const char* body) {
+    if (m_cmdIndexing) return;
     m_tipId    = id;
     m_tipRect  = r;
     m_tipTitle = title;
@@ -1638,6 +1643,7 @@ void App::setTip(int id, Rectangle r, const char* title, const char* body) {
 }
 
 bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const char* tip, bool active, bool enabled) {
+    if (m_cmdIndexing) return false;  // the command search is only reading the button list
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
     // Flat until hovered (raised) or active (sunken), like a classic toolbar
@@ -1765,7 +1771,27 @@ void App::drawToolbar() {
     DrawLine((int)x + 3, 10, (int)x + 3, kAppBarH - 10, col::ribbonLine);
     x += 8;
     if (quick(5, Icon::Undo, "Undo  (Ctrl+Z)", !m_undo.empty())) undo();
+    {
+        // a small arrow next to Undo: the last steps by name, to jump back several at once
+        Rectangle r = {x - 2, 5, 12, 26};
+        bool hover = CheckCollisionPointRec(mouse, r);
+        if (hover) DrawRectangleRec(r, col::appBarHover);
+        float cx = r.x + 2, cy = r.y + 12;
+        DrawTriangle({cx, cy}, {cx + 4, cy + 5}, {cx + 8, cy}, m_undo.empty() ? col::appBarFaint : col::appBarText);
+        if (hover) setTip(13, r, "Undo list", "The last changes by name: pick one to undo it\nand everything after it.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            openUndoList(r.x - 30);
+        }
+        x += 12;
+    }
     if (quick(6, Icon::Redo, "Redo  (Ctrl+Y)", !m_redo.empty())) redo();
+    if (quick(14, Icon::Search, "Search commands  (Ctrl+K)\nType part of a tool's name and run it,\nwhatever tab its button is on.")) openCommandSearch(!m_cmdOpen);
+    if (m_menuPick > 6000 && m_menuPick <= 6300) {  // undo list
+        int steps = m_menuPick - 6000;
+        m_menuPick = -1;
+        undoSteps(steps);
+    }
 
     // Document tab, like a browser tab
     {
@@ -2021,6 +2047,7 @@ void App::drawToolbar() {
         size_t o = first.rfind('('), c = first.rfind(')');
         if (o != std::string::npos && c != std::string::npos && c > o) sc = first.substr(o + 1, c - o - 1);
         items.push_back({id, ic, label, sc, enabled, active});
+        recordCommand(id, ic, label, tip, sc, enabled, sketching);
         // Icon with a small caption underneath; wide enough for the caption
         float bw = std::max(44.0f, textWidth(label, 11) + 10);
         bool r = iconButton(id, {x, ry + 2, bw, bh}, (int)ic, label, tip, active, enabled);
@@ -2034,6 +2061,12 @@ void App::drawToolbar() {
     // A tool that is only in its group's drop-down list (no button on the ribbon).
     auto listTool = [&](int id, Icon ic, const char* label, bool active, bool enabled = true) {
         items.push_back({id, ic, label, "", enabled, active});
+        {
+            std::string l = label, sc;  // "Project a face  (J)": the shortcut in brackets at the end
+            size_t o = l.rfind('('), c = l.rfind(')');
+            if (o != std::string::npos && c == l.size() - 1 && c - o <= 9) sc = l.substr(o + 1, c - o - 1);
+            recordCommand(id, ic, label, "", sc, enabled, sketching);
+        }
         if (m_menuPick == id) {
             m_menuPick = -1;
             return enabled;
@@ -2123,12 +2156,11 @@ void App::drawToolbar() {
         if (tool(23, Icon::Slot, "Slot", "Slot  (O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
         if (tool(24, Icon::Polygon, "Polygon", "Polygon  (P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (tool(31, Icon::Text, "Text", "Text  (T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
-        if (tool(40, Icon::Open, "Import", "Import SVG / DXF\nBring the outlines of an SVG drawing (a logo,\nan Inkscape shape) or a DXF (from CAD or a laser\ncutter program) into this sketch.", false)) importSvg("");
+        if (listTool(40, Icon::Open, "Import SVG / DXF", false)) importSvg("");
         if (listTool(74, Icon::Export, "Export sketch as DXF", false)) exportDxf("");
         if (listTool(78, Icon::Open, "Canvas (picture to trace)", false)) setCanvas("");
         if (listTool(102, Icon::Open, "Trace a picture into outlines", false)) tracePicture("");
-        if (tool(34, Icon::Project, "Project", "Project  (J)\nClick a flat face of the part to copy its outline\n(and holes) into this sketch.", m_tool == SketchTool::Project, !m_build.empty))
-            setSketchTool(SketchTool::Project);
+        if (listTool(34, Icon::Project, "Project a face  (J)", m_tool == SketchTool::Project, !m_build.empty)) setSketchTool(SketchTool::Project);
         if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet / chamfer  (D)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
             setSketchTool(SketchTool::Fillet);
         groupEnd(g, "CREATE");
@@ -2137,8 +2169,6 @@ void App::drawToolbar() {
         if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape,\nor a wall of that thickness round an open line.", false, m_selectedShape >= 0)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, m_selectedShape >= 0 || m_tool == SketchTool::Mirror))
             startSketchMirror();
-        if (tool(38, Icon::Measure, "Dimension", "Sketch dimension  (B)\nClick a point, then a point on another shape:\nthe second shape stays at that distance (X and Y).", m_tool == SketchTool::Dimension))
-            setSketchTool(SketchTool::Dimension);
         if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, m_selectedShape >= 0 || m_tool == SketchTool::Pattern))
             startSketchPattern();
         bool closedSel = false;
@@ -2157,6 +2187,37 @@ void App::drawToolbar() {
         if (tool(75, Icon::Extend, "Extend", "Extend  (U)\nClick near the end of a line to lengthen it\nuntil it meets the next shape.", m_tool == SketchTool::Extend))
             setSketchTool(SketchTool::Extend);
         groupEnd(g, "MODIFY");
+        g = groupStart();
+        {
+            bool rt = m_tool == SketchTool::Rule;
+            auto on = [&](int k) { return rt && m_ruleKind == k; };
+            if (tool(140, Icon::Dimension, "Dimension", "Sketch dimension  (B)\nClick a line for its length, a circle for its diameter,\ntwo points or lines for the distance (or the angle).\nType the value: the sketch changes to match.\nFormulas and parameters work too.", on(RkDimension))) startRuleTool(RkDimension);
+            // the rules as small icons in two rows, like a classic CAD constraint palette (names in the tooltips)
+            int mini = 0;
+            float gx = x;
+            auto miniTool = [&](int id, Icon ic, const char* label, const char* tip, bool active) {
+                items.push_back({id, ic, label, "", true, active});
+                recordCommand(id, ic, label, tip, "", true, sketching);
+                Rectangle r = {gx + (mini / 2) * 25.0f, ry + 2 + (mini % 2) * 24.0f, 24, 22};
+                mini++;
+                x = std::max(x, r.x + r.width + 1);
+                bool hit = iconButton(id, r, (int)ic, "", tip, active, true);
+                if (m_menuPick == id) { m_menuPick = -1; return true; }
+                return hit;
+            };
+            if (miniTool(141, Icon::Coincident, "Coincident", "Coincident\nClick a point, then the point, line or circle\nit should sit on. They stay together.", on(RkCoincident))) startRuleTool(RkCoincident);
+            if (miniTool(145, Icon::HorizVert, "Horizontal / vertical", "Horizontal / vertical\nClick a line to lay it flat or stand it upright\n(whichever is closer), or two points to line them up.", on(RkHorizVert))) startRuleTool(RkHorizVert);
+            if (miniTool(142, Icon::Tangent, "Tangent", "Tangent\nClick a line or circle and a circle or arc:\nthey touch and flow smoothly into each other.", on(RkTangent))) startRuleTool(RkTangent);
+            if (miniTool(146, Icon::Equal, "Equal", "Equal\nClick two lines (same length) or two circles\nor arcs (same size).", on(RkEqual))) startRuleTool(RkEqual);
+            if (miniTool(143, Icon::Parallel, "Parallel", "Parallel\nClick two lines (or a line and an axis).", on(RkParallel))) startRuleTool(RkParallel);
+            if (miniTool(144, Icon::Perpendicular, "Perpendicular", "Perpendicular\nClick two lines (or a line and an axis):\nthey stay square to each other.", on(RkPerpendicular))) startRuleTool(RkPerpendicular);
+            if (miniTool(147, Icon::Concentric, "Concentric", "Concentric\nClick two circles or arcs: same centre.", on(RkConcentric))) startRuleTool(RkConcentric);
+            if (miniTool(148, Icon::Midpoint, "Midpoint", "Midpoint\nClick a point and a line: the point sits\nin the middle of the line.", on(RkMidpoint))) startRuleTool(RkMidpoint);
+            if (listTool(149, Icon::Symmetric, "Symmetric (mirror two points)", on(RkSymmetric))) startRuleTool(RkSymmetric);
+            if (listTool(150, Icon::Fix, "Fix (hold a point in place)", on(RkFix))) startRuleTool(RkFix);
+            if (listTool(38, Icon::Measure, "Position (X / Y from another shape)", m_tool == SketchTool::Dimension)) setSketchTool(SketchTool::Dimension);
+        }
+        groupEnd(g, "CONSTRAIN");
         g = groupStart();
         if (tool(27, Icon::Extrude, "Extrude", "Extrude  (E)", false)) startFeature(FeatureType::Extrude);
         if (tool(28, Icon::Revolve, "Revolve", "Revolve  (V)", false)) startFeature(FeatureType::Revolve);
@@ -2192,6 +2253,7 @@ void App::drawToolbar() {
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
         if (listTool(99, Icon::Sweep, "Pipe along a path", pipeOn)) { startFeature(FeatureType::Sweep); m_newPipe = m_mode == Mode::PickProfile; }
+        if (listTool(151, Icon::Open, "Insert design (linked component)", false)) insertComponent("");
         if (listTool(89, Icon::Open, "Lithophane from a picture", false)) startLithophane("");
         if (listTool(85, Icon::Extrude, "Box", false)) addPrimitive(0);
         if (listTool(86, Icon::Extrude, "Cylinder", false)) addPrimitive(1);
@@ -2284,6 +2346,7 @@ void App::drawToolbar() {
         jointTools(false);
         groupEnd(g, "JOINTS");
         g = groupStart();
+        if (tool(151, Icon::Open, "Component", "Insert a design as a component\nAnother .pcad file becomes a body here, linked:\nchange and save that file and it updates here too.", false)) insertComponent("");
         if (tool(96, Icon::Hinge, "Hinge part", "Print-in-place hinge\nTwo leaves on a pin that print as one piece\nand turn straight off the printer.", false)) addPrimitive(7);
         if (tool(100, Icon::Rib, "Snap hook", "Snap-fit hook\nA springy hook that clicks into a slot.", false)) addPrimitive(9);
         if (tool(93, Icon::Shell, "Box + lid", "Box with lid\nA box and a push-on lid, sized by parameters.", false)) addPrimitive(6);
@@ -2338,6 +2401,10 @@ void App::drawToolbar() {
             else runInterference();
         }
         groupEnd(g, "CHECK");
+        g = groupStart();
+        if (tool(160, Icon::Stress, "Stress", "Stress study\nHold some faces still, push on others: the part is\ncoloured by how hard the material works, with the\nsafety factor (PLA, PETG, ABS or steel).", m_stressOpen, !m_build.empty || m_stressOpen))
+            openStress(!m_stressOpen);
+        groupEnd(g, "STRESS");
         g = groupStart();
         jointTools(false);
         groupEnd(g, "JOINTS");
@@ -2858,7 +2925,7 @@ void App::drawMenu() {
     if (IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }
     const float rowH = 30, w = 250;
     float h = m_menuItems.size() * rowH + 8;
-    Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 || m_menuOpen == 92 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
+    Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 || m_menuOpen == 92 || m_menuOpen == 95 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
     if (m_menuOpen == 93) {  // right-click menu: at the mouse, kept on screen
         r.y = m_ctxPos.y;
         if (r.y + h > ui::screenH() - 4) r.y = std::max((float)kToolbarH, ui::screenH() - 4 - h);
@@ -3382,6 +3449,42 @@ void App::drawPropertiesBody(float x) {
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
+        if (f->type == FeatureType::Import && !f->linkPath.empty()) {  // linked component
+            std::string t = "Linked to " + f->meshFile;
+            panelText(t.c_str(), kText);
+            std::string where = componentFile(*f, m_path);
+            panelText(where.c_str(), kSubtle);
+            if (!fileStamp(where)) panelText("That file is gone or moved: showing the last copy.", kError);
+            panelBody(*f, "Body", f->body, f->cut, !f->cut);
+            int op = f->cut ? 1 : 0;
+            if (panelToggle("Operation", "Join", "Cut", op)) {
+                f->cut = op == 1;
+                if (!f->cut && f->body == 0) f->body = 1;
+                rebuild();
+            }
+            if (panelButton("Update now")) checkComponents(true);
+            if (panelButton("Open that design")) {
+                std::string w = where;
+                finishFeature(true);
+                if (m_dirty && askSaveChanges()) saveDocument(false);
+                openPath(w);
+                return;
+            }
+            if (panelButton("Unlink (keep a copy)")) {
+                f->linkPath.clear(); f->linkRel.clear(); f->linkStamp = 0;
+                m_dirty = true;
+                message("Unlinked: it is a plain mesh body now and won't follow that file any more");
+            }
+            panelText("Saving the other design updates this one by itself. Move it with Move, or snap it with a joint.", kSubtle);
+            int idx = m_doc.indexOf(f->id);
+            if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
+                panelText(m_build.errors[idx].c_str(), kError);
+            m_panelY += 8;
+            panelText("Enter = OK, Esc = Cancel", kSubtle);
+            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("Cancel")) { finishFeature(false); return; }
+            break;
+        }
         if (f->type == FeatureType::Import) {
             std::string t = f->meshFile + (f->canvasData.empty() ? ", " + std::to_string(f->meshTris.size() / 3) + " triangles" : std::string(" (picture)"));
             panelText(t.c_str(), kSubtle);
@@ -3883,6 +3986,9 @@ void App::drawPropertiesBody(float x) {
             }
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
+            rulePanel(sk);
+            sk = currentSketch();
+            if (!sk) return;
             if (m_tool == SketchTool::Dimension || !sk->dims.empty()) {
                 panelText(sk->dims.empty() ? "Dimensions: click two points to place one shape from another."
                                            : "Dimensions (the second shape follows the first):", m_tool == SketchTool::Dimension ? kText : kSubtle);
@@ -4106,6 +4212,69 @@ void App::drawPropertiesBody(float x) {
             m_fieldUndoTaken = true;
         }
         if (!m_paramError.empty()) panelText(("Problem: " + m_paramError).c_str(), kError);
+        // Variants: the design table. Each row is a named set of these values (S / M / L...).
+        m_panelY += 6;
+        DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
+        m_panelY += 6;
+        panelText("VARIANTS (design table)", kText);
+        int cur = currentVariant(m_doc);
+        int dropVar = -1;
+        for (size_t i = 0; i < m_doc.variants.size(); i++) {
+            Variant& v = m_doc.variants[i];
+            bool on = cur == (int)i;
+            Rectangle mark = {m_panelX, m_panelY + 2, 4, 20};
+            if (on) DrawRectangleRec(mark, kAccent);
+            std::string name = v.name;
+            float useW = 46, nameW = m_panelW - useW - 40;
+            if (textField(1200 + (int)i, {m_panelX + 8, m_panelY, nameW, 24}, name) && name != v.name) {
+                if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                v.name = name;
+                m_dirty = true;
+            }
+            std::string sum;  // what it sets, for the tip
+            for (const Param& p : m_doc.params) {
+                auto it = v.values.find(p.name);
+                if (it != v.values.end()) sum += (sum.empty() ? "" : "\n") + p.name + " = " + it->second;
+            }
+            Rectangle useR = {m_panelX + 12 + nameW, m_panelY, useW, 24};
+            if (button(useR, on ? "On" : "Use", on)) switchVariant((int)i);
+            if (CheckCollisionPointRec(GetMousePosition(), useR)) setTip(1400 + (int)i, useR, ("Variant " + v.name).c_str(), sum.c_str());
+            Rectangle del = {m_panelX + m_panelW - 20, m_panelY + 2, 20, 20};
+            bool hv = CheckCollisionPointRec(GetMousePosition(), del);
+            icon(Icon::Delete, del, hv ? col::error : col::subtle);
+            if (hv) setTip(1300 + (int)i, del, "Delete variant", nullptr);
+            if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { dropVar = (int)i; m_mouseUsed = true; }
+            m_panelY += 28;
+        }
+        if (dropVar >= 0) {
+            beginChange();
+            m_doc.variants.erase(m_doc.variants.begin() + dropVar);
+            if (m_lastVariant >= dropVar) m_lastVariant--;
+            m_focusField = -1;
+            m_dirty = true;
+        }
+        if (m_doc.variants.empty())
+            panelText("Save the values above as a variant, change them, save again: then switch between sizes with one click and export them all.", kSubtle);
+        if (!m_doc.params.empty() && panelButton("Save values as new variant")) {
+            beginChange();
+            static const char* sizes[] = {"S", "M", "L", "XL"};
+            size_t n = m_doc.variants.size();
+            std::string nm = n < 4 ? sizes[n] : "Variant " + std::to_string(n + 1);
+            m_doc.variants.push_back(captureVariant(m_doc, nm));
+            m_lastVariant = (int)n;
+            m_dirty = true;
+            message("Saved the parameters as variant " + nm + " (click its name to rename it)");
+        }
+        if (cur < 0 && m_lastVariant >= 0 && m_lastVariant < (int)m_doc.variants.size()) {
+            std::string up = "Update " + m_doc.variants[m_lastVariant].name + " with these values";
+            if (panelButton(up.c_str())) {
+                beginChange();
+                std::string nm = m_doc.variants[m_lastVariant].name;
+                m_doc.variants[m_lastVariant] = captureVariant(m_doc, nm);
+                m_dirty = true;
+            }
+        }
+        if (m_doc.variants.size() > 1 && panelButton("Export STL of every variant")) exportVariants();
         if (panelButton("Done")) enterModel();
         break;
     }
@@ -4344,6 +4513,9 @@ void App::drawStatus() {
         case SketchTool::Spline:
             hint = m_linePts.empty() ? "Click where the curve starts." : "Click more points. Click the first point to close the curve, Enter to stop.";
             break;
+        case SketchTool::Rule:
+            hint = ruleHint();
+            break;
         case SketchTool::Dimension:
             hint = m_dimFirstShape < 0 ? "Click the first point (a corner, end, centre, or the origin)."
                                        : "Now click a point on the shape to place. Then type the X and Y distances in the panel.";
@@ -4528,6 +4700,7 @@ void App::draw() {
         drawKeysPanel();
         drawSettingsPanel();
         drawHistoryPanel();
+        drawCommandSearch();
         drawMenu();
         drawTooltip();
         EndDrawing();
@@ -4778,6 +4951,7 @@ void App::draw() {
             drawLabel(p.to3D(m_start), "D " + fmt(d) + " mm");
         }
     }
+    if (m_mode == Mode::Sketch && active) drawRuleOverlay(*active);
     if (m_mode == Mode::Sketch && active) {
         // dimensions: a dotted line between the two points, with the X and Y distances
         for (size_t i = 0; i < active->dims.size(); i++) {
@@ -4937,6 +5111,7 @@ void App::draw() {
     drawThinPanel();
     drawExplodePanel();
     drawMotionStudyPanel();
+    drawStressPanel();
     drawMassPanel();
     drawColorPicker();
     drawToolbar();
@@ -4950,6 +5125,7 @@ void App::draw() {
     drawKeysPanel();
     drawSettingsPanel();
     drawHistoryPanel();
+    drawCommandSearch();
     drawMenu();
     drawTooltip();
     EndDrawing();

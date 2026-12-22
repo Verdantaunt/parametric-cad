@@ -51,6 +51,27 @@ struct SketchDim {
     float dx = 0, dy = 0;
 };
 
+// Rules between shapes of a sketch (solved together by SketchSolver.cpp). A SketchRef names a point, a straight
+// line or a circle of a shape, or the sketch origin / axes. See SketchSolver.h for the numbering.
+enum class RefKind { Point, Line, Circle, Origin, AxisX, AxisY };
+struct SketchRef {
+    int     shape = 0;
+    RefKind kind = RefKind::Point;
+    int     index = 0;
+    bool operator==(const SketchRef& o) const { return shape == o.shape && kind == o.kind && index == o.index; }
+};
+enum class RuleType { Coincident, PointOnLine, PointOnCircle, Midpoint, Horizontal, Vertical, Parallel, Perpendicular,
+                      Tangent, Concentric, Equal, Symmetric, Fix, Distance, HDistance, VDistance, Angle, Diameter, Radius };
+struct SketchRule {
+    RuleType               type = RuleType::Coincident;
+    std::vector<SketchRef> refs;
+    float                  value = 0;   // dimensions: the distance / angle (degrees) / diameter
+    int                    flag = 0;    // which way round (tangent: 1 = inside; H/V distance and angle: sign)
+    Vector2                at{};        // Fix: where the point is held
+    std::map<std::string, std::string> exprs;  // dimensions: "value" typed as a formula
+    Vector2                labelOffset{0, 0};  // where the dimension's number sits, from its default place
+};
+
 struct EdgeRef {
     Vector3 a{}, b{}, n1{}, n2{};
     bool    concave = false;  // inside corner: rounding adds material instead of cutting it
@@ -137,6 +158,7 @@ struct Feature {
     int                attachFeature = -1;  // sketch sits on an end face of this extrude...
     int                attachCap = 1;       // ...0 = the low end, 1 = the high end (moves with it)
     std::vector<SketchDim> dims;            // positions of shapes relative to each other
+    std::vector<SketchRule> rules;          // rules between shapes (SketchSolver.h)
     // Extrude / Revolve
     int   sketchId = -1;
     int   shapeId  = -1;
@@ -212,6 +234,11 @@ struct Feature {
     std::string           meshFile;       // the file's name, for showing
     float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
     bool                  meshPlace = true;  // centre it on the origin and stand it on the ground
+    // Component: an Import whose mesh is built from another design file (Components.cpp). The mesh above is the
+    // last copy, so the design still opens without the file; it is built again when the file changes.
+    std::string           linkPath;          // the .pcad file, as picked (absolute)
+    std::string           linkRel;           // the same, relative to this design's folder ("" if not under it)
+    long long             linkStamp = 0;     // the file's change time when the copy was made
     // Split: cut body `body` with a plane square to world axis `moveAxis` (0 X, 1 Y up, 2 Z) at
     // `distance`. The side the axis points to stays; the other goes to body `sourceId` (combineOp 0)
     // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.
@@ -305,9 +332,16 @@ struct RenderScene {
                                softness != 0.45f || brightness != 1.0f || size != 2 || quality != 1 || !materials.empty(); }
 };
 
+// A variant (design table row): a named set of parameter values, like S / M / L of the same part.
+struct Variant {
+    std::string                        name;
+    std::map<std::string, std::string> values;  // parameter name -> its value or formula in this variant
+};
+
 struct Document {
     std::vector<Feature> features;
     std::vector<Param>   params;
+    std::vector<Variant> variants;   // the design table (Parameters panel)
     int                  nextId = 1;
     Color                color{0, 0, 0, 0};  // the part's colour; alpha 0 = the theme's grey
     std::map<int, std::string> bodyNames;    // names given to bodies ("" / missing = BodyN)
@@ -358,6 +392,11 @@ void applyHolePreset(Feature& f, int screw, int kind);
 // Parameters and formulas: evaluate params, then put every formula's result into its number.
 // Returns the first problem found (empty if all fine).
 std::string applyParameters(Document& doc);
+// Variants: the current parameter values as a new variant; switch to one (sets the parameters, run
+// applyParameters after); which variant the parameters match right now (-1 = none).
+Variant captureVariant(const Document& doc, const std::string& name);
+void    useVariant(Document& doc, int index);
+int     currentVariant(const Document& doc);
 bool        evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error);
 // Find which formula slot a number field edits (owner's formula map + key), by the number's address.
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);

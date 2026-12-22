@@ -7,12 +7,15 @@
 #include "Expr.h"
 #include "Modeler.h"
 #include "Motion.h"
+#include "Stress.h"
 #include "ThreeMfExport.h"
 #include "OrbitCamera.h"
 #include "raylib.h"
 #include "Ui.h"
 #include "VersionStore.h"
 #include "Updater.h"
+#include "SketchSolver.h"
+#include "Components.h"
 
 #include <cstdint>
 #include <map>
@@ -63,7 +66,21 @@ enum class Mode {
     Measure,
 };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear };
+// Command search (AppCommands.cpp): a tool found by name, and where its button lives
+constexpr int kCtxSketch = 10, kCtxDrawing = 20;  // design tabs are 0..4
+struct CmdEntry {
+    int         id = 0;
+    ui::Icon    icon = ui::Icon::Select;
+    std::string label, tip, shortcut;
+    int         ctx = 0;
+    bool        enabled = true;
+};
+
+// The sketch rule tools (AppRules.cpp)
+enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicular, RkHorizVert, RkEqual,
+                RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCount };
+
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule };
 
 class App {
 public:
@@ -95,6 +112,8 @@ private:
     void saveDocument(bool saveAs);
     void exportStl();
     void exportStlPerBody(const std::string& path = "");
+    void exportVariants(const std::string& path = "");   // one STL per design-table variant
+    void switchVariant(int index);
     void export3mf();
     void exportPicture();                          // asks for a file, the picture is made at the next frame
     bool renderPicture(const std::string& path);   // the part as it is in view, without the panels, as PNG
@@ -231,6 +250,9 @@ private:
     std::vector<Document> m_undo, m_redo;
     BuildResult           m_build;
     std::string           m_scriptMesh;  // --mesh: import this mesh at start
+    std::string           m_scriptComponent;  // --component: insert this design at start
+    int                   m_scriptVariant = -1;  // --variant N: switch to variant N at start (tests)
+    int                   m_lastVariant = -1;    // the variant picked last (for "Update")
     std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
     std::string           m_scriptTrace;  // --trace: trace this picture into a new sketch at start
     std::string           m_scriptCanvas;  // --canvas: put this picture on a new sketch at start
@@ -484,6 +506,37 @@ private:
     void            drawAxisTriad();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
+    // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress
+    struct StressFace { Vector3 p{0, 0, 0}, n{0, 0, 0}; };  // a picked face: a point on it and its normal
+    struct StressJob;                                        // the solve running in the background
+    bool            m_stressOpen = false;
+    int             m_stressPick = 0;        // clicking faces adds: 1 held-still faces, 2 force faces
+    int             m_stressBody = -1;       // the body being studied (from the first picked face)
+    std::vector<StressFace> m_stressFixed, m_stressLoad;
+    float           m_stressForce = 100;     // newtons
+    int             m_stressDir = 0;         // 0 push in, 1 pull out, 2 down, 3 up, 4 along X, 5 along Z
+    int             m_stressMat = 0;         // index into fea::materials()
+    int             m_stressDetail = 1;      // 0 coarse, 1 normal, 2 fine
+    bool            m_stressDeform = false;  // show the bent shape (exaggerated)
+    int             m_stressHover = -1;      // triangle of m_build under the mouse while picking
+    std::shared_ptr<StressJob> m_stressJob;
+    fea::Result     m_stressResult;
+    std::vector<Triangle3> m_stressTris;     // the body's triangles the result belongs to
+    int             m_stressFor = -1;        // m_buildCount of the result (-1: none)
+    std::string     m_stressNote;
+    std::string     m_stressKey;             // what the last solve was started for (faces, direction, material...)
+    float           m_stressSolvedF = 0;     // the force that solve used (stress grows in step with the force)
+    bool            m_stressAutoPending = false;
+    void            openStress(bool open);
+    void            stressClick();
+    void            runStress(bool wait = false);
+    bool            stressShown() const { return m_stressOpen && m_stressResult.ok && m_stressFor == m_buildCount; }
+    bool            stressHidesBody(int id) const { return stressShown() && m_stressDeform && id == m_stressBody; }
+    std::vector<int> stressFaceTris(const StressFace& f) const;
+    Vector3         stressForceDir() const;
+    void            drawStressPanel();
+    void            drawStressOverlay() const;
+    void            stressAuto();           // --stress: picks the two ends of the first body and solves (tests)
     // Selection in the 3D view: bodies picked by clicking or by dragging a box (Shift/Ctrl add)
     std::set<int>   m_selBodies;
     int             m_hoverBody = -1;
@@ -491,6 +544,50 @@ private:
     bool            m_boxSel = false;
     Vector2         m_boxStart{};
     std::set<int>   m_selShapes;           // sketch: shapes picked by a box (with m_selectedShape)
+
+    // Sketch rules and dimensions between shapes (AppRules.cpp, solver in SketchSolver.cpp)
+    int                    m_ruleKind = RkDimension;
+    std::vector<SketchRef> m_rulePicks;            // what has been clicked for the rule being made
+    SketchRef              m_ruleHover{};          // under the mouse
+    bool                   m_ruleHoverOk = false;
+    int                    m_hoverRule = -1;       // rule mark / dimension number under the mouse
+    int                    m_selRule = -1;         // picked rule (Del removes it)
+    mutable std::vector<std::pair<int, Rectangle>> m_ruleRects;  // where each rule's mark was drawn
+    mutable SketchFreedom  m_freedom;              // degrees of freedom of the open sketch
+    mutable size_t         m_freedomKey = 0;
+    mutable int            m_freedomSketch = -1;
+    void                   startRuleTool(int kind);
+    void                   updateRuleHover();
+    void                   ruleClick(bool fromEnter);
+    bool                   ruleMarkClick();        // a click on a rule mark selects it (true = click used)
+    void                   deleteRule(int index);
+    void                   drawRuleOverlay(const Feature& sk) const;
+    void                   rulePanel(Feature* sk);
+    const SketchFreedom&   freedom(const Feature& sk) const;
+    void                   autoCoincide(Feature& sk, int shapeId);
+    bool                   dragWithRules(Feature& sk, int shapeId, int point, Vector2 target);
+    const char*            ruleHint() const;
+
+    // Command search and the undo list (AppCommands.cpp)
+    std::map<int, CmdEntry> m_cmdIndex;          // every ribbon tool seen so far, by id
+    bool                   m_cmdOpen = false, m_cmdIndexing = false, m_cmdIndexedAll = false;
+    std::string            m_cmdQuery;
+    int                    m_cmdSel = 0;
+    void                   recordCommand(int id, ui::Icon ic, const char* label, const char* tip, const std::string& shortcut, bool enabled, bool sketching);
+    void                   openCommandSearch(bool open);
+    void                   indexCommands();
+    std::vector<CmdEntry>  commandMatches() const;
+    void                   runCommand(const CmdEntry& e);
+    bool                   commandKeys();
+    void                   drawCommandSearch();
+    std::string            describeChange(const Document& before, const Document& after) const;
+    void                   openUndoList(float x);
+    void                   undoSteps(int steps);
+
+    // Components: other design files inserted as linked bodies (Components.cpp, App side in AppCommands.cpp)
+    double                 m_lastLinkCheck = 0;
+    void                   insertComponent(const std::string& given);
+    void                   checkComponents(bool force);   // rebuild the copies of changed component files
     int             pickBody() const;      // the body under the mouse, -1 = none
     void            updateBoxSelect();
     void            finishBoxSelect(Vector2 end);
