@@ -240,6 +240,8 @@ void App::openContextMenu() {
         if (f->type == FeatureType::Sketch) item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show sketch" : "Hide sketch", "V");
         if (f->type != FeatureType::Sketch && m_doc.find(f->sketchId)) item(5028, Icon::Sketch, "Edit its sketch");
         item(5029, Icon::Undo, "Roll the timeline back to here", "", Avail(m_doc.indexOf(f->id) + 1 != (m_rollback >= 0 ? m_rollback : (int)m_doc.features.size()), "The marker is here already."));
+        if (m_build.timedOut.count(f->id)) item(5059, Icon::Play, "Let it run to the end...");
+        else if (f->runToEnd) item(5059, Icon::Play, "Stop it after 30 s again");
         item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
         item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
@@ -320,6 +322,15 @@ void App::runContextPick(int id) {
             else editFeature(f->id);
         }
         break;
+    case 5059:
+        if (Feature* t = m_doc.find(m_selectedFeature); t && !t->runToEnd) runToEnd(t->id);
+        else if (t) {
+            beginChange();
+            m_doc.find(m_selectedFeature)->runToEnd = false;
+            m_dirty = true;
+            rebuild();
+        }
+        break;
     case 5021:
         if (m_doc.find(m_selectedFeature)) {
             beginChange();
@@ -373,6 +384,7 @@ void App::runContextPick(int id) {
 // Export dialog: tick the bodies that go into the file, pick how, then choose where to save
 // ---------------------------------------------------------------------------
 void App::openExportDialog(int format) {
+    if (missingSteps([this, format] { openExportDialog(format); })) return;
     needWholePart();
     if (m_build.empty) { message("Nothing to export yet: extrude something first"); return; }
     m_exportFormat = format;

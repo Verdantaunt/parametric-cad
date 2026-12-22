@@ -5,7 +5,10 @@
 
 using manifold::Manifold;
 
+double g_stepSeconds = 30;
+
 TimeLimit::TimeLimit(double seconds) {
+    if (seconds <= 0) return;
     m_clock = std::thread([this, seconds] {
         std::unique_lock<std::mutex> hold(m_lock);
         if (!m_wake.wait_for(hold, std::chrono::duration<double>(seconds), [this] { return m_done; })) m_work.Cancel();
@@ -18,7 +21,7 @@ TimeLimit::~TimeLimit() {
         m_done = true;
     }
     m_wake.notify_all();
-    m_clock.join();
+    if (m_clock.joinable()) m_clock.join();
 }
 
 Manifold TimeLimit::settle(const Manifold& m) const {

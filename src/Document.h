@@ -313,6 +313,7 @@ struct Feature {
     // Where the joint takes hold on its two faces, and how far the body is shifted along the second one.
     JointSnap snaps[2];
     float   offX = 0, offY = 0;
+    bool    runToEnd = false;   // shell, pattern, mirror: may take longer than g_stepSeconds, the user said so
     bool    jointFlip = false;  // the faces look the same way instead of at each other
     bool    keepTool = false;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis

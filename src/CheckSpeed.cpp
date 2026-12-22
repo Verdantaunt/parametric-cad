@@ -109,6 +109,41 @@ int checkTimeLimit() {
     return report("time-limit", stopped && kept && took < 5, "broken off after " + std::to_string(took).substr(0, 4) + " s");
 }
 
+// A shell that is stopped: the step stays and says so, also after a quick rebuild, and can be let run to the end.
+int checkStoppedStep() {
+    std::string bad;
+    auto want = [&](bool ok, const char* what) { if (!ok) bad += (bad.empty() ? "" : "; ") + std::string(what); };
+    Document doc = makeDemo(10);
+    applyParameters(doc);
+    updateAttachedPlanes(doc);
+    Feature shell;
+    shell.id = doc.nextId++; shell.type = FeatureType::BodyShell; shell.name = "Shell"; shell.wall = 2; shell.body = 1;
+    const double before = g_stepSeconds;
+    g_stepSeconds = 0.02;
+    doc.features.push_back(shell);
+    Feature move;
+    move.id = doc.nextId++; move.type = FeatureType::Move; move.name = "Move"; move.body = 1; move.angle = 0; move.move = {5, 0, 0};
+    doc.features.push_back(move);
+    auto memory = makeBuildMemory();
+    BuildResult r = buildModel(doc, memory.get());
+    const size_t at = doc.features.size() - 2;
+    want(r.timedOut.count(shell.id) && !r.errors[at].empty() && !r.empty && r.errors[at + 1].empty(), "stopped, and the rest is built");
+    doc.features.back().move.x = 9;
+    r = buildModel(doc, memory.get());
+    want(r.timedOut.count(shell.id) && !r.errors[at].empty(), "still marked after a quick rebuild");
+    Document back;
+    std::string err;
+    want(loadDocument(saveDocument(doc), back, err) && back.features.size() == doc.features.size() && !back.features[at].runToEnd, "kept in the file");
+    double solid = bodyStats(r)[0].volume;
+    back.features[at].runToEnd = true;
+    Document again;
+    want(loadDocument(saveDocument(back), again, err) && again.features[at].runToEnd, "the choice is saved");
+    r = buildModel(again, memory.get());
+    want(r.timedOut.empty() && r.errors[at].empty() && bodyStats(r)[0].volume < solid * 0.95, "runs to the end when it may");
+    g_stepSeconds = before;
+    return report("stopped-step", bad.empty(), bad.empty() ? "stays in the timeline and the file, can run to the end" : "not so: " + bad);
+}
+
 // The tree finds the same triangle as trying them all.
 int checkPicking() {
     int bad = 0, hits = 0;
@@ -190,4 +225,4 @@ int checkBrokenFiles() {
 
 }  // namespace
 
-int checkSpeed() { return checkBuildMemory() + checkCopies() + checkTimeLimit() + checkPicking() + checkFill() + checkBrokenFiles(); }
+int checkSpeed() { return checkBuildMemory() + checkCopies() + checkTimeLimit() + checkStoppedStep() + checkPicking() + checkFill() + checkBrokenFiles(); }

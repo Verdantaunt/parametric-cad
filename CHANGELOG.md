@@ -48,8 +48,10 @@ so **add a section here before releasing a new version**.
 ## Unreleased: no more freezing on heavy parts
 
 - **Patterns are many times faster** when there are many copies: 200 copies of a detailed part take seconds, not minutes.
-- **A shell, pattern or mirror that takes more than 30 seconds stops** and says what to do instead. Before, a shell of a very
-  detailed part could freeze the program for many minutes.
+- **A shell, pattern or mirror that takes more than 30 seconds stops.** Before, a shell of a very detailed part could freeze
+  the program for many minutes. The step stays in the timeline, marked as failed, and in the saved file.
+- **Let it run to the end** on the right-click menu gives such a step the time it needs. That is saved with the design.
+- **An export asks first** when a step that was stopped is missing from the part.
 
 ## v1.21.0
 

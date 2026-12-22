@@ -89,6 +89,11 @@ bool componentData(const std::string& file, ComponentData& out, std::string& err
         error = notes.empty() ? "that design has no solid bodies yet" : notes;
         return false;
     }
+    if (!b.timedOut.empty()) {  // half a part must not slip in unnoticed
+        const Feature* f = sub.find(*b.timedOut.begin());
+        error = (f ? f->name : std::string("a step")) + " in that design took too long and was stopped. Open the design, right-click that step and let it run to the end";
+        return false;
+    }
     out = {};
     out.lo = b.boundsMin;
     out.hi = b.boundsMax;

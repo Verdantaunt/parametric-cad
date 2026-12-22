@@ -4642,6 +4642,7 @@ void App::drawPropertiesBody(float x) {
         }
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
             panelText(m_build.errors[idx].c_str(), kError);
+        if (m_build.timedOut.count(f->id) && panelButton("Let it run to the end...")) { runToEnd(f->id); return; }
         if (panelButton(f->type == FeatureType::Sketch ? "Edit sketch" : "Edit")) { editFeature(f->id); return; }
         {
             std::string name = f->name;
@@ -4869,6 +4870,7 @@ bool App::renderTurntable(const std::string& path) {
 }
 
 void App::exportTurntable() {
+    if (missingSteps([this] { exportTurntable(); })) return;
     if (m_build.tris.empty()) { message("Nothing to film yet"); return; }
     std::string path = saveFileDialog("Animated GIF", "gif", "part-spin.gif");
     if (!path.empty()) m_turntablePending = path;

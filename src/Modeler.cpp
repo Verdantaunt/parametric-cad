@@ -1597,7 +1597,7 @@ int g_previewShell = -1;
 
 // The hollow to cut out of `part` for a shell. Shrinking a whole part takes seconds on bigger parts, so the last few results are kept and reused while the part
 // in front of the shell stays the same.
-static Manifold shellCutter(const Manifold& part, float wall, const std::vector<EdgeRef>& faces, int segs, std::string& error) {
+static Manifold shellCutter(const Manifold& part, float wall, const std::vector<EdgeRef>& faces, int segs, bool toEnd, bool& stopped, std::string& error) {
     struct Entry {
         std::vector<double> key;
         Manifold            cut;
@@ -1612,12 +1612,13 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
         if (c.key == key) return c.cut;
 
     if (std::min({bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z}) <= 2.0 * wall) { error = "The wall is too thick for this part"; return {}; }
-    const std::string slow = "This part is too detailed to hollow out: stopped after " + std::to_string((int)kStepSeconds) + " s. Move the shell to before the small details, or make a thicker wall";
-    if (ranOutOfTime(key)) { error = slow; return {}; }
-    TimeLimit limit;
+    const std::string slow = "This part is too detailed to hollow out: stopped after " + std::to_string((int)g_stepSeconds) + " s. Move the shell to before the small details, or right-click this step in the timeline and let it run to the end";
+    stopped = !toEnd && ranOutOfTime(key);
+    if (stopped) { error = slow; return {}; }
+    TimeLimit limit(toEnd ? 0 : g_stepSeconds);
     // The inside is the part shrunk by the wall thickness.
     Manifold inner = shrinkPart(part, wall, segs, limit);
-    if (limit.over()) { rememberSlow(key); error = slow; return {}; }
+    if (limit.over()) { rememberSlow(key); stopped = true; error = slow; return {}; }
     if (inner.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
     // Open faces: push the inside out through each picked face, so the face is removed.
     manifold::vec3 diag = bb.max - bb.min;
@@ -1630,7 +1631,7 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
         cuts.push_back(sweepOut(inner, manifold::vec3(n.x, n.y, n.z), reach, wall * 0.01, limit));
     }
     Manifold cut = limit.settle(Manifold::BatchBoolean(cuts, manifold::OpType::Add));
-    if (limit.over()) { rememberSlow(key); error = slow; return {}; }
+    if (limit.over()) { rememberSlow(key); stopped = true; error = slow; return {}; }
     cache.push_back({key, cut});
     if (cache.size() > 6) cache.erase(cache.begin());
     return cut;
@@ -2039,6 +2040,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (auto s = was.jointHinges.find(id); s != was.jointHinges.end()) r.jointHinges.insert(*s);
                     if (auto s = was.picks.find(id); s != was.picks.end()) r.picks.insert(*s);
                     if (auto s = was.foundEdges.find(id); s != was.foundEdges.end()) r.foundEdges.insert(*s);
+                    if (was.timedOut.count(id)) r.timedOut.insert(id);
                     if (auto s = was.lostEdges.find(id); s != was.lostEdges.end()) r.lostEdges.insert(*s);
                 }
             }
@@ -2434,12 +2436,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             auto makeAll = [&](const Manifold& src, std::string& error) {
                 std::vector<double> key = partKey(src);
                 for (float v : {(float)f.type, (float)f.count, (float)f.count2, f.spacing, f.spacing2, f.angle, (float)f.direction, (float)f.direction2, (float)f.circular, (float)f.alongPath, (float)f.pathTurn}) key.push_back(v);
-                const std::string slow = "Too much detail to copy " + std::string(f.type == FeatureType::Mirror ? "like this" : "this many times") + ": stopped after " + std::to_string((int)kStepSeconds) +
-                                         " s. " + (f.type == FeatureType::Mirror ? "Mirror before the small details" : "Use fewer copies, or copy before the small details");
-                if (ranOutOfTime(key)) { error = slow; return Manifold(); }
-                TimeLimit limit;
+                const std::string slow = "Too much detail to copy " + std::string(f.type == FeatureType::Mirror ? "like this" : "this many times") + ": stopped after " + std::to_string((int)g_stepSeconds) +
+                                         " s. " + (f.type == FeatureType::Mirror ? "Mirror" : "Use fewer copies, copy") + " before the small details, or right-click this step in the timeline and let it run to the end";
+                if (!f.runToEnd && ranOutOfTime(key)) { error = slow; r.timedOut.insert(f.id); return Manifold(); }
+                TimeLimit limit(f.runToEnd ? 0 : g_stepSeconds);
                 Manifold all = copiesOf(src, error, limit);
-                if (error.empty() && limit.over()) { rememberSlow(key); error = slow; }
+                if (error.empty() && limit.over()) { rememberSlow(key); error = slow; r.timedOut.insert(f.id); }
                 return all;
             };
             if (f.sourceId == 0) {  // copy the whole part built so far
@@ -2624,7 +2626,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             }
             r.picks[f.id] = stored;
             r.foundEdges[f.id] = open;
-            Manifold cut = shellCutter(part, wall, open, segs, error);
+            bool stopped = false;
+            Manifold cut = shellCutter(part, wall, open, segs, f.runToEnd, stopped, error);
+            if (stopped) r.timedOut.insert(f.id);
             if (!error.empty()) { r.errors[i] = error; continue; }
             solids[f.id] = {cut, true};
             part = part - cut;

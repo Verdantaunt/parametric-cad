@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "TimeLimit.h"
 #include "Render.h"
 #include "ImageTrace.h"
 #include "SketchEdit.h"
@@ -194,6 +195,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--joint") && i + 2 < argc) { m_scriptJoint = std::atoi(argv[i + 1]); m_scriptJointValue = (float)std::atof(argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
         else if (!std::strcmp(argv[i], "--monkey") && i + 2 < argc) { m_monkeyDice.seed((unsigned)std::atoi(argv[++i])); m_monkeyCount = std::atoi(argv[++i]); }  // tests: random clicks
+        else if (!std::strcmp(argv[i], "--step-seconds") && i + 1 < argc) g_stepSeconds = std::atof(argv[++i]);  // tests: stop slow steps sooner
         else if (!std::strcmp(argv[i], "--bench")) m_bench = true;  // tests: print how long rebuilding, picking and drawing take
         else if (!std::strcmp(argv[i], "--drawing")) m_drawingWs = true;  // start in the DRAWING workspace
         else if (!std::strcmp(argv[i], "--render")) m_renderWs = true;    // start in the RENDER workspace
@@ -404,6 +406,7 @@ void App::run() {
         m_frame++;
         if (m_bench && m_frame == 3) { runBench(); break; }
         if (!m_scriptExport.empty() && m_frame == 2) {
+            for (int id : m_build.timedOut) std::fprintf(stderr, "Warning: step %d took too long and is missing from the part\n", id);
             if (m_scriptExport.size() > 4 && m_scriptExport.substr(m_scriptExport.size() - 4) == ".3mf")
                 write3mf(m_scriptExport, mfBodies());
             else if (m_scriptExport.size() > 5 && m_scriptExport.substr(m_scriptExport.size() - 5) == ".pcad")
@@ -1057,6 +1060,34 @@ int App::buildLimit() const {
     return limit >= n ? -1 : limit;
 }
 
+bool App::missingSteps(std::function<void()> again) {
+    needWholePart();
+    if (m_build.timedOut.empty() || m_exportAnyway) return false;
+    std::string names;
+    for (int id : m_build.timedOut)
+        if (const Feature* f = m_doc.find(id)) names += (names.empty() ? "" : ", ") + f->name;
+    askConfirm("The part is not complete", names + (m_build.timedOut.size() == 1 ? " took too long and is missing from the part." : " took too long and are missing from the part."),
+               "Export without it", [this, again] {
+        m_exportAnyway = true;
+        again();
+        m_exportAnyway = false;
+    });
+    m_modalText += "\nTo get it: right-click it in the timeline, Let it run to the end.";
+    return true;
+}
+
+void App::runToEnd(int id) {
+    const Feature* f = m_doc.find(id);
+    if (!f) return;
+    askConfirm("Let it run to the end", f->name + " may take many minutes.\nThe program doesn't answer until it is done. Save first if you are unsure.", "Run it", [this, id] {
+        const Feature* step = m_doc.find(id);
+        if (!step) return;
+        message("Working on " + step->name + ". This can take many minutes...");
+        m_runToEnd = id;
+        m_runToEndFrame = m_frame + 3;  // the message is shown first
+    });
+}
+
 void App::needWholePart() {
     if (m_mode == Mode::EditFeature && m_builtUpTo != m_rollback) finishFeature(true);
 }
@@ -1285,7 +1316,7 @@ std::vector<MfBody> App::mfBodies() const {
 }
 
 void App::export3mf() {
-    needWholePart();
+    if (missingSteps([this] { export3mf(); })) return;
     if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string def = "part.3mf";
     if (!m_path.empty()) {
@@ -1301,6 +1332,7 @@ void App::export3mf() {
 }
 
 void App::exportPicture() {
+    if (missingSteps([this] { exportPicture(); })) return;
     if (m_build.tris.empty()) { message("Nothing to take a picture of yet"); return; }
     std::string def = "part.png";
     if (!m_path.empty()) {
@@ -1314,7 +1346,7 @@ void App::exportPicture() {
 }
 
 void App::exportStl() {
-    needWholePart();
+    if (missingSteps([this] { exportStl(); })) return;
     if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string def = "part.stl";
     if (!m_path.empty()) {
@@ -1331,6 +1363,7 @@ void App::exportStl() {
 
 // One STL per body (name_Body1.stl, name_Body2.stl ...), for printing the parts separately.
 void App::exportStlPerBody(const std::string& given) {
+    if (given.empty() && missingSteps([this] { exportStlPerBody(""); })) return;
     needWholePart();
     if (m_build.bodyIds.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string def = "part.stl";
@@ -1365,6 +1398,7 @@ void App::switchVariant(int index) {
 }
 
 void App::exportVariants(const std::string& given) {
+    if (given.empty() && missingSteps([this] { exportVariants(""); })) return;
     needWholePart();
     if (m_doc.variants.empty()) { message("No variants yet: save the parameters as a variant first"); return; }
     std::string def = "part.stl";
@@ -1388,6 +1422,7 @@ void App::exportVariants(const std::string& given) {
         BuildResult b = buildModel(d);
         std::string name = lib::cleanFileName(m_doc.variants[i].name);
         if (name.empty() || !used.insert(lib::lower(name)).second) name += std::to_string(i + 1);
+        if (!b.timedOut.empty() && !m_exportAnyway) { problems += (problems.empty() ? "" : ", ") + m_doc.variants[i].name + " (a step took too long)"; continue; }
         if (b.tris.empty()) { problems += (problems.empty() ? "" : ", ") + m_doc.variants[i].name; continue; }
         if (writeStl(path + "_" + name + ".stl", b.tris)) written++;
     }
@@ -1399,6 +1434,7 @@ void App::exportVariants(const std::string& given) {
 // All bodies set down side by side in one STL, so a box and its lid (or a hinge's leaves) go on the
 // print plate in one go without moving anything in the design.
 void App::exportPrintLayout(const std::string& given) {
+    if (given.empty() && missingSteps([this] { exportPrintLayout(""); })) return;
     needWholePart();
     if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string path = given.empty() ? saveFileDialog("STL file (laid out for printing)", "stl", "plate.stl") : given;
@@ -3326,6 +3362,7 @@ void App::exportDxf(const std::string& given) {
 }
 
 void App::exportSectionDxf(const std::string& given) {
+    if (given.empty() && missingSteps([this] { exportSectionDxf(""); })) return;
     needWholePart();
     std::vector<Polygon2> loops = sectionLoops(m_build, m_sectionAxis, m_sectionOffset);
     if (loops.empty()) { message("The section plane doesn't cut the part here: move it with - / +"); return; }
@@ -4120,6 +4157,21 @@ void App::frame() {
         rebuild();
     }
     runLater();
+    if (m_runToEnd >= 0 && m_frame >= m_runToEndFrame) {
+        int id = m_runToEnd;
+        m_runToEnd = -1;
+        if (m_doc.find(id)) {
+            beginChange();
+            Feature* f = m_doc.find(id);
+            f->runToEnd = true;
+            m_dirty = true;
+            rebuild();
+            f = m_doc.find(id);
+            const int at = m_doc.indexOf(id);
+            const bool failed = at < (int)m_build.errors.size() && !m_build.errors[at].empty();
+            if (f) message(f->name + (failed ? ": " + m_build.errors[at] : " is done"));
+        }
+    }
     takeDroppedFiles();
     kDataW = m_dataOpen && !m_home && !m_drawingWs && !m_renderWs ? 330 : 0;
     applyLayout();

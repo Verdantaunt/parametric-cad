@@ -9,11 +9,11 @@
 #include <thread>
 #include <vector>
 
-constexpr double kStepSeconds = 30;  // the longest one step may take
+extern double g_stepSeconds;  // the longest one step may take: 30 (tests make it shorter)
 
 class TimeLimit {
 public:
-    explicit TimeLimit(double seconds = kStepSeconds);
+    explicit TimeLimit(double seconds = g_stepSeconds);  // 0 = as long as it takes
     ~TimeLimit();
     TimeLimit(const TimeLimit&) = delete;
     TimeLimit& operator=(const TimeLimit&) = delete;

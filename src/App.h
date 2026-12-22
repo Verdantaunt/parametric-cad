@@ -138,6 +138,11 @@ private:
     int  buildLimit() const;            // features from this index on are left out (-1 = everything is built)
     int  m_builtUpTo = -1;              // the limit m_build was made with
     std::set<int> m_lostSeen;           // features whose lost edge or face the user has been told about
+    // Before an export: asks first when a step that took too long is missing from the part. Then `again` is called.
+    bool missingSteps(std::function<void()> again);
+    void runToEnd(int id);              // let a step that was stopped take the time it needs
+    int  m_runToEnd = -1, m_runToEndFrame = 0;
+    bool m_exportAnyway = false;
     void needWholePart();               // before exports and studies: closes a dialog that hides later features
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void rebuild();
