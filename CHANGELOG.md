@@ -4,6 +4,20 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: better stress study
+
+The stress study now handles real cases, and **remembers its setup**.
+
+- **Saved in the design:** what is held and what pushes comes back when you open the model, follows the part when it
+  changes, and can be undone with `Ctrl+Z`. If a face disappears, the study says which one instead of guessing.
+- **Several loads at once:** force, **pressure**, **twist** and the part's **own weight**, each with its own size and direction.
+- **Several held faces:** *Fixed*, or *Slides* (held square to the face, free along it; a pin or bearing in a round hole).
+- **The weakest spot** is labelled in the view with its safety factor, and the panel says which load causes it. Buttons
+  1, 2 and 3 turn the view to the weakest spots.
+- **Safety view:** colours by safety factor, so red always means it breaks. The colour map is also much finer.
+- **Report as PDF:** one page with the answer, pictures, loads and weakest spots.
+- A part that can still slide away or turn is now refused with a message, instead of giving a wrong answer.
+
 ## Unreleased: several models in tabs
 
 Have **several models open at once**, each in its own tab at the top.

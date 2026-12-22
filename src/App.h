@@ -8,7 +8,7 @@
 #include "Modeler.h"
 #include "Motion.h"
 #include "Pick.h"
-#include "Stress.h"
+#include "StressStudy.h"
 #include "ThreeMfExport.h"
 #include "OrbitCamera.h"
 #include <optional>
@@ -578,37 +578,51 @@ private:
     void            drawAxisTriad();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
-    // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress
-    struct StressFace { Vector3 p{0, 0, 0}, n{0, 0, 0}; };  // a picked face: a point on it and its normal
-    struct StressJob;                                        // the solve running in the background
+    // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress.
+    // What is held and what pushes is m_doc.stress; this is the panel and the answer.
+    struct StressJob;                        // the solve running in the background
     bool            m_stressOpen = false;
-    int             m_stressPick = 0;        // clicking faces adds: 1 held-still faces, 2 force faces
-    int             m_stressBody = -1;       // the body being studied (from the first picked face)
-    std::vector<StressFace> m_stressFixed, m_stressLoad;
-    float           m_stressForce = 100;     // newtons
-    int             m_stressDir = 0;         // 0 push in, 1 pull out, 2 down, 3 up, 4 along X, 5 along Z
-    int             m_stressMat = 0;         // index into fea::materials()
-    int             m_stressDetail = 1;      // 0 coarse, 1 normal, 2 fine
+    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load
+    int             m_stressItem = 0;        // ... number this one; one past the end = a new one
+    int             m_stressNewKind = 0;     // the kind of that new load
+    int             m_stressView = 1;        // 0 setup, 1 stress, 2 safety factor
     bool            m_stressDeform = false;  // show the bent shape (exaggerated)
+    int             m_stressScroll = 0;      // first row of the list shown
+    Rectangle       m_stressRect{};          // the panel, kept out of the 3D view's clicks
     int             m_stressHover = -1;      // triangle of m_build under the mouse while picking
+    std::vector<int> m_stressHoverFace;      // ... and the whole face around it
+    study::Found    m_stressFound;           // the picked faces' triangles
+    std::string     m_stressFoundKey;        // ... for this part and these faces
     std::shared_ptr<StressJob> m_stressJob;
     fea::Result     m_stressResult;
     std::vector<Triangle3> m_stressTris;     // the body's triangles the result belongs to
-    int             m_stressFor = -1;        // m_buildCount of the result (-1: none)
-    std::string     m_stressNote;
-    std::string     m_stressKey;             // what the last solve was started for (faces, direction, material...)
-    float           m_stressSolvedF = 0;     // the force that solve used (stress grows in step with the force)
+    std::string     m_stressKey, m_stressResultKey;  // the setup as it is now, and the one solved ("" = none)
+    std::vector<float> m_stressAmounts;      // the load sizes the result is worked out for
+    std::string     m_stressNote;            // what went wrong
     bool            m_stressAutoPending = false;
+    bool            m_stressPaper = false;   // drawing a picture for the report
+    std::string     m_stressReportPending;   // write the report here at the next frame
+    std::string     m_scriptStress;          // testing: --stress-report f
     void            openStress(bool open);
     void            stressClick();
+    void            stressPick(int which, int item, int kind = 0);
+    bool            stressBody(size_t& first, size_t& end) const;
+    void            stressFindFaces();
     void            runStress(bool wait = false);
-    bool            stressShown() const { return m_stressOpen && m_stressResult.ok && m_stressFor == m_buildCount; }
-    bool            stressHidesBody(int id) const { return stressShown() && m_stressDeform && id == m_stressBody; }
-    std::vector<int> stressFaceTris(const StressFace& f) const;
-    Vector3         stressForceDir() const;
+    bool            stressSolved() const { return m_stressResult.ok && !m_stressKey.empty() && m_stressResultKey == m_stressKey; }
+    bool            stressShown() const { return m_stressOpen && stressSolved() && m_stressView > 0 && (!m_stressPick || m_stressPaper); }
+    bool            stressHidesBody(int id) const { return stressShown() && m_stressDeform && id == m_doc.stress.body; }
+    float           stressBend() const;      // how many times bigger the movement is drawn
+    bool            stressSees(Vector3 spot, Vector3 toCamera) const;
+    void            stressShowSpot(int spot);
     void            drawStressPanel();
+    void            drawStressLabels();
     void            drawStressOverlay() const;
-    void            stressAuto();           // --stress: picks the two ends of the first body and solves (tests)
+    void            drawStressLoads() const;
+    void            stressAuto();            // --stress: picks the two ends of the first body and solves (tests)
+    void            exportStressReport();
+    std::string     writeStressReport(const std::string& path);
+    study::Picture  stressPicture(int w, int h, int view);
     // Selection in the 3D view: bodies picked by clicking or by dragging a box (Shift/Ctrl add)
     std::set<int>   m_selBodies;
     int             m_hoverBody = -1;
