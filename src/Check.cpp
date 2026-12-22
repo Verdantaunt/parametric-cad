@@ -2972,6 +2972,7 @@ int runCheck(int argc, char** argv) {
     failures += checkAssemblyDrawing();
     failures += checkRender();
     failures += checkSheetMetal();
+    failures += checkSpeed();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

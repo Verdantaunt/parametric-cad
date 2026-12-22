@@ -511,4 +511,5 @@ bool        evalWithParams(const Document& doc, const std::string& text, double&
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);
 
 std::string saveDocument(const Document& doc);
+bool        sameDocument(const Document& a, const Document& b);  // would they be saved as the same file?
 bool        loadDocument(const std::string& text, Document& doc, std::string& error);

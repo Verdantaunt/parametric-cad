@@ -50,6 +50,7 @@ add_executable(ParametricCAD
     src/Demos.cpp
     src/Check.cpp
     src/CheckRefs.cpp
+    src/CheckSpeed.cpp
     src/MeshImport.cpp
     src/SketchEdit.cpp
     src/SketchSolver.cpp

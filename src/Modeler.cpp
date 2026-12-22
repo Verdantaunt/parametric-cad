@@ -1727,7 +1727,8 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
     const auto& bodies = r.solids->bodies;
     std::map<int, const Feature*> lastJoint;  // the joint that places each body last
     for (const Feature& f : doc.features)
-        if (f.type == FeatureType::Joint && f.edges.size() >= 2) lastJoint[f.body] = &f;
+        if (f.type == FeatureType::Joint && f.edges.size() >= 2)
+            if (const Feature* j = placingJoint(doc, r, std::max(1, f.body))) lastJoint[std::max(1, j->body)] = j;  // (not one that is switched off)
     for (auto& [body, jp] : lastJoint) {
         const Feature& j = *jp;
         if (!j.motion) continue;

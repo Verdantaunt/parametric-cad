@@ -269,7 +269,7 @@ void App::undoSteps(int steps) {
     int done = 0;
     for (; done < steps && !m_undo.empty(); done++) {  // swap the versions first, then build once
         m_redo.push_back(m_doc);
-        m_doc = m_undo.back();
+        showVersion(m_undo.back());
         m_undo.pop_back();
     }
     if (!done) return;

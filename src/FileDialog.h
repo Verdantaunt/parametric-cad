@@ -9,6 +9,10 @@ std::string openFileDialog(const char* description, const char* extension);
 // "Bring back unsaved work from last time?" Returns true for yes.
 bool askRecover();
 
+// A mark for this running program, and whether the program that made a mark is still running (not this one).
+std::string runningMark();
+bool markRuns(const std::string& mark);
+
 // The user's Documents folder (wherever Windows has it, OneDrive included), as UTF-8.
 std::string documentsFolder();
 

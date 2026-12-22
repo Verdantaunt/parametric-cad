@@ -276,7 +276,15 @@ App::App(int argc, char** argv) {
     m_cutColorLoc  = GetShaderLocation(m_shader, "cutColor");
 
     if (demoNo) { m_doc = makeDemo(demoNo); m_suggestName = demoName(demoNo); m_dirty = false; }
-    if (!openPath.empty()) {
+    {
+        std::ifstream rin(recentPath(), std::ios::binary);
+        std::string line;
+        while (std::getline(rin, line))
+            if (!line.empty() && m_recent.size() < 8) m_recent.push_back(line);
+    }
+    // Unsaved work from a crash comes first, also when the program was started by double-clicking a design
+    bool recovered = m_autosaveOn && !demoNo && recoverAutosave();
+    if (!openPath.empty() && !recovered) {
         std::string data, err;
         if (!lib::readFile(openPath, data)) {
             message("Could not open " + openPath);
@@ -289,13 +297,6 @@ App::App(int argc, char** argv) {
         }
         else message(err);
     }
-    {
-        std::ifstream rin(recentPath(), std::ios::binary);
-        std::string line;
-        while (std::getline(rin, line))
-            if (!line.empty() && m_recent.size() < 8) m_recent.push_back(line);
-    }
-    if (m_autosaveOn && openPath.empty() && !demoNo) recoverAutosave();
     initLibrary(libraryArg);
     // A normal start with nothing to open: the home screen
     if (argc == 1 && m_showStart && !m_dirty) goHome();
@@ -334,10 +335,13 @@ App::App(int argc, char** argv) {
             editFeature(f.id);
         }
     }
-    if (openPaths.size() > 1) {  // more designs: a tab each, with the first one shown
+    if (openPaths.size() > 1 || (recovered && !openPaths.empty())) {  // more designs: a tab each, with the first one shown
+        std::string note = m_message;
+        if (recovered) this->openPath(openPaths[0]);
         int first = m_tabs[m_tab].id;
         for (size_t i = 1; i < openPaths.size(); i++) this->openPath(openPaths[i]);
         switchTab(first);
+        if (recovered) message(note);
     }
 }
 
@@ -891,11 +895,41 @@ Feature* App::currentSketch() {
 // Document changes
 // ---------------------------------------------------------------------------
 void App::beginChange() {
-    m_undo.push_back(m_doc);
-    if (m_undo.size() > 300) m_undo.erase(m_undo.begin());
+    m_wasDirty = m_dirty;
+    m_oldRedo = std::move(m_redo);
     m_redo.clear();
+    m_undo.push_back(m_doc);
+    while (m_undo.size() > 300) {  // the oldest goes, but never the one an open dialog goes back to on Cancel
+        bool guard = m_mode == Mode::EditFeature && m_editBase == 0;
+        m_undo.erase(m_undo.begin() + (guard ? 1 : 0));
+        if (!guard) m_editBase--;
+    }
     m_dirty = true;
     updateTitle();
+}
+
+// A feature's dialog opens. Whatever is changed until it closes (typing, dragging the arrow, picking edges)
+// is one thing: Cancel goes back to how the design is in m_undo[m_editBase].
+void App::beginEdit(bool isNew) {
+    if (!isNew) beginChange();  // (a new feature did that before it was added)
+    m_editBase     = (int)m_undo.size() - 1;
+    m_editDirty    = m_wasDirty;
+    m_editRedo     = std::move(m_oldRedo);
+    m_mode         = Mode::EditFeature;
+    m_featureIsNew = isNew;
+    m_dirty        = isNew || m_editDirty;  // just looking changes nothing
+}
+
+// Another version of the design (undo, redo, Cancel). The marker in the timeline stays between the same features.
+void App::showVersion(Document next) {
+    int marker = -1;
+    if (m_rollback >= 0 && m_rollback < (int)m_doc.features.size()) {
+        for (size_t i = m_rollback; i < m_doc.features.size() && marker < 0; i++) marker = next.indexOf(m_doc.features[i].id);
+        for (int i = m_rollback - 1; i >= 0 && marker < 0; i--)
+            if (int at = next.indexOf(m_doc.features[i].id); at >= 0) marker = at + 1;
+    }
+    m_rollback = marker >= 0 && marker < (int)next.features.size() ? marker : -1;
+    m_doc = std::move(next);
 }
 
 void App::addFeature(const Feature& f) {
@@ -976,7 +1010,7 @@ void App::undo() {
     if (m_drawingWs && m_dwgStep > 0) { dwgCancel(); return; }  // halfway through placing something: that is what to undo
     if (m_undo.empty()) { message("Nothing to undo"); return; }
     m_redo.push_back(m_doc);
-    m_doc = m_undo.back();
+    showVersion(m_undo.back());
     m_undo.pop_back();
     if (m_mode == Mode::EditFeature || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
     m_selectedShape = -1;
@@ -989,7 +1023,7 @@ void App::redo() {
     if (m_drawingWs) dwgCancel();
     if (m_redo.empty()) { message("Nothing to redo"); return; }
     m_undo.push_back(m_doc);
-    m_doc = m_redo.back();
+    showVersion(m_redo.back());
     m_redo.pop_back();
     if (m_mode == Mode::EditFeature || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
     m_selectedShape = -1;
@@ -1124,13 +1158,11 @@ void App::autosave() {
         for (int k = 1; !no && k <= kMaxAutosaves; k++)
             if (!FileExists(autosavePath(k).c_str())) no = k;  // (a file nobody here made is from a crash: leave it)
         if (!no) return;
-        std::ofstream out(autosavePath(no), std::ios::binary);
-        if (!out) return;  // a read-only folder: just no autosave
-        out << text;
+        // the name file first: it says that this copy belongs to a program that is running
+        if (!lib::writeFile(autosaveNamePath(no), path + "\n" + runningMark() + "\n")) return;  // a read-only folder: just no autosave
+        if (!lib::writeFile(autosavePath(no), text)) return;  // (whole or not at all: a crash halfway leaves the last one)
         t.autosaveNo = no;
         t.autosaveText = std::move(kept);
-        std::ofstream name(autosaveNamePath(no), std::ios::binary);
-        name << path;
     };
     if (m_dirty) keep(m_tabs[m_tab], m_doc, m_path);
     for (int i = 0; i < (int)m_tabs.size(); i++) {
@@ -1152,28 +1184,28 @@ void App::dropAutosave(DocTab& t) {
 
 void App::clearAutosave() { dropAutosave(m_tabs[m_tab]); }
 
-void App::recoverAutosave() {
+bool App::recoverAutosave() {
     std::vector<DocTab> found;
     for (int no = 1; no <= kMaxAutosaves; no++) {
-        std::ifstream in(autosavePath(no), std::ios::binary);
-        if (!in) continue;
-        std::stringstream ss;
-        ss << in.rdbuf();
-        in.close();
+        std::string data, names, path, mark;
+        if (!lib::readFile(autosavePath(no), data)) continue;
+        lib::readFile(autosaveNamePath(no), names);
+        std::stringstream lines(names);
+        std::getline(lines, path);
+        std::getline(lines, mark);
+        if (markRuns(mark)) continue;  // another ParametricCAD is open with this one: not a crash
         DocTab t;
         t.autosaveNo = no;
         std::string err;
-        if (!loadDocument(ss.str(), t.doc, err)) { dropAutosave(t); continue; }
-        std::ifstream name(autosaveNamePath(no), std::ios::binary);
-        std::getline(name, t.path);
-        t.autosaveText = t.path + "\n" + ss.str();
+        if (!loadDocument(data, t.doc, err)) { dropAutosave(t); continue; }
+        t.path = path;
         t.dirty = true;  // still unsaved
         found.push_back(std::move(t));
     }
-    if (found.empty()) return;
+    if (found.empty()) return false;
     if (!askRecover()) {
         for (DocTab& t : found) dropAutosave(t);
-        return;
+        return false;
     }
     size_t n = found.size();
     m_tabs = std::move(found);
@@ -1181,6 +1213,7 @@ void App::recoverAutosave() {
     loadTab(0);  // (the others are built when they are looked at)
     message(n == 1 ? std::string("Brought back the unsaved work from last time. Save it with Ctrl+S.")
                    : "Brought back " + std::to_string(n) + " designs with unsaved work from last time. Save each with Ctrl+S.");
+    return true;
 }
 
 std::vector<MfBody> App::mfBodies() const {
@@ -1494,9 +1527,8 @@ void App::startCopy(FeatureType type) {
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     addFeature(f);
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
@@ -1607,9 +1639,8 @@ void App::createFeature(int sketchId, int shapeId) {
     addFeature(f);
     if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
@@ -1754,9 +1785,8 @@ void App::startJoint(int motion) {
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
 }
@@ -1783,9 +1813,8 @@ void App::startMove() {
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     addFeature(f);
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
@@ -1843,9 +1872,8 @@ void App::startCombine() {
     f.combineOp = 1;
     addFeature(f);
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
 }
@@ -1865,9 +1893,8 @@ void App::startLayFlat() {
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     m_focusField      = -1;
@@ -1914,9 +1941,8 @@ void App::startPressPull() {
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
@@ -1950,9 +1976,8 @@ void App::startSplitScale(FeatureType type) {
     }
     addFeature(f);
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
@@ -1989,9 +2014,8 @@ void App::startImport(const std::string& given) {
     addFeature(f);
     rebuild();
     if (!m_build.empty) fitView();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     message("Inserted " + f.meshFile + ", " + std::to_string(f.meshTris.size() / 3) + " triangles" + note);
@@ -2029,9 +2053,8 @@ void App::startLithophane(const std::string& given) {
     addFeature(f);
     rebuild();
     fitView();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     message("Lithophane made from " + f.meshFile + ": set its width and thickness in the panel");
@@ -2051,9 +2074,8 @@ void App::startBodyShell() {
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
@@ -2080,9 +2102,8 @@ void App::startEdgeFillet(bool chamfer) {
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
-    m_mode            = Mode::EditFeature;
+    beginEdit(true);
     m_featureId       = f.id;
-    m_featureIsNew    = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
@@ -2172,6 +2193,7 @@ std::vector<EdgeRef> App::edgePick(int seg) const {
 }
 
 void App::editFeature(int id) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
     Feature* f = m_doc.find(id);
     if (!f) return;
     if (int idx = m_doc.indexOf(id); m_rollback >= 0 && idx >= m_rollback) {  // rolled back past it: roll forward to it
@@ -2181,11 +2203,8 @@ void App::editFeature(int id) {
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
     if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
     enterModel();
-    m_undo.push_back(m_doc);  // so Cancel can restore
-    m_redo.clear();
-    m_mode            = Mode::EditFeature;
+    beginEdit(false);
     m_featureId       = id;
-    m_featureIsNew    = false;
     m_selectedFeature = id;
     m_fieldUndoTaken  = true;
     if (auto now = m_build.foundEdges.find(id); now != m_build.foundEdges.end()) {
@@ -2201,18 +2220,24 @@ void App::editFeature(int id) {
 void App::finishFeature(bool keep) {
     m_loftAdding = false;
     if (m_motionOnly >= 0) { m_motionPlaying = false; m_motionOnly = -1; m_jointValues.clear(); }  // the joint dialog's Play ends with the dialog
-    if (!keep && !m_undo.empty()) {
-        m_doc = m_undo.back();
-        m_undo.pop_back();
-        rebuild();
+    bool known = m_mode == Mode::EditFeature && m_editBase >= 0 && m_editBase < (int)m_undo.size();
+    bool unchanged = keep && known && !m_featureIsNew && sameDocument(m_doc, m_undo[m_editBase]);
+    if (known && (!keep || unchanged)) {  // as if the dialog was never opened
+        if (!keep) showVersion(m_undo[m_editBase]);
+        m_undo.resize(m_editBase);
+        m_redo  = std::move(m_editRedo);
+        m_dirty = m_editDirty;
+        if (!keep) rebuild();
     } else if (keep) {
         m_dirty = true;
-        updateTitle();
     }
+    m_editRedo.clear();
+    m_editBase = -1;
+    updateTitle();
     int id = m_featureId;
     bool wasShell = editingFaces();
     enterModel();
-    m_selectedFeature = keep ? id : -1;
+    m_selectedFeature = m_doc.find(id) ? id : -1;
     if (keep && wasShell) rebuild();  // the shell was a rough preview while editing; build it properly
 }
 
@@ -2249,17 +2274,19 @@ void App::deleteFeature(int id) {
     if (idx < 0) return;
     beginChange();
     bool isSketch = m_doc.features[idx].type == FeatureType::Sketch;
-    m_doc.features.erase(m_doc.features.begin() + idx);
+    Document next = m_doc;
+    next.features.erase(next.features.begin() + idx);
     if (isSketch) {
         // Features built from this sketch can't exist without it.
-        for (size_t i = 0; i < m_doc.features.size();)
-            if (m_doc.features[i].sketchId == id || m_doc.features[i].sketchId2 == id) m_doc.features.erase(m_doc.features.begin() + i);
+        for (size_t i = 0; i < next.features.size();)
+            if (next.features[i].sketchId == id || next.features[i].sketchId2 == id) next.features.erase(next.features.begin() + i);
             else {
-                auto& lm = m_doc.features[i].loftMore;  // a loft just loses that one shape
+                auto& lm = next.features[i].loftMore;  // a loft just loses that one shape
                 lm.erase(std::remove_if(lm.begin(), lm.end(), [id](const std::pair<int, int>& p) { return p.first == id; }), lm.end());
                 i++;
             }
     }
+    showVersion(std::move(next));
     m_selectedFeature = -1;
     enterModel();
     rebuild();
@@ -3784,6 +3811,7 @@ void App::handleShortcuts() {
     if (tabKeys(ctrl, shift)) return;
     if (m_home) { homeKeys(ctrl, shift); return; }
     if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
+    if (m_exportOpen) return;  // the export dialog waits for an answer (it reads Esc itself)
     if (commandKeys()) return;  // the search box takes the keyboard while it's open
     if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; m_historyOpen = false; return; }
     if (ctrl && IsKeyPressed(KEY_H)) { toggleHistory(); return; }

@@ -1439,12 +1439,39 @@ std::string saveDocument(const Document& doc) {
         for (const auto& [b, c] : doc.bodyColors) bc[std::to_string(b)] = {c.r, c.g, c.b};
         root["bodyColors"] = bc;
     }
-    return root.dump(2);
+    // (text that isn't proper UTF-8, from an old file or a strange file name, must not stop the saving)
+    return root.dump(2, ' ', false, json::error_handler_t::replace);
+}
+
+bool sameDocument(const Document& a, const Document& b) {
+    if (a.features.size() != b.features.size()) return false;
+    Document x = a, y = b;
+    for (size_t i = 0; i < x.features.size(); i++) {  // the big things are shared between versions: quick to compare
+        Feature &f = x.features[i], &g = y.features[i];
+        if (f.canvasData != g.canvasData || f.meshVerts != g.meshVerts || f.meshTris != g.meshTris) return false;
+        for (Feature* k : {&f, &g}) { k->canvasData.clear(); k->meshVerts.clear(); k->meshTris.clear(); }
+    }
+    return saveDocument(x) == saveDocument(y);
+}
+
+// A number that went wrong (infinite) is saved as null. Leave those out, so the rest of the design opens.
+static void dropNulls(json& j) {
+    if (j.is_object())
+        for (auto it = j.begin(); it != j.end();) {
+            if (it->is_null()) it = j.erase(it);
+            else dropNulls(*it++);
+        }
+    else if (j.is_array())
+        for (json& e : j) {
+            if (e.is_null()) e = 0;
+            else dropNulls(e);
+        }
 }
 
 bool loadDocument(const std::string& text, Document& doc, std::string& error) {
     try {
         json root = json::parse(text);
+        dropNulls(root);
         if (root.value("app", "") != "ParametricCAD") { error = "Not a ParametricCAD file"; return false; }
         Document d;
         d.nextId = root.value("nextId", 1);

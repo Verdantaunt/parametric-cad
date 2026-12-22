@@ -123,6 +123,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
                 for (char c : m_fieldBuf) if (std::isalpha((unsigned char)c)) usesName = true;
                 if (ok && usesName) expr = m_fieldBuf;
             }
+            if (ok && !(std::fabs(v) <= kMaxNumber)) ok = false;  // (also when it isn't a number at all)
             bad = !ok;
             if (ok) {
                 if ((float)v != value) { value = (float)v; changed = true; }
@@ -759,13 +760,13 @@ void App::drawPart() const {
         for (size_t k = 0; k < m_build.edges.size(); k++) {
             const auto& e = m_build.edges[k];
             if (k < m_build.edgeBody.size() && m_hiddenBodies.count(m_build.edgeBody[k])) continue;
-            if (hidden(e.first) && hidden(e.second)) continue;
             Vector3 a = e.first, b = e.second;
             if ((m_motionPlaying || m_studyOpen || m_explodeOn) && k < m_build.edgeBody.size()) {
                 Matrix mm = motionMatrix(m_build.edgeBody[k]);
                 a = Vector3Transform(a, mm);
                 b = Vector3Transform(b, mm);
             }
+            if (hidden(a) && hidden(b)) continue;
             if (hidden(a) || hidden(b)) {  // trim the edge where it crosses the cut
                 float da = a.x * pl.x + a.y * pl.y + a.z * pl.z - pl.w, db = b.x * pl.x + b.y * pl.y + b.z * pl.z - pl.w;
                 Vector3 m = Vector3Lerp(a, b, da / (da - db));

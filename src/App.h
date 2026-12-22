@@ -158,6 +158,8 @@ private:
     void setStandardView(int which);   // 0 iso, 1 front, 2 top, 3 right
     void createFeature(int sketchId, int shapeId);
     void editFeature(int featureId);
+    void beginEdit(bool isNew);
+    void showVersion(Document next);
     void finishFeature(bool keep);
     void deleteFeature(int featureId);
     void duplicateFeature(int featureId);  // a copy right after it (with its own copy of the sketch it uses)
@@ -271,6 +273,9 @@ private:
 
     Document              m_doc;
     std::vector<Document> m_undo, m_redo;
+    std::vector<Document> m_oldRedo, m_editRedo;  // what redo held before the last change / before the open dialog
+    bool                  m_wasDirty = false, m_editDirty = false;
+    int                   m_editBase = -1;         // the open dialog's Cancel goes back to m_undo[this]
     BuildResult           m_build;
     std::shared_ptr<BuildMemory> m_buildMemory = makeBuildMemory();  // so a change only rebuilds what comes after it
     std::string           m_scriptMesh;  // --mesh: import this mesh at start
@@ -288,7 +293,7 @@ private:
     double                m_lastAutosave = 0;
     void                  autosave();
     void                  clearAutosave();       // of the open design: it was saved
-    void                  recoverAutosave();
+    bool                  recoverAutosave();  // true when there was something
 
     // Document tabs (AppTabs.cpp): the design being shown is in the members above, the others wait here
     struct DocTab {
