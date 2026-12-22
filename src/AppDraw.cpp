@@ -722,7 +722,7 @@ void App::drawCanvas(const Feature& sk, bool active) const {
 void App::drawSketch(const Feature& sk, bool active) const {
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.001f)); };
-    const LinePen pen(m_orbit.camera(), 1.25f * std::max(1.0f, ui::scale()));
+    const LinePen pen(m_orbit.camera(), std::max(1.1f, ui::scale()));
     // the open sketch: shapes that can't move any more (fully constrained) are drawn in the text colour
     const SketchFreedom* fr = active && m_mode == Mode::Sketch ? &freedom(sk) : nullptr;
     for (const Shape& s : sk.shapes) {
@@ -894,7 +894,7 @@ void App::drawPart() const {
     }
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.002f)); };
-    const LinePen pen(m_orbit.camera(), 1.25f * std::max(1.0f, ui::scale()));
+    const LinePen pen(m_orbit.camera(), std::max(1.1f, ui::scale()));
     auto hidden = [&](Vector3 p) { return sectionOn() && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }  // see every edge, front and back
     std::map<int, Matrix> moved;  // where each body is drawn now
