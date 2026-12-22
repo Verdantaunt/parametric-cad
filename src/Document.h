@@ -188,7 +188,23 @@ struct JointSnap {
 };
 
 enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import, Split, Scale, LayFlat, PressPull, Coil, Rib,
-                         SheetMetal, Flange, Bend };  // sheet metal (src/SheetMetal.cpp)
+                         SheetMetal, Flange, Bend,  // sheet metal (src/SheetMetal.cpp)
+                         Construct };               // a construction plane, axis or point (src/Construct.cpp)
+
+// The construction tools. The numbers are saved in files: new ones go at the end of their own kind's numbers.
+enum class ConKind { OffsetPlane, AnglePlane, TangentPlane, MidPlane, PointsPlane, CylinderAxis, PointsAxis, EdgeAxis, VertexPoint, CentrePoint };
+constexpr int kConKinds = 10;
+// One thing a construction feature is made from. For what is on the part, Feature::edges[same place] remembers it:
+// Face and Round: that face. Edge: its two ends. Corner: the edge's end `a`. Circle: one piece of the round edge.
+struct ConRef {
+    enum Kind { None, Origin, Feature, Face, Edge, Round, Corner, Circle, SketchLine, SketchPoint };
+    Kind kind = None;
+    int  id = -1;     // Feature and sketches: its id. Origin: 0..2 Top, Front and Right plane, 3..5 X, Y and Z axis, 6 the point
+    int  shape = 0, index = 0;  // sketches: as in SketchRef
+    int  body = 0;    // on the part: the body it was picked on
+    bool onPart() const { return kind >= Face && kind <= Circle; }
+    bool operator==(const ConRef& o) const { return kind == o.kind && id == o.id && shape == o.shape && index == o.index; }
+};
 
 struct Feature {
     int         id = 0;
@@ -348,6 +364,15 @@ struct Feature {
     float kFactor        = 0.44f;
     bool  sheetFlat      = false;
     int   edgeOwner = 0, edgeSeg = 0;
+    // Construct: which kind, and what it is made from. The offset is in `distance`, angles in `angle`, and holeFlip takes
+    // the other one of two planes that are in the middle.
+    ConKind             conKind = ConKind::OffsetPlane;
+    std::vector<ConRef> conRefs;
+    // The construction feature this one uses (-1 = none). Sketch: the plane it lies on. Mirror: the plane it mirrors in.
+    // Split: the plane it cuts along, `distance` from it. Revolve: the axis (with axis = 3). Pattern: the axis it goes
+    // around or along, and conId2 for the second direction.
+    int   conId = -1, conId2 = -1;
+    SketchPlane con, con2;  // where those are, while building (not saved)
 };
 inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal || t == FeatureType::Flange || t == FeatureType::Bend; }
 
@@ -518,6 +543,7 @@ struct Document {
     Feature*       find(int id);
     const Feature* find(int id) const;
     std::string    newName(FeatureType t) const;
+    std::string    newName(ConKind k) const;  // "Plane1", "Axis2"... the first that is free
 };
 
 // Keep the list of components in step with the features: inserted designs are on it, deleted ones are not.

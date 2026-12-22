@@ -36,6 +36,7 @@ struct FaceHit {
     Vector3 centre{0, 0, 0}, normal{0, 0, 0};
     float   offset = 0;  // of its plane, along the normal
     std::vector<std::array<Vector3, 3>> tris;
+    int     tri = -1;    // its biggest triangle, in Tracker::triangles
 };
 
 struct EdgeResult {
@@ -74,6 +75,11 @@ public:
     // Name the flat face at `point` (on its plane, facing `normal`). anywhere: when the point is beside every face
     // on that plane, take the nearest one. False if no face is there.
     bool nameFace(EdgeRef& pick, Vector3 point, Vector3 normal, const Bodies& bodies, bool anywhere) const;
+
+    // Find one edge in any of these bodies. `now` is where it is, its ends the same way round as the pick's; `curve` has the
+    // pieces of the whole smooth curve it is part of. The pick gets a name if it has none. False when it is gone.
+    bool findEdge(EdgeRef& pick, const Bodies& bodies, EdgeRef& now, std::vector<std::pair<Vector3, Vector3>>& curve) const;
+    std::vector<std::array<Vector3, 3>> triangles(int body, const Bodies& bodies) const;
 
     // Why a pick can't be found: "Extrude2 is switched off", "it was made by a feature that is deleted"...
     std::string reason(const EdgeRef& pick) const;

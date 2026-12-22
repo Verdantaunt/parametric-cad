@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "Construct.h"
 #include "Render.h"
 #include "Stress.h"
 #include "SketchEdit.h"
@@ -794,7 +795,7 @@ bool Document::sameUnit(int a, int b) const {
 int Document::maxBody(int exceptId) const {
     int m = 1;
     for (const Feature& f : features) {
-        if (f.id == exceptId || f.type == FeatureType::Sketch) continue;
+        if (f.id == exceptId || f.type == FeatureType::Sketch || f.type == FeatureType::Construct) continue;
         m = std::max({m, f.body, f.type == FeatureType::Move ? f.copyBody : 0});
         for (const LinkPart& p : f.parts) m = std::max(m, p.body);
     }
@@ -845,11 +846,20 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
     return std::string(base) + std::to_string(n);
+}
+
+std::string Document::newName(ConKind k) const {
+    const std::string base = con::baseName(k);
+    for (int n = 1;; n++) {
+        bool taken = false;
+        for (const Feature& f : features) taken = taken || f.name == base + std::to_string(n);
+        if (!taken) return base + std::to_string(n);
+    }
 }
 
 static void capRange(const Feature& f, float& lo, float& hi) {
@@ -1351,9 +1361,17 @@ std::string saveDocument(const Document& doc) {
                 jf["rules"] = rs;
             }
             if (!f.edges.empty()) jf["face"] = edgesToJson(f.edges);
+            if (f.conId >= 0) jf["conId"] = f.conId;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : "mirror";
+            if (f.type == FeatureType::Construct) {
+                jf["conKind"] = (int)f.conKind;
+                jf["conRefs"] = json::array();
+                for (const ConRef& r : f.conRefs) jf["conRefs"].push_back({(int)r.kind, r.id, r.shape, r.index, r.body});
+            }
+            if (f.conId >= 0) jf["conId"] = f.conId;
+            if (f.conId2 >= 0) jf["conId2"] = f.conId2;
             if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
@@ -1734,6 +1752,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.planeName = jf.value("planeName", "");
                 f.planeOffset = jf.value("planeOffset", 0.0f);
                 f.planeTilt = jf.value("planeTilt", 0.0f);
+                f.conId = jf.value("conId", -1);
                 f.canvasData = jf.value("canvasData", std::string());
                 f.canvasExt = jf.value("canvasExt", std::string(".png"));
                 f.canvasWidth = jf.value("canvasWidth", 100.0f);
@@ -1791,7 +1810,19 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "construct" ? FeatureType::Construct : FeatureType::Extrude;
+                if (f.type == FeatureType::Construct) {
+                    f.conKind = (ConKind)std::clamp(jf.value("conKind", 0), 0, kConKinds - 1);
+                    if (jf.contains("conRefs"))
+                        for (const json& jr : jf.at("conRefs")) {
+                            ConRef r;
+                            r.kind = (ConRef::Kind)std::clamp(jr.at(0).get<int>(), 0, (int)ConRef::SketchPoint);
+                            r.id = jr.at(1).get<int>(); r.shape = jr.at(2).get<int>(); r.index = jr.at(3).get<int>(); r.body = jr.at(4).get<int>();
+                            f.conRefs.push_back(r);
+                        }
+                }
+                f.conId = jf.value("conId", -1);
+                f.conId2 = jf.value("conId2", -1);
                 if (jf.contains("edges")) f.edges = edgesFromJson(jf.at("edges"));
                 f.edgeSize = jf.value("edgeSize", 2.0f);
                 f.edgeChamfer = jf.value("edgeChamfer", false);
@@ -2038,7 +2069,7 @@ static int addEnclosure(Document& doc, int body, int insertAt) {
     lipE.sketchId = lips.id; lipE.shapeId = lip.id; lipE.distance = lipH; lipE.shell = true; lipE.wall = lipWall; lipE.shellOpenEnd = true; lipE.body = lidBody;
     fs.push_back(lipE);
     bool used = false;
-    for (const Feature& f : doc.features) used |= f.body == body && f.type != FeatureType::Sketch;
+    for (const Feature& f : doc.features) used |= f.body == body && f.type != FeatureType::Sketch && f.type != FeatureType::Construct;
     if (!used && !doc.bodyNames.count(body)) doc.bodyNames[body] = "Box";
     doc.bodyNames[lidBody] = "Lid";
     if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
@@ -2127,7 +2158,7 @@ static int addHinge(Document& doc, int body, int insertAt) {
     fs.push_back(j);
     doc.bodyNames[bodyB] = "Leaf B";
     bool used = false;
-    for (const Feature& f : doc.features) used |= f.body == bodyA && f.type != FeatureType::Sketch;
+    for (const Feature& f : doc.features) used |= f.body == bodyA && f.type != FeatureType::Sketch && f.type != FeatureType::Construct;
     if (!used && !doc.bodyNames.count(bodyA)) doc.bodyNames[bodyA] = "Leaf A";
     int first = fs[1].id;
     if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
