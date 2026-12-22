@@ -2094,7 +2094,27 @@ void App::drawToolbar() {
         groupIndex++;
         return x;
     };
-    auto groupEnd = [&](float start, const char* title) {
+    // `categories`: the tools' ids in the order the group's list shows them, with a line between the categories.
+    // (The buttons on the ribbon keep the order they are made in.) A tool that is left out comes last, under its own line.
+    using Categories = std::vector<std::vector<int>>;
+    auto sorted = [&](const Categories& categories) {
+        if (categories.empty()) return items;
+        std::vector<MenuItem> out, rest = items;
+        auto take = [&](size_t i, bool first) {
+            out.push_back(rest[i]);
+            out.back().line = first && out.size() > 1;
+            rest.erase(rest.begin() + (long)i);
+        };
+        for (const std::vector<int>& ids : categories) {
+            bool first = true;
+            for (int id : ids)
+                for (size_t i = 0; i < rest.size(); i++)
+                    if (rest[i].id == id) { take(i, first); first = false; break; }
+        }
+        for (bool first = true; !rest.empty(); first = false) take(0, first);
+        return out;
+    };
+    auto groupEnd = [&](float start, const char* title, const Categories& categories = {}) {
         float need = textWidth(title, 11) + 22;
         if (x - start < need) x = start + need;
         Rectangle lr = {start - 4, ry + bh + 3, x - start + 4, 16};
@@ -2107,7 +2127,7 @@ void App::drawToolbar() {
         float cx = lx + tw + 5, cy = lr.y + 8;
         DrawTriangle({cx, cy - 2}, {cx + 3.5f, cy + 2.5f}, {cx + 7, cy - 2}, col::subtle);
         if (open) {
-            m_menuItems = items;  // keep enabled/active states live
+            m_menuItems = sorted(categories);  // keep enabled/active states live
             m_menuRect.x = lr.x;
         }
         if (hover) setTip(100 + groupIndex, lr, title, "Click for the full list with names and shortcuts");
@@ -2116,7 +2136,7 @@ void App::drawToolbar() {
             if (open) m_menuOpen = -1;
             else {
                 m_menuOpen = groupIndex;
-                m_menuItems = items;
+                m_menuItems = sorted(categories);
                 m_menuRect.x = lr.x;
             }
         }
@@ -2143,13 +2163,15 @@ void App::drawToolbar() {
     };
     // A tool that is only in its group's drop-down list (no button on the ribbon).
     auto listTool = [&](int id, Icon ic, const char* label, bool active, const Avail& on = {}) {
-        items.push_back({id, ic, label, "", on.ok, active, on.why});
-        {
-            std::string l = label, sc;  // "Project a face  (P)": the shortcut in brackets at the end
-            size_t o = l.rfind('('), c = l.rfind(')');
-            if (o != std::string::npos && c == l.size() - 1 && c - o <= 9) sc = l.substr(o + 1, c - o - 1);
-            recordCommand(id, ic, label, "", sc, on, sketching);
+        // "Project a face  (P)": two spaces and brackets at the end are its shortcut
+        std::string name = label, sc;
+        size_t o = name.rfind("  (");
+        if (o != std::string::npos && name.back() == ')') {
+            sc = name.substr(o + 3, name.size() - o - 4);
+            name.resize(o);
         }
+        items.push_back({id, ic, name, sc, on.ok, active, on.why});
+        recordCommand(id, ic, label, "", sc, on, sketching);
         if (m_menuPick == id) {
             m_menuPick = -1;
             if (!on.ok) message(std::string(label) + ": " + on.why);  // picked in the command search
@@ -2212,7 +2234,7 @@ void App::drawToolbar() {
         if (tool(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick two corners or line ends in a view, then where\nthe dimension goes. Click a circle for its diameter.", m_dwgTool == kDwgDim, part)) setDwgTool(kDwgDim);
         if (tool(112, Icon::AutoDims, "Auto dims", "Automatic dimensions\nOverall width, height and depth, and the diameter\nof every round hole. On / off.", sh.autoDims)) { beginChange(); sh.autoDims = !sh.autoDims; m_dirty = true; }
         if (tool(255, Icon::Leader, "Note", "Note  (T)\nText with an arrow: click what it is about, then\nwhere the text goes. Click beside the views for\ntext without an arrow.", m_dwgTool == kDwgNote, part)) setDwgTool(kDwgNote);
-        groupEnd(g, "DIMENSIONS");
+        groupEnd(g, "DIMENSIONS", {{110}, {111, 112, 255}});
         g = groupStart();
         if (tool(250, Icon::Section, "Section view", "Section view  (C)\nCut the part open along a line: click two points in a\nview, then where the section goes. The side you put\nit on decides which way it looks.", m_dwgTool == kDwgSection, part)) setDwgTool(kDwgSection);
         if (tool(251, Icon::DetailView, "Detail view", "Detail view  (M)\nA small area drawn bigger: click its middle, then\nhow big the circle is, then where the view goes.", m_dwgTool == kDwgDetail, part)) setDwgTool(kDwgDetail);
@@ -2222,13 +2244,13 @@ void App::drawToolbar() {
         if (tool(253, Icon::AutoBalloons, "Auto balloons", "Automatic balloons\nAn item number on every part. On / off.\nBalloons you placed yourself stay.", sh.autoBalloons, part)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }
         if (tool(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", m_dwgTool == kDwgBalloon, part)) setDwgTool(kDwgBalloon);
         if (tool(256, Icon::Explode, "Exploded", "Exploded isometric view\nPulls the bodies apart in the isometric view,\nso you can see them all. On / off.", sh.exploded, two)) { beginChange(); sh.exploded = !sh.exploded; if (sh.exploded) sh.iso = true; }
-        groupEnd(g, "PARTS");
+        groupEnd(g, "PARTS", {{252, 253, 254}, {256}});
         g = groupStart();
         if (tool(113, sh.hidden ? Icon::Eye : Icon::EyeOff, "Hidden", "Hidden lines\nDashed lines for edges behind the part. On / off.", sh.hidden)) { beginChange(); sh.hidden = !sh.hidden; m_dirty = true; }
         if (tool(114, Icon::Body, "Isometric", "Isometric view\nA 3D-looking view in the free corner. On / off.", sh.iso)) { beginChange(); sh.iso = !sh.iso; m_dirty = true; }
         if (tool(115, sh.projection == 0 ? Icon::FirstAngle : Icon::ThirdAngle, sh.projection == 0 ? "1st angle" : "3rd angle", sh.projection == 0 ? "Projection: 1st angle\n1st angle (ISO, Europe): top view under the front,\nside view on the left. 3rd angle (US): top view above,\nside view on the right. Click to switch." : "Projection: 3rd angle\n1st angle (ISO, Europe): top view under the front,\nside view on the left. 3rd angle (US): top view above,\nside view on the right. Click to switch.", false)) { beginChange(); sh.projection = 1 - sh.projection; m_dirty = true; }
         if (tool(116, Icon::Fit, "Fit", "Fit the sheet  (F)", false)) m_dwgZoom = 0;
-        groupEnd(g, "SHEET");
+        groupEnd(g, "SHEET", {{113, 114, 115}, {116}});
         g = groupStart();
         if (tool(117, Icon::FilePdf, "PDF", "Export PDF\nThe sheet as a PDF, ready to print (paper size, vector lines).", false, part)) exportDrawing(true);
         if (tool(118, Icon::FileDxf, "DXF", "Export DXF\nThe sheet as a 2D DXF in mm, with layers for visible,\nhidden and centre lines, dimensions and text.", false, part)) exportDrawing(false);
@@ -2261,7 +2283,10 @@ void App::drawToolbar() {
         if (listTool(34, Icon::Project, "Project a face  (P)", m_tool == SketchTool::Project, part)) setSketchTool(SketchTool::Project);
         if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet / chamfer  (F)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
             setSketchTool(SketchTool::Fillet);
-        groupEnd(g, "CREATE");
+        groupEnd(g, "CREATE", {{20, 39, 33, 282},                                  // lines
+                               {21, 81, 280, 22, 80, 281, 82, 23, 24, 90, 31},   // shapes
+                               {35, 34},                                         // corners and edges
+                               {40, 74, 78, 102}});
         g = groupStart();
         const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (Esc).");
         if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
@@ -2288,7 +2313,7 @@ void App::drawToolbar() {
             setSketchTool(SketchTool::Trim);
         if (tool(75, Icon::Extend, "Extend", "Extend  (U)\nClick near the end of a line to lengthen it\nuntil it meets the next shape.", m_tool == SketchTool::Extend))
             setSketchTool(SketchTool::Extend);
-        groupEnd(g, "MODIFY");
+        groupEnd(g, "MODIFY", {{25, 26}, {32, 72, 75}, {36, 37, 83, 84, 76}});
         g = groupStart();
         {
             bool rt = m_tool == SketchTool::Rule;
@@ -2307,7 +2332,10 @@ void App::drawToolbar() {
             if (listTool(150, Icon::Fix, "Fix (hold a point in place)", on(RkFix))) startRuleTool(RkFix);
             if (listTool(38, Icon::Measure, "Position (X / Y from another shape)", m_tool == SketchTool::Dimension)) setSketchTool(SketchTool::Dimension);
         }
-        groupEnd(g, "CONSTRAIN");
+        groupEnd(g, "CONSTRAIN", {{140, 38},             // sizes
+                                  {141, 148, 147, 142},  // touching
+                                  {145, 143, 144, 283},  // direction
+                                  {146, 149, 150}});
         g = groupStart();
         if (tool(27, Icon::Extrude, "Extrude", "Extrude  (E)", false)) startFeature(FeatureType::Extrude);
         if (tool(28, Icon::Revolve, "Revolve", "Revolve  (Shift+V)", false)) startFeature(FeatureType::Revolve);
@@ -2359,7 +2387,12 @@ void App::drawToolbar() {
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Mirror);
         if (tool(61, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
         if (listTool(270, Icon::InsertStep, "STEP file from another CAD", false)) startStep();
-        groupEnd(g, "CREATE");
+        groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77},   // from a sketch
+                               {54, 58, 73},               // holes and threads
+                               {85, 86, 98, 87, 88},       // basic shapes
+                               {91, 92, 93, 96, 100},      // ready-made parts
+                               {43, 44},                   // copies
+                               {151, 270, 61, 89}});
         g = groupStart();
         const Feature* selF = m_doc.find(m_selectedFeature);
         bool extOk = selF && selF->type == FeatureType::Extrude;
@@ -2396,10 +2429,10 @@ void App::drawToolbar() {
             enterModel();
             m_mode = Mode::Parameters;
         }
-        groupEnd(g, "MODIFY");
+        groupEnd(g, "MODIFY", {{49, 50, 51, 71}, {56, 59, 64, 65, 70}, {53}});
         g = groupStart();
         jointTools(true);
-        groupEnd(g, "JOINTS");
+        groupEnd(g, "JOINTS", {{60, 120, 121, 122}, {103}});
         g = groupStart();
         if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nDistance between two points.", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
         float colorX = x;
@@ -2416,7 +2449,7 @@ void App::drawToolbar() {
             else runInterference();
         }
         if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.\n(Only the view: saving and STL are untouched.)", m_section)) m_section = !m_section;
-        groupEnd(g, "INSPECT");
+        groupEnd(g, "INSPECT", {{45, 69}, {68, 97, 63}, {46, 47}});
         g = groupStart();
         if (tool(66, Icon::Fit, "Fit", "Fit the part in view  (F6)", false)) fitView();
         if (tool(67, Icon::Home, "Home", "Home view  (0)", false)) setStandardView(0);
@@ -2429,7 +2462,7 @@ void App::drawToolbar() {
         if (listTool(95, Icon::Film, "Spinning picture (GIF)", false, part)) exportTurntable();
         if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.\nPick which bodies go in first.", m_exportOpen && m_exportFormat == 1, part)) openExportDialog(1);
         if (listTool(271, Icon::ExportStep, "STEP, for Fusion and other CAD", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
-        groupEnd(g, "MAKE");
+        groupEnd(g, "MAKE", {{48, 79, 101, 57}, {271}, {94, 95}});
     } else if (m_designTab == 1) {
         // ASSEMBLE: joints between bodies, print-in-place parts, how the bodies fit
         float g = groupStart();
@@ -2447,7 +2480,7 @@ void App::drawToolbar() {
         if (tool(93, Icon::LidBox, "Box + lid", "Box with lid\nA box and a push-on lid, sized by parameters.", false)) addPrimitive(6);
         if (listTool(91, Icon::Thread, "Bolt (M5)", false)) addPrimitive(4);
         if (listTool(92, Icon::Nut, "Nut (M5)", false)) addPrimitive(5);
-        groupEnd(g, "PARTS");
+        groupEnd(g, "PARTS", {{96, 100, 93}, {91, 92}});
         g = groupStart();
         if (tool(56, Icon::Move, "Move", "Move / turn a body  (M)\nShift or rotate a body, or drop it onto the ground.", false, part)) startMove();
         if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.", false, two)) startCombine();
@@ -2463,7 +2496,7 @@ void App::drawToolbar() {
             saveSettings();
             message(m_warnCollisions ? "Collision warning on" : "Collision warning off");
         }
-        groupEnd(g, "BODIES");
+        groupEnd(g, "BODIES", {{56, 59}, {63, 292}, {127}});
         g = groupStart();
         if (tool(103, Icon::Motion, "Motion study", "Motion study  (SIMULATE tab)\nMove the jointed parts: sliders, play, gravity.", m_studyOpen)) openMotionStudy(!m_studyOpen);
         groupEnd(g, "SIMULATE");
@@ -2491,7 +2524,7 @@ void App::drawToolbar() {
             m_jointSpeeds.clear();
             m_studyNote.clear();
         }
-        groupEnd(g, "MOTION");
+        groupEnd(g, "MOTION", {{103}, {124, 125, 126}});
         g = groupStart();
         if (tool(133, Icon::Contact, "Contact", "Contact\nOn: moving parts stop where they touch another body.", m_studyContact)) {
             m_studyContact = !m_studyContact;
@@ -3105,12 +3138,29 @@ void App::drawTimelineStrip() {
 // ---------------------------------------------------------------------------
 static const int kMenuTip = 90000;  // tooltip ids of menu lines: the only ones shown while a menu is open
 
+constexpr float kMenuLineH = 9;  // the line between two categories in a menu, with its space
+
+std::vector<float> App::menuRows() const {
+    std::vector<float> top;
+    float y = 4;
+    for (const MenuItem& it : m_menuItems) {
+        if (it.line) y += kMenuLineH;
+        top.push_back(y);
+        y += menuRowH();
+    }
+    top.push_back(y + 4);
+    return top;
+}
+
 void App::drawMenu() {
     if (m_menuOpen < 0) return;
     if (IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }
     const bool drop = m_menuOpen == 98;  // the list of a row in a dialog
-    const float rowH = 30, w = drop ? m_menuRect.width : 250;
-    float h = m_menuItems.size() * rowH + 8;
+    const bool tools = toolMenuOpen();
+    const std::vector<float> rows = menuRows();
+    const float rowH = menuRowH(), w = drop ? m_menuRect.width : 250, h = rows.back();
+    // Icon size, where it and the text start, and the text's height in the row
+    const float is = drop ? 16.0f : tools ? 15.0f : 20.0f, ix = drop ? 5.0f : 10.0f, tx = drop ? 26.0f : tools ? 34.0f : 40.0f, ty = tools ? 5.0f : 8.0f;
     Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 || m_menuOpen == 92 || m_menuOpen == 95 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
     if (m_menuOpen == 93 || m_menuOpen == 96) {  // right-click menu: at the mouse, kept on screen
         r.y = m_menuOpen == 96 ? m_menuY : m_ctxPos.y;
@@ -3123,9 +3173,10 @@ void App::drawMenu() {
     DrawRectangleRec(r, col::dialog);
     DrawRectangleLinesEx(r, 1.0f, col::border);
     Vector2 m = GetMousePosition();
-    float y = r.y + 4;
     bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken;
     for (const MenuItem& it : m_menuItems) {
+        const float y = r.y + rows[&it - m_menuItems.data()];
+        if (it.line) DrawRectangle((int)r.x + 1, (int)(y - kMenuLineH / 2), (int)w - 2, 1, col::border);
         Rectangle row = {r.x + 1, y, w - 2, rowH};
         bool over = CheckCollisionPointRec(m, row), hover = it.enabled && over;
         if (hover) DrawRectangleRec(row, col::accentSoft);
@@ -3133,11 +3184,11 @@ void App::drawMenu() {
         if (over && !it.enabled && !it.why.empty()) setTip(kMenuTip + (int)(&it - m_menuItems.data()), row, it.label.c_str(), nullptr, it.why);
         bool pic = true;
         if (drop) choiceIcon(it.label, pic);
-        if (pic) icon(it.icon, {row.x + (drop ? 5.0f : 10.0f), y + (drop ? 7.0f : 5.0f), drop ? 16.0f : 20.0f, drop ? 16.0f : 20.0f}, it.enabled ? col::text : col::faint);
-        text(it.label, row.x + (drop ? (pic ? 26 : 7) : 40), y + 8, 13, hover ? col::onAccent : it.enabled ? col::text : col::faint);
+        if (pic) icon(it.icon, {row.x + ix, y + (rowH - is) / 2, is, is}, it.enabled ? col::text : col::faint);
+        text(it.label, row.x + (pic ? tx : 7), y + ty, 13, hover ? col::onAccent : it.enabled ? col::text : col::faint);
         if (!it.shortcut.empty()) {
             float sw = textWidth(it.shortcut, 12);
-            text(it.shortcut, row.x + row.width - sw - 12, y + 9, 12, hover ? col::onAccent : col::subtle);
+            text(it.shortcut, row.x + row.width - sw - 12, y + ty + 1, 12, hover ? col::onAccent : col::subtle);
         }
         if (hover && clicked) {  // (normally handled at the start of draw())
             m_menuPick = it.id;
@@ -3145,7 +3196,6 @@ void App::drawMenu() {
             m_mouseUsed = true;
             return;
         }
-        y += rowH;
     }
     // A click anywhere else closes it (the toolbar handles clicks on its own titles).
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed && !CheckCollisionPointRec(m, r)) m_menuOpen = -1;
@@ -4897,8 +4947,11 @@ void App::draw() {
         m_dropShut = m_dropKey;
     }
     if (m_menuOpen >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), m_menuRect)) {
-        int row = (int)((GetMousePosition().y - m_menuRect.y - 4) / 30);
-        if (row >= 0 && row < (int)m_menuItems.size() && m_menuItems[row].enabled) {
+        const std::vector<float> rows = menuRows();
+        const float my = GetMousePosition().y - m_menuRect.y;
+        int row = (int)m_menuItems.size() - 1;
+        while (row >= 0 && (my < rows[row] || my >= rows[row] + menuRowH())) row--;  // -1: on a line between categories
+        if (row >= 0 && m_menuItems[row].enabled) {
             m_menuPick = m_menuItems[row].id;
             m_menuOpen = -1;
         }
