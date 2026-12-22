@@ -140,6 +140,10 @@ void App::loadTab(int i) {
     m_versionMsg = t.versionMsg;
     if (m_path.empty() && t.built) m_dataProject = t.dataProject;  // where a new model is going to be saved
     m_rollback = t.rollback;
+    m_builtUpTo = buildLimit();
+    m_lostSeen.clear();
+    for (auto& [id, list] : m_build.lostEdges) m_lostSeen.insert(id);
+    m_stripHover = m_browserBody = -1;
     m_selectedFeature = t.selectedFeature;
     m_selectedBody = t.selectedBody;
     m_lastVariant = t.lastVariant;
@@ -341,7 +345,7 @@ void App::tabMenu(int id, float x) {
         if (slash != std::string::npos) openInSystem(path.substr(0, slash));
     }, !path.empty());
     addAction(Icon::Delete, "Close", [this, id] { closeTab(id); }, true, i == m_tab ? "Ctrl+W" : "");
-    addAction(Icon::Delete, "Close the others", [this, id] { closeOtherTabs(id); }, m_tabs.size() > 1);
+    addAction(Icon::Delete, "Close the others", [this, id] { closeOtherTabs(id); }, m_tabs.size() > 1, "", false, "No other design is open.");
     openActions(x, (float)kAppBarH);
 }
 

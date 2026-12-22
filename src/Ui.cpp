@@ -192,6 +192,7 @@ void lightColors() {
     col::faint        = {163, 171, 181, 255};
     col::dialogTitle  = {34, 39, 45, 255};
     col::tooltipText  = {34, 39, 45, 255};
+    col::tooltipWarn  = {168, 78, 0, 255};
     col::accent       = {11, 127, 208, 255};
     col::accentSoft   = {11, 116, 192, 255};
     col::onAccent     = {255, 255, 255, 255};
@@ -217,48 +218,50 @@ void lightColors() {
     col::labelBorder  = {180, 188, 198, 255};
     col::overlay      = {250, 251, 252, 245};
     col::label        = {250, 251, 252, 235};
+    col::dimension    = {38, 122, 50, 255};
     col::shadow       = {0, 0, 0, 0};
 }
 
 void darkColors() {
-    // Dark blue-grey: flat surfaces, thin lines, blue for whatever is chosen.
-    col::appBar       = {16, 21, 28, 255};
-    col::strip        = {16, 21, 28, 255};
-    col::tabBar       = {35, 44, 56, 255};
-    col::ribbon       = {35, 44, 56, 255};
-    col::tabActive    = {35, 44, 56, 255};
-    col::ribbonLine   = {71, 85, 105, 255};
+    // Blue-grey like Fusion: one flat tone for every panel, a darker view, blue for whatever is chosen.
+    col::appBar       = {31, 31, 31, 255};
+    col::strip        = {60, 70, 82, 255};
+    col::tabBar       = {60, 70, 82, 255};
+    col::ribbon       = {60, 70, 82, 255};
+    col::tabActive    = {60, 70, 82, 255};
+    col::ribbonLine   = {84, 96, 110, 255};
     col::appBarText   = {255, 255, 255, 255};
-    col::appBarFaint  = {102, 118, 138, 255};
-    col::appBarHover  = {55, 69, 90, 255};
-    col::panel        = {27, 35, 45, 255};
-    col::panelHeader  = {27, 35, 45, 255};
-    col::dialog       = {27, 35, 45, 255};
-    col::dialogHeader = {27, 35, 45, 255};
-    col::tooltip      = {27, 35, 45, 255};
-    col::title        = {45, 57, 72, 255};
-    col::chip         = {55, 69, 90, 255};
-    col::border       = {71, 85, 105, 255};
+    col::appBarFaint  = {120, 124, 130, 255};
+    col::appBarHover  = {66, 66, 68, 255};
+    col::panel        = {60, 70, 82, 255};
+    col::panelHeader  = {60, 70, 82, 255};
+    col::dialog       = {60, 70, 82, 255};
+    col::dialogHeader = {60, 70, 82, 255};
+    col::tooltip      = {45, 53, 63, 255};
+    col::title        = {60, 70, 82, 255};
+    col::chip         = {78, 91, 106, 255};
+    col::border       = {90, 103, 118, 255};
     col::borderHover  = {46, 163, 242, 255};
     col::text         = {255, 255, 255, 255};
     col::subtle       = {200, 210, 222, 255};
-    col::faint        = {102, 118, 138, 255};
+    col::faint        = {134, 146, 160, 255};
     col::dialogTitle  = {255, 255, 255, 255};
     col::tooltipText  = {255, 255, 255, 255};
+    col::tooltipWarn  = {255, 184, 92, 255};
     col::accent       = {46, 163, 242, 255};
     col::accentSoft   = {27, 111, 176, 255};
     col::onAccent     = {255, 255, 255, 255};
-    col::hover        = {55, 69, 90, 255};
-    col::field        = {12, 17, 23, 255};
+    col::hover        = {80, 94, 110, 255};
+    col::field        = {45, 49, 61, 255};
     col::fieldSelect  = {27, 111, 176, 255};
-    col::bgTop        = {54, 66, 79, 255};
-    col::bgBottom     = {54, 66, 79, 255};
+    col::bgTop        = {47, 51, 63, 255};
+    col::bgBottom     = {41, 45, 57, 255};
     col::error        = {226, 86, 72, 255};
     col::ok           = {96, 186, 96, 255};
     col::sketch       = {120, 180, 255, 255};
     col::highlight    = {255, 170, 40, 255};
-    col::gridMinor    = {65, 78, 93, 255};
-    col::gridMajor    = {90, 106, 124, 255};
+    col::gridMinor    = {60, 66, 80, 255};
+    col::gridMajor    = {86, 94, 111, 255};
     col::part         = {178, 182, 188, 255};
     col::partSketch   = {118, 122, 130, 255};
     col::edge         = {0, 0, 0, 255};
@@ -267,9 +270,10 @@ void darkColors() {
     col::cubeHover    = {90, 160, 220, 255};
     col::cubeEdge     = {58, 63, 69, 255};
     col::cubeText     = {36, 40, 45, 255};
-    col::labelBorder  = {71, 85, 105, 255};
-    col::overlay      = {27, 35, 45, 245};
-    col::label        = {27, 35, 45, 235};
+    col::labelBorder  = {90, 103, 118, 255};
+    col::overlay      = {60, 70, 82, 245};
+    col::label        = {60, 70, 82, 235};
+    col::dimension    = {130, 214, 120, 255};
     col::shadow       = {0, 0, 0, 0};
 }
 
@@ -309,6 +313,8 @@ void boxLines(Rectangle r, float radius, float thick, Color c) {
     (void)radius;
     DrawRectangleLinesEx(r, thick, c);
 }
+void hoverOutline(Rectangle r, bool usable) { DrawRectangleLinesEx(r, 2.0f, usable ? col::accent : Fade(col::subtle, 0.5f)); }
+
 void bevel(Rectangle r, bool sunken) { DrawRectangleLinesEx(r, 1.0f, sunken ? col::faint : col::border); }
 void titleBar(Rectangle r, const std::string& title) {
     DrawRectangleRec(r, col::title);
@@ -1019,7 +1025,7 @@ void icon(Icon which, Rectangle r, Color c) {
         break;
     }
     case Icon::Bulb:
-    case Icon::BulbOff: {
+    {
         // a light bulb: glass, collar and base; lit bulbs get a warm fill
         if (which == Icon::Bulb && tinted) DrawCircleV(p.p(12, 10), 6.5f * s, Color{255, 206, 70, 255});
         p.arc(12, 10, 6.5f, 135, 405);

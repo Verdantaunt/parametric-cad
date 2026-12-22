@@ -73,8 +73,8 @@ inline Color onAccent;       // ... and the text on it
 inline Color error, ok, sketch, highlight;
 inline Color bgTop, bgBottom;
 inline Color dialog, dialogHeader, dialogTitle, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
-inline Color gridMinor, gridMajor, part, partSketch, edge, openLine;
-inline Color title, tooltipText;
+inline Color gridMinor, gridMajor, part, partSketch, edge, openLine, dimension;
+inline Color title, tooltipText, tooltipWarn;
 inline Color cubeFace, cubeHover, cubeEdge, cubeText, label, labelBorder;
 }  // namespace col
 
@@ -97,7 +97,7 @@ enum class Icon {
     Box, Cylinder, Tube, Sphere, Torus, Nut, LidBox, Hook, Pipe, Gear, Ellipse, Circle3, CenterRect,
     TurnJoint, SliderJoint, Explode, Contact, ThinWall, Gravity, Insert, Picture, Trace, Film, Export3mf, FileDxf, FilePdf, PrintBed,
     Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset, Arc, Loft, Params, Hole, Sweep, Project, Section, Move, Paint, Thread, Spline, Combine, Joint, Motion, Interference, Mesh, Split, Scale, Overhang, Mass, LayFlat, PressPull, Trim, Coil, Extend, Honeycomb, Rib,
-    Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff, XRay, Ortho, Settings, History,
+    Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, XRay, Ortho, Settings, History,
     Drawing, Dimension, Hinge, Play,
     Sheet, Flange, Bend, Unfold,
     Coincident, Tangent, Parallel, Perpendicular, HorizVert, Equal, Concentric, Midpoint, Symmetric, Fix, Search, Stress, Render, Material,
@@ -108,6 +108,7 @@ enum class Icon {
 
 // Draw an icon inside r (square works best).
 void icon(Icon which, Rectangle r, Color c);
+void hoverOutline(Rectangle r, bool usable = true);  // round the icon button under the mouse: blue, or grey when it can't be used
 // The filled icons (UiIcons.cpp). Returns false for icons that only exist as line drawings.
 bool filledIcon(Icon which, Rectangle r, Color ink);
 

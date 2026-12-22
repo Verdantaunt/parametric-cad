@@ -51,12 +51,22 @@ void applyLayout();
 int  loadThemeSetting();
 int  loadUiScaleSetting();
 
+// Can a tool be used right now? A tool that can't always says why: the reason is shown when you point at its grey icon.
+// (There is no way to make one from a plain bool, so the compiler asks for the reason.)
+struct Avail {
+    bool        ok = true;
+    std::string why;
+    Avail() = default;
+    Avail(bool usable, const char* reason) : ok(usable), why(usable ? "" : reason) {}
+};
+
 // One entry of a toolbar drop-down menu.
 struct MenuItem {
     int         id;
     ui::Icon    icon;
     std::string label, shortcut;
     bool        enabled, active;
+    std::string why = {};  // greyed out: the reason, shown beside the menu
 };
 
 // The solid part, ready for the GPU.
@@ -87,6 +97,7 @@ struct CmdEntry {
     std::string label, tip, shortcut;
     int         ctx = 0;
     bool        enabled = true;
+    std::string why;  // when it is not enabled
 };
 
 // The sketch rule tools (AppRules.cpp)
@@ -94,6 +105,8 @@ enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicula
                 RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCount };
 
 enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule };
+
+std::string fmt(float v);  // a number as it is shown: at most two decimals (AppDraw.cpp)
 
 class App {
 public:
@@ -112,6 +125,11 @@ private:
     void beginChange();
     void addFeature(const Feature& f);  // at the timeline marker (the end, unless rolled back)
     int  m_rollback = -1;               // timeline rolled back: only features before this index are built (-1 = all)
+    // While a feature's dialog is open the part is shown as it was at that feature, without what comes after it.
+    int  buildLimit() const;            // features from this index on are left out (-1 = everything is built)
+    int  m_builtUpTo = -1;              // the limit m_build was made with
+    std::set<int> m_lostSeen;           // features whose lost edge or face the user has been told about
+    void needWholePart();               // before exports and studies: closes a dialog that hides later features
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void rebuild();
     void undo();
@@ -184,6 +202,7 @@ private:
     bool  mouseInViewport() const;
     bool browserHit(Vector2 m) const;  // on the browser? (floating: only its header and row labels count)
     bool  panelVisible() const;
+    float floatRight() const;  // where floating cards end: the edge of the view, or beside the dialog
     Rectangle cubeRect() const;  // where the view cube sits (left of the dialog when one is open)
     float pixelSize() const;
     float typed(int field, bool& has) const;
@@ -208,9 +227,25 @@ private:
     void drawPart() const;
     void drawOriginPlanes() const;
     void drawLabel(Vector3 at, const std::string& text) const;
-    // Editing an extrude: an arrow at its end to drag the distance. Screen points of the end and the
-    // handle, the screen direction of growing, and pixels per mm along it. false when it can't be shown.
-    bool extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const;
+    // Editing an extrude, press pull or fillet: an arrow in the view to drag its main number. Screen points of the
+    // end and the handle, the screen direction of growing, and pixels per mm along it. false when it can't be shown.
+    bool dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const;
+    // ... and that number, with the name its formula is stored under
+    static float& arrowValue(Feature& f, const char*& key);
+    // In the view (AppCanvas.cpp): the number beside the arrow, sizes beside what is being drawn, what a feature made
+    bool arrowBox(Rectangle& r) const;
+    void drawArrow();
+    void valueBox(Rectangle r, const std::string& value, const char* unit, bool focused, bool selected) const;
+    void drawSketchSizes();
+    void drawFeatureFaces() const;
+    void drawBodyGhost() const;
+    void drawSelectionInfo() const;
+    void drawSketchMarks(const Feature& sk) const;  // points of the shapes, numbers along the axes
+    void drawSizeLine(const SketchPlane& p, Vector2 a, Vector2 b, Vector2 out, const std::string& label) const;
+    std::string selectionInfo() const;
+    void toggleShown();                 // V: hide or show what is selected
+    int  m_stripHover = -1;             // the feature under the mouse in the timeline
+    int  m_browserBody = -1;            // the body under the mouse in the browser
     bool  m_arrowDrag = false;
     float m_arrowStartDist = 0;
     Vector2 m_arrowStartMouse{};
@@ -225,8 +260,10 @@ private:
     void drawViewCube();
     void drawTooltip();
     bool iconButton(int id, Rectangle r, int icon, const char* label, const char* tip, bool active = false,
-                    bool enabled = true);
-    void setTip(int id, Rectangle r, const char* title, const char* body);
+                    const Avail& on = {});
+    void setTip(int id, Rectangle r, const char* title, const char* body, const std::string& why = "");
+    Avail needPart() const;       // what a tool needs, and what to do when it isn't there
+    Avail needTwoBodies() const;
 
     // ---- immediate-mode widgets (AppDraw.cpp) ----
     bool button(Rectangle r, const char* label, bool active = false, bool enabled = true);
@@ -264,7 +301,14 @@ private:
     void beginPanel(float x, float y, float w, const char* title);
     bool panelNumber(int id, const char* label, float& value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
-    bool panelButton(const char* label);
+    bool panelButton(const char* label, const char* why = "");  // why: the reason it is grey
+    const char* cantFinish() const;
+    // A row with the choice in a drop-down list. Returns the new choice.
+    int  panelDrop(const char* label, const std::vector<std::string>& options, int value);
+    std::string m_dropKey;              // the row whose list is open (menu 98, picks 8000 and up)
+    std::string m_dropShut;             // ...or was closed by this click, so the same click doesn't open it again
+    bool m_dialogBesideCube = false;    // a tall dialog goes up beside the view cube
+    bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
 
@@ -467,7 +511,7 @@ private:
     int             m_tipId = -1, m_tipIdLast = -1;
     double          m_tipStart = 0;
     Rectangle       m_tipRect{};
-    std::string     m_tipTitle, m_tipBody;
+    std::string     m_tipTitle, m_tipBody, m_tipWhy;
     std::set<int>   m_hiddenBodies;
     int             m_selectedBody = 1;  // the body the Colour tool paints
     bool            m_bodyPanel = false; // the panel for m_selectedBody (name, hide, isolate)
@@ -584,6 +628,7 @@ private:
     void            drawColorPicker();
     bool            m_browserOpen = true;
     float           m_browserH = 400;
+    Vector2         m_cmdPos{-1, -1};   // where the command search opens (-1 = top middle)
     float           m_browserScroll = 0, m_browserContentH = 0;
     std::map<std::string, bool> m_browserFolded;  // folder rows folded away (by label)
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
@@ -592,7 +637,6 @@ private:
     void            drawNavBar();
     void            drawMenu();
     void            rowLine();
-    void            drawAxisTriad();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
     // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress.
@@ -676,8 +720,8 @@ private:
     bool                   m_cmdOpen = false, m_cmdIndexing = false, m_cmdIndexedAll = false;
     std::string            m_cmdQuery;
     int                    m_cmdSel = 0;
-    void                   recordCommand(int id, ui::Icon ic, const char* label, const char* tip, const std::string& shortcut, bool enabled, bool sketching);
-    void                   openCommandSearch(bool open);
+    void                   recordCommand(int id, ui::Icon ic, const char* label, const char* tip, const std::string& shortcut, const Avail& on, bool sketching);
+    void                   openCommandSearch(bool open, bool atMouse = false);
     void                   indexCommands();
     std::vector<CmdEntry>  commandMatches() const;
     void                   runCommand(const CmdEntry& e);
@@ -881,7 +925,7 @@ private:
     void            modelMenu(const lib::Model& m);
     void            docMenu(const lib::Doc& d);
     void            projectMenu(const std::string& name);
-    void            addAction(ui::Icon icon, const std::string& label, std::function<void()> f, bool enabled = true, const std::string& shortcut = "", bool active = false);
+    void            addAction(ui::Icon icon, const std::string& label, std::function<void()> f, bool enabled = true, const std::string& shortcut = "", bool active = false, const char* why = "");
     void            openActions(float x, float y);  // show the rows added with addAction (after clearing m_menuItems)
     void            clearActions();
     bool            hot(Rectangle r) const;    // the mouse is on it and nothing lies over it

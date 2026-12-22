@@ -4,6 +4,47 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: works more like Fusion
+
+Built from recordings of Fusion in use.
+
+- **Numbers where you look:** while you drag an extrude, press pull or fillet, its size sits in a box beside the arrow.
+  Type there or in the panel, it is the same number.
+- **Fillet and chamfer have an arrow** to drag, at the edge you picked last.
+- **Drawing in a sketch:** the sizes sit beside the shape instead of at the bottom of the window. A line now has an angle
+  too: type the length, `Tab`, the angle, `Enter`.
+- **Editing an earlier step shows the part as it was then.** Later steps are grey in the timeline and come back when you
+  press OK. An export or a motion study always uses the whole part.
+- **Point at a step in the timeline** and the faces it made turn blue. **Point at a body in the browser** and it lights up,
+  also when it is hidden (then you can see through it).
+- **New look, closer to Fusion:** blue-grey colours, dialogs at the right edge with drop-down lists, OK and Cancel side by
+  side, eyes in the browser, and the X, Y and Z axes on the view cube. The light theme keeps its colours.
+- **Sketch panel with switches** for the grid, snapping to it, closed areas in blue, points, dimensions and constraints.
+  Dimensions are green lines with arrows, and there are numbers along the axes.
+- **The grid** can be switched off in sketches too, in the sketch panel or with the grid button under the view.
+- **Shortcut keys are Fusion's:** `F` fillet, `M` move, `I` measure, `J` joint, `A` colour, `V` hide or show, `S` search at
+  the mouse, `F6` fit. In a sketch: `D` dimension, `F` fillet, `T` trim, `O` offset, `P` project. The tools that lost their
+  key have it with `Shift`: revolve `Shift+V`, pattern `Shift+A`, mirror `Shift+I`, slot `Shift+O`, polygon `Shift+P`, text
+  `Shift+T`. `F1` shows them all.
+- **What is selected** is written at the bottom right of the view, with its length, area or volume.
+- **Right-click a step in the timeline** to edit its sketch or roll the timeline back to it.
+- **OK is grey** while the size is 0 or nothing is picked, and says what is missing when you point at it.
+
+## Unreleased: grey tools tell you why
+
+- **Point at a grey icon** and it says why it can't be used now, and what to do about it ("Needs a part. Draw a sketch
+  and extrude it first."). It works on the toolbar, in the drop-down and right-click menus, on undo and redo, in the
+  timeline and in the command search.
+- **The icon you point at has an outline:** blue when you can use it, grey when you can't.
+- **Fixed:** the command search could go on refusing a tool, like Stress, after the part it needed was made. It also did
+  nothing when you picked a tool from the SHEET METAL tab while another tab was open.
+- **Fixed:** Delete on the sketch toolbar was grey when a sketch rule was selected, though the `Del` key worked.
+
+## Unreleased: ready for a public repository
+
+- **Updates:** an old or expired GitHub token no longer stops the update check when the repository is public.
+- Licence texts for the libraries and fonts are in `THIRD-PARTY-NOTICES.txt`, next to the program on the release page.
+
 ## Unreleased: faster with large models, and a round of bug fixes
 
 **Faster**

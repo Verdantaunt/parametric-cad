@@ -294,7 +294,6 @@ bool App::drawSheetDialog(Feature* f) {
     if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !(f->type == FeatureType::Flange && f->edgeSeg < 0))
         panelText(m_build.errors[idx].c_str(), col::error);
     m_panelY += 8;
-    panelText("Enter = OK, Esc = Cancel", col::subtle);
     if (panelButton("OK")) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }
     return false;

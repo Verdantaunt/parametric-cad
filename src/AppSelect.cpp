@@ -157,18 +157,20 @@ void App::drawBoxSelect() const {
 // ---------------------------------------------------------------------------
 void App::openContextMenu() {
     m_menuItems.clear();
-    auto item = [&](int id, Icon ic, const std::string& label, const std::string& key = "", bool enabled = true, bool active = false) {
-        m_menuItems.push_back({id, ic, label, key, enabled, active});
+    auto item = [&](int id, Icon ic, const std::string& label, const std::string& key = "", const Avail& on = {}, bool active = false) {
+        m_menuItems.push_back({id, ic, label, key, on.ok, active, on.why});
     };
+    const Avail two = needTwoBodies(), one(m_selectedShape >= 0, "Works on one shape: click it first."),
+                hidden(!m_hiddenBodies.empty(), "Every body is showing already.");
     if (m_mode == Mode::Sketch) {
         bool any = m_selectedShape >= 0 || !m_selShapes.empty();
         int n = (int)m_selShapes.size();
         if (any) {
             item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
-            item(5041, Icon::Offset, "Copy", "Ctrl+C", m_selectedShape >= 0);
-            item(5042, Icon::Offset, "Offset", "G", m_selectedShape >= 0);
-            item(5043, Icon::Mirror, "Mirror", "I", m_selectedShape >= 0);
-            item(5044, Icon::Line, "Construction on / off", "X", m_selectedShape >= 0);
+            item(5041, Icon::Offset, "Copy", "Ctrl+C", one);
+            item(5042, Icon::Offset, "Offset", "O", one);
+            item(5043, Icon::Mirror, "Mirror", "Shift+I", one);
+            item(5044, Icon::Line, "Construction on / off", "X", one);
         }
         item(5047, Icon::Select, "Select all shapes", "Ctrl+A");
         item(5046, Icon::LookAt, "Look at the sketch");
@@ -176,22 +178,24 @@ void App::openContextMenu() {
     } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
         int n = (int)m_selBodies.size();
         std::string what = n == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(n) + " bodies";
-        item(-5, Icon::Body, what, "", false);
-        item(5001, Icon::EyeOff, "Hide");
+        item(-5, Icon::Body, what, "", Avail(false, ""));
+        bool shown = false;
+        for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
+        item(5001, shown ? Icon::EyeOff : Icon::Eye, shown ? "Hide" : "Show", "V");
         item(5002, Icon::Eye, "Show only " + std::string(n == 1 ? "this" : "these"));
-        item(5003, Icon::Eye, "Show all bodies", "", !m_hiddenBodies.empty());
+        item(5003, Icon::Eye, "Show all bodies", "", hidden);
         item(5004, Icon::Export, "Export selected as STL...");
         item(5005, Icon::Export, "Export selected as 3MF...");
-        item(5006, Icon::Paint, "Colour...");
-        item(5007, Icon::Params, "Name and properties", "", n == 1);
-        item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", m_build.bodyIds.size() > 1);
-        item(5009, Icon::Revolve, "Turn joint", "", m_build.bodyIds.size() > 1);
-        item(5010, Icon::Move, "Slider joint", "", m_build.bodyIds.size() > 1);
+        item(5006, Icon::Paint, "Colour...", "A");
+        item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
+        item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
+        item(5009, Icon::Revolve, "Turn joint", "", two);
+        item(5010, Icon::Move, "Slider joint", "", two);
         item(5013, Icon::Select, "Clear selection", "Esc");
     } else if (m_mode == Mode::Model && m_selectedFeature >= 0) {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
-        item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : Icon::Extrude, f->name, "", false);
+        item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : Icon::Extrude, f->name, "", Avail(false, ""));
         bool lost = m_build.lostEdges.count(f->id) > 0;
         if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::EdgeFillet ? "Pick its edges again" : "Pick its face again");
         if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
@@ -201,18 +205,20 @@ void App::openContextMenu() {
             item(5024, Icon::Motion, m_motionPlaying && m_motionOnly == f->id ? "Stop playing" : "Play this joint");
             item(5025, Icon::Motion, "Motion study");
         }
-        if (f->type == FeatureType::Sketch) item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show sketch" : "Hide sketch");
+        if (f->type == FeatureType::Sketch) item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show sketch" : "Hide sketch", "V");
+        if (f->type != FeatureType::Sketch && m_doc.find(f->sketchId)) item(5028, Icon::Sketch, "Edit its sketch");
+        item(5029, Icon::Undo, "Roll the timeline back to here", "", Avail(m_doc.indexOf(f->id) + 1 != (m_rollback >= 0 ? m_rollback : (int)m_doc.features.size()), "The marker is here already."));
         item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
         item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
     } else if (m_mode == Mode::Model) {
-        item(5032, Icon::Select, "Select all bodies", "Ctrl+A", !m_build.bodyIds.empty());
-        item(5033, Icon::Eye, "Show all bodies", "", !m_hiddenBodies.empty());
-        item(5030, Icon::Fit, "Fit view", "F");
+        item(5032, Icon::Select, "Select all bodies", "Ctrl+A", needPart());
+        item(5033, Icon::Eye, "Show all bodies", "", hidden);
+        item(5030, Icon::Fit, "Fit view", "F6");
         item(5031, Icon::Home, "Home view", "0");
         item(5034, Icon::Motion, "Motion study");
-        item(5035, Icon::Section, m_section ? "Close section view" : "Section view", "", true, m_section);
-        item(5036, Icon::XRay, m_xray ? "Solid view" : "See-through (X-ray)", "", true, m_xray);
+        item(5035, Icon::Section, m_section ? "Close section view" : "Section view", "", {}, m_section);
+        item(5036, Icon::XRay, m_xray ? "Solid view" : "See-through (X-ray)", "", {}, m_xray);
         item(5037, Icon::Sketch, "New sketch", "K");
     } else {
         item(5038, Icon::Finish, m_mode == Mode::EditFeature ? "OK (finish editing)" : "Done", "Enter");
@@ -243,7 +249,7 @@ void App::runContextPick(int id) {
         }
         break;
     // bodies
-    case 5001: for (int b : m_selBodies) m_hiddenBodies.insert(b); m_selBodies.clear(); break;
+    case 5001: toggleShown(); break;
     case 5002:
         m_hiddenBodies.clear();
         for (int b : m_build.bodyIds)
@@ -280,6 +286,16 @@ void App::runContextPick(int id) {
             rebuild();
         }
         break;
+    case 5028:
+        if (const Feature* f = m_doc.find(m_selectedFeature)) editSketch(f->sketchId);
+        break;
+    case 5029: {
+        int to = m_doc.indexOf(m_selectedFeature) + 1;
+        m_rollback = to >= (int)m_doc.features.size() ? -1 : to;
+        rebuild();
+        message(m_rollback < 0 ? "Timeline back at the end: everything is built" : "Rolled back: new features go in at the marker. Drag it to the end to see everything again.");
+        break;
+    }
     case 5027: startReplaceSketch(m_selectedFeature); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
@@ -314,6 +330,7 @@ void App::runContextPick(int id) {
 // Export dialog: tick the bodies that go into the file, pick how, then choose where to save
 // ---------------------------------------------------------------------------
 void App::openExportDialog(int format) {
+    needWholePart();
     if (m_build.empty) { message("Nothing to export yet: extrude something first"); return; }
     m_exportFormat = format;
     m_exportBodies.clear();

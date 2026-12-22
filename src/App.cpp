@@ -515,6 +515,7 @@ void App::runInterference() {
 // Motion study
 // ---------------------------------------------------------------------------
 void App::openMotionStudy(bool open) {
+    if (open) needWholePart();
     m_studyOpen = open;
     m_gravityOn = false;
     m_motionPlaying = false;
@@ -665,6 +666,11 @@ void App::loadSettings() {
         if (key == "autosave") m_autosaveMinutes = std::clamp((int)v, 0, 60);
         else if (key == "grid") m_showGrid = v != 0;
         else if (key == "edges") m_showEdges = v != 0;
+        else if (key == "sketchsnap") m_snapGrid = v != 0;
+        else if (key == "sketchareas") m_showProfiles = v != 0;
+        else if (key == "sketchpoints") m_showPoints = v != 0;
+        else if (key == "sketchdims") m_showDims = v != 0;
+        else if (key == "sketchrules") m_showRules = v != 0;
         else if (key == "ortho") m_orbit.setOrtho(v != 0);
         else if (key == "orbit") m_orbit.orbitSpeed = std::clamp(v, 0.1f, 3.0f);
         else if (key == "zoominvert") m_orbit.invertZoom = v != 0;
@@ -685,6 +691,11 @@ void App::saveSettings() const {
     out << "autosave " << m_autosaveMinutes << "\n"
         << "grid " << (m_showGrid ? 1 : 0) << "\n"
         << "edges " << (m_showEdges ? 1 : 0) << "\n"
+        << "sketchsnap " << (m_snapGrid ? 1 : 0) << "\n"
+        << "sketchareas " << (m_showProfiles ? 1 : 0) << "\n"
+        << "sketchpoints " << (m_showPoints ? 1 : 0) << "\n"
+        << "sketchdims " << (m_showDims ? 1 : 0) << "\n"
+        << "sketchrules " << (m_showRules ? 1 : 0) << "\n"
         << "ortho " << (m_orbit.ortho() ? 1 : 0) << "\n"
         << "orbit " << m_orbit.orbitSpeed << "\n"
         << "zoominvert " << (m_orbit.invertZoom ? 1 : 0) << "\n"
@@ -748,8 +759,10 @@ bool App::mouseInViewport() const {
     return !CheckCollisionPointRec(m, cube);
 }
 
+float App::floatRight() const { return ui::screenW() - (panelVisible() ? kPanelW + 8.0f : 14.0f); }
+
 Rectangle App::cubeRect() const {
-    float x = ui::screenW() - kCubeSize - 14 - (panelVisible() ? kPanelW + 14 : 0);
+    float x = ui::screenW() - kCubeSize - 14 - (panelVisible() && m_dialogBesideCube ? kPanelW : 0);
     return {x, (float)kToolbarH + 8, (float)kCubeSize, (float)kCubeSize};
 }
 
@@ -972,14 +985,13 @@ void App::rebuild() {
     m_buildCount++;
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
-    std::set<int> lostBefore;
-    for (auto& [id, list] : m_build.lostEdges) lostBefore.insert(id);
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
     BuildResult next;
-    if (m_rollback >= 0) {  // rolled back: build as if the later features weren't there yet
+    m_builtUpTo = buildLimit();
+    if (m_builtUpTo >= 0) {  // rolled back: build as if the later features weren't there yet
         Document upTo = m_doc;
-        for (size_t i = m_rollback; i < upTo.features.size(); i++) upTo.features[i].suppressed = true;
+        for (size_t i = m_builtUpTo; i < upTo.features.size(); i++) upTo.features[i].suppressed = true;
         next = buildModel(upTo, m_buildMemory.get());
         if (m_monkeyCount > 0 && m_buildCount % 4 == 0) started += monkeyCompare(upTo, next);
     } else {
@@ -998,8 +1010,14 @@ void App::rebuild() {
     m_gravityModel.clear();
     rememberPicks(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
     for (auto& [id, list] : m_build.lostEdges)
-        if (const Feature* f = m_doc.find(id); f && !lostBefore.count(id))
+        if (const Feature* f = m_doc.find(id); f && !m_lostSeen.count(id))
             message(f->name + " can't find its " + (f->type == FeatureType::EdgeFillet ? "edge" : "face") + " any more. Right-click it in the timeline to pick again");
+    for (auto it = m_lostSeen.begin(); it != m_lostSeen.end();) {  // (features that aren't built now keep their place on the list)
+        int at = m_doc.indexOf(*it);
+        if (at < 0 || m_builtUpTo < 0 || at < m_builtUpTo) it = m_lostSeen.erase(it);
+        else ++it;
+    }
+    for (auto& [id, list] : m_build.lostEdges) m_lostSeen.insert(id);
     for (auto it = m_selBodies.begin(); it != m_selBodies.end();)  // what is gone can't stay selected
         if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), *it) == m_build.bodyIds.end()) it = m_selBodies.erase(it);
         else ++it;
@@ -1023,6 +1041,18 @@ void App::rebuild() {
             for (Vector3 v : {m_build.tris[t].a, m_build.tris[t].b, m_build.tris[t].c}) { lo = Vector3Min(lo, v); hi = Vector3Max(hi, v); }
         if (lo.x <= hi.x) m_bodyCentres[i] = Vector3Scale(Vector3Add(lo, hi), 0.5f);
     }
+}
+
+int App::buildLimit() const {
+    int n = (int)m_doc.features.size(), limit = m_rollback >= 0 ? m_rollback : n;
+    if (m_mode == Mode::EditFeature)
+        if (const Feature* f = m_doc.find(m_featureId); f && f->type != FeatureType::Joint)  // (a joint is about the whole assembly)
+            limit = std::min(limit, m_doc.indexOf(f->id) + 1);
+    return limit >= n ? -1 : limit;
+}
+
+void App::needWholePart() {
+    if (m_mode == Mode::EditFeature && m_builtUpTo != m_rollback) finishFeature(true);
 }
 
 void App::undo() {
@@ -1249,6 +1279,7 @@ std::vector<MfBody> App::mfBodies() const {
 }
 
 void App::export3mf() {
+    needWholePart();
     if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string def = "part.3mf";
     if (!m_path.empty()) {
@@ -1277,6 +1308,7 @@ void App::exportPicture() {
 }
 
 void App::exportStl() {
+    needWholePart();
     if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string def = "part.stl";
     if (!m_path.empty()) {
@@ -1293,6 +1325,7 @@ void App::exportStl() {
 
 // One STL per body (name_Body1.stl, name_Body2.stl ...), for printing the parts separately.
 void App::exportStlPerBody(const std::string& given) {
+    needWholePart();
     if (m_build.bodyIds.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string def = "part.stl";
     if (!m_path.empty()) {
@@ -1326,6 +1359,7 @@ void App::switchVariant(int index) {
 }
 
 void App::exportVariants(const std::string& given) {
+    needWholePart();
     if (m_doc.variants.empty()) { message("No variants yet: save the parameters as a variant first"); return; }
     std::string def = "part.stl";
     if (!m_path.empty()) {
@@ -1359,6 +1393,7 @@ void App::exportVariants(const std::string& given) {
 // All bodies set down side by side in one STL, so a box and its lid (or a hinge's leaves) go on the
 // print plate in one go without moving anything in the design.
 void App::exportPrintLayout(const std::string& given) {
+    needWholePart();
     if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
     std::string path = given.empty() ? saveFileDialog("STL file (laid out for printing)", "stl", "plate.stl") : given;
     if (path.empty()) return;
@@ -1383,6 +1418,7 @@ void App::enterModel() {
         m_rollback = m_replaceRollback;
         rebuild();
     }
+    if (m_builtUpTo != buildLimit()) rebuild();  // a dialog is closed: what comes after that feature is back
 }
 
 // Put a sketch on another plane or face: the timeline rolls back to it, so only what it can sit on is there to click.
@@ -1481,6 +1517,9 @@ void App::setSketchTool(SketchTool t) {
     if (chain && !m_linePts.empty()) {
         // Switching between line and arc keeps the chain going.
         m_arcPending = false;
+        m_fields[0].clear();
+        m_fields[1].clear();
+        m_activeField = 0;
         m_tool = t;
         return;
     }
@@ -2235,6 +2274,7 @@ void App::editFeature(int id) {
         m_doc.find(id)->edges = list;
         rebuild();
     }
+    if (m_builtUpTo != buildLimit()) rebuild();  // show the part as it was at this feature
     focusMainField(*m_doc.find(id));
 }
 
@@ -2361,7 +2401,7 @@ Vector2 App::snap(Vector2 raw, bool& snapped) const {
         Vector2 on;
         if (nearestOnCurve(*sk, raw, tol * 0.6f, on)) { result = on; snapped = true; }  // anywhere on a line or curve
     }
-    if (snapped || IsKeyDown(KEY_LEFT_ALT)) return result;
+    if (snapped || !m_snapGrid || IsKeyDown(KEY_LEFT_ALT)) return result;
     float step = pixelSize() > 0.5f ? 5.0f : (pixelSize() < 0.04f ? 0.5f : 1.0f);
     return {std::round(raw.x / step) * step, std::round(raw.y / step) * step};
 }
@@ -2398,14 +2438,23 @@ Vector2 App::sketchPoint() {
     if (m_tool == SketchTool::Line && !m_linePts.empty()) {
         Vector2 last = m_linePts.back();
         Vector2 d = Vector2Subtract(p, last);
-        if (!m_snapped) {
+        bool hasAngle;
+        float angle = typed(1, hasAngle);
+        float side = d.y < 0 ? -1.0f : 1.0f;  // a typed angle is measured from flat, up or down as the mouse is
+        if (!m_snapped && !hasAngle) {
             if (std::fabs(d.y) < std::fabs(d.x) * 0.07f) p.y = last.y;
             else if (std::fabs(d.x) < std::fabs(d.y) * 0.07f) p.x = last.x;
             d = Vector2Subtract(p, last);
         }
         bool has;
         float len = typed(0, has);
-        if (has && Vector2Length(d) > 1e-4f) p = Vector2Add(last, Vector2Scale(Vector2Normalize(d), len));
+        if (hasAngle) {
+            float r = angle * DEG2RAD, l = has ? len : Vector2Length(d);
+            Vector2 way = {std::cos(r), side * std::sin(r)};
+            if (std::fabs(way.x) < 1e-5f) way.x = 0;  // 90 is exactly upright, 0 and 180 exactly flat
+            if (std::fabs(way.y) < 1e-5f) way.y = 0;
+            p = Vector2Add(last, Vector2Scale(way, l));
+        } else if (has && Vector2Length(d) > 1e-4f) p = Vector2Add(last, Vector2Scale(Vector2Normalize(d), len));
     }
     return p;
 }
@@ -2663,7 +2712,7 @@ void App::sketchCommit(bool fromEnter) {
             if (!fromEnter) m_linePts.push_back(m_mouse2D);
             return;
         }
-        if (fromEnter && !hasA) { sketchCancel(); return; }
+        if (fromEnter && !hasA && !hasB) { sketchCancel(); return; }
         Vector2 p = sketchPoint();
         float bulge = 0.0f;
         if (m_tool == SketchTool::Arc) {
@@ -2705,6 +2754,8 @@ void App::sketchCommit(bool fromEnter) {
             m_lineBulges.push_back(bulge);
         }
         m_fields[0].clear();
+        m_fields[1].clear();
+        m_activeField = 0;
         return;
     }
     case SketchTool::Rect: {
@@ -3217,6 +3268,7 @@ void App::exportDxf(const std::string& given) {
 }
 
 void App::exportSectionDxf(const std::string& given) {
+    needWholePart();
     std::vector<Polygon2> loops = sectionLoops(m_build, m_sectionAxis, m_sectionOffset);
     if (loops.empty()) { message("The section plane doesn't cut the part here: move it with - / +"); return; }
     const char* axes[3] = {"X", "Y", "Z"};
@@ -3829,6 +3881,7 @@ void App::handleShortcuts() {
         else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) confirmModal();
         return;
     }
+    if (m_menuOpen == 98 && (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))) { m_menuOpen = -1; return; }  // only the list closes
     if (tabKeys(ctrl, shift)) return;
     if (m_home) { homeKeys(ctrl, shift); return; }
     if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
@@ -3904,7 +3957,10 @@ void App::handleShortcuts() {
 
     if (m_mode == Mode::EditFeature) {
         if (esc && m_loftAdding) m_loftAdding = false;  // stop picking, keep the loft
-        else if (enter) finishFeature(true);
+        else if (enter) {
+            if (const char* why = cantFinish(); why[0]) message(why);
+            else finishFeature(true);
+        }
         else if (esc) finishFeature(false);
         return;
     }
@@ -3924,7 +3980,7 @@ void App::handleShortcuts() {
         }
         if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_fields[m_activeField].empty())
             m_fields[m_activeField].pop_back();
-        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Rect || m_tool == SketchTool::RectCenter || m_tool == SketchTool::Slot || m_tool == SketchTool::Ellipse)) m_activeField = 1 - m_activeField;
+        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Line || m_tool == SketchTool::Rect || m_tool == SketchTool::RectCenter || m_tool == SketchTool::Slot || m_tool == SketchTool::Ellipse)) m_activeField = 1 - m_activeField;
         if (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) {
             // Switch between straight and curved without breaking the chain.
             if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
@@ -3951,7 +4007,10 @@ void App::handleShortcuts() {
         }
         return;
     }
-    if (IsKeyPressed(KEY_F)) fitView();
+    // The letters are Fusion's. What Fusion has no letter for, and used to have one here, is on Shift + that letter.
+    auto key = [&](int k) { return !shift && IsKeyPressed(k); };
+    auto shifted = [&](int k) { return shift && IsKeyPressed(k); };
+    if (IsKeyPressed(KEY_F6)) fitView();
     if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
     if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0);
     if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
@@ -3959,23 +4018,22 @@ void App::handleShortcuts() {
     if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) setStandardView(3);
 
     if (m_mode == Mode::Sketch) {
-        if (IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
-        if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
-        if (IsKeyPressed(KEY_R)) setSketchTool(SketchTool::Rect);
-        if (IsKeyPressed(KEY_C)) setSketchTool(SketchTool::Circle);
-        if (IsKeyPressed(KEY_S)) setSketchTool(SketchTool::Select);
-        if (IsKeyPressed(KEY_O)) setSketchTool(SketchTool::Slot);
-        if (IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Polygon);
-        if (IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Text);
-        if (IsKeyPressed(KEY_J)) setSketchTool(SketchTool::Project);
-        if (IsKeyPressed(KEY_D)) setSketchTool(SketchTool::Fillet);
-        if (IsKeyPressed(KEY_Y)) setSketchTool(SketchTool::Trim);
-        if (IsKeyPressed(KEY_U)) setSketchTool(SketchTool::Extend);
-        if (IsKeyPressed(KEY_G)) offsetSelectedShape();
-        if (IsKeyPressed(KEY_X)) toggleConstruction();
-        if (IsKeyPressed(KEY_I)) startSketchMirror();
-        if (IsKeyPressed(KEY_B)) startRuleTool(RkDimension);
-        if (IsKeyPressed(KEY_W)) setSketchTool(SketchTool::Spline);
+        if (key(KEY_L)) setSketchTool(SketchTool::Line);
+        if (key(KEY_A)) setSketchTool(SketchTool::Arc);
+        if (key(KEY_R)) setSketchTool(SketchTool::Rect);
+        if (key(KEY_C)) setSketchTool(SketchTool::Circle);
+        if (key(KEY_D)) startRuleTool(RkDimension);
+        if (key(KEY_F)) setSketchTool(SketchTool::Fillet);
+        if (key(KEY_O)) offsetSelectedShape();
+        if (key(KEY_P)) setSketchTool(SketchTool::Project);
+        if (key(KEY_T)) setSketchTool(SketchTool::Trim);
+        if (key(KEY_U)) setSketchTool(SketchTool::Extend);
+        if (key(KEY_W)) setSketchTool(SketchTool::Spline);
+        if (key(KEY_X)) toggleConstruction();
+        if (shifted(KEY_O)) setSketchTool(SketchTool::Slot);
+        if (shifted(KEY_P)) setSketchTool(SketchTool::Polygon);
+        if (shifted(KEY_T)) setSketchTool(SketchTool::Text);
+        if (shifted(KEY_I)) startSketchMirror();
         if ((IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) && m_selRule >= 0) deleteRule(m_selRule);
         else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter && m_tool == SketchTool::Rule) ruleClick(true);
@@ -3984,18 +4042,29 @@ void App::handleShortcuts() {
         else if (enter) finishSketch();
     } else {
         if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
-        if (!ctrl && IsKeyPressed(KEY_S) && m_mode == Mode::Model) { openCommandSearch(true); return; }  // S: search commands
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
     }
-    if (IsKeyPressed(KEY_K)) startSketch();
-    if (IsKeyPressed(KEY_E)) startFeature(FeatureType::Extrude);
-    if (IsKeyPressed(KEY_V)) startFeature(FeatureType::Revolve);
-    if (IsKeyPressed(KEY_H)) startFeature(FeatureType::Hole);
-    if (IsKeyPressed(KEY_Q)) startPressPull();
-    if (IsKeyPressed(KEY_M)) { enterModel(); m_mode = Mode::Measure; }
+    if (key(KEY_S)) { openCommandSearch(true, true); return; }
+    if (key(KEY_K)) startSketch();
+    if (key(KEY_E)) startFeature(FeatureType::Extrude);
+    if (shifted(KEY_V)) startFeature(FeatureType::Revolve);
+    if (key(KEY_H)) startFeature(FeatureType::Hole);
+    if (key(KEY_Q)) startPressPull();
+    if (key(KEY_I)) { enterModel(); m_mode = Mode::Measure; }
+    if (m_mode != Mode::Sketch) {
+        if (key(KEY_M)) startMove();
+        if (key(KEY_J)) startJoint();
+        if (key(KEY_F)) { m_designTab = 0; m_menuPick = 49; }  // as if the button was clicked
+        if (key(KEY_A)) { m_designTab = 0; m_menuPick = 47; }
+    }
     if (m_mode == Mode::Model) {
-        if (IsKeyPressed(KEY_A)) startCopy(FeatureType::Pattern);
-        if (IsKeyPressed(KEY_I)) startCopy(FeatureType::Mirror);
+        if (key(KEY_V)) {
+            const Feature* f = m_doc.find(m_selectedFeature);
+            if (!m_selBodies.empty() || (f && f->type == FeatureType::Sketch)) toggleShown();
+            else message("V hides or shows a body or a sketch: select one first. Revolve is on Shift+V");
+        }
+        if (shifted(KEY_A)) startCopy(FeatureType::Pattern);
+        if (shifted(KEY_I)) startCopy(FeatureType::Mirror);
     }
 }
 
@@ -4027,6 +4096,7 @@ void App::frame() {
         draw();
         return;
     }
+    if (m_builtUpTo != buildLimit()) rebuild();
     updateMotion(GetFrameTime());
     if (m_mode != Mode::EditFeature) checkComponents(false);  // a linked part's file changed?
 
@@ -4110,16 +4180,25 @@ void App::frame() {
     if (m_mode == Mode::EditFeature) {
         Vector2 tip, handle, dir;
         float ppm;
-        bool shown = extrudeArrow(tip, handle, dir, ppm);
+        bool shown = dragArrow(tip, handle, dir, ppm);
         Feature* f = m_doc.find(m_featureId);
-        if (m_arrowDrag && (!shown || !f || !IsMouseButtonDown(MOUSE_BUTTON_LEFT))) m_arrowDrag = false;
-        if (shown && f && !m_arrowDrag && inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-            Vector2Distance(GetMousePosition(), handle) < 12) {
+        const char* key = "";
+        if (m_arrowDrag && (!shown || !f || !IsMouseButtonDown(MOUSE_BUTTON_LEFT))) {
+            m_arrowDrag = false;
+            if (f) focusMainField(*f);  // let go: the number is ready to be typed over
+        }
+        Rectangle box;
+        if (f && inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && arrowBox(box) && CheckCollisionPointRec(GetMousePosition(), box)) {
+            focusMainField(*f);  // the number in the view is the main field of the dialog
+            onArrow = true;
+        }
+        if (shown && f && !onArrow && !m_arrowDrag && inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            Vector2Distance(GetMousePosition(), handle) < 16) {
             beginChange();
-            f->exprs.erase("distance");  // dragging replaces a formula with a plain number
+            m_arrowStartDist = arrowValue(*f, key);
+            f->exprs.erase(key);  // dragging replaces a formula with a plain number
             m_arrowDrag = true;
             m_focusField = -1;  // the typed field would fight the drag
-            m_arrowStartDist = f->distance;
             m_arrowStartMouse = GetMousePosition();
             onArrow = true;
         }
@@ -4129,8 +4208,10 @@ void App::frame() {
             float sign = f->symmetric && m_arrowStartDist < 0 ? -1.0f : 1.0f;
             float d = std::round((m_arrowStartDist + sign * along) / step) * step;
             if (std::fabs(d) < step) d = d < 0 ? -step : step;
-            if (d != f->distance) {
-                f->distance = d;
+            if (f->type == FeatureType::EdgeFillet) d = std::max(d, step);
+            float& value = arrowValue(*f, key);
+            if (d != value) {
+                value = d;
                 m_dirty = true;
                 rebuild();
             }

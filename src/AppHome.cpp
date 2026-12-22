@@ -422,8 +422,8 @@ void App::clearActions() {
     m_menuActions.clear();
 }
 
-void App::addAction(ui::Icon ic, const std::string& label, std::function<void()> f, bool enabled, const std::string& shortcut, bool active) {
-    m_menuItems.push_back({7000 + (int)m_menuActions.size(), ic, label, shortcut, enabled, active});
+void App::addAction(ui::Icon ic, const std::string& label, std::function<void()> f, bool enabled, const std::string& shortcut, bool active, const char* why) {
+    m_menuItems.push_back({7000 + (int)m_menuActions.size(), ic, label, shortcut, enabled, active, enabled ? "" : why});
     m_menuActions.push_back(std::move(f));
 }
 
@@ -442,11 +442,11 @@ void App::moveMenu(const lib::Model& m, float x, float y) {
         if (changeLibrary([&](lib::Moved& mv, std::string& e) { return m_lib.moveModel(path, project, mv, e); }))
             message("Moved " + name + (project.empty() ? " out of its project" : " to " + project));
     };
-    addAction(Icon::Body, "No project", [move] { move(""); }, !m.project.empty(), "", m.project.empty());
+    addAction(Icon::Body, "No project", [move] { move(""); }, !m.project.empty(), "", m.project.empty(), "It is not in a project now.");
     size_t room = (size_t)std::max(4.0f, (ui::screenH() - kAppBarH - 80) / 30);
     for (const lib::Project& p : m_lib.projects()) {
         if (m_menuItems.size() >= room) break;  // (more than fits: the list on the home screen scrolls)
-        addAction(Icon::ProjectFolder, p.name, [move, to = p.name] { move(to); }, p.name != m.project, "", p.name == m.project);
+        addAction(Icon::ProjectFolder, p.name, [move, to = p.name] { move(to); }, p.name != m.project, "", p.name == m.project, "It is in this project already.");
     }
     addAction(Icon::NewProject, "New project...", [this, move] { newProject(move); });
     openActions(x, y);
@@ -459,7 +459,7 @@ void App::modelMenu(const lib::Model& m) {
     addAction(Icon::Open, "Open", [this, p = m.path] { openModel(p); }, true, "Enter");
     if (!demo) {
         bool self = lib::samePath(m.path, m_path);
-        addAction(Icon::Insert, "Insert into " + fit(designName(), 110, 13), [this, p = m.path] { insertFromLibrary(p); }, !self);
+        addAction(Icon::Insert, "Insert into " + fit(designName(), 110, 13), [this, p = m.path] { insertFromLibrary(p); }, !self, "", false, "This is the design you have open: a design can't be put into itself.");
         addAction(Icon::History, "Versions", [this, p = m.path] {
             auto show = [this] { leaveHome(); if (!m_historyOpen) toggleHistory(); };
             if (lib::samePath(p, m_path)) show();
@@ -553,9 +553,10 @@ void App::popClip() {
 }
 
 bool App::homeButton(int id, Rectangle r, Icon ic, const char* tip, bool active, bool enabled) {
-    bool h = enabled && hot(r);
+    bool over = hot(r), h = enabled && over;
     if (active) { DrawRectangleRec(r, col::accentSoft); DrawRectangleLinesEx(r, 1, col::accent); }
     else if (h) DrawRectangleRec(r, col::hover);
+    if (over) hoverOutline(r, enabled);
     float s = std::min(r.width, r.height) >= 34 ? 22 : 18;
     icon(ic, {r.x + (r.width - s) / 2, r.y + (r.height - s) / 2, s, s}, !enabled ? quiet() : active ? col::onAccent : col::text);
     if (h) setTip(id, r, tip, nullptr);

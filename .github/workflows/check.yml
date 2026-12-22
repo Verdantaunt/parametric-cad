@@ -24,6 +24,9 @@ concurrency:   # a newer push to the same pull request stops the older run; rele
   group: check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+permissions:
+  contents: read   # building and testing never needs to write to the repo
+
 jobs:
   check:
     runs-on: ubuntu-latest

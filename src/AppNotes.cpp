@@ -540,14 +540,14 @@ void App::drawNoteEditor(Rectangle r, const lib::Project& p) {
         clearActions();
         for (const lib::Model& m : p.models)
             if (m_menuItems.size() < 20) addAction(Icon::Body, shortText(m.name, 190, 13), [embed, n = m.name] { embed(note::Kind::Model, n); });
-        if (p.models.empty()) addAction(Icon::Body, "No models in this project", [] {}, false);
+        if (p.models.empty()) addAction(Icon::Body, "No models in this project", [] {}, false, "", false, "Save a model in this project first.");
         openActions(bx - 36, menuY);
     }
     if (tool(1577, Icon::AddDrawing, "Drawing\nAlways shows the newest version", false)) {
         clearActions();
         for (const lib::Model& m : p.models)
             if (m.drawing && m_menuItems.size() < 20) addAction(Icon::Drawing, shortText(m.name, 190, 13), [embed, n = m.name] { embed(note::Kind::Drawing, n); });
-        if (m_menuItems.empty()) addAction(Icon::Drawing, "No drawings in this project", [] {}, false);
+        if (m_menuItems.empty()) addAction(Icon::Drawing, "No drawings in this project", [] {}, false, "", false, "Make a drawing of a model in this project first (DRAWING workspace) and save it.");
         openActions(bx - 36, menuY);
     }
     std::string state = m_noteChanged >= 0 ? "..." : "Saved";
