@@ -263,13 +263,13 @@ void App::drawFeatureFaces() const {
 
 // A hidden body under the mouse in the browser: see-through, on top of everything.
 void App::drawBodyGhost() const {
-    if (m_browserBody < 0 || !m_hiddenBodies.count(m_browserBody)) return;
     for (size_t i = 0; i < m_parts.size() && i < m_build.bodyIds.size(); i++) {
-        if (m_build.bodyIds[i] != m_browserBody || !m_parts[i].loaded) continue;
+        int id = m_build.bodyIds[i];
+        if (!inBrowser(id) || !m_hiddenBodies.count(id) || !m_parts[i].loaded) continue;
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
         Model m = m_parts[i].model;
-        m.transform = motionMatrix(m_browserBody);
+        m.transform = motionMatrix(id);
         DrawModel(m, {0, 0, 0}, 1.0f, Fade(Color{225, 230, 238, 255}, 0.42f));
         rlDrawRenderBatchActive();
         rlEnableDepthTest();

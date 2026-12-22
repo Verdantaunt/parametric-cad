@@ -7,7 +7,7 @@
 std::vector<const Feature*> movingJoints(const Document& doc, const BuildResult& r) {
     std::vector<const Feature*> out;
     for (int b : r.bodyIds)
-        if (const Feature* j = placingJoint(doc, r, b); j && j->motion) out.push_back(j);
+        if (const Feature* j = placingJoint(doc, r, b); j && j->motion && std::find(out.begin(), out.end(), j) == out.end()) out.push_back(j);
     std::sort(out.begin(), out.end(), [&](const Feature* a, const Feature* b) { return doc.indexOf(a->id) < doc.indexOf(b->id); });
     return out;
 }

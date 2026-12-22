@@ -52,15 +52,6 @@ namespace {
 
 std::string counted(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 
-// Cut a text so it fits, never in the middle of a letter
-std::string fit(std::string s, float w, int size, Weight weight = Weight::Regular) {
-    if (textWidth(s, size, weight) <= w) return s;
-    while (!s.empty() && textWidth(s + "...", size, weight) > w) {
-        while (!s.empty() && (s.back() & 0xC0) == 0x80) s.pop_back();
-        if (!s.empty()) s.pop_back();
-    }
-    return s + "...";
-}
 
 void heading(const char* s, float x, float y) { text(s, x, y, 14, col::subtle, Weight::Bold); }
 
@@ -830,7 +821,7 @@ void App::modelInput(const lib::Model& m, Rectangle r) {
     m_lastClickPath = m.path;
     m_lastClickAt = GetTime();
     m_focusField = -1;
-    if (m_home && m_lib.model(m.path)) { m_dragModel = m.path; m_dragStart = GetMousePosition(); }
+    if ((m_home || m_dataOpen) && m_lib.model(m.path)) { m_dragModel = m.path; m_dragStart = GetMousePosition(); }
 }
 
 bool App::modelCard(const lib::Model& m, Rectangle r, const std::string& sub) {
@@ -1485,6 +1476,7 @@ void App::drawDataPanel() {
     }
     m_dataContentH = cy - start + 12;
     popClip();
+    dragFromPanel();
     if (CheckCollisionPointRec(GetMousePosition(), r) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_mouseUsed = true;
 }
 

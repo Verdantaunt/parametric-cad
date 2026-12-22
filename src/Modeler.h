@@ -2,6 +2,7 @@
 // Rebuilds the solid part from the document's features, in order.
 
 #include "Document.h"
+#include <array>
 #include <map>
 #include <memory>
 #include <set>
@@ -26,6 +27,8 @@ struct BuildResult {
     std::map<int, SketchPlane>                 sketchPlanes; // sketches on faces that moved with their face
     std::map<int, std::pair<Vector3, Vector3>> jointFaces; // joint id -> where its two face centres are now
     struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
+    std::map<int, Matrix>                      jointCarried; // joints whose bodies were moved on afterwards, both together: by how much
+    std::map<int, Vector3>                     snapNow[2];   // where a joint takes hold on its first / second face, from the face's middle
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
@@ -78,6 +81,16 @@ struct Overlap {
     std::vector<Triangle3> tris;         // the shared lump, to show it
 };
 std::vector<Overlap> findOverlaps(const BuildResult& r);
+// The bodies that `movers` would run into when they are all moved by `by`.
+std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers, Matrix by);
+// Places on a flat face where a joint can take hold (kinds as in JointSnap): the middles of holes and round edges,
+// the corners and the middles of straight edges. radius: of the hole.
+struct FacePoint { int kind = 0; Vector3 at{0, 0, 0}; float radius = 0; };
+std::vector<FacePoint> facePoints(const std::vector<std::array<Vector3, 3>>& face, Vector3 normal);
+// How a joint moves its body. Give it the joint with its two faces as they are now, `a` where it takes hold.
+Matrix jointPlacing(const Feature& joint);
+// The two directions its offsets (offX, offY) go in, along the face with this normal
+void jointAxes(Vector3 normal, Vector3& x, Vector3& y);
 // Clearance: the smallest gap between each pair of bodies that don't touch, when under `searchLength`.
 struct Gap {
     int    bodyA = 0, bodyB = 0;

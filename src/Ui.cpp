@@ -156,6 +156,15 @@ float textWidth(const std::string& s, int size, Weight w) {
     return MeasureTextEx(pick(size, w), s.c_str(), (float)size, 0.0f).x;
 }
 
+std::string fit(std::string s, float w, int size, Weight weight) {
+    if (textWidth(s, size, weight) <= w) return s;
+    while (!s.empty() && textWidth(s + "...", size, weight) > w) {
+        while (!s.empty() && (s.back() & 0xC0) == 0x80) s.pop_back();
+        if (!s.empty()) s.pop_back();
+    }
+    return s + "...";
+}
+
 void textCentered(const std::string& s, Rectangle r, int size, Color c, Weight w) {
     float tw = textWidth(s, size, w);
     text(s, r.x + (r.width - tw) / 2, r.y + (r.height - size) / 2 - 1, size, c, w);

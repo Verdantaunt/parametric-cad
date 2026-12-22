@@ -169,6 +169,21 @@ void                 translateShape(Shape& s, Vector2 d);
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
 
+// One body of a component's file, and the body it became in this design.
+struct LinkPart {
+    int         source = 1;          // its body number in the component's own file
+    int         body = 1;            // ... and here
+    uint32_t    first = 0, end = 0;  // its part of meshTris (corner numbers, three per triangle)
+    std::string name;                // what it is called in that file ("" = no name of its own)
+    std::vector<std::string> path;   // the components it lies in there, the outermost first
+};
+
+// Where on a picked face a joint takes hold: its middle, or the hole, corner or edge middle nearest to `off` from it.
+struct JointSnap {
+    int     kind = 0;                // 0 the middle of the face, 1 the middle of a hole or round edge, 2 a corner, 3 the middle of an edge
+    Vector3 off{0, 0, 0};
+};
+
 enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import, Split, Scale, LayFlat, PressPull, Coil, Rib,
                          SheetMetal, Flange, Bend };  // sheet metal (src/SheetMetal.cpp)
 
@@ -275,6 +290,11 @@ struct Feature {
     std::string           linkPath;          // the .pcad file, as picked (absolute)
     std::string           linkRel;           // the same, relative to this design's folder ("" if not under it)
     long long             linkStamp = 0;     // the file's change time when the copy was made
+    // An inserted design with several bodies keeps them apart: one entry each. (Empty: everything goes into `body`,
+    // as in older files.) An Import is put in its place by `move`, `moveAxis` and `angle`, like a Move.
+    std::vector<LinkPart> parts;
+    // Move: these bodies move together (empty = just `body`)
+    std::vector<int>      moveBodies;
     // Split: cut body `body` with a plane square to world axis `moveAxis` (0 X, 1 Y up, 2 Z) at
     // `distance`. The side the axis points to stays; the other goes to body `sourceId` (combineOp 0)
     // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.
@@ -287,6 +307,10 @@ struct Feature {
     // Joint "as built": the body stays where it was modelled (no snapping face onto face); the joint
     // only says how it moves. Turn: about the second face's normal through its centre. Slide: along it.
     bool    asBuilt = false;
+    // Where the joint takes hold on its two faces, and how far the body is shifted along the second one.
+    JointSnap snaps[2];
+    float   offX = 0, offY = 0;
+    bool    jointFlip = false;  // the faces look the same way instead of at each other
     bool    keepTool = false;
     int   axis     = 1;       // revolve: 0 = sketch X axis, 1 = sketch Y axis
     float angle    = 360.0f;  // revolve, circular pattern
@@ -440,8 +464,20 @@ struct Variant {
     std::map<std::string, std::string> values;  // parameter name -> its value or formula in this variant
 };
 
+// A component: bodies that belong together and move as one. An inserted design is one (its id is that of the Import
+// feature); others are made from bodies of this design.
+struct Component {
+    int              id = 0;
+    std::string      name;
+    std::vector<int> bodies;
+    bool             fixed = false;     // locked in place: it can't be dragged, and in a joint the other part moves
+    bool             inserted = false;  // from a file: goes away with its Import feature
+};
+
 struct Document {
     std::vector<Feature> features;
+    std::vector<Component> components;
+    std::vector<std::pair<int, int>> okTouch;  // bodies that may overlap: no collision warning
     std::vector<Param>   params;
     std::vector<Variant> variants;   // the design table (Parameters panel)
     int                  nextId = 1;
@@ -462,12 +498,20 @@ struct Document {
         return it == bodyColors.end() ? Color{0, 0, 0, 0} : it->second;
     }
 
+    const Component* componentOf(int body) const;       // nullptr when it is a loose body
+    Component*       component(int id);
+    std::vector<int> together(int body) const;          // the bodies of its component, or just the body
+    bool             sameUnit(int a, int b) const;      // one body, or two of the same component
+    int              maxBody(int exceptId = -1) const;  // the highest body number any feature uses
+
     int            indexOf(int id) const;
     Feature*       find(int id);
     const Feature* find(int id) const;
     std::string    newName(FeatureType t) const;
 };
 
+// Keep the list of components in step with the features: inserted designs are on it, deleted ones are not.
+void syncComponents(Document& doc);
 // Move sketches that sit on an extrude's end face to where that face is now.
 void updateAttachedPlanes(Document& doc);
 // If (point, normal) is an end face of an extrude, return that extrude's id (and which end).

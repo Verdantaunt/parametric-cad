@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstdio>
 #include <functional>
+#include <set>
 #include <manifold/cross_section.h>
 #include <manifold/polygon.h>
 #include <nlohmann/json.hpp>
@@ -767,6 +768,64 @@ std::vector<Vector2> shapeKeyPoints(const Shape& s) {
 // ---------------------------------------------------------------------------
 // Document
 // ---------------------------------------------------------------------------
+const Component* Document::componentOf(int body) const {
+    for (const Component& c : components)
+        if (std::find(c.bodies.begin(), c.bodies.end(), body) != c.bodies.end()) return &c;
+    return nullptr;
+}
+
+Component* Document::component(int id) {
+    for (Component& c : components)
+        if (c.id == id) return &c;
+    return nullptr;
+}
+
+std::vector<int> Document::together(int body) const {
+    const Component* c = componentOf(body);
+    return c ? c->bodies : std::vector<int>{body};
+}
+
+bool Document::sameUnit(int a, int b) const {
+    if (a == b) return true;
+    const Component* c = componentOf(a);
+    return c && c == componentOf(b);
+}
+
+int Document::maxBody(int exceptId) const {
+    int m = 1;
+    for (const Feature& f : features) {
+        if (f.id == exceptId || f.type == FeatureType::Sketch) continue;
+        m = std::max({m, f.body, f.type == FeatureType::Move ? f.copyBody : 0});
+        for (const LinkPart& p : f.parts) m = std::max(m, p.body);
+    }
+    return m;
+}
+
+void syncComponents(Document& doc) {
+    std::vector<Component>& list = doc.components;
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Component& c) { return c.inserted && !doc.find(c.id); }), list.end());
+    for (const Feature& f : doc.features) {
+        if (f.type != FeatureType::Import || f.cut || f.linkPath.empty()) continue;
+        Component* c = doc.component(f.id);
+        if (!c) {
+            list.push_back({f.id, f.name, {}, false, true});
+            c = &list.back();
+        }
+        c->inserted = true;
+        c->bodies.clear();
+        for (const LinkPart& p : f.parts) c->bodies.push_back(p.body);
+        if (c->bodies.empty()) c->bodies.push_back(std::max(1, f.body));
+    }
+    // a body is in one component only, and an inserted design keeps its own
+    std::set<int> taken;
+    for (int own = 1; own >= 0; own--)
+        for (Component& c : list) {
+            if (c.inserted != (own == 1)) continue;
+            c.bodies.erase(std::remove_if(c.bodies.begin(), c.bodies.end(), [&](int b) { return !taken.insert(b).second; }), c.bodies.end());
+        }
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Component& c) { return c.bodies.empty(); }), list.end());
+}
+
 int Document::indexOf(int id) const {
     for (size_t i = 0; i < features.size(); i++)
         if (features[i].id == id) return (int)i;
@@ -1079,6 +1138,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
+    fn("offX", f.offX); fn("offY", f.offY);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
     fn("sheetThickness", f.sheetThickness); fn("bendRadius", f.bendRadius); fn("kFactor", f.kFactor);
@@ -1294,7 +1354,7 @@ std::string saveDocument(const Document& doc) {
             if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
-            if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; }
+            if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; if (!f.moveBodies.empty()) jf["bodies"] = f.moveBodies; }
             if (f.type == FeatureType::Split) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
             if (f.type == FeatureType::Scale) jf["scale"] = f.scale;
             if (f.body != 1) jf["body"] = f.body;
@@ -1310,6 +1370,14 @@ std::string saveDocument(const Document& doc) {
                 jf["scale"] = f.scale;
                 jf["meshPlace"] = f.meshPlace;
                 if (!f.linkPath.empty()) { jf["linkPath"] = f.linkPath; jf["linkRel"] = f.linkRel; jf["linkStamp"] = f.linkStamp; }
+                if (f.move.x || f.move.y || f.move.z) jf["move"] = vec3(f.move);
+                if (f.moveAxis != 1) jf["moveAxis"] = f.moveAxis;
+                for (const LinkPart& p : f.parts) {
+                    json jp = {{"source", p.source}, {"body", p.body}, {"first", p.first}, {"end", p.end}};
+                    if (!p.name.empty()) jp["name"] = p.name;
+                    if (!p.path.empty()) jp["path"] = p.path;
+                    jf["parts"].push_back(jp);
+                }
             }
             if (f.type == FeatureType::Joint && f.motion) {
                 jf["motion"] = f.motion; jf["motionMin"] = f.motionMin; jf["motionMax"] = f.motionMax;
@@ -1320,7 +1388,13 @@ std::string saveDocument(const Document& doc) {
                 }
                 if (f.linkJoint >= 0) { jf["linkJoint"] = f.linkJoint; jf["linkRatio"] = f.linkRatio; }
             }
-            if (f.type == FeatureType::Joint && f.asBuilt) jf["asBuilt"] = true;
+            if (f.type == FeatureType::Joint) {
+                if (f.asBuilt) jf["asBuilt"] = true;
+                if (f.jointFlip) jf["flip"] = true;
+                if (f.offX || f.offY) { jf["offX"] = f.offX; jf["offY"] = f.offY; }
+                if (f.snaps[0].kind || f.snaps[1].kind)
+                    for (const JointSnap& s : f.snaps) jf["snaps"].push_back({{"kind", s.kind}, {"off", vec3(s.off)}});
+            }
             if (f.type == FeatureType::Coil) { jf["pitch"] = f.pitch; jf["coilTurns"] = f.coilTurns; jf["coilWire"] = f.coilWire; jf["coilSquare"] = f.coilSquare; }
             if (f.type == FeatureType::SheetMetal) { jf["sheetThickness"] = f.sheetThickness; jf["bendRadius"] = f.bendRadius; jf["kFactor"] = f.kFactor; if (f.sheetFlat) jf["sheetFlat"] = true; }
             if (f.type == FeatureType::Flange) { jf["edgeOwner"] = f.edgeOwner; jf["edgeSeg"] = f.edgeSeg; }
@@ -1371,6 +1445,13 @@ std::string saveDocument(const Document& doc) {
         for (const auto& [b, n] : doc.bodyNames) bn[std::to_string(b)] = n;
         root["bodyNames"] = bn;
     }
+    for (const Component& c : doc.components) {
+        json jc = {{"id", c.id}, {"name", c.name}, {"bodies", c.bodies}};
+        if (c.fixed) jc["fixed"] = true;
+        if (c.inserted) jc["inserted"] = true;
+        root["components"].push_back(jc);
+    }
+    for (const auto& [a, b] : doc.okTouch) root["okTouch"].push_back({a, b});
     if (doc.drawing.used()) {
         const DrawingSheet& dw = doc.drawing;
         json jd = {{"paper", dw.paper}, {"projection", dw.projection}, {"scale", dw.scaleIndex}, {"hidden", dw.hidden},
@@ -1481,6 +1562,19 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         }
         if (root.contains("bodyNames"))
             for (const auto& [k, n] : root.at("bodyNames").items()) d.bodyNames[std::stoi(k)] = n.get<std::string>();
+        if (root.contains("components"))
+            for (const json& jc : root.at("components")) {
+                Component c;
+                c.id = jc.value("id", 0);
+                c.name = jc.value("name", std::string());
+                c.bodies = jc.value("bodies", std::vector<int>());
+                c.fixed = jc.value("fixed", false);
+                c.inserted = jc.value("inserted", false);
+                d.components.push_back(c);
+            }
+        if (root.contains("okTouch"))
+            for (const json& p : root.at("okTouch"))
+                if (p.is_array() && p.size() == 2) d.okTouch.push_back({p[0].get<int>(), p[1].get<int>()});
         if (root.contains("render")) {
             const json& jr = root.at("render");
             RenderScene& rs = d.render;
@@ -1722,6 +1816,18 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     f.linkRel = jf.value("linkRel", std::string());
                     f.linkStamp = jf.value("linkStamp", 0LL);
                     f.meshPlace = jf.value("meshPlace", true);
+                    if (jf.contains("parts"))
+                        for (const json& jp : jf.at("parts")) {
+                            LinkPart p;
+                            p.source = jp.value("source", 1);
+                            p.body = std::max(1, jp.value("body", 1));
+                            p.first = jp.value("first", 0u);
+                            p.end = jp.value("end", 0u);
+                            p.name = jp.value("name", std::string());
+                            p.path = jp.value("path", std::vector<std::string>());
+                            if (p.first > p.end || p.end > f.meshTris.size() || p.first % 3 || p.end % 3) { error = "The mesh in " + f.name + " is damaged"; return false; }
+                            f.parts.push_back(p);
+                        }
                 }
                 f.motion = jf.value("motion", 0);
                 f.motionMin = jf.value("motionMin", 0.0f);
@@ -1735,6 +1841,16 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.linkJoint = jf.value("linkJoint", -1);
                 f.linkRatio = jf.value("linkRatio", 1.0f);
                 f.asBuilt = jf.value("asBuilt", false);
+                f.jointFlip = jf.value("flip", false);
+                f.offX = jf.value("offX", 0.0f);
+                f.offY = jf.value("offY", 0.0f);
+                if (jf.contains("snaps") && jf["snaps"].is_array() && jf["snaps"].size() == 2)
+                    for (int k = 0; k < 2; k++) {
+                        const json& js = jf["snaps"][k];
+                        f.snaps[k].kind = std::clamp(js.value("kind", 0), 0, 3);
+                        if (js.contains("off") && js["off"].size() == 3) f.snaps[k].off = {js["off"][0].get<float>(), js["off"][1].get<float>(), js["off"][2].get<float>()};
+                    }
+                if (jf.contains("bodies")) f.moveBodies = jf["bodies"].get<std::vector<int>>();
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);
@@ -1791,6 +1907,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             }
             d.features.push_back(f);
         }
+        syncComponents(d);
         doc = d;
         return true;
     } catch (const std::exception& e) {

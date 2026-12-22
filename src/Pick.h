@@ -25,3 +25,6 @@ TriangleHit hitPart(const BuildResult& r, Ray ray, const PickFilter& visible = {
 // The outline of the flat face that triangle `tri` belongs to, the loop with the most points first.
 // `area` gets the area of the face and `members` its triangles.
 std::vector<std::vector<Vector3>> flatFaceLoops(const BuildResult& r, int tri, float* area = nullptr, std::vector<int>* members = nullptr);
+// The middle of that face, and the body the triangle is part of
+Vector3 faceCentre(const BuildResult& b, int tri);
+int bodyOfTri(const BuildResult& b, int tri);

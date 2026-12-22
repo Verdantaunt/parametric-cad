@@ -523,6 +523,21 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
         for (int i = 0; i < 3; i++) f.stroke({{15.5f, 4.0f + i * 3.6f}, {i == 2 ? 19.5f : 22.5f, 4.0f + i * 3.6f}}, ink, 1.7f);
         f.fill({{9, 19}, {22, 19}, {22, 22}, {9, 22}}, f.grey());
         return true;
+    // ---- assemblies ----
+    case Icon::Component:
+        f.box(2, 13, 9, 9, 3.5f, false); f.box(12, 13, 7.5f, 9, 3.5f, true); f.box(6.5f, 4.5f, 8, 6, 3.2f, true); return true;
+    case Icon::MakeComponent:
+        f.box(2, 12, 8, 8, 3.2f, false); f.box(11, 12, 7, 8, 3.2f, true);
+        f.stroke({{19, 1.5f}, {19, 10.5f}}, f.green(), 3); f.stroke({{14.5f, 6}, {23.5f, 6}}, f.green(), 3); return true;
+    case Icon::Lock: case Icon::Unlock: {
+        bool open = which == Icon::Unlock;
+        f.ring(open ? 16.5f : 12, 9.5f, 3.6f, 6, 180, 360, f.greySide());
+        if (!open) f.fill({{15.6f, 9}, {18, 9}, {18, 13}, {15.6f, 13}}, f.greySide());
+        f.fill({{open ? 10.5f : 6, 9}, {open ? 12.9f : 8.4f, 9}, {open ? 12.9f : 8.4f, 13}, {open ? 10.5f : 6, 13}}, f.greySide());
+        f.fill({{4, 12}, {20, 12}, {20, 22.5f}, {4, 22.5f}}, f.orange()); f.dot(12, 16.2f, 1.7f, f.edge()); f.stroke({{12, 16.5f}, {12, 19.8f}}, f.edge(), 1.5f);
+        return true; }
+    case Icon::Collide:
+        f.fill({{12, 1.5f}, {23.5f, 21.5f}, {0.5f, 21.5f}}, f.red()); f.stroke({{12, 8.5f}, {12, 15}}, f.tone(0xffffff), 2.4f); f.dot(12, 18.3f, 1.5f, f.tone(0xffffff)); return true;
     default: return false;
     }
 }

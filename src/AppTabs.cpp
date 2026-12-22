@@ -144,6 +144,11 @@ void App::loadTab(int i) {
     m_lostSeen.clear();
     for (auto& [id, list] : m_build.lostEdges) m_lostSeen.insert(id);
     m_stripHover = m_browserBody = -1;
+    m_browserGroup.clear();
+    m_partDrag = PartDrag{};
+    m_clashes.clear();
+    m_clashBuild = -1;
+    m_facePointBuild = -1;
     m_selectedFeature = t.selectedFeature;
     m_selectedBody = t.selectedBody;
     m_lastVariant = t.lastVariant;

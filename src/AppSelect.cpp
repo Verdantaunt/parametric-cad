@@ -17,7 +17,7 @@ using namespace ui;
 // ---------------------------------------------------------------------------
 // Picking
 // ---------------------------------------------------------------------------
-int App::pickBody() const {
+int App::pickBody(Vector3* point) const {
     if (m_build.empty || m_parts.empty()) return -1;
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
     float best = 1e30f;
@@ -40,6 +40,7 @@ int App::pickBody() const {
         if (TriangleHit hit = hitBody(m_build, b, r, seen, best)) {
             best = hit.distance;
             out = id;
+            if (point) *point = hit.point;
         }
     }
     return out;
@@ -51,7 +52,14 @@ int App::pickBody() const {
 // ---------------------------------------------------------------------------
 void App::updateBoxSelect() {
     Vector2 m = GetMousePosition();
-    if (m_boxPending && !m_boxSel && Vector2Distance(m, m_boxStart) > 5) m_boxSel = true;
+    if (m_boxPending && !m_boxSel && Vector2Distance(m, m_boxStart) > 5) {
+        if (m_partDrag.body >= 0) {  // it started on a part that can be moved
+            m_boxPending = false;
+            startPartDrag();
+            return;
+        }
+        m_boxSel = true;
+    }
     if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) return;
     // released
     bool wasBox = m_boxSel, wasPending = m_boxPending;
@@ -65,10 +73,7 @@ void App::updateBoxSelect() {
     bool onSketch = pickProfileUnderMouse(sk, sh);
     m_bodyPanel = false;
     if (body >= 0) {
-        if (add) { if (!m_selBodies.erase(body)) m_selBodies.insert(body); }
-        else m_selBodies = {body};
-        m_selectedBody = body;
-        m_selectedFeature = -1;
+        selectPart(body, add);
     } else if (onSketch) {
         m_selectedFeature = sk;
         if (!add) m_selBodies.clear();
@@ -177,8 +182,18 @@ void App::openContextMenu() {
         item(5045, Icon::Finish, "Finish sketch", "Enter");
     } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
         int n = (int)m_selBodies.size();
-        std::string what = n == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(n) + " bodies";
-        item(-5, Icon::Body, what, "", Avail(false, ""));
+        const Component* comp = m_doc.component(selectedComponent());
+        std::string what = comp ? comp->name : n == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(n) + " bodies";
+        item(-5, comp ? Icon::Component : Icon::Body, what, "", Avail(false, ""));
+        if (comp) {
+            item(5050, comp->fixed ? Icon::Unlock : Icon::Lock, comp->fixed ? "Unlock" : "Lock in place");
+            if (comp->inserted) {
+                item(5051, Icon::Insert, "Insert another one");
+                item(5052, Icon::OpenOutside, "Open its design");
+                item(5058, Icon::Move, "Position...");
+            }
+            item(5053, Icon::Rename, "Rename...");
+        }
         bool shown = false;
         for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
         item(5001, shown ? Icon::EyeOff : Icon::Eye, shown ? "Hide" : "Show", "V");
@@ -187,10 +202,15 @@ void App::openContextMenu() {
         item(5004, Icon::Export, "Export selected as STL...");
         item(5005, Icon::Export, "Export selected as 3MF...");
         item(5006, Icon::Paint, "Colour...", "A");
-        item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
+        if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
+        if (!comp) item(5057, Icon::MakeComponent, "Make a component");
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
         item(5009, Icon::Revolve, "Turn joint", "", two);
         item(5010, Icon::Move, "Slider joint", "", two);
+        if (comp) {
+            item(5054, Icon::Body, comp->inserted ? "Unlink and make loose bodies" : "Make loose bodies");
+            item(5055, Icon::Bin, "Delete", "Del");
+        }
         item(5013, Icon::Select, "Clear selection", "Esc");
     } else if (m_mode == Mode::Model && m_selectedFeature >= 0) {
         const Feature* f = m_doc.find(m_selectedFeature);
@@ -270,6 +290,16 @@ void App::runContextPick(int id) {
     case 5009: startJoint(1); break;
     case 5010: startJoint(2); break;
     case 5013: m_selBodies.clear(); break;
+    case 5050: lockComponent(selectedComponent()); break;
+    case 5051: insertAgain(selectedComponent()); break;
+    case 5052:
+        if (const Feature* f = m_doc.find(selectedComponent())) later([this, w = componentFile(*f, m_path)] { requestOpen(w); });
+        break;
+    case 5053: renameComponent(selectedComponent()); break;
+    case 5054: takeApart(selectedComponent()); break;
+    case 5055: removeComponent(selectedComponent()); break;
+    case 5057: makeComponent(); break;
+    case 5058: editFeature(selectedComponent()); break;
     // a feature from the timeline or the browser
     case 5020:
         if (const Feature* f = m_doc.find(m_selectedFeature)) {

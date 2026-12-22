@@ -290,10 +290,8 @@ private:
     bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || editingPressPull(); }
     void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
-    static Vector3 faceCentre(const BuildResult& b, int tri);
     int     currentBody() const;
     int     maxBody(int exceptId) const;
-    static int bodyOfTri(const BuildResult& b, int tri);
     void    panelBody(Feature& f, const char* label, int& value, bool allowAll, bool allowNew);
     bool    editingFaces() const;                // picking open faces for a shell
     bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
@@ -733,9 +731,78 @@ private:
 
     // Components: other design files inserted as linked bodies (Components.cpp, App side in AppCommands.cpp)
     double                 m_lastLinkCheck = 0;
-    void                   insertComponent(const std::string& given);
+    void                   insertComponent(const std::string& given, std::optional<Vector3> at = {});  // at: the middle of its underside
     void                   checkComponents(bool force);   // rebuild the copies of changed component files
-    int             pickBody() const;      // the body under the mouse, -1 = none
+
+    // ---- assemblies (AppAssembly.cpp): components, dragging parts, joints with a preview, collision warnings ----
+    struct PartDrag {
+        int              body = -1;        // the body the mouse took hold of (-1 = none)
+        bool             live = false;     // being dragged: the bodies are drawn moved, the design changes on release
+        Vector3          grab{0, 0, 0};    // where on it
+        std::vector<int> bodies;           // what goes along
+        int              driver = -1;      // a joint that moves instead: the part turns or slides on it
+        float            value = 0;
+        Vector3          by{0, 0, 0}, base{0, 0, 0};
+        bool             up = false;       // Shift: up and down
+        Vector3          from{0, 0, 0};    // where the mouse was on the plane or line when this direction began
+        Vector3          lo{0, 0, 0}, hi{0, 0, 0};             // the box round what is dragged
+        std::vector<std::pair<Vector3, Vector3>> others;       // ... and round the other bodies: sides snap flush
+        int              flush = 0;        // axes that did (bits)
+        std::vector<int> hits;             // the bodies it runs into
+        double           hitAt = 0, hitCost = 0;
+        Vector3          hitBy{1e30f, 0, 0};
+        float            hitValue = 1e30f;
+    };
+    PartDrag               m_partDrag;
+    bool                   canDrag(int body) const;
+    void                   startPartDrag();
+    void                   updatePartDrag();
+    void                   endPartDrag(bool keep);
+    Matrix                 dragMatrix(int body) const;
+    void                   drawPartDrag() const;
+    std::string            lockedPart(const std::vector<int>& bodies) const;  // the name of one that is locked in place, or ""
+    std::string            partName(int body) const;     // its component's name, or its own
+    int                    selectedComponent() const;    // when exactly that is selected, else -1
+    void                   selectPart(int body, bool add);
+    void                   insertMenu();
+    void                   insertAgain(int id);
+    void                   makeComponent();
+    void                   takeApart(int id);
+    void                   renameComponent(int id);
+    void                   removeComponent(int id);
+    void                   lockComponent(int id);
+    Avail                  needComponent() const;
+    // Joints: the place on the face under the mouse, and the part shown where it would go
+    std::vector<FacePoint> m_facePoints;
+    std::vector<int>       m_facePointTris;
+    int                    m_facePointBuild = -1, m_facePointSel = -1;
+    Vector3                m_facePointCentre{0, 0, 0};
+    void                   updateFacePoints();
+    bool                   jointPick(EdgeRef& face, JointSnap& snap, int& body) const;
+    std::string            addJointFace(Feature& f, EdgeRef face, JointSnap snap, int body, bool* swapped = nullptr) const;
+    void                   jointClick();
+    void                   drawJointHelp() const;
+    // Collision warning
+    bool                   m_warnCollisions = true;
+    std::vector<Overlap>   m_clashes;
+    int                    m_clashBuild = -1;
+    double                 m_clashAt = 0, m_clashCost = 0;
+    bool                   m_clashHover = false;
+    Rectangle              m_clashBar{};             // where the warning is, kept out of the 3D view's clicks
+    void                   updateClashes();
+    void                   drawClashes() const;
+    void                   drawClashBar();
+    // A model dragged from the data panel into the view
+    PartMesh               m_dropMesh;
+    std::string            m_dropPath;
+    Vector3                m_dropLo{0, 0, 0}, m_dropHi{0, 0, 0};
+    bool                   dropSpot(Vector3& at) const;
+    void                   dragFromPanel();
+    void                   drawDropGhost();
+    void                   componentPlace(Feature& f);   // the numbers in an inserted design's dialog
+    std::set<int>          m_browserGroup;               // bodies of the component under the mouse in the browser
+    bool                   inBrowser(int body) const { return body == m_browserBody || m_browserGroup.count(body) > 0; }
+    int             pickBody(Vector3* point = nullptr) const;  // (point: where on it, as if nothing had moved) the body under the mouse, -1 = none
     void            updateBoxSelect();
     void            finishBoxSelect(Vector2 end);
     void            drawBoxSelect() const;

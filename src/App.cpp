@@ -679,6 +679,7 @@ void App::loadSettings() {
         else if (key == "infill") m_infill = std::clamp(v, 0.0f, 100.0f);
         else if (key == "versions") m_versionOnSave = v != 0;
         else if (key == "datapanel") m_dataOpen = v != 0;
+        else if (key == "collisions") m_warnCollisions = v != 0;
         else if (key == "liblist") m_libList = v != 0;
         else if (key == "libbyname") m_libByName = v != 0;
         else if (key == "updatecheck") m_updateCheckOnStart = v != 0;
@@ -704,6 +705,7 @@ void App::saveSettings() const {
         << "infill " << m_infill << "\n"
         << "versions " << (m_versionOnSave ? 1 : 0) << "\n"
         << "datapanel " << (m_dataOpen ? 1 : 0) << "\n"
+        << "collisions " << (m_warnCollisions ? 1 : 0) << "\n"
         << "liblist " << (m_libList ? 1 : 0) << "\n"
         << "libbyname " << (m_libByName ? 1 : 0) << "\n"
         << "updatecheck " << (m_updateCheckOnStart ? 1 : 0) << "\n";
@@ -754,6 +756,7 @@ bool App::mouseInViewport() const {
     if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
     if (m_historyOpen && CheckCollisionPointRec(m, m_historyRect)) return false;
     if (m_stressOpen && CheckCollisionPointRec(m, m_stressRect)) return false;
+    if (CheckCollisionPointRec(m, m_clashBar)) return false;
     Rectangle cube = cubeRect();
     cube.height += 22;
     return !CheckCollisionPointRec(m, cube);
@@ -987,6 +990,7 @@ void App::rebuild() {
     updateAttachedPlanes(m_doc);
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
+    syncComponents(m_doc);
     BuildResult next;
     m_builtUpTo = buildLimit();
     if (m_builtUpTo >= 0) {  // rolled back: build as if the later features weren't there yet
@@ -1709,7 +1713,7 @@ void App::createFeature(int sketchId, int shapeId) {
 void App::focusMainField(const Feature& f) {
     // Put the cursor in the main number so the user can just type.
     if (isSheetFeature(f.type)) { focusSheetField(f); return; }
-    if (f.type == FeatureType::Move) {
+    if (f.type == FeatureType::Move || (f.type == FeatureType::Import && !f.parts.empty())) {
         m_focusField = 1;
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%g", f.move.x);
@@ -1790,35 +1794,6 @@ bool App::editingJoint() const {
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::Joint;
 }
 
-// The centre of the flat face that triangle `tri` of `b` is part of (area-weighted, connected
-// triangles on the same plane only).
-Vector3 App::faceCentre(const BuildResult& b, int tri) {
-    const auto& T = b.tris;
-    Vector3 n = T[tri].normal;
-    float off = Vector3DotProduct(T[tri].a, n);
-    auto key = [](Vector3 p) { return std::make_tuple(std::lround(p.x * 1000), std::lround(p.y * 1000), std::lround(p.z * 1000)); };
-    std::map<std::tuple<long, long, long>, std::vector<int>> byVert;
-    for (size_t k = 0; k < T.size(); k++)
-        if (Vector3DotProduct(T[k].normal, n) > 0.999f && std::fabs(Vector3DotProduct(T[k].a, n) - off) < 1e-3f)
-            for (Vector3 v : {T[k].a, T[k].b, T[k].c}) byVert[key(v)].push_back((int)k);
-    std::set<int> seen = {tri};
-    std::vector<int> todo = {tri};
-    Vector3 sum = {0, 0, 0};
-    float area = 0;
-    while (!todo.empty()) {
-        int k = todo.back();
-        todo.pop_back();
-        const Triangle3& t = T[k];
-        float a = 0.5f * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
-        sum = Vector3Add(sum, Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), a / 3));
-        area += a;
-        for (Vector3 v : {t.a, t.b, t.c})
-            for (int o : byVert[key(v)])
-                if (seen.insert(o).second) todo.push_back(o);
-    }
-    return area > 0 ? Vector3Scale(sum, 1 / area) : T[tri].a;
-}
-
 void App::startJoint(int motion) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.bodyIds.size() < 2) { message("A joint needs two bodies. Extrude with Body set to New body first"); return; }
@@ -1863,6 +1838,13 @@ bool App::sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const {
 void App::startMove() {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first, then move it"); return; }
+    // what is selected, with what it is joined to; nothing selected: the body worked on last
+    std::vector<int> bodies;
+    for (int b : m_selBodies)
+        for (int k : joinedBodies(m_doc, m_build, b))
+            if (std::find(bodies.begin(), bodies.end(), k) == bodies.end()) bodies.push_back(k);
+    if (bodies.empty() && !m_doc.components.empty()) { message("Click the part to move first, then press M. Or just drag it."); return; }
+    if (std::string lock = lockedPart(bodies); !lock.empty()) { message(lock + " is locked in place. Right-click it to unlock it."); return; }
     enterModel();
     beginChange();
     Feature f;
@@ -1870,7 +1852,8 @@ void App::startMove() {
     f.type  = FeatureType::Move;
     f.name  = m_doc.newName(f.type);
     f.angle = 0;
-    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
+    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = bodies.empty() ? currentBody() : bodies[0];
+    if (bodies.size() > 1) f.moveBodies = bodies;
     addFeature(f);
     rebuild();
     beginEdit(true);
@@ -1889,10 +1872,7 @@ int App::currentBody() const {
 
 // The highest body number used by any feature except `exceptId`.
 int App::maxBody(int exceptId) const {
-    int m = 1;
-    for (const Feature& f : m_doc.features)
-        if (f.id != exceptId && f.type != FeatureType::Sketch) m = std::max({m, f.body, f.type == FeatureType::Move ? f.copyBody : 0});
-    return m;
+    return m_doc.maxBody(exceptId);
 }
 
 std::vector<EdgeRef> App::faceEdges(int tri) const {
@@ -1910,12 +1890,6 @@ std::vector<EdgeRef> App::faceEdges(int tri) const {
         out.push_back({a, b, n1, n2, !m_edgeBuild.edgeConvex[k]});
     }
     return out;
-}
-
-int App::bodyOfTri(const BuildResult& b, int tri) {
-    for (size_t i = 0; i < b.bodyTris.size(); i++)
-        if (tri >= (int)b.bodyTris[i].first && tri < (int)b.bodyTris[i].second) return b.bodyIds[i];
-    return 1;
 }
 
 void App::startCombine() {
@@ -2305,6 +2279,7 @@ void App::finishFeature(bool keep) {
 void App::duplicateFeature(int id) {
     int idx = m_doc.indexOf(id);
     if (idx < 0) return;
+    if (const Component* c = m_doc.component(id); c && c->inserted) { insertAgain(id); return; }  // (a copy needs bodies of its own)
     beginChange();
     Feature f = m_doc.features[idx];
     std::vector<Feature> add;
@@ -2336,7 +2311,10 @@ void App::deleteFeature(int id) {
     beginChange();
     bool isSketch = m_doc.features[idx].type == FeatureType::Sketch;
     Document next = m_doc;
-    next.features.erase(next.features.begin() + idx);
+    if (const Component* c = next.component(id); c && c->inserted) {  // with its joints, names and colours
+        deleteComponent(next, id);
+        idx = -1;
+    } else next.features.erase(next.features.begin() + idx);
     if (isSketch) {
         // Features built from this sketch can't exist without it.
         for (size_t i = 0; i < next.features.size();)
@@ -3500,6 +3478,7 @@ void App::updateHover() {
         if (pickingFace()) {
             Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
             m_hoverFace = hitPart(m_edgeBuild, ray, seenOnly()).tri;
+            updateFacePoints();
         }
         if (editingEdges() || pickingHinge()) {
             // nearest edge on screen, within a few pixels
@@ -3677,6 +3656,8 @@ void App::handleViewportClick() {
         // a click (on release) picks the body or sketch under the mouse; a drag becomes a box
         m_boxPending = true;
         m_boxStart = GetMousePosition();
+        m_partDrag = PartDrag{};
+        if (int b = pickBody(&m_partDrag.grab); canDrag(b)) m_partDrag.body = b;
         break;
     case Mode::PickPlane:
         if (m_hoverPlane == 0) placeSketch(topPlane(), "Top");
@@ -3773,32 +3754,7 @@ void App::handleViewportClick() {
             rebuild();
             break;
         }
-        if (editingJoint()) {
-            if (m_hoverFace < 0) break;
-            Feature* f = m_doc.find(m_featureId);
-            const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
-            int body = bodyOfTri(m_edgeBuild, m_hoverFace);
-            EdgeRef face{faceCentre(m_edgeBuild, m_hoverFace), {0, 0, 0}, t.normal, {0, 0, 0}};
-            if (auto pose = m_edgeBuild.bodyPose.find(body); pose != m_edgeBuild.bodyPose.end()) {
-                // a body swung open by a hinge: the joint works on the closed assembly
-                Matrix back = MatrixInvert(pose->second);
-                Vector3 tip = Vector3Transform(Vector3Add(face.a, face.n1), back);
-                face.a = Vector3Transform(face.a, back);
-                face.n1 = Vector3Normalize(Vector3Subtract(tip, face.a));
-            }
-            if (f->edges.size() >= 2) { f->edges.clear(); f->hingeA = f->hingeB = {0, 0, 0}; }  // a third click starts over
-            if (f->edges.empty()) {
-                f->body = body;
-                f->edges.push_back(face);
-            } else {
-                if (body == f->body) { message("Now click a face on another body"); break; }
-                f->sourceId = body;
-                f->edges.push_back(face);
-            }
-            m_dirty = true;
-            rebuild();
-            break;
-        }
+        if (editingJoint()) { jointClick(); break; }
         if (editingFaces()) {
             if (m_hoverFace < 0) break;
             const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
@@ -3991,6 +3947,7 @@ void App::handleShortcuts() {
         return;
     }
 
+    if (esc && m_partDrag.live) { endPartDrag(false); return; }
     if (esc) {
         if (m_mode == Mode::Sketch) {
             if (m_tool != SketchTool::Select) setSketchTool(SketchTool::Select);
@@ -4042,6 +3999,7 @@ void App::handleShortcuts() {
         else if (enter) finishSketch();
     } else {
         if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+        else if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && selectedComponent() >= 0) removeComponent(selectedComponent());
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
     }
     if (key(KEY_S)) { openCommandSearch(true, true); return; }
@@ -4226,6 +4184,8 @@ void App::frame() {
         else handleViewportClick();
     }
     if (m_boxPending) updateBoxSelect();
+    updatePartDrag();
+    updateClashes();
     // Right button: dragging orbits the view, a click without moving opens the menu
     if (inView && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
         m_rightArmed = true;
@@ -4240,7 +4200,7 @@ void App::frame() {
                 if (m_mode == Mode::Model) {
                     // right-clicking a body picks it first (unless it is already in the selection)
                     int b = pickBody();
-                    if (b >= 0 && !m_selBodies.count(b)) { m_selBodies = {b}; m_selectedBody = b; m_selectedFeature = -1; }
+                    if (b >= 0 && !m_selBodies.count(b)) selectPart(b, false);
                     if (b >= 0) m_selectedFeature = -1;  // (on empty space the selection stays: the menu is for it)
                 } else if (m_mode == Mode::Sketch && m_tool == SketchTool::Select && m_hoverShape >= 0 &&
                            m_hoverShape != m_selectedShape && !m_selShapes.count(m_hoverShape)) {

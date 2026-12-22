@@ -286,51 +286,6 @@ void App::undoSteps(int steps) {
     message(steps == 1 ? "Undid 1 step" : "Undid " + std::to_string(steps) + " steps (Ctrl+Y brings them back)");
 }
 
-// ---------------------------------------------------------------------------
-// Components
-// ---------------------------------------------------------------------------
-void App::insertComponent(const std::string& given) {
-    if (m_mode == Mode::EditFeature) finishFeature(true);
-    std::string path = given.empty() ? openFileDialog("ParametricCAD design", "pcad") : given;
-    if (path.empty()) return;
-    std::error_code ec;
-    if (!m_path.empty() && std::filesystem::equivalent(std::filesystem::u8path(path), std::filesystem::u8path(m_path), ec)) {
-        message("A design can't hold itself");
-        return;
-    }
-    std::vector<float> verts;
-    std::vector<uint32_t> tris;
-    Color c{0, 0, 0, 0};
-    std::string err;
-    if (!componentMesh(path, verts, tris, c, err)) { message("Can't insert that design: " + err); return; }
-    enterModel();
-    beginChange();
-    Feature f;
-    f.id        = m_doc.nextId++;
-    f.type      = FeatureType::Import;
-    std::string file = path.substr(path.find_last_of("/\\") + 1);
-    std::string base = file.size() > 5 && file.substr(file.size() - 5) == ".pcad" ? file.substr(0, file.size() - 5) : file;
-    f.name      = base;
-    f.meshVerts = std::move(verts);
-    f.meshTris  = std::move(tris);
-    f.meshFile  = file;
-    f.meshPlace = false;  // where it is in its own design
-    f.linkPath  = path;
-    f.linkRel   = componentRelPath(path, m_path);
-    f.linkStamp = fileStamp(path);
-    f.body      = m_build.empty ? 1 : maxBody(-1) + 1;
-    if (c.a) {
-        if (f.body <= 1) m_doc.color = c;
-        else m_doc.bodyColors[f.body] = c;
-    }
-    m_doc.bodyNames[f.body] = base;
-    addFeature(f);
-    rebuild();
-    if (!m_build.empty) fitView();
-    m_selectedFeature = f.id;
-    message("Inserted " + file + " as a linked component (body " + std::to_string(f.body) + "). Change that file and it updates here.");
-}
-
 void App::checkComponents(bool force) {
     bool any = false;
     for (const Feature& f : m_doc.features) any |= f.type == FeatureType::Import && !f.linkPath.empty();

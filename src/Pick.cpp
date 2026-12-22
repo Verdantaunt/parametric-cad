@@ -1,5 +1,7 @@
 #include "Pick.h"
 #include "raymath.h"
+#include <map>
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -250,4 +252,39 @@ std::vector<std::vector<Vector3>> flatFaceLoops(const BuildResult& r, int tri, f
     }
     std::sort(loops.begin(), loops.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
     return loops;
+}
+
+// The centre of the flat face that triangle `tri` of `b` is part of (area-weighted, connected
+// triangles on the same plane only).
+Vector3 faceCentre(const BuildResult& b, int tri) {
+    const auto& T = b.tris;
+    Vector3 n = T[tri].normal;
+    float off = Vector3DotProduct(T[tri].a, n);
+    auto key = [](Vector3 p) { return std::make_tuple(std::lround(p.x * 1000), std::lround(p.y * 1000), std::lround(p.z * 1000)); };
+    std::map<std::tuple<long, long, long>, std::vector<int>> byVert;
+    for (size_t k = 0; k < T.size(); k++)
+        if (Vector3DotProduct(T[k].normal, n) > 0.999f && std::fabs(Vector3DotProduct(T[k].a, n) - off) < 1e-3f)
+            for (Vector3 v : {T[k].a, T[k].b, T[k].c}) byVert[key(v)].push_back((int)k);
+    std::set<int> seen = {tri};
+    std::vector<int> todo = {tri};
+    Vector3 sum = {0, 0, 0};
+    float area = 0;
+    while (!todo.empty()) {
+        int k = todo.back();
+        todo.pop_back();
+        const Triangle3& t = T[k];
+        float a = 0.5f * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
+        sum = Vector3Add(sum, Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), a / 3));
+        area += a;
+        for (Vector3 v : {t.a, t.b, t.c})
+            for (int o : byVert[key(v)])
+                if (seen.insert(o).second) todo.push_back(o);
+    }
+    return area > 0 ? Vector3Scale(sum, 1 / area) : T[tri].a;
+}
+
+int bodyOfTri(const BuildResult& b, int tri) {
+    for (size_t i = 0; i < b.bodyTris.size(); i++)
+        if (tri >= (int)b.bodyTris[i].first && tri < (int)b.bodyTris[i].second) return b.bodyIds[i];
+    return 1;
 }
