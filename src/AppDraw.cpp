@@ -2273,7 +2273,7 @@ void App::drawToolbar() {
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Mirror);
         if (tool(61, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
-        if (tool(270, Icon::InsertStep, "STEP", "Insert STEP\nBring in parts from Fusion and other CAD programs\n(.step, .stp). Each solid becomes a body with its name\nand colour. How it was built is not in such a file.", false)) startStep();
+        if (listTool(270, Icon::InsertStep, "STEP file from another CAD", false)) startStep();
         groupEnd(g, "CREATE");
         g = groupStart();
         const Feature* selF = m_doc.find(m_selectedFeature);
@@ -2343,7 +2343,7 @@ void App::drawToolbar() {
         if (listTool(94, Icon::Picture, "Picture (PNG)", false, part)) exportPicture();
         if (listTool(95, Icon::Film, "Spinning picture (GIF)", false, part)) exportTurntable();
         if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.\nPick which bodies go in first.", m_exportOpen && m_exportFormat == 1, part)) openExportDialog(1);
-        if (tool(271, Icon::ExportStep, "STEP", "Export STEP\nFor Fusion and other CAD programs: flat faces and holes\nare real surfaces there, not triangles.\nPick which bodies go in first.", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
+        if (listTool(271, Icon::ExportStep, "STEP, for Fusion and other CAD", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
         groupEnd(g, "MAKE");
     } else if (m_designTab == 1) {
         // ASSEMBLE: joints between bodies, print-in-place parts, how the bodies fit
@@ -2476,7 +2476,7 @@ void App::drawToolbar() {
         groupEnd(g, "3D PRINT");
         g = groupStart();
         if (tool(271, Icon::ExportStep, "Export STEP", "Export STEP\nFor Fusion and other CAD programs: flat faces and holes\nare real surfaces there, not triangles.", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
-        if (tool(270, Icon::InsertStep, "Insert STEP", "Insert STEP\nBring in parts from Fusion and other CAD programs\n(.step, .stp). Each solid becomes a body.", false)) startStep();
+        if (tool(270, Icon::InsertStep, "Insert STEP", "Insert STEP\nBring in parts from Fusion and other CAD programs\n(.step, .stp). Each solid becomes a body with its name\nand colour. How it was built is not in such a file.", false)) startStep();
         groupEnd(g, "OTHER CAD");
         g = groupStart();
         if (tool(94, Icon::Picture, "Picture", "Picture (PNG)\nThe part as it is in view.", false, part)) exportPicture();
@@ -2858,7 +2858,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
         if (err && m_build.lostEdges.count(f.id)) {  // it lost a face or edge it was made on: a warning sign on the icon
             float wx = r.x + r.width - 7, wy = r.y + 1;

@@ -285,7 +285,7 @@ private:
     // STEP files (AppStep.cpp)
     void    startStep(const std::string& given = "");  // into the open design
     void    openStep(const std::string& path);         // as a new design in its own tab
-    bool    insertStep(const std::string& path);
+    bool    insertStep(const std::string& path, bool ownTab = false);
     bool    writeStep(const std::string& path, const std::set<int>& bodies, step::WriteReport& rep, std::string& error);
     void    exportStep(const std::string& path, const std::set<int>& bodies);
     void    startSplitScale(FeatureType type);

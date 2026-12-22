@@ -4,6 +4,27 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: STEP files
+
+Parts can now move between this program and **Fusion** (and FreeCAD, SolidWorks, Onshape...) as **STEP files**, both ways.
+
+- **Save as STEP**: MAKE > OTHER CAD, the list under MAKE in the SOLID tab, or right-click a body. Pick the bodies
+  first. Names and colours go along, sizes are in mm.
+- The file holds **real surfaces, not triangles**. Flat faces, holes, cylinders, cones, balls and rounded rims are exact, so
+  Fusion can measure a hole, put a sketch on a face or fillet an edge.
+- **Open a STEP file** with `Ctrl+O`, by dropping it on the window, or with MAKE > OTHER CAD > Insert STEP. Every solid
+  becomes a body, with its name, colour and place. Assemblies work, and inches are turned into mm.
+- An opened part remembers its round faces, also after you cut it, scale it or save the design. Saved as STEP again, they
+  are still round.
+
+**What is approximated**, and the program says so when it happens:
+
+- Inside this program an opened part is made of fine flat triangles (at most about 0.03 mm off).
+- Splines, ellipses and letters are saved as smooth free curves that follow the part very closely.
+- Threads, twists, coils and most lofts are saved as many small flat pieces. They look right, but Fusion can't treat them as
+  one curved face, and a part with thousands of them is slow to work with there.
+- A STEP file never holds the sketches and steps behind a part, so those don't come along either way.
+
 ## v1.21.0
 
 Your models now live in the program, with a home screen, projects and tabs, and it works and looks much more like Fusion.

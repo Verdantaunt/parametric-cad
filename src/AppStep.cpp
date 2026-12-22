@@ -26,14 +26,16 @@ void App::showNote(const std::string& title, const std::vector<std::string>& lin
     m_focusFrame = m_frame;
 }
 
-// Puts every solid of a STEP file into the open design, each as a body of its own, where the file has it.
-bool App::insertStep(const std::string& path) {
+// Puts every solid of a STEP file into the open design (or a new one in its own tab), each as a body of its own, where
+// the file has it.
+bool App::insertStep(const std::string& path, bool ownTab) {
     std::string data;
     if (!lib::readFile(path, data)) { message("Could not open " + path); return false; }
     std::vector<step::Solid> solids;
     step::ReadReport rep;
     std::string error;
     if (!step::read(data, solids, rep, error)) { message(error); return false; }
+    if (ownTab) { freshTab(); m_home = false; }  // not before now: a file that can't be read leaves no empty tab
     const size_t found = solids.size();
     if (found > kMaxSolids) solids.resize(kMaxSolids);
     const std::string file = lib::fileName(path);
@@ -43,7 +45,7 @@ bool App::insertStep(const std::string& path) {
     for (const step::Solid& s : solids) {
         Feature f = stepFeature(s, file);
         f.id   = m_doc.nextId++;
-        f.name = m_doc.newName(f.type);
+        f.name = "STEP" + m_doc.newName(f.type).substr(4);  // "Mesh3" -> "STEP3"
         f.body = body;
         if (!s.name.empty()) m_doc.bodyNames[body] = s.name;
         if (s.color.a) (body == 1 ? m_doc.color : m_doc.bodyColors[body]) = s.color;
@@ -79,9 +81,7 @@ void App::startStep(const std::string& given) {
 
 // Ctrl+O, a double-click or a file dropped on the home screen: a new design in its own tab
 void App::openStep(const std::string& path) {
-    freshTab();
-    if (!insertStep(path)) return;
-    m_home = false;
+    if (!insertStep(path, true)) return;
     m_suggestName = lib::stem(path);
     updateTitle();
 }
