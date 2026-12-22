@@ -314,10 +314,8 @@ Two examples are under **Examples** on the tab.
 - [x] v1.16: updates itself from GitHub releases
 - [x] v1.17: technical drawings: views with hidden lines, dimensions, title block, PDF and DXF
 - [x] v1.18: ASSEMBLE / SIMULATE / INSPECT / MAKE tabs, select in the 3D view, box select, right-click menu, export picks bodies, joints in the browser, mechanism examples
-- [x] v1.20: sketch solver: rules between shapes, driving dimensions, fully constrained colour
-- [x] v1.21: search commands (Ctrl+K), undo list
-- [x] v1.22: linked components (insert another design, updates when it changes)
-- [x] v1.23: variants / design table (S/M/L of one part, export them all)
+- [x] v1.19: sheet metal
+- [x] v1.20: sketch solver: rules between shapes, driving dimensions, fully constrained colour; search commands (Ctrl+K), undo list; linked components (insert another design, updates when it changes); variants / design table (S/M/L of one part, export them all)
 - [x] Stress study: fixed faces, force, PLA/PETG/ABS/steel, colour map and safety factor
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser

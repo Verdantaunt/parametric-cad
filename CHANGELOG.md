@@ -4,7 +4,11 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: flat interface
+## v1.20.0
+
+A big one: a new flat look, a real sketch solver, stress study, a render workspace, linked components, variants and command search with an undo list. Also tested on Windows before it was published.
+
+### New look: flatter, icon-only toolbar
 
 The whole program has a new look: flat, dark blue-grey, square corners and **only icons on the tool buttons**.
 
@@ -19,73 +23,7 @@ The whole program has a new look: flat, dark blue-grey, square corners and **onl
 - **Light theme** (half-moon button, top right) has the same flat look.
 - New typeface: IBM Plex Sans Condensed. Text you put on parts still uses Inter, so your designs don't change.
 
-## Unreleased: render workspace
-
-A new **RENDER** workspace (workspace menu top left, or **Render** on the MAKE tab) makes pictures of your part
-that look like the real thing.
-
-- **Material library.** Click a body, then a material: glossy or matte plastic, PLA print (you can see the
-  0.2 mm layer lines), rubber, car paint, white ceramic, brushed, polished or anodised aluminium, steel, chrome,
-  gold, copper, brass, oak (with grain) and glass. Plastics and paint use the body's own colour.
-  With no body picked the material goes on every body.
-- **Light.** Studio, Outdoor (blue sky and sun), Dark studio and White. The light shows up in shiny surfaces.
-  Sliders turn the light, raise it and make the shadows harder or softer; Brightness for the rest.
-- **Floor.** Catches the shadow, gets a soft dark patch where the part stands, and can reflect the part
-  (Soft or Mirror). Turn it off for a part floating in the environment.
-- **In-canvas render.** While nothing moves the view keeps getting smoother: softer shadows and clean edges.
-  Switch it off with **Refine** for the fastest view.
-- **Render PNG** (`R`): 1280x720 up to 3840x2160 (4K), or twice the size of the view; Draft, Good or Best quality.
-- Materials and the scene are saved in the design (old versions of the program just ignore them).
-
-## Next: stress study
-
-Will the part hold? **SIMULATE > Stress** works it out.
-
-- **Pick the faces that are held still** (screwed or glued down) and **the faces a force pushes on**. One click picks
-  a whole face, also a curved one like the inside of a hole. Click a picked face again to take it away.
-- **Force** in newtons (the panel shows it in kg too), pointing into the face, out of it, down, up, along X or along Z.
-- **Material:** PLA, PETG, ABS or steel.
-- The part turns into a **colour map** from blue to red, with the highest stress marked, and the panel shows the
-  **safety factor** (green: holds, orange: close, red: breaks), the highest stress and how far the part moves.
-- **Show bent shape** draws the part bent the way the force bends it (made bigger so you can see it).
-- It runs in the background (a progress bar, Stop button) and changing the force updates the numbers at once.
-- Behind it: linear finite elements on small cubes, checked against the textbook answer for a beam
-  (within 5%). Printed parts are weaker across their layers, so keep a safety factor of 2 or more.
-
-## v1.23.0
-
-- **Variants (design table).** In the Parameters panel, *Save values as new variant* stores the current
-  parameter values under a name (S, M, L... click the name to change it). Change the values, save again, and
-  you have a family of sizes of the same part. *Use* switches between them with one click and the part rebuilds.
-- *Export STL of every variant* writes one STL per variant in one go (`part_S.stl`, `part_M.stl`, ...).
-- The variant you are on is marked. Change a value by hand and *Update S with these values* stores it.
-- Hover *Use* to see what a variant sets. Variants are saved in the design. Renaming a parameter keeps its
-  values in every variant (and in sketch dimensions, which forgot to follow before).
-- The example *L plate held by sketch rules* now comes in S, M and L.
-
-## v1.22.0
-
-- **Linked components.** Insert another design (.pcad) into this one as a body: ASSEMBLE tab, *Component*
-  (or SOLID, CREATE list, *Insert design*). It stays linked: change and save the other design and the copy here
-  updates by itself, also while both are open. Use it for a bolt, a bracket or a motor mount that turns up in
-  several designs.
-- Components can hold components. A design that would hold itself is refused instead of hanging.
-- The link is kept as a path relative to your design, so moving the whole folder (or sending it to someone) keeps
-  it working. If the file is gone, the last copy stays and the panel says so.
-- Click the component in the timeline for *Update now*, *Open that design* and *Unlink (keep a copy)*. Move it
-  with Move or snap it with a joint like any other body.
-- For now the component comes in as one body in one colour, even if its design has several bodies.
-
-## v1.21.0
-
-- **Search commands.** Press `Ctrl+K` (or `S` when no sketch is open), or click the magnifier in the top bar, and
-  type part of a tool's name: *fillet*, *hinge*, *section*, *stl*... The list shows every tool that matches,
-  which tab it is on and its shortcut. `Enter` or a click runs it (it switches to the right tab for you).
-  Tools that can't be used right now are greyed out. In a sketch it finds the sketch tools.
-- **Undo list.** The small arrow next to Undo shows the last 20 changes by name ("Edit Sketch1", "Add Fillet2",
-  "Colours", "Parameters"...). Pick one to undo it and everything after it in one go; `Ctrl+Y` brings them back.
-
-## v1.20.0
+### Sketch solver
 
 Sketches now work like in real CAD: rules between shapes, dimensions that drive the geometry, and a colour that
 tells you when a sketch is fully defined.
@@ -114,14 +52,81 @@ tells you when a sketch is fully defined.
   parameters and the whole plate, holes included, follows.
 - The old X/Y position dimension is still there: CONSTRAIN list > *Position*. *Import* and *Project* moved into the
   CREATE list so the ribbon still fits on a 1280 pixel wide screen.
-## v1.19.1
+
+### Stress study
+
+Will the part hold? **SIMULATE > Stress** works it out.
+
+- **Pick the faces that are held still** (screwed or glued down) and **the faces a force pushes on**. One click picks
+  a whole face, also a curved one like the inside of a hole. Click a picked face again to take it away.
+- **Force** in newtons (the panel shows it in kg too), pointing into the face, out of it, down, up, along X or along Z.
+- **Material:** PLA, PETG, ABS or steel.
+- The part turns into a **colour map** from blue to red, with the highest stress marked, and the panel shows the
+  **safety factor** (green: holds, orange: close, red: breaks), the highest stress and how far the part moves.
+- **Show bent shape** draws the part bent the way the force bends it (made bigger so you can see it).
+- It runs in the background (a progress bar, Stop button) and changing the force updates the numbers at once.
+- Behind it: linear finite elements on small cubes, checked against the textbook answer for a beam
+  (within 5%). Printed parts are weaker across their layers, so keep a safety factor of 2 or more.
+
+### Render workspace
+
+A new **RENDER** workspace (workspace menu top left, or **Render** on the MAKE tab) makes pictures of your part
+that look like the real thing.
+
+- **Material library.** Click a body, then a material: glossy or matte plastic, PLA print (you can see the
+  0.2 mm layer lines), rubber, car paint, white ceramic, brushed, polished or anodised aluminium, steel, chrome,
+  gold, copper, brass, oak (with grain) and glass. Plastics and paint use the body's own colour.
+  With no body picked the material goes on every body.
+- **Light.** Studio, Outdoor (blue sky and sun), Dark studio and White. The light shows up in shiny surfaces.
+  Sliders turn the light, raise it and make the shadows harder or softer; Brightness for the rest.
+- **Floor.** Catches the shadow, gets a soft dark patch where the part stands, and can reflect the part
+  (Soft or Mirror). Turn it off for a part floating in the environment.
+- **In-canvas render.** While nothing moves the view keeps getting smoother: softer shadows and clean edges.
+  Switch it off with **Refine** for the fastest view.
+- **Render PNG** (`R`): 1280x720 up to 3840x2160 (4K), or twice the size of the view; Draft, Good or Best quality.
+- Materials and the scene are saved in the design (old versions of the program just ignore them).
+
+### Linked components
+
+- **Linked components.** Insert another design (.pcad) into this one as a body: ASSEMBLE tab, *Component*
+  (or SOLID, CREATE list, *Insert design*). It stays linked: change and save the other design and the copy here
+  updates by itself, also while both are open. Use it for a bolt, a bracket or a motor mount that turns up in
+  several designs.
+- Components can hold components. A design that would hold itself is refused instead of hanging.
+- The link is kept as a path relative to your design, so moving the whole folder (or sending it to someone) keeps
+  it working. If the file is gone, the last copy stays and the panel says so.
+- Click the component in the timeline for *Update now*, *Open that design* and *Unlink (keep a copy)*. Move it
+  with Move or snap it with a joint like any other body.
+- For now the component comes in as one body in one colour, even if its design has several bodies.
+
+### Variants (design table)
+
+- **Variants (design table).** In the Parameters panel, *Save values as new variant* stores the current
+  parameter values under a name (S, M, L... click the name to change it). Change the values, save again, and
+  you have a family of sizes of the same part. *Use* switches between them with one click and the part rebuilds.
+- *Export STL of every variant* writes one STL per variant in one go (`part_S.stl`, `part_M.stl`, ...).
+- The variant you are on is marked. Change a value by hand and *Update S with these values* stores it.
+- Hover *Use* to see what a variant sets. Variants are saved in the design. Renaming a parameter keeps its
+  values in every variant (and in sketch dimensions, which forgot to follow before).
+- The example *L plate held by sketch rules* now comes in S, M and L.
+
+### Command search, undo list
+
+- **Search commands.** Press `Ctrl+K` (or `S` when no sketch is open), or click the magnifier in the top bar, and
+  type part of a tool's name: *fillet*, *hinge*, *section*, *stl*... The list shows every tool that matches,
+  which tab it is on and its shortcut. `Enter` or a click runs it (it switches to the right tab for you).
+  Tools that can't be used right now are greyed out. In a sketch it finds the sketch tools.
+- **Undo list.** The small arrow next to Undo shows the last 20 changes by name ("Edit Sketch1", "Add Fillet2",
+  "Colours", "Parameters"...). Pick one to undo it and everything after it in one go; `Ctrl+Y` brings them back.
+
+### Tested on Windows
 
 - Every release is now tested on a real Windows PC before it is published: the self-check runs there, and the
   program has to open, build an example and save a screenshot. Crashes that only happen on Windows are caught
   before you download.
 - `ParametricCAD.exe --check > out.txt` now writes the self-check results to the file instead of the console.
 
-## Unreleased: sheet metal
+## v1.19.0
 
 A new **SHEET METAL** tab for bent parts made from flat sheet.
 
