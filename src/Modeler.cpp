@@ -1,4 +1,5 @@
 #include "Modeler.h"
+#include "Shell.h"
 #include "FaceRefs.h"
 #include "MeshImport.h"
 #include "Motion.h"
@@ -1505,8 +1506,7 @@ BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* mem
 
 int g_previewShell = -1;
 
-// The hollow to cut out of `part` for a shell. Shrinking a whole part (Minkowski difference with a
-// ball) takes seconds on bigger parts, so the last few results are kept and reused while the part
+// The hollow to cut out of `part` for a shell. Shrinking a whole part takes seconds on bigger parts, so the last few results are kept and reused while the part
 // in front of the shell stays the same.
 static Manifold shellCutter(const Manifold& part, float wall, const std::vector<EdgeRef>& faces, int segs, std::string& error) {
     struct Entry {
@@ -1523,7 +1523,7 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
         if (c.key == key) return c.cut;
 
     // The inside is the part shrunk by the wall thickness.
-    Manifold inner = part.MinkowskiDifference(Manifold::Sphere(wall, segs));
+    Manifold inner = shrinkPart(part, wall, segs);
     if (inner.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
     // Open faces: push the inside out through each picked face, so the face is removed.
     manifold::vec3 diag = bb.max - bb.min;
@@ -1533,12 +1533,7 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
         Vector3 n = face.n1;
         if (Vector3Length(n) < 0.5f) continue;
         n = Vector3Normalize(n);
-        // a thin rod along n, swept over the inside
-        Vector3 x = std::fabs(n.x) < 0.9f ? Vector3{1, 0, 0} : Vector3{0, 1, 0};
-        x = Vector3Normalize(Vector3CrossProduct(x, n));
-        Vector3 y = Vector3CrossProduct(n, x);
-        Manifold rod = Manifold::Cylinder(reach, wall * 0.01, wall * 0.01, 4).Transform(frame(x, y, n, Vector3{0, 0, 0}));
-        cuts.push_back(inner.MinkowskiSum(rod));
+        cuts.push_back(sweepOut(inner, manifold::vec3(n.x, n.y, n.z), reach, wall * 0.01));
     }
     Manifold cut = Manifold::BatchBoolean(cuts, manifold::OpType::Add);
     cache.push_back({key, cut});

@@ -193,6 +193,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--study")) m_studyOpen = true;  // screenshots: the motion study panel
         else if (!std::strcmp(argv[i], "--joint") && i + 2 < argc) { m_scriptJoint = std::atoi(argv[i + 1]); m_scriptJointValue = (float)std::atof(argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
+        else if (!std::strcmp(argv[i], "--monkey") && i + 2 < argc) { m_monkeyDice.seed((unsigned)std::atoi(argv[++i])); m_monkeyCount = std::atoi(argv[++i]); }  // tests: random clicks
         else if (!std::strcmp(argv[i], "--bench")) m_bench = true;  // tests: print how long rebuilding, picking and drawing take
         else if (!std::strcmp(argv[i], "--drawing")) m_drawingWs = true;  // start in the DRAWING workspace
         else if (!std::strcmp(argv[i], "--render")) m_renderWs = true;    // start in the RENDER workspace
@@ -226,6 +227,7 @@ App::App(int argc, char** argv) {
     m_tabs.resize(1);
     m_tabs[0].id = m_nextTabId++;
     // Only a normal start (no test flags) keeps an autosave copy, and only if it isn't switched off in Settings
+    if (libraryArg.empty()) m_monkeyCount = 0;  // it saves and deletes: never in the real library
     m_autosaveAllowed = forceAutosave || argc == 1 + (int)openPaths.size();
     m_autosaveOn = m_autosaveAllowed && (m_autosaveMinutes > 0 || forceAutosave);
     if (forceAutosave && m_autosaveMinutes <= 0) m_autosaveMinutes = 1;
@@ -396,6 +398,8 @@ void App::run() {
             setCanvas(m_scriptCanvas);
             m_scriptCanvas.clear();
         }
+        if (m_monkeyCount > 0 && m_frame > 2) monkeyStep();
+        if (m_monkeyCount > 0 && m_frame == 2) monkeyStart();
         frame();
         m_frame++;
         if (m_bench && m_frame == 3) { runBench(); break; }
@@ -971,8 +975,10 @@ void App::rebuild() {
         Document upTo = m_doc;
         for (size_t i = m_rollback; i < upTo.features.size(); i++) upTo.features[i].suppressed = true;
         next = buildModel(upTo, m_buildMemory.get());
+        if (m_monkeyCount > 0 && m_buildCount % 4 == 0) monkeyCompare(upTo, next);
     } else {
         next = buildModel(m_doc, m_buildMemory.get());
+        if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && g_previewShell < 0) monkeyCompare(m_doc, next);
     }
     std::vector<PartMesh> meshes = keepMeshes(next);
     m_build = std::move(next);
@@ -3991,6 +3997,8 @@ void App::frame() {
     ui::setViewShift(kDataW / 2.0f);
     m_chars.clear();
     for (int ch = GetCharPressed(); ch != 0; ch = GetCharPressed()) m_chars.push_back(ch);
+    m_chars.insert(m_chars.end(), m_monkeyChars.begin(), m_monkeyChars.end());
+    m_monkeyChars.clear();
     m_mouseUsed = false;
 
     // If something we were editing vanished (undo, delete), go back to normal.

@@ -23,6 +23,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <deque>
+#include <random>
 #include <map>
 #include <memory>
 #include <set>
@@ -971,6 +973,17 @@ private:
     int   m_sliderParam = -1;      // parameter whose slider is being dragged
     float m_sliderLo = 0, m_sliderHi = 0;
     std::string m_scriptExport;
+    // --monkey: random clicks and keys for testing (Monkey.cpp)
+    void monkeyStart();
+    void monkeyStep();
+    void monkeyKey(int key, int with = 0);
+    void monkeyProblem(const std::string& what);
+    void monkeyCompare(const Document& doc, const BuildResult& quick);
+    int  m_monkeyCount = 0, m_monkeyDone = 0, m_monkeyBad = 0;
+    std::mt19937 m_monkeyDice;
+    double m_monkeyTime = 0;
+    std::deque<std::function<void()>> m_monkeyTodo;
+    std::vector<int> m_monkeyChars;
     bool        m_bench = false;        // --bench: time the slow parts on the open design, print them and quit
     void        runBench();
 };
