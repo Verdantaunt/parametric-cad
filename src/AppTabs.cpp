@@ -175,7 +175,10 @@ void App::loadTab(int i) {
     m_loftFirstSketch = m_loftFirstShape = m_relShape = m_dimFirstShape = -1;
     m_loftAdding = m_newPipe = false;
     m_rulePicks.clear();
-    m_selRule = m_hoverRule = -1;
+    m_selRule = m_hoverRule = m_labelDrag = m_editRule = -1;
+    m_dragging = m_newConstruction = false;
+    m_hoverPart = {};
+    clearAids();
     m_freedomKey = 0;
     m_freedomSketch = -1;
     m_dwgSel = m_dwgHover = m_dwgDrag = {};

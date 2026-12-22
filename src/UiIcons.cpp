@@ -223,6 +223,17 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
     case Icon::Circle3:
         f.ring(12, 12, 8.6f, 10.4f, 0, 360, f.blue()); f.square(12, 2.5f, f.greyTop()); f.square(3.8f, 16.8f, f.greyTop());
         f.square(20.2f, 16.8f, f.greyTop()); return true;
+    case Icon::Rect3:
+        f.stroke({{2.5f, 14}, {13, 3.5f}, {21.5f, 10}, {11, 20.5f}}, f.blue(), 1.8f, true); f.square(2.5f, 14, f.greyTop());
+        f.square(13, 3.5f, f.greyTop()); f.square(21.5f, 10, f.greyTop()); return true;
+    case Icon::Circle2:
+        f.ring(12, 12, 7.6f, 9.4f, 0, 360, f.blue()); f.stroke({{3.5f, 12}, {20.5f, 12}}, f.orange(), 1.2f); f.square(3.5f, 12, f.greyTop());
+        f.square(20.5f, 12, f.greyTop()); return true;
+    case Icon::ArcCentre: {
+        auto a = f.arcPts(6, 19, 14, -88, -4); f.stroke(a, f.blue(), 1.8f); f.stroke({{a[0].x, a[0].y}, {6, 19}, {a.back().x, a.back().y}}, f.orange(), 1.0f);
+        f.square(6, 19, f.greyTop()); f.square(a[0].x, a[0].y, f.greyTop()); f.square(a.back().x, a.back().y, f.greyTop()); return true; }
+    case Icon::Collinear:
+        f.stroke({{2, 21}, {9.5f, 13.8f}}, f.blue(), 2.4f); f.stroke({{14.5f, 9}, {22, 1.8f}}, f.blue(), 2.4f); f.dot(12, 11.4f, 1.3f, f.orange()); return true;
     case Icon::CenterRect:
         f.stroke({{3.5f, 6}, {20.5f, 6}, {20.5f, 18}, {3.5f, 18}}, f.blue(), 1.8f, true); f.square(12, 12, f.greyTop());
         f.square(20.5f, 6, f.greyTop()); return true;

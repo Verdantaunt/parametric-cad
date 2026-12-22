@@ -81,7 +81,15 @@ Change any number later and everything after it rebuilds.
 | Select | `Esc` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
 | Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). **=** and **//** make two lines equal or parallel: click it on one line, then on the other. **T** makes an arc flow smoothly from the segment before it. Typed lengths and flat/upright lines become rules automatically while you draw. |
 
-`Enter` or `Esc` (with nothing selected) finishes the sketch.
+| Dimension | `D` | Click a line, a circle or two things, move to where the number should be, click, type. Above or beside two points gives the width or the height. Drag a number to move it, click it to change it, right-click it for more. |
+
+**While you draw** the mouse snaps to ends, middles, centres, crossings and curves (hold `Ctrl` to draw freely). Dashed lines show
+what a point lines up with, and a small yellow mark shows the rule the line gets: flat, upright, square, parallel, tangent or joined.
+Press on the last point of a line and pull to go on with an arc. `Ctrl+Z` takes back one point.
+**To change a sketch**, drag a point, a line or the edge of a circle: everything joined to it follows, and dimensions hold.
+Blue lines can still move, white (dark in the light theme) ones are fully decided.
+
+`Enter` or the green tick finishes the sketch. `Esc` only steps back: it stops the tool, then clears what is selected.
 
 **2. Make it solid**
 

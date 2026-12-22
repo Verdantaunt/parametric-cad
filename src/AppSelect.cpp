@@ -32,7 +32,7 @@ int App::pickBody() const {
         Vector3 e = Vector3Transform(Vector3Add(ray.position, ray.direction), inv);
         Ray r = {o, Vector3Normalize(Vector3Subtract(e, o))};
         PickFilter seen;
-        if (m_section)  // the cut-away half can't be clicked
+        if (sectionOn())  // the cut-away half can't be clicked
             seen = [pl = sectionPlane(), pose](int, Vector3 p) {
                 p = Vector3Transform(p, pose);
                 return p.x * pl.x + p.y * pl.y + p.z * pl.z <= pl.w + 1e-4f;
@@ -164,6 +164,18 @@ void App::openContextMenu() {
                 hidden(!m_hiddenBodies.empty(), "Every body is showing already.");
     if (m_mode == Mode::Sketch) {
         bool any = m_selectedShape >= 0 || !m_selShapes.empty();
+        const Feature* sk = m_doc.find(m_sketchId);
+        if (m_hoverRule >= 0) { m_selRule = m_hoverRule; m_selectedShape = -1; m_selShapes.clear(); any = false; }  // the click was on it
+        else if (any) m_selRule = -1;
+        if (sk && m_selRule >= 0) {
+            const SketchRule* r = m_selRule < (int)sk->rules.size() ? &sk->rules[m_selRule] : nullptr;
+            if (r && ruleHasValue(r->type)) {
+                item(5060, Icon::Dimension, "Change the value", "", Avail(!r->driven, "It only shows a measure. Let it steer first."));
+                item(5061, Icon::Measure, r->driven ? "Let it steer the sketch" : "Only show the measure", "", {}, r->driven);
+                if (r->type == RuleType::Diameter || r->type == RuleType::Radius) item(5062, Icon::Circle, r->type == RuleType::Diameter ? "Show as radius" : "Show as diameter");
+            }
+            item(5063, Icon::Delete, "Delete", "Del");
+        }
         int n = (int)m_selShapes.size();
         if (any) {
             item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
@@ -239,6 +251,7 @@ void App::runContextPick(int id) {
     case 5042: offsetSelectedShape(); break;
     case 5043: startSketchMirror(); break;
     case 5044: toggleConstruction(); break;
+    case 5060: case 5061: case 5062: case 5063: ruleMenuPick(id); break;
     case 5045: finishSketch(); break;
     case 5046: if (Feature* sk = currentSketch()) lookAt(sk->plane); break;
     case 5047:

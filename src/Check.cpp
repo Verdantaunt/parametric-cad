@@ -7,6 +7,7 @@
 #include "ImageTrace.h"
 #include "Geometry.h"
 #include "SketchEdit.h"
+#include "SketchSnap.h"
 #include "SketchSolver.h"
 #include "DxfIO.h"
 #include "TextOutline.h"
@@ -2443,6 +2444,105 @@ int checkVersionHistory() {
 
 }  // namespace
 
+// Help while sketching: snapping, rules made while drawing, dimensions that only show, dragging several things, trims
+int checkSketchAids() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto near2 = [](Vector2 a, Vector2 b) { return Vector2Distance(a, b) < 1e-2f; };
+    auto line = [](int id, std::vector<Vector2> p) {
+        Shape l; l.id = id; l.type = ShapeType::Polyline; l.pts = p; l.bulges.assign(p.size(), 0);
+        return l;
+    };
+    auto rule = [](RuleType t, std::vector<SketchRef> refs, float v = 0) {
+        SketchRule r; r.type = t; r.refs = refs; r.value = v;
+        return r;
+    };
+    auto kind = [](const LineAim& a, RuleType t) {
+        for (const SketchRule& r : a.rules) if (r.type == t) return true;
+        return false;
+    };
+    Shape c; c.id = 2; c.type = ShapeType::Circle; c.pos = {50, 20}; c.diameter = 20;
+    Feature sk; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+    sk.shapes = {line(1, {{0, 0}, {40, 0}}), c};
+    // what the mouse snaps to
+    want(snapToSketch(sk, {39.6f, 0.3f}, 1).kind == SnapHit::Point, "an end wins over the line");
+    want(snapToSketch(sk, {20.3f, 0.3f}, 1).kind == SnapHit::Middle, "the middle of a line");
+    want(snapToSketch(sk, {49.7f, 20.2f}, 1).kind == SnapHit::Centre || snapToSketch(sk, {49.7f, 20.2f}, 1).kind == SnapHit::Point, "the centre of a circle");
+    SnapHit h = snapToSketch(sk, {50 + 7.3f, 20 + 7.0f}, 1);
+    want(h.kind == SnapHit::Curve && std::fabs(Vector2Distance(h.pos, c.pos) - 10) < 1e-3f, "anywhere on a circle");
+    want(snapToSketch(sk, {20, 10}, 1).kind == SnapHit::None, "nothing in empty space");
+    // what a new line lines up with
+    LineAim a = aimLine(sk, {{100, 100}}, {}, {130, 100.4f}, 1, 0, {});
+    want(kind(a, RuleType::Horizontal) && std::fabs(a.to.y - 100) < 1e-4f, "a nearly flat line becomes flat");
+    a = aimLine(sk, {{100, 100}, {120, 110}}, {0}, {115.1f, 120}, 1, 0, {});
+    want(kind(a, RuleType::Perpendicular), "square to the line before it");
+    // a line that starts at the end of another holds on to it
+    {
+        Feature f = sk;
+        f.shapes.push_back(line(3, {{40, 0}, {40, 30}}));
+        SnapHit at = snapToSketch(sk, {40, 0}, 1);
+        want(joinShape(f, 3, {at}, {rule(RuleType::Vertical, {{kNewShape, RefKind::Line, 0}})}) == 2 && f.rules.size() == 2, "joined and upright");
+        for (const SketchRule& r : f.rules) for (const SketchRef& e : r.refs) want(e.shape != kNewShape, "the new shape's number is filled in");
+        want(connectedShapes(f, 1).size() == 2, "the two are one chain");
+        solveSketchRules(f, 1, 1, {60, 5});
+        want(near2(f.shapes[0].pts[1], f.shapes[2].pts[0]), "dragging one end takes the other along");
+        // a rule that is so already, and one that can't be
+        want(addSketchRule(f, rule(RuleType::Vertical, {{3, RefKind::Line, 0}})) == RuleFit::Redundant, "the same rule twice is seen");
+        want(addSketchRule(f, rule(RuleType::Distance, {{3, RefKind::Line, 0}}, 30)) == RuleFit::Good, "a length is new");
+        want(addSketchRule(f, rule(RuleType::Distance, {{3, RefKind::Line, 0}}, 35)) != RuleFit::Good, "a second length is not taken");
+        // a dimension that only shows
+        SketchRule d = rule(RuleType::Distance, {{1, RefKind::Line, 0}});
+        d.driven = true;
+        f.rules.push_back(d);
+        Document doc;
+        f.id = doc.nextId++;
+        f.shapes[0].pts[0] = {f.shapes[0].pts[1].x - 24, f.shapes[0].pts[1].y};
+        doc.features = {f};
+        Document back;
+        std::string err;
+        want(loadDocument(saveDocument(doc), back, err) && back.features[0].rules.back().driven, "saved and opened again");
+        applyParameters(back);
+        want(std::fabs(back.features[0].rules.back().value - 24) < 1e-2f, "it measures, and doesn't steer");
+    }
+    // two lines on one line
+    {
+        Feature f = sk;
+        f.shapes = {line(1, {{0, 0}, {40, 0}}), line(2, {{50, 4}, {80, 9}})};
+        f.rules = {rule(RuleType::Fix, {{1, RefKind::Point, 0}}), rule(RuleType::Horizontal, {{1, RefKind::Line, 0}})};
+        want(addSketchRule(f, rule(RuleType::Collinear, {{1, RefKind::Line, 0}, {2, RefKind::Line, 0}})) == RuleFit::Good, "collinear can be added");
+        want(std::fabs(f.shapes[1].pts[0].y - f.shapes[0].pts[0].y) < 1e-3f && std::fabs(f.shapes[1].pts[1].y - f.shapes[0].pts[0].y) < 1e-3f, "collinear holds");
+    }
+    // where the number is put decides what is measured
+    {
+        Feature f = sk;
+        f.shapes = {line(1, {{0, 0}, {30, 40}})};
+        SketchRule r = rule(RuleType::Distance, {{1, RefKind::Point, 0}, {1, RefKind::Point, 1}});
+        SketchRule flat = r, up = r, across = r;
+        placeDimension(f, flat, {15, 60});
+        placeDimension(f, up, {55, 20});
+        placeDimension(f, across, {7, 28});
+        want(std::fabs(ruleShown(f, flat) - 30) < 1e-3f, "number above: the width");
+        want(std::fabs(ruleShown(f, up) - 40) < 1e-3f, "number beside: the height");
+        want(std::fabs(ruleShown(f, across) - 50) < 1e-3f, "number next to the line: straight across");
+        want(pictureOf(f, flat, 5).ok && near2(pictureOf(f, flat, 5).label, {15, 60}), "the number stays where it was put");
+    }
+    // dragging a side of a rectangle: only that side moves
+    {
+        Feature f = sk;
+        f.shapes = {line(1, {{0, 0}, {40, 0}, {40, 20}, {0, 20}})};
+        f.shapes[0].closed = true;
+        auto L = [](int i) { return SketchRef{1, RefKind::Line, i}; };
+        f.rules = {rule(RuleType::Horizontal, {L(0)}), rule(RuleType::Vertical, {L(1)}), rule(RuleType::Horizontal, {L(2)}), rule(RuleType::Vertical, {L(3)})};
+        std::vector<SketchPull> pulls = {{{1, RefKind::Point, 1}, {55, 0}}, {{1, RefKind::Point, 2}, {55, 20}}, {{1, RefKind::Point, 0}, {0, 0}, true}, {{1, RefKind::Point, 3}, {0, 20}, true}};
+        solveSketchRules(f, pulls);
+        want(near2(f.shapes[0].pts[1], {55, 0}) && near2(f.shapes[0].pts[2], {55, 20}) && near2(f.shapes[0].pts[0], {0, 0}), "the side follows, the rest stays");
+    }
+    std::printf("%s %-24s", bad.empty() ? "ok  " : "FAIL", "sketch-aids");
+    if (bad.empty()) std::printf(" snapping, rules while drawing, dimensions, dragging\n");
+    else { std::printf("\n"); for (const std::string& b : bad) std::printf("       - %s\n", b.c_str()); }
+    return bad.empty() ? 0 : 1;
+}
+
 // Sketch solver: rules between shapes (coincident, perpendicular, tangent, distances with formulas),
 // dragging, degrees of freedom, conflicts, saving
 int checkSketchSolver() {
@@ -2944,6 +3044,7 @@ int runCheck(int argc, char** argv) {
     failures += checkTwist();
     failures += checkAngleRule();
     failures += checkSketchSolver();
+    failures += checkSketchAids();
     failures += checkComponents();
     failures += checkVariants();
     failures += checkEndScale();

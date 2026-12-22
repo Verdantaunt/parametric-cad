@@ -1149,6 +1149,7 @@ std::string applyParameters(Document& doc) {
         if (f.type == FeatureType::Sketch && !f.rules.empty()) {
             for (SketchRule& r : f.rules) apply(r.exprs, "value", r.value);
             if (!solveSketchRules(f) && first.empty()) first = f.name + ": its rules can't all be met";
+            measureDriven(f);
         }
     }
     return first;
@@ -1283,6 +1284,7 @@ std::string saveDocument(const Document& doc) {
                     if (r.type == RuleType::Fix) jr["at"] = vec2(r.at);
                     if (!r.exprs.empty()) jr["e"] = r.exprs;
                     if (r.labelOffset.x != 0 || r.labelOffset.y != 0) jr["lo"] = vec2(r.labelOffset);
+                    if (r.driven) jr["d"] = true;
                     rs.push_back(jr);
                 }
                 jf["rules"] = rs;
@@ -1659,6 +1661,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                         if (jr.contains("at")) r.at = toVec2(jr.at("at"));
                         if (jr.contains("e")) r.exprs = jr.at("e").get<std::map<std::string, std::string>>();
                         if (jr.contains("lo")) r.labelOffset = toVec2(jr.at("lo"));
+                        r.driven = jr.value("d", false);
                         f.rules.push_back(r);
                     }
                 for (const json& js : jf.at("shapes")) {
