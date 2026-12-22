@@ -523,6 +523,56 @@ void App::drawPartDrag() const {
 // ---------------------------------------------------------------------------
 // Joints: where they take hold, and the part shown where it will go
 // ---------------------------------------------------------------------------
+// Pointing at a round wall (a hole, a shaft) means the round edge at its end: the flat face there, held on to in the
+// middle of that edge. Sets m_hoverFace and gives the middle of the edge piece, or false when the wall isn't round.
+bool App::roundWall(Vector3& on) {
+    const auto& T = m_edgeBuild.tris;
+    std::vector<int> wall;
+    flatFaceLoops(m_edgeBuild, m_hoverFace, nullptr, &wall);
+    if (wall.empty() || wall.size() > 12) return false;
+    const std::set<int> mine(wall.begin(), wall.end());
+    const Vector3 n = T[m_hoverFace].normal;
+    auto same = [](Vector3 a, Vector3 b) { return Vector3Distance(a, b) < 1e-3f; };
+    bool curved = false, inside = false;
+    struct End { int tri; Vector3 a, b; };
+    std::vector<End> ends;
+    size_t first = 0, last = T.size();
+    for (auto [from, to] : m_edgeBuild.bodyTris) if ((size_t)m_hoverFace >= from && (size_t)m_hoverFace < to) { first = from; last = to; }
+    for (size_t k = first; k < last; k++) {
+        if (mine.count((int)k)) continue;
+        const Vector3 v[3] = {T[k].a, T[k].b, T[k].c};
+        for (int w : wall) {
+            const Vector3 u[3] = {T[w].a, T[w].b, T[w].c};
+            std::vector<Vector3> shared;
+            Vector3 other{0, 0, 0};
+            for (Vector3 p : v) {
+                bool in = false;
+                for (Vector3 q : u) in = in || same(p, q);
+                if (in) shared.push_back(p); else other = p;
+            }
+            if (shared.size() != 2) continue;
+            const float turn = Vector3DotProduct(T[k].normal, n);
+            if (turn > 0.8f && turn < 0.99999f) {
+                curved = true;
+                inside = inside || Vector3DotProduct(Vector3Subtract(other, shared[0]), n) > 1e-4f;
+            } else if (std::fabs(turn) < 0.05f) ends.push_back({(int)k, shared[0], shared[1]});
+        }
+    }
+    if (!curved || ends.empty()) return false;
+    const Camera& cam = m_orbit.camera();
+    const Vector2 mouse = GetMousePosition();
+    float best = 1e30f;
+    int at = -1;
+    for (const End& e : ends) {
+        Vector3 mid = Vector3Scale(Vector3Add(e.a, e.b), 0.5f);
+        float d = Vector2Distance(ui::toScreen(mid, cam), mouse);
+        if (inside && Vector3DotProduct(T[e.tri].normal, Vector3Subtract(cam.position, mid)) < 0) d += 1e5f;  // looking into a hole: its near end
+        if (d < best) { best = d; at = e.tri; on = mid; }
+    }
+    m_hoverFace = at;
+    return true;
+}
+
 void App::updateFacePoints() {
     if (!editingJoint() || pickingHinge()) { m_facePoints.clear(); m_facePointTris.clear(); m_facePointSel = -1; return; }
     const auto& T = m_edgeBuild.tris;
@@ -550,6 +600,9 @@ void App::updateFacePoints() {
             return;
         }
     if (m_hoverFace < 0) { m_facePoints.clear(); m_facePointTris.clear(); m_facePointSel = -1; return; }
+    Vector3 rim;
+    const bool round = !same && roundWall(rim);
+    same = same || (round && std::find(m_facePointTris.begin(), m_facePointTris.end(), m_hoverFace) != m_facePointTris.end());
     if (!same) {
         m_facePointTris.clear();
         flatFaceLoops(m_edgeBuild, m_hoverFace, nullptr, &m_facePointTris);
@@ -558,6 +611,16 @@ void App::updateFacePoints() {
         for (int t : m_facePointTris) face.push_back({T[t].a, T[t].b, T[t].c});
         m_facePoints = facePoints(face, T[m_hoverFace].normal);
         m_facePointCentre = faceCentre(m_edgeBuild, m_hoverFace);
+    }
+    if (round) {  // the round edge it ends in
+        m_facePointSel = -1;
+        float best = 0.2f;
+        for (size_t k = 0; k < m_facePoints.size(); k++) {
+            if (m_facePoints[k].kind != 1) continue;
+            float off = std::fabs(Vector3Distance(m_facePoints[k].at, rim) - m_facePoints[k].radius);
+            if (off < best) { best = off; m_facePointSel = (int)k; }
+        }
+        return;
     }
     m_facePointSel = nearest(false);
     if (m_facePointSel >= 0 && Vector2Distance(ui::toScreen(m_facePointCentre, cam), mouse) < Vector2Distance(ui::toScreen(m_facePoints[m_facePointSel].at, cam), mouse))
@@ -584,18 +647,23 @@ bool App::jointPick(EdgeRef& face, JointSnap& snap, int& body) const {
     return true;
 }
 
+void App::repickJoint(Feature& f) {
+    f.edges.clear();
+    f.snaps[0] = f.snaps[1] = {};
+    f.hingeA = f.hingeB = {0, 0, 0};
+    f.offX = f.offY = 0;
+    f.exprs.erase("offX");
+    f.exprs.erase("offY");
+    f.sourceId = -1;
+    m_dirty = true;
+    rebuild();
+}
+
 // The next face of a joint. Which of the two parts moves doesn't depend on the order of the clicks alone: one that
 // is locked, or already sits on something, stays. Returns why the face can't be used, or "".
 std::string App::addJointFace(Feature& f, EdgeRef face, JointSnap snap, int body, bool* swapped) const {
     if (swapped) *swapped = false;
-    if (f.edges.size() >= 2) {  // a third click starts over
-        f.edges.clear();
-        f.hingeA = f.hingeB = {0, 0, 0};
-        f.offX = f.offY = 0;
-        f.exprs.erase("offX");
-        f.exprs.erase("offY");
-        f.sourceId = -1;
-    }
+    if (f.edges.size() >= 2) return "Both faces are picked. Press Pick the faces again in the panel to change them.";
     if (f.edges.empty()) {
         f.body = body;
         f.edges = {face};

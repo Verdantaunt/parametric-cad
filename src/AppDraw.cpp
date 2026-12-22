@@ -755,7 +755,7 @@ void App::drawPart() const {
         if (m_mode == Mode::Sketch) c = bc.a ? Fade(bc, 0.85f) : col::partSketch;
         bool selected = m_mode == Mode::Model && m_selBodies.count(id);
         if (selected) c = ColorLerp(c, kSelectBlue, 0.6f);                       // picked: clearly blue
-        else if (m_mode == Mode::Model && id == m_hoverBody) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
+        else if (m_mode == Mode::Model && id == m_hoverBody && !m_partDrag.live) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
         if (m_partDrag.live && std::find(m_partDrag.hits.begin(), m_partDrag.hits.end(), id) != m_partDrag.hits.end()) c = ColorLerp(c, Color{230, 60, 45, 255}, 0.6f);  // what is dragged runs into it
         if (inBrowser(id)) c = ColorLerp(c, WHITE, 0.5f);  // under the mouse in the browser
         if (m_xray) c = Fade(c, 0.22f);
@@ -2792,7 +2792,7 @@ void App::drawTimeline() {
     // `id`: the component's number, 0 = one that lies inside an inserted design. Returns whether it is folded out.
     auto groupRow = [&](int depth, const std::string& key, int id, const std::string& label, const std::vector<int>& bodies) {
         auto it = m_browserFolded.find(key);
-        const bool folded = it != m_browserFolded.end() ? it->second : bodies.size() > 1 || id == 0;
+        const bool folded = it != m_browserFolded.end() ? it->second : bodies.size() < 2 || id == 0 || m_doc.components.size() > 8;
         bool shown = false, selected = !bodies.empty();
         for (int b : bodies) { shown = shown || !m_hiddenBodies.count(b); selected = selected && m_selBodies.count(b); }
         const Component* c = m_doc.component(id);
@@ -3490,12 +3490,13 @@ void App::drawPropertiesBody(float x) {
         }
         if (f->type == FeatureType::Joint) {
             bool hingeSet = Vector3Distance(f->hingeA, f->hingeB) > 1e-4f;
-            std::string step = f->edges.empty() ? "1. Click a flat face of the part to move. Near a dot it holds on to that hole, corner or edge."
+            std::string step = f->edges.empty() ? "1. Click a flat face of the part to move, or its hole or shaft. Near a dot it holds on to that spot."
                              : f->edges.size() == 1 ? "2. Point at the face it should sit on: the part shows where it goes. Click to put it there."
                              : f->motion == 3 && !hingeSet ? "3. Click an edge of " + partName(f->sourceId) + " for the hinge line (it swings about it)."
                              : f->motion == 3 ? partName(f->body) + " swings on an edge of " + partName(f->sourceId) + ". Click another edge to move the hinge."
-                                              : partName(f->body) + " sits on " + partName(f->sourceId) + ". Click again to pick new faces.";
+                                              : partName(f->body) + " sits on " + partName(f->sourceId) + ".";
             panelText(step.c_str(), f->edges.size() < 2 || (f->motion == 3 && !hingeSet) ? kText : kSubtle);
+            if (f->edges.size() >= 2 && panelButton("Pick the faces again")) { repickJoint(*f); return; }
             int built = f->asBuilt ? 1 : 0;
             if (panelToggle("Placing", "Snap faces", "As built", built)) {
                 f->asBuilt = built == 1;
@@ -3562,7 +3563,7 @@ void App::drawPropertiesBody(float x) {
                           : f->motion == 2 ? "Slides the body along the face normal, like a drawer or a piston."
                                            : "Swings the body about an edge, like a box lid or a door. Open = how far it stands open in the model.", kSubtle);
             }
-            static const char* holds[4] = {"the middle of the face", "a hole", "a corner", "the middle of an edge"};
+            static const char* holds[4] = {"the middle of the face", "a round edge", "a corner", "the middle of an edge"};
             std::string where;
             if (f->edges.size() >= 2) where = std::string("It holds on to ") + holds[std::clamp(f->snaps[0].kind, 0, 3)] + ", and sits on " + holds[std::clamp(f->snaps[1].kind, 0, 3)] + ". Gap lifts it off, offset shifts it along the face.";
             panelText(f->asBuilt ? "As built: the body stays where you modelled it. The joint only says how it moves."
@@ -4947,10 +4948,15 @@ void App::draw() {
         const Feature* f = m_doc.find(m_featureId);
         const Triangle3* hov = m_hoverFace >= 0 && m_hoverFace < (int)m_edgeBuild.tris.size() ? &m_edgeBuild.tris[m_hoverFace] : nullptr;
         EdgeRef hf = hov ? EdgeRef{hov->a, hov->a, hov->normal, {}} : EdgeRef{};
-        for (const Triangle3& t : m_edgeBuild.tris) {
+        const bool joint = editingJoint();
+        const std::set<int> under(m_facePointTris.begin(), m_facePointTris.end());
+        for (int k = 0; k < (int)m_edgeBuild.tris.size(); k++) {
+            const Triangle3& t = m_edgeBuild.tris[k];
             bool picked = false;
-            if (f) for (const EdgeRef& e : f->edges) if (sameFace(e, t.a, t.normal)) picked = true;
-            bool hovered = hov && sameFace(hf, t.a, t.normal);
+            if (f && !(joint && f->edges.size() >= 2)) for (size_t e = 0; e < f->edges.size(); e++)
+                if (sameFace(f->edges[e], t.a, t.normal) && (!joint || bodyOfTri(m_edgeBuild, k) == (e == 0 ? f->body : f->sourceId))) picked = true;
+            // (a joint takes one face of one part, not all that lie as high)
+            bool hovered = hov && (joint ? under.count(k) > 0 : sameFace(hf, t.a, t.normal));
             if (!picked && !hovered) continue;
             Color c = hovered ? Color{kHighlight.r, kHighlight.g, kHighlight.b, 110} : Color{40, 140, 255, 90};
             Vector3 lift = Vector3Scale(t.normal, pixelSize() * 0.5f);

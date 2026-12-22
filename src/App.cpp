@@ -3478,6 +3478,7 @@ void App::updateHover() {
         if (pickingFace()) {
             Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
             m_hoverFace = hitPart(m_edgeBuild, ray, seenOnly()).tri;
+            if (editingJoint() && m_doc.find(m_featureId)->edges.size() >= 2) m_hoverFace = -1;  // both are picked
             updateFacePoints();
         }
         if (editingEdges() || pickingHinge()) {
