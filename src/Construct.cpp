@@ -239,6 +239,18 @@ bool roundAt(const std::vector<Tri>& tris, const std::vector<std::array<int, 3>>
         Vector2 c;
         float a;
         if (!fit(best, c, a)) continue;
+        // A flat side between two rounded corners touches a circle together with the first strip on either side. Those are far too
+        // narrow for a circle that size: one beside the picked strip must be as wide as it should be.
+        float rim = 0;
+        for (const Facet* f : best) for (Vector2 p : f->pts) rim = std::max(rim, Vector2Distance(p, c));
+        const float full = 2 * std::sqrt(std::max(0.0f, rim * rim - a * a));
+        bool even = false;
+        for (const Facet* f : best) {
+            float from = 1e30f, to = -1e30f;
+            for (Vector2 p : f->pts) { float w = p.y * f->n.x - p.x * f->n.y; from = std::min(from, w); to = std::max(to, w); }
+            even = even || (f != &facets[0] && to - from > 0.8f * full);
+        }
+        if (!even) continue;
         // the corners of the strips are on the real cylinder
         double sum = 0;
         size_t count = 0;
@@ -517,6 +529,7 @@ bool resolve(const Document& doc, const Feature& f, const std::map<int, ConGeom>
         float len = Vector3Length(n);
         if (len < 1e-6f) { error = "These two planes have no middle"; return false; }
         n = Vector3Scale(n, 1 / len);
+        out.twoWays = std::fabs(facing) <= 0.99999f;
         float at = (d1 + s * d2) / len;
         plane(Vector3Scale(n, at), n);
         if (w.sized && o.sized) {

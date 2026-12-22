@@ -205,6 +205,29 @@ int checkConstruct() {
     follows("con-rounding-axis", [&](Maker& m) { m.extrude("Box", m.sketch("S", top, [] { Shape s = rect(0, 0, 40, 30); s.radius = 6; return s; }()), 10); Feature f;
                                                  m.face(f, {40 - 6 + 4.243f, 5, -(30 - 6 + 4.243f)}, Vector3Normalize({1, 0, -1}), ConRef::Round); return m.construct(f, ConKind::CylinderAxis); },
             {{34, 0, -24}, {0, 1, 0}}, bigger, {{54, 0, -44}, {0, 1, 0}});
+    // which faces count as round: every strip of a post and of a rounding, and no flat side between two roundings
+    for (float rounding : {0.5f, 2.0f, 6.0f, 12.0f}) {
+        Maker m;
+        Shape plate = rect(0, 0, 40, 30);
+        plate.radius = rounding;
+        m.extrude("Box", m.sketch("S", top, plate), 10);
+        m.extrude("Hole", m.sketch("C", top, circle(20, 15, 8)), 10, true);
+        BuildResult r = m.build();
+        std::vector<con::Tri> tris;
+        for (const Triangle3& t : r.tris) tris.push_back({t.a, t.b, t.c});
+        const auto next = con::neighbours(tris);
+        int wrong = 0;
+        for (size_t t = 0; t < tris.size(); t++) {
+            Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(tris[t][1], tris[t][0]), Vector3Subtract(tris[t][2], tris[t][0])));
+            Vector3 c = Vector3Scale(Vector3Add(Vector3Add(tris[t][0], tris[t][1]), tris[t][2]), 1.0f / 3);
+            const bool inHole = std::hypot(c.x - 20, c.z + 15) < 4.1f;
+            const bool flat = std::fabs(n.y) > 0.9f || (!inHole && std::max(std::fabs(n.x), std::fabs(n.z)) > 0.99999f);
+            con::Round found;
+            const bool round = con::roundAt(tris, next, (int)t, found);
+            if (round == flat || (round && !is(found.radius, inHole ? 4 : rounding, 0.02f))) wrong++;
+        }
+        report(wrong == 0, "con-what-is-round", wrong ? std::to_string(wrong) + " of " + std::to_string(tris.size()) + " triangles wrong at rounding " + std::to_string(rounding) : "roundings of " + std::to_string((int)(rounding * 10)) + "/10 mm");
+    }
     follows("con-axis-points", [&](Maker& m) { box(m); Feature f; m.edge(f, {0, 0, 0}, ConRef::Corner); m.edge(f, {40, 10, -30}, ConRef::Corner); return m.construct(f, ConKind::PointsAxis); },
             {{0, 0, 0}, {40, 10, -30}}, bigger, {{0, 0, 0}, {60, 25, -50}});
     follows("con-axis-edge", [&](Maker& m) { box(m); Feature f; m.edge(f, {40, 10, -15}, ConRef::Edge); return m.construct(f, ConKind::EdgeAxis); },

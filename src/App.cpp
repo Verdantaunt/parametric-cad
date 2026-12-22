@@ -809,7 +809,8 @@ void App::updateTitle() {
 }
 
 void App::lookAt(const SketchPlane& p) {
-    float yaw   = std::atan2(p.n.x, p.n.z) * RAD2DEG;
+    // straight up or down has no direction of its own: a rounding error in it must not turn the view round
+    float yaw   = std::hypot(p.n.x, p.n.z) < 1e-4f ? 0 : std::atan2(p.n.x, p.n.z) * RAD2DEG;
     float pitch = std::asin(Clamp(p.n.y, -1.0f, 1.0f)) * RAD2DEG;
     m_orbit.setView(p.origin, yaw, pitch, m_orbit.distance());
 }
@@ -1012,7 +1013,7 @@ void App::rebuild() {
         Document upTo = m_doc;
         for (size_t i = m_builtUpTo; i < upTo.features.size(); i++) upTo.features[i].suppressed = true;
         next = buildModel(upTo, m_buildMemory.get());
-        if (m_monkeyCount > 0 && m_buildCount % 4 == 0) started += monkeyCompare(upTo, next);
+        if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && g_previewShell < 0) started += monkeyCompare(upTo, next);  // (a shell's preview may use the finer one it has)
     } else {
         next = buildModel(m_doc, m_buildMemory.get());
         if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && g_previewShell < 0) started += monkeyCompare(m_doc, next);
@@ -1030,7 +1031,7 @@ void App::rebuild() {
     rememberPicks(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
     for (auto& [id, list] : m_build.lostEdges)
         if (const Feature* f = m_doc.find(id); f && !m_lostSeen.count(id))
-            message(f->name + " can't find its " + (f->type == FeatureType::EdgeFillet ? "edge" : "face") + " any more. Right-click it in the timeline to pick again");
+            message(f->name + " can't find " + (f->type == FeatureType::Construct ? "what it was made from" : f->type == FeatureType::EdgeFillet ? "its edge" : "its face") + " any more. Right-click it in the timeline to pick again");
     for (auto it = m_lostSeen.begin(); it != m_lostSeen.end();) {  // (features that aren't built now keep their place on the list)
         int at = m_doc.indexOf(*it);
         if (at < 0 || m_builtUpTo < 0 || at < m_builtUpTo) it = m_lostSeen.erase(it);
@@ -1488,17 +1489,18 @@ void App::startReplaceSketch(int id) {
     rebuild();
 }
 
-void App::placeSketch(const SketchPlane& plane, const std::string& planeName) {
+void App::placeSketch(const SketchPlane& plane, const std::string& planeName, int conId) {
     bool face = planeName == "Face";
     int id = m_replaceSketch;
     if (id < 0) {
-        createSketch(plane, planeName);
+        createSketch(plane, planeName, conId);
     } else {
         beginChange();
         Feature* s = m_doc.find(id);
         if (!s) { enterModel(); return; }
         s->plane = plane;
         s->planeName = planeName;
+        s->conId = conId;
         s->planeOffset = s->planeTilt = 0;
         s->exprs.erase("planeOffset");
         s->exprs.erase("planeTilt");
@@ -1529,12 +1531,20 @@ void App::dropLostPicks(Feature& f) {
 
 void App::startSketch() {
     if (m_mode == Mode::EditFeature) finishFeature(true);
+    const Feature* on = m_mode == Mode::Model ? m_doc.find(m_selectedFeature) : nullptr;
+    const ConGeom* plane = on ? conGeom(on->id) : nullptr;
+    const int before = on ? m_doc.indexOf(on->id) : -1;
     enterModel();
+    if (plane && plane->type == ConGeom::Plane && (m_rollback < 0 || before < m_rollback)) {  // a construction plane is selected: on that one
+        const SketchPlane p = plane->plane;
+        createSketch(p, on->name, on->id);
+        return;
+    }
     m_mode = Mode::PickPlane;
     m_selectedFeature = -1;
 }
 
-void App::createSketch(const SketchPlane& plane, const std::string& planeName) {
+void App::createSketch(const SketchPlane& plane, const std::string& planeName, int conId) {
     beginChange();
     Feature f;
     f.id        = m_doc.nextId++;
@@ -1542,6 +1552,7 @@ void App::createSketch(const SketchPlane& plane, const std::string& planeName) {
     f.name      = m_doc.newName(FeatureType::Sketch);
     f.plane     = plane;
     f.planeName = planeName;
+    f.conId     = conId;
     addFeature(f);
     rebuild();
     editSketch(f.id);
@@ -1621,17 +1632,21 @@ void App::startCopy(FeatureType type) {
     if (m_mode == Mode::Sketch) finishSketch();
     const Feature* src = m_doc.find(m_selectedFeature);
     int srcId = 0;  // 0 = the whole part
-    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell && src->type != FeatureType::Move && src->type != FeatureType::Thread && src->type != FeatureType::Combine && src->type != FeatureType::Joint) srcId = src->id;
+    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell && src->type != FeatureType::Move && src->type != FeatureType::Thread && src->type != FeatureType::Combine && src->type != FeatureType::Joint && src->type != FeatureType::Construct) srcId = src->id;
     else if (m_build.empty) {
         message("Make a solid first, then Pattern or Mirror copies it");
         return;
     }
+    const ConGeom* g = src ? conGeom(src->id) : nullptr;  // a selected plane or axis is the one to use
+    const int use = g && g->type == (type == FeatureType::Mirror ? ConGeom::Plane : ConGeom::Axis) ? src->id : -1;
     enterModel();
     beginChange();
     Feature f;
     f.id       = m_doc.nextId++;
     f.type     = type;
     f.name     = m_doc.newName(type);
+    f.conId    = use;
+    f.circular = type == FeatureType::Pattern && use >= 0;
     f.sourceId = srcId;
     f.count    = 3;
     f.spacing  = 20.0f;
@@ -1807,12 +1822,17 @@ void App::focusMainField(const Feature& f) {
         m_focusField = -1;
         return;
     }
+    if (f.type == FeatureType::Construct && !(conFilled(f) && (f.conKind == ConKind::OffsetPlane || f.conKind == ConKind::AnglePlane || f.conKind == ConKind::TangentPlane))) {
+        m_focusField = -1;
+        return;
+    }
+    const bool offset = f.type == FeatureType::Construct && f.conKind == ConKind::OffsetPlane;
     char buf[32];
-    float v = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Rib) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Rib) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = (f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Rib) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Rib) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;
@@ -1915,7 +1935,7 @@ void App::startMove() {
 // The body new features go into: the one the last feature worked on.
 int App::currentBody() const {
     for (auto it = m_doc.features.rbegin(); it != m_doc.features.rend(); ++it)
-        if (it->type != FeatureType::Sketch) return std::max(1, it->body);
+        if (it->type != FeatureType::Sketch && it->type != FeatureType::Construct) return std::max(1, it->body);
     return 1;
 }
 
@@ -2035,6 +2055,8 @@ void App::startPressPull() {
 void App::startSplitScale(FeatureType type) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message(type == FeatureType::Split ? "Make a solid first, then split it" : "Make a solid first, then scale it"); return; }
+    const ConGeom* g = conGeom(m_selectedFeature);  // a selected plane is where to split
+    const int along = type == FeatureType::Split && g && g->type == ConGeom::Plane ? m_selectedFeature : -1;
     enterModel();
     beginChange();
     Feature f;
@@ -2042,6 +2064,7 @@ void App::startSplitScale(FeatureType type) {
     f.type = type;
     f.name = m_doc.newName(f.type);
     f.body = currentBody();
+    f.conId = along;
     if (type == FeatureType::Split) {
         f.moveAxis = 1;
         f.sourceId = maxBody(-1) + 1;
@@ -2054,6 +2077,7 @@ void App::startSplitScale(FeatureType type) {
                 for (Vector3 v : {m_build.tris[t].a, m_build.tris[t].b, m_build.tris[t].c}) { lo = std::min(lo, v.y); hi = std::max(hi, v.y); }
             f.distance = std::round((lo + hi) / 2 * 100) / 100;
         }
+        if (along >= 0) f.distance = 0;
     } else {
         f.scale = 1;
     }
@@ -2286,6 +2310,7 @@ void App::editFeature(int id) {
     }
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
     if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
+    if (f->type == FeatureType::Construct) openConstruct(id);
     enterModel();
     beginEdit(false);
     m_featureId       = id;
@@ -2307,7 +2332,11 @@ void App::finishFeature(bool keep) {
     if (m_motionOnly >= 0) { m_motionPlaying = false; m_motionOnly = -1; m_jointValues.clear(); }  // the joint dialog's Play ends with the dialog
     bool known = m_mode == Mode::EditFeature && m_editBase >= 0 && m_editBase < (int)m_undo.size();
     bool unchanged = keep && known && !m_featureIsNew && sameDocument(m_doc, m_undo[m_editBase]);
-    if (known && (!keep || unchanged)) {  // as if the dialog was never opened
+    // Nothing was picked for a new plane or axis: there is none to keep. Whoever closes the dialog may still use the feature list
+    // as it is, so it goes at the start of the next frame.
+    const bool nothing = keep && known && m_featureIsNew && editingConstruct() && !conFilled(*m_doc.find(m_featureId));
+    if (nothing) m_conEmpty.insert(m_featureId);
+    if (known && (!keep || unchanged || nothing)) {  // as if the dialog was never opened
         if (!keep) showVersion(m_undo[m_editBase]);
         m_undo.resize(m_editBase);
         m_redo  = std::move(m_editRedo);
@@ -3438,6 +3467,8 @@ void App::moveFeature(int id, int dir) {
     const Feature& late  = m_doc.features[std::max(i, j)];
     bool uses = late.sketchId == early.id || late.sketchId2 == early.id || late.attachFeature == early.id ||
                 std::any_of(late.loftMore.begin(), late.loftMore.end(), [&](const std::pair<int, int>& p) { return p.first == early.id; }) ||
+                late.conId == early.id || late.conId2 == early.id ||
+                std::any_of(late.conRefs.begin(), late.conRefs.end(), [&](const ConRef& r) { return r.id == early.id && r.kind != ConRef::Origin && r.kind != ConRef::None; }) ||
                 ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror) && late.sourceId == early.id);
     if (uses) { message(late.name + " is built from " + early.name + ", so it has to come after it"); return; }
     auto errorCount = [&] {
@@ -3554,7 +3585,8 @@ void App::deleteSelectedShape() {
 // Per-frame input
 // ---------------------------------------------------------------------------
 void App::updateHover() {
-    m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = -1;
+    m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = m_hoverCon = -1;
+    m_conHover = {};
     m_measureHoverValid = false;
     if (!mouseInViewport()) { m_hoverBody = -1; return; }
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
@@ -3594,6 +3626,8 @@ void App::updateHover() {
                 m_hoverPlane = i;
             }
         }
+        float dist;
+        if (int id = pickConstruct(1 << ConGeom::Plane, false, &dist); id >= 0 && dist < best && canSketchOn(id)) { m_hoverPlane = 4; m_hoverCon = id; }
         break;
     }
     case Mode::PickProfile:
@@ -3603,6 +3637,8 @@ void App::updateHover() {
         m_hoverEdge = -1;
         m_hoverFace = -1;
         if (editingFlange()) { sheetHover(); break; }
+        if (editingConstruct()) { conUpdateHover(); break; }
+        if (int type = conWanted(); type >= 0) { m_hoverCon = pickConstruct(1 << type, false); break; }
         if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
         if (pickingFace()) {
             Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
@@ -3797,6 +3833,7 @@ void App::handleViewportClick() {
         else if (m_hoverPlane == 1) placeSketch(frontPlane(), "Front");
         else if (m_hoverPlane == 2) placeSketch(rightPlane(), "Right");
         else if (m_hoverPlane == 3) placeSketch(m_hoverFacePlane, "Face");
+        else if (m_hoverPlane == 4) placeSketchOn(m_hoverCon);
         break;
     case Mode::Sketch:
         if (m_mouseOnPlane) sketchClick();
@@ -3825,6 +3862,8 @@ void App::handleViewportClick() {
         break;
     case Mode::EditFeature: {
         if (editingFlange()) { sheetClick(); break; }
+        if (editingConstruct()) { conClick(); break; }
+        if (conWanted() >= 0) { if (m_hoverCon >= 0) conUse(m_hoverCon); break; }
         if (m_loftAdding) {
             Feature* f = m_doc.find(m_featureId);
             if (!f || f->type != FeatureType::Loft) { m_loftAdding = false; break; }
@@ -4153,8 +4192,8 @@ void App::handleShortcuts() {
     if (m_mode == Mode::Model) {
         if (key(KEY_V)) {
             const Feature* f = m_doc.find(m_selectedFeature);
-            if (!m_selBodies.empty() || (f && f->type == FeatureType::Sketch)) toggleShown();
-            else message("V hides or shows a body or a sketch: select one first. Revolve is on Shift+V");
+            if (!m_selBodies.empty() || (f && (f->type == FeatureType::Sketch || f->type == FeatureType::Construct))) toggleShown();
+            else message("V hides or shows a body, a sketch or a construction plane: select one first. Revolve is on Shift+V");
         }
         if (shifted(KEY_A)) startCopy(FeatureType::Pattern);
         if (shifted(KEY_I)) startCopy(FeatureType::Mirror);
@@ -4169,6 +4208,7 @@ void App::frame() {
         rebuild();
     }
     runLater();
+    dropEmptyConstruct();
     if (m_runToEnd >= 0 && m_frame >= m_runToEndFrame) {
         int id = m_runToEnd;
         m_runToEnd = -1;
@@ -4301,6 +4341,7 @@ void App::frame() {
                     int b = pickBody();
                     if (b >= 0 && !m_selBodies.count(b)) selectPart(b, false);
                     if (b >= 0) m_selectedFeature = -1;  // (on empty space the selection stays: the menu is for it)
+                    if (int c = pickConstruct(7, b >= 0); c >= 0) { m_selectedFeature = c; m_selBodies.clear(); }
                 } else if (m_mode == Mode::Sketch && m_tool == SketchTool::Select && m_hoverPart.shape >= 0 && m_hoverRule < 0 &&
                            m_hoverPart.shape != m_selectedShape && !m_selShapes.count(m_hoverPart.shape)) {
                     m_selectedShape = m_hoverPart.shape;

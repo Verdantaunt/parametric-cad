@@ -1,6 +1,7 @@
 #pragma once
 // The application: modes, tools, input handling and the user interface.
 
+#include "Construct.h"
 #include "Document.h"
 #include "Drawing.h"
 #include "SheetMetal.h"
@@ -181,9 +182,9 @@ private:
     // ---- modes ----
     void enterModel();
     void startSketch();
-    void createSketch(const SketchPlane& plane, const std::string& planeName);
+    void createSketch(const SketchPlane& plane, const std::string& planeName, int conId = -1);
     void startReplaceSketch(int id);         // pick a new plane or face for a sketch that exists
-    void placeSketch(const SketchPlane& plane, const std::string& planeName);  // the plane is picked: new sketch, or that one
+    void placeSketch(const SketchPlane& plane, const std::string& planeName, int conId = -1);  // the plane is picked: new sketch, or that one
     void dropLostPicks(Feature& f);          // forget picked edges / faces that are gone from the part
     void panelLostPicks(Feature& f);
     void editSketch(int featureId);
@@ -260,6 +261,7 @@ private:
     void toggleShown();                 // V: hide or show what is selected
     int  m_stripHover = -1;             // the feature under the mouse in the timeline
     int  m_browserBody = -1;            // the body under the mouse in the browser
+    int  m_browserCon  = -1;            // ... or this construction plane, axis or point
     bool  m_arrowDrag = false;
     float m_arrowStartDist = 0;
     Vector2 m_arrowStartMouse{};
@@ -308,6 +310,48 @@ private:
     void    startPressPull();
     bool    editingPressPull() const;
     bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || editingPressPull(); }
+    // Construction planes, axes and points (AppConstruct.cpp)
+    void           startConstruct(ConKind k);
+    void           openConstruct(int id);
+    bool           editingConstruct() const;
+    const ConGeom* conGeom(int id) const;  // where it is now (nullptr: not built)
+    static ui::Icon conIcon(ConKind k);
+    std::string    sketchOn(const Feature& sk) const;
+    void           dropEmptyConstruct();
+    std::set<int>  m_conEmpty;  // new ones that were left before anything was picked
+    bool           conFilled(const Feature& f) const;
+    Avail          conAvail(ConKind k) const;
+    bool           conPlaneRect(const ConGeom& g, Vector3 corners[4]) const;
+    void           conAxisEnds(const ConGeom& g, Vector3& a, Vector3& b) const;
+    bool           conShown(const Feature& f) const;
+    int            pickConstruct(int types, bool onlyLines, float* distance = nullptr) const;
+    void           conUpdateHover();
+    void           conPick(const ConRef& ref, const EdgeRef& edge);
+    void           conClick();
+    int            conWanted() const;
+    void           conUse(int id);
+    bool           canSketchOn(int id) const;  // a construction plane, while a place for a sketch is picked
+    void           placeSketchOn(int id);
+    bool           panelCon(Feature& f, const char* label, std::vector<std::string> options, int& value, int& conId, ConGeom::Type type);
+    int            panelPick(const char* label, bool filled, bool active, bool lost);  // 1: clicked, 2: its cross
+    std::string    conHint() const;
+    bool           drawConstructDialog(Feature* f);
+    std::string    conSummary(const Feature& f) const;
+    void           drawConGeom(const ConGeom& g, Color line, float fill, bool strong) const;
+    void           drawConstruct3D();
+    struct ConHover { ConRef ref; EdgeRef edge; std::string name; };
+    struct ConBody { size_t first = 0; std::vector<con::Tri> tris; std::vector<std::array<int, 3>> next; };  // a body of m_edgeBuild
+    struct ConMark { std::vector<Vector3> tris; std::vector<std::pair<Vector3, Vector3>> lines; std::vector<Vector3> points; };
+    const ConBody& conBody(int body);
+    bool           conRound(int tri, con::Round& out);
+    ConMark        conMark(const ConRef& ref, const EdgeRef& edge);
+    int            m_conSlot = 0;      // the selection that takes the clicks
+    int            m_hoverCon = -1;    // a construction plane or axis under the mouse
+    ConHover       m_conHover, m_conHoverMarkOf;
+    ConMark        m_conHoverMark;
+    int            m_conHoverMarkBuild = -1, m_conMarksOf = -1;  // the build they were worked out for
+    std::vector<ConMark>   m_conMarks;
+    std::map<int, ConBody> m_conBodies;
     void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
     int     currentBody() const;

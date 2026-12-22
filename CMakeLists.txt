@@ -47,6 +47,7 @@ embed_file(${CMAKE_SOURCE_DIR}/assets/logo/logo-256.png        logo_png      ${C
 add_executable(ParametricCAD
     src/main.cpp
     src/App.cpp
+    src/AppConstruct.cpp
     src/Demos.cpp
     src/Check.cpp
     src/CheckConstruct.cpp

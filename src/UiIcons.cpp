@@ -309,6 +309,42 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
     case Icon::Plane:
         f.fill({{2, 18}, {8, 6}, {22, 6}, {16, 18}}, Fade(f.orange(), 0.75f));
         f.stroke({{2, 18}, {8, 6}, {22, 6}, {16, 18}}, f.orange(), 0.9f, true); return true;
+    // the construction tools: what they are made from in blue and grey, what they make in orange
+    case Icon::ConOffset: {
+        f.fill({{1.5f, 22}, {7, 15.5f}, {22.5f, 15.5f}, {17, 22}}, f.blue());
+        Pts q{{1.5f, 10}, {7, 3.5f}, {22.5f, 3.5f}, {17, 10}};
+        f.arrow(12, 18.5f, 12, 10.5f, f.edge(), 3.0f, 5.5f); f.arrow(12, 18, 12, 11.2f, f.greyTop(), 1.6f, 4); f.fill(q, Fade(f.orange(), 0.75f)); f.stroke(q, f.orange(), 0.9f, true); return true; }
+    case Icon::ConAngle: {
+        f.fill({{1.5f, 21}, {7.5f, 14.5f}, {22.5f, 14.5f}, {16.5f, 21}}, f.blue());
+        Pts q{{1.5f, 21}, {7.5f, 14.5f}, {17, 2}, {11, 8.5f}};
+        f.fill(q, Fade(f.orange(), 0.75f)); f.stroke(q, f.orange(), 0.9f, true); f.stroke(f.arcPts(5, 19, 13, -50, -6), f.greyTop(), 1.3f); return true; }
+    case Icon::ConTangent: {
+        f.fill({{3, 9}, {15, 9}, {15, 20}, {3, 20}}, f.blue()); DrawEllipseV(f.p(9, 20), 6 * s, 2.4f * s, f.blue()); DrawEllipseV(f.p(9, 9), 6 * s, 2.4f * s, f.blueTop());
+        Pts q{{15, 7}, {21, 1.5f}, {21, 16.5f}, {15, 22}};
+        f.fill(q, Fade(f.orange(), 0.75f)); f.stroke(q, f.orange(), 0.9f, true); return true; }
+    case Icon::ConMid: {
+        for (float y : {8.5f, 22.5f}) f.fill({{1.5f, y}, {7, y - 6}, {22.5f, y - 6}, {17, y}}, f.blue());
+        Pts q{{1.5f, 15.5f}, {7, 9.5f}, {22.5f, 9.5f}, {17, 15.5f}};
+        f.fill(q, f.orange()); f.stroke(q, f.edge(), 0.5f, true); return true; }
+    case Icon::ConThree: {
+        Pts q{{1.5f, 19}, {7.5f, 5}, {22.5f, 5}, {16.5f, 19}};
+        f.fill(q, Fade(f.orange(), 0.75f)); f.stroke(q, f.orange(), 0.9f, true);
+        for (auto v : Pts{{5.5f, 17}, {18.5f, 12}, {9.5f, 7.5f}}) { f.dot(v.x, v.y, 2.6f, f.edge()); f.dot(v.x, v.y, 2.0f, f.blueTop()); }
+        return true; }
+    case Icon::ConCylinder:
+        f.fill({{5, 8}, {19, 8}, {19, 18}, {5, 18}}, f.blue()); DrawEllipseV(f.p(12, 18), 7 * s, 2.6f * s, f.blue()); DrawEllipseV(f.p(12, 8), 7 * s, 2.6f * s, f.blueTop());
+        f.stroke({{12, 0.8f}, {12, 8}}, f.orange(), 1.9f); f.stroke({{12, 10.6f}, {12, 12.4f}}, f.orange(), 1.9f); f.stroke({{12, 15}, {12, 23.2f}}, f.orange(), 1.9f); return true;
+    case Icon::ConTwoPoints:
+        f.stroke({{1, 21.5f}, {23, 2.5f}}, f.orange(), 1.9f);
+        for (auto v : Pts{{6.5f, 16.8f}, {17.5f, 7.2f}}) { f.dot(v.x, v.y, 3.2f, f.edge()); f.dot(v.x, v.y, 2.6f, f.blueTop()); }
+        return true;
+    case Icon::ConEdge:
+        f.box(3, 11, 11, 10, 5.5f, true); f.stroke({{9.6f, 23.4f}, {23.4f, 1.6f}}, f.edge(), 0.1f); f.stroke({{14, 1}, {14, 23.4f}}, f.orange(), 2.0f); return true;
+    case Icon::ConVertex:
+        f.box(3, 11, 11, 10, 5.5f, true); f.dot(14, 11, 3.6f, f.edge()); f.dot(14, 11, 2.9f, f.orange()); return true;
+    case Icon::ConCentre:
+        f.ring(12, 12, 7.8f, 9.8f, 0, 360, f.blue()); f.dot(12, 12, 3.2f, f.orange());
+        f.stroke({{12, 5.5f}, {12, 18.5f}}, f.orange(), 1.0f); f.stroke({{5.5f, 12}, {18.5f, 12}}, f.orange(), 1.0f); return true;
     case Icon::LookAt:
         f.fill({{4, 4}, {20, 4}, {20, 20}, {4, 20}}, f.blue()); f.fill({{4, 4}, {20, 4}, {20, 7}, {4, 7}}, f.blueTop());
         f.stroke({{12, 8.5f}, {12, 17.5f}}, f.greyTop(), 1.5f); f.stroke({{7.5f, 13}, {16.5f, 13}}, f.greyTop(), 1.5f); return true;

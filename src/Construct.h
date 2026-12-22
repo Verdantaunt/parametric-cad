@@ -23,6 +23,7 @@ struct ConGeom {
     bool        sized = false;
     Vector3     centre{0, 0, 0};
     float       halfU = 0, halfV = 0;  // Axis: halfU is half its length
+    bool        twoWays = false;       // Midplane: there is another one (Feature::holeFlip)
 };
 
 namespace con {
