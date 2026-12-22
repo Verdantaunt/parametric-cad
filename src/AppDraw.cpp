@@ -2359,8 +2359,10 @@ void App::drawToolbar() {
         }
         groupEnd(g, "CHECK");
         g = groupStart();
-        if (tool(160, Icon::Stress, "Stress", "Stress study\nHold some faces still, push on others: the part is\ncoloured by how hard the material works, with the\nsafety factor (PLA, PETG, ABS or steel).", m_stressOpen, !m_build.empty || m_stressOpen))
+        if (tool(160, Icon::Stress, "Stress", "Stress study\nHold some faces still, push, press or twist on others:\nthe part is coloured by how hard the material works,\nwith the safety factor and the weakest spot.\nThe setup is saved in the design.", m_stressOpen, !m_build.empty || m_stressOpen))
             openStress(!m_stressOpen);
+        if (tool(161, Icon::FilePdf, "Stress report", "Stress report\nOne page as PDF: what is held and what pushes, the\nsafety factor, the weakest spots and pictures.", false, m_stressOpen && stressSolved()))
+            exportStressReport();
         groupEnd(g, "STRESS");
         g = groupStart();
         jointTools(false);
@@ -4591,6 +4593,7 @@ void App::draw() {
         if (renderTurntable(path)) message("Saved spinning picture " + path);
         else message("Could not write " + path);
     }
+    if (!m_stressReportPending.empty()) exportStressReport();
     if (!m_picturePending.empty() && m_frame >= 3) {
         std::string path = m_picturePending;
         m_picturePending.clear();

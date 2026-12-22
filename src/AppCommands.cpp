@@ -239,6 +239,7 @@ std::string App::describeChange(const Document& before, const Document& after) c
             const std::string& k = it.key();
             if (k == "params") return "Parameters";
             if (k == "drawing") return "Drawing";
+            if (k == "stress") return "Stress study";
             if (k.find("olor") != std::string::npos) return "Colours";
             if (k.find("ame") != std::string::npos) return "Body names";
             return "Change " + k;

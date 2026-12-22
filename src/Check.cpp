@@ -18,7 +18,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "Drawing.h"
-#include "Stress.h"
+#include "StressStudy.h"
 #include "SheetMetal.h"
 #include "raylib.h"
 #include "raymath.h"
@@ -805,50 +805,161 @@ int checkThinExtrude() {
     return ok ? 0 : 1;
 }
 
-// Stress study: a 100 x 10 x 10 PLA beam held at one end, 10 N down on the other. Textbook answer:
-// bends 1.14 mm at the tip, 6 MPa at the root. Face picking: an end is 2 triangles, a cylinder wall many.
+// Stress study against textbook answers, on a 100 x 10 x 10 PLA beam and a 20 mm round rod; then the
+// saved setup, faces that move with the part, and the report.
 int checkStress() {
-    auto part = [](ShapeType type) {
+    int fails = 0;
+    auto report = [&](bool ok, const char* name, const std::string& text) {
+        std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", name, text.c_str());
+        if (!ok) fails++;
+    };
+    auto near = [](float v, double want, double tol) { return std::fabs(v - want) <= std::fabs(want) * tol; };
+    char buf[256];
+    auto part = [](ShapeType type, float length) {
         Document doc;
         Feature s1;
         s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
         Shape r;
-        r.id = 1; r.type = type;
-        if (type == ShapeType::Rect) { r.pos = {0, 0}; r.w = 100; r.h = 10; }
-        else { r.pos = {0, 0}; r.diameter = 20; }
+        r.id = 1; r.type = type; r.pos = {0, 0};
+        if (type == ShapeType::Rect) { r.w = length; r.h = 10; }
+        else r.diameter = 20;
         s1.shapes = {r};
         doc.features.push_back(s1);
         Feature e;
-        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1;
+        e.distance = type == ShapeType::Rect ? 10 : length;
         doc.features.push_back(e);
-        return buildModel(doc);
+        return doc;
     };
-    BuildResult beam = part(ShapeType::Rect);
-    int lo = -1, hi = -1;
-    for (size_t k = 0; k < beam.tris.size(); k++) {
-        if (beam.tris[k].normal.x < -0.99f) lo = (int)k;
-        if (beam.tris[k].normal.x > 0.99f) hi = (int)k;
-    }
+    // the whole face whose outward direction is n
+    auto faceTo = [](const BuildResult& b, Vector3 n) {
+        for (size_t k = 0; k < b.tris.size(); k++)
+            if (Vector3DotProduct(b.tris[k].normal, n) > 0.99f) return fea::smoothFace(b.tris, 0, b.tris.size(), (int)k);
+        return std::vector<int>{};
+    };
+    using fea::LoadKind;
+
+    // --- the beam: w = 10, h = 10, I = 833.3 mm4, W = 166.7 mm3, E = 3500 MPa ---
+    BuildResult beam = buildModel(part(ShapeType::Rect, 100));
     fea::Setup s;
     s.tris = beam.tris;
-    if (lo >= 0) s.fixedTris = fea::smoothFace(beam.tris, 0, beam.tris.size(), lo);
-    if (hi >= 0) s.loadTris = fea::smoothFace(beam.tris, 0, beam.tris.size(), hi);
-    s.force = {0, -10, 0};
-    s.material = fea::materials()[0];
-    s.targetElements = 15000;
+    const std::vector<int> left = faceTo(beam, {-1, 0, 0}), right = faceTo(beam, {1, 0, 0}), top = faceTo(beam, {0, 1, 0});
+    s.supports = {{left, false}};
+    s.loads = {{LoadKind::Force, right, {0, -1, 0}, 10, "Force 1"}, {LoadKind::Pressure, top, {}, 0.01f, "Pressure 1"}, {LoadKind::Weight, {}, {0, -1, 0}, 1, "Weight"}};
     fea::Result r = fea::solve(s);
-    bool ok = r.ok && s.fixedTris.size() == 2 && s.loadTris.size() == 2 && std::fabs(r.maxDisp - 1.143f) < 0.15f && std::fabs(r.maxStress - 6.0f) < 1.5f;
-    std::printf("%s %-24s tip %.3f mm (want 1.14), %.2f MPa (want 6), %d cubes, %d steps %s\n", ok ? "ok  " : "FAIL", "stress-beam",
-                r.maxDisp, r.maxStress, r.elements, r.iterations, r.error.c_str());
-    BuildResult rod = part(ShapeType::Circle);
+    auto alone = [&](std::vector<float> k) { fea::combine(r, k); };
+    alone({10, 0, 0});  // F L3 / 3 E I and F L / W
+    bool ok = r.ok && left.size() == 2 && right.size() == 2 && near(r.maxDisp, 1.143, 0.08) && near(r.maxStress, 6.0, 0.15) && r.maxAt.x < 5;
+    std::snprintf(buf, sizeof buf, "tip %.3f mm (want 1.14), %.2f MPa (want 6), %d cubes, %d steps %s", r.maxDisp, r.maxStress, r.elements, r.iterations, r.error.c_str());
+    report(ok, "stress-beam", buf);
+    alone({0, 0.01f, 0});  // w L4 / 8 E I and w L2 / 2 W
+    ok = r.ok && near(r.maxDisp, 0.4286, 0.08) && near(r.maxStress, 3.0, 0.15);
+    std::snprintf(buf, sizeof buf, "tip %.3f mm (want 0.43), %.2f MPa (want 3)", r.maxDisp, r.maxStress);
+    report(ok, "stress-pressure", buf);
+    alone({0, 0, 1});
+    ok = r.ok && near(r.maxDisp, 0.005214, 0.08) && near(r.maxStress, 0.03649, 0.15);
+    std::snprintf(buf, sizeof buf, "tip %.5f mm (want 0.00521), %.4f MPa (want 0.0365)", r.maxDisp, r.maxStress);
+    report(ok, "stress-own-weight", buf);
+    alone({10, 0.01f, 0});
+    ok = r.ok && near(r.maxStress, 9.0, 0.15) && !r.spots.empty() && r.spots[0].load == 0 && near(r.safety, 45 / r.maxStress, 0.001);
+    std::snprintf(buf, sizeof buf, "%.2f MPa (want 9), safety factor %.2f, mostly from load %d", r.maxStress, r.safety, r.spots.empty() ? -1 : r.spots[0].load + 1);
+    report(ok, "stress-two-loads", buf);
+
+    // --- sliding supports: a pull on a beam that may get thinner is the same stress everywhere ---
+    s.supports = {{left, true}, {faceTo(beam, {0, -1, 0}), true}, {faceTo(beam, {0, 0, -1}), true}};
+    s.loads = {{LoadKind::Force, right, {1, 0, 0}, 1000, "Force 1"}};
+    r = fea::solve(s);
+    ok = r.ok && near(r.maxStress, 10, 0.2) && near(r.maxDisp, 0.2857, 0.08);  // F / A and F L / E A
+    std::snprintf(buf, sizeof buf, "%.2f MPa (want 10), %.3f mm (want 0.286) %s", r.maxStress, r.maxDisp, r.error.c_str());
+    report(ok, "stress-slides", buf);
+    s.supports = {{left, true}};
+    r = fea::solve(s);
+    ok = !r.ok && r.error.find("slide or turn") != std::string::npos;
+    report(ok, "stress-loose", ok ? "refused: " + r.error : "a part that can slide away was not refused");
+    s.supports = {{left, false}};
+    s.loads = {{LoadKind::Force, left, {0, -1, 0}, 10, "Force 1"}};
+    r = fea::solve(s);
+    ok = !r.ok && r.error.find("Force 1") == 0;
+    report(ok, "stress-held-load", ok ? "refused: " + r.error : "a load on a held face was not refused");
+
+    // --- the rod: picking the whole wall, its axis, and a twist: G = E / 2(1 + nu), J = pi r4 / 2 ---
+    BuildResult rod = buildModel(part(ShapeType::Circle, 60));
     int side = -1;
-    for (size_t k = 0; k < rod.tris.size(); k++) if (std::fabs(rod.tris[k].normal.y) < 0.01f) side = (int)k;
-    size_t wall = side >= 0 ? fea::smoothFace(rod.tris, 0, rod.tris.size(), side).size() : 0;
     size_t total = 0;
-    for (const Triangle3& t : rod.tris) if (std::fabs(t.normal.y) < 0.01f) total++;
-    bool ok2 = wall > 0 && wall == total;
-    std::printf("%s %-24s %zu of %zu side triangles\n", ok2 ? "ok  " : "FAIL", "stress-face-pick", wall, total);
-    return (ok ? 0 : 1) + (ok2 ? 0 : 1);
+    for (size_t k = 0; k < rod.tris.size(); k++) if (std::fabs(rod.tris[k].normal.y) < 0.01f) { side = (int)k; total++; }
+    std::vector<int> wall = side >= 0 ? fea::smoothFace(rod.tris, 0, rod.tris.size(), side) : std::vector<int>{};
+    Vector3 at{}, dir{};
+    float radius = 0;
+    ok = !wall.empty() && wall.size() == total && fea::faceAxis(rod.tris, wall, at, dir, radius) && near(radius, 10, 0.01) && dir.y > 0.999f &&
+         std::fabs(at.x) < 0.01f && std::fabs(at.z) < 0.01f;
+    std::snprintf(buf, sizeof buf, "%zu of %zu side triangles, axis found, radius %.2f (want 10)", wall.size(), total, radius);
+    report(ok, "stress-face-pick", buf);
+    s = {};
+    s.tris = rod.tris;
+    s.supports = {{faceTo(rod, {0, -1, 0}), false}};
+    s.loads = {{LoadKind::Twist, faceTo(rod, {0, 1, 0}), {}, 1000, "Twist 1"}};
+    r = fea::solve(s);
+    const double J = PI * 1e4 / 2, G = 3500 / (2 * 1.36);
+    ok = r.ok && near(r.maxDisp, 1000 * 60 / (G * J) * 10, 0.2) && near(r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, 0.3);
+    std::snprintf(buf, sizeof buf, "edge moves %.4f mm (want %.4f), %.2f MPa (want %.2f) %s", r.maxDisp, 1000 * 60 / (G * J) * 10, r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, r.error.c_str());
+    report(ok, "stress-twist", buf);
+    s.supports = {{wall, true}};  // in a bearing it can turn
+    r = fea::solve(s);
+    ok = !r.ok && r.error.find("slide or turn") != std::string::npos;
+    report(ok, "stress-bearing-turns", ok ? "refused: " + r.error : "a rod turning in a bearing was not refused");
+
+    // --- the saved setup ---
+    Document doc = part(ShapeType::Rect, 100);
+    ok = saveDocument(doc).find("\"stress\"") == std::string::npos;  // nothing set up: nothing in the file
+    StressStudy& st = doc.stress;
+    st.body = beam.bodyIds[0];
+    st.holds = {{0, {{{0, 5, 5}, {-1, 0, 0}}}}, {1, {{{20, 0, 5}, {0, -1, 0}}}}};
+    st.loads = {{0, {{{100, 5, 5}, {1, 0, 0}}}, 25, 2}, {1, {{{50, 10, 5}, {0, 1, 0}}}, 0.02f, 0}, {2, {{{100, 5, 5}, {1, 0, 0}}}, 1.5f, 1}};
+    // points that lie on the beam, wherever the sketch put it
+    for (auto* f : {&st.holds[0].faces[0], &st.holds[1].faces[0], &st.loads[0].faces[0], &st.loads[1].faces[0], &st.loads[2].faces[0]})
+        for (const Triangle3& t : beam.tris)
+            if (Vector3DotProduct(t.normal, f->n) > 0.99f) { f->p = Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3); break; }
+    st.weight = true;
+    st.material = 3;
+    st.detail = 0;
+    Document back;
+    std::string err;
+    ok = ok && loadDocument(saveDocument(doc), back, err);
+    const StressStudy& bs = back.stress;
+    ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 3 && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
+         bs.loads[1].amount == 0.02f && bs.loads[2].dir == 1 && bs.weight && bs.material == 3 && bs.detail == 0 &&
+         Vector3Distance(bs.loads[0].faces[0].p, st.loads[0].faces[0].p) < 1e-4f && saveDocument(back) == saveDocument(doc);
+    report(ok, "stress-saved", ok ? "2 held faces, 3 loads, weight, material and detail come back" : "the setup changed on the way " + err);
+
+    // --- the part grows: the faces are found where they are now ---
+    BuildResult longer = buildModel(part(ShapeType::Rect, 140));
+    study::Found found = study::findFaces(longer.tris, 0, longer.tris.size(), back.stress);
+    ok = !found.lost && found.loads.size() == 3;
+    if (ok) {
+        std::vector<int> end = faceTo(longer, {1, 0, 0}), got = study::allTris(found.loads[0]);
+        std::sort(end.begin(), end.end());
+        ok = got == end && std::fabs(back.stress.loads[0].faces[0].p.x - longer.boundsMax.x) < 1e-3f;
+    }
+    StressStudy slanted = back.stress;
+    slanted.loads[0].faces[0].n = Vector3Normalize({1, 1, 0});  // a face the part does not have
+    study::Found gone = study::findFaces(longer.tris, 0, longer.tris.size(), slanted);
+    ok = ok && gone.lost && gone.firstLost == "Force 1";
+    report(ok, "stress-faces-follow", ok ? "end face followed from 100 to 140 mm, a missing face is reported" : "wrong faces after the part changed");
+
+    // --- and the report ---
+    fea::Result res = fea::solve(study::makeSetup(back.stress, found, longer.tris, 0, longer.tris.size()));
+    study::Report rep;
+    rep.part = "Bj\xC3\xB8rn (1)";
+    rep.date = "2026-01-01";
+    std::string pdf;
+    err = study::reportPdf(rep, back.stress, res, pdf);
+    size_t xref = pdf.rfind("startxref\n");
+    ok = err.empty() && res.ok && pdf.compare(0, 5, "%PDF-") == 0 && xref != std::string::npos &&
+         pdf.compare((size_t)std::atol(pdf.c_str() + xref + 10), 4, "xref") == 0 && pdf.find("Force 1: 25 N, down, 1 face") != std::string::npos &&
+         pdf.find("Bj\xF8rn \\(1\\)") != std::string::npos && pdf.find("Weakest spots") != std::string::npos;
+    std::snprintf(buf, sizeof buf, "%zu bytes, safety factor %.1f %s%s", pdf.size(), res.safety, err.c_str(), res.error.c_str());
+    report(ok, "stress-report", buf);
+    return fails;
 }
 
 // Ellipse 40 x 20, tilted 30 degrees, 10 mm tall; kept through save and open

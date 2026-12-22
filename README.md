@@ -170,16 +170,23 @@ Materials and the scene are saved in the `.pcad` file.
 
 ### Stress study: will it hold?
 
-**SIMULATE > Stress.** Click the faces that are held still (screwed or glued down, blue), then the faces a force
-pushes on (orange). Type the force in newtons, pick its direction (push in, pull out, down, up, along X or Z) and
-a material: **PLA, PETG, ABS or steel**. The part is filled with small cubes and worked out as a linear elastic
-solid (finite elements) in the background, usually in a second or two.
+**SIMULATE > Stress.** Click a face that is held (screwed or glued down, blue), then a face a force pushes on
+(orange). The part is filled with small cubes and worked out as a linear elastic solid (finite elements) in the
+background, usually in a second or two.
 
-- **Colour map** from blue (relaxed) to red (working hardest), with the highest stress labelled in the view.
+- **Held faces**, as many as you need: *Fixed* cannot move at all, *Slides* is held square to the face but free to
+  slide along it. On a round hole that is a pin or bearing.
+- **Loads**, as many as you need: **force** (N, in any direction), **pressure** (MPa, square to the face), **twist**
+  (Nm, round the middle of a round or flat face) and the part's **own weight**.
 - **Safety factor:** how many times stronger the part is than it needs to be. Green above 2, orange between 1 and 2,
   red below 1 (it breaks).
-- **Most movement** in mm, and **Show bent shape** to see how it bends (exaggerated so you can see it).
-- Change the force and the numbers update at once; **Detail** (coarse, normal, fine) trades speed for accuracy.
+- **Weakest spot:** labelled in the view, with the load that causes most of it. The buttons **1 2 3** turn the view to
+  the weakest spots.
+- Three views: **Setup** (faces and loads), **Stress** (blue relaxed, red working hardest) and **Safety** (red breaks,
+  yellow is 2 times stronger than needed). **Bent shape** shows how it bends, exaggerated so you can see it.
+- **Report...** writes one page as PDF: the answer, pictures, everything that holds and pushes, and the weakest spots.
+- Materials: **PLA, PETG, ABS or steel**. Change the size of a load and the numbers update at once.
+- The setup is **saved in the design** and follows the part when it changes. If a face is gone, the study says which one.
 
 It is an estimate: printed parts are weaker across their layers than these material numbers, so print the part so the
 force runs along the layers, or keep a safety factor of 2 or more.

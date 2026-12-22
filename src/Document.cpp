@@ -1,5 +1,6 @@
 #include "Document.h"
 #include "Render.h"
+#include "Stress.h"
 #include "SketchEdit.h"
 #include "SketchSolver.h"
 #include "MeshImport.h"
@@ -1327,6 +1328,22 @@ std::string saveDocument(const Document& doc) {
         jr["materials"] = mats;
         root["render"] = jr;
     }
+    if (doc.stress.used()) {
+        const StressStudy& st = doc.stress;
+        auto faces = [](const std::vector<StressFace>& list) {
+            json a = json::array();
+            for (const StressFace& f : list) a.push_back({f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z});
+            return a;
+        };
+        json js = {{"body", st.body}, {"weight", st.weight}, {"material", fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].name}, {"detail", st.detail}};
+        json holds = json::array(), loads = json::array();
+        for (const StressHold& h : st.holds) holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
+        for (const StressLoad& l : st.loads)
+            loads.push_back({{"kind", l.kind}, {"amount", l.amount}, {"dir", l.dir}, {"faces", faces(l.faces)}});
+        js["holds"] = holds;
+        js["loads"] = loads;
+        root["stress"] = js;
+    }
     if (!doc.bodyColors.empty()) {
         json bc = json::object();
         for (const auto& [b, c] : doc.bodyColors) bc[std::to_string(b)] = {c.r, c.g, c.b};
@@ -1364,6 +1381,38 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 for (const auto& [k, n] : jr.at("materials").items()) {
                     int m = rnd::findMaterial(n.get<std::string>());
                     if (m >= 0) rs.materials[std::stoi(k)] = m;
+                }
+        }
+        if (root.contains("stress")) {
+            const json& js = root.at("stress");
+            StressStudy& st = d.stress;
+            auto faces = [](const json& j) {
+                std::vector<StressFace> out;
+                if (j.contains("faces"))
+                    for (const json& f : j.at("faces"))
+                        out.push_back({{f.at(0).get<float>(), f.at(1).get<float>(), f.at(2).get<float>()},
+                                       {f.at(3).get<float>(), f.at(4).get<float>(), f.at(5).get<float>()}});
+                return out;
+            };
+            st.body = js.value("body", -1);
+            st.weight = js.value("weight", false);
+            st.detail = std::clamp(js.value("detail", 1), 0, 2);
+            std::string mat = js.value("material", "");
+            for (size_t m = 0; m < fea::materials().size(); m++)
+                if (mat == fea::materials()[m].name) st.material = (int)m;
+            if (js.contains("holds"))
+                for (const json& j : js.at("holds")) {
+                    StressHold h{std::clamp(j.value("kind", 0), 0, 1), faces(j)};
+                    if (!h.faces.empty()) st.holds.push_back(h);
+                }
+            if (js.contains("loads"))
+                for (const json& j : js.at("loads")) {
+                    StressLoad l;
+                    l.kind = std::clamp(j.value("kind", 0), 0, 2);
+                    l.faces = faces(j);
+                    l.amount = std::clamp(j.value("amount", 100.0f), 0.0f, 1e7f);
+                    l.dir = std::clamp(j.value("dir", 0), 0, l.kind == 0 ? 7 : 1);
+                    if (!l.faces.empty()) st.loads.push_back(l);
                 }
         }
         if (root.contains("drawing")) {

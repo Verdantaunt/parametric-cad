@@ -333,6 +333,30 @@ struct RenderScene {
                                softness != 0.45f || brightness != 1.0f || size != 2 || quality != 1 || !materials.empty(); }
 };
 
+// Stress study (SIMULATE > Stress): what is held and what pushes. Saved in the design; the answer is
+// worked out again each time. A face is remembered as a point on it and which way it looks.
+struct StressFace { Vector3 p{0, 0, 0}, n{0, 1, 0}; };
+struct StressHold {
+    int kind = 0;                   // 0 fixed, 1 slides along the face (on a round hole: a pin)
+    std::vector<StressFace> faces;
+};
+struct StressLoad {
+    int   kind = 0;                 // 0 force (N), 1 pressure (MPa), 2 twist (N m)
+    std::vector<StressFace> faces;
+    float amount = 100;
+    int   dir = 0;                  // force: 0 push in, 1 pull out, 2 down, 3 up, 4 +X, 5 -X, 6 +Z, 7 -Z
+                                    // pressure: 0 push, 1 suck. twist: 0 clockwise seen from outside, 1 the other way
+};
+struct StressStudy {
+    int  body = -1;                 // the body studied (from the first face picked)
+    std::vector<StressHold> holds;
+    std::vector<StressLoad> loads;
+    bool weight = false;            // the body's own weight pulls too
+    int  material = 0;              // index into fea::materials() (saved by name)
+    int  detail = 1;                // 0 coarse, 1 normal, 2 fine
+    bool used() const { return !holds.empty() || !loads.empty() || weight || material || detail != 1; }
+};
+
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.
 struct Variant {
     std::string                        name;
@@ -353,6 +377,7 @@ struct Document {
     std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
     DrawingSheet         drawing;            // the technical drawing (DRAWING workspace)
     RenderScene          render;             // materials and scene (RENDER workspace)
+    StressStudy          stress;             // the stress study (SIMULATE tab)
     std::map<std::string, std::string> fonts;  // fonts used by text shapes: name -> font file, base64
     Color bodyColor(int body) const {
         if (body <= 1) return color;

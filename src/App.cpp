@@ -166,6 +166,8 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--stress")) { m_stressOpen = m_stressAutoPending = true; }  // screenshots: study the first body
         else if (!std::strcmp(argv[i], "--stress-bent")) { m_stressOpen = m_stressAutoPending = m_stressDeform = true; }
+        else if (!std::strcmp(argv[i], "--stress-view") && i + 1 < argc) m_stressView = std::atoi(argv[++i]);  // 0 setup, 1 stress, 2 safety
+        else if (!std::strcmp(argv[i], "--stress-report") && i + 1 < argc) { m_stressOpen = m_stressAutoPending = true; m_scriptStress = argv[++i]; }
         else if (!std::strcmp(argv[i], "--thin") && i + 1 < argc) { m_thin = true; m_thinLimit = (float)std::atof(argv[++i]); }  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_studyTime = 1.3; }  // screenshots: mid-swing
@@ -381,6 +383,11 @@ void App::run() {
         if (!m_scriptSheetDxf.empty() && m_frame == 2) {
             exportFlatDxf(m_scriptSheetDxf);
             std::printf("%s\n", m_message.c_str());
+            if (m_screenshot.empty()) break;
+        }
+        if (!m_scriptStress.empty() && m_frame == 2) {
+            std::string err = writeStressReport(m_scriptStress);
+            std::printf("%s\n", err.empty() ? "Saved the stress report" : err.c_str());
             if (m_screenshot.empty()) break;
         }
         if (!m_scriptDrawing.empty() && m_frame == 2) {
@@ -639,6 +646,7 @@ bool App::mouseInViewport() const {
     if (m_exportOpen) return false;     // the export dialog waits for an answer
     if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
     if (m_historyOpen && CheckCollisionPointRec(m, m_historyRect)) return false;
+    if (m_stressOpen && CheckCollisionPointRec(m, m_stressRect)) return false;
     Rectangle cube = cubeRect();
     cube.height += 22;
     return !CheckCollisionPointRec(m, cube);
@@ -3762,6 +3770,8 @@ void App::handleShortcuts() {
             if (m_tool != SketchTool::Select) setSketchTool(SketchTool::Select);
             else if (m_selectedShape >= 0 || !m_selShapes.empty()) { m_selectedShape = -1; m_selShapes.clear(); }
             else finishSketch();
+        } else if (m_mode == Mode::Model && m_stressOpen && m_stressPick) {
+            m_stressPick = 0;
         } else if (m_mode == Mode::Model) {
             m_selectedFeature = -1;
             m_bodyPanel = false;
