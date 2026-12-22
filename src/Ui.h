@@ -82,6 +82,7 @@ enum class Icon {
     Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff, XRay, Ortho, Settings, History,
     Drawing, Dimension, Hinge, Play,
     Sheet, Flange, Bend, Unfold,
+    Coincident, Tangent, Parallel, Perpendicular, HorizVert, Equal, Concentric, Midpoint, Symmetric, Fix, Search,
 };
 
 // Draw an icon inside r (square works best).

@@ -4,6 +4,68 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.23.0
+
+- **Variants (design table).** In the Parameters panel, *Save values as new variant* stores the current
+  parameter values under a name (S, M, L... click the name to change it). Change the values, save again, and
+  you have a family of sizes of the same part. *Use* switches between them with one click and the part rebuilds.
+- *Export STL of every variant* writes one STL per variant in one go (`part_S.stl`, `part_M.stl`, ...).
+- The variant you are on is marked. Change a value by hand and *Update S with these values* stores it.
+- Hover *Use* to see what a variant sets. Variants are saved in the design. Renaming a parameter keeps its
+  values in every variant (and in sketch dimensions, which forgot to follow before).
+- The example *L plate held by sketch rules* now comes in S, M and L.
+
+## v1.22.0
+
+- **Linked components.** Insert another design (.pcad) into this one as a body: ASSEMBLE tab, *Component*
+  (or SOLID, CREATE list, *Insert design*). It stays linked: change and save the other design and the copy here
+  updates by itself, also while both are open. Use it for a bolt, a bracket or a motor mount that turns up in
+  several designs.
+- Components can hold components. A design that would hold itself is refused instead of hanging.
+- The link is kept as a path relative to your design, so moving the whole folder (or sending it to someone) keeps
+  it working. If the file is gone, the last copy stays and the panel says so.
+- Click the component in the timeline for *Update now*, *Open that design* and *Unlink (keep a copy)*. Move it
+  with Move or snap it with a joint like any other body.
+- For now the component comes in as one body in one colour, even if its design has several bodies.
+
+## v1.21.0
+
+- **Search commands.** Press `Ctrl+K` (or `S` when no sketch is open), or click the magnifier in the top bar, and
+  type part of a tool's name: *fillet*, *hinge*, *section*, *stl*... The list shows every tool that matches,
+  which tab it is on and its shortcut. `Enter` or a click runs it (it switches to the right tab for you).
+  Tools that can't be used right now are greyed out. In a sketch it finds the sketch tools.
+- **Undo list.** The small arrow next to Undo shows the last 20 changes by name ("Edit Sketch1", "Add Fillet2",
+  "Colours", "Parameters"...). Pick one to undo it and everything after it in one go; `Ctrl+Y` brings them back.
+
+## v1.20.0
+
+Sketches now work like in real CAD: rules between shapes, dimensions that drive the geometry, and a colour that
+tells you when a sketch is fully defined.
+
+- **New CONSTRAIN group** on the SKETCH tab. **Dimension** (`B`) plus small buttons for **Coincident**,
+  **Horizontal / vertical**, **Tangent**, **Equal**, **Parallel**, **Perpendicular**, **Concentric** and
+  **Midpoint**. **Symmetric** and **Fix** are in the group's list.
+- **Rules work between different shapes**, not only inside one line shape: join the end of a line to a circle,
+  make a line touch an arc, keep two holes the same size, put a point on the X axis, and so on. The origin and the
+  red and green axes can be clicked too.
+- **Dimensions drive the sketch.** Click a line for its length, a circle for its diameter, two points or a point
+  and a line for a distance, two lines for the angle (or the distance between them if they are parallel). Type
+  the number and the sketch changes to match. Formulas and parameters work (`width / 2`), so a parameter can
+  resize a whole sketch.
+- **Fully constrained shapes turn white** (black in the light theme). The panel says how many degrees of freedom
+  are left, like "3 degrees of freedom left", or "Fully constrained".
+- **Drag a point and everything follows the rules:** a line hinged on the origin with a fixed length swings
+  round, joined corners stay joined.
+- **Corners you snap together while drawing are joined automatically** (a rectangle drawn from the origin stays on
+  the origin, a line drawn from the end of another stays attached).
+- **Rule marks in the sketch** (H, V, //, T, =...) and dimension numbers. Click one to select it (its geometry
+  lights up), `Del` removes it; click a dimension number to type a new value. The panel lists every rule with its
+  value and an x to delete it.
+- A rule that would fight the rules already there is not added (you get a message instead).
+- **New example: "L plate held by sketch rules"** (Examples menu): change `length`, `arm` or `hole` in the
+  parameters and the whole plate, holes included, follows.
+- The old X/Y position dimension is still there: CONSTRAIN list > *Position*. *Import* and *Project* moved into the
+  CREATE list so the ribbon still fits on a 1280 pixel wide screen.
 ## v1.19.1
 
 - Every release is now tested on a real Windows PC before it is published: the self-check runs there, and the
