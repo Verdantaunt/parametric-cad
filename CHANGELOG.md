@@ -51,6 +51,11 @@ Have **several models open at once**, each in its own tab at the top.
 - **Autosave** keeps a copy of every tab with unsaved work, and brings them all back after a crash.
 - Change a part in one tab and press `Ctrl+S`: an assembly in another tab that uses it is up to date when you go back to it.
 
+## Unreleased: clearer browser tree
+
+- **The browser shows what belongs to what.** Everything under a folder now starts further right than the folder itself,
+  one step for each level, so sketches, bodies and joints no longer line up with their own heading.
+
 ## Unreleased: home screen, projects and notes
 
 Your models now live **in the program**: a home screen with pictures of all of them, projects that hold several

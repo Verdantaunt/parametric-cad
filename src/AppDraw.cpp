@@ -2445,7 +2445,7 @@ void App::drawTimeline() {
     const bool floating = theme.floatingBrowser;
     // L/BW: left edge and width of the browser; it is either a docked column or a card over the 3D view.
     const float L = kDataW + (floating ? 10.0f : 0.0f);
-    const float BW = floating ? 236.0f : (float)kTimelineW;
+    const float BW = floating ? kTimelineW - 14.0f : (float)kTimelineW;
     float top = (float)kToolbarH + (floating ? 10 : 1), bottom = (float)H - kStatusH;
     const float headH = 28;
     if (floating) {
@@ -2489,33 +2489,37 @@ void App::drawTimeline() {
     float y = yStart - m_browserScroll;
     // Rows float over the 3D view, each on its own label: a light bulb (shown / hidden), icon, name
     const float rowH = 23;
+    // Every level starts one step further right than its parent. Rows without a fold triangle keep its space empty,
+    // so what lies under a folder starts to the right of the folder itself.
+    const float indent = 18, arrowW = 11;
+    auto rowX = [&](int depth) { return L + 12 + depth * indent; };
     Rectangle bulbRect{};
     auto bulbBox = [&](float x, int on) {
         icon(on ? Icon::Bulb : Icon::BulbOff, {x - 2, y + 2, 17, 17}, on ? col::text : col::faint);
         return Rectangle{x - 3, y + 2, 17, 17};
     };
     auto row = [&](int depth, Icon ic, const std::string& label, bool selected, Color tc, int bulb = -1) {
-        float x = L + 12 + depth * 16.0f;
-        Rectangle r = {x - 4, y, 34 + (bulb >= 0 ? 18 : 0) + textWidth(label, 13), rowH - 2};
+        float x = rowX(depth) + arrowW;
+        Rectangle r = {x, y, 30 + (bulb >= 0 ? 18 : 0) + textWidth(label, 13), rowH - 2};
         m_browserRows.push_back(r);
         bool hover = CheckCollisionPointRec(m, r);
         DrawRectangleRec(r, selected ? col::accentSoft : hover ? col::hover : col::panel);
-        float ix = x + 2;
+        float ix = x + 3;
         if (bulb >= 0) { bulbRect = bulbBox(ix, bulb); ix += 18; }
         icon(ic, {ix, y + 2, 17, 17}, col::subtle);
-        text(label, ix + 22, y + 4, 13, selected ? col::onAccent : tc);
+        text(label, ix + 21, y + 4, 13, selected ? col::onAccent : tc);
         y += rowH;
         return hover;
     };
     // A folder row; click it (or its box) to fold it away. Returns whether it is open.
     auto header = [&](int depth, const std::string& label, Icon ic = Icon::Folder, bool foldedFirst = false) {
-        float x = L + 12 + depth * 16.0f;
+        float x = rowX(depth);
         std::string key = label.substr(0, label.find(" ("));  // "Sketches (12)" folds as "Sketches"
         auto it = m_browserFolded.find(key);
         bool folded = depth > 0 && (it != m_browserFolded.end() ? it->second : foldedFirst);
         Rectangle eb = {x, y + (rowH - 9) / 2, 9, 9};
         Weight weight = depth == 0 ? Weight::Bold : Weight::Regular;
-        Rectangle chip = {x + 11, y, 30 + textWidth(label, 13, weight), rowH - 2};
+        Rectangle chip = {x + arrowW, y, 30 + textWidth(label, 13, weight), rowH - 2};
         Rectangle hit = {x - 4, y, chip.width + 15, rowH - 2};  // the triangle counts too
         m_browserRows.push_back(hit);
         bool hover = depth > 0 && CheckCollisionPointRec(m, hit);
@@ -2615,7 +2619,7 @@ void App::drawTimeline() {
             }
         }
     } else {
-        text("(nothing yet)", L + 62, y + 4, 13, col::faint);
+        text("(nothing yet)", rowX(2) + arrowW + 3, y + 4, 13, col::faint);
         y += rowH;
     }
 
@@ -2651,7 +2655,7 @@ void App::drawTimeline() {
     bool jointsOpen = header(1, "Joints", Icon::Joint);
     if (!jointsOpen) joints.clear();
     else if (joints.empty()) {
-        text("(none: ASSEMBLE tab)", L + 62, y + 4, 13, col::faint);
+        text("(none: ASSEMBLE tab)", rowX(2) + arrowW + 3, y + 4, 13, col::faint);
         y += rowH;
     }
     static const char* kindName[4] = {"rigid", "turn", "slider", "hinge"};
