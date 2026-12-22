@@ -51,7 +51,8 @@ add_executable(ParametricCAD
     src/Check.cpp
     src/CheckRefs.cpp
     src/CheckSpeed.cpp
-    src/MeshImport.cpp
+    src/CheckAssembly.cpp
+    src/MeshImport.cpp src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp
     src/SketchEdit.cpp
     src/SketchSolver.cpp
     src/DxfIO.cpp
@@ -64,7 +65,10 @@ add_executable(ParametricCAD
     src/AppCommands.cpp
     src/AppHome.cpp
     src/AppTabs.cpp
+    src/AppAssembly.cpp
     src/AppCanvas.cpp
+    src/AppSketch.cpp
+    src/SketchSnap.cpp
     src/AppNotes.cpp
     src/Library.cpp
     src/Note.cpp
@@ -73,6 +77,7 @@ add_executable(ParametricCAD
     src/Modeler.cpp
     src/Monkey.cpp
     src/Shell.cpp
+    src/TimeLimit.cpp
     src/Pick.cpp
     src/FaceRefs.cpp
     src/Motion.cpp

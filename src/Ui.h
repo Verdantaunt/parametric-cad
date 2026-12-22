@@ -43,6 +43,7 @@ void  loadFonts();
 void  unloadFonts();
 void  text(const std::string& s, float x, float y, int size, Color c, Weight w = Weight::Regular);
 float textWidth(const std::string& s, int size, Weight w = Weight::Regular);
+std::string fit(std::string s, float w, int size, Weight weight = Weight::Regular);  // cut short with ... when it is wider than w
 const Font& font(int size, Weight w = Weight::Regular);  // the loaded font closest to this size
 // Text centred in a rectangle
 void  textCentered(const std::string& s, Rectangle r, int size, Color c, Weight w = Weight::Regular);
@@ -104,6 +105,9 @@ enum class Icon {
     Data, ProjectFolder, NewModel, NewProject, NewNote, Note, Clip, List, Sort, Star, Bin, Computer, Check, Bullets, Restore, Rename, Copy, Docs,
     AddPicture, AddModel, AddDrawing, OpenOutside,
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
+    Component, MakeComponent, Lock, Unlock, Collide,
+    Rect3, Circle2, ArcCentre, Collinear,
+    InsertStep, ExportStep,
 };
 
 // Draw an icon inside r (square works best).

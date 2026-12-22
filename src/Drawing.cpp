@@ -819,7 +819,7 @@ bool sameShape(const BodyShape& a, const BodyShape& b) {
 
 // "Bolt 2", "Bolt (2)" and "Bolt #2" are all a "Bolt".
 static std::string nameStem(std::string n) {
-    size_t e = n.find_last_not_of(" 0123456789()#");
+    size_t e = n.find_last_not_of(" 0123456789()#:");
     return e == std::string::npos ? n : n.substr(0, e + 1);
 }
 

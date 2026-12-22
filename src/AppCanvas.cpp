@@ -208,6 +208,9 @@ void App::drawSketchSizes() {
         DrawLineEx(screen(Vector2Subtract(m_start, Vector2Scale(u, dia / 2))), screen(Vector2Add(m_start, Vector2Scale(u, dia / 2))), 1.0f, col::subtle);
         Vector2 c = screen(m_start);
         box(0, {c.x, c.y - 26}, dia, "mm", "Diameter");
+    } else if (m_tool == SketchTool::Circle2 && m_started) {
+        Vector2 c = screen(Vector2Add(m_start, Vector2Scale(d, 0.5f)));
+        box(0, {c.x, c.y - 26}, hasA ? std::fabs(a) : Vector2Length(d), "mm", "Diameter");
     } else if (m_tool == SketchTool::Slot && m_started) {
         float len = hasA ? std::fabs(a) : Vector2Length(d), w = hasB ? std::fabs(b) : std::max(len * 0.3f, 2.0f);
         Vector2 u = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
@@ -249,7 +252,7 @@ void App::drawFeatureFaces() const {
             const Triangle3& t = m_build.tris[k];
             Vector3 p[3] = {Vector3Transform(t.a, mm), Vector3Transform(t.b, mm), Vector3Transform(t.c, mm)};
             for (Vector3& q : p) q = Vector3Lerp(q, eye, 0.0012f);  // a hair in front of the part, behind its edges
-            if (m_section) {
+            if (sectionOn()) {
                 bool cut = false;
                 for (Vector3 q : p) cut = cut || q.x * pl.x + q.y * pl.y + q.z * pl.z > pl.w;
                 if (cut) continue;
@@ -263,13 +266,13 @@ void App::drawFeatureFaces() const {
 
 // A hidden body under the mouse in the browser: see-through, on top of everything.
 void App::drawBodyGhost() const {
-    if (m_browserBody < 0 || !m_hiddenBodies.count(m_browserBody)) return;
     for (size_t i = 0; i < m_parts.size() && i < m_build.bodyIds.size(); i++) {
-        if (m_build.bodyIds[i] != m_browserBody || !m_parts[i].loaded) continue;
+        int id = m_build.bodyIds[i];
+        if (!inBrowser(id) || !m_hiddenBodies.count(id) || !m_parts[i].loaded) continue;
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
         Model m = m_parts[i].model;
-        m.transform = motionMatrix(m_browserBody);
+        m.transform = motionMatrix(id);
         DrawModel(m, {0, 0, 0}, 1.0f, Fade(Color{225, 230, 238, 255}, 0.42f));
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
@@ -343,7 +346,8 @@ std::string App::selectionInfo() const {
         double volume = 0;
         for (const BodyStats& s : stats())
             if (m_selBodies.count(s.body)) volume += s.volume;
-        std::string what = m_selBodies.size() == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(m_selBodies.size()) + " bodies";
+        const Component* whole = m_doc.component(selectedComponent());
+        std::string what = whole ? whole->name : m_selBodies.size() == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(m_selBodies.size()) + " bodies";
         return what + "  |  Volume " + fmt((float)(volume / 1000)) + " cm\xC2\xB3";
     }
     const Feature* f = m_doc.find(m_selectedFeature);

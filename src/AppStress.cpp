@@ -851,6 +851,7 @@ std::string App::writeStressReport(const std::string& path) {
 // First call asks for the file; the pictures are made before the next frame is drawn.
 void App::exportStressReport() {
     if (m_stressReportPending.empty()) {
+        if (missingSteps([this] { exportStressReport(); })) return;
         m_stressReportPending = saveFileDialog("PDF report", "pdf", designName() + " stress.pdf");
         return;
     }

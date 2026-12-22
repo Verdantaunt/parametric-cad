@@ -117,6 +117,7 @@ void App::updateDrawingViews() {
 }
 
 void App::exportDrawing(bool pdf, const std::string& given) {
+    if (given.empty() && missingSteps([this, pdf] { exportDrawing(pdf, ""); })) return;
     if (m_build.empty) { message("There is no part to draw yet"); return; }
     dwgCancel();
     updateDrawingViews();

@@ -17,7 +17,7 @@ using namespace ui;
 // ---------------------------------------------------------------------------
 // Picking
 // ---------------------------------------------------------------------------
-int App::pickBody() const {
+int App::pickBody(Vector3* point) const {
     if (m_build.empty || m_parts.empty()) return -1;
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
     float best = 1e30f;
@@ -32,7 +32,7 @@ int App::pickBody() const {
         Vector3 e = Vector3Transform(Vector3Add(ray.position, ray.direction), inv);
         Ray r = {o, Vector3Normalize(Vector3Subtract(e, o))};
         PickFilter seen;
-        if (m_section)  // the cut-away half can't be clicked
+        if (sectionOn())  // the cut-away half can't be clicked
             seen = [pl = sectionPlane(), pose](int, Vector3 p) {
                 p = Vector3Transform(p, pose);
                 return p.x * pl.x + p.y * pl.y + p.z * pl.z <= pl.w + 1e-4f;
@@ -40,6 +40,7 @@ int App::pickBody() const {
         if (TriangleHit hit = hitBody(m_build, b, r, seen, best)) {
             best = hit.distance;
             out = id;
+            if (point) *point = hit.point;
         }
     }
     return out;
@@ -51,7 +52,14 @@ int App::pickBody() const {
 // ---------------------------------------------------------------------------
 void App::updateBoxSelect() {
     Vector2 m = GetMousePosition();
-    if (m_boxPending && !m_boxSel && Vector2Distance(m, m_boxStart) > 5) m_boxSel = true;
+    if (m_boxPending && !m_boxSel && Vector2Distance(m, m_boxStart) > 5) {
+        if (m_partDrag.body >= 0) {  // it started on a part that can be moved
+            m_boxPending = false;
+            startPartDrag();
+            return;
+        }
+        m_boxSel = true;
+    }
     if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) return;
     // released
     bool wasBox = m_boxSel, wasPending = m_boxPending;
@@ -65,10 +73,7 @@ void App::updateBoxSelect() {
     bool onSketch = pickProfileUnderMouse(sk, sh);
     m_bodyPanel = false;
     if (body >= 0) {
-        if (add) { if (!m_selBodies.erase(body)) m_selBodies.insert(body); }
-        else m_selBodies = {body};
-        m_selectedBody = body;
-        m_selectedFeature = -1;
+        selectPart(body, add);
     } else if (onSketch) {
         m_selectedFeature = sk;
         if (!add) m_selBodies.clear();
@@ -164,6 +169,18 @@ void App::openContextMenu() {
                 hidden(!m_hiddenBodies.empty(), "Every body is showing already.");
     if (m_mode == Mode::Sketch) {
         bool any = m_selectedShape >= 0 || !m_selShapes.empty();
+        const Feature* sk = m_doc.find(m_sketchId);
+        if (m_hoverRule >= 0) { m_selRule = m_hoverRule; m_selectedShape = -1; m_selShapes.clear(); any = false; }  // the click was on it
+        else if (any) m_selRule = -1;
+        if (sk && m_selRule >= 0) {
+            const SketchRule* r = m_selRule < (int)sk->rules.size() ? &sk->rules[m_selRule] : nullptr;
+            if (r && ruleHasValue(r->type)) {
+                item(5060, Icon::Dimension, "Change the value", "", Avail(!r->driven, "It only shows a measure. Let it steer first."));
+                item(5061, Icon::Measure, r->driven ? "Let it steer the sketch" : "Only show the measure", "", {}, r->driven);
+                if (r->type == RuleType::Diameter || r->type == RuleType::Radius) item(5062, Icon::Circle, r->type == RuleType::Diameter ? "Show as radius" : "Show as diameter");
+            }
+            item(5063, Icon::Delete, "Delete", "Del");
+        }
         int n = (int)m_selShapes.size();
         if (any) {
             item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
@@ -177,8 +194,18 @@ void App::openContextMenu() {
         item(5045, Icon::Finish, "Finish sketch", "Enter");
     } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
         int n = (int)m_selBodies.size();
-        std::string what = n == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(n) + " bodies";
-        item(-5, Icon::Body, what, "", Avail(false, ""));
+        const Component* comp = m_doc.component(selectedComponent());
+        std::string what = comp ? comp->name : n == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(n) + " bodies";
+        item(-5, comp ? Icon::Component : Icon::Body, what, "", Avail(false, ""));
+        if (comp) {
+            item(5050, comp->fixed ? Icon::Unlock : Icon::Lock, comp->fixed ? "Unlock" : "Lock in place");
+            if (comp->inserted) {
+                item(5051, Icon::Insert, "Insert another one");
+                item(5052, Icon::OpenOutside, "Open its design");
+                item(5058, Icon::Move, "Position...");
+            }
+            item(5053, Icon::Rename, "Rename...");
+        }
         bool shown = false;
         for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
         item(5001, shown ? Icon::EyeOff : Icon::Eye, shown ? "Hide" : "Show", "V");
@@ -186,11 +213,17 @@ void App::openContextMenu() {
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
         item(5004, Icon::Export, "Export selected as STL...");
         item(5005, Icon::Export, "Export selected as 3MF...");
+        item(5012, Icon::ExportStep, "Export selected as STEP...");
         item(5006, Icon::Paint, "Colour...", "A");
-        item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
+        if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
+        if (!comp) item(5057, Icon::MakeComponent, "Make a component");
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
         item(5009, Icon::Revolve, "Turn joint", "", two);
         item(5010, Icon::Move, "Slider joint", "", two);
+        if (comp) {
+            item(5054, Icon::Body, comp->inserted ? "Unlink and make loose bodies" : "Make loose bodies");
+            item(5055, Icon::Bin, "Delete", "Del");
+        }
         item(5013, Icon::Select, "Clear selection", "Esc");
     } else if (m_mode == Mode::Model && m_selectedFeature >= 0) {
         const Feature* f = m_doc.find(m_selectedFeature);
@@ -208,6 +241,8 @@ void App::openContextMenu() {
         if (f->type == FeatureType::Sketch) item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show sketch" : "Hide sketch", "V");
         if (f->type != FeatureType::Sketch && m_doc.find(f->sketchId)) item(5028, Icon::Sketch, "Edit its sketch");
         item(5029, Icon::Undo, "Roll the timeline back to here", "", Avail(m_doc.indexOf(f->id) + 1 != (m_rollback >= 0 ? m_rollback : (int)m_doc.features.size()), "The marker is here already."));
+        if (m_build.timedOut.count(f->id)) item(5059, Icon::Play, "Let it run to the end...");
+        else if (f->runToEnd) item(5059, Icon::Play, "Stop it after 30 s again");
         item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
         item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
@@ -239,6 +274,7 @@ void App::runContextPick(int id) {
     case 5042: offsetSelectedShape(); break;
     case 5043: startSketchMirror(); break;
     case 5044: toggleConstruction(); break;
+    case 5060: case 5061: case 5062: case 5063: ruleMenuPick(id); break;
     case 5045: finishSketch(); break;
     case 5046: if (Feature* sk = currentSketch()) lookAt(sk->plane); break;
     case 5047:
@@ -258,6 +294,7 @@ void App::runContextPick(int id) {
     case 5003: case 5033: m_hiddenBodies.clear(); break;
     case 5004: openExportDialog(0); break;
     case 5005: openExportDialog(1); break;
+    case 5012: openExportDialog(2); break;
     case 5006:
         if (!m_selBodies.empty()) m_selectedBody = *m_selBodies.begin();
         m_colorPicker = true;
@@ -270,11 +307,30 @@ void App::runContextPick(int id) {
     case 5009: startJoint(1); break;
     case 5010: startJoint(2); break;
     case 5013: m_selBodies.clear(); break;
+    case 5050: lockComponent(selectedComponent()); break;
+    case 5051: insertAgain(selectedComponent()); break;
+    case 5052:
+        if (const Feature* f = m_doc.find(selectedComponent())) later([this, w = componentFile(*f, m_path)] { requestOpen(w); });
+        break;
+    case 5053: renameComponent(selectedComponent()); break;
+    case 5054: takeApart(selectedComponent()); break;
+    case 5055: removeComponent(selectedComponent()); break;
+    case 5057: makeComponent(); break;
+    case 5058: editFeature(selectedComponent()); break;
     // a feature from the timeline or the browser
     case 5020:
         if (const Feature* f = m_doc.find(m_selectedFeature)) {
             if (f->type == FeatureType::Sketch) editSketch(f->id);
             else editFeature(f->id);
+        }
+        break;
+    case 5059:
+        if (Feature* t = m_doc.find(m_selectedFeature); t && !t->runToEnd) runToEnd(t->id);
+        else if (t) {
+            beginChange();
+            m_doc.find(m_selectedFeature)->runToEnd = false;
+            m_dirty = true;
+            rebuild();
         }
         break;
     case 5021:
@@ -330,6 +386,7 @@ void App::runContextPick(int id) {
 // Export dialog: tick the bodies that go into the file, pick how, then choose where to save
 // ---------------------------------------------------------------------------
 void App::openExportDialog(int format) {
+    if (missingSteps([this, format] { openExportDialog(format); })) return;
     needWholePart();
     if (m_build.empty) { message("Nothing to export yet: extrude something first"); return; }
     m_exportFormat = format;
@@ -350,14 +407,14 @@ void App::drawExportDialog() {
     const float rowH = 26;
     size_t n = m_build.bodyIds.size();
     float w = 400, listH = rowH * std::min<size_t>(n, 10);
-    float h = 34 + 28 + listH + 12 + (m_exportFormat == 0 ? 3 * 26 + 30 : 40) + 48;
+    float h = 34 + 28 + listH + 12 + (m_exportFormat == 0 ? 3 * 26 + 30 : m_exportFormat == 1 ? 40 : 88) + 48;
     float x = std::round((screenW() - w) / 2), y = std::round(std::max((float)kToolbarH + 20, (screenH() - h) / 2 - 40));
     Rectangle r = {x, y, w, h};
     m_dialogRect = r;  // keeps clicks out of the 3D view
     DrawRectangle((int)x + 3, (int)y + 4, (int)w, (int)h, col::shadow);
     DrawRectangleRec(r, col::dialog);
     DrawRectangleLinesEx(r, 1.0f, col::border);
-    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "Export STL" : "Export 3MF");
+    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "Export STL" : m_exportFormat == 1 ? "Export 3MF" : "Export STEP");
     Vector2 m = GetMousePosition();
     if (CheckCollisionPointRec(m, r) && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) m_mouseUsed = true;
     float cy = y + 34;
@@ -406,6 +463,12 @@ void App::drawExportDialog() {
         }
         text("STL has no units or colours: slicers read it as mm.", x + 12, cy + 4, 12, col::faint);
         cy += 30;
+    } else if (m_exportFormat == 2) {
+        const char* lines[5] = {"For Fusion and other CAD programs. Sizes are in mm.", "Exact: flat faces, holes, cylinders, cones, balls and rings.",
+                                "Close: other smooth curves, such as splines and ellipses.", "Not smooth: threads, twists and lofts become small flat pieces.",
+                                "The sketches and steps behind the part are not in the file."};
+        for (int k = 0; k < 5; k++) text(lines[k], x + 12, cy + 2 + 16 * k, 12, col::faint);
+        cy += 88;
     } else {
         text("Each body becomes its own object with its colour,", x + 12, cy + 2, 12, col::faint);
         text("so the slicer can set them up one by one.", x + 12, cy + 18, 12, col::faint);
@@ -440,6 +503,11 @@ void App::runExport() {
     }
     if (m_exportBodies.size() == 1 && m_build.bodyIds.size() > 1) base += "_" + m_doc.bodyName(*m_exportBodies.begin());
     base = lib::cleanFileName(base);
+    if (m_exportFormat == 2) {
+        std::string path = saveFileDialog("STEP file", "step", base + ".step");
+        if (!path.empty()) exportStep(path, m_exportBodies);
+        return;
+    }
     if (m_exportFormat == 1) {
         std::string path = saveFileDialog("3MF file", "3mf", base + ".3mf");
         if (path.empty()) return;

@@ -223,6 +223,17 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
     case Icon::Circle3:
         f.ring(12, 12, 8.6f, 10.4f, 0, 360, f.blue()); f.square(12, 2.5f, f.greyTop()); f.square(3.8f, 16.8f, f.greyTop());
         f.square(20.2f, 16.8f, f.greyTop()); return true;
+    case Icon::Rect3:
+        f.stroke({{2.5f, 14}, {13, 3.5f}, {21.5f, 10}, {11, 20.5f}}, f.blue(), 1.8f, true); f.square(2.5f, 14, f.greyTop());
+        f.square(13, 3.5f, f.greyTop()); f.square(21.5f, 10, f.greyTop()); return true;
+    case Icon::Circle2:
+        f.ring(12, 12, 7.6f, 9.4f, 0, 360, f.blue()); f.stroke({{3.5f, 12}, {20.5f, 12}}, f.orange(), 1.2f); f.square(3.5f, 12, f.greyTop());
+        f.square(20.5f, 12, f.greyTop()); return true;
+    case Icon::ArcCentre: {
+        auto a = f.arcPts(6, 19, 14, -88, -4); f.stroke(a, f.blue(), 1.8f); f.stroke({{a[0].x, a[0].y}, {6, 19}, {a.back().x, a.back().y}}, f.orange(), 1.0f);
+        f.square(6, 19, f.greyTop()); f.square(a[0].x, a[0].y, f.greyTop()); f.square(a.back().x, a.back().y, f.greyTop()); return true; }
+    case Icon::Collinear:
+        f.stroke({{2, 21}, {9.5f, 13.8f}}, f.blue(), 2.4f); f.stroke({{14.5f, 9}, {22, 1.8f}}, f.blue(), 2.4f); f.dot(12, 11.4f, 1.3f, f.orange()); return true;
     case Icon::CenterRect:
         f.stroke({{3.5f, 6}, {20.5f, 6}, {20.5f, 18}, {3.5f, 18}}, f.blue(), 1.8f, true); f.square(12, 12, f.greyTop());
         f.square(20.5f, 6, f.greyTop()); return true;
@@ -260,6 +271,13 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
         f.fill({{1, 4}, {23, 4}, {23, 20}, {1, 20}}, f.grey()); f.fill({{6, 6}, {18, 6}, {18, 18}, {6, 18}}, f.edge());
         for (int i = 0; i < 4; i++) for (float x : {3.4f, 20.6f}) f.square(x, 6.6f + i * 3.6f, f.edge(), 1);
         f.fill({{9.5f, 8}, {16, 12}, {9.5f, 16}}, f.blue()); return true;
+    case Icon::InsertStep: case Icon::ExportStep: {  // a block with a step in it, coming in or going out
+        f.fill({{1.5f, 13}, {7, 13}, {7, 17}, {12.5f, 17}, {12.5f, 22.5f}, {1.5f, 22.5f}}, f.blue());
+        f.fill({{1.5f, 13}, {7, 13}, {10, 10}, {4.5f, 10}}, f.blueTop()); f.fill({{7, 17}, {12.5f, 17}, {15.5f, 14}, {10, 14}}, f.blueTop());
+        f.fill({{7, 13}, {10, 10}, {10, 14}, {7, 17}}, f.blueSide()); f.fill({{12.5f, 17}, {15.5f, 14}, {15.5f, 19.5f}, {12.5f, 22.5f}}, f.blueSide());
+        if (which == Icon::InsertStep) f.arrow(20, 1.5f, 20, 14, f.green(), 2.2f, 5.5f);
+        else f.arrow(20, 14, 20, 1.5f, f.orange(), 2.2f, 5.5f);
+        return true; }
     case Icon::Export3mf:
         f.box(1.5f, 11, 11, 11, 4, true); f.arrow(20.5f, 14, 20.5f, 1.5f, f.orange(), 2.2f, 5.5f); return true;
     case Icon::FileDxf: case Icon::FilePdf:
@@ -523,6 +541,21 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
         for (int i = 0; i < 3; i++) f.stroke({{15.5f, 4.0f + i * 3.6f}, {i == 2 ? 19.5f : 22.5f, 4.0f + i * 3.6f}}, ink, 1.7f);
         f.fill({{9, 19}, {22, 19}, {22, 22}, {9, 22}}, f.grey());
         return true;
+    // ---- assemblies ----
+    case Icon::Component:
+        f.box(2, 13, 9, 9, 3.5f, false); f.box(12, 13, 7.5f, 9, 3.5f, true); f.box(6.5f, 4.5f, 8, 6, 3.2f, true); return true;
+    case Icon::MakeComponent:
+        f.box(2, 12, 8, 8, 3.2f, false); f.box(11, 12, 7, 8, 3.2f, true);
+        f.stroke({{19, 1.5f}, {19, 10.5f}}, f.green(), 3); f.stroke({{14.5f, 6}, {23.5f, 6}}, f.green(), 3); return true;
+    case Icon::Lock: case Icon::Unlock: {
+        bool open = which == Icon::Unlock;
+        f.ring(open ? 16.5f : 12, 9.5f, 3.6f, 6, 180, 360, f.greySide());
+        if (!open) f.fill({{15.6f, 9}, {18, 9}, {18, 13}, {15.6f, 13}}, f.greySide());
+        f.fill({{open ? 10.5f : 6, 9}, {open ? 12.9f : 8.4f, 9}, {open ? 12.9f : 8.4f, 13}, {open ? 10.5f : 6, 13}}, f.greySide());
+        f.fill({{4, 12}, {20, 12}, {20, 22.5f}, {4, 22.5f}}, f.orange()); f.dot(12, 16.2f, 1.7f, f.edge()); f.stroke({{12, 16.5f}, {12, 19.8f}}, f.edge(), 1.5f);
+        return true; }
+    case Icon::Collide:
+        f.fill({{12, 1.5f}, {23.5f, 21.5f}, {0.5f, 21.5f}}, f.red()); f.stroke({{12, 8.5f}, {12, 15}}, f.tone(0xffffff), 2.4f); f.dot(12, 18.3f, 1.5f, f.tone(0xffffff)); return true;
     default: return false;
     }
 }

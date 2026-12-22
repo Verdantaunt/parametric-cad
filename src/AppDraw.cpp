@@ -278,13 +278,14 @@ void App::polylineConstraints(Shape& s) {
         std::string label = std::to_string(seg + 1);
         uiDrawText(label.c_str(), (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
         SketchConstraint* lc = findConstraint(s, ConstraintType::Length, seg);
+        float* dim = lc ? nullptr : sizeRule(s, RuleType::Distance, {s.id, RefKind::Line, seg});  // a dimension on this line
         float len = Vector2Distance(s.pts[seg], s.pts[(seg + 1) % n]);
-        float tmp = lc ? lc->value : len;
-        m_fieldTarget = lc ? &lc->value : nullptr;
+        float tmp = lc ? lc->value : dim ? *dim : len;
+        m_fieldTarget = lc ? &lc->value : dim;
         Rectangle fr = {m_panelX + 18, m_panelY, 56, 24};
         bool changed = numberField(600 + seg, fr, tmp);
         m_fieldTarget = nullptr;
-        if (lc) {
+        if (lc || dim) {
             // a small lock: this length is a rule now
             DrawRectangleLinesEx({fr.x + fr.width - 15, fr.y + 11, 9, 7}, 1.0f, kAccent);
             DrawRing({fr.x + fr.width - 10.5f, fr.y + 11}, 2.0f, 3.2f, 180, 360, 8, kAccent);
@@ -292,6 +293,17 @@ void App::polylineConstraints(Shape& s) {
         if (changed) {
             if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
             m_dirty = true;
+            if (dim) {
+                *dim = std::max(0.01f, tmp);
+                if (std::string key; m_hasPendingExpr)
+                    if (auto* slot = exprSlot(m_doc, dim, key)) {
+                        if (m_pendingExpr.empty()) slot->erase(key);
+                        else (*slot)[key] = m_pendingExpr;
+                    }
+                m_hasPendingExpr = false;
+                rebuild();
+                return;
+            }
             if (!lc) { s.cons.push_back({ConstraintType::Length, seg, tmp}); lc = &s.cons.back(); }
             lc->value = tmp;
             if (m_hasPendingExpr) {
@@ -323,11 +335,23 @@ void App::polylineConstraints(Shape& s) {
             SketchConstraint* c = nullptr;
             for (SketchConstraint& o : s.cons)
                 if (o.type == r.t && (o.seg == seg || (relation && o.seg2 == seg))) c = &o;
+            // the same rule made while drawing or with the tools
+            int made = -1;
+            RuleType same = r.t == ConstraintType::Horizontal ? RuleType::Horizontal : r.t == ConstraintType::Vertical ? RuleType::Vertical : r.t == ConstraintType::Perpendicular ? RuleType::Perpendicular
+                          : r.t == ConstraintType::Equal ? RuleType::Equal : r.t == ConstraintType::Parallel ? RuleType::Parallel : r.t == ConstraintType::Tangent ? RuleType::Tangent : RuleType::Angle;
+            if (const Feature* sk = currentSketch(); sk && !c)
+                for (size_t k = 0; k < sk->rules.size(); k++) {
+                    const SketchRule& o = sk->rules[k];
+                    bool mine = !o.refs.empty() && o.refs.back().shape == s.id && o.refs.back().kind != RefKind::Point && o.refs.back().index == seg;
+                    bool prev = o.refs.size() == 2 && o.refs[0].shape == s.id && o.refs[0].index == (seg > 0 ? seg - 1 : nseg - 1);
+                    if (o.type == same && mine && (!corner || prev)) made = (int)k;
+                }
             bool pendingHere = relation && m_relShape == s.id && m_relSeg == seg && m_relType == r.t;
             Rectangle br = {bx, m_panelY, r.w, 24};
             if (CheckCollisionPointRec(GetMousePosition(), br)) setTip(700 + seg * 8 + (int)r.t, br, r.tip, nullptr, enabled ? "" : seg == 0 && !s.closed ? "The first line has no line before it." : "Needs an arc: this line or the one before it must be bent.");
-            if (button(br, r.label, c != nullptr || pendingHere, enabled)) {
+            if (button(br, r.label, c != nullptr || made >= 0 || pendingHere, enabled)) {
                 m_mouseUsed = true;
+                if (made >= 0) { deleteRule(made); return; }
                 if (relation && !c) {
                     if (m_relShape == s.id && m_relType == r.t && m_relSeg >= 0 && m_relSeg != seg) {
                         beginChange();
@@ -535,6 +559,7 @@ const char* App::cantFinish() const {
         if (f->edges.empty()) return "Click a flat face of the part first.";
         return std::fabs(f->distance) > 1e-4f ? "" : "The distance can't be 0.";
     case FeatureType::Extrude: return std::fabs(f->distance) > 1e-4f ? "" : "The distance can't be 0.";
+    case FeatureType::Joint: return f->edges.size() >= 2 ? "" : "Click a flat face on each of the two parts first.";
     case FeatureType::BodyShell: return f->wall > 1e-4f ? "" : "The wall must be more than 0.";
     default: return "";
     }
@@ -667,7 +692,8 @@ void App::drawSketch(const Feature& sk, bool active) const {
     for (const Shape& s : sk.shapes) {
         bool sel = active && (s.id == m_selectedShape || s.id == m_hoverShape || m_selShapes.count(s.id));
         bool fixed = fr && fr->valid && fr->shapeFixed(s.id);
-        Color c = sel ? kHighlight : s.construction ? kConstruction : fixed ? kText : shapeClosed(s) ? kSketch : kOpenLine;
+        if (active && s.construction && !m_showConstruction) continue;
+        Color c = sel ? kHighlight : s.construction ? kConstruction : fixed ? kText : active || shapeClosed(s) ? kSketch : kOpenLine;
         if (!active && m_mode == Mode::Sketch) c = Fade(c, 0.35f);
         double dash = pixelSize() * 6.0;  // construction lines are dashed, a few pixels per dash
         double run = 0;                   // distance along the outline, so dashes carry over short segments
@@ -688,6 +714,18 @@ void App::drawSketch(const Feature& sk, bool active) const {
                 if (t1 > t0) DrawLine3D(nudge(sk.plane.to3D(Vector2Lerp(a, b, t0), 0.05f)), nudge(sk.plane.to3D(Vector2Lerp(a, b, t1), 0.05f)), c);
             }
         };
+        if (!sel && !fixed && fr && fr->valid && s.type == ShapeType::Polyline && !s.spline && !s.construction && s.radius <= 0) {
+            // line by line: a straight one between two points that can't move is settled, also when the rest isn't
+            size_t n = s.pts.size();
+            for (int i = 0; i < segmentCount(s); i++) {
+                size_t j = (i + 1) % n;
+                float b = i < (int)s.bulges.size() ? s.bulges[i] : 0.0f;
+                c = std::fabs(b) < 1e-5f && fr->pointFixed(s.id, i) && fr->pointFixed(s.id, (int)j) ? kText : kSketch;
+                Vector2 last = s.pts[i];
+                for (Vector2 q : std::fabs(b) < 1e-5f ? Polygon2{s.pts[j]} : arcPoints(s.pts[i], s.pts[j], b)) { seg(last, q); last = q; }
+            }
+            continue;
+        }
         for (const Polygon2& o : shapeLoops(s, sk.shapes)) {
             size_t n = o.size();
             for (size_t i = 0; i + 1 < n; i++) seg(o[i], o[i + 1]);
@@ -701,6 +739,12 @@ void App::drawSketch(const Feature& sk, bool active) const {
 }
 
 Vector4 App::sectionPlane() const {
+    if (m_slice && m_mode == Mode::Sketch)  // cut at the sketch: what is on our side of it goes
+        if (const Feature* sk = m_doc.find(m_sketchId)) {
+            Vector3 n = sk->plane.n;
+            if (Vector3DotProduct(Vector3Subtract(m_orbit.camera().position, sk->plane.origin), n) < 0) n = Vector3Negate(n);
+            return {n.x, n.y, n.z, Vector3DotProduct(n, sk->plane.origin) + 0.01f};
+        }
     Vector3 n = m_sectionAxis == 0 ? Vector3{1, 0, 0} : m_sectionAxis == 1 ? Vector3{0, 1, 0} : Vector3{0, 0, 1};
     if (m_sectionFlip) n = Vector3Negate(n);
     return {n.x, n.y, n.z, m_sectionFlip ? -m_sectionOffset : m_sectionOffset};
@@ -714,9 +758,14 @@ Vector3 App::explodeOffset(int body) const {
     if (!m_explodeOn || m_explode <= 0 || m_build.bodyIds.size() < 2 || m_mode != Mode::Model) return {0, 0, 0};
     Vector3 mid = Vector3Scale(Vector3Add(m_build.boundsMin, m_build.boundsMax), 0.5f);
     float size = Vector3Distance(m_build.boundsMin, m_build.boundsMax);
+    const std::vector<int> unit = m_doc.together(body);  // a component stays in one piece
     for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
-        if (m_build.bodyIds[i] != body || i >= m_bodyCentres.size()) continue;
-        Vector3 d = Vector3Subtract(m_bodyCentres[i], mid);
+        if (std::find(unit.begin(), unit.end(), m_build.bodyIds[i]) == unit.end() || i >= m_bodyCentres.size()) continue;
+        Vector3 centre{0, 0, 0};
+        int n = 0;
+        for (size_t k = i; k < m_build.bodyIds.size() && k < m_bodyCentres.size(); k++)
+            if (std::find(unit.begin(), unit.end(), m_build.bodyIds[k]) != unit.end()) { centre = Vector3Add(centre, m_bodyCentres[k]); n++; }
+        Vector3 d = Vector3Subtract(Vector3Scale(centre, 1.0f / n), mid);
         if (Vector3Length(d) < size * 0.02f) d = {0, ((float)i - (m_build.bodyIds.size() - 1) / 2.0f) * size * 0.3f, 0};
         return Vector3Scale(d, m_explode * 1.5f);
     }
@@ -726,19 +775,20 @@ Vector3 App::explodeOffset(int body) const {
 Matrix App::motionMatrix(int body) const {
     Vector3 ex = explodeOffset(body);
     Matrix out = MatrixTranslate(ex.x, ex.y, ex.z);
+    if (m_partDrag.live && !m_studyOpen) return MatrixMultiply(dragMatrix(body), out);
     if (!m_motionPlaying && !m_studyOpen) return out;
     return MatrixMultiply(bodyMotion(m_doc, m_build, body, m_jointValues), out);
 }
 
 void App::drawPart() const {
     if (m_parts.empty()) return;
-    int on = m_section ? 1 : 0;
+    int on = sectionOn() ? 1 : 0;
     Vector4 pl = sectionPlane();
     Vector3 cut = {0.86f, 0.52f, 0.25f};
     SetShaderValue(m_shader, m_clipOnLoc, &on, SHADER_UNIFORM_INT);
     SetShaderValue(m_shader, m_clipPlaneLoc, &pl, SHADER_UNIFORM_VEC4);
     SetShaderValue(m_shader, m_cutColorLoc, &cut, SHADER_UNIFORM_VEC3);
-    if (m_section) { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
+    if (on) { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthMask(); rlDisableBackfaceCulling(); }
     for (size_t i = 0; i < m_parts.size(); i++) {
         int id = m_build.bodyIds[i];
@@ -748,15 +798,16 @@ void App::drawPart() const {
         if (m_mode == Mode::Sketch) c = bc.a ? Fade(bc, 0.85f) : col::partSketch;
         bool selected = m_mode == Mode::Model && m_selBodies.count(id);
         if (selected) c = ColorLerp(c, kSelectBlue, 0.6f);                       // picked: clearly blue
-        else if (m_mode == Mode::Model && id == m_hoverBody) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
-        if (id == m_browserBody) c = ColorLerp(c, WHITE, 0.5f);  // under the mouse in the browser
+        else if (m_mode == Mode::Model && id == m_hoverBody && !m_partDrag.live) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
+        if (m_partDrag.live && std::find(m_partDrag.hits.begin(), m_partDrag.hits.end(), id) != m_partDrag.hits.end()) c = ColorLerp(c, Color{230, 60, 45, 255}, 0.6f);  // what is dragged runs into it
+        if (inBrowser(id)) c = ColorLerp(c, WHITE, 0.5f);  // under the mouse in the browser
         if (m_xray) c = Fade(c, 0.22f);
         Model m = m_parts[i].model;
         m.transform = motionMatrix(id);
         DrawModel(m, {0, 0, 0}, 1.0f, c);
     }
     if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthMask(); rlEnableBackfaceCulling(); }
-    if (m_section) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
+    if (on) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
     if (m_overhang && !m_build.empty) {
         // Overhangs: faces that point down more steeply than the angle allows, except on the bed.
         Color oc = {236, 140, 40, 255};
@@ -807,15 +858,18 @@ void App::drawPart() const {
     }
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.002f)); };
-    auto hidden = [&](Vector3 p) { return m_section && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
+    auto hidden = [&](Vector3 p) { return sectionOn() && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }  // see every edge, front and back
+    std::map<int, Matrix> moved;  // where each body is drawn now
+    const bool moves = m_motionPlaying || m_studyOpen || m_explodeOn || m_partDrag.live;
+    if (moves) for (int id : m_build.bodyIds) moved[id] = motionMatrix(id);
     if (m_showEdges || m_xray)
         for (size_t k = 0; k < m_build.edges.size(); k++) {
             const auto& e = m_build.edges[k];
             if (k < m_build.edgeBody.size() && m_hiddenBodies.count(m_build.edgeBody[k])) continue;
             Vector3 a = e.first, b = e.second;
-            if ((m_motionPlaying || m_studyOpen || m_explodeOn) && k < m_build.edgeBody.size()) {
-                Matrix mm = motionMatrix(m_build.edgeBody[k]);
+            if (moves && k < m_build.edgeBody.size()) {
+                const Matrix& mm = moved[m_build.edgeBody[k]];
                 a = Vector3Transform(a, mm);
                 b = Vector3Transform(b, mm);
             }
@@ -837,7 +891,7 @@ void App::drawPart() const {
             for (size_t k = 0; k < m_build.edges.size() && k < m_build.edgeBody.size(); k++) {
                 int body = m_build.edgeBody[k];
                 if (!m_selBodies.count(body) || m_hiddenBodies.count(body)) continue;
-                Matrix mm = motionMatrix(body);
+                const Matrix mm = moves ? moved[body] : MatrixIdentity();
                 Vector3 a = Vector3Transform(m_build.edges[k].first, mm), b = Vector3Transform(m_build.edges[k].second, mm);
                 if (hidden(a) && hidden(b)) continue;
                 DrawLine3D(nudge(a), nudge(b), pass == 0 ? kSelectEdge : Fade(kSelectEdge, 0.18f));
@@ -895,7 +949,7 @@ void App::drawKeysPanel() {
         {"K", "New sketch"}, {"E", "Extrude"}, {"F", "Fillet"}, {"H", "Hole"}, {"Q", "Press pull face"}, {"M", "Move"}, {"J", "Joint"},
         {"I", "Measure"}, {"A", "Colour"}, {"V", "Hide / show the selected"}, {"S", "Search commands at the mouse"}, {"F6", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Shift+V", "Revolve"}, {"Shift+A", "Pattern"}, {"Shift+I", "Mirror"},
-        {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
+        {"Del", "Delete selected feature"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
     static const char* general[][2] = {
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
@@ -1564,6 +1618,33 @@ void App::drawInProgress() {
                            p.to3D({c.x + r * std::cos(a1), c.y + r * std::sin(a1)}, 0.05f), kHighlight);
             }
     }
+    if (m_tool == SketchTool::Circle2 && m_started) {
+        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
+        if (hasA && Vector2Length(d) > 1e-4f) d = Vector2Scale(Vector2Normalize(d), std::fabs(a));
+        Vector2 c = Vector2Add(m_start, Vector2Scale(d, 0.5f));
+        float r = Vector2Length(d) / 2;
+        for (int i = 0; i < 96; i++) {
+            float a0 = i * 2 * PI / 96, a1 = (i + 1) * 2 * PI / 96;
+            DrawLine3D(p.to3D({c.x + r * std::cos(a0), c.y + r * std::sin(a0)}, 0.05f), p.to3D({c.x + r * std::cos(a1), c.y + r * std::sin(a1)}, 0.05f), kHighlight);
+        }
+        DrawLine3D(p.to3D(m_start, 0.05f), p.to3D(Vector2Add(m_start, d), 0.05f), Fade(kHighlight, 0.5f));
+    }
+    if (m_tool == SketchTool::Rect3 && !m_c3Pts.empty()) {
+        Vector2 q[4];
+        if (m_c3Pts.size() == 1 || !turnedRect(q)) DrawLine3D(p.to3D(m_c3Pts[0], 0.05f), p.to3D(m_c3Pts.size() == 1 ? m_mouse2D : m_c3Pts[1], 0.05f), kHighlight);
+        else for (int i = 0; i < 4; i++) DrawLine3D(p.to3D(q[i], 0.05f), p.to3D(q[(i + 1) % 4], 0.05f), kHighlight);
+    }
+    if (m_tool == SketchTool::ArcCentre && !m_c3Pts.empty()) {
+        Vector2 end;
+        float bulge;
+        DrawSphere(p.to3D(m_c3Pts[0], 0.05f), pixelSize() * 2.5f, kHighlight);
+        DrawLine3D(p.to3D(m_c3Pts[0], 0.05f), p.to3D(m_c3Pts.size() == 1 ? m_mouse2D : m_c3Pts[1], 0.05f), Fade(kHighlight, 0.5f));
+        if (centreArc(end, bulge)) {
+            Vector2 last = m_c3Pts[1];
+            for (Vector2 q : arcPoints(m_c3Pts[1], end, bulge)) { DrawLine3D(p.to3D(last, 0.05f), p.to3D(q, 0.05f), kHighlight); last = q; }
+            DrawLine3D(p.to3D(m_c3Pts[0], 0.05f), p.to3D(end, 0.05f), Fade(kHighlight, 0.5f));
+        }
+    }
     if (m_tool == SketchTool::Ellipse && m_started) {
         Vector2 axis = m_c3Pts.empty() ? (Vector2Distance(m_start, m_mouse2D) > 1e-4f ? Vector2Normalize(Vector2Subtract(m_mouse2D, m_start)) : Vector2{1, 0})
                                        : Vector2Normalize(Vector2Subtract(m_c3Pts[0], m_start));
@@ -2157,7 +2238,7 @@ void App::drawToolbar() {
         groupEnd(g, "FINISH");
     } else if (sketching) {
         float g = groupStart();
-        if (tool(20, Icon::Line, "Line", "Line  (L)\nClick point after point. Type a length + Enter.", m_tool == SketchTool::Line)) setSketchTool(SketchTool::Line);
+        if (tool(20, Icon::Line, "Line", "Line  (L)\nClick point after point, or type length, Tab, angle, Enter.\nPress on the last point and pull for an arc,\nclick it again to stop.", m_tool == SketchTool::Line)) setSketchTool(SketchTool::Line);
         if (tool(39, Icon::Spline, "Spline", "Spline  (W)\nA smooth curve through the points you click.\nClick the first point again to close it, Enter to stop.", m_tool == SketchTool::Spline))
             setSketchTool(SketchTool::Spline);
         if (tool(33, Icon::Arc, "Arc", "Arc  (A)\nContinues a line with a smooth curve.\nOn its own: start, end, then a point on the arc.", m_tool == SketchTool::Arc)) setSketchTool(SketchTool::Arc);
@@ -2165,6 +2246,9 @@ void App::drawToolbar() {
         if (tool(22, Icon::Circle, "Circle", "Circle  (C)\nCentre, then size. Type a diameter.", m_tool == SketchTool::Circle)) setSketchTool(SketchTool::Circle);
         if (listTool(80, Icon::Circle3, "3-point circle", m_tool == SketchTool::Circle3)) setSketchTool(SketchTool::Circle3);
         if (listTool(81, Icon::CenterRect, "Centre rectangle", m_tool == SketchTool::RectCenter)) setSketchTool(SketchTool::RectCenter);
+        if (listTool(280, Icon::Rect3, "3-point rectangle (at an angle)", m_tool == SketchTool::Rect3)) setSketchTool(SketchTool::Rect3);
+        if (listTool(281, Icon::Circle2, "2-point circle (across)", m_tool == SketchTool::Circle2)) setSketchTool(SketchTool::Circle2);
+        if (listTool(282, Icon::ArcCentre, "Arc round a centre", m_tool == SketchTool::ArcCentre)) setSketchTool(SketchTool::ArcCentre);
         if (listTool(82, Icon::Ellipse, "Ellipse", m_tool == SketchTool::Ellipse)) setSketchTool(SketchTool::Ellipse);
         if (listTool(90, Icon::Gear, "Gear", m_tool == SketchTool::Gear)) setSketchTool(SketchTool::Gear);
         if (tool(23, Icon::Slot, "Slot", "Slot  (Shift+O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
@@ -2180,7 +2264,7 @@ void App::drawToolbar() {
         groupEnd(g, "CREATE");
         g = groupStart();
         const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (Esc).");
-        if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers, drag to move.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
+        if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
         if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nAn outline at a distance around the selected shape,\nor a wall of that thickness round an open line.", false, shape)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, orOn(m_tool == SketchTool::Mirror, shape)))
             startSketchMirror();
@@ -2209,7 +2293,7 @@ void App::drawToolbar() {
         {
             bool rt = m_tool == SketchTool::Rule;
             auto on = [&](int k) { return rt && m_ruleKind == k; };
-            if (tool(140, Icon::Dimension, "Dimension", "Sketch dimension  (D)\nClick a line for its length, a circle for its diameter,\ntwo points or lines for the distance (or the angle).\nType the value: the sketch changes to match.\nFormulas and parameters work too.", on(RkDimension))) startRuleTool(RkDimension);
+            if (tool(140, Icon::Dimension, "Dimension", "Sketch dimension  (D)\nClick a line, a circle, or two points or lines.\nMove to where the number should be, click, and type:\nthe sketch changes to match. Drag a number to move it.\nFormulas and parameters work too.", on(RkDimension))) startRuleTool(RkDimension);
             if (tool(141, Icon::Coincident, "Coincident", "Coincident\nClick a point, then the point, line or circle\nit should sit on. They stay together.", on(RkCoincident))) startRuleTool(RkCoincident);
             if (tool(145, Icon::HorizVert, "Horizontal / vertical", "Horizontal / vertical\nClick a line to lay it flat or stand it upright\n(whichever is closer), or two points to line them up.", on(RkHorizVert))) startRuleTool(RkHorizVert);
             if (tool(142, Icon::Tangent, "Tangent", "Tangent\nClick a line or circle and a circle or arc:\nthey touch and flow smoothly into each other.", on(RkTangent))) startRuleTool(RkTangent);
@@ -2218,6 +2302,7 @@ void App::drawToolbar() {
             if (tool(144, Icon::Perpendicular, "Perpendicular", "Perpendicular\nClick two lines (or a line and an axis):\nthey stay square to each other.", on(RkPerpendicular))) startRuleTool(RkPerpendicular);
             if (tool(147, Icon::Concentric, "Concentric", "Concentric\nClick two circles or arcs: same centre.", on(RkConcentric))) startRuleTool(RkConcentric);
             if (tool(148, Icon::Midpoint, "Midpoint", "Midpoint\nClick a point and a line: the point sits\nin the middle of the line.", on(RkMidpoint))) startRuleTool(RkMidpoint);
+            if (listTool(283, Icon::Collinear, "Collinear (two lines on one line)", on(RkCollinear))) startRuleTool(RkCollinear);
             if (listTool(149, Icon::Symmetric, "Symmetric (mirror two points)", on(RkSymmetric))) startRuleTool(RkSymmetric);
             if (listTool(150, Icon::Fix, "Fix (hold a point in place)", on(RkFix))) startRuleTool(RkFix);
             if (listTool(38, Icon::Measure, "Position (X / Y from another shape)", m_tool == SketchTool::Dimension)) setSketchTool(SketchTool::Dimension);
@@ -2257,7 +2342,7 @@ void App::drawToolbar() {
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
         if (listTool(99, Icon::Pipe, "Pipe along a path", pipeOn)) { startFeature(FeatureType::Sweep); m_newPipe = m_mode == Mode::PickProfile; }
-        if (listTool(151, Icon::Insert, "Insert design (linked component)", false)) insertComponent("");
+        if (listTool(151, Icon::Insert, "Insert a design (component)", false)) insertMenu();
         if (listTool(89, Icon::Picture, "Lithophane from a picture", false)) startLithophane("");
         if (listTool(85, Icon::Box, "Box", false)) addPrimitive(0);
         if (listTool(86, Icon::Cylinder, "Cylinder", false)) addPrimitive(1);
@@ -2273,6 +2358,7 @@ void App::drawToolbar() {
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Mirror);
         if (tool(61, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
+        if (listTool(270, Icon::InsertStep, "STEP file from another CAD", false)) startStep();
         groupEnd(g, "CREATE");
         g = groupStart();
         const Feature* selF = m_doc.find(m_selectedFeature);
@@ -2342,14 +2428,20 @@ void App::drawToolbar() {
         if (listTool(94, Icon::Picture, "Picture (PNG)", false, part)) exportPicture();
         if (listTool(95, Icon::Film, "Spinning picture (GIF)", false, part)) exportTurntable();
         if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.\nPick which bodies go in first.", m_exportOpen && m_exportFormat == 1, part)) openExportDialog(1);
+        if (listTool(271, Icon::ExportStep, "STEP, for Fusion and other CAD", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
         groupEnd(g, "MAKE");
     } else if (m_designTab == 1) {
         // ASSEMBLE: joints between bodies, print-in-place parts, how the bodies fit
         float g = groupStart();
+        if (tool(151, Icon::Insert, "Insert", "Insert a design as a component\nPick one of your models, or a file. It stays linked:\nchange and save that model and it updates here too.\nYou can also drag it in from the data panel.", false)) insertMenu();
+        if (tool(290, Icon::MakeComponent, "Make component", "Make a component\nThe selected bodies belong together from now on:\nthey are dragged, joined and hidden as one.", false, Avail(!m_selBodies.empty(), "Select the bodies that belong together first. Shift+click adds one."))) makeComponent();
+        const Component* chosen = m_selBodies.empty() ? nullptr : m_doc.componentOf(*m_selBodies.begin());
+        if (tool(291, Icon::Lock, "Lock", "Lock in place\nA locked component can't be dragged by accident, and in\na joint the other part comes to it. Click again to unlock.", chosen && chosen->fixed, needComponent())) lockComponent(chosen->id);
+        groupEnd(g, "COMPONENTS");
+        g = groupStart();
         jointTools(false);
         groupEnd(g, "JOINTS");
         g = groupStart();
-        if (tool(151, Icon::Insert, "Component", "Insert a design as a component\nAnother .pcad file becomes a body here, linked:\nchange and save that file and it updates here too.", false)) insertComponent("");
         if (tool(96, Icon::PrintedHinge, "Hinge part", "Print-in-place hinge\nTwo leaves on a pin that print as one piece\nand turn straight off the printer.", false)) addPrimitive(7);
         if (tool(100, Icon::Hook, "Snap hook", "Snap-fit hook\nA springy hook that clicks into a slot.", false)) addPrimitive(9);
         if (tool(93, Icon::LidBox, "Box + lid", "Box with lid\nA box and a push-on lid, sized by parameters.", false)) addPrimitive(6);
@@ -2363,6 +2455,13 @@ void App::drawToolbar() {
         if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, orOn(m_interference, two))) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
+        }
+        if (tool(292, Icon::Collide, "Warn", "Collision warning  (on / off)\nTells you when two parts run into each other,\nalso while you drag one.", m_warnCollisions)) {
+            m_warnCollisions = !m_warnCollisions;
+            m_clashBuild = -1;
+            m_clashes.clear();
+            saveSettings();
+            message(m_warnCollisions ? "Collision warning on" : "Collision warning off");
         }
         groupEnd(g, "BODIES");
         g = groupStart();
@@ -2473,6 +2572,10 @@ void App::drawToolbar() {
         if (tool(101, Icon::PrintBed, "Print layout", "STL laid out for printing\nEvery body on the ground, side by side, in one file.", false, part)) exportPrintLayout();
         groupEnd(g, "3D PRINT");
         g = groupStart();
+        if (tool(271, Icon::ExportStep, "Export STEP", "Export STEP\nFor Fusion and other CAD programs: flat faces and holes\nare real surfaces there, not triangles.", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
+        if (tool(270, Icon::InsertStep, "Insert STEP", "Insert STEP\nBring in parts from Fusion and other CAD programs\n(.step, .stp). Each solid becomes a body with its name\nand colour. How it was built is not in such a file.", false)) startStep();
+        groupEnd(g, "OTHER CAD");
+        g = groupStart();
         if (tool(94, Icon::Picture, "Picture", "Picture (PNG)\nThe part as it is in view.", false, part)) exportPicture();
         if (tool(95, Icon::Film, "Spin GIF", "Spinning picture (GIF)\nAn animated turntable of the part.", false, part)) exportTurntable();
         if (tool(211, Icon::Render, "Render", "RENDER workspace\nMaterials, light, soft shadows, reflections\nand big PNG pictures.", false, part)) enterRender(true);
@@ -2490,6 +2593,7 @@ void App::drawToolbar() {
 void App::drawTimeline() {
     int H = ui::screenHi();
     m_browserBody = -1;
+    m_browserGroup.clear();
     const bool floating = theme.floatingBrowser;
     // L/BW: left edge and width of the browser; it is either a docked column or a card over the 3D view.
     const float L = kDataW + (floating ? 10.0f : 0.0f);
@@ -2546,8 +2650,14 @@ void App::drawTimeline() {
         icon(on ? Icon::Eye : Icon::EyeOff, {x - 2, y + 2, 17, 17}, on ? col::text : col::faint);
         return Rectangle{x - 3, y + 2, 17, 17};
     };
-    auto row = [&](int depth, Icon ic, const std::string& label, bool selected, Color tc, int shown = -1) {
+    auto row = [&](int depth, Icon ic, const std::string& label, bool selected, Color tc, int shown = -1, int fold = -1) {
         float x = rowX(depth) + arrowW;
+        if (fold >= 0) {  // something lies under it: a triangle, like on a folder
+            Rectangle eb = {rowX(depth), y + (rowH - 9) / 2, 9, 9};
+            if (fold) DrawTriangle({eb.x + 2, eb.y}, {eb.x + 2, eb.y + 9}, {eb.x + 7, eb.y + 4.5f}, col::text);
+            else DrawTriangle({eb.x, eb.y + 2}, {eb.x + 4.5f, eb.y + 7}, {eb.x + 9, eb.y + 2}, col::text);
+            m_browserRows.push_back({eb.x - 4, y, arrowW + 4, rowH - 2});
+        }
         Rectangle r = {x, y, 30 + (shown >= 0 ? 18 : 0) + textWidth(label, 13), rowH - 2};
         m_browserRows.push_back(r);
         bool hover = CheckCollisionPointRec(m, r);
@@ -2632,44 +2742,123 @@ void App::drawTimeline() {
             }
         }
     }
-    bool bodiesOpen = header(1, "Bodies");
-    if (!bodiesOpen) {
-    } else if (!m_build.empty) {
-        bool many = m_build.bodyIds.size() > 1;
-        for (int id : m_build.bodyIds) {
-            bool off = m_hiddenBodies.count(id) > 0;
-            bool hover = row(2, Icon::Body, m_doc.bodyName(id), m_selBodies.count(id) > 0 || (many && m_bodyPanel && id == m_selectedBody), off ? col::subtle : col::text, off ? 0 : 1);
-            if (hover) m_browserBody = id;
-            Rectangle eye = eyeRect;
-            bool eh = CheckCollisionPointRec(m, eye);
-            if (eh) setTip(4000 + id, eye, off ? "Show body" : "Hide body", nullptr);
-            else if (hover) setTip(5000 + id, {L + 4, y - rowH, BW - 8, rowH}, "Click to select (Shift/Ctrl: add)", "Right-click for a menu: hide, show only this,\nexport, joint, colour...");
-            if (hover && !eh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
+    // One body, under Bodies or in its component. Called something else there: `label`.
+    const bool many = m_build.bodyIds.size() > 1;
+    auto bodyRow = [&](int depth, int id, const std::string& label) {
+        bool off = m_hiddenBodies.count(id) > 0;
+        bool hover = row(depth, Icon::Body, label, m_selBodies.count(id) > 0 || (many && m_bodyPanel && id == m_selectedBody), off ? col::subtle : col::text, off ? 0 : 1);
+        if (hover) m_browserBody = id;
+        Rectangle eye = eyeRect;
+        bool eh = CheckCollisionPointRec(m, eye);
+        if (eh) setTip(4000 + id, eye, off ? "Show body" : "Hide body", nullptr);
+        else if (hover) setTip(5000 + id, {L + 4, y - rowH, BW - 8, rowH}, "Click to select (Shift/Ctrl: add)", "Right-click for a menu: hide, show only this,\nexport, joint, colour...");
+        if (hover && !eh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (m_mode != Mode::Model) enterModel();
+            if (!m_selBodies.count(id)) { m_selBodies = {id}; m_selectedFeature = -1; }
+            m_selectedBody = id;
+            openContextMenu();
+        }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            if (eh) {
+                if (off) m_hiddenBodies.erase(id); else m_hiddenBodies.insert(id);
                 m_mouseUsed = true;
-                if (m_mode != Mode::Model) enterModel();
-                if (!m_selBodies.count(id)) { m_selBodies = {id}; m_selectedFeature = -1; }
+            } else if (hover) {
+                bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+                if (add) { if (!m_selBodies.erase(id)) m_selBodies.insert(id); }
+                else m_selBodies = {id};
                 m_selectedBody = id;
-                openContextMenu();
-            }
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
-                if (eh) {
-                    if (off) m_hiddenBodies.erase(id); else m_hiddenBodies.insert(id);
-                    m_mouseUsed = true;
-                } else if (hover) {
-                    bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-                    if (add) { if (!m_selBodies.erase(id)) m_selBodies.insert(id); }
-                    else m_selBodies = {id};
-                    m_selectedBody = id;
-                    m_selectedFeature = -1;
-                    if (m_mode != Mode::Model) enterModel();
-                    m_bodyPanel = !add;
-                    m_mouseUsed = true;
-                }
+                m_selectedFeature = -1;
+                if (m_mode != Mode::Model) enterModel();
+                m_bodyPanel = !add;
+                m_mouseUsed = true;
             }
         }
-    } else {
-        text("(nothing yet)", rowX(2) + arrowW + 3, y + 4, 13, col::faint);
-        y += rowH;
+    };
+    std::vector<int> loose;  // bodies that are in no component
+    for (int id : m_build.bodyIds) if (!m_doc.componentOf(id)) loose.push_back(id);
+    if ((!loose.empty() || m_doc.components.empty()) && header(1, "Bodies")) {
+        for (int id : loose) bodyRow(2, id, m_doc.bodyName(id));
+        if (loose.empty()) {
+            text("(nothing yet)", rowX(2) + arrowW + 3, y + 4, 13, col::faint);
+            y += rowH;
+        }
+    }
+
+    // Components: each its own level with its bodies, and the components inside it, under it
+    struct Inside { int body; std::vector<std::string> path; std::string name; };
+    // `id`: the component's number, 0 = one that lies inside an inserted design. Returns whether it is folded out.
+    auto groupRow = [&](int depth, const std::string& key, int id, const std::string& label, const std::vector<int>& bodies) {
+        auto it = m_browserFolded.find(key);
+        const bool folded = it != m_browserFolded.end() ? it->second : bodies.size() < 2 || id == 0 || m_doc.components.size() > 8;
+        bool shown = false, selected = !bodies.empty();
+        for (int b : bodies) { shown = shown || !m_hiddenBodies.count(b); selected = selected && m_selBodies.count(b); }
+        const Component* c = m_doc.component(id);
+        const float x0 = rowX(depth), y0 = y;
+        bool hover = row(depth, c && c->fixed ? Icon::Lock : Icon::Component, label, selected || (c && m_mode == Mode::EditFeature && m_featureId == id), shown ? col::text : col::subtle, shown ? 1 : 0, folded ? 1 : 0);
+        const Rectangle eye = eyeRect, tri = {x0 - 4, y0, arrowW + 3, rowH - 2};
+        const bool eh = CheckCollisionPointRec(m, eye), th = CheckCollisionPointRec(m, tri);
+        if (hover) m_browserGroup.insert(bodies.begin(), bodies.end());
+        if (eh) setTip(7000 + 40 * depth + id, eye, shown ? "Hide component" : "Show component", nullptr);
+        else if (hover && c) setTip(7500 + id, {L + 4, y0, BW - 8, rowH}, c->fixed ? "Locked in place" : "Click to select (Shift/Ctrl: add)", c->inserted ? "An inserted design. Double-click for its exact place,\nright-click for more: lock, insert another, open it..." : "Bodies that move as one.\nRight-click for more: lock, rename, joint...");
+        auto selectAll = [&](bool add) {
+            bool was = selected;
+            if (!add) m_selBodies.clear();
+            for (int b : bodies) if (add && was) m_selBodies.erase(b); else m_selBodies.insert(b);
+            if (!bodies.empty()) m_selectedBody = bodies[0];
+            m_selectedFeature = -1;
+            m_bodyPanel = false;
+        };
+        if (hover && !eh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (m_mode != Mode::Model) enterModel();
+            if (!selected) selectAll(false);
+            openContextMenu();
+        }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed && (hover || th)) {
+            m_mouseUsed = true;
+            if (th) m_browserFolded[key] = !folded;
+            else if (eh) for (int b : bodies) { if (shown) m_hiddenBodies.insert(b); else m_hiddenBodies.erase(b); }
+            else {
+                double now = GetTime();
+                bool twice = c && now - m_lastClickTime < 0.4 && m_lastClickFeature == id;
+                m_lastClickTime = now;
+                m_lastClickFeature = c ? id : -1;
+                if (twice && c->inserted) { later([this, id] { editFeature(id); }); return !folded; }
+                bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+                if (m_mode != Mode::Model) enterModel();
+                selectAll(add);
+            }
+        }
+        return !folded;
+    };
+    std::function<void(int, const std::string&, size_t, const std::vector<Inside>&)> level = [&](int depth, const std::string& key, size_t deep, const std::vector<Inside>& list) {
+        for (const Inside& k : list) if (k.path.size() <= deep) bodyRow(depth, k.body, k.name);
+        std::vector<std::string> subs;
+        for (const Inside& k : list)
+            if (k.path.size() > deep && std::find(subs.begin(), subs.end(), k.path[deep]) == subs.end()) subs.push_back(k.path[deep]);
+        for (const std::string& name : subs) {
+            std::vector<Inside> under;
+            std::vector<int> bodies;
+            for (const Inside& k : list) if (k.path.size() > deep && k.path[deep] == name) { under.push_back(k); bodies.push_back(k.body); }
+            if (groupRow(depth, key + "/" + name, 0, name, bodies)) level(depth + 1, key + "/" + name, deep + 1, under);
+        }
+    };
+    const std::vector<Component> shownComponents = m_doc.components;  // (a click may change the list)
+    for (const Component& c : shownComponents) {
+        std::vector<Inside> list;
+        std::vector<int> bodies;
+        const Feature* f = c.inserted ? m_doc.find(c.id) : nullptr;
+        for (int b : c.bodies) {
+            if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) == m_build.bodyIds.end()) continue;
+            Inside k{b, {}, m_doc.bodyName(b)};
+            if (f) for (const LinkPart& p : f->parts) if (p.body == b) k.path = p.path;
+            list.push_back(k);
+            bodies.push_back(b);
+        }
+        if (bodies.empty()) continue;  // (switched off, or later than the marker in the timeline)
+        const std::string key = "#" + std::to_string(c.id);
+        if (groupRow(1, key, c.id, c.name, bodies)) level(2, key, 0, list);
     }
 
     // Joints (hinges, turns, sliders) and the motion study
@@ -2697,8 +2886,8 @@ void App::drawTimeline() {
         if (m_mode == Mode::Sketch) finishSketch();
         if (m_mode != Mode::Model) enterModel();
         m_selectedFeature = f.id;
-        m_selBodies.clear();
-        m_selBodies.insert(std::max(1, f.body));
+        selectPart(std::max(1, f.body), false);
+        m_selectedFeature = f.id;
         return true;
     };
     bool jointsOpen = header(1, "Joints", Icon::Joint);
@@ -2719,7 +2908,7 @@ void App::drawTimeline() {
         static std::string s_tip;
         if (eh) setTip(6000 + f.id, eye, f.suppressed ? "Switch the joint on" : "Switch the joint off (suppress)", nullptr);
         else if (hover) {
-            s_tip = m_doc.bodyName(std::max(1, f.body)) + " on " + m_doc.bodyName(f.sourceId);
+            s_tip = partName(std::max(1, f.body)) + " on " + partName(f.sourceId);
             if (const Feature* d = f.linkJoint >= 0 ? m_doc.find(f.linkJoint) : nullptr) s_tip += "\nDriven by " + d->name + " (ratio " + fmt(f.linkRatio) + ")";
             s_tip += "\nDouble-click to edit, right-click for more";
             setTip(6500 + f.id, {L + 4, y - rowH, BW - 8, rowH}, f.name.c_str(), s_tip.c_str());
@@ -2852,7 +3041,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
         if (err && m_build.lostEdges.count(f.id)) {  // it lost a face or edge it was made on: a warning sign on the icon
             float wx = r.x + r.width - 7, wy = r.y + 1;
@@ -3176,6 +3365,18 @@ void App::panelLostPicks(Feature& f) {
     if (panelButton(n == 1 ? "Forget the lost one" : "Forget the lost ones")) { dropLostPicks(f); m_dirty = true; rebuild(); }
 }
 
+// Where an inserted design stands
+void App::componentPlace(Feature& f) {
+    panelNumber(1, "X (mm)", f.move.x);
+    panelNumber(2, "Y (mm, up)", f.move.y);
+    panelNumber(3, "Z (mm)", f.move.z);
+    int axis = f.moveAxis;
+    if (panelChoice("Turn around", {"X", "Y", "Z"}, axis)) { f.moveAxis = axis; m_dirty = true; rebuild(); }
+    panelNumber(4, "Angle", f.angle);
+    if (const Component* c = m_doc.component(f.id))
+        if (int fixed = c->fixed ? 1 : 0; panelToggle("In place", "Free", "Locked", fixed)) lockComponent(f.id);
+}
+
 void App::drawPropertiesBody(float x) {
     int W = ui::screenWi();
     (void)W;
@@ -3369,12 +3570,13 @@ void App::drawPropertiesBody(float x) {
         }
         if (f->type == FeatureType::Joint) {
             bool hingeSet = Vector3Distance(f->hingeA, f->hingeB) > 1e-4f;
-            std::string step = f->edges.empty() ? "1. Click a flat face of the body to move."
-                             : f->edges.size() == 1 ? "2. Click the face (on another body) it should sit on."
-                             : f->motion == 3 && !hingeSet ? "3. Click an edge of " + m_doc.bodyName(f->sourceId) + " for the hinge line (it swings about it)."
-                             : f->motion == 3 ? m_doc.bodyName(f->body) + " swings on an edge of " + m_doc.bodyName(f->sourceId) + ". Click another edge to move the hinge."
-                                              : m_doc.bodyName(f->body) + " sits on " + m_doc.bodyName(f->sourceId) + ". Click again to pick new faces.";
+            std::string step = f->edges.empty() ? "1. Click a flat face of the part to move, or its hole or shaft. Near a dot it holds on to that spot."
+                             : f->edges.size() == 1 ? "2. Point at the face it should sit on: the part shows where it goes. Click to put it there."
+                             : f->motion == 3 && !hingeSet ? "3. Click an edge of " + partName(f->sourceId) + " for the hinge line (it swings about it)."
+                             : f->motion == 3 ? partName(f->body) + " swings on an edge of " + partName(f->sourceId) + ". Click another edge to move the hinge."
+                                              : partName(f->body) + " sits on " + partName(f->sourceId) + ".";
             panelText(step.c_str(), f->edges.size() < 2 || (f->motion == 3 && !hingeSet) ? kText : kSubtle);
+            if (f->edges.size() >= 2 && panelButton("Pick the faces again")) { repickJoint(*f); return; }
             int built = f->asBuilt ? 1 : 0;
             if (panelToggle("Placing", "Snap faces", "As built", built)) {
                 f->asBuilt = built == 1;
@@ -3386,6 +3588,12 @@ void App::drawPropertiesBody(float x) {
                 panelNumber(1, "Gap (mm)", f->distance);
                 panelNumber(2, "Turn (deg)", f->angle);
                 if (panelButton("Turn 90\xC2\xB0")) { f->angle = std::fmod(f->angle + 90, 360.0f); f->exprs.erase("angle"); m_dirty = true; rebuild(); }
+                if (f->edges.size() >= 2) {
+                    int flip = f->jointFlip ? 1 : 0;
+                    if (panelToggle("Faces", "Touching", "Flipped", flip)) { f->jointFlip = flip == 1; m_dirty = true; rebuild(); }
+                    panelNumber(2100, "Offset X (mm)", f->offX);
+                    panelNumber(2101, "Offset Y (mm)", f->offY);
+                }
             }
             int motion = f->motion;
             if (panelChoice("Motion", {"Fixed", "Turn", "Slide", "Hinge"}, motion)) {
@@ -3435,8 +3643,11 @@ void App::drawPropertiesBody(float x) {
                           : f->motion == 2 ? "Slides the body along the face normal, like a drawer or a piston."
                                            : "Swings the body about an edge, like a box lid or a door. Open = how far it stands open in the model.", kSubtle);
             }
+            static const char* holds[4] = {"the middle of the face", "a round edge", "a corner", "the middle of an edge"};
+            std::string where;
+            if (f->edges.size() >= 2) where = std::string("It holds on to ") + holds[std::clamp(f->snaps[0].kind, 0, 3)] + ", and sits on " + holds[std::clamp(f->snaps[1].kind, 0, 3)] + ". Gap lifts it off, offset shifts it along the face.";
             panelText(f->asBuilt ? "As built: the body stays where you modelled it. The joint only says how it moves."
-                                 : "Face centres are lined up and the faces turned to touch. Gap moves the body away along the face.", kSubtle);
+                                 : where.c_str(), kSubtle);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && f->edges.size() >= 2)
                 panelText(m_build.errors[idx].c_str(), kError);
@@ -3451,12 +3662,16 @@ void App::drawPropertiesBody(float x) {
             std::string where = componentFile(*f, m_path);
             panelText(where.c_str(), kSubtle);
             if (!fileStamp(where)) panelText("That file is gone or moved: showing the last copy.", kError);
-            panelBody(*f, "Body", f->body, f->cut, !f->cut);
-            int op = f->cut ? 1 : 0;
-            if (panelToggle("Operation", "Join", "Cut", op)) {
-                f->cut = op == 1;
-                if (!f->cut && f->body == 0) f->body = 1;
-                rebuild();
+            if (f->parts.empty()) {  // (older files: all its bodies in one)
+                panelBody(*f, "Body", f->body, f->cut, !f->cut);
+                int op = f->cut ? 1 : 0;
+                if (panelToggle("Operation", "Join", "Cut", op)) {
+                    f->cut = op == 1;
+                    if (!f->cut && f->body == 0) f->body = 1;
+                    rebuild();
+                }
+            } else {
+                componentPlace(*f);
             }
             if (panelButton("Update now")) checkComponents(true);
             if (panelButton("Open that design")) {
@@ -3468,9 +3683,9 @@ void App::drawPropertiesBody(float x) {
             if (panelButton("Unlink (keep a copy)")) {
                 f->linkPath.clear(); f->linkRel.clear(); f->linkStamp = 0;
                 m_dirty = true;
-                message("Unlinked: it is a plain mesh body now and won't follow that file any more");
+                message("Unlinked: it stays as it is now and won't follow that file any more");
             }
-            panelText("Saving the other design updates this one by itself. Move it with Move, or snap it with a joint.", kSubtle);
+            panelText("Saving the other design updates this one by itself. Drag it in the view, or put it in place with a joint.", kSubtle);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
                 panelText(m_build.errors[idx].c_str(), kError);
@@ -3482,14 +3697,18 @@ void App::drawPropertiesBody(float x) {
         if (f->type == FeatureType::Import) {
             std::string t = f->meshFile + (f->canvasData.empty() ? ", " + std::to_string(f->meshTris.size() / 3) + " triangles" : std::string(" (picture)"));
             panelText(t.c_str(), kSubtle);
-            panelBody(*f, "Body", f->body, f->cut, !f->cut);
-            int op = f->cut ? 1 : 0;
-            if (panelToggle("Operation", "Join", "Cut", op)) {
-                f->cut = op == 1;
-                if (!f->cut && f->body == 0) f->body = 1;
-                rebuild();
+            if (f->parts.empty()) {
+                panelBody(*f, "Body", f->body, f->cut, !f->cut);
+                int op = f->cut ? 1 : 0;
+                if (panelToggle("Operation", "Join", "Cut", op)) {
+                    f->cut = op == 1;
+                    if (!f->cut && f->body == 0) f->body = 1;
+                    rebuild();
+                }
             }
-            if (!f->canvasData.empty()) {  // lithophane
+            if (!f->parts.empty()) {  // a component that was unlinked from its file
+                componentPlace(*f);
+            } else if (!f->canvasData.empty()) {  // lithophane
                 panelNumber(24, "Width (mm)", f->canvasWidth);
                 panelNumber(2, "Thinnest (mm)", f->thin);
                 panelNumber(1, "Thickest (mm)", f->distance);
@@ -3504,7 +3723,8 @@ void App::drawPropertiesBody(float x) {
             if (f->scale != before) { f->exprs.erase("scale"); m_dirty = true; rebuild(); }
             int place = f->meshPlace ? 1 : 0;
             if (panelToggle("Position", "As in file", "On ground", place)) { f->meshPlace = place == 1; m_dirty = true; rebuild(); }
-            panelText("The mesh becomes a solid body you can cut, join, fillet edges of, joint and export. It has to be closed (watertight).", kSubtle);
+            if (f->meshSurfaces.empty()) panelText("The mesh becomes a solid body you can cut, join, fillet edges of, joint and export. It has to be closed (watertight).", kSubtle);
+            else panelText("From a STEP file. Round faces are shown as fine flat triangles, but this program knows what they are: saved as STEP again they are round. How the part was built is not in the file, so there are no sketches to change.", kSubtle);
             }
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
@@ -3621,8 +3841,14 @@ void App::drawPropertiesBody(float x) {
             if (panelNumber(2, "Scale (%)", pct) && pct > 0) { f->scale = pct / 100; f->exprs.erase("scale"); m_dirty = true; rebuild(); }
             panelText("Grows or shrinks the body from the middle of its bottom, so it stays on the ground. Holes and threads scale too.", kSubtle);
         } else if (f->type == FeatureType::Move) {
-            panelText("Moves the whole part built so far. Turning happens first, around the origin.", kSubtle);
             {
+                std::string what;
+                for (int b : f->moveBodies)
+                    if (std::string n = partName(b); (", " + what + ",").find(", " + n + ",") == std::string::npos) what += (what.empty() ? "" : ", ") + n;
+                what = "Moves " + (what.empty() ? partName(std::max(1, f->body)) : what) + ". Turning happens first, around the origin.";
+                panelText(what.c_str(), kSubtle);
+            }
+            if (f->moveBodies.empty()) {
                 int copy = f->copyBody > 0 ? 1 : 0;
                 if (panelToggle("Result", "Move it", "Copy", copy)) {
                     f->copyBody = copy ? maxBody(f->id) + 1 : 0;
@@ -3813,25 +4039,30 @@ void App::drawPropertiesBody(float x) {
                 m_dirty = true;
                 rebuild();
             }
+            // a size with a dimension on it: the panel changes the dimension
+            auto size = [&](int id, const char* label, float& own, RuleType t, SketchRef ref) {
+                float* dim = sizeRule(*s, t, ref);
+                panelNumber(id, label, dim ? *dim : own);
+            };
             switch (s->type) {
             case ShapeType::Rect:
                 panelNumber(10, "X", s->pos.x);
                 panelNumber(11, "Y", s->pos.y);
-                panelNumber(12, "Width", s->w);
-                panelNumber(13, "Height", s->h);
+                size(12, "Width", s->w, RuleType::Distance, {0, RefKind::Line, 0});
+                size(13, "Height", s->h, RuleType::Distance, {0, RefKind::Line, 1});
                 panelNumber(14, "Corner radius", s->radius);
                 break;
             case ShapeType::Circle:
                 panelNumber(10, "Centre X", s->pos.x);
                 panelNumber(11, "Centre Y", s->pos.y);
-                panelNumber(12, "Diameter", s->diameter);
+                size(12, "Diameter", s->diameter, RuleType::Diameter, {0, RefKind::Circle, 0});
                 break;
             case ShapeType::Slot: {
                 panelNumber(10, "End 1 X", s->pos.x);
                 panelNumber(11, "End 1 Y", s->pos.y);
                 panelNumber(12, "End 2 X", s->pos2.x);
                 panelNumber(13, "End 2 Y", s->pos2.y);
-                panelNumber(14, "Width", s->diameter);
+                size(14, "Width", s->diameter, RuleType::Diameter, {0, RefKind::Circle, 0});
                 break;
             }
             case ShapeType::Gear: {
@@ -4080,12 +4311,15 @@ void App::drawPropertiesBody(float x) {
                 if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { on = !on; m_mouseUsed = true; saveSettings(); }
                 m_panelY += 24;
             };
+            if (m_tool == SketchTool::Select || sketchDraws()) check("Draw construction lines  (X)", m_newConstruction);
             check("Grid", m_showGrid);
             check("Snap to the grid", m_snapGrid);
             check("Closed areas in blue", m_showProfiles);
             check("Points", m_showPoints);
             check("Dimensions", m_showDims);
             check("Constraints", m_showRules);
+            check("Construction lines", m_showConstruction);
+            check("Slice (cut the part here)", m_slice);
             m_panelY += 6;
             if (!sk->canvasData.empty()) {
                 panelText("Picture (canvas)", kText);
@@ -4386,11 +4620,12 @@ void App::drawPropertiesBody(float x) {
             std::string t = "Scale " + m_doc.bodyName(std::max(1, f->body)) + " by " + fmt(f->scale);
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Import) {
-            std::string t = "Mesh " + f->meshFile + (f->cut ? " cut from " : " in ") + (f->body == 0 ? std::string("all bodies") : m_doc.bodyName(f->body)) +
+            std::string t = !f->parts.empty() ? (f->linkPath.empty() ? "Component, no longer linked to " : "Component from ") + f->meshFile
+                          : (f->meshSurfaces.empty() ? "Mesh " : "STEP body from ") + f->meshFile + (f->cut ? " cut from " : " in ") + (f->body == 0 ? std::string("all bodies") : m_doc.bodyName(f->body)) +
                             (f->scale != 1 ? ", scale " + fmt(f->scale) : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Joint) {
-            std::string t = m_doc.bodyName(f->body) + " onto " + m_doc.bodyName(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0" +
+            std::string t = partName(f->body) + " onto " + partName(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0" +
                             (f->motion == 1 ? ", turns " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + "\xC2\xB0"
                              : f->motion == 2 ? ", slides " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + " mm" : std::string());
             panelText(t.c_str(), kSubtle);
@@ -4408,12 +4643,13 @@ void App::drawPropertiesBody(float x) {
                             (f->cut ? "(cut)" : "(join)") + " from " + (sk ? sk->name : "?");
             panelText(t.c_str(), kSubtle);
         }
-        if (f->type != FeatureType::Sketch && f->type != FeatureType::Combine && f->type != FeatureType::Joint && maxBody(-1) > 1) {
+        if (f->type != FeatureType::Sketch && f->type != FeatureType::Combine && f->type != FeatureType::Joint && f->parts.empty() && f->moveBodies.empty() && maxBody(-1) > 1) {
             std::string t = f->body == 0 ? std::string("In: all bodies") : "In: " + m_doc.bodyName(f->body);
             panelText(t.c_str(), kSubtle);
         }
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
             panelText(m_build.errors[idx].c_str(), kError);
+        if (m_build.timedOut.count(f->id) && panelButton("Let it run to the end...")) { runToEnd(f->id); return; }
         if (panelButton(f->type == FeatureType::Sketch ? "Edit sketch" : "Edit")) { editFeature(f->id); return; }
         {
             std::string name = f->name;
@@ -4454,7 +4690,7 @@ void App::drawStatus() {
         hint = editingPressPull() ? "Click a flat face, type how far to pull it out (below 0 pushes it in). Enter: OK, Esc: cancel."
              : editingLayFlat() ? "Click the face that should lie on the print bed. Enter: OK, Esc: cancel."
              : pickingHinge() ? "Click an edge of the body it sits on: the hinge line. Enter: OK, Esc: cancel."
-             : editingJoint() ? "Click a flat face of the body to move, then the face it should sit on. Enter: OK, Esc: cancel."
+             : editingJoint() ? "Click a flat face of the part to move, then the face it should sit on. The dots are holes, corners and edges it can hold on to."
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
              : editingFlange() ? "Click an edge of the sheet for the flange. Type its length. Enter: OK, Esc: cancel."
@@ -4464,7 +4700,7 @@ void App::drawStatus() {
     case Mode::Parameters:  hint = "Name = value or formula. Use the names in any number box. Esc: done."; break;
     case Mode::Sketch:
         switch (m_tool) {
-        case SketchTool::Select: hint = "Click a shape to edit its numbers, drag to move it. Del: delete. L/R/C: draw. Enter or Esc: finish sketch."; break;
+        case SketchTool::Select: hint = "Drag a point, line or circle edge to change it, the inside to move it. Double-click a line: all that is joined. D: dimension. L/R/C: draw. Enter: finish sketch."; break;
         case SketchTool::Arc:
             hint = m_linePts.empty() ? "Click where the arc starts (or keep going from a line)."
                  : m_arcPending ? "Click a point the arc should pass through."
@@ -4472,13 +4708,22 @@ void App::drawStatus() {
                  : "Click where the arc ends; it follows on smoothly. L: back to lines. Click the start point to close. Esc: stop.";
             break;
         case SketchTool::Line:
-            hint = m_linePts.empty() ? "Click to start a line." : "Click the next point, or type the length, Tab, the angle, Enter. Click the start point to close. Esc: stop.";
+            hint = m_linePts.empty() ? "Click to start a line." : "Click the next point, or type length, Tab, angle, Enter. Press the last point and pull: arc. Ctrl: no snapping. Ctrl+Z: one point back. Esc: stop.";
             break;
         case SketchTool::Rect:
             hint = m_started ? "Click the opposite corner, or type width, Tab, height, Enter." : "Click the first corner.";
             break;
         case SketchTool::Circle3:
             hint = m_c3Pts.empty() ? "Click the first point on the circle." : (m_c3Pts.size() == 1 ? "Click the second point." : "Click the third point: the circle goes through all three.");
+            break;
+        case SketchTool::Circle2:
+            hint = m_started ? "Click the point straight across, or type a diameter + Enter." : "Click a point on the circle.";
+            break;
+        case SketchTool::Rect3:
+            hint = m_c3Pts.empty() ? "Click the first corner." : m_c3Pts.size() == 1 ? "Click the other end of that side: it can point any way." : "Click how wide it gets.";
+            break;
+        case SketchTool::ArcCentre:
+            hint = m_c3Pts.empty() ? "Click the centre of the arc." : m_c3Pts.size() == 1 ? "Click where the arc starts." : "Go round the way you want and click where it ends.";
             break;
         case SketchTool::Gear:
             hint = "Click where the centre of the gear goes. Sizes are in the panel. Esc: done.";
@@ -4632,6 +4877,7 @@ bool App::renderTurntable(const std::string& path) {
 }
 
 void App::exportTurntable() {
+    if (missingSteps([this] { exportTurntable(); })) return;
     if (m_build.tris.empty()) { message("Nothing to film yet"); return; }
     std::string path = saveFileDialog("Animated GIF", "gif", "part-spin.gif");
     if (!path.empty()) m_turntablePending = path;
@@ -4718,6 +4964,8 @@ void App::draw() {
     drawPart();
     drawFeatureFaces();
     drawBodyGhost();
+    drawClashes();
+    drawDropGhost();
     if (m_mode == Mode::Sketch && (m_tool == SketchTool::Trim || m_tool == SketchTool::Extend) && m_trimPreview.size() >= 2)
         if (const Feature* sk = currentSketch()) {
             rlDrawRenderBatchActive();
@@ -4800,10 +5048,15 @@ void App::draw() {
         const Feature* f = m_doc.find(m_featureId);
         const Triangle3* hov = m_hoverFace >= 0 && m_hoverFace < (int)m_edgeBuild.tris.size() ? &m_edgeBuild.tris[m_hoverFace] : nullptr;
         EdgeRef hf = hov ? EdgeRef{hov->a, hov->a, hov->normal, {}} : EdgeRef{};
-        for (const Triangle3& t : m_edgeBuild.tris) {
+        const bool joint = editingJoint();
+        const std::set<int> under(m_facePointTris.begin(), m_facePointTris.end());
+        for (int k = 0; k < (int)m_edgeBuild.tris.size(); k++) {
+            const Triangle3& t = m_edgeBuild.tris[k];
             bool picked = false;
-            if (f) for (const EdgeRef& e : f->edges) if (sameFace(e, t.a, t.normal)) picked = true;
-            bool hovered = hov && sameFace(hf, t.a, t.normal);
+            if (f && !(joint && f->edges.size() >= 2)) for (size_t e = 0; e < f->edges.size(); e++)
+                if (sameFace(f->edges[e], t.a, t.normal) && (!joint || bodyOfTri(m_edgeBuild, k) == (e == 0 ? f->body : f->sourceId))) picked = true;
+            // (a joint takes one face of one part, not all that lie as high)
+            bool hovered = hov && (joint ? under.count(k) > 0 : sameFace(hf, t.a, t.normal));
             if (!picked && !hovered) continue;
             Color c = hovered ? Color{kHighlight.r, kHighlight.g, kHighlight.b, 110} : Color{40, 140, 255, 90};
             Vector3 lift = Vector3Scale(t.normal, pixelSize() * 0.5f);
@@ -4850,6 +5103,7 @@ void App::draw() {
 
     drawSheetEdges3D();
     if (editingJoint()) {
+        drawJointHelp();
         // the hinge line in yellow-green, the edge under the mouse in orange
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
@@ -4941,8 +5195,8 @@ void App::draw() {
     if (m_mode == Mode::Sketch && active && m_mouseOnPlane && mouseInViewport() && m_tool != SketchTool::Select) {
         Vector2 cur = sketchPoint();
         Vector2 s = ui::toScreen(active->plane.to3D(cur, 0.05f), m_orbit.camera());
-        if (m_snapped) DrawCircleLines((int)s.x, (int)s.y, 7, kHighlight);
-        else DrawCircle((int)s.x, (int)s.y, 3, kHighlight);
+        (void)s;
+        if (sketchDraws()) drawAim(*active, cur);
         const SketchPlane& p = active->plane;
         if (m_tool == SketchTool::Arc && !m_linePts.empty()) {
             Vector2 a = m_linePts.back(), b = m_arcPending ? m_arcEnd : cur;
@@ -4956,6 +5210,7 @@ void App::draw() {
         drawSketchSizes();
     }
     if (m_mode == Mode::Sketch && active) drawSketchMarks(*active);
+    if (m_mode == Mode::Sketch && active) drawSketchDrag(*active);
     if (m_mode == Mode::Sketch && active) drawRuleOverlay(*active);
     if (m_mode == Mode::Sketch && active) {
         // dimensions: a dotted line between the two points, with the X and Y distances
@@ -4983,16 +5238,22 @@ void App::draw() {
         for (const Shape& s : active->shapes) {
             if (s.id != m_selectedShape) continue;
             const SketchPlane& p = active->plane;
+            auto has = [&](RuleType t, RefKind k, int i) {  // a dimension shows this size already
+                for (const SketchRule& r : active->rules)
+                    if (m_showDims && r.type == t && r.refs.size() == 1 && r.refs[0].shape == s.id && r.refs[0].kind == k &&
+                        (r.refs[0].index == i || (s.type == ShapeType::Rect && r.refs[0].index == i + 2))) return true;
+                return false;
+            };
             switch (s.type) {
             case ShapeType::Rect: {
                 float x0 = std::min(s.pos.x, s.pos.x + s.w), x1 = std::max(s.pos.x, s.pos.x + s.w), y0 = std::min(s.pos.y, s.pos.y + s.h), y1 = std::max(s.pos.y, s.pos.y + s.h);
-                drawSizeLine(p, {x0, y0}, {x1, y0}, {0, -1}, fmt(x1 - x0));
-                drawSizeLine(p, {x1, y0}, {x1, y1}, {1, 0}, fmt(y1 - y0));
+                if (!has(RuleType::Distance, RefKind::Line, 0)) drawSizeLine(p, {x0, y0}, {x1, y0}, {0, -1}, fmt(x1 - x0));
+                if (!has(RuleType::Distance, RefKind::Line, 1)) drawSizeLine(p, {x1, y0}, {x1, y1}, {1, 0}, fmt(y1 - y0));
                 break;
             }
             case ShapeType::Circle:
             case ShapeType::Polygon:
-                drawSizeLine(p, {s.pos.x - s.diameter / 2, s.pos.y}, {s.pos.x + s.diameter / 2, s.pos.y}, {0, 0}, "\xC3\x98" + fmt(s.diameter));
+                if (!has(RuleType::Diameter, RefKind::Circle, 0) && !has(RuleType::Radius, RefKind::Circle, 0)) drawSizeLine(p, {s.pos.x - s.diameter / 2, s.pos.y}, {s.pos.x + s.diameter / 2, s.pos.y}, {0, 0}, "\xC3\x98" + fmt(s.diameter));
                 break;
             case ShapeType::Ellipse:
                 drawLabel(p.to3D(s.pos), fmt(std::fabs(s.w)) + " x " + fmt(std::fabs(s.h)));
@@ -5018,30 +5279,14 @@ void App::draw() {
                         float r = Vector2Distance(a, b) / (2.0f * std::fabs(std::sin(sweep / 2)));
                         drawLabel(p.to3D(arc[arc.size() / 2]), "R " + fmt(r));
                     } else {
-                        // Rules show next to the length: |40| = locked length, H / V = flat / upright.
-                        std::string t = fmt(Vector2Distance(a, b));
-                        bool locked = false, hz = false, vt = false;
-                        for (const SketchConstraint& c : s.cons) {
-                            if (c.seg != (int)i) continue;
-                            locked |= c.type == ConstraintType::Length;
-                            hz |= c.type == ConstraintType::Horizontal;
-                            vt |= c.type == ConstraintType::Vertical;
-                        }
-                        if (locked) t = "|" + t + "|";
-                        t = std::to_string(i + 1) + ": " + t;
-                        if (hz) t += "  H";
-                        if (vt) t += "  V";
-                        for (const SketchConstraint& c : s.cons) {
-                            if (c.type != ConstraintType::Equal && c.type != ConstraintType::Parallel) continue;
-                            int other = c.seg == (int)i ? c.seg2 : c.seg2 == (int)i ? c.seg : -1;
-                            if (other >= 0) t += std::string(c.type == ConstraintType::Equal ? "  =" : "  //") + std::to_string(other + 1);
-                        }
+                        // the number of the line in the panel and its length (its rules have their own marks)
+                        bool locked = false;
+                        for (const SketchConstraint& c : s.cons) locked = locked || (c.seg == (int)i && c.type == ConstraintType::Length);
+                        for (const SketchRule& r : active->rules) locked = locked || (r.type == RuleType::Distance && r.refs.size() == 1 && r.refs[0] == SketchRef{s.id, RefKind::Line, (int)i});
+                        std::string t = std::to_string(i + 1) + (locked && m_showDims ? "" : ": " + fmt(Vector2Distance(a, b)));
                         drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), t);
                     }
                 }
-                for (const SketchConstraint& c : s.cons)
-                    if ((c.type == ConstraintType::Perpendicular || c.type == ConstraintType::Tangent || c.type == ConstraintType::Angle) && c.seg < (int)s.pts.size())
-                        drawLabel(p.to3D(s.pts[c.seg]), c.type == ConstraintType::Tangent ? "T" : c.type == ConstraintType::Angle ? fmt(c.value) + "\xC2\xB0" : "90\xC2\xB0");
                 break;
             }
         }
@@ -5082,6 +5327,8 @@ void App::draw() {
         drawArrow();  // extrude, press pull, fillet: the arrow to drag, with its number
     }
     drawSelectionInfo();
+    drawClashBar();
+    drawPartDrag();
 
     // View cube
     {

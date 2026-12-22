@@ -4,6 +4,76 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: easier assemblies
+
+- **Insert your own models:** press Insert on the ASSEMBLE tab and pick one, or drag a model out of the data panel and drop
+  it where it should stand. It shows where it will land while you drag.
+- **An inserted model keeps its bodies apart**, with their names and colours. It is one component: a click takes all of it,
+  and it moves in one piece. Assemblies can hold other assemblies.
+- **Components have their own level in the browser,** with their bodies under them. Hide, rename, lock, insert another or
+  open the original from the right-click menu. **Make component** puts bodies you drew here together.
+- **Drag a part to move it.** Hold `Shift` for up and down, `Alt` for no snapping. Sides snap level with the parts next to
+  it, and everything joined to it goes along. A part on a hinge, turn or slider joint moves the way the joint lets it.
+- **Lock a component in place.** It can't be dragged, and in a joint the other part comes to it.
+- **Joints show the part where it will go** before you click. They hold on to holes, corners and edge middles as well as the
+  middle of a face: point at a bolt, then at a hole. New in the panel: flip, and an offset along the face.
+- **Collision warning:** parts turn red when they run into each other while you drag, and a bar tells you afterwards.
+  Ignore it for parts that should overlap, or switch it off on the ASSEMBLE tab.
+- To pick other faces for a joint, press **Pick the faces again** in its panel. Clicking a third time no longer starts over.
+- Designs with a component from an older version look the same as before. Insert the model again to get its bodies apart.
+
+## Unreleased: sketching like Fusion
+
+- **Help while you draw.** The mouse snaps to ends, middles, centres, quarter points, crossings and anywhere on a line or
+  circle. Dashed lines show which points you are in line with. Hold `Ctrl` to draw without any of it.
+- **Rules come by themselves:** a line that is drawn flat, upright, square to, parallel with or tangent to another stays so,
+  and a point put on something stays on it. A small yellow mark by the mouse shows which rule you get.
+- **Dimensions like in Fusion:** click what to measure, move, click where the number goes, type. Where you put it decides
+  between straight across, width and height, and which side of an angle. Sizes you type while drawing become dimensions too.
+- **Drag a dimension's number** to move it, click it to change it, right-click it for more (radius or diameter, only show).
+- **A dimension too many** doesn't break anything: it goes in brackets and only shows its measure. A value the sketch can't
+  have is taken back, with a message.
+- **Drag what you like:** a point, a whole line, the side of a rectangle or the edge of a circle. What is joined follows,
+  dimensions hold, and the old shape stays as a shadow until you let go. Double-click a line to select all that is joined.
+- **Clear marks** for the rules, on each line they are about. Point at one to see what it ties together, `Del` removes it.
+- **Colours line by line:** blue can still move, white (dark in the light theme) is fully decided. The panel says how much is left.
+- **More switches in the sketch panel:** draw construction lines, show construction lines, and Slice, which cuts the part at
+  the sketch so you can see inside.
+- **New tools:** rectangle by three points (at an angle), circle by two points, arc round a centre, and the rule Collinear.
+- **Line tool:** press on the last point and pull for an arc that carries on smoothly. `Ctrl+Z` takes back one point.
+- **Trim, extend and fillet keep the rules** of the lines they touch. A line that got another length loses its length dimension.
+- **Changed:** `Esc` no longer leaves the sketch, it only steps back. `Enter` or the green tick finishes it. `Esc` in a
+  menu closes just the menu.
+
+## Unreleased: no more freezing on heavy parts
+
+- **Patterns are many times faster** when there are many copies: 200 copies of a detailed part take seconds, not minutes.
+- **A shell, pattern or mirror that takes more than 30 seconds stops.** Before, a shell of a very detailed part could freeze
+  the program for many minutes. The step stays in the timeline, marked as failed, and in the saved file.
+- **Let it run to the end** on the right-click menu gives such a step the time it needs. That is saved with the design.
+- **An export asks first** when a step that was stopped is missing from the part.
+
+## Unreleased: STEP files
+
+Parts can now move between this program and **Fusion** (and FreeCAD, SolidWorks, Onshape...) as **STEP files**, both ways.
+
+- **Save as STEP**: MAKE > OTHER CAD, the list under MAKE in the SOLID tab, or right-click a body. Pick the bodies
+  first. Names and colours go along, sizes are in mm.
+- The file holds **real surfaces, not triangles**. Flat faces, holes, cylinders, cones, balls and rounded rims are exact, so
+  Fusion can measure a hole, put a sketch on a face or fillet an edge.
+- **Open a STEP file** with `Ctrl+O`, by dropping it on the window, or with MAKE > OTHER CAD > Insert STEP. Every solid
+  becomes a body, with its name, colour and place. Assemblies work, and inches are turned into mm.
+- An opened part remembers its round faces, also after you cut it, scale it or save the design. Saved as STEP again, they
+  are still round.
+
+**What is approximated**, and the program says so when it happens:
+
+- Inside this program an opened part is made of fine flat triangles (at most about 0.03 mm off).
+- Splines, ellipses and letters are saved as smooth free curves that follow the part very closely.
+- Threads, twists, coils and most lofts are saved as many small flat pieces. They look right, but Fusion can't treat them as
+  one curved face, and a part with thousands of them is slow to work with there.
+- A STEP file never holds the sketches and steps behind a part, so those don't come along either way.
+
 ## v1.21.0
 
 Your models now live in the program, with a home screen, projects and tabs, and it works and looks much more like Fusion.

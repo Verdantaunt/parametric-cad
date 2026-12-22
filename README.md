@@ -70,10 +70,12 @@ Change any number later and everything after it rebuilds.
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
 | Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
 | Combine | ribbon, MODIFY | Join, cut or intersect one body with another, and keep or use up the tool body. |
+| Insert / Make component / Lock | ASSEMBLE tab, COMPONENTS | Put one of your models into this design, or drag it in from the data panel. Drag a part to move it, `Shift` for up and down. A locked part stays where it is. |
 | Joint / Hinge / Turn / Slider | SOLID tab, JOINTS (all four on the ASSEMBLE tab) | Click a flat face of one body, then a face of another: the first body snaps onto it, centred, faces touching (or pick **As built** to leave it where it is). Set a gap and a turn. Hinge: then click an edge for the hinge line. **Driven by** links it to another joint with a ratio. |
 | Motion study | SIMULATE tab | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Robot arm*, *Gear train with crank*, *Cabinet*, *Tower crane*. |
 | Select | click / drag in the 3D view | Click a body to select it (`Shift`/`Ctrl` adds). Drag a box over empty space: left to right picks what is inside, right to left also what it touches. Right-click for a menu. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
+| STEP files | MAKE > OTHER CAD, `Ctrl+O` | Move parts to and from Fusion and other CAD programs. Flat faces, holes, cylinders, cones, balls and rounded rims are real surfaces in the file. Threads and twists are saved as small flat pieces, and the program says so. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
 | Sketch fillet | `F` | Set a radius in the panel, then click corners of line shapes to round them. |
@@ -81,7 +83,15 @@ Change any number later and everything after it rebuilds.
 | Select | `Esc` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
 | Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). **=** and **//** make two lines equal or parallel: click it on one line, then on the other. **T** makes an arc flow smoothly from the segment before it. Typed lengths and flat/upright lines become rules automatically while you draw. |
 
-`Enter` or `Esc` (with nothing selected) finishes the sketch.
+| Dimension | `D` | Click a line, a circle or two things, move to where the number should be, click, type. Above or beside two points gives the width or the height. Drag a number to move it, click it to change it, right-click it for more. |
+
+**While you draw** the mouse snaps to ends, middles, centres, crossings and curves (hold `Ctrl` to draw freely). Dashed lines show
+what a point lines up with, and a small yellow mark shows the rule the line gets: flat, upright, square, parallel, tangent or joined.
+Press on the last point of a line and pull to go on with an arc. `Ctrl+Z` takes back one point.
+**To change a sketch**, drag a point, a line or the edge of a circle: everything joined to it follows, and dimensions hold.
+Blue lines can still move, white (dark in the light theme) ones are fully decided.
+
+`Enter` or the green tick finishes the sketch. `Esc` only steps back: it stops the tool, then clears what is selected.
 
 **2. Make it solid**
 
@@ -353,6 +363,8 @@ Two examples are under **Examples** on the tab.
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [x] v1.21: home screen, projects with documentation, data panel, saving with one key; several models in tabs; drawings of assemblies (parts list with balloons, section and detail views, tolerances and notes); stress study with several loads and a PDF report; features that follow the part; Fusion's look and shortcut keys
+- [x] Easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning
+- [x] STEP files, open and save, with real round surfaces
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
@@ -380,6 +392,7 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/Document.*` | The timeline: sketches, shapes, features, and the `.pcad` file format. |
 | `src/Modeler.*` | Rebuilds the solid from the timeline using [Manifold](https://github.com/elalish/manifold). |
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |
+| `src/StepWrite.cpp`, `src/StepRead.cpp` | STEP files: finds the round surfaces behind the triangles and writes them, reads files from other programs (no library). `src/AppStep.cpp` is the screen side. |
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
 | `src/OrbitCamera.*` | The CAD-style camera. |
 | `src/FaceRefs.*` | Finds picked faces and edges again after the part changed: which feature and sketch line made them. |

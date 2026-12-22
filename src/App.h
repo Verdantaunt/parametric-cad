@@ -17,6 +17,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "SketchSolver.h"
+#include "SketchSnap.h"
 #include "Components.h"
 #include "Library.h"
 #include "Note.h"
@@ -102,9 +103,17 @@ struct CmdEntry {
 
 // The sketch rule tools (AppRules.cpp)
 enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicular, RkHorizVert, RkEqual,
-                RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCount };
+                RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCollinear, RkCount };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre };
+
+// What of a sketch is under the mouse: a point, a line or circle, or a shape as a whole (its inside).
+struct SketchPart {
+    enum What { None, Point, Edge, Whole };
+    int       shape = -1;
+    int       what = None;
+    SketchRef ref{};
+};
 
 std::string fmt(float v);  // a number as it is shown: at most two decimals (AppDraw.cpp)
 
@@ -129,6 +138,11 @@ private:
     int  buildLimit() const;            // features from this index on are left out (-1 = everything is built)
     int  m_builtUpTo = -1;              // the limit m_build was made with
     std::set<int> m_lostSeen;           // features whose lost edge or face the user has been told about
+    // Before an export: asks first when a step that took too long is missing from the part. Then `again` is called.
+    bool missingSteps(std::function<void()> again);
+    void runToEnd(int id);              // let a step that was stopped take the time it needs
+    int  m_runToEnd = -1, m_runToEndFrame = 0;
+    bool m_exportAnyway = false;
     void needWholePart();               // before exports and studies: closes a dialog that hides later features
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void rebuild();
@@ -193,7 +207,6 @@ private:
     Vector2 sketchPoint();  // where the next point would go (snap + typed length)
     float   pendingBulge(Vector2 p) const;  // arc for the next segment of the line/arc chain
     Polygon2 chainPreview(Vector2 p) const; // the chain so far plus the segment to p
-    Vector2 snap(Vector2 raw, bool& snapped) const;
     int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
     void    deleteSelectedShape();
     Feature* currentSketch();
@@ -282,6 +295,12 @@ private:
     void    startMove();
     void    startCombine();
     void    startImport(const std::string& given = "");
+    // STEP files (AppStep.cpp)
+    void    startStep(const std::string& given = "");  // into the open design
+    void    openStep(const std::string& path);         // as a new design in its own tab
+    bool    insertStep(const std::string& path, bool ownTab = false);
+    bool    writeStep(const std::string& path, const std::set<int>& bodies, step::WriteReport& rep, std::string& error);
+    void    exportStep(const std::string& path, const std::set<int>& bodies);
     void    startSplitScale(FeatureType type);
     void    startLayFlat();
     bool    editingLayFlat() const;
@@ -290,10 +309,8 @@ private:
     bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || editingPressPull(); }
     void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
-    static Vector3 faceCentre(const BuildResult& b, int tri);
     int     currentBody() const;
     int     maxBody(int exceptId) const;
-    static int bodyOfTri(const BuildResult& b, int tri);
     void    panelBody(Feature& f, const char* label, int& value, bool allowAll, bool allowNew);
     bool    editingFaces() const;                // picking open faces for a shell
     bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
@@ -308,7 +325,7 @@ private:
     std::string m_dropKey;              // the row whose list is open (menu 98, picks 8000 and up)
     std::string m_dropShut;             // ...or was closed by this click, so the same click doesn't open it again
     bool m_dialogBesideCube = false;    // a tall dialog goes up beside the view cube
-    bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true;  // the sketch palette
+    bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true, m_showConstruction = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
 
@@ -415,7 +432,6 @@ private:
     std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment
-    std::vector<SketchConstraint> m_lineCons;
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;
     int                  m_trimShape = -1;   // sketch Trim: shape under the mouse
@@ -478,8 +494,44 @@ private:
     bool                 m_dragging = false;
     bool                 m_dragMoved = false;
     Vector2              m_dragLast{};
-    int                  m_dragPoint = -1;                  // dragging one corner/end of the selected line (index), -1 = the whole shape
-    std::vector<std::pair<int, int>> m_dragFollow;          // ends of other lines sitting on what is dragged: they come along
+
+    // Sketching like Fusion (AppSketch.cpp): snapping, lining up, and dragging parts of shapes
+    LineAim              m_aim;                             // where the next point goes, and what ties it there
+    std::vector<SnapHit> m_snapHits;                        // what the points put down so far were snapped to
+    std::vector<SketchRule> m_newRules;                     // rules the shape being drawn gets (its id is kNewShape until then)
+    std::vector<SketchRef>  m_aimNear;                      // lines pointed at lately: the new one can be parallel or square to them
+    bool                 m_newConstruction = false;         // new shapes are construction lines
+    bool                 m_slice = false;                   // the part is cut open at the sketch
+    bool                 m_arcHold = false;                 // line tool: pressed on the last point
+    Vector2              m_arcHoldFrom{};
+    SketchPart           m_hoverPart, m_dragPart;
+    std::vector<Shape>   m_dragWas;                         // the shapes as they were when the drag began
+    std::set<int>        m_dragSkip;                        // what moves along is nothing to snap to
+    Vector2              m_dragFrom{}, m_dragMouse{};
+    SnapHit              m_dragHit;
+    double               m_partClickTime = -1;              // for a double click on a line
+    Vector2              m_partClickAt{};
+    float                gridStep() const;
+    bool                 sketchDraws() const;
+    SnapOptions          snapOptions(const Feature& sk, Vector2 raw, float tol) const;
+    void                 updateAim(const Feature& sk, Vector2 raw);
+    void                 keepHit();
+    void                 clearAids();
+    int                  addDrawn(Shape s);
+    void                 undoChainPoint();
+    void                 updateArcHold();
+    bool                 turnedRect(Vector2 q[4]) const;     // the rectangle by three points, as it would be now
+    float                m_arcTurn = 0;                     // arc round a centre: how far round (radians)
+    void                 followArc();
+    bool                 centreArc(Vector2& end, float& bulge) const;
+    SketchPart           pickSketchPart(const Feature& sk) const;
+    void                 beginSketchDrag(const Feature& sk, const SketchPart& part);
+    void                 updateSketchDrag();
+    void                 endSketchDrag();
+    void                 ruleMark(RuleType t, Rectangle r, Color c) const;
+    void                 drawAim(const Feature& sk, Vector2 at) const;
+    void                 drawSketchDrag(const Feature& sk) const;
+    bool                 sectionOn() const { return m_section || (m_slice && m_mode == Mode::Sketch); }
 
     // measure
     std::vector<Vector3> m_measurePts;
@@ -711,8 +763,19 @@ private:
     void                   drawRuleOverlay(const Feature& sk) const;
     void                   rulePanel(Feature* sk);
     const SketchFreedom&   freedom(const Feature& sk) const;
-    void                   autoCoincide(Feature& sk, int shapeId);
-    bool                   dragWithRules(Feature& sk, int shapeId, int point, Vector2 target);
+    int                    m_labelDrag = -1;       // the dimension number that is pressed (a drag moves it, a click edits it)
+    bool                   m_labelMoved = false;
+    Vector2                m_labelMouse{};
+    int                    m_editRule = -1;        // the dimension being typed in, and what it was before
+    SketchRule             m_editRuleWas;
+    std::vector<Shape>     m_editShapesWas;
+    void                   updateLabelDrag();
+    void                   updateRuleEdit();
+    void                   focusRule(int index);
+    void                   placeRule(SketchRule r, Vector2 mouse, bool atMouse);
+    void                   applyRule(SketchRule r);
+    float*                 sizeRule(Shape& s, RuleType t, SketchRef ref);  // the dimension that decides this size of a shape
+    void                   ruleMenuPick(int id);
     const char*            ruleHint() const;
 
     // Command search and the undo list (AppCommands.cpp)
@@ -733,9 +796,80 @@ private:
 
     // Components: other design files inserted as linked bodies (Components.cpp, App side in AppCommands.cpp)
     double                 m_lastLinkCheck = 0;
-    void                   insertComponent(const std::string& given);
+    void                   insertComponent(const std::string& given, std::optional<Vector3> at = {});  // at: the middle of its underside
     void                   checkComponents(bool force);   // rebuild the copies of changed component files
-    int             pickBody() const;      // the body under the mouse, -1 = none
+
+    // ---- assemblies (AppAssembly.cpp): components, dragging parts, joints with a preview, collision warnings ----
+    struct PartDrag {
+        int              body = -1;        // the body the mouse took hold of (-1 = none)
+        bool             live = false;     // being dragged: the bodies are drawn moved, the design changes on release
+        Vector3          grab{0, 0, 0};    // where on it
+        std::vector<int> bodies;           // what goes along
+        int              driver = -1;      // a joint that moves instead: the part turns or slides on it
+        float            value = 0;
+        Vector3          by{0, 0, 0}, base{0, 0, 0};
+        bool             up = false;       // Shift: up and down
+        Vector3          from{0, 0, 0};    // where the mouse was on the plane or line when this direction began
+        Vector3          lo{0, 0, 0}, hi{0, 0, 0};             // the box round what is dragged
+        std::vector<std::pair<Vector3, Vector3>> others;       // ... and round the other bodies: sides snap flush
+        int              flush = 0;        // axes that did (bits)
+        std::vector<int> hits;             // the bodies it runs into
+        double           hitAt = 0, hitCost = 0;
+        Vector3          hitBy{1e30f, 0, 0};
+        float            hitValue = 1e30f;
+    };
+    PartDrag               m_partDrag;
+    bool                   canDrag(int body) const;
+    void                   startPartDrag();
+    void                   updatePartDrag();
+    void                   endPartDrag(bool keep);
+    Matrix                 dragMatrix(int body) const;
+    void                   drawPartDrag() const;
+    std::string            lockedPart(const std::vector<int>& bodies) const;  // the name of one that is locked in place, or ""
+    std::string            partName(int body) const;     // its component's name, or its own
+    int                    selectedComponent() const;    // when exactly that is selected, else -1
+    void                   selectPart(int body, bool add);
+    void                   insertMenu();
+    void                   insertAgain(int id);
+    void                   makeComponent();
+    void                   takeApart(int id);
+    void                   renameComponent(int id);
+    void                   removeComponent(int id);
+    void                   lockComponent(int id);
+    Avail                  needComponent() const;
+    // Joints: the place on the face under the mouse, and the part shown where it would go
+    std::vector<FacePoint> m_facePoints;
+    std::vector<int>       m_facePointTris;
+    int                    m_facePointBuild = -1, m_facePointSel = -1;
+    Vector3                m_facePointCentre{0, 0, 0};
+    void                   updateFacePoints();
+    bool                   roundWall(Vector3& on);
+    void                   repickJoint(Feature& f);
+    bool                   jointPick(EdgeRef& face, JointSnap& snap, int& body) const;
+    std::string            addJointFace(Feature& f, EdgeRef face, JointSnap snap, int body, bool* swapped = nullptr) const;
+    void                   jointClick();
+    void                   drawJointHelp() const;
+    // Collision warning
+    bool                   m_warnCollisions = true;
+    std::vector<Overlap>   m_clashes;
+    int                    m_clashBuild = -1;
+    double                 m_clashAt = 0, m_clashCost = 0;
+    bool                   m_clashHover = false;
+    Rectangle              m_clashBar{};             // where the warning is, kept out of the 3D view's clicks
+    void                   updateClashes();
+    void                   drawClashes() const;
+    void                   drawClashBar();
+    // A model dragged from the data panel into the view
+    PartMesh               m_dropMesh;
+    std::string            m_dropPath;
+    Vector3                m_dropLo{0, 0, 0}, m_dropHi{0, 0, 0};
+    bool                   dropSpot(Vector3& at) const;
+    void                   dragFromPanel();
+    void                   drawDropGhost();
+    void                   componentPlace(Feature& f);   // the numbers in an inserted design's dialog
+    std::set<int>          m_browserGroup;               // bodies of the component under the mouse in the browser
+    bool                   inBrowser(int body) const { return body == m_browserBody || m_browserGroup.count(body) > 0; }
+    int             pickBody(Vector3* point = nullptr) const;  // (point: where on it, as if nothing had moved) the body under the mouse, -1 = none
     void            updateBoxSelect();
     void            finishBoxSelect(Vector2 end);
     void            drawBoxSelect() const;
@@ -748,7 +882,7 @@ private:
     void            runContextPick(int id);
     // Export dialog: which bodies go into the STL / 3MF, and how
     bool            m_exportOpen = false;
-    int             m_exportFormat = 0;    // 0 STL, 1 3MF
+    int             m_exportFormat = 0;    // 0 STL, 1 3MF, 2 STEP
     int             m_exportSplit = 0;     // STL: 0 one file, 1 one file per body, 2 laid out for printing
     std::set<int>   m_exportBodies;
     void            openExportDialog(int format);
@@ -869,7 +1003,7 @@ private:
 
     // ---- library: home screen, data panel, projects (AppHome.cpp) ----
     enum class Page { Home, Models, Examples, Project, Trash };
-    enum class Modal { None, Save, Unsaved, Name, Confirm };
+    enum class Modal { None, Save, Unsaved, Name, Confirm, Note };
     lib::Library    m_lib;
     double          m_libScanned = -100;       // when the folders were read last
     bool            m_home = false;            // the home screen is showing (the design stays open behind it)
@@ -966,6 +1100,8 @@ private:
     std::function<void()> m_afterSave;
     Texture2D       m_savePicture{};           // the design as it looks now, in the save box
     std::string     m_modalTitle, m_modalText, m_modalButton, m_modalValue;
+    std::vector<std::string> m_modalLines;     // Note: the paragraphs in it
+    void            showNote(const std::string& title, const std::vector<std::string>& lines);
     std::function<std::string(const std::string&)> m_modalName;  // gives back what is wrong, or ""
     std::function<void()> m_modalDo;
     void            openSaveBox(bool copy);

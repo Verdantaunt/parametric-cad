@@ -52,15 +52,6 @@ namespace {
 
 std::string counted(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 
-// Cut a text so it fits, never in the middle of a letter
-std::string fit(std::string s, float w, int size, Weight weight = Weight::Regular) {
-    if (textWidth(s, size, weight) <= w) return s;
-    while (!s.empty() && textWidth(s + "...", size, weight) > w) {
-        while (!s.empty() && (s.back() & 0xC0) == 0x80) s.pop_back();
-        if (!s.empty()) s.pop_back();
-    }
-    return s + "...";
-}
 
 void heading(const char* s, float x, float y) { text(s, x, y, 14, col::subtle, Weight::Bold); }
 
@@ -406,6 +397,11 @@ void App::takeDroppedFiles() {
     for (const std::string& f : files)
         if (design(f)) { requestOpen(f); any = true; }
     if (any) return;
+    if (step::isStepName(files[0])) {  // onto the open design: into it. Onto the home screen: a new design each
+        const bool into = !m_home && !m_drawingWs && !m_renderWs;
+        for (const std::string& f : files) if (step::isStepName(f)) { if (into) startStep(f); else openStep(f); }
+        return;
+    }
     // a mesh or a drawing dropped on the open design goes into it
     std::string ext = files[0].find_last_of('.') == std::string::npos ? "" : lib::lower(files[0].substr(files[0].find_last_of('.')));
     if (!m_home && !m_drawingWs && !m_renderWs && (ext == ".stl" || ext == ".obj")) startImport(files[0]);
@@ -830,7 +826,7 @@ void App::modelInput(const lib::Model& m, Rectangle r) {
     m_lastClickPath = m.path;
     m_lastClickAt = GetTime();
     m_focusField = -1;
-    if (m_home && m_lib.model(m.path)) { m_dragModel = m.path; m_dragStart = GetMousePosition(); }
+    if ((m_home || m_dataOpen) && m_lib.model(m.path)) { m_dragModel = m.path; m_dragStart = GetMousePosition(); }
 }
 
 bool App::modelCard(const lib::Model& m, Rectangle r, const std::string& sub) {
@@ -1485,6 +1481,7 @@ void App::drawDataPanel() {
     }
     m_dataContentH = cy - start + 12;
     popClip();
+    dragFromPanel();
     if (CheckCollisionPointRec(GetMousePosition(), r) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_mouseUsed = true;
 }
 
@@ -1573,7 +1570,9 @@ void App::closeModal() {
 }
 
 void App::confirmModal() {
-    if (m_modal == Modal::Unsaved) {
+    if (m_modal == Modal::Note) {
+        closeModal();
+    } else if (m_modal == Modal::Unsaved) {
         std::function<void()> then = m_modalDo;
         closeModal();
         if (m_path.empty()) { openSaveBox(false); m_afterSave = then; }
@@ -1661,6 +1660,31 @@ void App::drawModal() {
         float y = r.y + r.height - 50, bw = std::max(104.0f, textWidth(m_modalButton, 16, Weight::Bold) + 32);
         if (btn({r.x + r.width - bw - 128, y, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
         if (btn({r.x + r.width - bw - 16, y, bw, 34}, m_modalButton, true)) later([this] { confirmModal(); });
+        return;
+    }
+    if (m_modal == Modal::Note) {
+        const float w = 520;
+        auto wrapText = [](const std::string& s, float room, int size) {
+            std::vector<std::string> out;
+            std::string line;
+            std::istringstream words(s);
+            for (std::string word; words >> word;) {
+                if (!line.empty() && textWidth(line + " " + word, size) > room) { out.push_back(line); line.clear(); }
+                line += (line.empty() ? "" : " ") + word;
+            }
+            out.push_back(fit(line, room, size));
+            return out;
+        };
+        std::vector<std::vector<std::string>> parts;
+        float h = 56;
+        for (const std::string& line : m_modalLines) { parts.push_back(wrapText(line, w - 40, 15)); h += parts.back().size() * 20 + 10; }
+        Rectangle r = frame(w, h + 54, m_modalTitle);
+        float y = r.y + 54;
+        for (size_t k = 0; k < parts.size(); k++) {
+            for (const std::string& s : parts[k]) { text(s, r.x + 20, y, 15, k ? col::subtle : col::text); y += 20; }
+            y += 10;
+        }
+        if (btn({r.x + r.width - 120, r.y + r.height - 50, 104, 34}, "OK", true)) later([this] { closeModal(); });
         return;
     }
     if (m_modal == Modal::Name) {

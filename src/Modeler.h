@@ -2,6 +2,8 @@
 // Rebuilds the solid part from the document's features, in order.
 
 #include "Document.h"
+#include <array>
+#include "StepFile.h"
 #include <map>
 #include <memory>
 #include <set>
@@ -26,14 +28,18 @@ struct BuildResult {
     std::map<int, SketchPlane>                 sketchPlanes; // sketches on faces that moved with their face
     std::map<int, std::pair<Vector3, Vector3>> jointFaces; // joint id -> where its two face centres are now
     struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
+    std::map<int, Matrix>                      jointCarried; // joints whose bodies were moved on afterwards, both together: by how much
+    std::map<int, Vector3>                     snapNow[2];   // where a joint takes hold on its first / second face, from the face's middle
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
     // Picked faces and edges (FaceRefs.h), by feature id
     std::map<int, std::vector<EdgeRef>>        picks;      // to keep in the document: with names, joints and sketches moved along
     std::map<int, std::vector<EdgeRef>>        foundEdges; // fillets and shells: where their edges / faces are now
+    std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;
+    std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
     mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
@@ -46,6 +52,10 @@ std::shared_ptr<BuildMemory> makeBuildMemory();
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
 // After building: put what the build learned about picked faces and edges back into the document it was built from.
 void rememberPicks(Document& doc, const BuildResult& r);
+// The bodies as solids for a STEP file, with what is known about their surfaces. which: only these (empty = all).
+std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which = {});
+// The other way: a body from a STEP file as an Import feature (id, name and body are for the caller to fill in).
+Feature stepFeature(const step::Solid& s, const std::string& file);
 // How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
 int edgeCount(const std::vector<EdgeRef>& edges);
 // Size and weight of each body, for the Properties panel.
@@ -78,6 +88,16 @@ struct Overlap {
     std::vector<Triangle3> tris;         // the shared lump, to show it
 };
 std::vector<Overlap> findOverlaps(const BuildResult& r);
+// The bodies that `movers` would run into when they are all moved by `by`.
+std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers, Matrix by);
+// Places on a flat face where a joint can take hold (kinds as in JointSnap): the middles of holes and round edges,
+// the corners and the middles of straight edges. radius: of the hole.
+struct FacePoint { int kind = 0; Vector3 at{0, 0, 0}; float radius = 0; };
+std::vector<FacePoint> facePoints(const std::vector<std::array<Vector3, 3>>& face, Vector3 normal);
+// How a joint moves its body. Give it the joint with its two faces as they are now, `a` where it takes hold.
+Matrix jointPlacing(const Feature& joint);
+// The two directions its offsets (offX, offY) go in, along the face with this normal
+void jointAxes(Vector3 normal, Vector3& x, Vector3& y);
 // Clearance: the smallest gap between each pair of bodies that don't touch, when under `searchLength`.
 struct Gap {
     int    bodyA = 0, bodyB = 0;

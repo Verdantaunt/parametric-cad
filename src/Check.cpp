@@ -7,6 +7,7 @@
 #include "ImageTrace.h"
 #include "Geometry.h"
 #include "SketchEdit.h"
+#include "SketchSnap.h"
 #include "SketchSolver.h"
 #include "DxfIO.h"
 #include "TextOutline.h"
@@ -375,6 +376,93 @@ int checkMeshImport() {
     std::printf("%s %-24s %.1f mm3 back from STL (want %.1f)%s\n", ok ? "ok  " : "FAIL", "mesh-import", got, want,
                 err.empty() ? "" : (" - " + err).c_str());
     return ok ? 0 : 1;
+}
+
+// STEP files: save a part, open the file, and it is the same part with the same round faces. Opened parts can be cut and
+// scaled, go through a .pcad file, and still have their round faces when they are saved as STEP again.
+int checkStep() {
+    int failures = 0;
+    auto size = [](const std::vector<step::Solid>& list) { double v = 0; for (const step::Solid& s : list) v += step::volume(s); return v; };
+    auto report = [&](bool ok, const char* what, const std::string& got) {
+        std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", what, got.c_str());
+        failures += !ok;
+    };
+    // demo, flat faces, round faces: plate with holes, knob with rounded rims, spur gears, robot arm
+    struct Want { int demo, flat, round; };
+    for (Want w : {Want{1, 8, 8}, Want{10, 7, 7}, Want{16, 76, 74}, Want{33, 49, 19}}) {
+        Document d = makeDemo(w.demo);
+        updateAttachedPlanes(d);
+        std::vector<step::Solid> parts = stepBodies(d, buildModel(d)), back;
+        step::WriteReport wr;
+        step::ReadReport rr;
+        std::string err, text = step::write(parts, "check", wr, err);
+        bool ok = !text.empty() && step::read(text, back, rr, err) && back.size() == parts.size() && wr.planes == w.flat && wr.round == w.round && !wr.facets && !wr.roughBodies;
+        double a = size(parts), b = size(back);
+        ok = ok && std::fabs(a - b) < 0.012 * a;  // the flat strips of a cylinder hold a little less than the real one
+        for (size_t k = 0; ok && k < back.size(); k++) ok = back[k].name == parts[k].name;
+        char line[200];
+        std::snprintf(line, sizeof line, "demo %d: %d flat, %d round, %d facets, %.0f mm3 back (the part: %.0f) %s", w.demo, wr.planes, wr.round, wr.facets, b, a, err.c_str());
+        report(ok, "step-round-trip", line);
+    }
+    {   // a cylinder of 20 mm across and 30 high, opened, scaled to twice the size, with a hole across it, saved again
+        Document d;
+        addPrimitiveFeatures(d, 1, 1);
+        d.bodyNames[1] = "R\xC3\xB8r \xC3\xA6\xC3\xA5";
+        std::vector<step::Solid> parts = stepBodies(d, buildModel(d)), back;
+        step::WriteReport wr;
+        step::ReadReport rr;
+        std::string err, text = step::write(parts, "check", wr, err);
+        bool ok = step::read(text, back, rr, err) && back.size() == 1 && back[0].name == d.bodyNames[1];
+        double r = 0, r2 = 0;
+        int round = 0, kept = 0;
+        if (ok) {
+            Document e;
+            Feature f = stepFeature(back[0], "check.step");
+            f.id = e.nextId++;
+            e.features.push_back(f);
+            Feature s;
+            s.id = e.nextId++; s.type = FeatureType::Scale; s.scale = 2;
+            e.features.push_back(s);
+            Document saved;
+            ok = loadDocument(saveDocument(e), saved, err) && sameDocument(e, saved);
+            Document box;  // cuts a corner off, so the round side is not whole any more
+            addPrimitiveFeatures(saved, 0, 1);
+            saved.features.back().cut = true;
+            BuildResult b = buildModel(saved);
+            for (const std::string& x : b.errors) if (!x.empty()) err = x;
+            std::vector<step::Solid> again = stepBodies(saved, b), last;
+            for (const step::Surface& x : again.empty() ? std::vector<step::Surface>() : again[0].surfaces) if (x.type == step::Surface::Cylinder) { round++; r2 = x.r; }
+            for (const step::Surface& x : back[0].surfaces) if (x.type == step::Surface::Cylinder) r = x.r;
+            text = step::write(again, "check", wr, err);
+            ok = ok && err.empty() && step::read(text, last, rr, err) && round == 1 && std::fabs(r2 - 2 * r) < 1e-6 && wr.round == 1 && !wr.facets;
+            kept = wr.round;
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "\"%s\" r %.3f, twice the size r %.3f, %d round face kept after a cut %s", back.empty() ? "" : back[0].name.c_str(), r, r2, kept, err.c_str());
+        report(ok, "step-open-and-save", line);
+        // the same file with inches in it, and broken files
+        std::string inch = text;
+        const std::string mm = "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))";
+        size_t at = inch.find(mm);
+        std::vector<step::Solid> small, big;
+        std::string e1, e2;
+        ok = at != std::string::npos && step::read(text, small, rr, e1);
+        if (ok) inch.replace(at, mm.size(), "(CONVERSION_BASED_UNIT('INCH',#900001)LENGTH_UNIT()NAMED_UNIT(*));\n#900001=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#900002);\n#900002=" + mm);
+        ok = ok && step::read(inch, big, rr, e2);
+        double grown = ok ? size(big) / size(small) : 0;
+        ok = ok && std::fabs(grown - 25.4 * 25.4 * 25.4) < 30;
+        int crashed = 0;
+        for (size_t cut = 0; cut < text.size(); cut += text.size() / 40 + 1) {
+            std::string part = text.substr(0, cut), swapped = text;
+            std::swap(swapped[cut], swapped[(cut * 7 + 13) % swapped.size()]);
+            if (step::read(part, small, rr, e1)) crashed++;  // half a file is never a whole part
+            step::read(swapped, small, rr, e1);              // any answer will do, as long as there is one
+        }
+        ok = ok && crashed <= 1;  // (the last bit cut off may be only the closing line)
+        std::snprintf(line, sizeof line, "inches: %.0f times the volume (want 16387), %d cut-off files taken for whole %s", grown, crashed, e2.c_str());
+        report(ok, "step-units-damaged", line);
+    }
+    return failures;
 }
 
 // Split demo 1 at 10 mm up: body 1 keeps the top, body 2 gets the bottom, nothing is lost.
@@ -2443,6 +2531,105 @@ int checkVersionHistory() {
 
 }  // namespace
 
+// Help while sketching: snapping, rules made while drawing, dimensions that only show, dragging several things, trims
+int checkSketchAids() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto near2 = [](Vector2 a, Vector2 b) { return Vector2Distance(a, b) < 1e-2f; };
+    auto line = [](int id, std::vector<Vector2> p) {
+        Shape l; l.id = id; l.type = ShapeType::Polyline; l.pts = p; l.bulges.assign(p.size(), 0);
+        return l;
+    };
+    auto rule = [](RuleType t, std::vector<SketchRef> refs, float v = 0) {
+        SketchRule r; r.type = t; r.refs = refs; r.value = v;
+        return r;
+    };
+    auto kind = [](const LineAim& a, RuleType t) {
+        for (const SketchRule& r : a.rules) if (r.type == t) return true;
+        return false;
+    };
+    Shape c; c.id = 2; c.type = ShapeType::Circle; c.pos = {50, 20}; c.diameter = 20;
+    Feature sk; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+    sk.shapes = {line(1, {{0, 0}, {40, 0}}), c};
+    // what the mouse snaps to
+    want(snapToSketch(sk, {39.6f, 0.3f}, 1).kind == SnapHit::Point, "an end wins over the line");
+    want(snapToSketch(sk, {20.3f, 0.3f}, 1).kind == SnapHit::Middle, "the middle of a line");
+    want(snapToSketch(sk, {49.7f, 20.2f}, 1).kind == SnapHit::Centre || snapToSketch(sk, {49.7f, 20.2f}, 1).kind == SnapHit::Point, "the centre of a circle");
+    SnapHit h = snapToSketch(sk, {50 + 7.3f, 20 + 7.0f}, 1);
+    want(h.kind == SnapHit::Curve && std::fabs(Vector2Distance(h.pos, c.pos) - 10) < 1e-3f, "anywhere on a circle");
+    want(snapToSketch(sk, {20, 10}, 1).kind == SnapHit::None, "nothing in empty space");
+    // what a new line lines up with
+    LineAim a = aimLine(sk, {{100, 100}}, {}, {130, 100.4f}, 1, 0, {});
+    want(kind(a, RuleType::Horizontal) && std::fabs(a.to.y - 100) < 1e-4f, "a nearly flat line becomes flat");
+    a = aimLine(sk, {{100, 100}, {120, 110}}, {0}, {115.1f, 120}, 1, 0, {});
+    want(kind(a, RuleType::Perpendicular), "square to the line before it");
+    // a line that starts at the end of another holds on to it
+    {
+        Feature f = sk;
+        f.shapes.push_back(line(3, {{40, 0}, {40, 30}}));
+        SnapHit at = snapToSketch(sk, {40, 0}, 1);
+        want(joinShape(f, 3, {at}, {rule(RuleType::Vertical, {{kNewShape, RefKind::Line, 0}})}) == 2 && f.rules.size() == 2, "joined and upright");
+        for (const SketchRule& r : f.rules) for (const SketchRef& e : r.refs) want(e.shape != kNewShape, "the new shape's number is filled in");
+        want(connectedShapes(f, 1).size() == 2, "the two are one chain");
+        solveSketchRules(f, 1, 1, {60, 5});
+        want(near2(f.shapes[0].pts[1], f.shapes[2].pts[0]), "dragging one end takes the other along");
+        // a rule that is so already, and one that can't be
+        want(addSketchRule(f, rule(RuleType::Vertical, {{3, RefKind::Line, 0}})) == RuleFit::Redundant, "the same rule twice is seen");
+        want(addSketchRule(f, rule(RuleType::Distance, {{3, RefKind::Line, 0}}, 30)) == RuleFit::Good, "a length is new");
+        want(addSketchRule(f, rule(RuleType::Distance, {{3, RefKind::Line, 0}}, 35)) != RuleFit::Good, "a second length is not taken");
+        // a dimension that only shows
+        SketchRule d = rule(RuleType::Distance, {{1, RefKind::Line, 0}});
+        d.driven = true;
+        f.rules.push_back(d);
+        Document doc;
+        f.id = doc.nextId++;
+        f.shapes[0].pts[0] = {f.shapes[0].pts[1].x - 24, f.shapes[0].pts[1].y};
+        doc.features = {f};
+        Document back;
+        std::string err;
+        want(loadDocument(saveDocument(doc), back, err) && back.features[0].rules.back().driven, "saved and opened again");
+        applyParameters(back);
+        want(std::fabs(back.features[0].rules.back().value - 24) < 1e-2f, "it measures, and doesn't steer");
+    }
+    // two lines on one line
+    {
+        Feature f = sk;
+        f.shapes = {line(1, {{0, 0}, {40, 0}}), line(2, {{50, 4}, {80, 9}})};
+        f.rules = {rule(RuleType::Fix, {{1, RefKind::Point, 0}}), rule(RuleType::Horizontal, {{1, RefKind::Line, 0}})};
+        want(addSketchRule(f, rule(RuleType::Collinear, {{1, RefKind::Line, 0}, {2, RefKind::Line, 0}})) == RuleFit::Good, "collinear can be added");
+        want(std::fabs(f.shapes[1].pts[0].y - f.shapes[0].pts[0].y) < 1e-3f && std::fabs(f.shapes[1].pts[1].y - f.shapes[0].pts[0].y) < 1e-3f, "collinear holds");
+    }
+    // where the number is put decides what is measured
+    {
+        Feature f = sk;
+        f.shapes = {line(1, {{0, 0}, {30, 40}})};
+        SketchRule r = rule(RuleType::Distance, {{1, RefKind::Point, 0}, {1, RefKind::Point, 1}});
+        SketchRule flat = r, up = r, across = r;
+        placeDimension(f, flat, {15, 60});
+        placeDimension(f, up, {55, 20});
+        placeDimension(f, across, {7, 28});
+        want(std::fabs(ruleShown(f, flat) - 30) < 1e-3f, "number above: the width");
+        want(std::fabs(ruleShown(f, up) - 40) < 1e-3f, "number beside: the height");
+        want(std::fabs(ruleShown(f, across) - 50) < 1e-3f, "number next to the line: straight across");
+        want(pictureOf(f, flat, 5).ok && near2(pictureOf(f, flat, 5).label, {15, 60}), "the number stays where it was put");
+    }
+    // dragging a side of a rectangle: only that side moves
+    {
+        Feature f = sk;
+        f.shapes = {line(1, {{0, 0}, {40, 0}, {40, 20}, {0, 20}})};
+        f.shapes[0].closed = true;
+        auto L = [](int i) { return SketchRef{1, RefKind::Line, i}; };
+        f.rules = {rule(RuleType::Horizontal, {L(0)}), rule(RuleType::Vertical, {L(1)}), rule(RuleType::Horizontal, {L(2)}), rule(RuleType::Vertical, {L(3)})};
+        std::vector<SketchPull> pulls = {{{1, RefKind::Point, 1}, {55, 0}}, {{1, RefKind::Point, 2}, {55, 20}}, {{1, RefKind::Point, 0}, {0, 0}, true}, {{1, RefKind::Point, 3}, {0, 20}, true}};
+        solveSketchRules(f, pulls);
+        want(near2(f.shapes[0].pts[1], {55, 0}) && near2(f.shapes[0].pts[2], {55, 20}) && near2(f.shapes[0].pts[0], {0, 0}), "the side follows, the rest stays");
+    }
+    std::printf("%s %-24s", bad.empty() ? "ok  " : "FAIL", "sketch-aids");
+    if (bad.empty()) std::printf(" snapping, rules while drawing, dimensions, dragging\n");
+    else { std::printf("\n"); for (const std::string& b : bad) std::printf("       - %s\n", b.c_str()); }
+    return bad.empty() ? 0 : 1;
+}
+
 // Sketch solver: rules between shapes (coincident, perpendicular, tangent, distances with formulas),
 // dragging, degrees of freedom, conflicts, saving
 int checkSketchSolver() {
@@ -2912,6 +3099,7 @@ int runCheck(int argc, char** argv) {
     failures += checkAsBuilt();
     failures += checkInterference();
     failures += checkMeshImport();
+    failures += checkStep();
     failures += checkSplitScale();
     failures += checkOverhang();
     failures += checkCurvedFillet();
@@ -2944,6 +3132,7 @@ int runCheck(int argc, char** argv) {
     failures += checkTwist();
     failures += checkAngleRule();
     failures += checkSketchSolver();
+    failures += checkSketchAids();
     failures += checkComponents();
     failures += checkVariants();
     failures += checkEndScale();
@@ -2979,6 +3168,7 @@ int runCheck(int argc, char** argv) {
     failures += checkRender();
     failures += checkSheetMetal();
     failures += checkSpeed();
+    failures += checkAssembly();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }
