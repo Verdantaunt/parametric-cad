@@ -4,6 +4,33 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: faster with large models, and a round of bug fixes
+
+**Faster**
+
+- **Changing a large model:** only what comes after your change is built again. A plate with 256 holes went from almost a
+  minute to about half a second, the gearbox example from 0.34 s to 0.08 s.
+- **Pointing and clicking** in large models no longer lags. Finding the shape under the mouse in a sketch with 325 shapes
+  went from 3.9 s to under 0.1 s per picture, and measuring is about four times as quick.
+- **The Shell tool** uses all processor cores and takes a second or so where it could freeze the program for a minute.
+- When a design is slow to build, it waits for a pause in your typing instead of building for every digit.
+
+**Fixed**
+
+- The program **froze for good** when a dashed (construction) line ran far out of the picture.
+- **Cancel** and `Esc` in a dialog now put everything back, also after dragging an arrow, and leave no empty undo steps.
+  Undo, redo and delete keep the marker in the timeline where it was.
+- **Crash recovery** also works when you start by double-clicking a file, and two running copies leave each other's
+  recovery files alone. The list of recent files is not lost any more.
+- **Hidden bodies**, and what a section view has cut away, can't be clicked or measured by accident.
+- **File windows on Windows:** names with æ, ø, å and other letters, long paths, and names with a dot in them ("part v1.2")
+  work, and the program asks before it writes over a file.
+- **Drop an STL or OBJ** on the open design to put it in as a body, or an SVG or DXF on an open sketch.
+- **Export:** bodies with the same name no longer write over each other's STL file, and a file that can't be written is reported.
+- A design file with a broken number or name in it opens with the rest intact. Numbers too big to be real are refused.
+- The motion check leaves out joints that are switched off, and section views follow parts that have moved.
+- Keyboard shortcuts no longer reach the design behind the export window.
+
 ## Unreleased: better stress study
 
 The stress study now handles real cases, and **remembers its setup**.
