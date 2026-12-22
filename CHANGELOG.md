@@ -27,7 +27,49 @@ so **add a section here before releasing a new version**.
 - **Changed:** `Esc` no longer leaves the sketch, it only steps back. `Enter` or the green tick finishes it. `Esc` in a
   menu closes just the menu.
 
-## Unreleased: works more like Fusion
+## v1.21.0
+
+Your models now live in the program, with a home screen, projects and tabs, and it works and looks much more like Fusion.
+Also new: drawings of assemblies, a better stress study, fillets and joints that follow the part when you change it,
+and much faster large models. Tested on Windows before it was published.
+
+### Home screen, projects and notes
+
+Your models now live **in the program**: a home screen with pictures of all of them, projects that hold several
+models and their documentation, and a `Ctrl+S` that just saves.
+
+- **Ctrl+S saves at once.** The first time you give the model a name and pick a project. After that every `Ctrl+S`
+  saves the newest version, with no window in the way. `Ctrl+Shift+S` saves a copy.
+- **Home** (the house tab): the last models you worked on, your projects, and models without a project, all with
+  pictures. Search, sort by date or name, show as pictures or a list. Double-click opens. Right-click to rename,
+  move, copy, delete, see versions, or insert the model into the one you have open.
+- **Projects.** Put models that belong together in a project. Drag a model onto a project to move it. Pick a model to
+  see its size, bodies, joints and versions, and which notes mention it. Double-click an old version to open it.
+- **Documentation** in every project: notes with headings, check lists, bold and italic, plus pictures, PDFs and other
+  files (drop them on the page). A note can show a model or its drawing, always the newest version. Notes save by themselves.
+- **Data panel** (the four squares top left, `Ctrl+P`): the models and documents of a project beside the 3D view.
+- **Deleted** keeps what you delete until you restore it or remove it for good.
+- The program asks before you lose unsaved work.
+- Everything is ordinary files in `Documents\ParametricCAD`: a project is a folder, a note is a Markdown file.
+  Files you already have somewhere else still open with `Ctrl+O`, and can be copied into the library with a right-click.
+- Rather start with an empty design? **Settings > Files > Start with**.
+
+### Several models in tabs
+
+Have **several models open at once**, each in its own tab at the top.
+
+- Opening a model, an example or a new design no longer closes the one you have open: it gets **its own tab**. Opening a
+  model that is open already goes to its tab. A file dropped on the window opens in a tab too, also several at once.
+- Every tab keeps its **own undo list, view, workspace** (design, drawing or render), hidden bodies, section view and
+  the sketch you were in the middle of. Going back to a tab is instant.
+- `Ctrl+Tab` and `Ctrl+Shift+Tab` go through the tabs, `Ctrl+W` or a middle click closes one. Drag a tab to move it.
+  Right-click for save, show in Explorer and close the others. With more tabs than fit, the arrow at the end lists them all.
+- An orange square on a tab means **not saved**. Closing it asks about that model, and closing the program asks about each
+  model with unsaved work. Cancel at any point and nothing is lost.
+- **Autosave** keeps a copy of every tab with unsaved work, and brings them all back after a crash.
+- Change a part in one tab and press `Ctrl+S`: an assembly in another tab that uses it is up to date when you go back to it.
+
+### Works and looks more like Fusion
 
 Built from recordings of Fusion in use.
 
@@ -53,22 +95,54 @@ Built from recordings of Fusion in use.
 - **Right-click a step in the timeline** to edit its sketch or roll the timeline back to it.
 - **OK is grey** while the size is 0 or nothing is picked, and says what is missing when you point at it.
 
-## Unreleased: grey tools tell you why
+### Drawings of assemblies
 
-- **Point at a grey icon** and it says why it can't be used now, and what to do about it ("Needs a part. Draw a sketch
-  and extrude it first."). It works on the toolbar, in the drop-down and right-click menus, on undo and redo, in the
-  timeline and in the command search.
-- **The icon you point at has an outline:** blue when you can use it, grey when you can't.
-- **Fixed:** the command search could go on refusing a tool, like Stress, after the part it needed was made. It also did
-  nothing when you picked a tool from the SHEET METAL tab while another tab was open.
-- **Fixed:** Delete on the sketch toolbar was grey when a sketch rule was selected, though the `Del` key worked.
+The DRAWING workspace now handles designs with many parts and parts you have to look inside.
 
-## Unreleased: ready for a public repository
+- **Parts list** (`P`): a table over the title block with item number, quantity, name and material. Equal bodies share a
+  line and are counted, also when they are turned; mirrored ones are not mixed up. Click a line to change its name or material.
+- **Balloons:** every item gets its number beside the isometric view. Drag them where you want, or place one yourself
+  on a part in any view (`B`).
+- **Exploded isometric view:** pulls the bodies apart so all of them can be seen.
+- **Section views** (`C`): click two points in a view and the part is cut open along that line, with hatching (different
+  for each body), arrows and letters. The side you put it on decides which way it looks. Drag the line to cut somewhere else.
+- **Detail views** (`M`): a small area drawn bigger, also of a section.
+- **Tolerances:** pick a dimension and choose ±, upper and lower, or limits. Works on the automatic dimensions too, and they
+  keep following the part. A general tolerance (ISO 2768 f, m, c or v) goes in the title block.
+- **Notes** (`T`): text with an arrow, or loose on the sheet. Dimensions can have a line of text under them.
+- Automatic dimensions can be dragged and hidden one by one.
+- All of it is in the PDF and the DXF (hatching and balloons have their own DXF layers) and is saved with the design.
 
-- **Updates:** an old or expired GitHub token no longer stops the update check when the repository is public.
-- Licence texts for the libraries and fonts are in `THIRD-PARTY-NOTICES.txt`, next to the program on the release page.
+### Better stress study
 
-## Unreleased: faster with large models, and a round of bug fixes
+The stress study now handles real cases, and **remembers its setup**.
+
+- **Saved in the design:** what is held and what pushes comes back when you open the model, follows the part when it
+  changes, and can be undone with `Ctrl+Z`. If a face disappears, the study says which one instead of guessing.
+- **Several loads at once:** force, **pressure**, **twist** and the part's **own weight**, each with its own size and direction.
+- **Several held faces:** *Fixed*, or *Slides* (held square to the face, free along it; a pin or bearing in a round hole).
+- **The weakest spot** is labelled in the view with its safety factor, and the panel says which load causes it. Buttons
+  1, 2 and 3 turn the view to the weakest spots.
+- **Safety view:** colours by safety factor, so red always means it breaks. The colour map is also much finer.
+- **Report as PDF:** one page with the answer, pictures, loads and weakest spots.
+- A part that can still slide away or turn is now refused with a message, instead of giving a wrong answer.
+
+### Features that follow the part
+
+Change an early sketch or size, and everything you built on it later finds its place again.
+
+- **Fillets and chamfers follow.** A rounded edge stays rounded when the box gets longer, the hole gets bigger or the
+  plate gets thicker. Before this, a fillet stayed where the edge used to be.
+- **The right face, not just the nearest.** Joints, sketches on faces, press pull, shells and lay flat now remember which
+  feature made the face and which sketch line it stands on. A sketch also turns along when its face starts to lean, and
+  a hinge line stays on its edge.
+- **You see what broke.** When a face or edge is really gone, that feature gets a red warning sign in the timeline and
+  says why ("BigHole is switched off"). The rest of the part is still built. Turn the feature on again and it heals itself.
+- **Pick again.** Right-click the feature: **Pick its edges again**, or **Pick a new face** for a sketch. What is lost is
+  shown in red where it last was. Sketches also have **Place on another face**, at any time.
+- Old files open as before and get the same help from then on.
+
+### Faster with large models, and bug fixes
 
 **Faster**
 
@@ -95,93 +169,26 @@ Built from recordings of Fusion in use.
 - The motion check leaves out joints that are switched off, and section views follow parts that have moved.
 - Keyboard shortcuts no longer reach the design behind the export window.
 
-## Unreleased: better stress study
+### Grey tools tell you why
 
-The stress study now handles real cases, and **remembers its setup**.
+- **Point at a grey icon** and it says why it can't be used now, and what to do about it ("Needs a part. Draw a sketch
+  and extrude it first."). It works on the toolbar, in the drop-down and right-click menus, on undo and redo, in the
+  timeline and in the command search.
+- **The icon you point at has an outline:** blue when you can use it, grey when you can't.
+- **Fixed:** the command search could go on refusing a tool, like Stress, after the part it needed was made. It also did
+  nothing when you picked a tool from the SHEET METAL tab while another tab was open.
+- **Fixed:** Delete on the sketch toolbar was grey when a sketch rule was selected, though the `Del` key worked.
 
-- **Saved in the design:** what is held and what pushes comes back when you open the model, follows the part when it
-  changes, and can be undone with `Ctrl+Z`. If a face disappears, the study says which one instead of guessing.
-- **Several loads at once:** force, **pressure**, **twist** and the part's **own weight**, each with its own size and direction.
-- **Several held faces:** *Fixed*, or *Slides* (held square to the face, free along it; a pin or bearing in a round hole).
-- **The weakest spot** is labelled in the view with its safety factor, and the panel says which load causes it. Buttons
-  1, 2 and 3 turn the view to the weakest spots.
-- **Safety view:** colours by safety factor, so red always means it breaks. The colour map is also much finer.
-- **Report as PDF:** one page with the answer, pictures, loads and weakest spots.
-- A part that can still slide away or turn is now refused with a message, instead of giving a wrong answer.
-
-## Unreleased: drawings of assemblies
-
-The DRAWING workspace now handles designs with many parts and parts you have to look inside.
-
-- **Parts list** (`P`): a table over the title block with item number, quantity, name and material. Equal bodies share a
-  line and are counted, also when they are turned; mirrored ones are not mixed up. Click a line to change its name or material.
-- **Balloons:** every item gets its number beside the isometric view. Drag them where you want, or place one yourself
-  on a part in any view (`B`).
-- **Exploded isometric view:** pulls the bodies apart so all of them can be seen.
-- **Section views** (`C`): click two points in a view and the part is cut open along that line, with hatching (different
-  for each body), arrows and letters. The side you put it on decides which way it looks. Drag the line to cut somewhere else.
-- **Detail views** (`M`): a small area drawn bigger, also of a section.
-- **Tolerances:** pick a dimension and choose ±, upper and lower, or limits. Works on the automatic dimensions too, and they
-  keep following the part. A general tolerance (ISO 2768 f, m, c or v) goes in the title block.
-- **Notes** (`T`): text with an arrow, or loose on the sheet. Dimensions can have a line of text under them.
-- Automatic dimensions can be dragged and hidden one by one.
-- All of it is in the PDF and the DXF (hatching and balloons have their own DXF layers) and is saved with the design.
-
-## Unreleased: several models in tabs
-
-Have **several models open at once**, each in its own tab at the top.
-
-- Opening a model, an example or a new design no longer closes the one you have open: it gets **its own tab**. Opening a
-  model that is open already goes to its tab. A file dropped on the window opens in a tab too, also several at once.
-- Every tab keeps its **own undo list, view, workspace** (design, drawing or render), hidden bodies, section view and
-  the sketch you were in the middle of. Going back to a tab is instant.
-- `Ctrl+Tab` and `Ctrl+Shift+Tab` go through the tabs, `Ctrl+W` or a middle click closes one. Drag a tab to move it.
-  Right-click for save, show in Explorer and close the others. With more tabs than fit, the arrow at the end lists them all.
-- An orange square on a tab means **not saved**. Closing it asks about that model, and closing the program asks about each
-  model with unsaved work. Cancel at any point and nothing is lost.
-- **Autosave** keeps a copy of every tab with unsaved work, and brings them all back after a crash.
-- Change a part in one tab and press `Ctrl+S`: an assembly in another tab that uses it is up to date when you go back to it.
-
-## Unreleased: clearer browser tree
+### Clearer browser tree
 
 - **The browser shows what belongs to what.** Everything under a folder now starts further right than the folder itself,
   one step for each level, so sketches, bodies and joints no longer line up with their own heading.
 
-## Unreleased: home screen, projects and notes
+### Updates and licences
 
-Your models now live **in the program**: a home screen with pictures of all of them, projects that hold several
-models and their documentation, and a `Ctrl+S` that just saves.
-
-- **Ctrl+S saves at once.** The first time you give the model a name and pick a project. After that every `Ctrl+S`
-  saves the newest version, with no window in the way. `Ctrl+Shift+S` saves a copy.
-- **Home** (the house tab): the last models you worked on, your projects, and models without a project, all with
-  pictures. Search, sort by date or name, show as pictures or a list. Double-click opens. Right-click to rename,
-  move, copy, delete, see versions, or insert the model into the one you have open.
-- **Projects.** Put models that belong together in a project. Drag a model onto a project to move it. Pick a model to
-  see its size, bodies, joints and versions, and which notes mention it. Double-click an old version to open it.
-- **Documentation** in every project: notes with headings, check lists, bold and italic, plus pictures, PDFs and other
-  files (drop them on the page). A note can show a model or its drawing, always the newest version. Notes save by themselves.
-- **Data panel** (the four squares top left, `Ctrl+P`): the models and documents of a project beside the 3D view.
-- **Deleted** keeps what you delete until you restore it or remove it for good.
-- The program asks before you lose unsaved work: when you open another model, start a new one, or close the window.
-- Everything is ordinary files in `Documents\ParametricCAD`: a project is a folder, a note is a Markdown file.
-  Files you already have somewhere else still open with `Ctrl+O`, and can be copied into the library with a right-click.
-- Rather start with an empty design? **Settings > Files > Start with**.
-
-## Unreleased: features that follow the part
-
-Change an early sketch or size, and everything you built on it later finds its place again.
-
-- **Fillets and chamfers follow.** A rounded edge stays rounded when the box gets longer, the hole gets bigger or the
-  plate gets thicker. Before this, a fillet stayed where the edge used to be.
-- **The right face, not just the nearest.** Joints, sketches on faces, press pull, shells and lay flat now remember which
-  feature made the face and which sketch line it stands on. A sketch also turns along when its face starts to lean, and
-  a hinge line stays on its edge.
-- **You see what broke.** When a face or edge is really gone, that feature gets a red warning sign in the timeline and
-  says why ("BigHole is switched off"). The rest of the part is still built. Turn the feature on again and it heals itself.
-- **Pick again.** Right-click the feature: **Pick its edges again**, or **Pick a new face** for a sketch. What is lost is
-  shown in red where it last was. Sketches also have **Place on another face**, at any time.
-- Old files open as before and get the same help from then on.
+- **Updates need no GitHub token any more**, since the project is public. An old or expired token in Settings no longer stops
+  the update check.
+- Licence texts for the libraries and fonts are in `THIRD-PARTY-NOTICES.txt`, next to the program on the release page.
 
 ## v1.20.0
 
