@@ -67,6 +67,8 @@ add_executable(ParametricCAD
     src/AppTabs.cpp
     src/AppAssembly.cpp
     src/AppCanvas.cpp
+    src/AppSketch.cpp
+    src/SketchSnap.cpp
     src/AppNotes.cpp
     src/Library.cpp
     src/Note.cpp

@@ -82,15 +82,18 @@ struct SketchRef {
     bool operator==(const SketchRef& o) const { return shape == o.shape && kind == o.kind && index == o.index; }
 };
 enum class RuleType { Coincident, PointOnLine, PointOnCircle, Midpoint, Horizontal, Vertical, Parallel, Perpendicular,
-                      Tangent, Concentric, Equal, Symmetric, Fix, Distance, HDistance, VDistance, Angle, Diameter, Radius };
+                      Tangent, Concentric, Equal, Symmetric, Fix, Distance, HDistance, VDistance, Angle, Diameter, Radius, Collinear };
 struct SketchRule {
     RuleType               type = RuleType::Coincident;
     std::vector<SketchRef> refs;
     float                  value = 0;   // dimensions: the distance / angle (degrees) / diameter
-    int                    flag = 0;    // which way round (tangent: 1 = inside; H/V distance and angle: sign)
+    int                    flag = 0;    // which way round (tangent: 1 = inside; H/V distance and angle: sign;
+                                        // angle +-2: the value is the other angle of the two lines, 180 - angle)
     Vector2                at{};        // Fix: where the point is held
     std::map<std::string, std::string> exprs;  // dimensions: "value" typed as a formula
-    Vector2                labelOffset{0, 0};  // where the dimension's number sits, from its default place
+    Vector2                labelOffset{0, 0};  // where the dimension's number sits, from the middle of what it
+                                               // measures (mm in the sketch). 0, 0 = the default place
+    bool                   driven = false;     // a dimension that only shows its value and doesn't steer anything
 };
 
 // Which face of which feature (see FaceRefs.h). It stays the same when sizes change.

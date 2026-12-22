@@ -22,6 +22,26 @@
 // left as close as the solver got).
 bool solveSketchRules(Feature& sketch, int dragShape = -1, int dragPoint = -1, Vector2 dragTo = {0, 0});
 
+// Pulling on several things at once, for dragging a line, a side of a rectangle or the edge of a circle.
+// Point: that point goes to `to`. Circle: the circle comes to pass through `to`. The rules always win over a
+// pull, and a strong pull wins over a weak one (which only says "stay here if you can").
+struct SketchPull {
+    SketchRef ref;
+    Vector2   to{};
+    bool      weak = false;
+};
+bool solveSketchRules(Feature& sketch, const std::vector<SketchPull>& pulls);
+
+// Dimensions that only show their value (SketchRule::driven): measure them again.
+void measureDriven(Feature& sketch);
+
+// Adding a rule: does it change anything, and can it hold together with the others?
+enum class RuleFit { Good, Redundant, Conflict };
+// Adds the rule if it fits (the sketch is then solved with it). Tangent and value rules get their `flag` first.
+// Too big a sketch to check for redundant rules: they are taken as good.
+RuleFit addSketchRule(Feature& sketch, SketchRule rule);
+void    orientRule(const Feature& sketch, SketchRule& rule);  // which way round it is now (flag)
+
 // How free a sketch still is. Worked out from the rules, the shapes' own line rules and dimensions.
 struct SketchFreedom {
     bool             valid = false;   // false when the sketch is too big to check
@@ -54,5 +74,7 @@ bool ruleHasValue(RuleType t);                   // a dimension (distance, angle
 bool ruleAccepts(RuleType t, const std::vector<SketchRef>& refs);
 // The value a new dimension rule would get from the sketch as it is now.
 float ruleMeasure(const Feature& sketch, const SketchRule& r);
+// What a dimension shows for the sketch as it is now (ruleMeasure without its sign, the angle it is set to show).
+float ruleShown(const Feature& sketch, const SketchRule& r);
 // Remove rules that point at shape `id` (or at points/segments past its end).
 void dropRulesFor(Feature& sketch, int shapeId);

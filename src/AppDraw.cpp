@@ -278,13 +278,14 @@ void App::polylineConstraints(Shape& s) {
         std::string label = std::to_string(seg + 1);
         uiDrawText(label.c_str(), (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
         SketchConstraint* lc = findConstraint(s, ConstraintType::Length, seg);
+        float* dim = lc ? nullptr : sizeRule(s, RuleType::Distance, {s.id, RefKind::Line, seg});  // a dimension on this line
         float len = Vector2Distance(s.pts[seg], s.pts[(seg + 1) % n]);
-        float tmp = lc ? lc->value : len;
-        m_fieldTarget = lc ? &lc->value : nullptr;
+        float tmp = lc ? lc->value : dim ? *dim : len;
+        m_fieldTarget = lc ? &lc->value : dim;
         Rectangle fr = {m_panelX + 18, m_panelY, 56, 24};
         bool changed = numberField(600 + seg, fr, tmp);
         m_fieldTarget = nullptr;
-        if (lc) {
+        if (lc || dim) {
             // a small lock: this length is a rule now
             DrawRectangleLinesEx({fr.x + fr.width - 15, fr.y + 11, 9, 7}, 1.0f, kAccent);
             DrawRing({fr.x + fr.width - 10.5f, fr.y + 11}, 2.0f, 3.2f, 180, 360, 8, kAccent);
@@ -292,6 +293,17 @@ void App::polylineConstraints(Shape& s) {
         if (changed) {
             if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
             m_dirty = true;
+            if (dim) {
+                *dim = std::max(0.01f, tmp);
+                if (std::string key; m_hasPendingExpr)
+                    if (auto* slot = exprSlot(m_doc, dim, key)) {
+                        if (m_pendingExpr.empty()) slot->erase(key);
+                        else (*slot)[key] = m_pendingExpr;
+                    }
+                m_hasPendingExpr = false;
+                rebuild();
+                return;
+            }
             if (!lc) { s.cons.push_back({ConstraintType::Length, seg, tmp}); lc = &s.cons.back(); }
             lc->value = tmp;
             if (m_hasPendingExpr) {
@@ -323,11 +335,23 @@ void App::polylineConstraints(Shape& s) {
             SketchConstraint* c = nullptr;
             for (SketchConstraint& o : s.cons)
                 if (o.type == r.t && (o.seg == seg || (relation && o.seg2 == seg))) c = &o;
+            // the same rule made while drawing or with the tools
+            int made = -1;
+            RuleType same = r.t == ConstraintType::Horizontal ? RuleType::Horizontal : r.t == ConstraintType::Vertical ? RuleType::Vertical : r.t == ConstraintType::Perpendicular ? RuleType::Perpendicular
+                          : r.t == ConstraintType::Equal ? RuleType::Equal : r.t == ConstraintType::Parallel ? RuleType::Parallel : r.t == ConstraintType::Tangent ? RuleType::Tangent : RuleType::Angle;
+            if (const Feature* sk = currentSketch(); sk && !c)
+                for (size_t k = 0; k < sk->rules.size(); k++) {
+                    const SketchRule& o = sk->rules[k];
+                    bool mine = !o.refs.empty() && o.refs.back().shape == s.id && o.refs.back().kind != RefKind::Point && o.refs.back().index == seg;
+                    bool prev = o.refs.size() == 2 && o.refs[0].shape == s.id && o.refs[0].index == (seg > 0 ? seg - 1 : nseg - 1);
+                    if (o.type == same && mine && (!corner || prev)) made = (int)k;
+                }
             bool pendingHere = relation && m_relShape == s.id && m_relSeg == seg && m_relType == r.t;
             Rectangle br = {bx, m_panelY, r.w, 24};
             if (CheckCollisionPointRec(GetMousePosition(), br)) setTip(700 + seg * 8 + (int)r.t, br, r.tip, nullptr, enabled ? "" : seg == 0 && !s.closed ? "The first line has no line before it." : "Needs an arc: this line or the one before it must be bent.");
-            if (button(br, r.label, c != nullptr || pendingHere, enabled)) {
+            if (button(br, r.label, c != nullptr || made >= 0 || pendingHere, enabled)) {
                 m_mouseUsed = true;
+                if (made >= 0) { deleteRule(made); return; }
                 if (relation && !c) {
                     if (m_relShape == s.id && m_relType == r.t && m_relSeg >= 0 && m_relSeg != seg) {
                         beginChange();
@@ -668,7 +692,8 @@ void App::drawSketch(const Feature& sk, bool active) const {
     for (const Shape& s : sk.shapes) {
         bool sel = active && (s.id == m_selectedShape || s.id == m_hoverShape || m_selShapes.count(s.id));
         bool fixed = fr && fr->valid && fr->shapeFixed(s.id);
-        Color c = sel ? kHighlight : s.construction ? kConstruction : fixed ? kText : shapeClosed(s) ? kSketch : kOpenLine;
+        if (active && s.construction && !m_showConstruction) continue;
+        Color c = sel ? kHighlight : s.construction ? kConstruction : fixed ? kText : active || shapeClosed(s) ? kSketch : kOpenLine;
         if (!active && m_mode == Mode::Sketch) c = Fade(c, 0.35f);
         double dash = pixelSize() * 6.0;  // construction lines are dashed, a few pixels per dash
         double run = 0;                   // distance along the outline, so dashes carry over short segments
@@ -689,6 +714,18 @@ void App::drawSketch(const Feature& sk, bool active) const {
                 if (t1 > t0) DrawLine3D(nudge(sk.plane.to3D(Vector2Lerp(a, b, t0), 0.05f)), nudge(sk.plane.to3D(Vector2Lerp(a, b, t1), 0.05f)), c);
             }
         };
+        if (!sel && !fixed && fr && fr->valid && s.type == ShapeType::Polyline && !s.spline && !s.construction && s.radius <= 0) {
+            // line by line: a straight one between two points that can't move is settled, also when the rest isn't
+            size_t n = s.pts.size();
+            for (int i = 0; i < segmentCount(s); i++) {
+                size_t j = (i + 1) % n;
+                float b = i < (int)s.bulges.size() ? s.bulges[i] : 0.0f;
+                c = std::fabs(b) < 1e-5f && fr->pointFixed(s.id, i) && fr->pointFixed(s.id, (int)j) ? kText : kSketch;
+                Vector2 last = s.pts[i];
+                for (Vector2 q : std::fabs(b) < 1e-5f ? Polygon2{s.pts[j]} : arcPoints(s.pts[i], s.pts[j], b)) { seg(last, q); last = q; }
+            }
+            continue;
+        }
         for (const Polygon2& o : shapeLoops(s, sk.shapes)) {
             size_t n = o.size();
             for (size_t i = 0; i + 1 < n; i++) seg(o[i], o[i + 1]);
@@ -702,6 +739,12 @@ void App::drawSketch(const Feature& sk, bool active) const {
 }
 
 Vector4 App::sectionPlane() const {
+    if (m_slice && m_mode == Mode::Sketch)  // cut at the sketch: what is on our side of it goes
+        if (const Feature* sk = m_doc.find(m_sketchId)) {
+            Vector3 n = sk->plane.n;
+            if (Vector3DotProduct(Vector3Subtract(m_orbit.camera().position, sk->plane.origin), n) < 0) n = Vector3Negate(n);
+            return {n.x, n.y, n.z, Vector3DotProduct(n, sk->plane.origin) + 0.01f};
+        }
     Vector3 n = m_sectionAxis == 0 ? Vector3{1, 0, 0} : m_sectionAxis == 1 ? Vector3{0, 1, 0} : Vector3{0, 0, 1};
     if (m_sectionFlip) n = Vector3Negate(n);
     return {n.x, n.y, n.z, m_sectionFlip ? -m_sectionOffset : m_sectionOffset};
@@ -739,13 +782,13 @@ Matrix App::motionMatrix(int body) const {
 
 void App::drawPart() const {
     if (m_parts.empty()) return;
-    int on = m_section ? 1 : 0;
+    int on = sectionOn() ? 1 : 0;
     Vector4 pl = sectionPlane();
     Vector3 cut = {0.86f, 0.52f, 0.25f};
     SetShaderValue(m_shader, m_clipOnLoc, &on, SHADER_UNIFORM_INT);
     SetShaderValue(m_shader, m_clipPlaneLoc, &pl, SHADER_UNIFORM_VEC4);
     SetShaderValue(m_shader, m_cutColorLoc, &cut, SHADER_UNIFORM_VEC3);
-    if (m_section) { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
+    if (on) { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthMask(); rlDisableBackfaceCulling(); }
     for (size_t i = 0; i < m_parts.size(); i++) {
         int id = m_build.bodyIds[i];
@@ -764,7 +807,7 @@ void App::drawPart() const {
         DrawModel(m, {0, 0, 0}, 1.0f, c);
     }
     if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthMask(); rlEnableBackfaceCulling(); }
-    if (m_section) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
+    if (on) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
     if (m_overhang && !m_build.empty) {
         // Overhangs: faces that point down more steeply than the angle allows, except on the bed.
         Color oc = {236, 140, 40, 255};
@@ -815,7 +858,7 @@ void App::drawPart() const {
     }
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.002f)); };
-    auto hidden = [&](Vector3 p) { return m_section && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
+    auto hidden = [&](Vector3 p) { return sectionOn() && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }  // see every edge, front and back
     std::map<int, Matrix> moved;  // where each body is drawn now
     const bool moves = m_motionPlaying || m_studyOpen || m_explodeOn || m_partDrag.live;
@@ -1575,6 +1618,33 @@ void App::drawInProgress() {
                            p.to3D({c.x + r * std::cos(a1), c.y + r * std::sin(a1)}, 0.05f), kHighlight);
             }
     }
+    if (m_tool == SketchTool::Circle2 && m_started) {
+        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
+        if (hasA && Vector2Length(d) > 1e-4f) d = Vector2Scale(Vector2Normalize(d), std::fabs(a));
+        Vector2 c = Vector2Add(m_start, Vector2Scale(d, 0.5f));
+        float r = Vector2Length(d) / 2;
+        for (int i = 0; i < 96; i++) {
+            float a0 = i * 2 * PI / 96, a1 = (i + 1) * 2 * PI / 96;
+            DrawLine3D(p.to3D({c.x + r * std::cos(a0), c.y + r * std::sin(a0)}, 0.05f), p.to3D({c.x + r * std::cos(a1), c.y + r * std::sin(a1)}, 0.05f), kHighlight);
+        }
+        DrawLine3D(p.to3D(m_start, 0.05f), p.to3D(Vector2Add(m_start, d), 0.05f), Fade(kHighlight, 0.5f));
+    }
+    if (m_tool == SketchTool::Rect3 && !m_c3Pts.empty()) {
+        Vector2 q[4];
+        if (m_c3Pts.size() == 1 || !turnedRect(q)) DrawLine3D(p.to3D(m_c3Pts[0], 0.05f), p.to3D(m_c3Pts.size() == 1 ? m_mouse2D : m_c3Pts[1], 0.05f), kHighlight);
+        else for (int i = 0; i < 4; i++) DrawLine3D(p.to3D(q[i], 0.05f), p.to3D(q[(i + 1) % 4], 0.05f), kHighlight);
+    }
+    if (m_tool == SketchTool::ArcCentre && !m_c3Pts.empty()) {
+        Vector2 end;
+        float bulge;
+        DrawSphere(p.to3D(m_c3Pts[0], 0.05f), pixelSize() * 2.5f, kHighlight);
+        DrawLine3D(p.to3D(m_c3Pts[0], 0.05f), p.to3D(m_c3Pts.size() == 1 ? m_mouse2D : m_c3Pts[1], 0.05f), Fade(kHighlight, 0.5f));
+        if (centreArc(end, bulge)) {
+            Vector2 last = m_c3Pts[1];
+            for (Vector2 q : arcPoints(m_c3Pts[1], end, bulge)) { DrawLine3D(p.to3D(last, 0.05f), p.to3D(q, 0.05f), kHighlight); last = q; }
+            DrawLine3D(p.to3D(m_c3Pts[0], 0.05f), p.to3D(end, 0.05f), Fade(kHighlight, 0.5f));
+        }
+    }
     if (m_tool == SketchTool::Ellipse && m_started) {
         Vector2 axis = m_c3Pts.empty() ? (Vector2Distance(m_start, m_mouse2D) > 1e-4f ? Vector2Normalize(Vector2Subtract(m_mouse2D, m_start)) : Vector2{1, 0})
                                        : Vector2Normalize(Vector2Subtract(m_c3Pts[0], m_start));
@@ -2168,7 +2238,7 @@ void App::drawToolbar() {
         groupEnd(g, "FINISH");
     } else if (sketching) {
         float g = groupStart();
-        if (tool(20, Icon::Line, "Line", "Line  (L)\nClick point after point. Type a length + Enter.", m_tool == SketchTool::Line)) setSketchTool(SketchTool::Line);
+        if (tool(20, Icon::Line, "Line", "Line  (L)\nClick point after point, or type length, Tab, angle, Enter.\nPress on the last point and pull for an arc,\nclick it again to stop.", m_tool == SketchTool::Line)) setSketchTool(SketchTool::Line);
         if (tool(39, Icon::Spline, "Spline", "Spline  (W)\nA smooth curve through the points you click.\nClick the first point again to close it, Enter to stop.", m_tool == SketchTool::Spline))
             setSketchTool(SketchTool::Spline);
         if (tool(33, Icon::Arc, "Arc", "Arc  (A)\nContinues a line with a smooth curve.\nOn its own: start, end, then a point on the arc.", m_tool == SketchTool::Arc)) setSketchTool(SketchTool::Arc);
@@ -2176,6 +2246,9 @@ void App::drawToolbar() {
         if (tool(22, Icon::Circle, "Circle", "Circle  (C)\nCentre, then size. Type a diameter.", m_tool == SketchTool::Circle)) setSketchTool(SketchTool::Circle);
         if (listTool(80, Icon::Circle3, "3-point circle", m_tool == SketchTool::Circle3)) setSketchTool(SketchTool::Circle3);
         if (listTool(81, Icon::CenterRect, "Centre rectangle", m_tool == SketchTool::RectCenter)) setSketchTool(SketchTool::RectCenter);
+        if (listTool(280, Icon::Rect3, "3-point rectangle (at an angle)", m_tool == SketchTool::Rect3)) setSketchTool(SketchTool::Rect3);
+        if (listTool(281, Icon::Circle2, "2-point circle (across)", m_tool == SketchTool::Circle2)) setSketchTool(SketchTool::Circle2);
+        if (listTool(282, Icon::ArcCentre, "Arc round a centre", m_tool == SketchTool::ArcCentre)) setSketchTool(SketchTool::ArcCentre);
         if (listTool(82, Icon::Ellipse, "Ellipse", m_tool == SketchTool::Ellipse)) setSketchTool(SketchTool::Ellipse);
         if (listTool(90, Icon::Gear, "Gear", m_tool == SketchTool::Gear)) setSketchTool(SketchTool::Gear);
         if (tool(23, Icon::Slot, "Slot", "Slot  (Shift+O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
@@ -2191,7 +2264,7 @@ void App::drawToolbar() {
         groupEnd(g, "CREATE");
         g = groupStart();
         const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (Esc).");
-        if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers, drag to move.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
+        if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
         if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nAn outline at a distance around the selected shape,\nor a wall of that thickness round an open line.", false, shape)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, orOn(m_tool == SketchTool::Mirror, shape)))
             startSketchMirror();
@@ -2220,7 +2293,7 @@ void App::drawToolbar() {
         {
             bool rt = m_tool == SketchTool::Rule;
             auto on = [&](int k) { return rt && m_ruleKind == k; };
-            if (tool(140, Icon::Dimension, "Dimension", "Sketch dimension  (D)\nClick a line for its length, a circle for its diameter,\ntwo points or lines for the distance (or the angle).\nType the value: the sketch changes to match.\nFormulas and parameters work too.", on(RkDimension))) startRuleTool(RkDimension);
+            if (tool(140, Icon::Dimension, "Dimension", "Sketch dimension  (D)\nClick a line, a circle, or two points or lines.\nMove to where the number should be, click, and type:\nthe sketch changes to match. Drag a number to move it.\nFormulas and parameters work too.", on(RkDimension))) startRuleTool(RkDimension);
             if (tool(141, Icon::Coincident, "Coincident", "Coincident\nClick a point, then the point, line or circle\nit should sit on. They stay together.", on(RkCoincident))) startRuleTool(RkCoincident);
             if (tool(145, Icon::HorizVert, "Horizontal / vertical", "Horizontal / vertical\nClick a line to lay it flat or stand it upright\n(whichever is closer), or two points to line them up.", on(RkHorizVert))) startRuleTool(RkHorizVert);
             if (tool(142, Icon::Tangent, "Tangent", "Tangent\nClick a line or circle and a circle or arc:\nthey touch and flow smoothly into each other.", on(RkTangent))) startRuleTool(RkTangent);
@@ -2229,6 +2302,7 @@ void App::drawToolbar() {
             if (tool(144, Icon::Perpendicular, "Perpendicular", "Perpendicular\nClick two lines (or a line and an axis):\nthey stay square to each other.", on(RkPerpendicular))) startRuleTool(RkPerpendicular);
             if (tool(147, Icon::Concentric, "Concentric", "Concentric\nClick two circles or arcs: same centre.", on(RkConcentric))) startRuleTool(RkConcentric);
             if (tool(148, Icon::Midpoint, "Midpoint", "Midpoint\nClick a point and a line: the point sits\nin the middle of the line.", on(RkMidpoint))) startRuleTool(RkMidpoint);
+            if (listTool(283, Icon::Collinear, "Collinear (two lines on one line)", on(RkCollinear))) startRuleTool(RkCollinear);
             if (listTool(149, Icon::Symmetric, "Symmetric (mirror two points)", on(RkSymmetric))) startRuleTool(RkSymmetric);
             if (listTool(150, Icon::Fix, "Fix (hold a point in place)", on(RkFix))) startRuleTool(RkFix);
             if (listTool(38, Icon::Measure, "Position (X / Y from another shape)", m_tool == SketchTool::Dimension)) setSketchTool(SketchTool::Dimension);
@@ -3958,25 +4032,30 @@ void App::drawPropertiesBody(float x) {
                 m_dirty = true;
                 rebuild();
             }
+            // a size with a dimension on it: the panel changes the dimension
+            auto size = [&](int id, const char* label, float& own, RuleType t, SketchRef ref) {
+                float* dim = sizeRule(*s, t, ref);
+                panelNumber(id, label, dim ? *dim : own);
+            };
             switch (s->type) {
             case ShapeType::Rect:
                 panelNumber(10, "X", s->pos.x);
                 panelNumber(11, "Y", s->pos.y);
-                panelNumber(12, "Width", s->w);
-                panelNumber(13, "Height", s->h);
+                size(12, "Width", s->w, RuleType::Distance, {0, RefKind::Line, 0});
+                size(13, "Height", s->h, RuleType::Distance, {0, RefKind::Line, 1});
                 panelNumber(14, "Corner radius", s->radius);
                 break;
             case ShapeType::Circle:
                 panelNumber(10, "Centre X", s->pos.x);
                 panelNumber(11, "Centre Y", s->pos.y);
-                panelNumber(12, "Diameter", s->diameter);
+                size(12, "Diameter", s->diameter, RuleType::Diameter, {0, RefKind::Circle, 0});
                 break;
             case ShapeType::Slot: {
                 panelNumber(10, "End 1 X", s->pos.x);
                 panelNumber(11, "End 1 Y", s->pos.y);
                 panelNumber(12, "End 2 X", s->pos2.x);
                 panelNumber(13, "End 2 Y", s->pos2.y);
-                panelNumber(14, "Width", s->diameter);
+                size(14, "Width", s->diameter, RuleType::Diameter, {0, RefKind::Circle, 0});
                 break;
             }
             case ShapeType::Gear: {
@@ -4225,12 +4304,15 @@ void App::drawPropertiesBody(float x) {
                 if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { on = !on; m_mouseUsed = true; saveSettings(); }
                 m_panelY += 24;
             };
+            if (m_tool == SketchTool::Select || sketchDraws()) check("Draw construction lines  (X)", m_newConstruction);
             check("Grid", m_showGrid);
             check("Snap to the grid", m_snapGrid);
             check("Closed areas in blue", m_showProfiles);
             check("Points", m_showPoints);
             check("Dimensions", m_showDims);
             check("Constraints", m_showRules);
+            check("Construction lines", m_showConstruction);
+            check("Slice (cut the part here)", m_slice);
             m_panelY += 6;
             if (!sk->canvasData.empty()) {
                 panelText("Picture (canvas)", kText);
@@ -4610,7 +4692,7 @@ void App::drawStatus() {
     case Mode::Parameters:  hint = "Name = value or formula. Use the names in any number box. Esc: done."; break;
     case Mode::Sketch:
         switch (m_tool) {
-        case SketchTool::Select: hint = "Click a shape to edit its numbers, drag to move it. Del: delete. L/R/C: draw. Enter or Esc: finish sketch."; break;
+        case SketchTool::Select: hint = "Drag a point, line or circle edge to change it, the inside to move it. Double-click a line: all that is joined. D: dimension. L/R/C: draw. Enter: finish sketch."; break;
         case SketchTool::Arc:
             hint = m_linePts.empty() ? "Click where the arc starts (or keep going from a line)."
                  : m_arcPending ? "Click a point the arc should pass through."
@@ -4618,13 +4700,22 @@ void App::drawStatus() {
                  : "Click where the arc ends; it follows on smoothly. L: back to lines. Click the start point to close. Esc: stop.";
             break;
         case SketchTool::Line:
-            hint = m_linePts.empty() ? "Click to start a line." : "Click the next point, or type the length, Tab, the angle, Enter. Click the start point to close. Esc: stop.";
+            hint = m_linePts.empty() ? "Click to start a line." : "Click the next point, or type length, Tab, angle, Enter. Press the last point and pull: arc. Ctrl: no snapping. Ctrl+Z: one point back. Esc: stop.";
             break;
         case SketchTool::Rect:
             hint = m_started ? "Click the opposite corner, or type width, Tab, height, Enter." : "Click the first corner.";
             break;
         case SketchTool::Circle3:
             hint = m_c3Pts.empty() ? "Click the first point on the circle." : (m_c3Pts.size() == 1 ? "Click the second point." : "Click the third point: the circle goes through all three.");
+            break;
+        case SketchTool::Circle2:
+            hint = m_started ? "Click the point straight across, or type a diameter + Enter." : "Click a point on the circle.";
+            break;
+        case SketchTool::Rect3:
+            hint = m_c3Pts.empty() ? "Click the first corner." : m_c3Pts.size() == 1 ? "Click the other end of that side: it can point any way." : "Click how wide it gets.";
+            break;
+        case SketchTool::ArcCentre:
+            hint = m_c3Pts.empty() ? "Click the centre of the arc." : m_c3Pts.size() == 1 ? "Click where the arc starts." : "Go round the way you want and click where it ends.";
             break;
         case SketchTool::Gear:
             hint = "Click where the centre of the gear goes. Sizes are in the panel. Esc: done.";
@@ -5095,8 +5186,8 @@ void App::draw() {
     if (m_mode == Mode::Sketch && active && m_mouseOnPlane && mouseInViewport() && m_tool != SketchTool::Select) {
         Vector2 cur = sketchPoint();
         Vector2 s = ui::toScreen(active->plane.to3D(cur, 0.05f), m_orbit.camera());
-        if (m_snapped) DrawCircleLines((int)s.x, (int)s.y, 7, kHighlight);
-        else DrawCircle((int)s.x, (int)s.y, 3, kHighlight);
+        (void)s;
+        if (sketchDraws()) drawAim(*active, cur);
         const SketchPlane& p = active->plane;
         if (m_tool == SketchTool::Arc && !m_linePts.empty()) {
             Vector2 a = m_linePts.back(), b = m_arcPending ? m_arcEnd : cur;
@@ -5110,6 +5201,7 @@ void App::draw() {
         drawSketchSizes();
     }
     if (m_mode == Mode::Sketch && active) drawSketchMarks(*active);
+    if (m_mode == Mode::Sketch && active) drawSketchDrag(*active);
     if (m_mode == Mode::Sketch && active) drawRuleOverlay(*active);
     if (m_mode == Mode::Sketch && active) {
         // dimensions: a dotted line between the two points, with the X and Y distances
@@ -5137,16 +5229,22 @@ void App::draw() {
         for (const Shape& s : active->shapes) {
             if (s.id != m_selectedShape) continue;
             const SketchPlane& p = active->plane;
+            auto has = [&](RuleType t, RefKind k, int i) {  // a dimension shows this size already
+                for (const SketchRule& r : active->rules)
+                    if (m_showDims && r.type == t && r.refs.size() == 1 && r.refs[0].shape == s.id && r.refs[0].kind == k &&
+                        (r.refs[0].index == i || (s.type == ShapeType::Rect && r.refs[0].index == i + 2))) return true;
+                return false;
+            };
             switch (s.type) {
             case ShapeType::Rect: {
                 float x0 = std::min(s.pos.x, s.pos.x + s.w), x1 = std::max(s.pos.x, s.pos.x + s.w), y0 = std::min(s.pos.y, s.pos.y + s.h), y1 = std::max(s.pos.y, s.pos.y + s.h);
-                drawSizeLine(p, {x0, y0}, {x1, y0}, {0, -1}, fmt(x1 - x0));
-                drawSizeLine(p, {x1, y0}, {x1, y1}, {1, 0}, fmt(y1 - y0));
+                if (!has(RuleType::Distance, RefKind::Line, 0)) drawSizeLine(p, {x0, y0}, {x1, y0}, {0, -1}, fmt(x1 - x0));
+                if (!has(RuleType::Distance, RefKind::Line, 1)) drawSizeLine(p, {x1, y0}, {x1, y1}, {1, 0}, fmt(y1 - y0));
                 break;
             }
             case ShapeType::Circle:
             case ShapeType::Polygon:
-                drawSizeLine(p, {s.pos.x - s.diameter / 2, s.pos.y}, {s.pos.x + s.diameter / 2, s.pos.y}, {0, 0}, "\xC3\x98" + fmt(s.diameter));
+                if (!has(RuleType::Diameter, RefKind::Circle, 0) && !has(RuleType::Radius, RefKind::Circle, 0)) drawSizeLine(p, {s.pos.x - s.diameter / 2, s.pos.y}, {s.pos.x + s.diameter / 2, s.pos.y}, {0, 0}, "\xC3\x98" + fmt(s.diameter));
                 break;
             case ShapeType::Ellipse:
                 drawLabel(p.to3D(s.pos), fmt(std::fabs(s.w)) + " x " + fmt(std::fabs(s.h)));
@@ -5172,30 +5270,14 @@ void App::draw() {
                         float r = Vector2Distance(a, b) / (2.0f * std::fabs(std::sin(sweep / 2)));
                         drawLabel(p.to3D(arc[arc.size() / 2]), "R " + fmt(r));
                     } else {
-                        // Rules show next to the length: |40| = locked length, H / V = flat / upright.
-                        std::string t = fmt(Vector2Distance(a, b));
-                        bool locked = false, hz = false, vt = false;
-                        for (const SketchConstraint& c : s.cons) {
-                            if (c.seg != (int)i) continue;
-                            locked |= c.type == ConstraintType::Length;
-                            hz |= c.type == ConstraintType::Horizontal;
-                            vt |= c.type == ConstraintType::Vertical;
-                        }
-                        if (locked) t = "|" + t + "|";
-                        t = std::to_string(i + 1) + ": " + t;
-                        if (hz) t += "  H";
-                        if (vt) t += "  V";
-                        for (const SketchConstraint& c : s.cons) {
-                            if (c.type != ConstraintType::Equal && c.type != ConstraintType::Parallel) continue;
-                            int other = c.seg == (int)i ? c.seg2 : c.seg2 == (int)i ? c.seg : -1;
-                            if (other >= 0) t += std::string(c.type == ConstraintType::Equal ? "  =" : "  //") + std::to_string(other + 1);
-                        }
+                        // the number of the line in the panel and its length (its rules have their own marks)
+                        bool locked = false;
+                        for (const SketchConstraint& c : s.cons) locked = locked || (c.seg == (int)i && c.type == ConstraintType::Length);
+                        for (const SketchRule& r : active->rules) locked = locked || (r.type == RuleType::Distance && r.refs.size() == 1 && r.refs[0] == SketchRef{s.id, RefKind::Line, (int)i});
+                        std::string t = std::to_string(i + 1) + (locked && m_showDims ? "" : ": " + fmt(Vector2Distance(a, b)));
                         drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), t);
                     }
                 }
-                for (const SketchConstraint& c : s.cons)
-                    if ((c.type == ConstraintType::Perpendicular || c.type == ConstraintType::Tangent || c.type == ConstraintType::Angle) && c.seg < (int)s.pts.size())
-                        drawLabel(p.to3D(s.pts[c.seg]), c.type == ConstraintType::Tangent ? "T" : c.type == ConstraintType::Angle ? fmt(c.value) + "\xC2\xB0" : "90\xC2\xB0");
                 break;
             }
         }

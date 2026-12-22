@@ -208,6 +208,9 @@ void App::drawSketchSizes() {
         DrawLineEx(screen(Vector2Subtract(m_start, Vector2Scale(u, dia / 2))), screen(Vector2Add(m_start, Vector2Scale(u, dia / 2))), 1.0f, col::subtle);
         Vector2 c = screen(m_start);
         box(0, {c.x, c.y - 26}, dia, "mm", "Diameter");
+    } else if (m_tool == SketchTool::Circle2 && m_started) {
+        Vector2 c = screen(Vector2Add(m_start, Vector2Scale(d, 0.5f)));
+        box(0, {c.x, c.y - 26}, hasA ? std::fabs(a) : Vector2Length(d), "mm", "Diameter");
     } else if (m_tool == SketchTool::Slot && m_started) {
         float len = hasA ? std::fabs(a) : Vector2Length(d), w = hasB ? std::fabs(b) : std::max(len * 0.3f, 2.0f);
         Vector2 u = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
@@ -249,7 +252,7 @@ void App::drawFeatureFaces() const {
             const Triangle3& t = m_build.tris[k];
             Vector3 p[3] = {Vector3Transform(t.a, mm), Vector3Transform(t.b, mm), Vector3Transform(t.c, mm)};
             for (Vector3& q : p) q = Vector3Lerp(q, eye, 0.0012f);  // a hair in front of the part, behind its edges
-            if (m_section) {
+            if (sectionOn()) {
                 bool cut = false;
                 for (Vector3 q : p) cut = cut || q.x * pl.x + q.y * pl.y + q.z * pl.z > pl.w;
                 if (cut) continue;

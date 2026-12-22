@@ -22,6 +22,29 @@ so **add a section here before releasing a new version**.
 - To pick other faces for a joint, press **Pick the faces again** in its panel. Clicking a third time no longer starts over.
 - Designs with a component from an older version look the same as before. Insert the model again to get its bodies apart.
 
+## Unreleased: sketching like Fusion
+
+- **Help while you draw.** The mouse snaps to ends, middles, centres, quarter points, crossings and anywhere on a line or
+  circle. Dashed lines show which points you are in line with. Hold `Ctrl` to draw without any of it.
+- **Rules come by themselves:** a line that is drawn flat, upright, square to, parallel with or tangent to another stays so,
+  and a point put on something stays on it. A small yellow mark by the mouse shows which rule you get.
+- **Dimensions like in Fusion:** click what to measure, move, click where the number goes, type. Where you put it decides
+  between straight across, width and height, and which side of an angle. Sizes you type while drawing become dimensions too.
+- **Drag a dimension's number** to move it, click it to change it, right-click it for more (radius or diameter, only show).
+- **A dimension too many** doesn't break anything: it goes in brackets and only shows its measure. A value the sketch can't
+  have is taken back, with a message.
+- **Drag what you like:** a point, a whole line, the side of a rectangle or the edge of a circle. What is joined follows,
+  dimensions hold, and the old shape stays as a shadow until you let go. Double-click a line to select all that is joined.
+- **Clear marks** for the rules, on each line they are about. Point at one to see what it ties together, `Del` removes it.
+- **Colours line by line:** blue can still move, white (dark in the light theme) is fully decided. The panel says how much is left.
+- **More switches in the sketch panel:** draw construction lines, show construction lines, and Slice, which cuts the part at
+  the sketch so you can see inside.
+- **New tools:** rectangle by three points (at an angle), circle by two points, arc round a centre, and the rule Collinear.
+- **Line tool:** press on the last point and pull for an arc that carries on smoothly. `Ctrl+Z` takes back one point.
+- **Trim, extend and fillet keep the rules** of the lines they touch. A line that got another length loses its length dimension.
+- **Changed:** `Esc` no longer leaves the sketch, it only steps back. `Enter` or the green tick finishes it. `Esc` in a
+  menu closes just the menu.
+
 ## v1.21.0
 
 Your models now live in the program, with a home screen, projects and tabs, and it works and looks much more like Fusion.

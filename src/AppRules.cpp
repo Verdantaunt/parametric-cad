@@ -26,11 +26,49 @@ std::string num(float v) {
 bool pointLike(const SketchRef& r) { return r.kind == RefKind::Point || r.kind == RefKind::Origin; }
 bool lineLike(const SketchRef& r) { return r.kind == RefKind::Line || r.kind == RefKind::AxisX || r.kind == RefKind::AxisY; }
 bool circleLike(const SketchRef& r) { return r.kind == RefKind::Circle; }
+bool ruleIsRound(RuleType t) { return t == RuleType::Diameter || t == RuleType::Radius; }
 
 const char* kindName(int k) {
     static const char* names[] = {"Dimension", "Coincident", "Tangent", "Parallel", "Perpendicular", "Horizontal / vertical",
-                                  "Equal", "Concentric", "Midpoint", "Symmetric", "Fix"};
+                                  "Equal", "Concentric", "Midpoint", "Symmetric", "Fix", "Collinear"};
     return k >= 0 && k < RkCount ? names[k] : "Rule";
+}
+
+// A shape's own line rules (Shape::cons) are shown and picked among the others under numbers from here up:
+// kOwn + place of the shape in the sketch * 1000 + place in its list.
+const int kOwn = 1000000;
+
+bool ownRule(const Feature& sk, int index, int& shape, int& con) {
+    if (index < kOwn) return false;
+    shape = (index - kOwn) / 1000;
+    con = (index - kOwn) % 1000;
+    return shape < (int)sk.shapes.size() && con < (int)sk.shapes[shape].cons.size();
+}
+
+// ...and the same thing written as a sketch rule, for drawing it.
+bool asRule(const Shape& s, const SketchConstraint& c, SketchRule& r) {
+    int n = segmentCount(s);
+    if (c.seg < 0 || c.seg >= n) return false;
+    r = SketchRule{};
+    r.value = c.value;
+    SketchRef me{s.id, RefKind::Line, c.seg}, before{s.id, RefKind::Line, c.seg > 0 ? c.seg - 1 : n - 1}, other{s.id, RefKind::Line, c.seg2};
+    auto bent = [&](SketchRef& f) { if (f.index < (int)s.bulges.size() && std::fabs(s.bulges[f.index]) > 1e-5f) f.kind = RefKind::Circle; };
+    switch (c.type) {
+    case ConstraintType::Length: r.type = RuleType::Distance; r.refs = {me}; break;
+    case ConstraintType::Horizontal: r.type = RuleType::Horizontal; r.refs = {me}; break;
+    case ConstraintType::Vertical: r.type = RuleType::Vertical; r.refs = {me}; break;
+    case ConstraintType::Perpendicular: r.type = RuleType::Perpendicular; r.refs = {before, me}; break;
+    case ConstraintType::Equal: r.type = RuleType::Equal; r.refs = {me, other}; break;
+    case ConstraintType::Parallel: r.type = RuleType::Parallel; r.refs = {me, other}; break;
+    case ConstraintType::Tangent: r.type = RuleType::Tangent; bent(before); bent(me); r.refs = {before, me}; break;
+    case ConstraintType::Angle: r.type = RuleType::Angle; r.flag = 2; r.refs = {before, me}; break;  // the inside corner
+    }
+    if (c.type == ConstraintType::Angle) {
+        Feature f;
+        f.shapes = {s};
+        orientRule(f, r);
+    }
+    return true;
 }
 
 }  // namespace
@@ -49,7 +87,11 @@ static int resolveRule(int kind, const std::vector<SketchRef>& R, const Feature&
     case RkDimension:
         if (n == 1) {
             if (R[0].kind == RefKind::Line) return set(RuleType::Distance, {R[0]}) ? 2 : -1;
-            if (circleLike(R[0])) return set(RuleType::Diameter, {R[0]}) ? 2 : -1;
+            if (circleLike(R[0])) {  // a whole circle has a diameter, an arc a radius
+                bool arc = false;
+                for (const Shape& s : sk.shapes) arc = arc || (s.id == R[0].shape && s.type == ShapeType::Polyline);
+                return set(arc ? RuleType::Radius : RuleType::Diameter, {R[0]}) ? 2 : -1;
+            }
             return pointLike(R[0]) || lineLike(R[0]) ? 0 : -1;
         }
         if (n == 2) {
@@ -113,6 +155,9 @@ static int resolveRule(int kind, const std::vector<SketchRef>& R, const Feature&
     case RkSymmetric:
         if (n < 3) return pointLike(R[n - 1]) && (n == 1 || !(R[0] == R[1])) ? 0 : -1;
         return n == 3 && set(RuleType::Symmetric, {R[0], R[1], R[2]}) ? 1 : -1;
+    case RkCollinear:
+        if (n == 1) return lineLike(R[0]) ? 0 : -1;
+        return n == 2 && set(RuleType::Collinear, {R[0], R[1]}) ? 1 : -1;
     case RkFix:
         return n == 1 && set(RuleType::Fix, {R[0]}) ? 1 : -1;
     }
@@ -130,7 +175,6 @@ static std::string refWords(const Feature& sk, const SketchRef& r) {
     const Shape* s = nullptr;
     int nth = 0;
     for (const Shape& o : sk.shapes) {
-        if (o.type == ShapeType::Polyline ? true : false) {}
         if (o.id == r.shape) { s = &o; break; }
     }
     if (!s) return "?";
@@ -152,10 +196,23 @@ static std::string refWords(const Feature& sk, const SketchRef& r) {
 }
 
 void App::startRuleTool(int kind) {
+    // picked first, tool second: two lines or circles that are selected are what the rule is for
+    std::vector<SketchRef> given;
+    if (const Feature* sk = currentSketch(); sk && m_tool == SketchTool::Select)
+        for (const Shape& s : sk->shapes) {
+            if (!m_selShapes.count(s.id)) continue;
+            if (s.type == ShapeType::Circle) given.push_back({s.id, RefKind::Circle, 0});
+            else if (s.type == ShapeType::Polyline && s.pts.size() == 2) given.push_back({s.id, s.bulges.size() && std::fabs(s.bulges[0]) > 1e-5f ? RefKind::Circle : RefKind::Line, 0});
+        }
+    bool all = given.size() == m_selShapes.size() && !given.empty();
     setSketchTool(SketchTool::Rule);
     m_ruleKind = std::clamp(kind, 0, (int)RkCount - 1);
     m_rulePicks.clear();
     m_selRule = -1;
+    if (!all || m_ruleKind == RkDimension) return;
+    m_selShapes.clear();
+    SketchRule r;
+    if (given.size() <= 2 && resolveRule(m_ruleKind, given, *currentSketch(), r) == 1) applyRule(r);
 }
 
 const char* App::ruleHint() const {
@@ -163,8 +220,9 @@ const char* App::ruleHint() const {
     size_t n = m_rulePicks.size();
     switch (m_ruleKind) {
     case RkDimension:
-        h = n == 0 ? "Dimension: click a line (length), a circle or arc (diameter), or two things (distance; two lines: angle)."
-                   : "Click the second thing, or click empty space (Enter) to keep the length / diameter.";
+        h = n == 0 ? "Dimension: click a line (length), a circle or arc (its size), or two things (distance; two lines: angle)."
+            : n == 1 ? "Move to where the number should be and click, or click a second thing to measure to."
+                     : "Move to where the number should be and click: above, beside or straight across.";
         break;
     case RkCoincident: h = n == 0 ? "Coincident: click a point, then the point, line or circle it should sit on." : "Now click where the point goes: a point, a line or a circle."; break;
     case RkTangent: h = n == 0 ? "Tangent: click a line or circle, then a circle or arc it should touch smoothly." : "Now click the circle or arc (or line) to touch."; break;
@@ -175,6 +233,7 @@ const char* App::ruleHint() const {
     case RkConcentric: h = n == 0 ? "Concentric: click two circles or arcs to give them the same centre." : "Now click the other circle."; break;
     case RkMidpoint: h = n == 0 ? "Midpoint: click a point and the line whose middle it sits on." : "Now click the line (or the point)."; break;
     case RkSymmetric: h = n == 0 ? "Symmetric: click two points, then the line they mirror across." : n == 1 ? "Now click the other point." : "Now click the mirror line (or an axis)."; break;
+    case RkCollinear: h = n == 0 ? "Collinear: click two lines that should lie on one line (an axis works too)." : "Now click the other line."; break;
     case RkFix: h = "Fix: click a point to hold it where it is."; break;
     default: h = "";
     }
@@ -188,15 +247,17 @@ void App::updateRuleHover() {
     Feature* sk = currentSketch();
     if (!sk) return;
     Vector2 mouse = GetMousePosition();
-    if (mouseInViewport())
+    bool idle = m_tool == SketchTool::Select || (m_tool == SketchTool::Rule && m_rulePicks.empty());  // else the click is for the tool
+    if (mouseInViewport() && idle && !m_dragging)
         for (const auto& [i, r] : m_ruleRects)
             if (CheckCollisionPointRec(mouse, r)) m_hoverRule = i;
     if (m_tool != SketchTool::Rule || !mouseInViewport()) return;
     const Camera cam = m_orbit.camera();
     auto scr = [&](Vector2 p) { return ui::toScreen(sk->plane.to3D(p), cam); };
-    float bestPt = 10.0f, best = 8.0f;
+    float bestPt = 10.0f;
     SketchRef found{};
     bool havePt = false, have = false;
+    if (m_hoverRule >= 0 || m_labelDrag >= 0) return;
     std::vector<SketchEntity> ents = sketchEntities(*sk);
     ents.push_back({{0, RefKind::Origin, 0}, {0, 0}, {0, 0}, 0});
     for (const SketchEntity& e : ents) {
@@ -206,20 +267,10 @@ void App::updateRuleHover() {
         }
     }
     if (!havePt) {
-        for (const SketchEntity& e : ents) {
-            float d = 1e9f;
-            if (e.ref.kind == RefKind::Line) {
-                Vector2 sa = scr(e.a), sb = scr(e.b), ab = Vector2Subtract(sb, sa);
-                float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, sa), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
-                d = Vector2Distance(mouse, Vector2Add(sa, Vector2Scale(ab, t)));
-            } else if (e.ref.kind == RefKind::Circle && m_mouseOnPlane) {
-                Vector2 dir = Vector2Subtract(m_mouseRaw2D, e.a);
-                if (Vector2Length(dir) < 1e-6f) continue;
-                Vector2 on = Vector2Add(e.a, Vector2Scale(Vector2Normalize(dir), e.r));
-                d = Vector2Distance(scr(on), mouse);
-            }
-            if (d < best) { best = d; found = e.ref; have = true; }
-        }
+        SketchEntity e;
+        Vector2 on;
+        auto unseen = [this](const Shape& s) { return s.construction && !m_showConstruction; };
+        if (m_mouseOnPlane && nearestPart(*sk, ents, m_mouseRaw2D, pixelSize() * 8, e, on, unseen)) { found = e.ref; have = true; }
         if (!have && m_mouseOnPlane) {  // the axes, if nothing else is near
             float px = pixelSize();
             if (std::fabs(m_mouseRaw2D.y) < 6 * px) { found = {0, RefKind::AxisX, 0}; have = true; }
@@ -232,32 +283,130 @@ void App::updateRuleHover() {
     }
 }
 
+// The number of a dimension gets the keyboard (its box is in the view and in the panel).
+void App::focusRule(int index) {
+    Feature* sk = currentSketch();
+    int shape, con;
+    if (!sk) return;
+    float* value = nullptr;
+    int field = -1;
+    if (index >= 0 && index < (int)sk->rules.size()) {
+        if (!ruleHasValue(sk->rules[index].type) || sk->rules[index].driven) return;
+        value = &sk->rules[index].value;
+        field = 900 + index;
+    } else if (ownRule(*sk, index, shape, con)) {
+        const SketchConstraint& c = sk->shapes[shape].cons[con];
+        if (c.type != ConstraintType::Length || c.seg >= 12) return;
+        m_selectedShape = sk->shapes[shape].id;
+        value = &sk->shapes[shape].cons[con].value;
+        field = 600 + c.seg;
+    } else {
+        return;
+    }
+    m_focusField = field;
+    std::string key;
+    auto* slot = exprSlot(m_doc, value, key);
+    m_fieldBuf = slot && slot->count(key) ? (*slot)[key] : num(*value);
+    m_fieldFresh = true;
+    m_focusFrame = m_frame;
+    m_fieldUndoTaken = false;
+}
+
 bool App::ruleMarkClick() {
     if (m_mode != Mode::Sketch || m_hoverRule < 0) return false;
     Feature* sk = currentSketch();
-    if (!sk || m_hoverRule >= (int)sk->rules.size()) return false;
+    if (!sk) return false;
+    int shape, con;
+    bool own = ownRule(*sk, m_hoverRule, shape, con);
+    if (!own && m_hoverRule >= (int)sk->rules.size()) return false;
     m_selRule = m_hoverRule;
     m_selectedShape = -1;
     m_selShapes.clear();
-    if (ruleHasValue(sk->rules[m_selRule].type)) {  // a dimension: type the new value right away
-        m_focusField = 900 + m_selRule;
-        std::string key;
-        auto* slot = exprSlot(m_doc, &sk->rules[m_selRule].value, key);
-        m_fieldBuf = slot && slot->count(key) ? (*slot)[key] : num(sk->rules[m_selRule].value);
-        m_fieldFresh = true;
-        m_focusFrame = m_frame;
-        m_fieldUndoTaken = false;
+    m_labelDrag = -1;
+    if (own) {
+        focusRule(m_selRule);
+        m_selectedShape = sk->shapes[shape].id;
+    } else if (ruleHasValue(sk->rules[m_selRule].type)) {  // a dimension: a drag moves the number, a click edits it
+        m_labelDrag = m_selRule;
+        m_labelMoved = false;
+        m_labelMouse = GetMousePosition();
     }
     return true;
 }
 
+void App::updateLabelDrag() {
+    if (m_labelDrag < 0) return;
+    Feature* sk = currentSketch();
+    if (!sk || m_labelDrag >= (int)sk->rules.size()) { m_labelDrag = -1; return; }
+    if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        int i = m_labelDrag;
+        m_labelDrag = -1;
+        if (!m_labelMoved) focusRule(i);
+        return;
+    }
+    if (!m_mouseOnPlane || (!m_labelMoved && Vector2Distance(GetMousePosition(), m_labelMouse) < 4)) return;
+    DimensionPicture was = pictureOf(*sk, sk->rules[m_labelDrag], 26 * pixelSize());
+    if (!was.ok) return;
+    if (!m_labelMoved) { beginChange(); m_labelMoved = true; sk = currentSketch(); }
+    SketchRule& r = sk->rules[m_labelDrag];
+    Vector2 off = Vector2Subtract(m_mouseRaw2D, was.anchor);
+    if (r.type == RuleType::Angle) {  // it stays the angle it is: only out and in, and into the corner opposite
+        Vector2 at = r.labelOffset;
+        r.labelOffset = off;
+        DimensionPicture now = pictureOf(*sk, r, 26 * pixelSize());
+        float mid = now.from + now.sweep / 2, turn = std::remainder(std::atan2(off.y, off.x) - mid, 2 * PI);
+        if (std::fabs(turn) > std::fabs(now.sweep) / 2) r.labelOffset = at.x != 0 || at.y != 0 ? Vector2Scale(Vector2Normalize(at), std::max(1e-3f, Vector2Length(off))) : at;
+    } else {
+        r.labelOffset = off;
+    }
+    m_dirty = true;
+}
+
+// A dimension was typed in and the keyboard has left it: a value the sketch can't have is taken back.
+void App::updateRuleEdit() {
+    Feature* sk = m_mode == Mode::Sketch ? currentSketch() : nullptr;
+    int now = sk && m_focusField >= 900 && m_focusField < 900 + (int)sk->rules.size() ? m_focusField - 900 : -1;
+    if (now == m_editRule) return;
+    if (sk && m_editRule >= 0 && m_editRule < (int)sk->rules.size()) {
+        SketchRule& r = sk->rules[m_editRule];
+        if (r.type == m_editRuleWas.type && r.refs == m_editRuleWas.refs && (r.value != m_editRuleWas.value || r.exprs != m_editRuleWas.exprs)) {
+            Feature test = *sk;
+            bool zero = r.value <= 0 && r.type != RuleType::Angle && m_editRuleWas.value > 0;
+            if (zero || !solveSketchRules(test)) {
+                std::string tried = num(r.value);
+                r.value = m_editRuleWas.value;
+                r.exprs = m_editRuleWas.exprs;
+                if (m_editShapesWas.size() == sk->shapes.size()) sk->shapes = m_editShapesWas;
+                rebuild();
+                message(tried + " doesn't work together with the other rules and dimensions, so it is " + num(m_editRuleWas.value) + " again");
+                sk = currentSketch();
+            }
+        }
+    }
+    m_editRule = now;
+    if (now >= 0) {
+        m_editRuleWas = sk->rules[now];
+        m_editShapesWas = sk->shapes;
+    }
+}
+
 void App::deleteRule(int index) {
     Feature* sk = currentSketch();
-    if (!sk || index < 0 || index >= (int)sk->rules.size()) return;
-    beginChange();
-    sk = currentSketch();
-    sk->rules.erase(sk->rules.begin() + index);
-    m_selRule = -1;
+    int shape, con;
+    if (!sk || index < 0) return;
+    if (ownRule(*sk, index, shape, con)) {
+        beginChange();
+        Shape& s = currentSketch()->shapes[shape];
+        if (s.cons[con].type == ConstraintType::Length) s.exprs.erase("len" + std::to_string(s.cons[con].seg));
+        if (s.cons[con].type == ConstraintType::Angle) s.exprs.erase("ang" + std::to_string(s.cons[con].seg));
+        s.cons.erase(s.cons.begin() + con);
+    } else {
+        if (index >= (int)sk->rules.size()) return;
+        beginChange();
+        sk = currentSketch();
+        sk->rules.erase(sk->rules.begin() + index);
+    }
+    m_selRule = m_hoverRule = m_labelDrag = m_editRule = -1;
     m_focusField = -1;
     m_dirty = true;
     rebuild();
@@ -267,71 +416,133 @@ void App::ruleClick(bool fromEnter) {
     Feature* sk = currentSketch();
     if (!sk) return;
     SketchRule r;
+    if (m_ruleKind == RkDimension) {
+        // Fusion's way: what to measure (one or two things), then where the number goes
+        int before = m_rulePicks.empty() ? 0 : resolveRule(m_ruleKind, m_rulePicks, *sk, r);
+        bool again = false;
+        for (const SketchRef& p : m_rulePicks) again = again || p == m_ruleHover;
+        if (!fromEnter && m_ruleHoverOk && !again && m_rulePicks.size() < 2) {
+            std::vector<SketchRef> more = m_rulePicks;
+            more.push_back(m_ruleHover);
+            SketchRule both;
+            if (resolveRule(m_ruleKind, more, *sk, both) >= 0) { m_rulePicks = more; return; }
+            if (before <= 0) { m_rulePicks.clear(); message("Can't measure that. " + std::string(ruleHint())); return; }
+        }
+        if (before > 0) { placeRule(r, m_mouseRaw2D, !fromEnter); return; }
+        if (fromEnter) return;
+        if (!m_rulePicks.empty()) { m_rulePicks.clear(); message("Picks cleared. " + std::string(ruleHint())); }
+        else message(ruleHint());
+        return;
+    }
     if (fromEnter || !m_ruleHoverOk) {
-        // an empty click (or Enter) finishes a rule that is already complete, like a line's length
-        if (!m_rulePicks.empty() && resolveRule(m_ruleKind, m_rulePicks, *sk, r) == 2) {
-        } else {
-            if (!fromEnter) {
-                if (!m_rulePicks.empty()) { m_rulePicks.clear(); message("Picks cleared. " + std::string(ruleHint())); }
-                else message(ruleHint());
-            }
-            return;
-        }
-    } else {
-        for (const SketchRef& p : m_rulePicks)
-            if (p == m_ruleHover) return;  // the same thing twice: ignore
-        m_rulePicks.push_back(m_ruleHover);
-        int st = resolveRule(m_ruleKind, m_rulePicks, *sk, r);
-        if (st < 0) {
-            m_rulePicks.clear();
-            message(std::string(kindName(m_ruleKind)) + " doesn't work on that. " + ruleHint());
-            return;
-        }
-        if (st != 1) return;  // more clicks to come
+        if (fromEnter) return;
+        if (!m_rulePicks.empty()) { m_rulePicks.clear(); message("Picks cleared. " + std::string(ruleHint())); }
+        else message(ruleHint());
+        return;
     }
+    for (const SketchRef& p : m_rulePicks)
+        if (p == m_ruleHover) return;  // the same thing twice: ignore
+    m_rulePicks.push_back(m_ruleHover);
+    int st = resolveRule(m_ruleKind, m_rulePicks, *sk, r);
+    if (st < 0) {
+        m_rulePicks.clear();
+        message(std::string(kindName(m_ruleKind)) + " doesn't work on that. " + ruleHint());
+        return;
+    }
+    if (st != 1) return;  // more clicks to come
     m_rulePicks.clear();
-    // values and which way round, from the sketch as it is now
-    if (ruleHasValue(r.type)) {
-        float m = ruleMeasure(*sk, r);
-        r.flag = m < 0 ? -1 : 1;
-        r.value = std::round(std::fabs(m) * 100) / 100;
-        if (r.type == RuleType::Distance && r.value < 0.01f) { message("Those two are in the same place: no distance to keep"); return; }
-    }
-    if (r.type == RuleType::Tangent) {
-        Vector2 a, b, c, c2;
-        float rad, rad2;
-        const SketchRef& l = lineLike(r.refs[0]) ? r.refs[0] : r.refs[1];
-        const SketchRef& ci = lineLike(r.refs[0]) ? r.refs[1] : r.refs[0];
-        if (lineLike(l) && lineLike(r.refs[0]) != lineLike(r.refs[1]) && refLine(*sk, l, a, b) && refCircle(*sk, ci, c, rad)) {
-            Vector2 u = Vector2Subtract(b, a), w = Vector2Subtract(c, a);
-            r.flag = u.x * w.y - u.y * w.x < 0 ? -1 : 1;
-        } else if (refCircle(*sk, r.refs[0], c, rad) && refCircle(*sk, r.refs[1], c2, rad2)) {
-            r.flag = Vector2Distance(c, c2) < std::max(rad, rad2) ? 1 : 0;  // one inside the other
-        }
-    }
+    applyRule(r);
+}
+
+// A dimension at the mouse: measured, put in, and ready for the exact number.
+void App::placeRule(SketchRule r, Vector2 mouse, bool atMouse) {
+    m_rulePicks.clear();
+    Feature* sk = currentSketch();
+    if (atMouse) placeDimension(*sk, r, mouse);
+    r.value = std::round(ruleShown(*sk, r) * 100) / 100;
+    if (r.type != RuleType::Angle && r.value < 0.01f) { message("Those two are in the same place: no distance to keep"); return; }
+    applyRule(r);
+}
+
+void App::applyRule(SketchRule r) {
+    Feature* sk = currentSketch();
+    if (!sk) return;
+    bool sized = ruleHasValue(r.type);
     if (r.type == RuleType::Fix && !refPoint(*sk, r.refs[0], r.at)) return;
     // try it first: a rule that can't hold together with the others is not added
     Feature test = *sk;
-    test.rules.push_back(r);
-    if (!solveSketchRules(test)) {
-        message("That rule fights the rules already there (too many rules). Delete one first, or pick something else.");
+    RuleFit fit = addSketchRule(test, r);
+    if (fit != RuleFit::Good && !sized) {
+        message(fit == RuleFit::Conflict ? "That rule fights the rules already there. Delete one first, or pick something else."
+                                         : std::string(ruleName(r.type)) + " is already so because of the other rules: nothing added");
         return;
     }
     beginChange();
     sk = currentSketch();
-    sk->rules.push_back(r);
+    if (fit == RuleFit::Good) {
+        sk->rules = test.rules;
+        sk->shapes = test.shapes;
+    } else {
+        r.driven = true;  // like Fusion: it shows what it measures, and doesn't steer
+        r.value = ruleShown(*sk, r);
+        sk->rules.push_back(r);
+    }
     m_dirty = true;
     rebuild();
     int idx = (int)sk->rules.size() - 1;
-    if (ruleHasValue(r.type)) {  // type the exact value right away
-        m_selRule = idx;
-        m_focusField = 900 + idx;
-        m_fieldBuf = num(r.value);
-        m_fieldFresh = true;
-        m_focusFrame = m_frame;
+    m_selRule = sized ? idx : -1;
+    if (r.driven) {
+        message("The other rules decide this already, so it only shows the measure (in brackets)");
+        return;
+    }
+    if (sized) {  // type the exact value right away
+        focusRule(idx);
         m_fieldUndoTaken = true;
     }
     message(std::string(r.type == RuleType::Distance && r.refs.size() == 1 ? "Length" : ruleName(r.type)) + " added");
+}
+
+// The dimension that decides a size of this shape (so the panel edits that, not the size it would be put back to).
+float* App::sizeRule(Shape& s, RuleType t, SketchRef ref) {
+    Feature* sk = currentSketch();
+    ref.shape = s.id;
+    if (sk)
+        for (SketchRule& r : sk->rules)
+            if (!r.driven && r.type == t && r.refs.size() == 1 && r.refs[0].shape == ref.shape && r.refs[0].kind == ref.kind &&
+                (r.refs[0].index == ref.index || (s.type == ShapeType::Rect && ref.kind == RefKind::Line && r.refs[0].index == ref.index + 2)))  // the side across
+                return &r.value;
+    return nullptr;
+}
+
+// Right click on a dimension or a rule's mark
+void App::ruleMenuPick(int id) {
+    Feature* sk = currentSketch();
+    if (!sk || m_selRule < 0) return;
+    if (id == 5063) { deleteRule(m_selRule); return; }
+    if (id == 5060) { focusRule(m_selRule); return; }
+    if (m_selRule >= (int)sk->rules.size()) return;
+    Feature test = *sk;
+    SketchRule r = test.rules[m_selRule];
+    if (id == 5061) {
+        r.driven = !r.driven;
+        if (!r.driven) {  // back to steering, if there is room for it
+            test.rules.erase(test.rules.begin() + m_selRule);
+            r.value = std::round(r.value * 100) / 100;
+            if (addSketchRule(test, r) != RuleFit::Good) { message("The other rules decide this already. Delete one of them first."); return; }
+        } else {
+            r.exprs.clear();
+        }
+    } else if (id == 5062) {
+        bool toRadius = r.type == RuleType::Diameter;
+        r.type = toRadius ? RuleType::Radius : RuleType::Diameter;
+        r.value = toRadius ? r.value / 2 : r.value * 2;
+        for (auto& [k, e] : r.exprs) e = toRadius ? "(" + e + ") / 2" : "(" + e + ") * 2";
+    }
+    beginChange();
+    sk = currentSketch();
+    sk->rules[m_selRule] = r;
+    m_dirty = true;
+    rebuild();
 }
 
 const SketchFreedom& App::freedom(const Feature& sk) const {
@@ -342,7 +553,7 @@ const SketchFreedom& App::freedom(const Feature& sk) const {
         mix((float)s.cons.size()); mix((float)s.exprs.size());
     }
     for (const SketchRule& r : sk.rules) {
-        mix((float)r.type);
+        mix((float)r.type); mix(r.driven ? 3.0f : 0.0f); mix((float)r.flag);
         for (const SketchRef& f : r.refs) { mix((float)f.shape); mix((float)f.kind); mix((float)f.index); }
     }
     if (h != m_freedomKey || m_freedomSketch != sk.id) {
@@ -353,49 +564,26 @@ const SketchFreedom& App::freedom(const Feature& sk) const {
     return m_freedom;
 }
 
-void App::autoCoincide(Feature& sk, int shapeId) {
-    const Shape* s = nullptr;
-    for (const Shape& o : sk.shapes)
-        if (o.id == shapeId) s = &o;
-    if (!s || s->construction) return;
-    std::vector<SketchEntity> ents = sketchEntities(sk);
-    for (const SketchEntity& mine : ents) {
-        if (mine.ref.shape != shapeId || mine.ref.kind != RefKind::Point) continue;
-        if (s->type == ShapeType::Rect && mine.ref.index == 4) continue;  // a rectangle's middle
-        if (s->type == ShapeType::Polyline && s->pts.size() > 2 && mine.ref.index > 0 && mine.ref.index + 1 < (int)s->pts.size()) continue;
-        SketchRef other{};
-        bool found = false;
-        if (Vector2Length(mine.a) < 1e-4f) { other = {0, RefKind::Origin, 0}; found = true; }
-        for (const SketchEntity& e : ents) {
-            if (found) break;
-            if (e.ref.shape == shapeId || e.ref.kind != RefKind::Point) continue;
-            if (Vector2Distance(e.a, mine.a) < 1e-4f) { other = e.ref; found = true; }
-        }
-        if (found) {
-            SketchRule r;
-            r.type = RuleType::Coincident;
-            r.refs = {mine.ref, other};
-            sk.rules.push_back(r);
-        }
-    }
-}
-
-bool App::dragWithRules(Feature& sk, int shapeId, int point, Vector2 target) {
-    bool touched = false;
-    for (const SketchRule& r : sk.rules)
-        for (const SketchRef& f : r.refs)
-            touched |= (f.kind == RefKind::Point || f.kind == RefKind::Line || f.kind == RefKind::Circle) && f.shape == shapeId;
-    if (!touched) return false;
-    solveSketchRules(sk, shapeId, point, target);
-    return true;
-}
-
 // Marks next to the geometry for every rule (H, //, T...), dimension numbers, and what the rule tool has picked.
 void App::drawRuleOverlay(const Feature& sk) const {
     m_ruleRects.clear();
     const Camera cam = m_orbit.camera();
     auto scr = [&](Vector2 p) { return ui::toScreen(sk.plane.to3D(p), cam); };
     std::vector<SketchEntity> ents = sketchEntities(sk);
+    // every rule: the sketch's, then the shapes' own
+    std::vector<std::pair<int, SketchRule>> all;
+    for (size_t i = 0; i < sk.rules.size(); i++) all.push_back({(int)i, sk.rules[i]});
+    for (size_t k = 0; k < sk.shapes.size() && all.size() < 2000; k++)
+        for (size_t c = 0; c < sk.shapes[k].cons.size() && c < 1000; c++)
+            if (SketchRule r; asRule(sk.shapes[k], sk.shapes[k].cons[c], r)) all.push_back({kOwn + (int)k * 1000 + (int)c, r});
+    // only the shapes a rule is about: everything asked of the solver then stays quick in a big sketch
+    auto about = [&](const SketchRule& r) {
+        Feature f;
+        for (const Shape& s : sk.shapes)
+            for (const SketchRef& ref : r.refs)
+                if (ref.shape == s.id && s.id > 0) { f.shapes.push_back(s); break; }
+        return f;
+    };
     auto find = [&](const SketchRef& r, SketchEntity& out) {
         if (r.kind == RefKind::Origin) { out = {r, {0, 0}, {0, 0}, 0}; return true; }
         if (r.kind == RefKind::AxisX) { out = {r, {0, 0}, {pixelSize() * 80, 0}, 0}; return true; }
@@ -431,114 +619,141 @@ void App::drawRuleOverlay(const Feature& sk) const {
         if (m_ruleHoverOk) mark(m_ruleHover, hov, 3.0f);
     }
     int focus = m_selRule >= 0 ? m_selRule : m_hoverRule;
-    if (focus >= 0 && focus < (int)sk.rules.size())
-        for (const SketchRef& r : sk.rules[focus].refs) mark(r, hov, 3.0f);
+    for (const auto& [i, rule] : all)
+        if (i == focus)
+            for (const SketchRef& r : rule.refs) mark(r, hov, 3.0f);
+
+    // A dimension: its lines, arrows and number. Returns the box around the number.
+    auto dimension = [&](const Feature& f, const SketchRule& r, Color c, bool lit, bool preview) {
+        Rectangle box{};
+        DimensionPicture d = pictureOf(f, r, 26 * pixelSize());
+        if (!d.ok) return box;
+        auto arrow = [&](Vector2 tip, Vector2 u) {  // u: the way it points (screen)
+            Vector2 back = Vector2Subtract(tip, Vector2Scale(u, 9)), n = {-u.y * 3, u.x * 3};
+            DrawTriangle(tip, Vector2Add(back, n), Vector2Subtract(back, n), c);
+            DrawTriangle(tip, Vector2Subtract(back, n), Vector2Add(back, n), c);
+        };
+        for (const auto& [a, b] : d.thin) DrawLineEx(scr(a), scr(b), 1, Fade(c, 0.6f));
+        const float w = lit ? 2.0f : 1.2f;
+        Vector2 at = scr(d.label), a = scr(d.a), b = scr(d.b);
+        if (d.arc) {
+            const int n = 32;
+            Vector2 p[n + 1];
+            for (int k = 0; k <= n; k++) {
+                float t = d.from + d.sweep * k / n;
+                p[k] = scr({d.centre.x + d.radius * std::cos(t), d.centre.y + d.radius * std::sin(t)});
+                if (k) DrawLineEx(p[k - 1], p[k], w, c);
+            }
+            if (Vector2Distance(p[0], p[n]) > 24) { arrow(p[0], Vector2Normalize(Vector2Subtract(p[0], p[2]))); arrow(p[n], Vector2Normalize(Vector2Subtract(p[n], p[n - 2]))); }
+        } else {
+            DrawLineEx(a, b, w, c);
+            float len = Vector2Distance(a, b);
+            if (len > 1e-3f) {
+                Vector2 u = Vector2Scale(Vector2Subtract(b, a), 1 / len);
+                bool room = len > 24;
+                if (d.arrowA) arrow(a, room ? Vector2Negate(u) : u);
+                arrow(b, room ? u : Vector2Negate(u));
+                // the number pulled out past the ends: the line follows it
+                float t = Vector2DotProduct(Vector2Subtract(at, a), u);
+                if (!ruleIsRound(r.type)) {
+                    if (t < 0) DrawLineEx(a, at, w, c);
+                    if (t > len) DrawLineEx(b, at, w, c);
+                }
+            }
+        }
+        std::string label = num(preview ? ruleShown(f, r) : r.value);
+        if (r.type == RuleType::Angle) label += "\xC2\xB0";
+        if (r.type == RuleType::Diameter) label = "\xC3\x98" + label;
+        if (r.type == RuleType::Radius) label = "R" + label;
+        if (r.driven) label = "(" + label + ")";
+        if (!r.exprs.empty()) label = "fx: " + label;
+        float tw = textWidth(label, 14, Weight::Bold) + 10;
+        box = {at.x - tw / 2, at.y - 9, tw, 18};
+        DrawRectangleRec(box, col::bgBottom);
+        if (lit) DrawRectangleLinesEx(box, 1, c);
+        textCentered(label, box, 14, c, Weight::Bold);
+        return box;
+    };
 
     // where a rule's mark goes: next to its first thing; marks at the same place line up side by side
+    auto centreOf = [&](const SketchEntity& e) {
+        if (e.ref.kind == RefKind::Line || e.ref.kind == RefKind::AxisX || e.ref.kind == RefKind::AxisY) return scr(Vector2Scale(Vector2Add(e.a, e.b), 0.5f));
+        if (e.ref.kind == RefKind::Circle) {
+            for (const Shape& s : sk.shapes)  // an arc: the middle of what is drawn
+                if (s.id == e.ref.shape && s.type == ShapeType::Polyline && e.ref.index < (int)s.bulges.size()) {
+                    Polygon2 arc = arcPoints(s.pts[e.ref.index], s.pts[(e.ref.index + 1) % s.pts.size()], s.bulges[e.ref.index]);
+                    if (!arc.empty()) return scr(arc[(arc.size() - 1) / 2]);
+                }
+            return scr({e.a.x + e.r * 0.7071f, e.a.y + e.r * 0.7071f});
+        }
+        return scr(e.a);
+    };
     std::map<std::pair<int, int>, int> stack;
-    for (size_t i = 0; i < sk.rules.size(); i++) {
-        const SketchRule& r = sk.rules[i];
+    std::vector<std::pair<int, SketchRule>> dims;
+    for (const auto& [i, r] : all) {
         if (r.refs.empty()) continue;
         bool isDim = ruleHasValue(r.type);
-        if (!(isDim ? m_showDims : m_showRules) && (int)i != m_selRule) continue;  // switched off in the sketch palette
-        std::string label;
-        Vector2 at{};
-        SketchEntity e0, e1;
-        bool have0 = find(r.refs[0], e0), have1 = r.refs.size() > 1 && find(r.refs[1], e1);
-        if (!have0) continue;
-        auto centreOf = [&](const SketchEntity& e) {
-            if (e.ref.kind == RefKind::Line || e.ref.kind == RefKind::AxisX || e.ref.kind == RefKind::AxisY)
-                return scr(Vector2Scale(Vector2Add(e.a, e.b), 0.5f));
-            if (e.ref.kind == RefKind::Circle) return scr({e.a.x + e.r * 0.7071f, e.a.y + e.r * 0.7071f});
-            return scr(e.a);
-        };
-        if (isDim) {
-            label = num(r.value);
-            if (r.type == RuleType::Angle) label += "\xC2\xB0";
-            if (r.type == RuleType::Diameter) label = "\xC3\x98" + label;
-            if (r.type == RuleType::Radius) label = "R" + label;
-            Color dc = (int)i == focus ? hov : col::dimension;
-            if (r.type == RuleType::Distance && r.refs.size() == 1 && e0.ref.kind == RefKind::Line) {
-                // a length: a dimension line beside the line, with end ticks
-                Vector2 sa = scr(e0.a), sb = scr(e0.b), d = Vector2Subtract(sb, sa);
-                float l = Vector2Length(d);
-                Vector2 nrm = l > 1e-3f ? Vector2{-d.y / l * 16, d.x / l * 16} : Vector2{0, -16};
-                Vector2 oa = Vector2Add(sa, nrm), ob = Vector2Add(sb, nrm);
-                DrawLineEx(sa, Vector2Add(sa, Vector2Scale(nrm, 1.2f)), 1, Fade(dc, 0.7f));
-                DrawLineEx(sb, Vector2Add(sb, Vector2Scale(nrm, 1.2f)), 1, Fade(dc, 0.7f));
-                DrawLineEx(oa, ob, 1, dc);
-                at = Vector2Scale(Vector2Add(oa, ob), 0.5f);
-            } else if (r.type == RuleType::Diameter || r.type == RuleType::Radius) {
-                Vector2 c = scr(e0.a), edge = centreOf(e0);
-                DrawLineEx(c, edge, 1, dc);
-                at = Vector2Add(edge, {10, -10});
-            } else if (have1) {
-                Vector2 a = centreOf(e0), b = centreOf(e1);
-                if (pointLike(r.refs[0]) || circleLike(r.refs[0])) a = scr(e0.a);
-                if (pointLike(r.refs[1]) || circleLike(r.refs[1])) b = scr(e1.a);
-                if (lineLike(r.refs[1]) && (pointLike(r.refs[0]) || circleLike(r.refs[0]))) {
-                    // from the point straight across to the line
-                    Vector2 la = e1.a, lb = e1.b, ab = Vector2Subtract(lb, la);
-                    float t = Vector2DotProduct(Vector2Subtract(e0.a, la), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-9f);
-                    b = scr(Vector2Add(la, Vector2Scale(ab, t)));
-                }
-                float len = Vector2Distance(a, b);
-                for (float t = 0; t < len; t += 7)
-                    DrawLineEx(Vector2Lerp(a, b, t / len), Vector2Lerp(a, b, std::min(len, t + 4) / len), 1, dc);
-                at = Vector2Scale(Vector2Add(a, b), 0.5f);
-            } else {
-                at = centreOf(e0);
-            }
-            float tw = textWidth(label, 12, Weight::Bold) + 10;
-            Rectangle box = {at.x - tw / 2, at.y - 9, tw, 18};
-            DrawRectangleRec(box, col::bgBottom);
-            if ((int)i == focus) DrawRectangleLinesEx(box, 1, dc);
-            textCentered(label, box, 13, dc, Weight::Bold);
-            m_ruleRects.push_back({(int)i, box});
-            continue;
-        }
+        if (!(isDim ? m_showDims : m_showRules) && i != m_selRule) continue;  // switched off in the sketch palette
+        if (isDim) { dims.push_back({i, r}); continue; }  // on top of the marks
+        const bool lit = i == focus;
         if (r.type == RuleType::Coincident || r.type == RuleType::PointOnLine || r.type == RuleType::PointOnCircle) {
-            // a small filled dot where they meet (listed in the panel, not clickable: the point drags)
-            Vector2 p = scr(e0.a);
-            DrawCircleV(p, (int)i == focus ? 4.5f : 3.0f, (int)i == focus ? hov : col::accent);
+            // a small ring where they meet (listed in the panel, not clickable: the point drags)
+            SketchEntity e;
+            if (!find(r.refs[0], e)) continue;
+            Vector2 p = scr(e.a);
+            DrawRing(p, lit ? 4.5f : 3.5f, lit ? 7.0f : 5.0f, 0, 360, 20, lit ? hov : Fade(col::text, 0.75f));
             continue;
         }
-        Vector2 base = centreOf(e0);
-        if (e0.ref.kind == RefKind::Point || e0.ref.kind == RefKind::Origin) base = Vector2Add(base, {10, -14});
-        else if (e0.ref.kind == RefKind::Line) {
-            Vector2 sa = scr(e0.a), sb = scr(e0.b), d = Vector2Subtract(sb, sa);
-            float l = Vector2Length(d);
-            if (l > 1e-3f) base = Vector2Add(base, {d.y / l * 13, -d.x / l * 13});
-        }
-        std::pair<int, int> cell = {(int)std::round(base.x / 12), (int)std::round(base.y / 12)};
-        int k = stack[cell]++;
-        label = ruleGlyph(r.type);
-        if (r.type == RuleType::Fix) label = "F";
-        float tw = std::max(16.0f, textWidth(label, 11, Weight::Bold) + 6);
-        Rectangle box = {base.x - tw / 2 + k * (tw + 2), base.y - 8, tw, 16};
-        DrawRectangleRec(box, (int)i == focus ? Fade(col::highlight, 0.35f) : col::panel);
-        DrawRectangleLinesEx(box, 1, (int)i == focus ? hov : col::border);
-        textCentered(label, box, 11, col::text, Weight::Bold);
-        m_ruleRects.push_back({(int)i, box});
-        // the other things of a two-part rule get the same mark, so you can see what goes with what
-        for (size_t j = 1; j < r.refs.size(); j++) {
-            SketchEntity ej;
-            if (!find(r.refs[j], ej) || ej.ref.kind == RefKind::AxisX || ej.ref.kind == RefKind::AxisY) continue;
-            if (r.type == RuleType::Symmetric && j == 2) continue;
-            Vector2 b2 = centreOf(ej);
-            if (ej.ref.kind == RefKind::Point || ej.ref.kind == RefKind::Origin) b2 = Vector2Add(b2, {10, -14});
-            else if (ej.ref.kind == RefKind::Line) {
-                Vector2 sa = scr(ej.a), sb = scr(ej.b), d = Vector2Subtract(sb, sa);
-                float l = Vector2Length(d);
-                if (l > 1e-3f) b2 = Vector2Add(b2, {d.y / l * 13, -d.x / l * 13});
+        for (size_t j = 0; j < r.refs.size(); j++) {  // on each of its things, so you can see what goes with what
+            SketchEntity e;
+            if ((r.type == RuleType::Symmetric && j == 2) || !find(r.refs[j], e) || e.ref.kind == RefKind::AxisX || e.ref.kind == RefKind::AxisY) continue;
+            Vector2 base = centreOf(e);
+            if (e.ref.kind == RefKind::Line) {
+                Vector2 v = Vector2Subtract(scr(e.b), scr(e.a));
+                float l = Vector2Length(v);
+                if (l < 14) continue;  // no room beside it
+                float out = e.ref.shape == m_selectedShape ? 25.0f : 13.0f;  // the picked shape has its line numbers in the middle
+                base = Vector2Add(base, {v.y / l * out, -v.x / l * out});
+            } else {
+                base = Vector2Add(base, {11, -13});
             }
-            std::pair<int, int> c2 = {(int)std::round(b2.x / 12), (int)std::round(b2.y / 12)};
-            int k2 = stack[c2]++;
-            Rectangle b = {b2.x - tw / 2 + k2 * (tw + 2), b2.y - 8, tw, 16};
-            DrawRectangleRec(b, (int)i == focus ? Fade(col::highlight, 0.35f) : col::panel);
-            DrawRectangleLinesEx(b, 1, (int)i == focus ? hov : col::border);
-            textCentered(label, b, 11, col::text, Weight::Bold);
-            m_ruleRects.push_back({(int)i, b});
+            int k = stack[{(int)std::round(base.x / 12), (int)std::round(base.y / 12)}]++;
+            Rectangle box = {std::round(base.x - 8 + k * 18), std::round(base.y - 8), 16, 16};  // whole pixels: thin lines stay sharp
+            DrawRectangleRec(box, lit ? Fade(col::highlight, 0.35f) : Fade(col::panel, 0.85f));
+            if (lit) DrawRectangleLinesEx(box, 1, hov);
+            ruleMark(r.type, {box.x + 2, box.y + 2, 12, 12}, lit ? hov : col::text);
+            m_ruleRects.push_back({i, box});
+        }
+    }
+    for (const auto& [i, r] : dims) {
+        Rectangle box = dimension(about(r), r, i == focus ? hov : r.driven ? Fade(col::dimension, 0.65f) : col::dimension, i == focus, false);
+        if (box.width > 0) m_ruleRects.push_back({i, box});
+    }
+    // the one being typed in: a box where its number is
+    int own = -1, con = -1;
+    for (const auto& [i, r] : dims) {
+        bool typing = i < kOwn ? m_focusField == 900 + i
+                               : ownRule(sk, i, own, con) && sk.shapes[own].id == m_selectedShape && sk.shapes[own].cons[con].type == ConstraintType::Length && m_focusField == 600 + sk.shapes[own].cons[con].seg;
+        if (!typing) continue;
+        for (const auto& [k, at] : m_ruleRects) {
+            if (k != i) continue;
+            float w = std::max(92.0f, textWidth(m_fieldBuf, 14) + 46);
+            valueBox({at.x + at.width / 2 - w / 2, at.y + at.height / 2 - 13, w, 26}, m_fieldBuf, r.type == RuleType::Angle ? "\xC2\xB0" : "mm", true, m_fieldFresh);
+        }
+    }
+    // the dimension being placed follows the mouse
+    if (m_tool == SketchTool::Rule && m_ruleKind == RkDimension && !m_rulePicks.empty() && m_mouseOnPlane && mouseInViewport()) {
+        std::vector<SketchRef> picks = m_rulePicks;
+        bool more = m_ruleHoverOk && picks.size() < 2 && !(picks[0] == m_ruleHover);
+        SketchRule r;
+        if (more) {
+            picks.push_back(m_ruleHover);
+            if (resolveRule(m_ruleKind, picks, sk, r) < 0) picks.pop_back();
+        }
+        if (resolveRule(m_ruleKind, picks, sk, r) > 0) {
+            Feature f = about(r);
+            placeDimension(f, r, m_mouseRaw2D);
+            dimension(f, r, Fade(col::dimension, 0.85f), false, true);
         }
     }
 }
@@ -550,12 +765,9 @@ void App::rulePanel(Feature* sk) {
         panelText(ruleHint(), col::text);
         m_panelY += 4;
     }
-    const SketchFreedom& fr = freedom(*sk);
-    bool any = !sk->rules.empty();
-    for (const Shape& s : sk->shapes) any |= !s.cons.empty();
-    if (fr.valid && (any || m_tool == SketchTool::Rule)) {
-        std::string t = fr.dof == 0 ? "Fully constrained: nothing can move." :
-                        std::to_string(fr.dof) + (fr.dof == 1 ? " degree" : " degrees") + " of freedom left (blue shapes can still move).";
+    if (const SketchFreedom& fr = freedom(*sk); fr.valid && !sk->shapes.empty()) {
+        std::string t = fr.dof == 0 ? "Fully constrained: nothing can move" :
+                        "Under-constrained: " + std::to_string(fr.dof) + (fr.dof == 1 ? " thing" : " things") + " can still change (what is blue)";
         panelText(t.c_str(), fr.dof == 0 ? col::ok : col::subtle);
     }
     if (sk->rules.empty()) {
@@ -564,7 +776,8 @@ void App::rulePanel(Feature* sk) {
     }
     panelText("Rules (click a mark in the sketch, Del removes it):", col::subtle);
     int shown = 0;
-    for (size_t i = 0; i < sk->rules.size() && shown < 40; i++, shown++) {
+    for (size_t i = 0; i < sk->rules.size(); i++, shown++) {
+        if (shown >= 40 && m_focusField != 900 + (int)i) continue;  // (the one being typed in needs its box)
         SketchRule& r = sk->rules[i];
         std::string words = ruleName(r.type);
         if (r.type == RuleType::Distance && r.refs.size() == 1) words = "Length";
@@ -577,7 +790,11 @@ void App::rulePanel(Feature* sk) {
         if (hover && !sel) DrawRectangleRec(row, Fade(col::hover, 0.6f));
         if (hover) m_hoverRule = (int)i;
         Rectangle xr = {m_panelX + m_panelW - 20, m_panelY, 20, 24};
-        if (ruleHasValue(r.type)) {
+        if (r.driven) {
+            std::string v = "(" + num(r.value) + ")";
+            text(words.size() > 34 ? words.substr(0, 32) + "..." : words, m_panelX, m_panelY + 5, 12, col::text);
+            text(v, m_panelX + m_panelW - 30 - textWidth(v, 13), m_panelY + 5, 13, col::subtle);
+        } else if (ruleHasValue(r.type)) {
             // name on the left, value (a number or a formula) on the right, x to delete
             float fieldW = 92;
             std::string shortWords = words.size() > 34 ? words.substr(0, 32) + "..." : words;

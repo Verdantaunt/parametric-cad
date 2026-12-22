@@ -17,6 +17,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "SketchSolver.h"
+#include "SketchSnap.h"
 #include "Components.h"
 #include "Library.h"
 #include "Note.h"
@@ -102,9 +103,17 @@ struct CmdEntry {
 
 // The sketch rule tools (AppRules.cpp)
 enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicular, RkHorizVert, RkEqual,
-                RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCount };
+                RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCollinear, RkCount };
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre };
+
+// What of a sketch is under the mouse: a point, a line or circle, or a shape as a whole (its inside).
+struct SketchPart {
+    enum What { None, Point, Edge, Whole };
+    int       shape = -1;
+    int       what = None;
+    SketchRef ref{};
+};
 
 std::string fmt(float v);  // a number as it is shown: at most two decimals (AppDraw.cpp)
 
@@ -193,7 +202,6 @@ private:
     Vector2 sketchPoint();  // where the next point would go (snap + typed length)
     float   pendingBulge(Vector2 p) const;  // arc for the next segment of the line/arc chain
     Polygon2 chainPreview(Vector2 p) const; // the chain so far plus the segment to p
-    Vector2 snap(Vector2 raw, bool& snapped) const;
     int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
     void    deleteSelectedShape();
     Feature* currentSketch();
@@ -306,7 +314,7 @@ private:
     std::string m_dropKey;              // the row whose list is open (menu 98, picks 8000 and up)
     std::string m_dropShut;             // ...or was closed by this click, so the same click doesn't open it again
     bool m_dialogBesideCube = false;    // a tall dialog goes up beside the view cube
-    bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true;  // the sketch palette
+    bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true, m_showConstruction = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
 
@@ -413,7 +421,6 @@ private:
     std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment
-    std::vector<SketchConstraint> m_lineCons;
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;
     int                  m_trimShape = -1;   // sketch Trim: shape under the mouse
@@ -476,8 +483,44 @@ private:
     bool                 m_dragging = false;
     bool                 m_dragMoved = false;
     Vector2              m_dragLast{};
-    int                  m_dragPoint = -1;                  // dragging one corner/end of the selected line (index), -1 = the whole shape
-    std::vector<std::pair<int, int>> m_dragFollow;          // ends of other lines sitting on what is dragged: they come along
+
+    // Sketching like Fusion (AppSketch.cpp): snapping, lining up, and dragging parts of shapes
+    LineAim              m_aim;                             // where the next point goes, and what ties it there
+    std::vector<SnapHit> m_snapHits;                        // what the points put down so far were snapped to
+    std::vector<SketchRule> m_newRules;                     // rules the shape being drawn gets (its id is kNewShape until then)
+    std::vector<SketchRef>  m_aimNear;                      // lines pointed at lately: the new one can be parallel or square to them
+    bool                 m_newConstruction = false;         // new shapes are construction lines
+    bool                 m_slice = false;                   // the part is cut open at the sketch
+    bool                 m_arcHold = false;                 // line tool: pressed on the last point
+    Vector2              m_arcHoldFrom{};
+    SketchPart           m_hoverPart, m_dragPart;
+    std::vector<Shape>   m_dragWas;                         // the shapes as they were when the drag began
+    std::set<int>        m_dragSkip;                        // what moves along is nothing to snap to
+    Vector2              m_dragFrom{}, m_dragMouse{};
+    SnapHit              m_dragHit;
+    double               m_partClickTime = -1;              // for a double click on a line
+    Vector2              m_partClickAt{};
+    float                gridStep() const;
+    bool                 sketchDraws() const;
+    SnapOptions          snapOptions(const Feature& sk, Vector2 raw, float tol) const;
+    void                 updateAim(const Feature& sk, Vector2 raw);
+    void                 keepHit();
+    void                 clearAids();
+    int                  addDrawn(Shape s);
+    void                 undoChainPoint();
+    void                 updateArcHold();
+    bool                 turnedRect(Vector2 q[4]) const;     // the rectangle by three points, as it would be now
+    float                m_arcTurn = 0;                     // arc round a centre: how far round (radians)
+    void                 followArc();
+    bool                 centreArc(Vector2& end, float& bulge) const;
+    SketchPart           pickSketchPart(const Feature& sk) const;
+    void                 beginSketchDrag(const Feature& sk, const SketchPart& part);
+    void                 updateSketchDrag();
+    void                 endSketchDrag();
+    void                 ruleMark(RuleType t, Rectangle r, Color c) const;
+    void                 drawAim(const Feature& sk, Vector2 at) const;
+    void                 drawSketchDrag(const Feature& sk) const;
+    bool                 sectionOn() const { return m_section || (m_slice && m_mode == Mode::Sketch); }
 
     // measure
     std::vector<Vector3> m_measurePts;
@@ -709,8 +752,19 @@ private:
     void                   drawRuleOverlay(const Feature& sk) const;
     void                   rulePanel(Feature* sk);
     const SketchFreedom&   freedom(const Feature& sk) const;
-    void                   autoCoincide(Feature& sk, int shapeId);
-    bool                   dragWithRules(Feature& sk, int shapeId, int point, Vector2 target);
+    int                    m_labelDrag = -1;       // the dimension number that is pressed (a drag moves it, a click edits it)
+    bool                   m_labelMoved = false;
+    Vector2                m_labelMouse{};
+    int                    m_editRule = -1;        // the dimension being typed in, and what it was before
+    SketchRule             m_editRuleWas;
+    std::vector<Shape>     m_editShapesWas;
+    void                   updateLabelDrag();
+    void                   updateRuleEdit();
+    void                   focusRule(int index);
+    void                   placeRule(SketchRule r, Vector2 mouse, bool atMouse);
+    void                   applyRule(SketchRule r);
+    float*                 sizeRule(Shape& s, RuleType t, SketchRef ref);  // the dimension that decides this size of a shape
+    void                   ruleMenuPick(int id);
     const char*            ruleHint() const;
 
     // Command search and the undo list (AppCommands.cpp)

@@ -266,6 +266,7 @@ struct Work {
     const Feature*            sk = nullptr;
     std::map<int, int>        byId;    // shape id -> index in shapes
     std::vector<std::vector<double>> P;  // per shape, all params
+    std::vector<std::vector<double>> stored;  // ...and what they were before solving
     struct Var { int shape, param; };
     std::vector<Var>          vars;
 
@@ -323,6 +324,7 @@ void loadWork(Work& w, const Feature& sk) {
         w.P[i].resize(n);
         for (int k = 0; k < n; k++) w.P[i][k] = paramValue(s, k);
     }
+    w.stored = w.P;
 }
 
 bool isPointRef(const SketchRef& r) { return r.kind == RefKind::Point || r.kind == RefKind::Origin || r.kind == RefKind::Circle; }
@@ -333,6 +335,32 @@ double wrapPi(double a) {
     while (a > 3.14159265358979323846) a -= 2 * 3.14159265358979323846;
     while (a < -3.14159265358979323846) a += 2 * 3.14159265358979323846;
     return a;
+}
+
+// Where a line and a circle that should be tangent already meet at an end of the line, or two arcs at their ends:
+// there the usual "distance = radius" is at its greatest and has no slope, so the solver can't use it. Which
+// ends meet is read from the sketch as it was before solving, so it doesn't change on the way.
+// Returns the point (as the solver has it now) in `out`.
+bool sharedEnd(const Work& w, const SketchRef& r, const SketchRef& other, V2& out) {
+    auto ends = [&](const std::vector<std::vector<double>>& P, const SketchRef& f, V2* e) {
+        int i;
+        const Shape* s = w.shape(f.shape, i);
+        if (!s || !(f.kind == RefKind::Line || (f.kind == RefKind::Circle && s->type == ShapeType::Polyline))) return false;
+        return lineOf(*s, P[i].data(), f.index, e[0], e[1]);
+    };
+    V2 e[2], o[2], now[2], c;
+    double rad;
+    int i;
+    if (!ends(w.stored, r, e) || !ends(w.P, r, now)) return false;
+    bool arc = ends(w.stored, other, o);
+    const Shape* s = w.shape(other.shape, i);
+    if (!arc && !(s && circleOf(*s, w.stored[i].data(), other.index, c, rad))) return false;
+    for (int k = 0; k < 2; k++)
+        if (arc ? len(e[k] - o[0]) < 1e-3 || len(e[k] - o[1]) < 1e-3 : std::fabs(len(e[k] - c) - rad) < 1e-3) {
+            out = now[k];
+            return true;
+        }
+    return false;
 }
 
 // The residuals of one rule, appended to out. Missing geometry gives no residuals.
@@ -375,7 +403,13 @@ void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out)
         break;
     case RuleType::Tangent:
         if (n != 2) break;
-        if (isLineRef(R[0]) && w.line(R[0], a, b) && w.circle(R[1], c, rad))
+        if (R[0].kind == RefKind::Line && w.line(R[0], a, b) && w.circle(R[1], c, rad) && sharedEnd(w, R[0], R[1], p))
+            out.push_back(dot(unit(b - a), c - p));
+        else if (R[1].kind == RefKind::Line && w.line(R[1], a, b) && w.circle(R[0], c, rad) && sharedEnd(w, R[1], R[0], p))
+            out.push_back(dot(unit(b - a), c - p));
+        else if (w.circle(R[0], c, rad) && w.circle(R[1], c2, rad2) && sharedEnd(w, R[0], R[1], p))
+            out.push_back(cross(unit(c - p), c2 - p));
+        else if (isLineRef(R[0]) && w.line(R[0], a, b) && w.circle(R[1], c, rad))
             out.push_back(cross(unit(b - a), c - a) * (r.flag < 0 ? -1 : 1) - rad);
         else if (isLineRef(R[1]) && w.line(R[1], a, b) && w.circle(R[0], c, rad))
             out.push_back(cross(unit(b - a), c - a) * (r.flag < 0 ? -1 : 1) - rad);
@@ -420,9 +454,16 @@ void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out)
         if (n == 2 && w.line(R[0], a, b) && w.line(R[1], a2, b2)) {
             V2 u = b - a, v = b2 - a2;
             double ang = std::atan2(cross(u, v), dot(u, v));
-            double want = r.value * kDeg * (r.flag < 0 ? -1 : 1);
+            double want = (std::abs(r.flag) == 2 ? 180.0 - r.value : r.value) * kDeg * (r.flag < 0 ? -1 : 1);
             double scale = std::max(1.0, (len(u) + len(v)) / 2);
             out.push_back(wrapPi(ang - want) * scale);
+        }
+        break;
+    case RuleType::Collinear:
+        if (n == 2 && w.line(R[0], a, b) && w.line(R[1], a2, b2)) {
+            V2 u = unit(b - a);
+            out.push_back(cross(u, a2 - a));
+            out.push_back(cross(u, b2 - a));
         }
         break;
     case RuleType::Diameter:
@@ -495,7 +536,8 @@ void consResiduals(const Shape& s, const double* P, std::vector<double>& out) {
 void allResiduals(const Work& w, const std::set<int>* onlyShapes, std::vector<double>& out) {
     out.clear();
     const Feature& sk = *w.sk;
-    for (const SketchRule& r : sk.rules) ruleResiduals(w, r, out);
+    for (const SketchRule& r : sk.rules)
+        if (!r.driven) ruleResiduals(w, r, out);
     for (size_t i = 0; i < sk.shapes.size(); i++) {
         const Shape& s = sk.shapes[i];
         if (s.cons.empty() || (onlyShapes && !onlyShapes->count(s.id))) continue;
@@ -539,58 +581,81 @@ bool solveSpd(std::vector<double>& A, std::vector<double>& b, int n) {
     return true;
 }
 
+// How hard a pull pulls compared to a rule (1).
+const double kPull = 0.1, kWeakPull = 0.01;
+
+// Everything the search brings to 0: the rules (the first `hard` numbers), then the pulls.
+size_t withPulls(const Work& w, const std::set<int>* only, const std::vector<SketchPull>& pulls, std::vector<double>& r) {
+    allResiduals(w, only, r);
+    size_t hard = r.size();
+    for (const SketchPull& p : pulls) {
+        double k = p.weak ? kWeakPull : kPull;
+        V2 q;
+        double rad;
+        if (p.ref.kind == RefKind::Circle) {
+            if (w.circle(p.ref, q, rad)) r.push_back(k * (len(V2{p.to.x, p.to.y} - q) - rad));
+        } else if (w.point(p.ref, q)) {
+            r.push_back(k * (q.x - p.to.x));
+            r.push_back(k * (q.y - p.to.y));
+        }
+    }
+    return hard;
+}
+
 // Numeric Jacobian of the residuals over the vars (m x n, row major), at x.
-void jacobian(Work& w, const std::set<int>* only, std::vector<double> x, const std::vector<double>& r0,
+void jacobian(Work& w, const std::set<int>* only, const std::vector<SketchPull>& pulls, std::vector<double> x, size_t m,
               std::vector<double>& J) {
-    size_t m = r0.size(), n = x.size();
+    size_t n = x.size();
     J.assign(m * n, 0.0);
-    std::vector<double> r;
+    std::vector<double> lo, hi;
     for (size_t k = 0; k < n; k++) {
-        double h = 1e-6 * std::max(1.0, std::fabs(x[k]));
-        double old = x[k];
+        double h = 1e-6 * std::max(1.0, std::fabs(x[k])), old = x[k];
         x[k] = old + h;
         w.set(x);
-        allResiduals(w, only, r);
+        withPulls(w, only, pulls, hi);
+        x[k] = old - h;
+        w.set(x);
+        withPulls(w, only, pulls, lo);
         x[k] = old;
-        if (r.size() != m) continue;
-        for (size_t i = 0; i < m; i++) J[i * n + k] = (r[i] - r0[i]) / h;
+        if (lo.size() != m || hi.size() != m) continue;
+        for (size_t i = 0; i < m; i++) J[i * n + k] = (hi[i] - lo[i]) / (2 * h);
     }
     w.set(x);
 }
 
-// Levenberg-Marquardt: minimise |r|^2 (+ the drag pull). Every step also pays mu |step|^2 (a "proximal" step),
+double worstOf(const std::vector<double>& r, size_t hard) {
+    double worst = 0;
+    for (size_t i = 0; i < hard; i++) worst = std::max(worst, std::fabs(r[i]));
+    return worst;
+}
+
+// Levenberg-Marquardt: minimise |r|^2, pulls included. Every step also pays mu |step|^2 (a "proximal" step),
 // which picks the smallest move among the many that fix the residuals: shapes the rules don't need to move stay
-// put, and slopes that are only measured approximately can't send a point flying. Returns the largest residual.
-double minimise(Work& w, const std::set<int>* only, std::vector<double>& x, double mu, int dragVar, V2 dragTo,
+// put, and slopes that are only measured approximately can't send a point flying. Returns the largest residual
+// of the rules.
+double minimise(Work& w, const std::set<int>* only, const std::vector<SketchPull>& pulls, std::vector<double>& x, double mu,
                 int iterations) {
-    std::vector<double> x0 = x;
     size_t n = x.size();
-    const double dragW = 0.1;
-    auto cost = [&](const std::vector<double>& xx, std::vector<double>& r) {
+    std::vector<double> r, J, rTry;
+    size_t hard = 0;
+    auto cost = [&](const std::vector<double>& xx, const std::vector<double>& from, std::vector<double>& res) {
         w.set(xx);
-        allResiduals(w, only, r);
+        hard = withPulls(w, only, pulls, res);
         double c = 0;
-        for (double v : r) c += v * v;
-        for (size_t k = 0; k < n; k++) c += mu * (xx[k] - x0[k]) * (xx[k] - x0[k]);
-        if (dragVar >= 0) {
-            double dx = xx[dragVar] - dragTo.x, dy = xx[dragVar + 1] - dragTo.y;
-            c += dragW * dragW * (dx * dx + dy * dy);
-        }
+        for (double v : res) c += v * v;
+        for (size_t k = 0; k < n; k++) c += mu * (xx[k] - from[k]) * (xx[k] - from[k]);
         return c;
     };
-    std::vector<double> r, J, rTry;
-    double c = cost(x, r);
+    double c = cost(x, x, r);
     double lambda = 1e-3;
     for (int it = 0; it < iterations; it++) {
-        double worst = 0;
-        for (double v : r) worst = std::max(worst, std::fabs(v));
-        bool dragDone = dragVar < 0 || (std::fabs(x[dragVar] - dragTo.x) < 1e-7 && std::fabs(x[dragVar + 1] - dragTo.y) < 1e-7);
-        if (worst < 1e-9 && dragDone) break;
-        x0 = x;  // each step starts from where the last one ended
-        c = cost(x, r);
-        jacobian(w, only, x, r, J);
+        if (worstOf(r, r.size()) < 1e-9) break;
+        std::vector<double> x0 = x;  // each step starts from where the last one ended
+        c = cost(x, x0, r);
+        double before = c;
         size_t m = r.size();
-        // normal equations: (J'J + mu I + drag) d = -(J'r + mu (x - x0) + drag)
+        jacobian(w, only, pulls, x, m, J);
+        // normal equations: (J'J + mu I) d = -J'r
         std::vector<double> A(n * n, 0.0), g(n, 0.0);
         for (size_t i = 0; i < m; i++) {
             const double* row = &J[i * n];
@@ -600,14 +665,7 @@ double minimise(Work& w, const std::set<int>* only, std::vector<double>& x, doub
                 for (size_t b = 0; b < n; b++) A[a * n + b] += row[a] * row[b];
             }
         }
-        for (size_t k = 0; k < n; k++) { A[k * n + k] += mu; g[k] += mu * (x[k] - x0[k]); }
-        if (dragVar >= 0) {
-            for (int k = 0; k < 2; k++) {
-                int v = dragVar + k;
-                A[v * n + v] += dragW * dragW;
-                g[v] += dragW * dragW * (x[v] - (k == 0 ? dragTo.x : dragTo.y));
-            }
-        }
+        for (size_t k = 0; k < n; k++) A[k * n + k] += mu;
         bool improved = false;
         for (int tries = 0; tries < 12; tries++) {
             std::vector<double> M = A, d(n);
@@ -615,7 +673,7 @@ double minimise(Work& w, const std::set<int>* only, std::vector<double>& x, doub
             if (!solveSpd(M, d, (int)n)) { lambda *= 10; continue; }
             std::vector<double> xt = x;
             for (size_t k = 0; k < n; k++) xt[k] += d[k];
-            double ct = cost(xt, rTry);
+            double ct = cost(xt, x0, rTry);
             if (ct < c) {
                 x = xt; r = rTry; c = ct;
                 lambda = std::max(1e-12, lambda / 10);
@@ -625,12 +683,12 @@ double minimise(Work& w, const std::set<int>* only, std::vector<double>& x, doub
             lambda *= 10;
         }
         if (!improved) break;
+        // pulled as far as the rules let it: the rest is polishing
+        if (!pulls.empty() && worstOf(r, hard) < 1e-4 && before - c < 1e-10 * (1 + before)) break;
     }
     w.set(x);
-    allResiduals(w, only, r);
-    double worst = 0;
-    for (double v : r) worst = std::max(worst, std::fabs(v));
-    return worst;
+    hard = withPulls(w, only, pulls, r);
+    return worstOf(r, hard);
 }
 
 // Which params of which shapes a set of refs touches (for picking the solver's variables).
@@ -656,20 +714,28 @@ void touch(const Work& w, const SketchRef& r, std::set<std::pair<int, int>>& out
 // Public
 // ---------------------------------------------------------------------------
 bool solveSketchRules(Feature& sk, int dragShape, int dragPoint, Vector2 dragTo) {
-    if (sk.rules.empty() && dragShape < 0) return true;
+    std::vector<SketchPull> pulls;
+    if (dragShape >= 0) pulls.push_back({{dragShape, RefKind::Point, dragPoint}, dragTo});
+    return solveSketchRules(sk, pulls);
+}
+
+bool solveSketchRules(Feature& sk, const std::vector<SketchPull>& pulls) {
+    if (sk.rules.empty() && pulls.empty()) return true;
     Work w;
     loadWork(w, sk);
     // the variables: params the rules (and the involved shapes' own rules) reach
     std::set<std::pair<int, int>> want;
     std::set<int> involved;
-    for (const SketchRule& r : sk.rules)
+    for (const SketchRule& r : sk.rules) {
+        if (r.driven) continue;
         for (const SketchRef& ref : r.refs) {
             touch(w, ref, want);
             if (ref.kind == RefKind::Point || ref.kind == RefKind::Line || ref.kind == RefKind::Circle) involved.insert(ref.shape);
         }
-    if (dragShape >= 0) {
-        touch(w, {dragShape, RefKind::Point, dragPoint}, want);
-        involved.insert(dragShape);
+    }
+    for (const SketchPull& p : pulls) {
+        touch(w, p.ref, want);
+        involved.insert(p.ref.shape);
     }
     for (size_t i = 0; i < sk.shapes.size(); i++) {
         const Shape& s = sk.shapes[i];
@@ -687,43 +753,15 @@ bool solveSketchRules(Feature& sk, int dragShape, int dragPoint, Vector2 dragTo)
         if (paramMovable(sk.shapes[i], k)) w.vars.push_back({i, k});
     if (w.vars.empty()) return true;
 
-    int dragVar = -1;
-    V2 target = {dragTo.x, dragTo.y};
-    if (dragShape >= 0) {
-        // drag a point: shapes other than polylines move as a whole when their key point is pulled,
-        // so pull the point through its own params with a small helper: find which vars it depends on
-        int si;
-        const Shape* s = w.shape(dragShape, si);
-        if (s && s->type == ShapeType::Polyline) {
-            for (size_t k = 0; k < w.vars.size(); k++)
-                if (w.vars[k].shape == si && w.vars[k].param == 2 * dragPoint) {
-                    if (k + 1 < w.vars.size() && w.vars[k + 1].param == 2 * dragPoint + 1) dragVar = (int)k;
-                    break;
-                }
-        } else if (s) {
-            // move the whole shape's position by the offset of its key point (sizes stay)
-            V2 now;
-            keyPoint(*s, w.P[si].data(), dragPoint, now);
-            V2 shift = target - now;
-            for (size_t k = 0; k < w.vars.size(); k++)
-                if (w.vars[k].shape == si && w.vars[k].param < 2) {
-                    if (w.vars[k].param == 0 && k + 1 < w.vars.size() && w.vars[k + 1].param == 1) {
-                        dragVar = (int)k;
-                        target = {w.P[si][0] + shift.x, w.P[si][1] + shift.y};
-                    }
-                    break;
-                }
-        }
+    if (pulls.empty()) {  // nothing changed since it was solved last (as far as stored numbers can tell)?
+        std::vector<double> r;
+        allResiduals(w, &involved, r);
+        if (worstOf(r, r.size()) < 1e-5) return true;
     }
 
     std::vector<double> x = w.get();
-    double worst;
-    if (dragVar >= 0) {
-        minimise(w, &involved, x, 1e-3, dragVar, target, 40);
-        worst = minimise(w, &involved, x, 1e-3, -1, {}, 60);  // then make the rules exact again
-    } else {
-        worst = minimise(w, &involved, x, 1e-3, -1, {}, 80);
-    }
+    if (!pulls.empty()) minimise(w, &involved, pulls, x, 1e-3, 40);
+    double worst = minimise(w, &involved, {}, x, 1e-3, pulls.empty() ? 80 : 60);  // (after a pull: make the rules exact again)
     // write back
     for (size_t k = 0; k < w.vars.size(); k++) {
         std::string key;
@@ -756,15 +794,24 @@ SketchFreedom sketchFreedom(const Feature& sk) {
     if (n > 400) return out;  // too big to check every frame
     out.valid = true;
     std::vector<double> x = w.get(), r, J;
+    // The stored numbers are rounded, so two rules that say the same don't quite agree. Solve that away first.
+    if (n && n <= 150) {
+        std::vector<double> was = x;
+        if (minimise(w, nullptr, {}, x, 1e-3, 4) > 1e-3) { x = was; w.set(x); }  // rules that can't be met: as it is
+    }
     allResiduals(w, nullptr, r);
     size_t m = r.size();
-    jacobian(w, nullptr, x, r, J);
+    jacobian(w, nullptr, {}, x, m, J);
+    for (size_t i = 0; i < m; i++) {  // every rule counts the same, whatever it is measured in
+        double most = 0;
+        for (size_t k = 0; k < n; k++) most = std::max(most, std::fabs(J[i * n + k]));
+        if (most > 1e-9)
+            for (size_t k = 0; k < n; k++) J[i * n + k] /= most;
+    }
     // reduced row echelon form of J, to find the free directions
     std::vector<int> pivotCol;
     size_t row = 0;
-    double scale = 0;
-    for (double v : J) scale = std::max(scale, std::fabs(v));
-    double tol = std::max(1e-9, scale * 1e-6);
+    const double tol = 1e-6;
     std::vector<char> isPivot(n, 0);
     for (size_t c = 0; c < n && row < m; c++) {
         size_t piv = row;
@@ -909,6 +956,7 @@ const char* ruleName(RuleType t) {
     case RuleType::Angle:         return "Angle";
     case RuleType::Diameter:      return "Diameter";
     case RuleType::Radius:        return "Radius";
+    case RuleType::Collinear:     return "Collinear";
     }
     return "Rule";
 }
@@ -953,6 +1001,7 @@ bool ruleAccepts(RuleType t, const std::vector<SketchRef>& R) {
     case RuleType::Parallel:
     case RuleType::Perpendicular: return n == 2 && L(0) && L(1) && !(R[0] == R[1]);
     case RuleType::Tangent:       return n == 2 && ((L(0) && C(1)) || (C(0) && L(1)) || (C(0) && C(1) && !(R[0] == R[1])));
+    case RuleType::Collinear:     return n == 2 && L(0) && L(1) && !(R[0] == R[1]);
     case RuleType::Equal:         return n == 2 && ((L(0) && L(1)) || (C(0) && C(1))) && !(R[0] == R[1]);
     case RuleType::Symmetric:     return n == 3 && P(0) && P(1) && L(2) && !(R[0] == R[1]);
     case RuleType::Fix:           return n == 1 && R[0].kind == RefKind::Point;
@@ -995,4 +1044,53 @@ void dropRulesFor(Feature& sk, int shapeId) {
                        return false;
                    }),
                    sk.rules.end());
+}
+
+float ruleShown(const Feature& sk, const SketchRule& r) {
+    float m = std::fabs(ruleMeasure(sk, r));
+    return r.type == RuleType::Angle && std::abs(r.flag) == 2 ? 180.0f - m : m;
+}
+
+void measureDriven(Feature& sk) {
+    for (SketchRule& r : sk.rules)
+        if (r.driven) r.value = std::round(ruleShown(sk, r) * 1000) / 1000;
+}
+
+void orientRule(const Feature& sk, SketchRule& r) {
+    if (ruleHasValue(r.type)) {
+        int way = ruleMeasure(sk, r) < 0 ? -1 : 1;
+        r.flag = r.type == RuleType::Angle && std::abs(r.flag) == 2 ? 2 * way : way;
+    }
+    if (r.type != RuleType::Tangent || r.refs.size() != 2) return;
+    Work w;
+    loadWork(w, sk);
+    V2 a, b, c, c2;
+    double rad, rad2;
+    const SketchRef& l = isLineRef(r.refs[0]) ? r.refs[0] : r.refs[1];
+    const SketchRef& ci = isLineRef(r.refs[0]) ? r.refs[1] : r.refs[0];
+    if (isLineRef(l) && w.line(l, a, b) && w.circle(ci, c, rad)) r.flag = cross(b - a, c - a) < 0 ? -1 : 1;
+    else if (w.circle(r.refs[0], c, rad) && w.circle(r.refs[1], c2, rad2)) r.flag = len(c - c2) < std::max(rad, rad2) ? 1 : 0;  // one inside the other
+}
+
+RuleFit addSketchRule(Feature& sk, SketchRule rule) {
+    for (const SketchRule& r : sk.rules) {
+        bool same = r.type == rule.type && r.refs.size() == rule.refs.size() && !r.driven;
+        for (size_t i = 0; same && i < r.refs.size(); i++) {
+            bool found = false;
+            for (const SketchRef& f : rule.refs) found = found || f == r.refs[i];
+            same = found;
+        }
+        if (same) return RuleFit::Redundant;
+    }
+    orientRule(sk, rule);
+    SketchFreedom before = sketchFreedom(sk);
+    Feature test = sk;
+    test.rules.push_back(rule);
+    if (!solveSketchRules(test)) return RuleFit::Conflict;
+    if (before.valid) {
+        SketchFreedom after = sketchFreedom(test);
+        if (after.valid && after.dof >= before.dof) return RuleFit::Redundant;
+    }
+    sk = std::move(test);
+    return RuleFit::Good;
 }

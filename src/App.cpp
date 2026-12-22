@@ -671,6 +671,7 @@ void App::loadSettings() {
         else if (key == "sketchpoints") m_showPoints = v != 0;
         else if (key == "sketchdims") m_showDims = v != 0;
         else if (key == "sketchrules") m_showRules = v != 0;
+        else if (key == "sketchhelpers") m_showConstruction = v != 0;
         else if (key == "ortho") m_orbit.setOrtho(v != 0);
         else if (key == "orbit") m_orbit.orbitSpeed = std::clamp(v, 0.1f, 3.0f);
         else if (key == "zoominvert") m_orbit.invertZoom = v != 0;
@@ -697,6 +698,7 @@ void App::saveSettings() const {
         << "sketchpoints " << (m_showPoints ? 1 : 0) << "\n"
         << "sketchdims " << (m_showDims ? 1 : 0) << "\n"
         << "sketchrules " << (m_showRules ? 1 : 0) << "\n"
+        << "sketchhelpers " << (m_showConstruction ? 1 : 0) << "\n"
         << "ortho " << (m_orbit.ortho() ? 1 : 0) << "\n"
         << "orbit " << m_orbit.orbitSpeed << "\n"
         << "zoominvert " << (m_orbit.invertZoom ? 1 : 0) << "\n"
@@ -831,10 +833,10 @@ const std::vector<BodyStats>& App::stats() const {
 
 // What the mouse can hit: not hidden bodies, and not the half that the section view cuts away.
 PickFilter App::seenOnly() const {
-    if (m_hiddenBodies.empty() && !m_section) return {};
-    return [this, pl = sectionPlane()](int body, Vector3 p) {
+    if (m_hiddenBodies.empty() && !sectionOn()) return {};
+    return [this, on = sectionOn(), pl = sectionPlane()](int body, Vector3 p) {
         if (m_hiddenBodies.count(body)) return false;
-        return !m_section || p.x * pl.x + p.y * pl.y + p.z * pl.z <= pl.w + 1e-4f;
+        return !on || p.x * pl.x + p.y * pl.y + p.z * pl.z <= pl.w + 1e-4f;
     };
 }
 
@@ -2334,56 +2336,6 @@ void App::deleteFeature(int id) {
 // ---------------------------------------------------------------------------
 // Sketching
 // ---------------------------------------------------------------------------
-Vector2 App::snap(Vector2 raw, bool& snapped) const {
-    const Feature* sk = m_doc.find(m_sketchId);
-    float tol  = pixelSize() * 10.0f;
-    float best = tol;
-    Vector2 result = raw;
-    snapped = false;
-    auto consider = [&](Vector2 p) {
-        float d = Vector2Distance(raw, p);
-        if (d < best) { best = d; result = p; snapped = true; }
-    };
-    if (sk) {
-        for (const Shape& s : sk->shapes) {
-            if (m_dragging && m_dragPoint >= 0) {  // a point being dragged must not snap to itself
-                bool skip = s.id == m_selectedShape;
-                for (auto [id, i] : m_dragFollow) skip |= s.id == id;
-                if (skip) continue;
-            }
-            for (Vector2 p : shapeKeyPoints(s)) consider(p);
-            // middles of straight lines and of rectangle sides, and the four quarter points of circles
-            if (s.type == ShapeType::Polyline && !s.spline) {
-                size_t segs = shapeClosed(s) ? s.pts.size() : s.pts.size() - 1;
-                for (size_t k = 0; k < segs && s.pts.size() >= 2; k++)
-                    if (k >= s.bulges.size() || std::fabs(s.bulges[k]) < 1e-5f)
-                        consider(Vector2Scale(Vector2Add(s.pts[k], s.pts[(k + 1) % s.pts.size()]), 0.5f));
-            } else if (s.type == ShapeType::Rect && s.radius <= 0) {
-                consider({s.pos.x + s.w / 2, s.pos.y}); consider({s.pos.x + s.w / 2, s.pos.y + s.h});
-                consider({s.pos.x, s.pos.y + s.h / 2}); consider({s.pos.x + s.w, s.pos.y + s.h / 2});
-            } else if (s.type == ShapeType::Circle) {
-                float r = s.diameter / 2;
-                consider({s.pos.x + r, s.pos.y}); consider({s.pos.x - r, s.pos.y}); consider({s.pos.x, s.pos.y + r}); consider({s.pos.x, s.pos.y - r});
-            }
-        }
-        // Corners of the part that lie on this sketch's plane (handy on faces).
-        for (Vector3 v : m_build.vertices)
-            if (std::fabs(Vector3DotProduct(Vector3Subtract(v, sk->plane.origin), sk->plane.n)) < 0.01f)
-                consider(sk->plane.to2D(v));
-    }
-    for (Vector2 v : m_linePts) consider(v);
-    consider({0, 0});
-    if (sk && m_tool != SketchTool::Select)
-        for (Vector2 p : sketchCrossings(*sk)) consider(p);  // where shapes cross
-    if (!snapped && sk && m_tool != SketchTool::Select && !IsKeyDown(KEY_LEFT_ALT)) {
-        Vector2 on;
-        if (nearestOnCurve(*sk, raw, tol * 0.6f, on)) { result = on; snapped = true; }  // anywhere on a line or curve
-    }
-    if (snapped || !m_snapGrid || IsKeyDown(KEY_LEFT_ALT)) return result;
-    float step = pixelSize() > 0.5f ? 5.0f : (pixelSize() < 0.04f ? 0.5f : 1.0f);
-    return {std::round(raw.x / step) * step, std::round(raw.y / step) * step};
-}
-
 float App::pendingBulge(Vector2 p) const {
     if (m_tool != SketchTool::Arc || m_linePts.empty()) return 0.0f;
     if (m_arcPending) return threePointBulge(m_linePts.back(), m_arcEnd, p);
@@ -2419,11 +2371,6 @@ Vector2 App::sketchPoint() {
         bool hasAngle;
         float angle = typed(1, hasAngle);
         float side = d.y < 0 ? -1.0f : 1.0f;  // a typed angle is measured from flat, up or down as the mouse is
-        if (!m_snapped && !hasAngle) {
-            if (std::fabs(d.y) < std::fabs(d.x) * 0.07f) p.y = last.y;
-            else if (std::fabs(d.x) < std::fabs(d.y) * 0.07f) p.x = last.x;
-            d = Vector2Subtract(p, last);
-        }
         bool has;
         float len = typed(0, has);
         if (hasAngle) {
@@ -2440,21 +2387,17 @@ Vector2 App::sketchPoint() {
 void App::sketchCancel() {
     if (m_mode == Mode::Sketch && (m_tool == SketchTool::Line || m_tool == SketchTool::Arc || m_tool == SketchTool::Spline) && m_linePts.size() >= 2) {
         if (Feature* sk = currentSketch()) {
-            beginChange();
-            sk = currentSketch();
+            (void)sk;
             Shape s;
-            s.id  = sk->nextShapeId++;
             s.pts = m_linePts;
             s.spline = m_tool == SketchTool::Spline;
             s.bulges = m_lineBulges;
-            s.cons = m_lineCons;
-            sk->shapes.push_back(s);
-            if (!s.spline) autoCoincide(*sk, s.id);
+            addDrawn(s);
         }
     }
+    clearAids();
     m_linePts.clear();
     m_lineBulges.clear();
-    m_lineCons.clear();
     m_arcPending = false;
     m_started = false;
     m_c3Pts.clear();
@@ -2464,39 +2407,17 @@ void App::sketchCancel() {
 }
 
 void App::sketchClick() {
-    if (ruleMarkClick()) return;  // a rule's mark or a dimension number: select it
+    bool idle = m_tool == SketchTool::Select || (m_tool == SketchTool::Rule && m_rulePicks.empty());
+    if (idle && ruleMarkClick()) return;  // a rule's mark or a dimension number: select it
     m_selRule = -1;
     if (m_tool == SketchTool::Select) {
         Feature* sk = currentSketch();
-        m_selectedShape = (sk && m_mouseOnPlane) ? pickShape(*sk, m_mouseRaw2D) : -1;
+        SketchPart part = sk ? pickSketchPart(*sk) : SketchPart{};
+        m_selectedShape = part.shape;
         m_focusField = -1;
-        m_dragPoint = -1;
-        m_dragFollow.clear();
-        if (sk) {
-            // a corner or end of a line right under the mouse: drag just that point
-            Vector2 mouse = GetMousePosition();
-            float best = 9.0f;
-            for (const Shape& s : sk->shapes) {
-                if (s.type != ShapeType::Polyline) continue;
-                for (size_t i = 0; i < s.pts.size(); i++) {
-                    float d = Vector2Distance(ui::toScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
-                    if (d < best) { best = d; m_selectedShape = s.id; m_dragPoint = (int)i; }
-                }
-            }
-            // whatever is dragged, the ends of other lines touching it stay attached
-            std::vector<Vector2> moving;
-            for (const Shape& s : sk->shapes)
-                if (s.id == m_selectedShape && s.type == ShapeType::Polyline) {
-                    if (m_dragPoint >= 0) moving.push_back(s.pts[m_dragPoint]);
-                    else moving = s.pts;
-                }
-            for (const Shape& o : sk->shapes) {
-                if (o.id == m_selectedShape || o.type != ShapeType::Polyline) continue;
-                for (size_t i = 0; i < o.pts.size(); i++)
-                    for (Vector2 p : moving)
-                        if (Vector2Distance(o.pts[i], p) < 1e-3f) { m_dragFollow.push_back({o.id, (int)i}); break; }
-            }
-        }
+        bool again = GetTime() - m_partClickTime < 0.4 && Vector2Distance(GetMousePosition(), m_partClickAt) < 5;
+        m_partClickTime = again ? -1 : GetTime();
+        m_partClickAt = GetMousePosition();
         bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
         if (m_selectedShape < 0) {
             // empty space: drag a box over several shapes
@@ -2505,19 +2426,16 @@ void App::sketchClick() {
             m_boxStart = GetMousePosition();
             return;
         }
-        if (add) {  // Shift/Ctrl click: add to (or take out of) the group
+        if (again && !add) {  // double click: everything joined to it, as one group
+            for (int id : connectedShapes(*sk, m_selectedShape)) m_selShapes.insert(id);
+            message(m_selShapes.size() > 1 ? "The whole chain is selected: drag it to move all of it" : "The whole shape is selected: drag it to move it");
+        } else if (add) {  // Shift/Ctrl click: add to (or take out of) the group
             if (m_selShapes.empty() && m_selectedShape >= 0) m_selShapes.insert(m_selectedShape);
             else if (!m_selShapes.erase(m_selectedShape)) m_selShapes.insert(m_selectedShape);
-        } else if (!m_selShapes.count(m_selectedShape) || m_dragPoint >= 0) {
+        } else if (!m_selShapes.count(m_selectedShape)) {
             m_selShapes.clear();
         }
-        if (m_selectedShape >= 0) {
-            // Start dragging (undo is recorded once it actually moves).
-            m_dragging = true;
-            m_dragMoved = false;
-            m_dragLast = {std::round(m_mouseRaw2D.x), std::round(m_mouseRaw2D.y)};
-            if (IsKeyDown(KEY_LEFT_ALT)) m_dragLast = m_mouseRaw2D;
-        }
+        beginSketchDrag(*sk, part);  // (undo is recorded once it actually moves)
         return;
     }
     sketchCommit(false);
@@ -2605,7 +2523,12 @@ void App::startSketchMirror() {
 
 void App::toggleConstruction() {
     Feature* sk = currentSketch();
-    if (!sk || m_selectedShape < 0) { message("Select a shape first, then press X to make it a construction line"); return; }
+    if (!sk) return;
+    if (m_selectedShape < 0) {  // nothing picked: for what is drawn from now on
+        m_newConstruction = !m_newConstruction;
+        message(m_newConstruction ? "Drawing construction lines now: helpers, never part of the solid. X again for normal lines" : "Drawing normal lines again");
+        return;
+    }
     for (Shape& s : sk->shapes)
         if (s.id == m_selectedShape) {
             beginChange();
@@ -2658,14 +2581,17 @@ void App::sketchCommit(bool fromEnter) {
     bool hasA, hasB;
     float a = typed(0, hasA), b = typed(1, hasB);
 
-    auto addShape = [&](Shape s) {
-        beginChange();
-        Feature* target = currentSketch();
-        s.id = target->nextShapeId++;
-        target->shapes.push_back(s);
-        autoCoincide(*target, s.id);  // corners snapped onto other shapes stay joined to them
-        rebuild();  // a new shape inside an extruded one becomes a hole straight away
+    auto addShape = [&](Shape s) { addDrawn(s); };
+    // a size that was typed becomes a dimension
+    auto sized = [&](bool has, RuleType t, SketchRef ref, float value) {
+        if (!has) return;
+        SketchRule r;
+        r.type = t;
+        r.refs = {ref};
+        r.value = std::fabs(value);
+        m_newRules.push_back(r);
     };
+    const SketchRef side0{kNewShape, RefKind::Line, 0}, side1{kNewShape, RefKind::Line, 1}, round0{kNewShape, RefKind::Circle, 0};
 
     switch (m_tool) {
     case SketchTool::Spline: {
@@ -2687,7 +2613,7 @@ void App::sketchCommit(bool fromEnter) {
     case SketchTool::Line:
     case SketchTool::Arc: {
         if (m_linePts.empty()) {
-            if (!fromEnter) m_linePts.push_back(m_mouse2D);
+            if (!fromEnter) { m_linePts.push_back(m_mouse2D); keepHit(); }
             return;
         }
         if (fromEnter && !hasA && !hasB) { sketchCancel(); return; }
@@ -2698,20 +2624,47 @@ void App::sketchCommit(bool fromEnter) {
                 // No direction to continue from yet: pick the end, then a point the arc passes through.
                 if (fromEnter || Vector2Distance(p, m_linePts.back()) < 1e-4f) return;
                 m_arcEnd = p;
+                keepHit();
                 m_arcPending = true;
                 return;
             }
             bulge = pendingBulge(p);
             if (m_arcPending) { p = m_arcEnd; m_arcPending = false; }
+            else {
+                keepHit();
+                if (m_linePts.size() >= 2) {  // it carries on from the piece before it
+                    int seg = (int)m_linePts.size() - 1;
+                    bool arc = std::fabs(m_lineBulges[seg - 1]) > 1e-5f;
+                    SketchRule r;
+                    r.type = RuleType::Tangent;
+                    r.refs = {{kNewShape, arc ? RefKind::Circle : RefKind::Line, seg - 1}, {kNewShape, RefKind::Circle, seg}};
+                    if (std::fabs(bulge) > 1e-5f) m_newRules.push_back(r);
+                }
+            }
         }
-        if (Vector2Distance(p, m_linePts.back()) < 1e-4f) return;
-        if (std::fabs(bulge) < 1e-5f) {
-            // Like Fusion: a typed length and a flat or upright line become rules of the shape.
+        if (Vector2Distance(p, m_linePts.back()) < 1e-4f) {
+            if (m_tool == SketchTool::Line && !fromEnter) {  // pressed on the last point: pull for an arc, let go to stop
+                m_arcHold = true;
+                m_arcHoldFrom = GetMousePosition();
+            }
+            return;
+        }
+        if (m_tool == SketchTool::Line) {
+            // Like Fusion: what the line lined up with, and the numbers typed for it, become rules.
             int seg = (int)m_linePts.size() - 1;
-            Vector2 last = m_linePts.back();
-            if (hasA) m_lineCons.push_back({ConstraintType::Length, seg, Vector2Distance(p, last)});
-            if (std::fabs(p.y - last.y) < 1e-5f) m_lineCons.push_back({ConstraintType::Horizontal, seg, 0});
-            else if (std::fabs(p.x - last.x) < 1e-5f) m_lineCons.push_back({ConstraintType::Vertical, seg, 0});
+            Vector2 last = m_linePts.back(), v = Vector2Subtract(p, last);
+            SketchRef me{kNewShape, RefKind::Line, seg};
+            if (Vector2Distance(p, m_aim.to) < 1e-4f) keepHit();
+            if (!hasB) {
+                m_newRules.insert(m_newRules.end(), m_aim.rules.begin(), m_aim.rules.end());
+            } else {
+                SketchRule r;
+                r.type = std::fabs(v.y) < 1e-4f ? RuleType::Horizontal : std::fabs(v.x) < 1e-4f ? RuleType::Vertical : RuleType::Angle;
+                r.refs = {me};
+                if (r.type == RuleType::Angle) { r.refs = {{0, RefKind::AxisX, 0}, me}; r.value = std::fabs(std::atan2(v.y, v.x)) * RAD2DEG; }
+                m_newRules.push_back(r);
+            }
+            sized(hasA, RuleType::Distance, me, a);
         }
         bool curved = std::fabs(bulge) > 1e-5f;
         for (float b : m_lineBulges) curved = curved || std::fabs(b) > 1e-5f;
@@ -2721,11 +2674,9 @@ void App::sketchCommit(bool fromEnter) {
             s.pts    = m_linePts;
             s.bulges = m_lineBulges;
             s.bulges.push_back(bulge);
-            s.cons = m_lineCons;
             s.closed = true;
             m_linePts.clear();
             m_lineBulges.clear();
-            m_lineCons.clear();
             addShape(s);
         } else {
             m_linePts.push_back(p);
@@ -2738,7 +2689,7 @@ void App::sketchCommit(bool fromEnter) {
     }
     case SketchTool::Rect: {
         if (!m_started) {
-            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; keepHit(); }
             return;
         }
         Vector2 d = Vector2Subtract(m_mouse2D, m_start);
@@ -2748,6 +2699,9 @@ void App::sketchCommit(bool fromEnter) {
         // Store with a positive size so the numbers in the panel make sense.
         Vector2 pos = {std::min(m_start.x, m_start.x + w), std::min(m_start.y, m_start.y + h)};
         m_started = false;
+        if (!hasA && !hasB) keepHit();
+        sized(hasA, RuleType::Distance, side0, w);
+        sized(hasB, RuleType::Distance, side1, h);
         m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
         addShape(makeRect(0, pos, std::fabs(w), std::fabs(h)));
         return;
@@ -2774,8 +2728,9 @@ void App::sketchCommit(bool fromEnter) {
         if (fromEnter || !m_hasClip) return;
         Shape s = m_clip;
         translateShape(s, Vector2Subtract(m_mouse2D, m_clipAnchor));
-        addShape(s);
-        int id = currentSketch()->nextShapeId - 1;
+        bool helper = std::exchange(m_newConstruction, false);  // a copy is what it was
+        int id = addDrawn(s);
+        m_newConstruction = helper;
         setSketchTool(SketchTool::Select);
         m_selectedShape = id;
         return;
@@ -2791,10 +2746,77 @@ void App::sketchCommit(bool fromEnter) {
         addShape(makeCircle(0, c, 2 * r));
         return;
     }
+    case SketchTool::Circle2: {  // the two ends of a diameter
+        if (!m_started) {
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; keepHit(); }
+            return;
+        }
+        Vector2 end = m_mouse2D, d = Vector2Subtract(end, m_start);
+        if (Vector2Length(d) < 1e-4f) return;
+        if (hasA) end = Vector2Add(m_start, Vector2Scale(Vector2Normalize(d), std::fabs(a)));
+        float dia = Vector2Distance(m_start, end);
+        if (dia < 1e-4f) return;
+        std::vector<SnapHit> ends = m_snapHits;
+        if (!hasA && m_aim.hit.kind != SnapHit::None) ends.push_back(m_aim.hit);
+        for (const SnapHit& h : ends)
+            if (h.hasRef && (h.ref.kind == RefKind::Point || h.ref.kind == RefKind::Origin)) {
+                SketchRule r;
+                r.type = RuleType::PointOnCircle;
+                r.refs = {h.ref, round0};
+                m_newRules.push_back(r);
+            }
+        m_snapHits.clear();
+        sized(hasA, RuleType::Diameter, round0, dia);
+        m_started = false;
+        m_fields[0].clear();
+        addShape(makeCircle(0, Vector2Scale(Vector2Add(m_start, end), 0.5f), dia));
+        return;
+    }
+    case SketchTool::Rect3: {  // one side at any angle, then how wide
+        if (fromEnter) return;
+        if (!m_c3Pts.empty() && Vector2Distance(m_c3Pts.back(), m_mouse2D) < 1e-4f) return;
+        if (m_c3Pts.size() < 2) { m_c3Pts.push_back(m_mouse2D); keepHit(); return; }
+        Vector2 q[4];
+        if (!turnedRect(q)) return;
+        Shape s;
+        s.pts.assign(q, q + 4);
+        s.closed = true;
+        auto with = [&](RuleType t, int i, int j) {
+            SketchRule r;
+            r.type = t;
+            r.refs = {{kNewShape, RefKind::Line, i}, {kNewShape, RefKind::Line, j}};
+            m_newRules.push_back(r);
+        };
+        with(RuleType::Perpendicular, 0, 1);
+        with(RuleType::Parallel, 0, 2);
+        with(RuleType::Parallel, 1, 3);
+        m_c3Pts.clear();
+        addShape(s);
+        return;
+    }
+    case SketchTool::ArcCentre: {  // centre, where it starts, where it ends
+        if (fromEnter) return;
+        if (!m_c3Pts.empty() && Vector2Distance(m_c3Pts[0], m_mouse2D) < 1e-4f) return;
+        if (m_c3Pts.size() < 2) {
+            if (!m_c3Pts.empty()) keepHit();
+            m_c3Pts.push_back(m_mouse2D);
+            m_arcTurn = 0;
+            return;
+        }
+        Vector2 end;
+        float bulge;
+        if (!centreArc(end, bulge)) return;
+        Shape s;
+        s.pts = {m_c3Pts[1], end};
+        s.bulges = {bulge};
+        m_c3Pts.clear();
+        addShape(s);
+        return;
+    }
     case SketchTool::Ellipse: {
         // centre, then the end of the long axis (sets width and angle), then the height
         if (!m_started) {
-            if (!fromEnter) { m_start = m_mouse2D; m_started = true; m_c3Pts.clear(); }
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; m_c3Pts.clear(); keepHit(); }
             return;
         }
         if (m_c3Pts.empty() && !hasA) {
@@ -2821,7 +2843,7 @@ void App::sketchCommit(bool fromEnter) {
     }
     case SketchTool::RectCenter: {
         if (!m_started) {
-            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; keepHit(); }
             return;
         }
         Vector2 d = Vector2Subtract(m_mouse2D, m_start);
@@ -2829,25 +2851,35 @@ void App::sketchCommit(bool fromEnter) {
         float h = hasB ? std::fabs(b) : (hasA ? w : 2 * std::fabs(d.y));
         if (w < 1e-4f || h < 1e-4f) return;
         m_started = false;
+        if (!hasA && !hasB) keepHit();
+        sized(hasA, RuleType::Distance, side0, w);
+        sized(hasB, RuleType::Distance, side1, h);
         m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
         addShape(makeRect(0, {m_start.x - w / 2, m_start.y - h / 2}, w, h));
         return;
     }
     case SketchTool::Circle: {
         if (!m_started) {
-            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; keepHit(); }
             return;
         }
         float dia = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_mouse2D);
         if (dia < 1e-4f) return;
         m_started = false;
         m_fields[0].clear();
+        sized(hasA, RuleType::Diameter, round0, dia);
+        if (!hasA && m_aim.hit.hasRef && (m_aim.hit.ref.kind == RefKind::Point || m_aim.hit.ref.kind == RefKind::Origin)) {
+            SketchRule r;  // drawn out to a point: it goes through that point
+            r.type = RuleType::PointOnCircle;
+            r.refs = {m_aim.hit.ref, round0};
+            m_newRules.push_back(r);
+        }
         addShape(makeCircle(0, m_start, dia));
         return;
     }
     case SketchTool::Slot: {
         if (!m_started) {
-            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; keepHit(); }
             return;
         }
         Vector2 d = Vector2Subtract(m_mouse2D, m_start);
@@ -2861,13 +2893,16 @@ void App::sketchCommit(bool fromEnter) {
         s.pos2 = Vector2Add(m_start, Vector2Scale(dir, len));
         s.diameter = width;
         m_started = false;
+        if (!hasA) keepHit();
+        sized(hasA, RuleType::Distance, side0, len);
+        sized(hasB, RuleType::Diameter, round0, width);
         m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
         addShape(s);
         return;
     }
     case SketchTool::Polygon: {
         if (!m_started) {
-            if (!fromEnter) { m_start = m_mouse2D; m_started = true; }
+            if (!fromEnter) { m_start = m_mouse2D; m_started = true; keepHit(); }
             return;
         }
         float dia = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_mouse2D);
@@ -2948,8 +2983,13 @@ void App::sketchCommit(bool fromEnter) {
         if (!extendAt(*sk, m_mouseRaw2D, pixelSize() * 12, out, from, to)) { message("Click near the straight end of a line that points at another shape"); return; }
         beginChange();
         sk = currentSketch();
+        Feature before = *sk;
         for (Shape& s : sk->shapes)
             if (s.id == out.id) s = out;
+        carryRules(before, *sk, out.id, {out.id});
+        SnapHit end = snapToSketch(*sk, to, 1e-2f, {[&](const Shape& s) { return s.id == out.id; }, {}, true, true});
+        end.pos = to;
+        joinShape(*sk, out.id, {end}, {});  // its end stays on what it reached
         m_trimPreview.clear();
         m_dirty = true;
         rebuild();
@@ -2966,18 +3006,41 @@ void App::sketchCommit(bool fromEnter) {
         beginChange();
         sk = currentSketch();
         int id = m_trimShape;
+        Feature before = *sk;
+        std::vector<int> now;
         size_t at = 0;
         for (size_t i = 0; i < sk->shapes.size(); i++)
             if (sk->shapes[i].id == id) { at = i; sk->shapes.erase(sk->shapes.begin() + i); break; }
         for (size_t k = 0; k < t.keep.size(); k++) {
             Shape s = t.keep[k];
             if (k > 0) s.id = sk->nextShapeId++;
+            now.push_back(s.id);
             sk->shapes.insert(sk->shapes.begin() + std::min(at + k, sk->shapes.size()), s);
         }
         for (size_t i = 0; i < sk->dims.size();)  // its points moved: dimensions on it go
             if (sk->dims[i].shapeA == id || sk->dims[i].shapeB == id) sk->dims.erase(sk->dims.begin() + i);
             else i++;
-        dropRulesFor(*sk, id);  // and rules on it (its points are numbered differently now)
+        // rules on it move to the same lines and points of what is left, and the new ends stay on what cut them
+        carryRules(before, *sk, id, now);
+        std::set<int> pieces(now.begin(), now.end());
+        std::vector<Vector2> oldEnds;
+        for (const Shape& s : before.shapes)
+            if (s.id == id) oldEnds = shapeKeyPoints(s);
+        for (int piece : now) {
+            std::vector<SnapHit> ends;
+            for (const Shape& s : sk->shapes) {
+                if (s.id != piece || s.pts.empty()) continue;
+                for (Vector2 p : {s.pts.front(), s.pts.back()}) {
+                    bool old = false;
+                    for (Vector2 q : oldEnds) old = old || Vector2Distance(p, q) < 1e-3f;
+                    if (old) continue;
+                    SnapHit h = snapToSketch(*sk, p, 1e-2f, {[&](const Shape& o) { return pieces.count(o.id) > 0; }, {}, true, false});
+                    h.pos = p;
+                    ends.push_back(h);
+                }
+            }
+            joinShape(*sk, piece, ends, {});
+        }
         if (m_selectedShape == id) m_selectedShape = -1;
         m_trimShape = -1;
         m_trimPreview.clear();
@@ -3005,17 +3068,34 @@ void App::sketchCommit(bool fromEnter) {
         if (!err.empty()) { message(err); return; }
         beginChange();
         sk = currentSketch();
+        Feature before = *sk;
         int removeId = s2 ? m_cornerShape2 : -1;
         for (Shape& o : sk->shapes)
             if (o.id == m_cornerShape) o = test;
-        dropRulesFor(*sk, m_cornerShape);  // new corner points: rules on the old ones no longer fit
         if (removeId >= 0) {
-            dropRulesFor(*sk, removeId);
             for (size_t i = 0; i < sk->shapes.size(); i++)
                 if (sk->shapes[i].id == removeId) { sk->shapes.erase(sk->shapes.begin() + i); break; }
             for (size_t i = 0; i < sk->dims.size();)
                 if (sk->dims[i].shapeA == removeId || sk->dims[i].shapeB == removeId || sk->dims[i].shapeA == m_cornerShape || sk->dims[i].shapeB == m_cornerShape) sk->dims.erase(sk->dims.begin() + i);
                 else i++;
+        }
+        // rules on the lines stay (the corner itself is gone); a round corner stays smooth and gets its radius
+        carryRules(before, *sk, m_cornerShape, {m_cornerShape});
+        if (removeId >= 0) {
+            before.rules = sk->rules;
+            carryRules(before, *sk, removeId, {m_cornerShape});
+        }
+        if (m_cornerChamfer != 1) {
+            int segs = segmentCount(test);
+            SketchRef arc{m_cornerShape, RefKind::Circle, vertex};
+            SketchRule in, out, size;
+            in.type = out.type = RuleType::Tangent;
+            in.refs = {{m_cornerShape, RefKind::Line, (vertex + segs - 1) % segs}, arc};
+            out.refs = {{m_cornerShape, RefKind::Line, (vertex + 1) % segs}, arc};
+            size.type = RuleType::Radius;
+            size.refs = {arc};
+            size.value = std::max(0.01f, m_cornerRadius);
+            for (const SketchRule& r : {in, out, size}) addSketchRule(*sk, r);
         }
         m_cornerShape = m_cornerVertex = m_cornerShape2 = m_cornerVertex2 = -1;
         m_dirty = true;
@@ -3507,7 +3587,10 @@ void App::updateHover() {
         break;
     case Mode::Sketch:
         if (m_tool == SketchTool::Select)
-            if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) m_hoverShape = pickShape(*sk, m_mouseRaw2D);
+            if (Feature* sk = currentSketch(); sk && m_mouseOnPlane && !m_dragging) {
+                m_hoverPart = pickSketchPart(*sk);
+                if (m_hoverPart.what == SketchPart::Whole) m_hoverShape = m_hoverPart.shape;  // (a line or point lights up on its own)
+            }
         if (m_tool == SketchTool::Extend) {
             m_trimPreview.clear();
             Shape out;
@@ -3838,7 +3921,7 @@ void App::handleShortcuts() {
         else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) confirmModal();
         return;
     }
-    if (m_menuOpen == 98 && (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))) { m_menuOpen = -1; return; }  // only the list closes
+    if (m_menuOpen >= 0 && (IsKeyPressed(KEY_ESCAPE) || (m_menuOpen == 98 && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))))) { m_menuOpen = -1; return; }  // only the list closes
     if (tabKeys(ctrl, shift)) return;
     if (m_home) { homeKeys(ctrl, shift); return; }
     if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
@@ -3876,6 +3959,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD)) stepUiScale(+1);
         if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) stepUiScale(-1);
         if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setUiScale(0);
+        if (IsKeyPressed(KEY_Z) && !shift && m_mode == Mode::Sketch && !m_linePts.empty()) { undoChainPoint(); return; }  // just the last point
         if (IsKeyPressed(KEY_Z)) { if (shift) redo(); else undo(); }
         if (IsKeyPressed(KEY_Y)) redo();
         if (IsKeyPressed(KEY_S)) saveDocument(shift);
@@ -3951,9 +4035,10 @@ void App::handleShortcuts() {
     if (esc && m_partDrag.live) { endPartDrag(false); return; }
     if (esc) {
         if (m_mode == Mode::Sketch) {
-            if (m_tool != SketchTool::Select) setSketchTool(SketchTool::Select);
-            else if (m_selectedShape >= 0 || !m_selShapes.empty()) { m_selectedShape = -1; m_selShapes.clear(); }
-            else finishSketch();
+            // one step back at a time; like in Fusion it never leaves the sketch (Enter or the green tick does)
+            if (m_tool == SketchTool::Rule && !m_rulePicks.empty()) m_rulePicks.clear();
+            else if (m_tool != SketchTool::Select) setSketchTool(SketchTool::Select);
+            else { m_selectedShape = m_selRule = -1; m_selShapes.clear(); }
         } else if (m_mode == Mode::Model && m_stressOpen && m_stressPick) {
             m_stressPick = 0;
         } else if (m_mode == Mode::Model) {
@@ -4070,70 +4155,19 @@ void App::frame() {
         if (sk->plane.intersect(ray, raw)) {
             m_mouseOnPlane = true;
             m_mouseRaw2D = raw;
-            m_mouse2D = snap(raw, m_snapped);
+            if (!m_dragging) updateAim(*sk, raw);
+            else m_mouse2D = raw;
         }
     }
 
-    // Dragging shapes around in a sketch
-    if (m_dragging) {
-        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT) || m_mode != Mode::Sketch) {
-            m_dragging = false;
-        } else if (Feature* sk = currentSketch(); sk && m_mouseOnPlane) {
-            Vector2 target = m_mouseRaw2D;
-            if (!IsKeyDown(KEY_LEFT_ALT)) target = {std::round(target.x), std::round(target.y)};
-            Vector2 d = Vector2Subtract(target, m_dragLast);
-            if (m_dragPoint >= 0) {  // one point: it snaps onto other points and lines, like when drawing
-                bool snapped;
-                Vector2 t = snap(m_mouseRaw2D, snapped);
-                for (const Shape& s : sk->shapes)
-                    if (s.id == m_selectedShape && m_dragPoint < (int)s.pts.size()) d = Vector2Subtract(t, s.pts[m_dragPoint]);
-                target = t;
-            }
-            bool ruled = false;  // the shape has rules: the solver moves it, and what hangs on it follows
-            if (Vector2Length(d) > 1e-4f && !m_selShapes.count(m_selectedShape)) {
-                const Shape* ds = nullptr;
-                for (const Shape& s : sk->shapes)
-                    if (s.id == m_selectedShape) ds = &s;
-                if (ds && (m_dragPoint >= 0 || ds->type != ShapeType::Polyline)) {
-                    Feature test = *sk;
-                    int pt = m_dragPoint >= 0 ? m_dragPoint : 0;
-                    std::vector<Vector2> k = shapeKeyPoints(*ds);
-                    Vector2 want = m_dragPoint >= 0 ? target : (k.empty() ? target : Vector2Add(k[0], d));
-                    if (dragWithRules(test, m_selectedShape, pt, want)) {
-                        if (!m_dragMoved) { beginChange(); m_dragMoved = true; sk = currentSketch(); }
-                        sk->shapes = test.shapes;
-                        m_dragLast = target;
-                        rebuild();
-                        ruled = true;
-                    }
-                }
-            }
-            if (!ruled && Vector2Length(d) > 1e-4f) {
-                if (!m_dragMoved) { beginChange(); m_dragMoved = true; }
-                for (Shape& s : sk->shapes) {
-                    if (s.id == m_selectedShape) {
-                        if (m_dragPoint >= 0 && m_dragPoint < (int)s.pts.size()) {
-                            s.pts[m_dragPoint] = Vector2Add(s.pts[m_dragPoint], d);
-                            s.exprs.erase("p" + std::to_string(m_dragPoint) + "x");
-                            s.exprs.erase("p" + std::to_string(m_dragPoint) + "y");
-                        } else {
-                            translateShape(s, d);
-                        }
-                    } else if (m_dragPoint < 0 && m_selShapes.count(s.id)) {
-                        translateShape(s, d);  // the rest of a box-selected group comes along
-                    }
-                    for (auto [id, i] : m_dragFollow)
-                        if (s.id == id && i < (int)s.pts.size()) s.pts[i] = Vector2Add(s.pts[i], d);
-                }
-                m_dragLast = target;
-                rebuild();
-            }
-        }
-    }
+    updateSketchDrag();  // points, lines and shapes dragged in a sketch
+    updateLabelDrag();
+    updateArcHold();
 
     handleShortcuts();
     updateHover();
     updateRuleHover();
+    updateRuleEdit();
     // Dragging the extrude arrow
     bool onArrow = false;
     if (m_mode == Mode::EditFeature) {
@@ -4203,9 +4237,9 @@ void App::frame() {
                     int b = pickBody();
                     if (b >= 0 && !m_selBodies.count(b)) selectPart(b, false);
                     if (b >= 0) m_selectedFeature = -1;  // (on empty space the selection stays: the menu is for it)
-                } else if (m_mode == Mode::Sketch && m_tool == SketchTool::Select && m_hoverShape >= 0 &&
-                           m_hoverShape != m_selectedShape && !m_selShapes.count(m_hoverShape)) {
-                    m_selectedShape = m_hoverShape;
+                } else if (m_mode == Mode::Sketch && m_tool == SketchTool::Select && m_hoverPart.shape >= 0 && m_hoverRule < 0 &&
+                           m_hoverPart.shape != m_selectedShape && !m_selShapes.count(m_hoverPart.shape)) {
+                    m_selectedShape = m_hoverPart.shape;
                     m_selShapes.clear();
                 }
                 openContextMenu();

@@ -106,6 +106,7 @@ enum class Icon {
     AddPicture, AddModel, AddDrawing, OpenOutside,
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
     Component, MakeComponent, Lock, Unlock, Collide,
+    Rect3, Circle2, ArcCentre, Collinear,
 };
 
 // Draw an icon inside r (square works best).
