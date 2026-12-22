@@ -963,6 +963,12 @@ std::vector<PartMesh> App::keepMeshes(const BuildResult& next) {
 }
 
 void App::rebuild() {
+    if (m_buildSeconds > 0.25 && m_typedFrame == m_frame) {  // "12.5" is one change, not three
+        m_rebuildAt = GetTime() + 0.45;
+        return;
+    }
+    m_rebuildAt = 0;
+    double started = GetTime();
     m_buildCount++;
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
@@ -975,14 +981,19 @@ void App::rebuild() {
         Document upTo = m_doc;
         for (size_t i = m_rollback; i < upTo.features.size(); i++) upTo.features[i].suppressed = true;
         next = buildModel(upTo, m_buildMemory.get());
-        if (m_monkeyCount > 0 && m_buildCount % 4 == 0) monkeyCompare(upTo, next);
+        if (m_monkeyCount > 0 && m_buildCount % 4 == 0) started += monkeyCompare(upTo, next);
     } else {
         next = buildModel(m_doc, m_buildMemory.get());
-        if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && g_previewShell < 0) monkeyCompare(m_doc, next);
+        if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && g_previewShell < 0) started += monkeyCompare(m_doc, next);
     }
     std::vector<PartMesh> meshes = keepMeshes(next);
     m_build = std::move(next);
     if (m_interference) runInterference();  // keep the interference results up to date
+    m_buildSeconds = GetTime() - started;
+    if (m_monkeyCount > 0 && m_buildSeconds > 1) {
+        const Feature* f = m_doc.find(m_featureId >= 0 ? m_featureId : m_selectedFeature);
+        std::fprintf(stderr, "  SLOW BUILD: %.1f s, %zu triangles, at %s (type %d)\n", m_buildSeconds, m_build.tris.size(), f ? f->name.c_str() : "?", f ? (int)f->type : -1);
+    }
     m_limitsValid = false;  // the motion study works out where parts touch again
     m_gravityModel.clear();
     rememberPicks(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
@@ -3990,6 +4001,11 @@ void App::handleShortcuts() {
 
 void App::frame() {
     ui::updateScale();  // window may have been resized, maximized or moved to another monitor
+    if (m_rebuildAt > 0 && (GetTime() > m_rebuildAt || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_TAB) || IsKeyPressed(KEY_ESCAPE) ||
+                            IsKeyDown(KEY_LEFT_CONTROL) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) {
+        m_typedFrame = -1;
+        rebuild();
+    }
     runLater();
     takeDroppedFiles();
     kDataW = m_dataOpen && !m_home && !m_drawingWs && !m_renderWs ? 330 : 0;

@@ -128,6 +128,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
             if (ok) {
                 if ((float)v != value) { value = (float)v; changed = true; }
                 if (expr != stored) { m_hasPendingExpr = true; m_pendingExpr = expr; changed = true; }
+                if (changed) m_typedFrame = m_frame;
             }
         }
         if (IsKeyPressed(KEY_TAB)) m_focusField = -1;

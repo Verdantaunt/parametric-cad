@@ -529,6 +529,9 @@ private:
     float           m_thinLimit = 1.0f;
     mutable std::vector<float> m_thinValues;  // wall thickness per triangle of m_build (worked out when shown)
     mutable int     m_thinFor = -1;           // the build m_thinValues belong to
+    double          m_buildSeconds = 0;       // how long the last rebuild took
+    int             m_typedFrame = -1;        // a number was typed in this frame
+    double          m_rebuildAt = 0;          // slow designs: rebuild at this time, when the typing has stopped (0 = nothing waits)
     int             m_buildCount = 0;         // goes up on every rebuild
     void            drawThinPanel();
     void            drawExplodePanel();
@@ -978,7 +981,7 @@ private:
     void monkeyStep();
     void monkeyKey(int key, int with = 0);
     void monkeyProblem(const std::string& what);
-    void monkeyCompare(const Document& doc, const BuildResult& quick);
+    double monkeyCompare(const Document& doc, const BuildResult& quick);
     int  m_monkeyCount = 0, m_monkeyDone = 0, m_monkeyBad = 0;
     std::mt19937 m_monkeyDice;
     double m_monkeyTime = 0;

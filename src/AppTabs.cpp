@@ -156,6 +156,7 @@ void App::loadTab(int i) {
 
     // Whatever was worked out from, or picked in, the design that was here
     m_buildCount++;
+    m_buildSeconds = m_rebuildAt = 0;
     m_limitsValid = false;
     m_gravityModel.clear();
     m_interference = false;

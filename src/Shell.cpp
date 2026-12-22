@@ -170,7 +170,10 @@ Manifold sweepAll(std::vector<Piece> pieces, const std::vector<vec3>& with) {
 }  // namespace
 
 Manifold shrinkPart(const Manifold& part, double wall, int segs) {
-    Surface s = surfaceOf(part.NumTri() > 2000 ? part.Simplify(wall * 0.004) : part);
+    // Detail far smaller than the wall can't be seen on the inside: leave out as much of it as it takes.
+    Manifold rough = part;
+    for (double off = 0.004; rough.NumTri() > 2000 && off < 0.06; off *= 2) rough = part.Simplify(wall * off);
+    Surface s = surfaceOf(rough);
     manifold::MeshGL64 ball = Manifold::Sphere(wall, segs).GetMeshGL64();
     std::vector<vec3> with;
     for (size_t i = 0; i < ball.NumVert(); i++) with.push_back(ball.GetVertPos(i));

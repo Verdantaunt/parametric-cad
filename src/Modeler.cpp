@@ -1522,6 +1522,7 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     for (const Entry& c : cache)
         if (c.key == key) return c.cut;
 
+    if (std::min({bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z}) <= 2.0 * wall) { error = "The wall is too thick for this part"; return {}; }
     // The inside is the part shrunk by the wall thickness.
     Manifold inner = shrinkPart(part, wall, segs);
     if (inner.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }

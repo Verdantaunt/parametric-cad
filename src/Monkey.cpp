@@ -140,12 +140,14 @@ void App::monkeyProblem(const std::string& what) {
     std::fprintf(stderr, "MONKEY PROBLEM after action %d: %s\n", m_monkeyDone, what.c_str());
 }
 
-// Building everything must give what the quick rebuild gave.
-void App::monkeyCompare(const Document& doc, const BuildResult& quick) {
+// Building everything must give what the quick rebuild gave. Returns the seconds it took.
+double App::monkeyCompare(const Document& doc, const BuildResult& quick) {
+    double started = GetTime();
     BuildResult full = buildModel(doc);
     std::vector<BodyStats> a = bodyStats(quick), b = bodyStats(full);
     bool same = quick.errors == full.errors && quick.bodyIds == full.bodyIds && quick.lostEdges.size() == full.lostEdges.size() && a.size() == b.size();
     for (size_t k = 0; same && k < a.size(); k++) same = std::fabs(a[k].volume - b[k].volume) <= 1e-3 * std::max(1.0, std::fabs((double)b[k].volume));
     if (!same) monkeyProblem("the quick rebuild differs: " + std::to_string(quick.bodyIds.size()) + " / " + std::to_string(full.bodyIds.size()) + " bodies, " +
                              std::to_string(quick.tris.size()) + " / " + std::to_string(full.tris.size()) + " triangles");
+    return GetTime() - started;
 }
