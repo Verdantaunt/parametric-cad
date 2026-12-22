@@ -48,8 +48,10 @@ add_executable(ParametricCAD
     src/main.cpp
     src/Desktop.cpp
     src/App.cpp
+    src/AppConstruct.cpp
     src/Demos.cpp
     src/Check.cpp
+    src/CheckConstruct.cpp
     src/CheckRefs.cpp
     src/CheckSpeed.cpp
     src/CheckAssembly.cpp
@@ -80,6 +82,7 @@ add_executable(ParametricCAD
     src/Shell.cpp
     src/TimeLimit.cpp
     src/Pick.cpp
+    src/Construct.cpp
     src/FaceRefs.cpp
     src/Motion.cpp
     src/Stress.cpp

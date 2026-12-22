@@ -142,7 +142,7 @@ void fillComponent(Document& doc, Feature& f, const ComponentData& data, bool is
     std::vector<LinkPart> old = std::move(f.parts);
     f.parts.clear();
     bool any = false;
-    for (const Feature& o : doc.features) any = any || o.type != FeatureType::Sketch;
+    for (const Feature& o : doc.features) any = any || (o.type != FeatureType::Sketch && o.type != FeatureType::Construct);
     int next = any ? doc.maxBody() : 0;
     for (const LinkPart& p : old) next = std::max(next, p.body);
     for (size_t k = 0; k < data.parts.size(); k++) {
@@ -203,7 +203,7 @@ std::vector<int> joinedBodies(const Document& doc, const BuildResult& r, int bod
 }
 
 static bool touches(const Feature& f, const std::set<int>& bodies) {
-    if (f.type == FeatureType::Sketch) return false;
+    if (f.type == FeatureType::Sketch || f.type == FeatureType::Construct) return false;
     if (f.body == 0) return true;  // a cut through everything
     for (const LinkPart& p : f.parts) if (bodies.count(p.body)) return true;
     for (int b : f.moveBodies) if (bodies.count(b)) return true;

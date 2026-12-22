@@ -562,6 +562,11 @@ const char* App::cantFinish() const {
     case FeatureType::Extrude: return std::fabs(f->distance) > 1e-4f ? "" : "The distance can't be 0.";
     case FeatureType::Joint: return f->edges.size() >= 2 ? "" : "Click a flat face on each of the two parts first.";
     case FeatureType::BodyShell: return f->wall > 1e-4f ? "" : "The wall must be more than 0.";
+    case FeatureType::Construct: {
+        if (!conFilled(*f)) return "Click what it is made from first.";
+        int at = m_doc.indexOf(f->id);
+        return at < (int)m_build.errors.size() ? m_build.errors[at].c_str() : "";
+    }
     default: return "";
     }
 }
@@ -1778,7 +1783,7 @@ Avail App::needPart() const {
     if (m_rollback >= 0 && m_rollback < (int)m_doc.features.size())
         return {false, "There is no part yet where the timeline marker stands. Drag the marker to the end."};
     for (const Feature& f : m_doc.features)
-        if (f.type != FeatureType::Sketch) return {false, "Nothing solid is left of the part: its features are switched off or have an error. Look in the timeline."};
+        if (f.type != FeatureType::Sketch && f.type != FeatureType::Construct) return {false, "Nothing solid is left of the part: its features are switched off or have an error. Look in the timeline."};
     return {false, "Needs a part. Draw a sketch and extrude it first."};
 }
 
@@ -2222,7 +2227,7 @@ void App::drawToolbar() {
         if (o != std::string::npos && c != std::string::npos && c > o) sc = first.substr(o + 1, c - o - 1);
         items.push_back({id, ic, label, sc, on.ok, active, on.why});
         recordCommand(id, ic, label, tip, sc, on, sketching);
-        const float bw = W < 1360 ? 36 : 41;  // a bit tighter in small windows, so every group fits
+        const float bw = W < 1270 ? 33 : W < 1430 ? 36 : 41;  // a bit tighter in small windows, so every group fits
         bool r = iconButton(id, {x, ry + 2, bw, bh}, (int)ic, label, tip, active, on);
         x += bw + 1;
         if (m_menuPick == id) {
@@ -2502,6 +2507,13 @@ void App::drawToolbar() {
         }
         groupEnd(g, "MODIFY", {{49, 50, 51, 71}, {56, 59, 64, 65, 70}, {53}});
         g = groupStart();
+        const Feature* ec = editingConstruct() ? m_doc.find(m_featureId) : nullptr;
+        if (tool(310, Icon::ConOffset, "Offset plane", "Offset plane\nA plane at a distance from a flat face or another plane.\nSketch on it, mirror across it or split along it.\nMore planes, axes and points are in the list below.", ec && ec->conKind == ConKind::OffsetPlane))
+            startConstruct(ConKind::OffsetPlane);
+        for (int k = 1; k < kConKinds; k++)
+            if (listTool(310 + k, conIcon((ConKind)k), con::toolName((ConKind)k), ec && (int)ec->conKind == k, conAvail((ConKind)k))) startConstruct((ConKind)k);
+        groupEnd(g, "CONSTRUCT", {{310, 311, 312, 313, 314}, {315, 316, 317}, {318, 319}});
+        g = groupStart();
         jointTools(true);
         groupEnd(g, "JOINTS", {{60, 120, 121, 122}, {103}});
         g = groupStart();
@@ -2696,7 +2708,7 @@ void App::drawToolbar() {
 // ---------------------------------------------------------------------------
 void App::drawTimeline() {
     int H = ui::screenHi();
-    m_browserBody = -1;
+    m_browserBody = m_browserCon = -1;
     m_browserGroup.clear();
     const bool floating = theme.floatingBrowser;
     // L/BW: left edge and width of the browser; it is either a docked column or a card over the 3D view.
@@ -2806,9 +2818,17 @@ void App::drawTimeline() {
     const char* planeShort[3] = {"Top", "Front", "Right"};
     for (int i = 0; i < 3 && originOpen; i++) {
         bool hover = row(2, Icon::Plane, planeNames[i], false, col::text);
-        if (hover) setTip(200 + i, {L + 4, y - rowH, BW - 8, rowH}, "Click to start a sketch on this plane", nullptr);
+        const Feature* ec = editingConstruct() ? m_doc.find(m_featureId) : nullptr;
+        const bool pick = ec && (con::slotFits(ec->conKind, m_conSlot) & con::FitPlane);
+        if (hover) setTip(200 + i, {L + 4, y - rowH, BW - 8, rowH}, pick ? "Click to pick this plane" : "Click to start a sketch on this plane", nullptr);
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
+            if (pick) {
+                ConRef ref;
+                ref.kind = ConRef::Origin; ref.id = i;
+                conPick(ref, {});
+                return;
+            }
             if (m_mode == Mode::Sketch) finishSketch();
             if (m_mode == Mode::EditFeature) finishFeature(true);
             createSketch(planes[i], planeShort[i]);
@@ -2821,7 +2841,7 @@ void App::drawTimeline() {
     for (Feature& f : m_doc.features) {
         if (f.type != FeatureType::Sketch || !sketchesOpen) continue;
         bool sel = f.id == m_selectedFeature || f.id == m_sketchId;
-        bool hover = row(2, Icon::Sketch, f.name + "  (" + f.planeName + ")", sel, f.hidden ? col::subtle : col::text, f.hidden ? 0 : 1);
+        bool hover = row(2, Icon::Sketch, f.name + "  (" + sketchOn(f) + ")", sel, f.hidden ? col::subtle : col::text, f.hidden ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
         if (eh) setTip(300 + f.id, eye, f.hidden ? "Show sketch" : "Hide sketch", nullptr);
@@ -2845,6 +2865,54 @@ void App::drawTimeline() {
                 return;
             }
         }
+    }
+    // Construction planes, axes and points: only there when the design has some
+    int conCount = 0;
+    for (const Feature& f : m_doc.features) conCount += f.type == FeatureType::Construct;
+    bool conOpen = conCount > 0 && header(1, "Construction (" + std::to_string(conCount) + ")", Icon::Folder, conCount > 8);
+    for (Feature& f : m_doc.features) {
+        if (f.type != FeatureType::Construct || !conOpen) continue;
+        const bool sel = f.id == m_selectedFeature || f.id == m_featureId, there = conGeom(f.id) != nullptr;
+        bool hover = row(2, conIcon(f.conKind), f.name, sel, f.hidden || !there ? col::subtle : col::text, f.hidden ? 0 : 1);
+        Rectangle eye = eyeRect;
+        bool eh = CheckCollisionPointRec(m, eye);
+        if (hover) m_browserCon = f.id;
+        if (eh) setTip(2230, eye, f.hidden ? "Show it" : "Hide it", nullptr);
+        else if (hover) setTip(2231, {L + 4, y - rowH, BW - 8, rowH}, con::toolName(f.conKind), "Double-click to edit, right-click for a menu.\nWith a plane selected, K sketches on it.");
+        const bool right = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
+        if (m_mouseUsed || !(hover || eh) || !(right || IsMouseButtonPressed(MOUSE_BUTTON_LEFT))) continue;
+        m_mouseUsed = true;
+        if (eh && !right) {
+            f.hidden = !f.hidden;
+            m_dirty = true;
+            updateTitle();
+            continue;
+        }
+        if (!right && there && m_mode == Mode::EditFeature && f.id != m_featureId && m_doc.indexOf(f.id) < m_doc.indexOf(m_featureId)) {  // the open dialog can take it
+            const ConGeom::Type type = con::typeOf(f.conKind);
+            if (const Feature* ec = m_doc.find(m_featureId); ec->type == FeatureType::Construct &&
+                (con::slotFits(ec->conKind, m_conSlot) & (type == ConGeom::Plane ? con::FitPlane : type == ConGeom::Axis ? con::FitLine : con::FitPoint))) {
+                ConRef ref;
+                ref.kind = ConRef::Feature; ref.id = f.id;
+                conPick(ref, {});
+                return;
+            }
+            if (conWanted() == type) { conUse(f.id); return; }
+        }
+        const int id = f.id;
+        if (!right && m_mode == Mode::PickPlane && there && con::typeOf(f.conKind) == ConGeom::Plane) { placeSketchOn(id); return; }
+        double now = GetTime();
+        bool dbl = !right && now - m_lastClickTime < 0.4 && m_lastClickFeature == id;
+        m_lastClickTime = now;
+        m_lastClickFeature = id;
+        if (dbl) { editFeature(id); return; }
+        if (m_mode == Mode::EditFeature) finishFeature(true);
+        if (m_mode == Mode::Sketch) finishSketch();
+        if (m_mode != Mode::Model) enterModel();
+        m_selectedFeature = id;
+        m_selBodies.clear();
+        if (right) openContextMenu();
+        return;
     }
     // One body, under Bodies or in its component. Called something else there: `label`.
     const bool many = m_build.bodyIds.size() > 1;
@@ -3141,7 +3209,7 @@ void App::drawTimelineStrip() {
         else if (hover) DrawRectangleRec(r, col::hover);
         if (hover) { hoverOutline(r); m_stripHover = f.id; }
         if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, col::error);
-        Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
+        Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Construct ? conIcon(f.conKind) : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
@@ -3159,6 +3227,7 @@ void App::drawTimelineStrip() {
             if (f.type == FeatureType::Extrude) tipBody = (f.cut ? "Cut, " : "Join, ") + fmt(f.distance) + " mm";
             if (f.type == FeatureType::Revolve) tipBody = fmt(f.angle) + " deg";
             if (f.type == FeatureType::Pattern) tipBody = std::to_string(f.count) + " copies";
+            if (f.type == FeatureType::Construct) tipBody = con::toolName(f.conKind);
             if (err) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Problem: ") + m_build.errors[i];
             if (f.suppressed) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Suppressed: switched off, the part is built without it");
             tipBody += (tipBody.empty() ? "" : "\n") + std::string("Double-click to edit, right-click for a menu (edit, switch off, delete...)");
@@ -3510,7 +3579,7 @@ void App::drawPropertiesBody(float x) {
         const Feature* moving = m_doc.find(m_replaceSketch);
         beginPanel(x, kToolbarH, kPanelW, moving ? "Place sketch" : "New sketch");
         std::string what = moving ? "Click the face or plane that " + moving->name + " should sit on. The part is shown as it was before that sketch."
-                                  : "Click one of the coloured planes, or a flat face of your part, to sketch on it.";
+                                  : "Click one of the coloured planes, a construction plane, or a flat face of your part, to sketch on it.";
         panelText(what.c_str(), kSubtle);
         if (panelButton("Top (ground)")) { placeSketch(topPlane(), "Top"); return; }
         if (panelButton("Front")) { placeSketch(frontPlane(), "Front"); return; }
@@ -3584,6 +3653,10 @@ void App::drawPropertiesBody(float x) {
             if (drawSheetDialog(f)) return;
             break;
         }
+        if (f->type == FeatureType::Construct) {
+            if (drawConstructDialog(f)) return;
+            break;
+        }
         if (f->type == FeatureType::Pattern || f->type == FeatureType::Mirror) {
             const Feature* src = m_doc.find(f->sourceId);
             std::string t = f->sourceId == 0 ? std::string("Copies the whole part") : std::string("Copies ") + (src ? src->name : "?");
@@ -3633,24 +3706,21 @@ void App::drawPropertiesBody(float x) {
                 } else {
                     if (!f->circular) panelNumber(2, "Spacing (mm)", f->spacing);
                     else panelNumber(2, "Total angle", f->angle);
-                    int dir = f->direction;
-                    if (panelChoice(f->circular ? "Around" : "Direction", {"X", "Y", "Z"}, dir)) { f->direction = dir; rebuild(); }
+                    if (panelCon(*f, f->circular ? "Around" : "Direction", {"X", "Y", "Z"}, f->direction, f->conId, ConGeom::Axis)) rebuild();
                     if (!f->circular) {
                         // a second direction makes a grid
                         float rows = (float)f->count2;
                         if (panelNumber(103, "Rows", rows)) { f->count2 = std::max(1, std::min(200, (int)std::lround(rows))); rebuild(); }
                         if (f->count2 > 1) {
                             panelNumber(104, "Row spacing (mm)", f->spacing2);
-                            int dir2 = f->direction2;
-                            if (panelChoice("Row direction", {"X", "Y", "Z"}, dir2)) { f->direction2 = dir2; rebuild(); }
-                            if (f->direction2 == f->direction) panelText("Rows go the same way as the copies: pick another direction.", kError);
+                            if (panelCon(*f, "Row direction", {"X", "Y", "Z"}, f->direction2, f->conId2, ConGeom::Axis)) rebuild();
+                            if (f->conId == f->conId2 && (f->conId >= 0 || f->direction2 == f->direction)) panelText("Rows go the same way as the copies: pick another direction.", kError);
                         }
                     }
                 }
             } else {
-                int pl = f->direction;
-                if (panelChoice("Across", {"Top", "Front", "Right"}, pl)) { f->direction = pl; rebuild(); }
-                panelText("Mirrors across one of the origin planes (through 0,0,0).", kSubtle);
+                if (panelCon(*f, "Across", {"Top", "Front", "Right"}, f->direction, f->conId, ConGeom::Plane)) rebuild();
+                panelText(f->conId >= 0 ? "Mirrors across a construction plane. Click another one in the view to use that." : "Mirrors across an origin plane (through 0,0,0). For another place, make a plane with CONSTRUCT first.", kSubtle);
             }
             if (maxBody(f->id) > 1) panelBody(*f, "Body", f->body, false, false);
             int idx = m_doc.indexOf(f->id);
@@ -3936,10 +4006,16 @@ void App::drawPropertiesBody(float x) {
                                       : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
         } else if (f->type == FeatureType::Split) {
             panelBody(*f, "Body", f->body, false, false);
-            int ax = f->moveAxis;
-            if (panelChoice("Cut across", {"X", "Y (up)", "Z"}, ax)) { f->moveAxis = ax; m_dirty = true; rebuild(); }
-            panelNumber(1, "Position (mm)", f->distance);
-            if (panelButton("Middle of the body")) {
+            const bool was = f->conId >= 0;
+            bool middle = false;
+            if (panelCon(*f, "Cut across", {"X", "Y (up)", "Z"}, f->moveAxis, f->conId, ConGeom::Plane)) {
+                if (f->conId >= 0 && !was) { f->distance = 0; f->exprs.erase("distance"); }  // measured from the plane now
+                middle = was && f->conId < 0;
+                rebuild();
+                focusMainField(*f);
+            }
+            panelNumber(1, f->conId >= 0 ? "Distance from it" : "Position (mm)", f->distance);
+            if (middle || (f->conId < 0 && panelButton("Middle of the body"))) {
                 // put the plane halfway through the body as it is before this split
                 BuildResult before = buildModelBefore(m_doc, f->id);
                 float lo = 1e30f, hi = -1e30f;
@@ -4052,10 +4128,10 @@ void App::drawPropertiesBody(float x) {
             }
         } else {
             panelNumber(1, "Angle (deg)", f->angle);
-            int axis = f->axis;
-            if (panelChoice("Axis", {"X axis", "Y axis", "Line"}, axis)) {
-                f->axis = axis;
-                if (axis == 2) {  // start with the last line drawn in the sketch
+            int axis = std::min(f->axis, 2);
+            if (panelCon(*f, "Axis", {"X axis", "Y axis", "Line"}, axis, f->conId, ConGeom::Axis)) {
+                f->axis = f->conId >= 0 ? 3 : axis;
+                if (f->axis == 2) {  // start with the last line drawn in the sketch
                     f->shapeId2 = -1;
                     if (const Feature* sk = m_doc.find(f->sketchId))
                         for (const Shape& s : sk->shapes)
@@ -4148,7 +4224,7 @@ void App::drawPropertiesBody(float x) {
     case Mode::Sketch: {
         Feature* sk = currentSketch();
         if (!sk) break;
-        std::string title = sk->name + " (" + sk->planeName + ")";
+        std::string title = sk->name + " (" + sketchOn(*sk) + ")";
         beginPanel(x, kToolbarH, kPanelW, title.c_str());
         Shape* s = nullptr;
         for (Shape& sh : sk->shapes)
@@ -4706,8 +4782,10 @@ void App::drawPropertiesBody(float x) {
         beginPanel(x, kToolbarH, kPanelW, f->name.c_str());
         int idx = m_doc.indexOf(f->id);
         if (f->type == FeatureType::Sketch) {
-            std::string t = "Sketch on " + f->planeName + ", " + std::to_string(f->shapes.size()) + " shape(s)";
+            std::string t = "Sketch on " + sketchOn(*f) + ", " + std::to_string(f->shapes.size()) + " shape(s)";
             panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Construct) {
+            panelText(conSummary(*f).c_str(), kSubtle);
         } else if (f->type == FeatureType::Thread) {
             std::string t = std::string(f->threadInside ? "Nut thread, pitch " : "Bolt thread, pitch ") + fmt(f->pitch) + " mm, " + fmt(f->distance) + " mm long";
             panelText(t.c_str(), kSubtle);
@@ -4723,7 +4801,8 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Split) {
             const char* axes[3] = {"X", "Y", "Z"};
-            std::string t = "Split " + m_doc.bodyName(std::max(1, f->body)) + " across " + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm" +
+            std::string t = "Split " + m_doc.bodyName(std::max(1, f->body)) + (f->conId >= 0 ? " along " + (m_doc.find(f->conId) ? m_doc.find(f->conId)->name : "a deleted plane") + (f->distance ? ", " + fmt(f->distance) + " mm from it" : std::string())
+                                               : std::string(" across ") + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm") +
                             (f->combineOp == 0 ? ", other half to " + m_doc.bodyName(f->sourceId) : std::string(", other half removed"));
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Rib) {
@@ -4767,7 +4846,7 @@ void App::drawPropertiesBody(float x) {
                             (f->cut ? "(cut)" : "(join)") + " from " + (sk ? sk->name : "?");
             panelText(t.c_str(), kSubtle);
         }
-        if (f->type != FeatureType::Sketch && f->type != FeatureType::Combine && f->type != FeatureType::Joint && f->parts.empty() && f->moveBodies.empty() && maxBody(-1) > 1) {
+        if (f->type != FeatureType::Sketch && f->type != FeatureType::Construct && f->type != FeatureType::Combine && f->type != FeatureType::Joint && f->parts.empty() && f->moveBodies.empty() && maxBody(-1) > 1) {
             std::string t = f->body == 0 ? std::string("In: all bodies") : "In: " + m_doc.bodyName(f->body);
             panelText(t.c_str(), kSubtle);
         }
@@ -4787,7 +4866,8 @@ void App::drawPropertiesBody(float x) {
             if (button(r, "Later >", false, !last)) { moveFeature(f->id, +1); return; }
             m_panelY += 34;
         }
-        if (f->type == FeatureType::Sketch) {
+        if (con::typeOf(f->conKind) == ConGeom::Plane && f->type == FeatureType::Construct && conGeom(f->id) && panelButton("Sketch on it  (K)")) { startSketch(); return; }
+        if (f->type == FeatureType::Sketch || f->type == FeatureType::Construct) {
             if (panelButton(f->hidden ? "Show" : "Hide")) { f->hidden = !f->hidden; m_dirty = true; updateTitle(); }
         }
         if (panelButton("Duplicate  (Ctrl+D)")) { duplicateFeature(f->id); return; }
@@ -4811,7 +4891,10 @@ void App::drawStatus() {
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
-        hint = editingPressPull() ? "Click a flat face, type how far to pull it out (below 0 pushes it in). Enter: OK, Esc: cancel."
+        hint = editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
+             : conWanted() == ConGeom::Plane ? "Click a construction plane to use it. Enter: OK, Esc: cancel."
+             : conWanted() == ConGeom::Axis ? "Type a number, or click a construction axis to use it. Enter: OK, Esc: cancel."
+             : editingPressPull() ? "Click a flat face, type how far to pull it out (below 0 pushes it in). Enter: OK, Esc: cancel."
              : editingLayFlat() ? "Click the face that should lie on the print bed. Enter: OK, Esc: cancel."
              : pickingHinge() ? "Click an edge of the body it sits on: the hinge line. Enter: OK, Esc: cancel."
              : editingJoint() ? "Click a flat face of the part to move, then the face it should sit on. The dots are holes, corners and edges it can hold on to."
@@ -5288,6 +5371,7 @@ void App::draw() {
     if (m_mode == Mode::PickPlane) {
         drawOriginPlanes();
     }
+    drawConstruct3D();
     if (m_mode == Mode::Measure) drawMeasure();
     if (m_massPanel && !m_build.empty) {  // centre of mass of each body: a cross that shows through the part
         rlDrawRenderBatchActive();
@@ -5419,9 +5503,15 @@ void App::draw() {
         }
     }
     if (m_mode == Mode::PickPlane && m_hoverPlane >= 0 && mouseInViewport()) {
-        const char* names[4] = {"Top", "Front", "Right", "This face"};
+        const Feature* on = m_hoverPlane == 4 ? m_doc.find(m_hoverCon) : nullptr;
+        const char* names[5] = {"Top", "Front", "Right", "This face", on ? on->name.c_str() : ""};
         Vector2 mp = GetMousePosition();
         uiDrawText(names[m_hoverPlane], (int)mp.x + 16, (int)mp.y + 12, 18, kText);
+    }
+    if (m_mode == Mode::EditFeature && mouseInViewport()) {
+        const Feature* on = m_doc.find(m_hoverCon);
+        const std::string name = editingConstruct() ? m_conHover.name : on ? on->name : "";
+        if (!name.empty()) uiDrawText(name.c_str(), (int)GetMousePosition().x + 16, (int)GetMousePosition().y + 12, 18, kText);
     }
     if (m_mode == Mode::Measure && m_measurePts.size() >= 2) {
         Vector3 mid = Vector3Scale(Vector3Add(m_measurePts[0], m_measurePts[1]), 0.5f);

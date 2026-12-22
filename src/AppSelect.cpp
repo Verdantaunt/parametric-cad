@@ -71,8 +71,12 @@ void App::updateBoxSelect() {
     int body = pickBody();
     int sk, sh;
     bool onSketch = pickProfileUnderMouse(sk, sh);
+    int construct = pickConstruct(7, body >= 0 || onSketch);  // over the part only the lines of a plane count, not its inside
     m_bodyPanel = false;
-    if (body >= 0) {
+    if (construct >= 0) {
+        m_selectedFeature = construct;
+        m_selBodies.clear();
+    } else if (body >= 0) {
         selectPart(body, add);
     } else if (onSketch) {
         m_selectedFeature = sk;
@@ -228,9 +232,9 @@ void App::openContextMenu() {
     } else if (m_mode == Mode::Model && m_selectedFeature >= 0) {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
-        item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : Icon::Extrude, f->name, "", Avail(false, ""));
+        item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : f->type == FeatureType::Construct ? conIcon(f->conKind) : Icon::Extrude, f->name, "", Avail(false, ""));
         bool lost = m_build.lostEdges.count(f->id) > 0;
-        if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::EdgeFillet ? "Pick its edges again" : "Pick its face again");
+        if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::Construct ? "Pick again what it is made from" : f->type == FeatureType::EdgeFillet ? "Pick its edges again" : "Pick its face again");
         if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
         item(5020, Icon::Params, f->type == FeatureType::Sketch ? "Edit sketch" : "Edit", "Enter");
         if (f->type == FeatureType::Sketch && !lost) item(5027, Icon::Select, "Place on another face");
@@ -239,6 +243,19 @@ void App::openContextMenu() {
             item(5025, Icon::Motion, "Motion study");
         }
         if (f->type == FeatureType::Sketch) item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show sketch" : "Hide sketch", "V");
+        if (f->type == FeatureType::Construct) {
+            const ConGeom* g = conGeom(f->id);
+            const Avail there(g != nullptr, "It isn't there now: it is switched off, has an error, or comes after the timeline marker.");
+            if (con::typeOf(f->conKind) == ConGeom::Plane) {
+                item(5064, Icon::Sketch, "New sketch on it", "K", there);
+                item(5065, Icon::LookAt, "Look at it", "", there);
+                item(5066, Icon::ConOffset, "Offset plane from it", "", there);
+                item(5067, Icon::Mirror, "Mirror the part across it", "", !there.ok ? there : needPart());
+                item(5068, Icon::Split, "Split the body along it", "", !there.ok ? there : needPart());
+            }
+            if (con::typeOf(f->conKind) == ConGeom::Axis) item(5067, Icon::Pattern, "Pattern the part around it", "", !there.ok ? there : needPart());
+            item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show" : "Hide", "V");
+        }
         if (f->type != FeatureType::Sketch && m_doc.find(f->sketchId)) item(5028, Icon::Sketch, "Edit its sketch");
         item(5029, Icon::Undo, "Roll the timeline back to here", "", Avail(m_doc.indexOf(f->id) + 1 != (m_rollback >= 0 ? m_rollback : (int)m_doc.features.size()), "The marker is here already."));
         if (m_build.timedOut.count(f->id)) item(5059, Icon::Play, "Let it run to the end...");
@@ -353,6 +370,13 @@ void App::runContextPick(int id) {
         break;
     }
     case 5027: startReplaceSketch(m_selectedFeature); break;
+    case 5064: startSketch(); break;
+    case 5065: if (const ConGeom* g = conGeom(m_selectedFeature)) lookAt(g->plane); break;
+    case 5066: startConstruct(ConKind::OffsetPlane); break;
+    case 5067:
+        if (const ConGeom* g = conGeom(m_selectedFeature)) startCopy(g->type == ConGeom::Plane ? FeatureType::Mirror : FeatureType::Pattern);
+        break;
+    case 5068: startSplitScale(FeatureType::Split); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {

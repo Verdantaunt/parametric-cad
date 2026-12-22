@@ -19,6 +19,21 @@ so **add a section here before releasing a new version**.
 - **Edges of the part are smooth, even lines.** Round ones looked dashed.
 - The file type in the Open window is no longer cut off, and the home screen doesn't show the same models twice.
 
+## Unreleased: construction planes, axes and points
+
+- **New CONSTRUCT group on the SOLID tab**, the same tools as in Fusion:
+  - *Planes:* at a distance from a face or another plane, at an angle through an edge, touching a round face, halfway between
+    two faces, and through three points.
+  - *Axes:* through a hole or post, through two points, and along an edge.
+  - *Points:* on a corner, and in the middle of a round edge.
+- **They follow the part.** Make the box taller and the plane on top of it goes along, with everything that is sketched on it.
+  They are steps in the timeline, so you can edit, move, switch off and rename them like any other.
+- **Use them where you need them:** sketch on a plane (select it and press `K`), mirror across it or split along it, and turn a
+  revolve or a pattern round an axis. In those dialogs you can pick one from the list or click it in the view.
+- They have a **Construction** folder in the browser, with an eye to hide each one. Right-click for the rest.
+- When what one was made from is gone, it says so and stays where it was until you pick something else.
+- Fixed: a sketch on a level plane could open with the view turned upside down.
+
 ## Unreleased: tidier tool lists
 
 - **The tools' drop-down lists are sorted.** Lines split them by what the tools are for, so in CREATE the holes and threads,

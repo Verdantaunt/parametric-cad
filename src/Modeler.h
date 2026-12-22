@@ -1,6 +1,7 @@
 #pragma once
 // Rebuilds the solid part from the document's features, in order.
 
+#include "Construct.h"
 #include "Document.h"
 #include <array>
 #include "StepFile.h"
@@ -36,6 +37,7 @@ struct BuildResult {
     // Picked faces and edges (FaceRefs.h), by feature id
     std::map<int, std::vector<EdgeRef>>        picks;      // to keep in the document: with names, joints and sketches moved along
     std::map<int, std::vector<EdgeRef>>        foundEdges; // fillets and shells: where their edges / faces are now
+    std::map<int, ConGeom>                     construct;  // construction planes, axes and points: where they are
     std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;

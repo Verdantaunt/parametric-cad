@@ -104,7 +104,8 @@ Blue lines can still move, white (dark in the light theme) ones are fully decide
 | Sweep | ribbon, CREATE | Click a closed shape, then a path (line, arcs, outline) in another sketch: the shape slides along it. Pipes, handles, rails. |
 | Hole | `H` | Sketch a circle where the hole goes, press `H`, click the circle. Through or to a depth; simple, counterbore or countersink. |
 | Pattern | `Shift+A` | Copies the whole part, or only the feature selected in the timeline, in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
-| Mirror | `Shift+I` | Mirrors the whole part (or the feature selected in the timeline) across the Top, Front or Right plane. |
+| Mirror | `Shift+I` | Mirrors the whole part (or the feature selected in the timeline) across the Top, Front or Right plane, or across a construction plane. |
+| Construction planes, axes, points | ribbon, CONSTRUCT | Click what the plane or axis should come from (a face, an edge, a hole, corners), type a distance or angle, OK. It follows the part when that changes. Sketch on a plane, mirror or split the part there, or turn a revolve or pattern round an axis. |
 | Parameters | ribbon, MODIFY | Make named numbers (like `wall = 2`). Type a name or a formula (`wall * 2`, `40/2 + 3`) in any number box; a small **fx** shows it comes from a formula. Change the parameter and everything follows. |
 
 **3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click the view cube faces (top right) to look from that side. Sketches drawn on a face move along when that face moves.
@@ -365,6 +366,7 @@ Two examples are under **Examples** on the tab.
 - [x] v1.21: home screen, projects with documentation, data panel, saving with one key; several models in tabs; drawings of assemblies (parts list with balloons, section and detail views, tolerances and notes); stress study with several loads and a PDF report; features that follow the part; Fusion's look and shortcut keys
 - [x] Easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning
 - [x] STEP files, open and save, with real round surfaces
+- [x] Construction planes, axes and points that follow the part
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
