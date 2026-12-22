@@ -350,7 +350,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     };
     for (const Support& sup : s.supports) {
         const float tol = h * 1.0f;
-        std::unordered_map<size_t, std::pair<float, int>> near;  // corner -> distance to the face, triangle
+        std::unordered_map<size_t, std::pair<float, int>> close;  // corner -> distance to the face, triangle
         for (int ti : sup.tris) {
             if (ti < 0 || ti >= (int)s.tris.size()) continue;
             const Triangle3& t = s.tris[ti];
@@ -365,14 +365,14 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                         if (!solidNode[n]) continue;
                         float d = pointTriDist(nodePos(i, j, k), t);
                         if (d > tol) continue;
-                        auto [it, fresh] = near.try_emplace(n, d, ti);
+                        auto [it, fresh] = close.try_emplace(n, d, ti);
                         if (!fresh && d < it->second.first) it->second = {d, ti};
                     }
         }
         Vector3 ap, ad;
         float ar = 0;
         bool round = sup.slide && faceAxis(s.tris, sup.tris, ap, ad, ar) && ar > 0;
-        for (const auto& [n, hit] : near) {
+        for (const auto& [n, hit] : close) {
             if (holdOf[n] < 0) { holdOf[n] = (int)holds.size(); holds.push_back({}); }
             Hold& H = holds[holdOf[n]];
             if (!sup.slide) { H.n = 3; H.d[0] = {1, 0, 0}; H.d[1] = {0, 1, 0}; H.d[2] = {0, 0, 1}; continue; }
