@@ -521,9 +521,10 @@ void App::stepUiScale(int dir) {
 }
 
 void applyLayout() {
-    kRibbonH  = 68;
+    kRibbonH  = 64;
     kToolbarH = kAppBarH + kTabH + kRibbonH;
     kViewLeft = ui::theme.floatingBrowser ? 0 : kTimelineW;
+    kPanelLeft = kTimelineW;
 }
 
 void App::setTheme(int index) {
@@ -604,13 +605,21 @@ bool App::panelVisible() const {
     return m_mode != Mode::Model || m_selectedFeature >= 0 || m_bodyPanel;
 }
 
+bool App::browserHit(Vector2 m) const {
+    if (!CheckCollisionPointRec(m, m_browserRect)) return false;
+    if (!ui::theme.floatingBrowser) return true;
+    for (const Rectangle& r : m_browserRows)
+        if (CheckCollisionPointRec(m, r)) return true;
+    return false;
+}
+
 bool App::mouseInViewport() const {
     if (m_drawingWs) return false;  // the sheet has its own mouse handling
     if (renderPanelHit()) return false;
     Vector2 m = GetMousePosition();
     if (!(m.x > kViewLeft && m.x < ui::screenWi() && m.y > kToolbarH && m.y < ui::screenHi() - kStatusH)) return false;
     if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
-    if (ui::theme.floatingBrowser && CheckCollisionPointRec(m, m_browserRect)) return false;
+    if (ui::theme.floatingBrowser && browserHit(m)) return false;
     if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
     if (m_menuOpen >= 0) return false;  // a click closes the menu first
     if (m_cmdOpen) return false;        // the command search is open

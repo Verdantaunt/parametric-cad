@@ -4,6 +4,21 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: flat interface
+
+The whole program has a new look: flat, dark blue-grey, square corners and **only icons on the tool buttons**.
+
+- **New icons.** Every tool is a small filled drawing of what it does, in grey and blue with orange marks. Tools that
+  used to share an icon (box, cylinder, sphere, bolt, nut, gear...) now each have their own.
+- **Names are in the tooltips.** Hold the mouse over a button for its name, its key and what it does. The lists under
+  the group names (CREATE, MODIFY...) still show icon and name, and `Ctrl+K` searches by name.
+- **More room for the part.** The 3D view goes all the way to the left edge. The browser floats over it, with
+  light bulbs to show and hide things, and you can click the part between the rows.
+- **Toolbar** is lower, and the tabs have a blue line under the open one. In small windows the buttons move closer.
+- **Timeline** icons stand on a track. The part's size and triangle count are in the status bar at the bottom.
+- **Light theme** (half-moon button, top right) has the same flat look.
+- New typeface: IBM Plex Sans Condensed. Text you put on parts still uses Inter, so your designs don't change.
+
 ## Unreleased: render workspace
 
 A new **RENDER** workspace (workspace menu top left, or **Render** on the MAKE tab) makes pictures of your part

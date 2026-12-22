@@ -320,6 +320,7 @@ Two examples are under **Examples** on the tab.
 - [x] v1.23: variants / design table (S/M/L of one part, export them all)
 - [x] Stress study: fixed faces, force, PLA/PETG/ABS/steel, colour map and safety factor
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
+- [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 
@@ -354,5 +355,6 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 ## Credits
 
 - [raylib](https://www.raylib.com/) (zlib), [Manifold](https://github.com/elalish/manifold) (Apache 2.0), [nlohmann/json](https://github.com/nlohmann/json) (MIT)
-- [Inter](https://rsms.me/inter/) font (SIL Open Font License, see `assets/fonts/Inter-LICENSE.txt`)
+- [IBM Plex Sans Condensed](https://github.com/IBM/plex) for the interface (SIL Open Font License, see `assets/fonts/IBMPlex-LICENSE.txt`)
+- [Inter](https://rsms.me/inter/) for text on parts (SIL Open Font License, see `assets/fonts/Inter-LICENSE.txt`)
 - Icons are drawn in code (`src/Ui.cpp`).
