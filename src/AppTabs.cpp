@@ -341,7 +341,7 @@ void App::tabMenu(int id, float x) {
         if (slash != std::string::npos) openInSystem(path.substr(0, slash));
     }, !path.empty());
     addAction(Icon::Delete, "Close", [this, id] { closeTab(id); }, true, i == m_tab ? "Ctrl+W" : "");
-    addAction(Icon::Delete, "Close the others", [this, id] { closeOtherTabs(id); }, m_tabs.size() > 1);
+    addAction(Icon::Delete, "Close the others", [this, id] { closeOtherTabs(id); }, m_tabs.size() > 1, "", false, "No other design is open.");
     openActions(x, (float)kAppBarH);
 }
 

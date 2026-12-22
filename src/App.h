@@ -51,12 +51,22 @@ void applyLayout();
 int  loadThemeSetting();
 int  loadUiScaleSetting();
 
+// Can a tool be used right now? A tool that can't always says why: the reason is shown when you point at its grey icon.
+// (There is no way to make one from a plain bool, so the compiler asks for the reason.)
+struct Avail {
+    bool        ok = true;
+    std::string why;
+    Avail() = default;
+    Avail(bool usable, const char* reason) : ok(usable), why(usable ? "" : reason) {}
+};
+
 // One entry of a toolbar drop-down menu.
 struct MenuItem {
     int         id;
     ui::Icon    icon;
     std::string label, shortcut;
     bool        enabled, active;
+    std::string why = {};  // greyed out: the reason, shown beside the menu
 };
 
 // The solid part, ready for the GPU.
@@ -87,6 +97,7 @@ struct CmdEntry {
     std::string label, tip, shortcut;
     int         ctx = 0;
     bool        enabled = true;
+    std::string why;  // when it is not enabled
 };
 
 // The sketch rule tools (AppRules.cpp)
@@ -225,8 +236,10 @@ private:
     void drawViewCube();
     void drawTooltip();
     bool iconButton(int id, Rectangle r, int icon, const char* label, const char* tip, bool active = false,
-                    bool enabled = true);
-    void setTip(int id, Rectangle r, const char* title, const char* body);
+                    const Avail& on = {});
+    void setTip(int id, Rectangle r, const char* title, const char* body, const std::string& why = "");
+    Avail needPart() const;       // what a tool needs, and what to do when it isn't there
+    Avail needTwoBodies() const;
 
     // ---- immediate-mode widgets (AppDraw.cpp) ----
     bool button(Rectangle r, const char* label, bool active = false, bool enabled = true);
@@ -467,7 +480,7 @@ private:
     int             m_tipId = -1, m_tipIdLast = -1;
     double          m_tipStart = 0;
     Rectangle       m_tipRect{};
-    std::string     m_tipTitle, m_tipBody;
+    std::string     m_tipTitle, m_tipBody, m_tipWhy;
     std::set<int>   m_hiddenBodies;
     int             m_selectedBody = 1;  // the body the Colour tool paints
     bool            m_bodyPanel = false; // the panel for m_selectedBody (name, hide, isolate)
@@ -676,7 +689,7 @@ private:
     bool                   m_cmdOpen = false, m_cmdIndexing = false, m_cmdIndexedAll = false;
     std::string            m_cmdQuery;
     int                    m_cmdSel = 0;
-    void                   recordCommand(int id, ui::Icon ic, const char* label, const char* tip, const std::string& shortcut, bool enabled, bool sketching);
+    void                   recordCommand(int id, ui::Icon ic, const char* label, const char* tip, const std::string& shortcut, const Avail& on, bool sketching);
     void                   openCommandSearch(bool open);
     void                   indexCommands();
     std::vector<CmdEntry>  commandMatches() const;
@@ -881,7 +894,7 @@ private:
     void            modelMenu(const lib::Model& m);
     void            docMenu(const lib::Doc& d);
     void            projectMenu(const std::string& name);
-    void            addAction(ui::Icon icon, const std::string& label, std::function<void()> f, bool enabled = true, const std::string& shortcut = "", bool active = false);
+    void            addAction(ui::Icon icon, const std::string& label, std::function<void()> f, bool enabled = true, const std::string& shortcut = "", bool active = false, const char* why = "");
     void            openActions(float x, float y);  // show the rows added with addAction (after clearing m_menuItems)
     void            clearActions();
     bool            hot(Rectangle r) const;    // the mouse is on it and nothing lies over it

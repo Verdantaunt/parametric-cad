@@ -192,6 +192,7 @@ void lightColors() {
     col::faint        = {163, 171, 181, 255};
     col::dialogTitle  = {34, 39, 45, 255};
     col::tooltipText  = {34, 39, 45, 255};
+    col::tooltipWarn  = {168, 78, 0, 255};
     col::accent       = {11, 127, 208, 255};
     col::accentSoft   = {11, 116, 192, 255};
     col::onAccent     = {255, 255, 255, 255};
@@ -245,6 +246,7 @@ void darkColors() {
     col::faint        = {102, 118, 138, 255};
     col::dialogTitle  = {255, 255, 255, 255};
     col::tooltipText  = {255, 255, 255, 255};
+    col::tooltipWarn  = {255, 184, 92, 255};
     col::accent       = {46, 163, 242, 255};
     col::accentSoft   = {27, 111, 176, 255};
     col::onAccent     = {255, 255, 255, 255};

@@ -11,6 +11,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 
+#include <sstream>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -324,7 +325,7 @@ void App::polylineConstraints(Shape& s) {
                 if (o.type == r.t && (o.seg == seg || (relation && o.seg2 == seg))) c = &o;
             bool pendingHere = relation && m_relShape == s.id && m_relSeg == seg && m_relType == r.t;
             Rectangle br = {bx, m_panelY, r.w, 24};
-            if (CheckCollisionPointRec(GetMousePosition(), br)) setTip(700 + seg * 8 + (int)r.t, br, r.tip, nullptr);
+            if (CheckCollisionPointRec(GetMousePosition(), br)) setTip(700 + seg * 8 + (int)r.t, br, r.tip, nullptr, enabled ? "" : seg == 0 && !s.closed ? "The first line has no line before it." : "Needs an arc: this line or the one before it must be bent.");
             if (button(br, r.label, c != nullptr || pendingHere, enabled)) {
                 m_mouseUsed = true;
                 if (relation && !c) {
@@ -1604,24 +1605,38 @@ void App::drawMeasure() {
 // ---------------------------------------------------------------------------
 // Top: dark app bar, tabs, ribbon with grouped tools
 // ---------------------------------------------------------------------------
-void App::setTip(int id, Rectangle r, const char* title, const char* body) {
+void App::setTip(int id, Rectangle r, const char* title, const char* body, const std::string& why) {
     if (m_cmdIndexing) return;
     m_tipId    = id;
     m_tipRect  = r;
     m_tipTitle = title;
     m_tipBody  = body ? body : "";
+    m_tipWhy   = why;
 }
 
-bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const char* tip, bool active, bool enabled) {
+Avail App::needPart() const {
+    if (!m_build.empty) return {};
+    if (m_rollback >= 0 && m_rollback < (int)m_doc.features.size())
+        return {false, "There is no part yet where the timeline marker stands. Drag the marker to the end."};
+    for (const Feature& f : m_doc.features)
+        if (f.type != FeatureType::Sketch) return {false, "Nothing solid is left of the part: its features are switched off or have an error. Look in the timeline."};
+    return {false, "Needs a part. Draw a sketch and extrude it first."};
+}
+
+Avail App::needTwoBodies() const {
+    return {m_build.bodyIds.size() > 1, m_build.empty ? "Needs two bodies, and there is no part here yet." : "Needs two bodies. Extrude with Body set to New body to make another."};
+}
+
+bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const char* tip, bool active, const Avail& on) {
     if (m_cmdIndexing) return false;  // the command search is only reading the button list
     Vector2 m = GetMousePosition();
-    bool hover = enabled && CheckCollisionPointRec(m, r);
+    bool over = CheckCollisionPointRec(m, r), hover = on.ok && over;
     // Only the icon: the name is in the tooltip
     if (active) { DrawRectangleRec(r, Fade(col::accent, 0.28f)); DrawRectangleLinesEx(r, 1.0f, col::accent); }
     else if (hover) DrawRectangleRec(r, col::hover);
     float s = std::min(r.width, r.height) - (r.height >= 40 ? 9 : 6);
-    icon((Icon)iconId, {r.x + (r.width - s) / 2, r.y + (r.height - s) / 2, s, s}, enabled ? col::text : col::faint);
-    if (hover) setTip(id, r, tip ? tip : label, nullptr);
+    icon((Icon)iconId, {r.x + (r.width - s) / 2, r.y + (r.height - s) / 2, s, s}, on.ok ? col::text : col::faint);
+    if (over) setTip(id, r, tip ? tip : label, nullptr, on.why);
     if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         m_mouseUsed = true;
         return true;
@@ -1643,15 +1658,15 @@ void App::drawToolbar() {
         DrawTexturePro(m_logo, {0, 0, (float)m_logo.width, (float)m_logo.height}, {x, 5, 26, 26}, {0, 0}, 0, WHITE);
         x += 34;
     }
-    auto quick = [&](int id, Icon ic, const char* tip, bool enabled = true) {
+    auto quick = [&](int id, Icon ic, const char* tip, const Avail& on = {}) {
         Rectangle r = {x, 5, 28, 26};
-        bool hover = enabled && CheckCollisionPointRec(mouse, r);
+        bool over = CheckCollisionPointRec(mouse, r), hover = on.ok && over;
         if (hover) DrawRectangleRec(r, col::appBarHover);
         bool keep = theme.colorIcons;
         theme.colorIcons = false;
-        icon(ic, {r.x + 5, r.y + 4, 18, 18}, enabled ? col::appBarText : col::appBarFaint);
+        icon(ic, {r.x + 5, r.y + 4, 18, 18}, on.ok ? col::appBarText : col::appBarFaint);
         theme.colorIcons = keep;
-        if (hover) setTip(id, r, tip, nullptr);
+        if (over) setTip(id, r, tip, nullptr, on.why);
         x += 30;
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_mouseUsed = true; return true; }
         return false;
@@ -1743,7 +1758,7 @@ void App::drawToolbar() {
     if (quick(3, Icon::Save, "Save  (Ctrl+S)")) later([this] { saveDocument(false); });
     DrawLine((int)x + 3, 10, (int)x + 3, kAppBarH - 10, col::ribbonLine);
     x += 8;
-    if (quick(5, Icon::Undo, "Undo  (Ctrl+Z)", !m_undo.empty() && !m_home)) undo();
+    if (quick(5, Icon::Undo, "Undo  (Ctrl+Z)", Avail(!m_undo.empty() && !m_home, m_home ? "Works in an open design, not on the home screen." : "Nothing to undo yet."))) undo();
     {
         // a small arrow next to Undo: the last steps by name, to jump back several at once
         Rectangle r = {x - 2, 5, 12, 26};
@@ -1758,7 +1773,7 @@ void App::drawToolbar() {
         }
         x += 12;
     }
-    if (quick(6, Icon::Redo, "Redo  (Ctrl+Y)", !m_redo.empty() && !m_home)) redo();
+    if (quick(6, Icon::Redo, "Redo  (Ctrl+Y)", Avail(!m_redo.empty() && !m_home, m_home ? "Works in an open design, not on the home screen." : "Nothing to redo: you have not undone anything."))) redo();
     if (quick(14, Icon::Search, "Search commands  (Ctrl+K)\nType part of a tool's name and run it,\nwhatever tab its button is on.")) { m_home = false; openCommandSearch(!m_cmdOpen); }
     if (m_menuPick > 6000 && m_menuPick <= 6300) {  // undo list
         int steps = m_menuPick - 6000;
@@ -1896,6 +1911,11 @@ void App::drawToolbar() {
 
     if (m_home) return;  // the home screen has no tools
 
+    // What the tools below need. A tool whose need isn't met is grey, and tells why when you point at it.
+    const Avail part = needPart(), two = needTwoBodies();
+    // a tool that is on can always be switched off again
+    auto orOn = [](bool isOn, const Avail& need) { return isOn ? Avail{} : need; };
+
     // ---- Toolbar: workspace menu on the left, tabs, then icon groups ----
     float ty = kAppBarH;
     DrawRectangle(0, (int)ty, W, kTabH, col::tabBar);
@@ -1924,7 +1944,7 @@ void App::drawToolbar() {
                 m_menuItems.push_back({-2, Icon::Body, "Design", "", true, !m_drawingWs && !m_renderWs});
                 m_menuItems.push_back({-5, Icon::Render, "Render", "", true, m_renderWs});
                 m_menuItems.push_back({-4, Icon::Drawing, "Drawing", "", true, m_drawingWs});
-                m_menuItems.push_back({-3, Icon::Export, "Slicer (coming later)", "", false, false});
+                m_menuItems.push_back({-3, Icon::Export, "Slicer (coming later)", "", false, false, "Not made yet. Export STL or 3MF and use your own slicer until then."});
             }
         }
     }
@@ -1996,35 +2016,37 @@ void App::drawToolbar() {
         DrawRectangle((int)x + 5, (int)ry + 6, 1, kRibbonH - 12, col::ribbonLine);
         x += 13;
     };
-    auto tool = [&](int id, Icon ic, const char* label, const char* tip, bool active, bool enabled = true) {
+    auto tool = [&](int id, Icon ic, const char* label, const char* tip, bool active, const Avail& on = {}) {
         // Shortcut: the "(K)" part of the tooltip's first line
         std::string t = tip ? tip : "", sc;
         std::string first = t.substr(0, t.find('\n'));
         size_t o = first.rfind('('), c = first.rfind(')');
         if (o != std::string::npos && c != std::string::npos && c > o) sc = first.substr(o + 1, c - o - 1);
-        items.push_back({id, ic, label, sc, enabled, active});
-        recordCommand(id, ic, label, tip, sc, enabled, sketching);
+        items.push_back({id, ic, label, sc, on.ok, active, on.why});
+        recordCommand(id, ic, label, tip, sc, on, sketching);
         const float bw = W < 1360 ? 36 : 41;  // a bit tighter in small windows, so every group fits
-        bool r = iconButton(id, {x, ry + 2, bw, bh}, (int)ic, label, tip, active, enabled);
+        bool r = iconButton(id, {x, ry + 2, bw, bh}, (int)ic, label, tip, active, on);
         x += bw + 1;
         if (m_menuPick == id) {
             m_menuPick = -1;
-            return enabled;
+            if (!on.ok) message(std::string(label) + ": " + on.why);  // picked in the command search
+            return on.ok;
         }
         return r;
     };
     // A tool that is only in its group's drop-down list (no button on the ribbon).
-    auto listTool = [&](int id, Icon ic, const char* label, bool active, bool enabled = true) {
-        items.push_back({id, ic, label, "", enabled, active});
+    auto listTool = [&](int id, Icon ic, const char* label, bool active, const Avail& on = {}) {
+        items.push_back({id, ic, label, "", on.ok, active, on.why});
         {
             std::string l = label, sc;  // "Project a face  (J)": the shortcut in brackets at the end
             size_t o = l.rfind('('), c = l.rfind(')');
             if (o != std::string::npos && c == l.size() - 1 && c - o <= 9) sc = l.substr(o + 1, c - o - 1);
-            recordCommand(id, ic, label, "", sc, enabled, sketching);
+            recordCommand(id, ic, label, "", sc, on, sketching);
         }
         if (m_menuPick == id) {
             m_menuPick = -1;
-            return enabled;
+            if (!on.ok) message(std::string(label) + ": " + on.why);  // picked in the command search
+            return on.ok;
         }
         return false;
     };
@@ -2032,49 +2054,46 @@ void App::drawToolbar() {
     // Joints: the same buttons on the SOLID, ASSEMBLE and SIMULATE tabs. `compact` leaves the
     // turn and slide joints in the group's list only.
     auto jointTools = [&](bool compact) {
-        bool two = m_build.bodyIds.size() > 1;
         const Feature* ej = editingJoint() ? m_doc.find(m_featureId) : nullptr;
         int em = ej ? ej->motion : -1;
-        const char* need = two ? "" : "\n(Needs two bodies: extrude with Body: New body.)";
-        static std::string tips[4];
-        tips[0] = std::string("Joint (rigid)\nSnap one body onto a face of another:\nclick a face of each. Set a gap and a turn.") + need;
-        tips[1] = std::string("Hinge\nA body that swings about an edge, like a lid or a door:\nclick a face of the moving body, the face it sits on,\nthen the edge it swings about.") + need;
-        tips[2] = std::string("Turn joint\nA body that turns on a face, like a knob, a wheel\nor a robot arm: click a face of each body.") + need;
-        tips[3] = std::string("Slider\nA body that slides along the face it sits on,\nlike a drawer or a piston: click a face of each body.") + need;
-        if (tool(60, Icon::Joint, "Joint", tips[0].c_str(), em == 0, two)) startJoint(0);
-        if (tool(120, Icon::Hinge, "Hinge", tips[1].c_str(), em == 3, two)) startJoint(3);
+        static const char* tips[4];
+        tips[0] = "Joint (rigid)\nSnap one body onto a face of another:\nclick a face of each. Set a gap and a turn.";
+        tips[1] = "Hinge\nA body that swings about an edge, like a lid or a door:\nclick a face of the moving body, the face it sits on,\nthen the edge it swings about.";
+        tips[2] = "Turn joint\nA body that turns on a face, like a knob, a wheel\nor a robot arm: click a face of each body.";
+        tips[3] = "Slider\nA body that slides along the face it sits on,\nlike a drawer or a piston: click a face of each body.";
+        if (tool(60, Icon::Joint, "Joint", tips[0], em == 0, two)) startJoint(0);
+        if (tool(120, Icon::Hinge, "Hinge", tips[1], em == 3, two)) startJoint(3);
         if (compact) {
             if (listTool(121, Icon::TurnJoint, "Turn joint (knob, wheel, arm)", em == 1, two)) startJoint(1);
             if (listTool(122, Icon::SliderJoint, "Slider (drawer, piston)", em == 2, two)) startJoint(2);
             if (tool(103, Icon::Motion, "Motion", "Motion study  (more on the SIMULATE tab)\nMove the jointed parts: drag a slider per joint,\nplay them back and forth, or switch on gravity\nand let hinged lids and doors fall shut.\nParts stop where they touch another body.", m_studyOpen))
                 openMotionStudy(!m_studyOpen);
         } else {
-            if (tool(121, Icon::TurnJoint, "Turn", tips[2].c_str(), em == 1, two)) startJoint(1);
-            if (tool(122, Icon::SliderJoint, "Slider", tips[3].c_str(), em == 2, two)) startJoint(2);
+            if (tool(121, Icon::TurnJoint, "Turn", tips[2], em == 1, two)) startJoint(1);
+            if (tool(122, Icon::SliderJoint, "Slider", tips[3], em == 2, two)) startJoint(2);
         }
     };
 
     if (m_renderWs) {
         RenderScene& rs = m_doc.render;
-        bool partOk = !m_build.empty;
         float g = groupStart();
         // the buttons have no text, so what is chosen now stands first in the tooltip
         std::string lightTip = std::string("Light: ") + rnd::kEnvNames[rs.env] + "\nStudio, outdoor, dark studio or white. It lights the part\nand shows in its reflections. Click for the next one.";
         std::string reflTip = std::string("Floor reflection: ") + (rs.reflect == 2 ? "mirror" : rs.reflect == 1 ? "soft" : "off") + "\nOff, soft or mirror. Click for the next one.";
         if (tool(200, Icon::Bulb, "Light", lightTip.c_str(), false)) { beginChange(); rs.env = (rs.env + 1) % rnd::kEnvCount; m_dirty = true; }
         if (tool(201, Icon::Plane, "Floor", "Floor\nA floor under the part that catches its shadow. On / off.", rs.floor)) { beginChange(); rs.floor = !rs.floor; m_dirty = true; }
-        if (tool(202, Icon::FloorReflection, "Reflection", reflTip.c_str(), rs.reflect > 0, rs.floor)) { beginChange(); rs.reflect = (rs.reflect + 1) % 3; m_dirty = true; }
+        if (tool(202, Icon::FloorReflection, "Reflection", reflTip.c_str(), rs.reflect > 0, Avail(rs.floor, "Needs the floor. Switch on Floor, the button beside this one."))) { beginChange(); rs.reflect = (rs.reflect + 1) % 3; m_dirty = true; }
         groupEnd(g, "SCENE");
         g = groupStart();
-        if (tool(203, Icon::MatPlastic, "Plastic", "Material: glossy plastic\nOn the selected bodies (or all). More in the library\non the right.", false, partOk)) applyMaterial(0);
-        if (tool(204, Icon::MatMetal, "Aluminium", "Material: brushed aluminium", false, partOk)) applyMaterial(rnd::findMaterial("Aluminium, brushed"));
-        if (listTool(205, Icon::MatChrome, "Chrome", false, partOk)) applyMaterial(rnd::findMaterial("Chrome"));
-        if (listTool(206, Icon::MatWood, "Wood", false, partOk)) applyMaterial(rnd::findMaterial("Wood, oak"));
-        if (listTool(207, Icon::MatGlass, "Glass", false, partOk)) applyMaterial(rnd::findMaterial("Glass"));
+        if (tool(203, Icon::MatPlastic, "Plastic", "Material: glossy plastic\nOn the selected bodies (or all). More in the library\non the right.", false, part)) applyMaterial(0);
+        if (tool(204, Icon::MatMetal, "Aluminium", "Material: brushed aluminium", false, part)) applyMaterial(rnd::findMaterial("Aluminium, brushed"));
+        if (listTool(205, Icon::MatChrome, "Chrome", false, part)) applyMaterial(rnd::findMaterial("Chrome"));
+        if (listTool(206, Icon::MatWood, "Wood", false, part)) applyMaterial(rnd::findMaterial("Wood, oak"));
+        if (listTool(207, Icon::MatGlass, "Glass", false, part)) applyMaterial(rnd::findMaterial("Glass"));
         groupEnd(g, "MATERIALS");
         g = groupStart();
         if (tool(208, Icon::Refine, "Refine", "In-canvas render\nWhile nothing moves the view keeps getting smoother\n(soft shadows, clean edges). Off = fastest view.", m_renderRefine)) m_renderRefine = !m_renderRefine;
-        if (tool(209, Icon::Render, "Render PNG", "Render PNG  (R)\nA big picture, size and quality from the panel.", false, partOk)) exportRender();
+        if (tool(209, Icon::Render, "Render PNG", "Render PNG  (R)\nA big picture, size and quality from the panel.", false, part)) exportRender();
         groupEnd(g, "RENDER");
         g = groupStart();
         if (tool(210, Icon::Finish, "Back to design", "Back to the DESIGN workspace\nMaterials and the scene are kept in the design.", false)) enterRender(false);
@@ -2083,19 +2102,19 @@ void App::drawToolbar() {
         float g = groupStart();
         DrawingSheet& sh = m_doc.drawing;
         if (tool(110, Icon::Select, "Select", "Select / move  (S)\nClick anything to change it in the panel, drag to\nmove it, Del deletes it. Side and top views stay\nlined up with the front view.", m_dwgTool == kDwgSelect)) setDwgTool(kDwgSelect);
-        if (tool(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick two corners or line ends in a view, then where\nthe dimension goes. Click a circle for its diameter.", m_dwgTool == kDwgDim, !m_build.empty)) setDwgTool(kDwgDim);
+        if (tool(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick two corners or line ends in a view, then where\nthe dimension goes. Click a circle for its diameter.", m_dwgTool == kDwgDim, part)) setDwgTool(kDwgDim);
         if (tool(112, Icon::AutoDims, "Auto dims", "Automatic dimensions\nOverall width, height and depth, and the diameter\nof every round hole. On / off.", sh.autoDims)) { beginChange(); sh.autoDims = !sh.autoDims; m_dirty = true; }
-        if (tool(255, Icon::Leader, "Note", "Note  (T)\nText with an arrow: click what it is about, then\nwhere the text goes. Click beside the views for\ntext without an arrow.", m_dwgTool == kDwgNote, !m_build.empty)) setDwgTool(kDwgNote);
+        if (tool(255, Icon::Leader, "Note", "Note  (T)\nText with an arrow: click what it is about, then\nwhere the text goes. Click beside the views for\ntext without an arrow.", m_dwgTool == kDwgNote, part)) setDwgTool(kDwgNote);
         groupEnd(g, "DIMENSIONS");
         g = groupStart();
-        if (tool(250, Icon::Section, "Section view", "Section view  (C)\nCut the part open along a line: click two points in a\nview, then where the section goes. The side you put\nit on decides which way it looks.", m_dwgTool == kDwgSection, !m_build.empty)) setDwgTool(kDwgSection);
-        if (tool(251, Icon::DetailView, "Detail view", "Detail view  (M)\nA small area drawn bigger: click its middle, then\nhow big the circle is, then where the view goes.", m_dwgTool == kDwgDetail, !m_build.empty)) setDwgTool(kDwgDetail);
+        if (tool(250, Icon::Section, "Section view", "Section view  (C)\nCut the part open along a line: click two points in a\nview, then where the section goes. The side you put\nit on decides which way it looks.", m_dwgTool == kDwgSection, part)) setDwgTool(kDwgSection);
+        if (tool(251, Icon::DetailView, "Detail view", "Detail view  (M)\nA small area drawn bigger: click its middle, then\nhow big the circle is, then where the view goes.", m_dwgTool == kDwgDetail, part)) setDwgTool(kDwgDetail);
         groupEnd(g, "VIEWS");
         g = groupStart();
-        if (tool(252, Icon::PartsList, "Parts list", "Parts list  (P)\nA table of the bodies over the title block, with a\nnumbered balloon on each. Equal bodies share a line\nand are counted. On / off.", sh.partsList, !m_build.empty)) { beginChange(); sh.partsList = !sh.partsList; if (sh.partsList) sh.autoBalloons = true; }
-        if (tool(253, Icon::AutoBalloons, "Auto balloons", "Automatic balloons\nAn item number on every part. On / off.\nBalloons you placed yourself stay.", sh.autoBalloons, !m_build.empty)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }
-        if (tool(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", m_dwgTool == kDwgBalloon, !m_build.empty)) setDwgTool(kDwgBalloon);
-        if (tool(256, Icon::Explode, "Exploded", "Exploded isometric view\nPulls the bodies apart in the isometric view,\nso you can see them all. On / off.", sh.exploded, m_build.bodyIds.size() > 1)) { beginChange(); sh.exploded = !sh.exploded; if (sh.exploded) sh.iso = true; }
+        if (tool(252, Icon::PartsList, "Parts list", "Parts list  (P)\nA table of the bodies over the title block, with a\nnumbered balloon on each. Equal bodies share a line\nand are counted. On / off.", sh.partsList, part)) { beginChange(); sh.partsList = !sh.partsList; if (sh.partsList) sh.autoBalloons = true; }
+        if (tool(253, Icon::AutoBalloons, "Auto balloons", "Automatic balloons\nAn item number on every part. On / off.\nBalloons you placed yourself stay.", sh.autoBalloons, part)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }
+        if (tool(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", m_dwgTool == kDwgBalloon, part)) setDwgTool(kDwgBalloon);
+        if (tool(256, Icon::Explode, "Exploded", "Exploded isometric view\nPulls the bodies apart in the isometric view,\nso you can see them all. On / off.", sh.exploded, two)) { beginChange(); sh.exploded = !sh.exploded; if (sh.exploded) sh.iso = true; }
         groupEnd(g, "PARTS");
         g = groupStart();
         if (tool(113, sh.hidden ? Icon::Eye : Icon::EyeOff, "Hidden", "Hidden lines\nDashed lines for edges behind the part. On / off.", sh.hidden)) { beginChange(); sh.hidden = !sh.hidden; m_dirty = true; }
@@ -2104,8 +2123,8 @@ void App::drawToolbar() {
         if (tool(116, Icon::Fit, "Fit", "Fit the sheet  (F)", false)) m_dwgZoom = 0;
         groupEnd(g, "SHEET");
         g = groupStart();
-        if (tool(117, Icon::FilePdf, "PDF", "Export PDF\nThe sheet as a PDF, ready to print (paper size, vector lines).", false, !m_build.empty)) exportDrawing(true);
-        if (tool(118, Icon::FileDxf, "DXF", "Export DXF\nThe sheet as a 2D DXF in mm, with layers for visible,\nhidden and centre lines, dimensions and text.", false, !m_build.empty)) exportDrawing(false);
+        if (tool(117, Icon::FilePdf, "PDF", "Export PDF\nThe sheet as a PDF, ready to print (paper size, vector lines).", false, part)) exportDrawing(true);
+        if (tool(118, Icon::FileDxf, "DXF", "Export DXF\nThe sheet as a 2D DXF in mm, with layers for visible,\nhidden and centre lines, dimensions and text.", false, part)) exportDrawing(false);
         groupEnd(g, "EXPORT");
         g = groupStart();
         if (tool(119, Icon::Finish, "Back to design", "Back to the DESIGN workspace\nThe drawing is kept in the design and follows\nevery change to the part.", false)) enterDrawing(false);
@@ -2129,28 +2148,32 @@ void App::drawToolbar() {
         if (listTool(74, Icon::FileDxf, "Export sketch as DXF", false)) exportDxf("");
         if (listTool(78, Icon::Picture, "Canvas (picture to trace)", false)) setCanvas("");
         if (listTool(102, Icon::Trace, "Trace a picture into outlines", false)) tracePicture("");
-        if (listTool(34, Icon::Project, "Project a face  (J)", m_tool == SketchTool::Project, !m_build.empty)) setSketchTool(SketchTool::Project);
+        if (listTool(34, Icon::Project, "Project a face  (J)", m_tool == SketchTool::Project, part)) setSketchTool(SketchTool::Project);
         if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet / chamfer  (D)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
             setSketchTool(SketchTool::Fillet);
         groupEnd(g, "CREATE");
         g = groupStart();
+        const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (S).");
         if (tool(25, Icon::Select, "Select", "Select / move  (S)\nClick a shape to edit its numbers, drag to move.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
-        if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape,\nor a wall of that thickness round an open line.", false, m_selectedShape >= 0)) offsetSelectedShape();
-        if (tool(36, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, m_selectedShape >= 0 || m_tool == SketchTool::Mirror))
+        if (tool(32, Icon::Offset, "Offset", "Offset  (G)\nAn outline at a distance around the selected shape,\nor a wall of that thickness round an open line.", false, shape)) offsetSelectedShape();
+        if (tool(36, Icon::Mirror, "Mirror", "Mirror  (I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, orOn(m_tool == SketchTool::Mirror, shape)))
             startSketchMirror();
-        if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, m_selectedShape >= 0 || m_tool == SketchTool::Pattern))
+        if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, orOn(m_tool == SketchTool::Pattern, shape)))
             startSketchPattern();
         bool closedSel = false;
         if (const Feature* csk = m_doc.find(m_sketchId))
             for (const Shape& s : csk->shapes)
                 if (s.id == m_selectedShape && isProfile(s)) closedSel = true;
-        if (listTool(83, Icon::Offset, "Copy shape  (Ctrl+C)", false, m_selectedShape >= 0)) copyShape();
-        if (listTool(84, Icon::Offset, "Paste shape  (Ctrl+V)", m_tool == SketchTool::Paste, m_hasClip)) startPaste();
-        if (listTool(76, Icon::Honeycomb, "Honeycomb fill", m_tool == SketchTool::Honeycomb, closedSel || m_tool == SketchTool::Honeycomb)) {
+        if (listTool(83, Icon::Offset, "Copy shape  (Ctrl+C)", false, shape)) copyShape();
+        if (listTool(84, Icon::Offset, "Paste shape  (Ctrl+V)", m_tool == SketchTool::Paste, Avail(m_hasClip, "Nothing copied yet. Select a shape and press Ctrl+C."))) startPaste();
+        if (listTool(76, Icon::Honeycomb, "Honeycomb fill", m_tool == SketchTool::Honeycomb, orOn(m_tool == SketchTool::Honeycomb, Avail(closedSel, "Select a closed shape first, like a circle or a rectangle.")))) {
             m_hcSource = m_selectedShape;
             setSketchTool(SketchTool::Honeycomb);
         }
-        if (tool(26, Icon::Delete, "Delete", "Delete the selected shape  (Del)", false, m_selectedShape >= 0)) deleteSelectedShape();
+        if (tool(26, Icon::Delete, "Delete", "Delete what is selected  (Del)", false, Avail(m_selectedShape >= 0 || !m_selShapes.empty() || m_selRule >= 0, "Nothing is selected. Click a shape with Select (S) first."))) {
+            if (m_selRule >= 0) deleteRule(m_selRule);
+            else deleteSelectedShape();
+        }
         if (tool(72, Icon::Trim, "Trim", "Trim  (Y)\nClick a piece of a line, arc or circle to cut it\nback to where it crosses other shapes.\nAreas closed by separate lines can be extruded.", m_tool == SketchTool::Trim))
             setSketchTool(SketchTool::Trim);
         if (tool(75, Icon::Extend, "Extend", "Extend  (U)\nClick near the end of a line to lengthen it\nuntil it meets the next shape.", m_tool == SketchTool::Extend))
@@ -2186,7 +2209,6 @@ void App::drawToolbar() {
         if (tool(30, Icon::Finish, "Finish Sketch", "Finish Sketch  (Enter)", false)) finishSketch();
         groupEnd(g, "FINISH");
     } else if (m_designTab == 0) {
-        bool copyOk = !m_build.empty;
         float g = groupStart();
         if (tool(40, Icon::Sketch, "Sketch", "Create Sketch  (K)\nPick a plane or a flat face.", m_mode == Mode::PickPlane)) startSketch();
         groupEnd(g, "SKETCH");
@@ -2204,7 +2226,7 @@ void App::drawToolbar() {
         if (tool(58, Icon::Thread, "Thread", "Thread\nA metric screw thread at a sketch circle:\noutside (bolt) on a rod, or inside (nut).", threadOn))
             startFeature(FeatureType::Thread);
         bool ribOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Rib);
-        if (listTool(77, Icon::Rib, "Rib", ribOn, !m_build.empty)) startFeature(FeatureType::Rib);
+        if (listTool(77, Icon::Rib, "Rib", ribOn, part)) startFeature(FeatureType::Rib);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
@@ -2222,8 +2244,8 @@ void App::drawToolbar() {
         if (listTool(96, Icon::PrintedHinge, "Hinge (print in place)", false)) addPrimitive(7);
         if (listTool(100, Icon::Hook, "Snap-fit hook", false)) addPrimitive(9);
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nDrill at a sketch circle: through or to a depth,\nwith a counterbore or countersink for screws.", holeOn)) startFeature(FeatureType::Hole);
-        if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Pattern);
-        if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, copyOk)) startCopy(FeatureType::Mirror);
+        if (tool(43, Icon::Pattern, "Pattern", "Pattern  (A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Pattern);
+        if (tool(44, Icon::Mirror, "Mirror", "Mirror  (I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Mirror);
         if (tool(61, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
         groupEnd(g, "CREATE");
         g = groupStart();
@@ -2240,24 +2262,23 @@ void App::drawToolbar() {
             m_focusField = -1;
             rebuild();
         };
-        bool partOk = !m_build.empty;
         bool filletOn = editingEdges() && m_doc.find(m_featureId) && !m_doc.find(m_featureId)->edgeChamfer;
         bool chamferOn = editingEdges() && m_doc.find(m_featureId) && m_doc.find(m_featureId)->edgeChamfer;
-        if (tool(49, Icon::Fillet, "Fillet", "Fillet\nRound edges: click edges of the part,\nstraight or curved.\n(With an extrude selected: round its ends.)", filletOn, partOk))
+        if (tool(49, Icon::Fillet, "Fillet", "Fillet\nRound edges: click edges of the part,\nstraight or curved.\n(With an extrude selected: round its ends.)", filletOn, part))
             extOk ? modifyExtrude(0) : startEdgeFillet(false);
-        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel edges: click edges of the part,\nstraight or curved.\n(With an extrude selected: bevel its ends.)", chamferOn, partOk))
+        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel edges: click edges of the part,\nstraight or curved.\n(With an extrude selected: bevel its ends.)", chamferOn, part))
             extOk ? modifyExtrude(1) : startEdgeFillet(true);
-        if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the part: pick faces to leave open.\n(With an extrude selected: shell only that.)", editingFaces(), partOk))
+        if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the part: pick faces to leave open.\n(With an extrude selected: shell only that.)", editingFaces(), part))
             extOk ? modifyExtrude(2) : startBodyShell();
-        if (tool(56, Icon::Move, "Move", "Move / turn\nShift or rotate the whole part, or drop it\nonto the ground for printing.", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Move, partOk))
+        if (tool(56, Icon::Move, "Move", "Move / turn\nShift or rotate the whole part, or drop it\nonto the ground for printing.", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Move, part))
             startMove();
-        if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.\n(Make a second body with Body: New body.)", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Combine, m_build.bodyIds.size() > 1))
+        if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.\n(Make a second body with Body: New body.)", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Combine, two))
             startCombine();
         auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
-        if (listTool(64, Icon::Split, "Split body", editing(FeatureType::Split), partOk)) startSplitScale(FeatureType::Split);
-        if (listTool(65, Icon::Scale, "Scale body", editing(FeatureType::Scale), partOk)) startSplitScale(FeatureType::Scale);
-        if (listTool(71, Icon::PressPull, "Press pull face  (Q)", editing(FeatureType::PressPull), partOk)) startPressPull();
-        if (listTool(70, Icon::LayFlat, "Lay flat on face", editing(FeatureType::LayFlat), partOk)) startLayFlat();
+        if (listTool(64, Icon::Split, "Split body", editing(FeatureType::Split), part)) startSplitScale(FeatureType::Split);
+        if (listTool(65, Icon::Scale, "Scale body", editing(FeatureType::Scale), part)) startSplitScale(FeatureType::Scale);
+        if (listTool(71, Icon::PressPull, "Press pull face  (Q)", editing(FeatureType::PressPull), part)) startPressPull();
+        if (listTool(70, Icon::LayFlat, "Lay flat on face", editing(FeatureType::LayFlat), part)) startLayFlat();
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::EditFeature) finishFeature(true);
             enterModel();
@@ -2273,12 +2294,12 @@ void App::drawToolbar() {
         if (tool(47, Icon::Paint, "Colour", "Colour\nPick a colour for the part, or for the body\nselected in the browser (saved in the file).", m_colorPicker))
             m_colorPicker = !m_colorPicker;
         m_colorAnchor = {colorX, ry + 2 + bh, 0, 0};
-        if (listTool(69, Icon::Mass, "Properties (size, weight)", m_massPanel, !m_build.empty))
+        if (listTool(69, Icon::Mass, "Properties (size, weight)", m_massPanel, part))
             m_massPanel = !m_massPanel;
-        if (tool(68, Icon::Overhang, "Overhang", "Overhang\nShow in orange the faces that point down too steeply\nto print without support (45\xC2\xB0 by default).", m_overhang, !m_build.empty))
+        if (tool(68, Icon::Overhang, "Overhang", "Overhang\nShow in orange the faces that point down too steeply\nto print without support (45\xC2\xB0 by default).", m_overhang, part))
             m_overhang = !m_overhang;
-        if (listTool(97, Icon::ThinWall, "Thin walls (print check)", m_thin, !m_build.empty)) m_thin = !m_thin;
-        if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
+        if (listTool(97, Icon::ThinWall, "Thin walls (print check)", m_thin, part)) m_thin = !m_thin;
+        if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, orOn(m_interference, two))) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
         }
@@ -2289,12 +2310,12 @@ void App::drawToolbar() {
         if (tool(67, Icon::Home, "Home", "Home view  (0)", false)) setStandardView(0);
         groupEnd(g, "VIEW");
         g = groupStart();
-        if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer. Pick which bodies go in first.", m_exportOpen && m_exportFormat == 0, !m_build.empty)) openExportDialog(0);
-        if (listTool(79, Icon::Export, "STL, one file per body", false, m_build.bodyIds.size() > 1)) exportStlPerBody();
-        if (listTool(101, Icon::PrintBed, "STL, laid out for printing", false, !m_build.empty)) exportPrintLayout();
-        if (listTool(94, Icon::Picture, "Picture (PNG)", false, !m_build.empty)) exportPicture();
-        if (listTool(95, Icon::Film, "Spinning picture (GIF)", false, !m_build.empty)) exportTurntable();
-        if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.\nPick which bodies go in first.", m_exportOpen && m_exportFormat == 1, !m_build.empty)) openExportDialog(1);
+        if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer. Pick which bodies go in first.", m_exportOpen && m_exportFormat == 0, part)) openExportDialog(0);
+        if (listTool(79, Icon::Export, "STL, one file per body", false, two)) exportStlPerBody();
+        if (listTool(101, Icon::PrintBed, "STL, laid out for printing", false, part)) exportPrintLayout();
+        if (listTool(94, Icon::Picture, "Picture (PNG)", false, part)) exportPicture();
+        if (listTool(95, Icon::Film, "Spinning picture (GIF)", false, part)) exportTurntable();
+        if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.\nPick which bodies go in first.", m_exportOpen && m_exportFormat == 1, part)) openExportDialog(1);
         groupEnd(g, "MAKE");
     } else if (m_designTab == 1) {
         // ASSEMBLE: joints between bodies, print-in-place parts, how the bodies fit
@@ -2310,11 +2331,10 @@ void App::drawToolbar() {
         if (listTool(92, Icon::Nut, "Nut (M5)", false)) addPrimitive(5);
         groupEnd(g, "PARTS");
         g = groupStart();
-        bool partOk = !m_build.empty;
-        if (tool(56, Icon::Move, "Move", "Move / turn a body\nShift or rotate a body, or drop it onto the ground.", false, partOk)) startMove();
-        if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.", false, m_build.bodyIds.size() > 1)) startCombine();
+        if (tool(56, Icon::Move, "Move", "Move / turn a body\nShift or rotate a body, or drop it onto the ground.", false, part)) startMove();
+        if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.", false, two)) startCombine();
         if (tool(127, Icon::Explode, "Exploded", "Exploded view\nPushes the bodies apart to see how they fit together.\nView only: nothing in the design moves.", m_explodeOn)) m_explodeOn = !m_explodeOn;
-        if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
+        if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, orOn(m_interference, two))) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
         }
@@ -2324,23 +2344,23 @@ void App::drawToolbar() {
         groupEnd(g, "SIMULATE");
     } else if (m_designTab == 2) {
         // SIMULATE: run the moving joints
-        bool anyMoving = !movingJoints(m_doc, m_build).empty();
+        const Avail moving(!movingJoints(m_doc, m_build).empty(), "Nothing can move yet. Add a Hinge, Turn or Slider joint first.");
         float g = groupStart();
         if (tool(103, Icon::Motion, "Motion study", "Motion study\nOne slider per moving joint: drag it to move the part.\nPlay swings every joint back and forth, Gravity lets\nthem fall. Parts stop where they touch another body.", m_studyOpen)) openMotionStudy(!m_studyOpen);
-        if (tool(124, Icon::Play, m_motionPlaying ? "Pause" : "Play", "Play  (Space in the motion study)\nEvery moving joint swings from its From to its To\nvalue and back.", m_motionPlaying && m_studyOpen, anyMoving)) {
+        if (tool(124, Icon::Play, m_motionPlaying ? "Pause" : "Play", "Play  (Space in the motion study)\nEvery moving joint swings from its From to its To\nvalue and back.", m_motionPlaying && m_studyOpen, moving)) {
             if (!m_studyOpen) openMotionStudy(true);
             m_motionPlaying = !m_motionPlaying;
             m_gravityOn = false;
             m_motionOnly = -1;
         }
-        if (tool(125, Icon::Gravity, "Gravity", "Gravity\nLet go of the parts: hinged lids fall shut,\npendulums swing and settle, arms drop.", m_gravityOn && m_studyOpen, anyMoving)) {
+        if (tool(125, Icon::Gravity, "Gravity", "Gravity\nLet go of the parts: hinged lids fall shut,\npendulums swing and settle, arms drop.", m_gravityOn && m_studyOpen, moving)) {
             if (!m_studyOpen) openMotionStudy(true);
             m_gravityOn = !m_gravityOn;
             m_motionPlaying = false;
             m_jointSpeeds.clear();
             m_gravityModel.clear();
         }
-        if (tool(126, Icon::Undo, "Reset", "Reset\nEvery joint back where the model puts it.", false, m_studyOpen)) {
+        if (tool(126, Icon::Undo, "Reset", "Reset\nEvery joint back where the model puts it.", false, Avail(m_studyOpen, "Nothing to reset: the motion study is closed."))) {
             m_motionPlaying = m_gravityOn = false;
             m_jointValues.clear();
             m_jointSpeeds.clear();
@@ -2352,15 +2372,15 @@ void App::drawToolbar() {
             m_studyContact = !m_studyContact;
             m_gravityModel.clear();
         }
-        if (tool(63, Icon::Interference, "Collisions", "Interference\nWhere moving joints bump into another body\n(and bodies that already overlap).", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
+        if (tool(63, Icon::Interference, "Collisions", "Interference\nWhere moving joints bump into another body\n(and bodies that already overlap).", m_interference, orOn(m_interference, two))) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
         }
         groupEnd(g, "CHECK");
         g = groupStart();
-        if (tool(160, Icon::Stress, "Stress", "Stress study\nHold some faces still, push, press or twist on others:\nthe part is coloured by how hard the material works,\nwith the safety factor and the weakest spot.\nThe setup is saved in the design.", m_stressOpen, !m_build.empty || m_stressOpen))
+        if (tool(160, Icon::Stress, "Stress", "Stress study\nHold some faces still, push, press or twist on others:\nthe part is coloured by how hard the material works,\nwith the safety factor and the weakest spot.\nThe setup is saved in the design.", m_stressOpen, orOn(m_stressOpen, part)))
             openStress(!m_stressOpen);
-        if (tool(161, Icon::FilePdf, "Stress report", "Stress report\nOne page as PDF: what is held and what pushes, the\nsafety factor, the weakest spots and pictures.", false, m_stressOpen && stressSolved()))
+        if (tool(161, Icon::FilePdf, "Stress report", "Stress report\nOne page as PDF: what is held and what pushes, the\nsafety factor, the weakest spots and pictures.", false, Avail(m_stressOpen && stressSolved(), m_stressOpen ? "No answer to report yet. Pick a held face and a load, and wait for the result." : "Open the stress study first.")))
             exportStressReport();
         groupEnd(g, "STRESS");
         g = groupStart();
@@ -2378,7 +2398,7 @@ void App::drawToolbar() {
         // INSPECT: measure and check the part
         float g = groupStart();
         if (tool(45, Icon::Measure, "Measure", "Measure  (M)\nDistance, angle and area.", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
-        if (tool(69, Icon::Mass, "Properties", "Properties\nSize, volume, weight and centre of mass.", m_massPanel, !m_build.empty)) m_massPanel = !m_massPanel;
+        if (tool(69, Icon::Mass, "Properties", "Properties\nSize, volume, weight and centre of mass.", m_massPanel, part)) m_massPanel = !m_massPanel;
         groupEnd(g, "MEASURE");
         g = groupStart();
         if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.", m_section)) m_section = !m_section;
@@ -2386,12 +2406,12 @@ void App::drawToolbar() {
         if (tool(127, Icon::Explode, "Exploded", "Exploded view\nPushes the bodies apart (view only).", m_explodeOn)) m_explodeOn = !m_explodeOn;
         groupEnd(g, "VIEW");
         g = groupStart();
-        if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, m_build.bodyIds.size() > 1 || m_interference)) {
+        if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, orOn(m_interference, two))) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
         }
-        if (tool(68, Icon::Overhang, "Overhang", "Overhang\nFaces that need support when printed (orange).", m_overhang, !m_build.empty)) m_overhang = !m_overhang;
-        if (tool(97, Icon::ThinWall, "Thin walls", "Thin walls\nWalls thinner than the limit in red.", m_thin, !m_build.empty)) m_thin = !m_thin;
+        if (tool(68, Icon::Overhang, "Overhang", "Overhang\nFaces that need support when printed (orange).", m_overhang, part)) m_overhang = !m_overhang;
+        if (tool(97, Icon::ThinWall, "Thin walls", "Thin walls\nWalls thinner than the limit in red.", m_thin, part)) m_thin = !m_thin;
         groupEnd(g, "PRINT CHECK");
     } else if (m_designTab == 5) {
         // SHEET METAL (AppSheet.cpp): plates, flanges, bends, flat pattern
@@ -2399,7 +2419,7 @@ void App::drawToolbar() {
         if (tool(40, Icon::Sketch, "Sketch", "Create Sketch  (K)\nDraw the plate's outline (its flat shape),\nor lines to bend along.", m_mode == Mode::PickPlane)) startSketch();
         groupEnd(g, "SKETCH");
         g = groupStart();
-        bool hasSheet = currentSheet() >= 0;
+        const Avail hasSheet(currentSheet() >= 0, "Needs a sheet metal plate. Make one with Sheet first.");
         bool sheetOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::SheetMetal;
         bool bendOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Bend;
         if (tool(180, Icon::Sheet, "Sheet", "Sheet\nA flat plate of sheet metal from a closed sketch shape.\nSet thickness, bend radius and K-factor.", sheetOn)) startSheet();
@@ -2421,20 +2441,19 @@ void App::drawToolbar() {
         groupEnd(g, "LEARN");
     } else {
         // MAKE: everything that leaves the program
-        bool partOk = !m_build.empty;
         float g = groupStart();
-        if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nPick bodies, then one file or one per body.", m_exportOpen && m_exportFormat == 0, partOk)) openExportDialog(0);
-        if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nKeeps units and colours. Pick bodies first.", m_exportOpen && m_exportFormat == 1, partOk)) openExportDialog(1);
-        if (tool(101, Icon::PrintBed, "Print layout", "STL laid out for printing\nEvery body on the ground, side by side, in one file.", false, partOk)) exportPrintLayout();
+        if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nPick bodies, then one file or one per body.", m_exportOpen && m_exportFormat == 0, part)) openExportDialog(0);
+        if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nKeeps units and colours. Pick bodies first.", m_exportOpen && m_exportFormat == 1, part)) openExportDialog(1);
+        if (tool(101, Icon::PrintBed, "Print layout", "STL laid out for printing\nEvery body on the ground, side by side, in one file.", false, part)) exportPrintLayout();
         groupEnd(g, "3D PRINT");
         g = groupStart();
-        if (tool(94, Icon::Picture, "Picture", "Picture (PNG)\nThe part as it is in view.", false, partOk)) exportPicture();
-        if (tool(95, Icon::Film, "Spin GIF", "Spinning picture (GIF)\nAn animated turntable of the part.", false, partOk)) exportTurntable();
-        if (tool(211, Icon::Render, "Render", "RENDER workspace\nMaterials, light, soft shadows, reflections\nand big PNG pictures.", false, partOk)) enterRender(true);
+        if (tool(94, Icon::Picture, "Picture", "Picture (PNG)\nThe part as it is in view.", false, part)) exportPicture();
+        if (tool(95, Icon::Film, "Spin GIF", "Spinning picture (GIF)\nAn animated turntable of the part.", false, part)) exportTurntable();
+        if (tool(211, Icon::Render, "Render", "RENDER workspace\nMaterials, light, soft shadows, reflections\nand big PNG pictures.", false, part)) enterRender(true);
         groupEnd(g, "PICTURES");
         g = groupStart();
-        if (tool(130, Icon::Drawing, "Drawing", "Technical drawing\nViews, dimensions and a title block (PDF, DXF).", false, partOk)) enterDrawing(true);
-        if (tool(131, Icon::FileDxf, "Section DXF", "Section as DXF\nThe outline where the section plane cuts the part.", false, partOk)) exportSectionDxf("");
+        if (tool(130, Icon::Drawing, "Drawing", "Technical drawing\nViews, dimensions and a title block (PDF, DXF).", false, part)) enterDrawing(true);
+        if (tool(131, Icon::FileDxf, "Section DXF", "Section as DXF\nThe outline where the section plane cuts the part.", false, part)) exportSectionDxf("");
         groupEnd(g, "DRAWINGS");
     }
 }
@@ -2741,7 +2760,7 @@ void App::drawTimelineStrip() {
         Rectangle r = {x, y + 8, 24, 24};
         int target = b == 0 ? 0 : b == 1 ? (selIndex < 0 ? n - 1 : selIndex - 1) : b == 2 ? (selIndex < 0 ? 0 : selIndex + 1) : n - 1;
         bool enabled = n > 0 && target >= 0 && target < n;
-        bool hover = enabled && CheckCollisionPointRec(m, r);
+        bool over = CheckCollisionPointRec(m, r), hover = enabled && over;
         if (hover) box(r, 3, col::hover);
         Color c = enabled ? (hover ? col::accent : col::subtle) : col::faint;
         float cx = r.x + 12, cy = r.y + 12;
@@ -2752,7 +2771,7 @@ void App::drawTimelineStrip() {
         DrawTriangle(t1, t2, t3, c);
         DrawTriangle(t1, t3, t2, c);
         static const char* tips[4] = {"First feature", "Previous feature", "Next feature", "Last feature"};
-        if (hover) setTip(900 + b, r, tips[b], nullptr);
+        if (over) setTip(900 + b, r, tips[b], nullptr, enabled ? "" : n == 0 ? "There are no features yet." : b == 1 ? "The first one is selected already." : "The last one is selected already.");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
             if (m_mode == Mode::EditFeature) finishFeature(true);
@@ -2818,9 +2837,7 @@ void App::drawTimelineStrip() {
             if (err) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Problem: ") + m_build.errors[i];
             if (f.suppressed) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Suppressed: switched off, the part is built without it");
             tipBody += (tipBody.empty() ? "" : "\n") + std::string("Double-click to edit, right-click for a menu (edit, switch off, delete...)");
-            static std::string s_body;
-            s_body = tipBody;
-            setTip(1000 + f.id, r, f.name.c_str(), s_body.c_str());
+            setTip(1000 + f.id, r, f.name.c_str(), tipBody.c_str(), (int)i >= marker ? "Not built now: it comes after the timeline marker. Drag the marker past it." : "");
         }
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
             m_mouseUsed = true;
@@ -2864,6 +2881,8 @@ void App::drawTimelineStrip() {
 // ---------------------------------------------------------------------------
 // Drop-down menu under a toolbar group title
 // ---------------------------------------------------------------------------
+static const int kMenuTip = 90000;  // tooltip ids of menu lines: the only ones shown while a menu is open
+
 void App::drawMenu() {
     if (m_menuOpen < 0) return;
     if (IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }
@@ -2884,9 +2903,10 @@ void App::drawMenu() {
     bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken;
     for (const MenuItem& it : m_menuItems) {
         Rectangle row = {r.x + 1, y, w - 2, rowH};
-        bool hover = it.enabled && CheckCollisionPointRec(m, row);
+        bool over = CheckCollisionPointRec(m, row), hover = it.enabled && over;
         if (hover) DrawRectangleRec(row, col::accentSoft);
         else if (it.active) DrawRectangleRec(row, col::hover);
+        if (over && !it.enabled && !it.why.empty()) setTip(kMenuTip + (int)(&it - m_menuItems.data()), row, it.label.c_str(), nullptr, it.why);
         icon(it.icon, {row.x + 10, y + 5, 20, 20}, it.enabled ? col::text : col::faint);
         text(it.label, row.x + 40, y + 8, 13, hover ? col::onAccent : it.enabled ? col::text : col::faint);
         if (!it.shortcut.empty()) {
@@ -3066,9 +3086,11 @@ void App::drawTooltip() {
         m_tipStart  = GetTime();
         m_tipIdLast = m_tipId;
     }
-    if (m_menuOpen >= 0) return;  // it would cover the open menu
+    const bool ofMenu = m_tipId >= kMenuTip;
+    if (m_menuOpen >= 0 && !ofMenu) return;  // it would cover the open menu
     if (m_tipId < 0 || GetTime() - m_tipStart < 0.45) return;
     // Split "Title\nmore lines"
+    // (the reason a tool is grey comes right under its name)
     std::vector<std::string> lines;
     std::string all = m_tipTitle + (m_tipBody.empty() ? "" : "\n" + m_tipBody), cur;
     for (char c : all) {
@@ -3076,16 +3098,34 @@ void App::drawTooltip() {
         else cur += c;
     }
     lines.push_back(cur);
+    size_t whyEnd = 1;  // lines 1 .. whyEnd - 1 are the reason
+    if (!m_tipWhy.empty()) {
+        std::vector<std::string> why;
+        std::istringstream words(m_tipWhy);
+        std::string line, word;
+        while (words >> word) {
+            if (!line.empty() && textWidth(line + " " + word, 13) > 320) { why.push_back(line); line.clear(); }
+            line += (line.empty() ? "" : " ") + word;
+        }
+        why.push_back(line);
+        lines.insert(lines.begin() + 1, why.begin(), why.end());
+        whyEnd += why.size();
+    }
     float w = 0;
     for (size_t i = 0; i < lines.size(); i++) w = std::max(w, textWidth(lines[i], 13, i == 0 ? Weight::Bold : Weight::Regular));
     float h = lines.size() * 18.0f + 12;
     float x = m_tipRect.x, y = m_tipRect.y + m_tipRect.height + 6;
     if (x + w + 20 > ui::screenWi()) x = ui::screenWi() - w - 24;
     if (y + h > ui::screenHi()) y = m_tipRect.y - h - 6;
+    if (ofMenu) {  // beside the menu, so its other lines stay readable
+        x = m_tipRect.x + m_tipRect.width + 6;
+        if (x + w + 20 > ui::screenWi()) x = m_tipRect.x - w - 26;
+        y = std::min(m_tipRect.y, ui::screenH() - h - 4);
+    }
     DrawRectangleRec({x, y, w + 20, h}, col::tooltip);
     DrawRectangleLinesEx({x, y, w + 20, h}, 1.0f, col::subtle);
     for (size_t i = 0; i < lines.size(); i++)
-        text(lines[i], x + 10, y + 6 + i * 18.0f, 13, col::tooltipText, i == 0 ? Weight::Bold : Weight::Regular);
+        text(lines[i], x + 10, y + 6 + i * 18.0f, 13, i > 0 && i < whyEnd ? col::tooltipWarn : col::tooltipText, i == 0 ? Weight::Bold : Weight::Regular);
 }
 
 void App::drawProperties() {

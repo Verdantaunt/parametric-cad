@@ -31,7 +31,7 @@ const char* ctxName(int ctx) {
 
 }  // namespace
 
-void App::recordCommand(int id, Icon ic, const char* label, const char* tip, const std::string& shortcut, bool enabled, bool sketching) {
+void App::recordCommand(int id, Icon ic, const char* label, const char* tip, const std::string& shortcut, const Avail& on, bool sketching) {
     int ctx = sketching ? kCtxSketch : m_drawingWs ? kCtxDrawing : m_designTab;
     auto it = m_cmdIndex.find(id);
     if (it != m_cmdIndex.end() && it->second.ctx != ctx && it->second.ctx == m_designTab) return;  // keep the first tab it was seen on
@@ -42,7 +42,8 @@ void App::recordCommand(int id, Icon ic, const char* label, const char* tip, con
     e.tip = tip ? tip : "";
     e.shortcut = shortcut.size() <= 12 ? shortcut : "";  // "(K)" yes, "(more on the SIMULATE tab)" no
     if (it == m_cmdIndex.end() || it->second.ctx == ctx) e.ctx = ctx;
-    e.enabled = enabled;
+    e.enabled = on.ok;
+    e.why = on.why;
 }
 
 void App::openCommandSearch(bool open) {
@@ -50,7 +51,7 @@ void App::openCommandSearch(bool open) {
     m_cmdQuery.clear();
     m_cmdSel = 0;
     m_menuOpen = -1;
-    if (open) m_focusField = -1;
+    if (open) { m_focusField = -1; m_cmdIndexedAll = false; }  // look again: other tools may be usable now
 }
 
 // Every tab's buttons, recorded without drawing anything, so the search knows tools on tabs not opened yet.
@@ -122,15 +123,11 @@ std::vector<CmdEntry> App::commandMatches() const {
 
 void App::runCommand(const CmdEntry& e) {
     openCommandSearch(false);
-    if (!e.enabled) {
-        message(e.label + " can't be used right now (its button is greyed out: see its tooltip for what it needs).");
-        return;
-    }
-    if (e.ctx >= 0 && e.ctx < 5) {
+    if (e.ctx >= 0 && e.ctx < 6) {
         if (m_mode == Mode::Sketch) finishSketch();
         m_designTab = e.ctx;
     }
-    m_menuPick = e.id;  // the button picks it up next frame, as if chosen from its group's list
+    m_menuPick = e.id;  // the button picks it up next frame, as if chosen from its group's list (and says why if it can't be used)
 }
 
 bool App::commandKeys() {
@@ -188,6 +185,7 @@ void App::drawCommandSearch() {
         std::string what;
         size_t nl = e.tip.find('\n');
         if (nl != std::string::npos) what = e.tip.substr(nl + 1, e.tip.find('\n', nl + 1) - nl - 1);
+        if (!e.enabled && !e.why.empty()) what = e.why;
         if (what.size() > 70) what = what.substr(0, 68) + "...";
         text(what, r.x + 34, r.y + 18, 11, chosen ? col::onAccent : col::subtle);
         std::string right = std::string(ctxName(e.ctx)) + (e.shortcut.empty() ? "" : "   " + e.shortcut);

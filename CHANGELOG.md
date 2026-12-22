@@ -4,6 +4,15 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: grey tools tell you why
+
+- **Point at a grey icon** and it says why it can't be used now, and what to do about it ("Needs a part. Draw a sketch
+  and extrude it first."). It works on the toolbar, in the drop-down and right-click menus, on undo and redo, in the
+  timeline and in the command search.
+- **Fixed:** the command search could go on refusing a tool, like Stress, after the part it needed was made. It also did
+  nothing when you picked a tool from the SHEET METAL tab while another tab was open.
+- **Fixed:** Delete on the sketch toolbar was grey when a sketch rule was selected, though the `Del` key worked.
+
 ## Unreleased: faster with large models, and a round of bug fixes
 
 **Faster**

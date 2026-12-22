@@ -74,7 +74,7 @@ inline Color error, ok, sketch, highlight;
 inline Color bgTop, bgBottom;
 inline Color dialog, dialogHeader, dialogTitle, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
 inline Color gridMinor, gridMajor, part, partSketch, edge, openLine;
-inline Color title, tooltipText;
+inline Color title, tooltipText, tooltipWarn;
 inline Color cubeFace, cubeHover, cubeEdge, cubeText, label, labelBorder;
 }  // namespace col
 
