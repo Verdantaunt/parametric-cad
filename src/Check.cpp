@@ -1,7 +1,9 @@
 #include "Check.h"
+#include "Components.h"
 #include "ImageTrace.h"
 #include "Geometry.h"
 #include "SketchEdit.h"
+#include "SketchSolver.h"
 #include "DxfIO.h"
 #include "TextOutline.h"
 #include "Demos.h"
@@ -1926,6 +1928,250 @@ int checkVersionHistory() {
 
 }  // namespace
 
+// Sketch solver: rules between shapes (coincident, perpendicular, tangent, distances with formulas),
+// dragging, degrees of freedom, conflicts, saving
+int checkSketchSolver() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto line = [](int id, Vector2 a, Vector2 b) {
+        Shape l; l.id = id; l.type = ShapeType::Polyline; l.pts = {a, b}; l.bulges = {0};
+        return l;
+    };
+    auto P = [](int shape, int i) { return SketchRef{shape, RefKind::Point, i}; };
+    auto L = [](int shape, int i) { return SketchRef{shape, RefKind::Line, i}; };
+    auto rule = [](RuleType t, std::vector<SketchRef> refs, float v = 0, int flag = 0) {
+        SketchRule r; r.type = t; r.refs = refs; r.value = v; r.flag = flag;
+        return r;
+    };
+    // 1) a right triangle from three separate lines, drawn crooked
+    {
+        Document doc;
+        Feature sk; sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane();
+        sk.shapes = {line(1, {1, 2}, {28, 5}), line(2, {29, 4}, {33, 38}), line(3, {31, 41}, {-2, 1})};
+        sk.rules = {rule(RuleType::Coincident, {P(1, 0), {0, RefKind::Origin, 0}}),
+                    rule(RuleType::Coincident, {P(1, 1), P(2, 0)}), rule(RuleType::Coincident, {P(2, 1), P(3, 0)}),
+                    rule(RuleType::Coincident, {P(3, 1), P(1, 0)}), rule(RuleType::Horizontal, {L(1, 0)}),
+                    rule(RuleType::Perpendicular, {L(1, 0), L(2, 0)}), rule(RuleType::Distance, {L(1, 0)}, 30),
+                    rule(RuleType::Distance, {L(2, 0)}, 40)};
+        doc.params.push_back({"leg", "40", 0, ""});
+        sk.rules.back().exprs["value"] = "leg";
+        doc.features.push_back(sk);
+        Document back;
+        std::string err;
+        want(loadDocument(saveDocument(doc), back, err) && back.features[0].rules.size() == 8 &&
+             back.features[0].rules.back().exprs.count("value"), "rules saved and opened again");
+        back.params[0].expr = "45";
+        std::string perr = applyParameters(back);
+        const Feature& f = back.features[0];
+        float hyp = Vector2Distance(f.shapes[2].pts[0], f.shapes[2].pts[1]);
+        want(perr.empty(), "triangle solves (" + perr + ")");
+        want(std::fabs(hyp - std::sqrt(30.0f * 30 + 45 * 45)) < 0.01f, "hypotenuse " + std::to_string(hyp) + " (want 54.08)");
+        want(Vector2Length(f.shapes[0].pts[0]) < 1e-3f, "first corner on the origin");
+        SketchFreedom fr = sketchFreedom(f);
+        want(fr.valid && fr.dof == 0 && fr.shapeFixed(1) && fr.shapeFixed(2) && fr.shapeFixed(3),
+             "triangle fully constrained (dof " + std::to_string(fr.dof) + ")");
+        // take the length off one leg: one degree of freedom comes back and those lines are free again
+        Feature g = f;
+        g.rules.pop_back();
+        SketchFreedom fg = sketchFreedom(g);
+        want(fg.dof == 1 && fg.shapeFixed(1) && !fg.shapeFixed(2), "one dof after removing a length (dof " + std::to_string(fg.dof) + ")");
+    }
+    // 2) a circle tangent to the X axis and to a vertical line, diameter from a formula
+    {
+        Document doc;
+        doc.params.push_back({"d", "20", 0, ""});
+        Feature sk; sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane();
+        Shape c; c.id = 1; c.type = ShapeType::Circle; c.pos = {13, 7}; c.diameter = 9;
+        sk.shapes = {c, line(2, {50, -10}, {50, 40})};
+        sk.rules = {rule(RuleType::Tangent, {{0, RefKind::AxisX, 0}, {1, RefKind::Circle, 0}}, 0, 1),
+                    rule(RuleType::Tangent, {L(2, 0), {1, RefKind::Circle, 0}}, 0, 1), rule(RuleType::Vertical, {L(2, 0)}),
+                    rule(RuleType::Diameter, {{1, RefKind::Circle, 0}}, 9)};
+        sk.rules.back().exprs["value"] = "d";
+        doc.features.push_back(sk);
+        applyParameters(doc);
+        const Shape& r = doc.features[0].shapes[0];
+        const Shape& l = doc.features[0].shapes[1];
+        want(std::fabs(r.diameter - 20) < 1e-3f && std::fabs(r.pos.y - 10) < 1e-3f && std::fabs(std::fabs(l.pts[0].x - r.pos.x) - 10) < 1e-3f,
+             "tangent circle at y " + std::to_string(r.pos.y) + ", d " + std::to_string(r.diameter));
+    }
+    // 3) a rectangle on the origin with two lengths: fully constrained, size follows the formula
+    {
+        Document doc;
+        doc.params.push_back({"w", "40", 0, ""});
+        Feature sk; sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch1"; sk.plane = topPlane();
+        Shape rc; rc.id = 1; rc.type = ShapeType::Rect; rc.pos = {3, 4}; rc.w = 10; rc.h = 10;
+        sk.shapes = {rc};
+        sk.rules = {rule(RuleType::Coincident, {P(1, 0), {0, RefKind::Origin, 0}}), rule(RuleType::Distance, {L(1, 0)}, 10),
+                    rule(RuleType::Distance, {L(1, 1)}, 25)};
+        sk.rules[1].exprs["value"] = "w";
+        doc.features.push_back(sk);
+        applyParameters(doc);
+        const Shape& r = doc.features[0].shapes[0];
+        SketchFreedom fr = sketchFreedom(doc.features[0]);
+        want(std::fabs(r.w - 40) < 1e-3f && std::fabs(r.h - 25) < 1e-3f && Vector2Length(r.pos) < 1e-3f, "rectangle sized by rules");
+        want(fr.dof == 0 && fr.shapeFixed(1), "rectangle fully constrained");
+    }
+    // 4) drag: a line hinged on the origin with a fixed length swings round to the mouse
+    {
+        Feature sk; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {line(1, {0, 0}, {30, 0})};
+        sk.rules = {rule(RuleType::Coincident, {P(1, 0), {0, RefKind::Origin, 0}}), rule(RuleType::Distance, {L(1, 0)}, 30)};
+        solveSketchRules(sk, 1, 1, {0, 50});
+        Vector2 e = sk.shapes[0].pts[1];
+        want(std::fabs(Vector2Length(e) - 30) < 1e-3f && std::fabs(e.x) < 0.5f && e.y > 29, "drag swings the line (" + std::to_string(e.x) + ", " + std::to_string(e.y) + ")");
+    }
+    // 5) two lengths on one line can't both hold
+    {
+        Feature sk; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {line(1, {0, 0}, {30, 0})};
+        sk.rules = {rule(RuleType::Distance, {L(1, 0)}, 10), rule(RuleType::Distance, {L(1, 0)}, 20)};
+        want(!solveSketchRules(sk), "conflicting lengths are reported");
+    }
+    std::printf("%s %-24s", bad.empty() ? "ok  " : "FAIL", "sketch-solver");
+    if (bad.empty()) std::printf(" triangle, tangent circle, rectangle, drag, conflict\n");
+    else { std::printf("\n"); for (const std::string& b : bad) std::printf("       - %s\n", b.c_str()); }
+    return bad.empty() ? 0 : 1;
+}
+
+// Components: a design inserted into another one, linked. Same volume as the part itself; when the part's
+// Variants (design table): switching sets the parameters and the part follows; saved with the design;
+// the current variant is recognised; renaming a parameter renames its column.
+int checkVariants() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto volumeOf = [](Document d) {
+        applyParameters(d);
+        double v = 0;
+        for (const BodyStats& b : bodyStats(buildModel(d))) v += b.volume;
+        return v;
+    };
+    Document doc = makeDemo(39);
+    want(doc.variants.size() == 3 && currentVariant(doc) == 1, "demo 39 starts on variant M");
+    double vm = volumeOf(doc);
+    Document s = doc, l = doc;
+    useVariant(s, 0);
+    useVariant(l, 2);
+    double vs = volumeOf(s), vl = volumeOf(l);
+    want(currentVariant(s) == 0 && currentVariant(l) == 2, "switched variant recognised");
+    want(vs > 1 && vs < vm && vm < vl, "S < M < L: " + std::to_string(vs) + " " + std::to_string(vm) + " " + std::to_string(vl));
+    {
+        Document t = s;
+        std::string err = applyParameters(t);
+        want(err.empty(), "variant S solves (" + err + ")");
+    }
+    Document back;
+    std::string err;
+    want(loadDocument(saveDocument(l), back, err) && back.variants.size() == 3 && back.variants[2].name == "L" &&
+         back.variants[2].values.at("length") == "100" && currentVariant(back) == 2, "variants saved and opened again");
+    // a parameter changed by hand: no variant matches until it is saved again
+    back.params[0].expr = "77";
+    want(currentVariant(back) == -1, "changed value matches no variant");
+    back.variants.push_back(captureVariant(back, "Custom"));
+    want(currentVariant(back) == 3 && back.variants[3].values.at("length") == "77", "captured variant");
+    // a variant that leaves a parameter out keeps that parameter as it is
+    Document part = doc;
+    part.variants.push_back({"long", {{"length", "90"}}});
+    useVariant(part, 3);
+    want(part.params[0].expr == "90" && part.params[1].expr == "45", "partial variant only sets its own values");
+    bool ok = bad.empty();
+    std::string why;
+    for (const std::string& b : bad) why += (why.empty() ? "" : "; ") + b;
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "variants", ok ? "S/M/L switch, save, match, capture, partial" : why.c_str());
+    return ok ? 0 : 1;
+}
+
+// file changes the copy follows; a design that holds itself gives an error instead of looping.
+int checkComponents() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto volumeOf = [](const Document& d) {
+        double v = 0;
+        for (const BodyStats& b : bodyStats(buildModel(d))) v += b.volume;
+        return v;
+    };
+    std::error_code ec;
+    fs::path dir = fs::temp_directory_path(ec) / "pcad-component-check";
+    fs::create_directories(dir / "parts", ec);
+    std::string partFile = (dir / "parts" / "bracket.pcad").u8string();
+    std::string asmFile = (dir / "assembly.pcad").u8string();
+    auto write = [](const std::string& file, const Document& d) {
+        std::ofstream(fs::u8path(file), std::ios::binary) << saveDocument(d);
+    };
+    Document part = makeDemo(1);
+    applyParameters(part);
+    double partVol = volumeOf(part);
+    write(partFile, part);
+
+    Document assy;
+    Feature f;
+    f.id = assy.nextId++; f.type = FeatureType::Import; f.name = "bracket"; f.meshPlace = false; f.body = 1;
+    f.linkPath = partFile;
+    f.linkRel = componentRelPath(partFile, asmFile);
+    assy.features.push_back(f);
+    std::string notes;
+    int n = refreshComponents(assy, asmFile, false, notes);
+    double v1 = volumeOf(assy);
+    want(n == 1 && notes.empty(), "component built (" + notes + ")");
+    want(f.linkRel == "parts/bracket.pcad", "relative path " + f.linkRel);
+    want(std::fabs(v1 - partVol) < partVol * 1e-4, "same volume as the part: " + std::to_string(v1) + " vs " + std::to_string(partVol));
+
+    // saved and opened again: the copy and the link come back
+    Document back;
+    std::string err;
+    want(loadDocument(saveDocument(assy), back, err) && back.features[0].linkRel == f.linkRel &&
+         std::fabs(volumeOf(back) - partVol) < partVol * 1e-4, "saved with its link and copy");
+    n = refreshComponents(back, asmFile, false, notes);
+    want(n == 0, "nothing to update when the file didn't change");
+
+    // the part gets thicker: the assembly follows
+    for (Feature& pf : part.features)
+        if (pf.type == FeatureType::Extrude && !pf.cut) { pf.distance *= 2; break; }
+    double partVol2 = volumeOf(part);
+    write(partFile, part);
+    fs::last_write_time(fs::u8path(partFile), fs::last_write_time(fs::u8path(partFile), ec) + std::chrono::seconds(5), ec);
+    n = refreshComponents(back, asmFile, false, notes);
+    double v2 = volumeOf(back);
+    want(n == 1 && std::fabs(v2 - partVol2) < partVol2 * 1e-4 && std::fabs(partVol2 - partVol) > 1,
+         "follows the changed part: " + std::to_string(v2) + " vs " + std::to_string(partVol2));
+
+    // the folder moved: found again by the relative path
+    fs::path moved = dir / "moved";
+    fs::remove_all(moved, ec);
+    fs::create_directories(moved / "parts", ec);
+    fs::copy_file(fs::u8path(partFile), moved / "parts" / "bracket.pcad", ec);
+    Document movedAsm = back;
+    movedAsm.features[0].linkPath = "/nowhere/bracket.pcad";
+    std::string found = componentFile(movedAsm.features[0], (moved / "assembly.pcad").u8string());
+    want(fs::equivalent(fs::u8path(found), moved / "parts" / "bracket.pcad", ec) && found.find("/nowhere") == std::string::npos,
+         "found by its relative path after the folder moved (" + found + ")");
+
+    // a design that holds itself (through another one): an error, no endless loop
+    Document loopA, loopB;
+    Feature la = f; la.linkPath = (dir / "loopB.pcad").u8string(); la.linkRel = ""; loopA.features = {la};
+    Feature lb = f; lb.linkPath = (dir / "loopA.pcad").u8string(); lb.linkRel = ""; loopB.features = {lb};
+    write(la.linkPath, loopB);
+    write(lb.linkPath, loopA);
+    notes.clear();
+    n = refreshComponents(loopA, lb.linkPath, true, notes);
+    want(n == 0 && notes.find("itself") != std::string::npos, "design holding itself refused (" + notes + ")");
+
+    // missing file: keeps the last copy and says so
+    Document gone = back;
+    gone.features[0].linkPath = (dir / "nothere.pcad").u8string();
+    gone.features[0].linkRel = "";
+    notes.clear();
+    refreshComponents(gone, asmFile, true, notes);
+    want(notes.find("can't find") != std::string::npos && !gone.features[0].meshTris.empty(), "missing file keeps the copy");
+    fs::remove_all(dir, ec);
+
+    bool ok = bad.empty();
+    std::string why;
+    for (const std::string& b : bad) why += (why.empty() ? "" : "; ") + b;
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "components", ok ? "linked part, update, moved folder, loop, missing" : why.c_str());
+    return ok ? 0 : 1;
+}
+
 void attachParentConsole();  // Console.cpp
 
 
@@ -2181,6 +2427,9 @@ int runCheck(int argc, char** argv) {
     failures += checkEnclosure();
     failures += checkTwist();
     failures += checkAngleRule();
+    failures += checkSketchSolver();
+    failures += checkComponents();
+    failures += checkVariants();
     failures += checkEndScale();
     failures += checkWrap();
     failures += checkStar();

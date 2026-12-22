@@ -172,6 +172,8 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--drawing-export") && i + 1 < argc) m_scriptDrawing = argv[++i];  // tests: write the drawing (.pdf/.dxf)
         else if (!std::strcmp(argv[i], "--sheet-dxf") && i + 1 < argc) m_scriptSheetDxf = argv[++i];  // tests: write the flat pattern
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
+        else if (!std::strcmp(argv[i], "--variant") && i + 1 < argc) m_scriptVariant = std::atoi(argv[++i]) - 1;  // tests
+        else if (!std::strcmp(argv[i], "--component") && i + 1 < argc) m_scriptComponent = argv[++i];  // tests: insert a design
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) m_scriptTrace = argv[++i];
         else if (!std::strcmp(argv[i], "--canvas") && i + 1 < argc) m_scriptCanvas = argv[++i];
@@ -235,7 +237,13 @@ App::App(int argc, char** argv) {
         std::stringstream ss;
         ss << in.rdbuf();
         std::string err;
-        if (loadDocument(ss.str(), m_doc, err)) { m_path = openPath; rememberRecent(openPath); }
+        if (loadDocument(ss.str(), m_doc, err)) {
+            m_path = openPath;
+            rememberRecent(openPath);
+            std::string notes;
+            if (refreshComponents(m_doc, m_path, false, notes) > 0) m_dirty = true;  // linked parts that changed meanwhile
+            if (!notes.empty()) message("Components: " + notes);
+        }
         else message(err);
     }
     {
@@ -293,6 +301,14 @@ void App::run() {
         }
         updateUpdater();
         if (m_autosaveOn && GetTime() - m_lastAutosave > 60.0 * std::max(1, m_autosaveMinutes)) autosave();
+        if (m_scriptVariant >= 0 && m_frame == 1) {  // testing: switch to a variant
+            switchVariant(m_scriptVariant);
+            m_scriptVariant = -1;
+        }
+        if (!m_scriptComponent.empty() && m_frame == 1) {  // testing: insert a design as a linked component
+            insertComponent(m_scriptComponent);
+            m_scriptComponent.clear();
+        }
         if (!m_scriptMesh.empty() && m_frame == 1) {  // testing: import a mesh as a body
             startImport(m_scriptMesh);
             m_scriptMesh.clear();
@@ -317,6 +333,8 @@ void App::run() {
         if (!m_scriptExport.empty() && m_frame == 2) {
             if (m_scriptExport.size() > 4 && m_scriptExport.substr(m_scriptExport.size() - 4) == ".3mf")
                 write3mf(m_scriptExport, mfBodies());
+            else if (m_scriptExport.size() > 5 && m_scriptExport.substr(m_scriptExport.size() - 5) == ".pcad")
+                std::ofstream(m_scriptExport, std::ios::binary) << ::saveDocument(m_doc);  // tests: the design file
             else
                 writeStl(m_scriptExport, m_build.tris);
             if (m_screenshot.empty()) break;
@@ -561,6 +579,7 @@ bool App::mouseInViewport() const {
     if (ui::theme.floatingBrowser && CheckCollisionPointRec(m, m_browserRect)) return false;
     if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return false;
     if (m_menuOpen >= 0) return false;  // a click closes the menu first
+    if (m_cmdOpen) return false;        // the command search is open
     if (m_exportOpen) return false;     // the export dialog waits for an answer
     if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
     if (m_historyOpen && CheckCollisionPointRec(m, m_historyRect)) return false;
@@ -868,17 +887,27 @@ void App::openPath(const std::string& path) {
     m_dirty = false;
     m_selectedFeature = -1;
     enterModel();
+    std::string linkNotes;
+    int linked = refreshComponents(m_doc, m_path, false, linkNotes);  // parts that changed while this was closed
+    m_lastLinkCheck = GetTime();
     rebuild();
     fitView();
     updateTitle();
     rememberRecent(path);
-    message("Opened " + path);
+    if (!linkNotes.empty()) message("Opened " + path + ". Components: " + linkNotes);
+    else if (linked) { m_dirty = true; message("Opened " + path + " and updated " + std::to_string(linked) + (linked == 1 ? " component" : " components") + " whose file changed"); }
+    else message("Opened " + path);
 }
 
 void App::saveDocument(bool saveAs) {
     std::string path = m_path;
     if (path.empty() || saveAs) path = saveFileDialog("ParametricCAD project", "pcad", "part.pcad");
     if (path.empty()) return;
+    for (Feature& f : m_doc.features)  // components: remember where they are from this file's folder
+        if (f.type == FeatureType::Import && !f.linkPath.empty()) {
+            std::string file = componentFile(f, m_path);
+            if (fileStamp(file)) { f.linkPath = file; f.linkRel = componentRelPath(file, path); }
+        }
     std::ofstream out(path, std::ios::binary);
     if (!out) { message("Could not save " + path); return; }
     out << ::saveDocument(m_doc);
@@ -1014,6 +1043,47 @@ void App::exportStlPerBody(const std::string& given) {
     message("Exported " + std::to_string(written) + " STL file(s): " + path + "_Body1.stl ...");
 }
 
+// Variants (design table): switch the parameters to a saved set, and export every variant at once.
+void App::switchVariant(int index) {
+    if (index < 0 || index >= (int)m_doc.variants.size()) return;
+    beginChange();
+    useVariant(m_doc, index);
+    m_lastVariant = index;
+    m_dirty = true;
+    rebuild();
+    message("Variant " + m_doc.variants[index].name + (m_paramError.empty() ? "" : ": " + m_paramError));
+}
+
+void App::exportVariants(const std::string& given) {
+    if (m_doc.variants.empty()) { message("No variants yet: save the parameters as a variant first"); return; }
+    std::string def = "part.stl";
+    if (!m_path.empty()) {
+        size_t slash = m_path.find_last_of("/\\");
+        std::string name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
+        size_t dot = name.find_last_of('.');
+        def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".stl";
+    }
+    std::string path = given.empty() ? saveFileDialog("STL files (one per variant)", "stl", def) : given;
+    if (path.empty()) return;
+    if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
+    int written = 0;
+    std::string problems;
+    for (size_t i = 0; i < m_doc.variants.size(); i++) {
+        Document d = m_doc;
+        useVariant(d, (int)i);
+        std::string err = applyParameters(d);
+        BuildResult b = buildModel(d);
+        std::string name;  // the variant's name, safe for a file name
+        for (char ch : m_doc.variants[i].name) name += std::isalnum((unsigned char)ch) || ch == '-' || ch == '_' ? ch : '_';
+        if (name.empty()) name = std::to_string(i + 1);
+        if (b.tris.empty()) { problems += (problems.empty() ? "" : ", ") + m_doc.variants[i].name; continue; }
+        if (writeStl(path + "_" + name + ".stl", b.tris)) written++;
+    }
+    std::string msg = "Exported " + std::to_string(written) + " STL file(s): " + path + "_<variant>.stl";
+    if (!problems.empty()) msg += ". Nothing to export for: " + problems;
+    message(msg);
+}
+
 // All bodies set down side by side in one STL, so a box and its lid (or a hinge's leaves) go on the
 // print plate in one go without moving anything in the design.
 void App::exportPrintLayout(const std::string& given) {
@@ -1086,6 +1156,7 @@ void App::setSketchTool(SketchTool t) {
     }
     sketchCancel();
     m_dimFirstShape = -1;
+    m_rulePicks.clear();
     m_tool = t;
     if (t != SketchTool::Select) m_selectedShape = -1;
 }
@@ -2020,6 +2091,7 @@ void App::sketchCancel() {
             s.bulges = m_lineBulges;
             s.cons = m_lineCons;
             sk->shapes.push_back(s);
+            if (!s.spline) autoCoincide(*sk, s.id);
         }
     }
     m_linePts.clear();
@@ -2034,6 +2106,8 @@ void App::sketchCancel() {
 }
 
 void App::sketchClick() {
+    if (ruleMarkClick()) return;  // a rule's mark or a dimension number: select it
+    m_selRule = -1;
     if (m_tool == SketchTool::Select) {
         Feature* sk = currentSketch();
         m_selectedShape = (sk && m_mouseOnPlane) ? pickShape(*sk, m_mouseRaw2D) : -1;
@@ -2297,6 +2371,7 @@ void App::sketchCommit(bool fromEnter) {
         Feature* target = currentSketch();
         s.id = target->nextShapeId++;
         target->shapes.push_back(s);
+        autoCoincide(*target, s.id);  // corners snapped onto other shapes stay joined to them
         rebuild();  // a new shape inside an extruded one becomes a hole straight away
     };
 
@@ -2520,6 +2595,9 @@ void App::sketchCommit(bool fromEnter) {
         return;
     case SketchTool::Pattern:
         return;  // set up in the panel, applied with its button or Enter
+    case SketchTool::Rule:
+        ruleClick(fromEnter);
+        return;
     case SketchTool::Dimension: {
         if (fromEnter) return;
         if (m_dimHoverShape < 0) { message("Click a corner, end or centre point of a shape (or the origin)"); return; }
@@ -2605,6 +2683,7 @@ void App::sketchCommit(bool fromEnter) {
         for (size_t i = 0; i < sk->dims.size();)  // its points moved: dimensions on it go
             if (sk->dims[i].shapeA == id || sk->dims[i].shapeB == id) sk->dims.erase(sk->dims.begin() + i);
             else i++;
+        dropRulesFor(*sk, id);  // and rules on it (its points are numbered differently now)
         if (m_selectedShape == id) m_selectedShape = -1;
         m_trimShape = -1;
         m_trimPreview.clear();
@@ -2635,7 +2714,9 @@ void App::sketchCommit(bool fromEnter) {
         int removeId = s2 ? m_cornerShape2 : -1;
         for (Shape& o : sk->shapes)
             if (o.id == m_cornerShape) o = test;
+        dropRulesFor(*sk, m_cornerShape);  // new corner points: rules on the old ones no longer fit
         if (removeId >= 0) {
+            dropRulesFor(*sk, removeId);
             for (size_t i = 0; i < sk->shapes.size(); i++)
                 if (sk->shapes[i].id == removeId) { sk->shapes.erase(sk->shapes.begin() + i); break; }
             for (size_t i = 0; i < sk->dims.size();)
@@ -2693,6 +2774,13 @@ void App::renameParameter(const std::string& from, const std::string& to) {
         for (auto& [k, e] : f.exprs) e = replaceName(e, from, to);
         for (Shape& s : f.shapes)
             for (auto& [k, e] : s.exprs) e = replaceName(e, from, to);
+        for (SketchRule& r : f.rules)
+            for (auto& [k, e] : r.exprs) e = replaceName(e, from, to);
+    }
+    for (Variant& v : m_doc.variants) {  // the design table: same column under its new name
+        for (auto& [k, e] : v.values) e = replaceName(e, from, to);
+        auto it = v.values.find(from);
+        if (it != v.values.end()) { std::string e = it->second; v.values.erase(it); v.values[to] = e; }
     }
 }
 
@@ -3027,6 +3115,8 @@ void App::deleteSelectedShape() {
     for (size_t i = 0; i < sk->shapes.size();)
         if (gone.count(sk->shapes[i].id)) sk->shapes.erase(sk->shapes.begin() + i);
         else i++;
+    for (int id : gone) dropRulesFor(*sk, id);  // rules on them go too
+    m_selRule = -1;
     for (size_t i = 0; i < sk->dims.size();)  // dimensions to or from them go too
         if (gone.count(sk->dims[i].shapeA) || gone.count(sk->dims[i].shapeB)) sk->dims.erase(sk->dims.begin() + i);
         else i++;
@@ -3485,6 +3575,8 @@ void App::handleShortcuts() {
     bool fieldFocused = m_focusField >= 0;
 
     if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();  // fullscreen on/off
+    if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
+    if (commandKeys()) return;  // the search box takes the keyboard while it's open
     if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; m_historyOpen = false; return; }
     if (ctrl && IsKeyPressed(KEY_H)) { toggleHistory(); return; }
     if (m_historyOpen) {
@@ -3615,14 +3707,17 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_G)) offsetSelectedShape();
         if (IsKeyPressed(KEY_X)) toggleConstruction();
         if (IsKeyPressed(KEY_I)) startSketchMirror();
-        if (IsKeyPressed(KEY_B)) setSketchTool(SketchTool::Dimension);
+        if (IsKeyPressed(KEY_B)) startRuleTool(RkDimension);
         if (IsKeyPressed(KEY_W)) setSketchTool(SketchTool::Spline);
-        if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
-        if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
+        if ((IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) && m_selRule >= 0) deleteRule(m_selRule);
+        else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
+        if (enter && m_tool == SketchTool::Rule) ruleClick(true);
+        else if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
         else if (enter && m_tool == SketchTool::Honeycomb) applyHoneycomb();
         else if (enter) finishSketch();
     } else {
         if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+        if (!ctrl && IsKeyPressed(KEY_S) && m_mode == Mode::Model) { openCommandSearch(true); return; }  // S: search commands
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
     }
     if (IsKeyPressed(KEY_K)) startSketch();
@@ -3649,6 +3744,7 @@ void App::frame() {
     if (m_selectedFeature >= 0 && !m_doc.find(m_selectedFeature)) m_selectedFeature = -1;
 
     updateMotion(GetFrameTime());
+    if (m_mode != Mode::EditFeature) checkComponents(false);  // a linked part's file changed?
 
     bool inView = mouseInViewport();
     m_orbit.setEnabled(inView);
@@ -3680,7 +3776,26 @@ void App::frame() {
                     if (s.id == m_selectedShape && m_dragPoint < (int)s.pts.size()) d = Vector2Subtract(t, s.pts[m_dragPoint]);
                 target = t;
             }
-            if (Vector2Length(d) > 1e-4f) {
+            bool ruled = false;  // the shape has rules: the solver moves it, and what hangs on it follows
+            if (Vector2Length(d) > 1e-4f && !m_selShapes.count(m_selectedShape)) {
+                const Shape* ds = nullptr;
+                for (const Shape& s : sk->shapes)
+                    if (s.id == m_selectedShape) ds = &s;
+                if (ds && (m_dragPoint >= 0 || ds->type != ShapeType::Polyline)) {
+                    Feature test = *sk;
+                    int pt = m_dragPoint >= 0 ? m_dragPoint : 0;
+                    std::vector<Vector2> k = shapeKeyPoints(*ds);
+                    Vector2 want = m_dragPoint >= 0 ? target : (k.empty() ? target : Vector2Add(k[0], d));
+                    if (dragWithRules(test, m_selectedShape, pt, want)) {
+                        if (!m_dragMoved) { beginChange(); m_dragMoved = true; sk = currentSketch(); }
+                        sk->shapes = test.shapes;
+                        m_dragLast = target;
+                        rebuild();
+                        ruled = true;
+                    }
+                }
+            }
+            if (!ruled && Vector2Length(d) > 1e-4f) {
                 if (!m_dragMoved) { beginChange(); m_dragMoved = true; }
                 for (Shape& s : sk->shapes) {
                     if (s.id == m_selectedShape) {
@@ -3705,6 +3820,7 @@ void App::frame() {
 
     handleShortcuts();
     updateHover();
+    updateRuleHover();
     // Dragging the extrude arrow
     bool onArrow = false;
     if (m_mode == Mode::EditFeature) {
