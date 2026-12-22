@@ -49,6 +49,7 @@ void App::refreshHistory() {
 }
 
 void App::toggleHistory() {
+    m_home = false;
     m_historyOpen = !m_historyOpen;
     m_settingsOpen = false;
     m_branchNaming = false;
@@ -97,10 +98,7 @@ void App::switchBranch(std::string name) {
     if (name == repo.branch()) return;
     // unsaved work goes into a version on the branch you leave, so nothing is lost
     if (m_dirty) {
-        std::ofstream out(m_path, std::ios::binary);
-        if (!out) { message("Could not save " + m_path); return; }
-        out << ::saveDocument(m_doc);
-        out.close();
+        if (!lib::writeFile(m_path, ::saveDocument(m_doc))) { message("Could not save " + m_path); return; }
         saveVersion("Unsaved work before switching to " + name, true);
     }
     std::string err = repo.switchBranch(name);
@@ -108,9 +106,7 @@ void App::switchBranch(std::string name) {
     std::string text;
     Document d;
     if (!repo.readDesign(repo.headId(), text) || !loadDocument(text, d, err)) { message("Could not read branch " + name); refreshHistory(); return; }
-    std::ofstream out(m_path, std::ios::binary);  // the design file always shows the branch you are on
-    out << text;
-    out.close();
+    lib::writeFile(m_path, text);  // the design file always shows the branch you are on
     beginChange();
     m_doc = d;
     m_rollback = -1;
@@ -170,8 +166,8 @@ void App::drawHistoryPanel() {
     if (m_path.empty()) {
         text("This design has not been saved yet.", x + 24, y + 56, 15, col::text);
         text("Save it once and every save after that is kept as a version you can go back to.", x + 24, y + 80, 13, col::subtle);
-        text("The versions are kept in a folder next to the design (name.pcad-history).", x + 24, y + 98, 13, col::subtle);
-        if (button({x + 24, y + 126, 160, 28}, "Save design...")) saveDocument(false);
+        text("The versions are kept with the model in your library.", x + 24, y + 98, 13, col::subtle);
+        if (button({x + 24, y + 126, 160, 28}, "Save design...")) later([this] { m_historyOpen = false; saveDocument(false); });
         return;
     }
 
@@ -235,10 +231,7 @@ void App::drawHistoryPanel() {
     textField(855, {rx, ry, rw - 136, 28}, m_versionMsg);
     if (m_versionMsg.empty() && (m_focusField != 855 || m_fieldBuf.empty())) text("Describe this version (optional)", rx + 7, ry + 7, 13, col::faint);
     if (button({rx + rw - 130, ry, 130, 28}, "Save version")) {
-        std::ofstream out(m_path, std::ios::binary);
-        if (out) {
-            out << ::saveDocument(m_doc);
-            out.close();
+        if (lib::writeFile(m_path, ::saveDocument(m_doc))) {
             m_dirty = false;
             updateTitle();
         }

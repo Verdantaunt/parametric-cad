@@ -1031,6 +1031,7 @@ void App::drawRenderWorkspace() {
     drawHistoryPanel();
     drawMenu();
     drawTooltip();
+    drawModal();
     EndDrawing();
 }
 

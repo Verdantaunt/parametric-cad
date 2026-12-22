@@ -24,6 +24,10 @@ int   screenWi();              // the same, rounded up (whole UI pixels that cov
 int   screenHi();
 Vector2 toScreen(Vector3 p, Camera c);   // GetWorldToScreen, in UI pixels
 Ray     toWorldRay(Vector2 p, Camera c); // GetScreenToWorldRay, from UI pixels
+void    setViewShift(float px);          // the 3D view is drawn this many UI pixels to the right (beside the data panel)
+void    beginShiftedView();              // after BeginMode3D: use that shift ...
+void    endShiftedView();                // ... and after EndMode3D: back to the whole window
+void    hideMouse(bool hide);            // while a question is open: nothing under it sees the mouse
 
 void  loadFonts();
 void  unloadFonts();
@@ -87,6 +91,8 @@ enum class Icon {
     Drawing, Dimension, Hinge, Play,
     Sheet, Flange, Bend, Unfold,
     Coincident, Tangent, Parallel, Perpendicular, HorizVert, Equal, Concentric, Midpoint, Symmetric, Fix, Search, Stress, Render, Material,
+    Data, ProjectFolder, NewModel, NewProject, NewNote, Note, Clip, List, Sort, Star, Bin, Computer, Check, Bullets, Restore, Rename, Copy, Docs,
+    AddPicture, AddModel, AddDrawing, OpenOutside,
 };
 
 // Draw an icon inside r (square works best).

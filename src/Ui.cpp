@@ -75,12 +75,28 @@ float screenH() { return GetScreenHeight() / g_scale; }
 int   screenWi() { return (int)std::ceil(screenW() - 0.01f); }
 int   screenHi() { return (int)std::ceil(screenH() - 0.01f); }
 
-Vector2 toScreen(Vector3 p, Camera c) { return GetWorldToScreenEx(p, c, (int)std::lround(screenW()), (int)std::lround(screenH())); }
-Ray toWorldRay(Vector2 p, Camera c) { return GetScreenToWorldRayEx(p, c, (int)std::lround(screenW()), (int)std::lround(screenH())); }
+static float g_viewShift = 0;
+void setViewShift(float px) { g_viewShift = px; }
+void beginShiftedView() {
+    if (g_viewShift != 0) rlViewport((int)std::lround(g_viewShift * g_scale), 0, GetRenderWidth(), GetRenderHeight());
+}
+void endShiftedView() {
+    if (g_viewShift != 0) rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
+}
+void hideMouse(bool hide) { SetMouseOffset(hide ? -100000 : 0, hide ? -100000 : 0); }
+
+Vector2 toScreen(Vector3 p, Camera c) {
+    Vector2 s = GetWorldToScreenEx(p, c, (int)std::lround(screenW()), (int)std::lround(screenH()));
+    return {s.x + g_viewShift, s.y};
+}
+Ray toWorldRay(Vector2 p, Camera c) {
+    return GetScreenToWorldRayEx({p.x - g_viewShift, p.y}, c, (int)std::lround(screenW()), (int)std::lround(screenH()));
+}
 
 void loadFonts() {
     std::vector<int> cps;
     for (int c = 32; c < 256; c++) cps.push_back(c);
+    for (int c : {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC}) cps.push_back(c);  // dashes, quotes, bullet, ..., euro (pasted into notes)
     for (int s : kSizes) {
         int px = s * g_fontOversample;
         Font r = LoadFontFromMemory(".ttf", font_ui, (int)font_ui_size, px, cps.data(), (int)cps.size());

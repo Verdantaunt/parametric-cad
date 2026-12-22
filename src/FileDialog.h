@@ -6,8 +6,11 @@
 std::string saveFileDialog(const char* description, const char* extension, const std::string& defaultName);
 std::string openFileDialog(const char* description, const char* extension);
 
-// "Save changes before closing?" Returns true for yes.
-bool askSaveChanges();
-
 // "Bring back unsaved work from last time?" Returns true for yes.
 bool askRecover();
+
+// The user's Documents folder (wherever Windows has it, OneDrive included), as UTF-8.
+std::string documentsFolder();
+
+// Open a file or folder in the program Windows uses for it.
+void openInSystem(const std::string& path);

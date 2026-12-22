@@ -5,7 +5,7 @@ Learning project, written in C++ with [raylib](https://www.raylib.com/).
 
 ![A gearbox designed in ParametricCAD: base plate, meshing gears, knurled knob, threaded stud and nut](docs/hero.png)
 
-Every part below was made in the program. The bigger ones (gearbox, rocket, bolt and nut, hinge, and mechanisms like a robot arm, a gear train, a cabinet and a crane) are in **Examples** (folder button top left, or the start panel): open one, change any number and watch it rebuild, or play it on the **SIMULATE** tab.
+Every part below was made in the program. The bigger ones (gearbox, rocket, bolt and nut, hinge, and mechanisms like a robot arm, a gear train, a cabinet and a crane) are in **Examples** (folder button top left, or **Examples** on the home screen): open one, change any number and watch it rebuild, or play it on the **SIMULATE** tab.
 
 ![Twelve example parts: gearbox, rocket, gears, bolt and nut, twisted vase, knurled wheel, coin, hinge, Voronoi panel, swept horn, lofted bottle, spring](docs/gallery.png)
 
@@ -105,7 +105,8 @@ Change any number later and everything after it rebuilds.
 | Fit view | `F` |
 | Standard views: iso / front / top / right | `0` / `1` / `2` / `3` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
-| New / Open / Save / Save as | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` (projects are `.pcad` files) |
+| New / Open / Save / Save a copy | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` (a new model asks for a name and a project the first time) |
+| Data panel: your models beside the 3D view | `Ctrl+P` |
 | Export STL for your slicer (pick the bodies first) | `Ctrl+E` |
 | Select all bodies (or all shapes in a sketch) | `Ctrl+A` |
 | Version history: old versions and branches | `Ctrl+H` (every save is a version) |
@@ -120,6 +121,16 @@ Change any number later and everything after it rebuilds.
 3. `K`, click the top face. `C`, click the middle, `30` `Enter`. `Enter`. `E`, click the circle, `14` `Enter`.
 4. `K`, click the top of the boss. `C`, `16` `Enter`, `Enter`. `E`, click it, type `-12`, click **Cut**, `Enter`.
 5. Double-click `Extrude1` and change it to `10`. Watch everything follow. `Ctrl+E` to export.
+
+### Home, projects and notes
+
+The **house tab** shows everything you have saved. `Ctrl+S` saves the open model (and a version of it) straight away; only
+a new model asks for a name and a project. A **project** holds models that belong together and their **documentation**:
+notes with check lists, pictures and other files, and the technical drawings. In a note you can put a model or a drawing
+that always shows the newest version. Right-click anything to rename, move, copy or delete it; what you delete waits
+under **Deleted**. The **data panel** (four squares top left, `Ctrl+P`) shows a project beside the 3D view.
+
+It is all ordinary files in `Documents\ParametricCAD` (see [docs/library.md](docs/library.md)), so a backup is a copy of that folder.
 
 ### Technical drawings
 
@@ -319,7 +330,8 @@ Two examples are under **Examples** on the tab.
 - [x] Stress study: fixed faces, force, PLA/PETG/ABS/steel, colour map and safety factor
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
-- [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
+- [x] Home screen, projects with documentation, data panel, saving with one key
+- [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
 ## Making a new release
@@ -348,7 +360,11 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
 | `src/OrbitCamera.*` | The CAD-style camera. |
-| `src/FileDialog.*` | The Windows "Save as" dialog. |
+| `src/Library.*` | The library folder: models, projects, documents, deleted things, and links that follow when files move. |
+| `src/AppHome.cpp` | The home screen, project pages, data panel, preview pictures and the save box. |
+| `src/Note.*` | Notes: Markdown in and out, and the text editing. |
+| `src/AppNotes.cpp` | The DOCUMENTATION tab: the list and the note editor on screen. |
+| `src/FileDialog.*` | Windows file dialogs and folders. |
 
 ## Credits
 

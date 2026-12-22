@@ -509,3 +509,27 @@ void App::drawDrawingPanel() {
     m_panelY += 36;
     if (CheckCollisionPointRec(GetMousePosition(), r) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_mouseUsed = true;
 }
+
+// The whole sheet as a picture `w` pixels wide, for the documentation pages.
+Image App::renderDrawing(const Document& doc, const BuildResult& b, const std::string& title, int w) {
+    dwg::ViewGeom views[4];
+    for (int v = 0; v < 4; v++) views[v] = dwg::projectView(b.tris, v);
+    dwg::Layout l = dwg::layoutSheet(doc.drawing, views);
+    std::vector<DrawingDim> dims;
+    if (doc.drawing.autoDims) dims = dwg::autoDimensions(doc.drawing, views);
+    dims.insert(dims.end(), doc.drawing.dims.begin(), doc.drawing.dims.end());
+    int W = w * 2, H = (int)std::lround(W * l.paper.y / l.paper.x);
+    RenderTexture2D rt = LoadRenderTexture(W, H);
+    if (rt.id == 0) return Image{};
+    BeginTextureMode(rt);
+    ClearBackground(Color{252, 252, 250, 255});
+    ScreenPainter sp;
+    sp.zoom = W / l.paper.x;
+    dwg::paintSheet(sp, doc.drawing, l, views, dims, title, {});
+    EndTextureMode();
+    Image img = LoadImageFromTexture(rt.texture);
+    UnloadRenderTexture(rt);
+    ImageFlipVertical(&img);
+    ImageResize(&img, w, H / 2);
+    return img;
+}

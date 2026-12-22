@@ -1,5 +1,7 @@
 #include "Check.h"
 #include "Components.h"
+#include "Library.h"
+#include "Note.h"
 #include "Render.h"
 #include <set>
 #include "ImageTrace.h"
@@ -1903,6 +1905,144 @@ int checkRender() {
     return ok ? 0 : 1;
 }
 
+// The library folder: saving, projects, moving, deleting, and that links between files follow along
+int checkLibrary() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const char* what) { if (!ok) bad.push_back(what); };
+    fs::path dir = fs::temp_directory_path() / fs::u8path("pcad-check-bibliotek-\xC3\xA6\xC3\xB8\xC3\xA5");
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    lib::Library l(dir.u8string());
+    std::string err;
+    lib::Moved mv;
+    l.scan();
+    want(l.models().empty() && l.projects().empty(), "a library that doesn't exist yet is empty");
+    want(lib::checkName("Hj\xC3\xB8rne 2").empty() && !lib::checkName("a/b").empty() && !lib::checkName("con").empty() && !lib::checkName("").empty() && !lib::checkName("x.").empty(), "names");
+    want(lib::sameName("\xC3\x86RLIG", "\xC3\xA6rlig") && lib::matches("Bl\xC3\x85 boks", "bl\xC3\xA5"), "capitals of ae oe aa");
+
+    // a part, and an assembly that holds it as a component, both with a version
+    want(l.createProject("Robot", err) && !l.createProject("robot", err), "project, same name refused");
+    Document part = makeDemo(1);
+    std::string partPath = l.modelPath("Hj\xC3\xB8rne", "Robot"), asmPath = l.modelPath("Arm", "Robot");
+    want(lib::writeFile(partPath, saveDocument(part)), "save a model");
+    Document whole;
+    Feature f;
+    f.id = whole.nextId++;
+    f.type = FeatureType::Import;
+    f.linkPath = partPath;
+    f.linkRel = componentRelPath(partPath, asmPath);
+    whole.features.push_back(f);
+    whole.drawing.made = true;
+    lib::writeFile(asmPath, saveDocument(whole));
+    vc::Repo repo(vc::Repo::folderFor(partPath));
+    repo.commit(saveDocument(part), "first", "tester", err);
+    l.scan();
+    want(l.projects().size() == 1 && l.projects()[0].models.size() == 2, "models in the project");
+    want(l.model(asmPath) && l.model(asmPath)->drawing && l.model(partPath) && !l.model(partPath)->drawing, "which model has a drawing");
+    std::string note = l.createNote("Robot", "Steps", err);
+    lib::writeFile(note, "[[model:Hj\xC3\xB8rne]]\n![](<a.png>)\n");
+    auto linkOf = [&](const std::string& p) {
+        std::string s, e;
+        Document d;
+        if (!lib::readFile(p, s) || !loadDocument(s, d, e) || d.features.empty()) return std::string("?");
+        return componentFile(d.features[0], p);
+    };
+
+    // rename: versions, the note and the assembly follow
+    want(l.renameModel(partPath, "Kl\xC3\xB8r", mv, err) && mv.map(partPath) != partPath && lib::exists(mv.map(partPath)), "rename a model");
+    partPath = mv.map(partPath);
+    want(vc::Repo(vc::Repo::folderFor(partPath)).log().size() == 1, "versions follow a rename");
+    std::string s;
+    want(lib::readFile(note, s) && s.find("[[model:Kl\xC3\xB8r]]") != std::string::npos, "notes follow a rename");
+    want(lib::samePath(linkOf(asmPath), partPath), "components follow a rename");
+    want(!l.renameModel(partPath, "Arm", mv, err) && lib::exists(partPath), "a taken name is refused");
+    // move out of the project, and rename the project
+    want(l.moveModel(partPath, "", mv, err), "move a model");
+    partPath = mv.map(partPath);
+    want(l.loose().size() == 1 && lib::samePath(linkOf(asmPath), partPath), "components follow a move");
+    want(l.renameProject("Robot", "Robotarm", mv, err), "rename a project");
+    asmPath = mv.map(asmPath);
+    want(l.project("Robotarm") && l.project("Robotarm")->docs.size() == 1 && lib::samePath(linkOf(asmPath), partPath), "components follow a project");
+    // copies get a free name and their own versions
+    std::string copy = l.copyModel(partPath, "", err);
+    want(lib::stem(copy) == "Kl\xC3\xB8r 2" && vc::Repo(vc::Repo::folderFor(copy)).log().size() == 1, "copy");
+    // files: a second one with the same name gets a new one; renaming a picture changes the notes
+    lib::writeFile((dir / "a.png").u8string(), "x");
+    std::string pic = l.addFile("Robotarm", (dir / "a.png").u8string(), err), pic2 = l.addFile("Robotarm", (dir / "a.png").u8string(), err);
+    want(lib::fileName(pic) == "a.png" && lib::fileName(pic2) == "a 2.png", "add files");
+    for (const lib::Doc& d : std::vector<lib::Doc>(l.project("Robotarm")->docs))
+        if (d.path == pic) want(l.renameDoc(d, "First print", mv, err), "rename a picture");
+    want(lib::readFile(l.project("Robotarm")->docs[0].path, s) && s.find("![](<First print.png>)") != std::string::npos, "notes follow a renamed picture");
+
+    // delete and restore, also when the name was taken meanwhile
+    want(l.remove(partPath, "model", err) && !lib::exists(partPath) && l.trash().size() == 1, "delete a model");
+    lib::writeFile(partPath, saveDocument(part));
+    want(l.restore(l.trash()[0].id, err) && l.trash().empty() && l.loose().size() == 3, "restore under a free name");
+    want(l.remove(l.project("Robotarm")->path, "project", err) && l.projects().empty(), "delete a project");
+    want(l.restore(l.trash()[0].id, err) && l.project("Robotarm") && l.project("Robotarm")->docs.size() == 3, "restore a project");
+    want(!l.remove(fs::temp_directory_path().u8string(), "project", err) && !l.removeForGood("..", err) && !l.restore("../..", err), "nothing outside the library");
+    want(l.remove(partPath, "model", err) && l.removeForGood(l.trash()[0].id, err) && l.trash().empty(), "delete for good");
+    // preview marks
+    want(!lib::previewFresh(copy), "no preview yet");
+    lib::writeInfo(copy, {10, 20, 30, 2, 1});
+    lib::Info in;
+    want(lib::previewFresh(copy) && lib::readInfo(copy, in) && in.y == 20 && in.bodies == 2 && in.joints == 1, "preview info");
+    fs::remove_all(dir, ec);
+    std::printf("%-26s %s", "library", bad.empty() ? "ok (save, move, rename, delete, restore, links)\n" : "FAILED:");
+    for (const std::string& b : bad) std::printf(" [%s]", b.c_str());
+    if (!bad.empty()) std::printf("\n");
+    return (int)bad.size();
+}
+
+// Notes: Markdown there and back, and the editor
+int checkNotes() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const char* what) { if (!ok) bad.push_back(what); };
+    std::string md = "# Assembly\n\nPrint **all** *parts* and ***both***, 2 \\* 3\n- [x] Base\n- [ ] Arm\n- Bl\xC3\xA5 dot\n[[model:Robot arm]]\n[[drawing:Robot arm]]\n![](<First print.jpg>)\n## End\n";
+    std::vector<note::Line> lines = note::parse(md);
+    want(note::write(lines) == md, "Markdown there and back");
+    want(lines.size() == 10 && lines[3].kind == note::Kind::Checked && lines[6].target == "Robot arm" && lines[8].kind == note::Kind::Picture, "kinds of lines");
+    want(note::parse(note::write(note::parse("a * b\n\\# no heading\n** x"))) == note::parse("a * b\n\\# no heading\n** x"), "stars that mean nothing");
+    // typing, with the shortcuts at the start of a line
+    note::Editor e;
+    for (const char* k : {"#", " ", "T", "i", "t", "l", "e"}) e.type(k);
+    e.enter();
+    for (const char* k : {"-", " ", "o", "n", "e"}) e.type(k);
+    e.enter();
+    e.type("two");
+    e.enter();
+    e.enter();  // an empty item ends the list
+    e.type("bl\xC3\xA5");
+    want(e.markdown() == "# Title\n- one\n- two\nbl\xC3\xA5\n", "typing a heading and a list");
+    e.erase(false, false);
+    want(e.markdown() == "# Title\n- one\n- two\nbl\n", "one letter is erased, not one byte");
+    e.undo();
+    e.undo();
+    e.redo();
+    want(e.markdown().find("two") != std::string::npos, "undo and redo");
+    // bold with a space at its end is written so that Markdown understands it
+    note::Editor b("one two three");
+    b.place({0, 4});
+    b.place({0, 8}, true);
+    b.toggleStyle(note::Bold);
+    want(b.markdown() == "one **two** three\n", "bold ends at a letter");
+    b.selectAll();
+    b.erase(true, false);
+    want(b.markdown().empty(), "erase all");
+    b.undo();
+    want(b.markdown() == "one **two** three\n", "undo erase");
+    note::Editor c("- [ ] a\nb");
+    c.toggleCheck(0);
+    c.place({1, 1});
+    c.embed(note::Kind::Model, "Arm");
+    want(c.markdown().rfind("- [x] a\nb\n[[model:Arm]]\n", 0) == 0, "tick and card");
+    std::printf("%-26s %s", "notes", bad.empty() ? "ok (Markdown, typing, styles, undo)\n" : "FAILED:");
+    for (const std::string& x : bad) std::printf(" [%s]", x.c_str());
+    if (!bad.empty()) std::printf("\n");
+    return (int)bad.size();
+}
+
 // Version history: save versions, branches, restore, and sync to a second folder (a stand-in for a server)
 int checkVersionHistory() {
     namespace fs = std::filesystem;
@@ -2498,6 +2638,8 @@ int runCheck(int argc, char** argv) {
     failures += checkSuppress();
     failures += checkAllEdges();
     failures += checkVersionHistory();
+    failures += checkLibrary();
+    failures += checkNotes();
     failures += checkUpdater();
     failures += checkDrawing();
     failures += checkRender();
