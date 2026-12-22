@@ -108,6 +108,7 @@ enum class Icon {
 
 // Draw an icon inside r (square works best).
 void icon(Icon which, Rectangle r, Color c);
+void hoverOutline(Rectangle r, bool usable = true);  // round the icon button under the mouse: blue, or grey when it can't be used
 // The filled icons (UiIcons.cpp). Returns false for icons that only exist as line drawings.
 bool filledIcon(Icon which, Rectangle r, Color ink);
 

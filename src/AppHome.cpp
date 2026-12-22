@@ -553,9 +553,10 @@ void App::popClip() {
 }
 
 bool App::homeButton(int id, Rectangle r, Icon ic, const char* tip, bool active, bool enabled) {
-    bool h = enabled && hot(r);
+    bool over = hot(r), h = enabled && over;
     if (active) { DrawRectangleRec(r, col::accentSoft); DrawRectangleLinesEx(r, 1, col::accent); }
     else if (h) DrawRectangleRec(r, col::hover);
+    if (over) hoverOutline(r, enabled);
     float s = std::min(r.width, r.height) >= 34 ? 22 : 18;
     icon(ic, {r.x + (r.width - s) / 2, r.y + (r.height - s) / 2, s, s}, !enabled ? quiet() : active ? col::onAccent : col::text);
     if (h) setTip(id, r, tip, nullptr);

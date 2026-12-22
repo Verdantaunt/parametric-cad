@@ -1634,6 +1634,7 @@ bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const c
     // Only the icon: the name is in the tooltip
     if (active) { DrawRectangleRec(r, Fade(col::accent, 0.28f)); DrawRectangleLinesEx(r, 1.0f, col::accent); }
     else if (hover) DrawRectangleRec(r, col::hover);
+    if (over) hoverOutline(r, on.ok);
     float s = std::min(r.width, r.height) - (r.height >= 40 ? 9 : 6);
     icon((Icon)iconId, {r.x + (r.width - s) / 2, r.y + (r.height - s) / 2, s, s}, on.ok ? col::text : col::faint);
     if (over) setTip(id, r, tip ? tip : label, nullptr, on.why);
@@ -1662,6 +1663,7 @@ void App::drawToolbar() {
         Rectangle r = {x, 5, 28, 26};
         bool over = CheckCollisionPointRec(mouse, r), hover = on.ok && over;
         if (hover) DrawRectangleRec(r, col::appBarHover);
+        if (over) hoverOutline(r, on.ok);
         bool keep = theme.colorIcons;
         theme.colorIcons = false;
         icon(ic, {r.x + 5, r.y + 4, 18, 18}, on.ok ? col::appBarText : col::appBarFaint);
@@ -1676,6 +1678,7 @@ void App::drawToolbar() {
         Rectangle r = {x, 0, 36, (float)kAppBarH - 1};
         bool hover = CheckCollisionPointRec(mouse, r), on = m_dataOpen && !m_home;
         if (on || hover) DrawRectangleRec(r, on ? col::accentSoft : col::appBarHover);
+        if (hover) hoverOutline(r);
         icon(Icon::Data, {r.x + 8, r.y + 8, 20, 20}, col::appBarText);
         if (hover) setTip(17, r, "Data panel  (Ctrl+P)", "Your saved models and documentation,\nbeside the design you are working on.");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; later([this] { toggleDataPanel(); }); }
@@ -1688,6 +1691,7 @@ void App::drawToolbar() {
         Rectangle r = {x - 2, 5, 12, 26};
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover) DrawRectangleRec(r, col::appBarHover);
+        if (hover) hoverOutline(r);
         float cx = r.x + 2, cy = r.y + 12;
         DrawTriangle({cx, cy}, {cx + 4, cy + 5}, {cx + 8, cy}, m_recent.empty() ? col::appBarFaint : col::appBarText);
         if (hover) setTip(4, r, "Recent files", nullptr);
@@ -1722,6 +1726,7 @@ void App::drawToolbar() {
         Rectangle r = {x, 5, 28, 26};
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover) DrawRectangleRec(r, col::appBarHover);
+        if (hover) hoverOutline(r);
         bool keep = theme.colorIcons;
         theme.colorIcons = false;
         icon(Icon::Folder, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
@@ -1764,6 +1769,7 @@ void App::drawToolbar() {
         Rectangle r = {x - 2, 5, 12, 26};
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover) DrawRectangleRec(r, col::appBarHover);
+        if (hover) hoverOutline(r);
         float cx = r.x + 2, cy = r.y + 12;
         DrawTriangle({cx, cy}, {cx + 4, cy + 5}, {cx + 8, cy}, m_undo.empty() ? col::appBarFaint : col::appBarText);
         if (hover) setTip(13, r, "Undo list", "The last changes by name: pick one to undo it\nand everything after it.");
@@ -1805,6 +1811,7 @@ void App::drawToolbar() {
         Rectangle r = {(float)W - brandW - 118, 5, 28, 26};
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover || m_settingsOpen) DrawRectangleRec(r, col::appBarHover);
+        if (hover) hoverOutline(r);
         bool keep = theme.colorIcons;
         theme.colorIcons = false;
         icon(Icon::Settings, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
@@ -1845,6 +1852,7 @@ void App::drawToolbar() {
         Rectangle r = {(float)W - brandW - 152, 5, 28, 26};
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover || m_historyOpen) DrawRectangleRec(r, col::appBarHover);
+        if (hover) hoverOutline(r);
         bool keep = theme.colorIcons;
         theme.colorIcons = false;
         icon(Icon::History, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
@@ -1861,6 +1869,7 @@ void App::drawToolbar() {
         Rectangle r = {(float)W - brandW - 84, 5, 30, 26};
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover || m_menuOpen == 92) DrawRectangleRec(r, col::appBarHover);
+        if (hover) hoverOutline(r);
         text("A", r.x + 5, r.y + 9, 12, col::appBarText, Weight::Bold);
         text("A", r.x + 13, r.y + 4, 18, col::appBarText, Weight::Bold);
         static std::string s_tip;
@@ -1899,6 +1908,7 @@ void App::drawToolbar() {
         Rectangle r = {(float)W - brandW - 50, 5, 28, 26};
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover) DrawRectangleRec(r, col::appBarHover);
+        if (hover) hoverOutline(r);
         bool keep = theme.colorIcons;
         theme.colorIcons = false;
         icon(Icon::Theme, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
@@ -2762,6 +2772,7 @@ void App::drawTimelineStrip() {
         bool enabled = n > 0 && target >= 0 && target < n;
         bool over = CheckCollisionPointRec(m, r), hover = enabled && over;
         if (hover) box(r, 3, col::hover);
+        if (over) hoverOutline(r, enabled);
         Color c = enabled ? (hover ? col::accent : col::subtle) : col::faint;
         float cx = r.x + 12, cy = r.y + 12;
         bool left = b < 2;
@@ -2815,6 +2826,7 @@ void App::drawTimelineStrip() {
         bool err = i < m_build.errors.size() && !m_build.errors[i].empty();
         if (sel) { DrawRectangleRec(r, Fade(col::accent, 0.28f)); DrawRectangleLinesEx(r, 1.0f, col::accent); }
         else if (hover) DrawRectangleRec(r, col::hover);
+        if (hover) hoverOutline(r);
         if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, col::error);
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern

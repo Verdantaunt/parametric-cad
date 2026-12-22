@@ -311,6 +311,8 @@ void boxLines(Rectangle r, float radius, float thick, Color c) {
     (void)radius;
     DrawRectangleLinesEx(r, thick, c);
 }
+void hoverOutline(Rectangle r, bool usable) { DrawRectangleLinesEx(r, 2.0f, usable ? col::accent : Fade(col::subtle, 0.5f)); }
+
 void bevel(Rectangle r, bool sunken) { DrawRectangleLinesEx(r, 1.0f, sunken ? col::faint : col::border); }
 void titleBar(Rectangle r, const std::string& title) {
     DrawRectangleRec(r, col::title);
