@@ -51,7 +51,7 @@ add_executable(ParametricCAD
     src/Check.cpp
     src/CheckRefs.cpp
     src/CheckSpeed.cpp
-    src/MeshImport.cpp
+    src/MeshImport.cpp src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp
     src/SketchEdit.cpp
     src/SketchSolver.cpp
     src/DxfIO.cpp

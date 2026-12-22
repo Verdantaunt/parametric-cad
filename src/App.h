@@ -282,6 +282,12 @@ private:
     void    startMove();
     void    startCombine();
     void    startImport(const std::string& given = "");
+    // STEP files (AppStep.cpp)
+    void    startStep(const std::string& given = "");  // into the open design
+    void    openStep(const std::string& path);         // as a new design in its own tab
+    bool    insertStep(const std::string& path);
+    bool    writeStep(const std::string& path, const std::set<int>& bodies, step::WriteReport& rep, std::string& error);
+    void    exportStep(const std::string& path, const std::set<int>& bodies);
     void    startSplitScale(FeatureType type);
     void    startLayFlat();
     bool    editingLayFlat() const;
@@ -748,7 +754,7 @@ private:
     void            runContextPick(int id);
     // Export dialog: which bodies go into the STL / 3MF, and how
     bool            m_exportOpen = false;
-    int             m_exportFormat = 0;    // 0 STL, 1 3MF
+    int             m_exportFormat = 0;    // 0 STL, 1 3MF, 2 STEP
     int             m_exportSplit = 0;     // STL: 0 one file, 1 one file per body, 2 laid out for printing
     std::set<int>   m_exportBodies;
     void            openExportDialog(int format);
@@ -869,7 +875,7 @@ private:
 
     // ---- library: home screen, data panel, projects (AppHome.cpp) ----
     enum class Page { Home, Models, Examples, Project, Trash };
-    enum class Modal { None, Save, Unsaved, Name, Confirm };
+    enum class Modal { None, Save, Unsaved, Name, Confirm, Note };
     lib::Library    m_lib;
     double          m_libScanned = -100;       // when the folders were read last
     bool            m_home = false;            // the home screen is showing (the design stays open behind it)
@@ -966,6 +972,8 @@ private:
     std::function<void()> m_afterSave;
     Texture2D       m_savePicture{};           // the design as it looks now, in the save box
     std::string     m_modalTitle, m_modalText, m_modalButton, m_modalValue;
+    std::vector<std::string> m_modalLines;     // Note: the paragraphs in it
+    void            showNote(const std::string& title, const std::vector<std::string>& lines);
     std::function<std::string(const std::string&)> m_modalName;  // gives back what is wrong, or ""
     std::function<void()> m_modalDo;
     void            openSaveBox(bool copy);

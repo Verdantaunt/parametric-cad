@@ -155,8 +155,10 @@ bool readMeshFile(const std::string& path, ImportedMesh& out, std::string& error
 
 std::string meshToText(const std::vector<float>& v) { return toB64((const unsigned char*)v.data(), v.size() * sizeof(float)); }
 std::string meshToText(const std::vector<uint32_t>& v) { return toB64((const unsigned char*)v.data(), v.size() * sizeof(uint32_t)); }
+std::string meshToText(const std::vector<double>& v) { return toB64((const unsigned char*)v.data(), v.size() * sizeof(double)); }
 bool        meshFromText(const std::string& s, std::vector<float>& v) { return fromText(s, v); }
 bool        meshFromText(const std::string& s, std::vector<uint32_t>& v) { return fromText(s, v); }
+bool        meshFromText(const std::string& s, std::vector<double>& v) { return fromText(s, v); }
 
 #include "raylib.h"
 #include <algorithm>

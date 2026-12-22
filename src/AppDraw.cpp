@@ -2273,6 +2273,7 @@ void App::drawToolbar() {
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Mirror);
         if (tool(61, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
+        if (tool(270, Icon::InsertStep, "STEP", "Insert STEP\nBring in parts from Fusion and other CAD programs\n(.step, .stp). Each solid becomes a body with its name\nand colour. How it was built is not in such a file.", false)) startStep();
         groupEnd(g, "CREATE");
         g = groupStart();
         const Feature* selF = m_doc.find(m_selectedFeature);
@@ -2342,6 +2343,7 @@ void App::drawToolbar() {
         if (listTool(94, Icon::Picture, "Picture (PNG)", false, part)) exportPicture();
         if (listTool(95, Icon::Film, "Spinning picture (GIF)", false, part)) exportTurntable();
         if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nLike STL, but keeps the units (mm) and the colour.\nPrusaSlicer, Bambu Studio, Cura and Orca open it.\nPick which bodies go in first.", m_exportOpen && m_exportFormat == 1, part)) openExportDialog(1);
+        if (tool(271, Icon::ExportStep, "STEP", "Export STEP\nFor Fusion and other CAD programs: flat faces and holes\nare real surfaces there, not triangles.\nPick which bodies go in first.", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
         groupEnd(g, "MAKE");
     } else if (m_designTab == 1) {
         // ASSEMBLE: joints between bodies, print-in-place parts, how the bodies fit
@@ -2472,6 +2474,10 @@ void App::drawToolbar() {
         if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nKeeps units and colours. Pick bodies first.", m_exportOpen && m_exportFormat == 1, part)) openExportDialog(1);
         if (tool(101, Icon::PrintBed, "Print layout", "STL laid out for printing\nEvery body on the ground, side by side, in one file.", false, part)) exportPrintLayout();
         groupEnd(g, "3D PRINT");
+        g = groupStart();
+        if (tool(271, Icon::ExportStep, "Export STEP", "Export STEP\nFor Fusion and other CAD programs: flat faces and holes\nare real surfaces there, not triangles.", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
+        if (tool(270, Icon::InsertStep, "Insert STEP", "Insert STEP\nBring in parts from Fusion and other CAD programs\n(.step, .stp). Each solid becomes a body.", false)) startStep();
+        groupEnd(g, "OTHER CAD");
         g = groupStart();
         if (tool(94, Icon::Picture, "Picture", "Picture (PNG)\nThe part as it is in view.", false, part)) exportPicture();
         if (tool(95, Icon::Film, "Spin GIF", "Spinning picture (GIF)\nAn animated turntable of the part.", false, part)) exportTurntable();
@@ -3504,7 +3510,8 @@ void App::drawPropertiesBody(float x) {
             if (f->scale != before) { f->exprs.erase("scale"); m_dirty = true; rebuild(); }
             int place = f->meshPlace ? 1 : 0;
             if (panelToggle("Position", "As in file", "On ground", place)) { f->meshPlace = place == 1; m_dirty = true; rebuild(); }
-            panelText("The mesh becomes a solid body you can cut, join, fillet edges of, joint and export. It has to be closed (watertight).", kSubtle);
+            if (f->meshSurfaces.empty()) panelText("The mesh becomes a solid body you can cut, join, fillet edges of, joint and export. It has to be closed (watertight).", kSubtle);
+            else panelText("From a STEP file. Round faces are shown as fine flat triangles, but this program knows what they are: saved as STEP again they are round. How the part was built is not in the file, so there are no sketches to change.", kSubtle);
             }
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
@@ -4386,7 +4393,7 @@ void App::drawPropertiesBody(float x) {
             std::string t = "Scale " + m_doc.bodyName(std::max(1, f->body)) + " by " + fmt(f->scale);
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Import) {
-            std::string t = "Mesh " + f->meshFile + (f->cut ? " cut from " : " in ") + (f->body == 0 ? std::string("all bodies") : m_doc.bodyName(f->body)) +
+            std::string t = (f->meshSurfaces.empty() ? "Mesh " : "STEP body from ") + f->meshFile + (f->cut ? " cut from " : " in ") + (f->body == 0 ? std::string("all bodies") : m_doc.bodyName(f->body)) +
                             (f->scale != 1 ? ", scale " + fmt(f->scale) : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Joint) {

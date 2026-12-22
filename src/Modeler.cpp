@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <numeric>
 #include <tuple>
 #include <map>
 #include <set>
@@ -1676,6 +1677,9 @@ struct BodySolids {
     std::map<int, Manifold> bodies;
 };
 
+// The number for "not on a known surface" in a mesh from a STEP file (Manifold keeps these as int: no 0xffffffff).
+static constexpr uint32_t kNoSurface = 0x7fffffffu;
+
 static Manifold placed(const Manifold& m, const Matrix& t) {
     mat3x4 x;
     x[0] = {t.m0, t.m1, t.m2};
@@ -1850,9 +1854,12 @@ struct FeatureKey {
     std::string                   text;
     Shared<std::string>           picture;  // the big things apart: they are shared, so quick to compare
     Shared<std::vector<float>>    verts;
-    Shared<std::vector<uint32_t>> tris;
-    bool operator==(const FeatureKey& o) const { return text == o.text && picture == o.picture && verts == o.verts && tris == o.tris; }
-    explicit FeatureKey(const Feature& f) : picture(f.canvasData), verts(f.meshVerts), tris(f.meshTris) {
+    Shared<std::vector<uint32_t>> tris, faces;
+    Shared<std::vector<double>>   surfaces;
+    bool operator==(const FeatureKey& o) const {
+        return text == o.text && picture == o.picture && verts == o.verts && tris == o.tris && faces == o.faces && surfaces == o.surfaces;
+    }
+    explicit FeatureKey(const Feature& f) : picture(f.canvasData), verts(f.meshVerts), tris(f.meshTris), faces(f.meshFaces), surfaces(f.meshSurfaces) {
         Document d;
         d.features.push_back(f);
         Feature& g = d.features[0];
@@ -1861,6 +1868,8 @@ struct FeatureKey {
         if (!g.canvasData.empty()) g.canvasData = std::string("picture");
         g.meshVerts.clear();
         g.meshTris.clear();
+        g.meshFaces.clear();
+        g.meshSurfaces.clear();
         text = saveDocument(d);
     }
 };
@@ -1921,6 +1930,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (auto s = was.sketchPlanes.find(id); s != was.sketchPlanes.end()) { r.sketchPlanes.insert(*s); doc.features[i].plane = s->second; }
                     if (auto s = was.jointFaces.find(id); s != was.jointFaces.end()) r.jointFaces.insert(*s);
                     if (auto s = was.jointHinges.find(id); s != was.jointHinges.end()) r.jointHinges.insert(*s);
+                    for (auto& [mark, feature] : was.importMarks) if (feature == id) r.importMarks[mark] = feature;
                     if (auto s = was.picks.find(id); s != was.picks.end()) r.picks.insert(*s);
                     if (auto s = was.foundEdges.find(id); s != was.foundEdges.end()) r.foundEdges.insert(*s);
                     if (auto s = was.lostEdges.find(id); s != was.lostEdges.end()) r.lostEdges.insert(*s);
@@ -2218,6 +2228,15 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 mg.vertProperties.push_back(-verts[k + 1] * s);
             }
             mg.triVerts = triIdx;
+            const bool marked = !f.meshSurfaces.empty() && f.meshFaces.size() == triIdx.size() / 3;
+            if (marked) {
+                // Remember which surface each triangle is on through everything that is done to the body (stepBodies).
+                mg.faceID.reserve(f.meshFaces.size());
+                for (uint32_t face : f.meshFaces.get()) mg.faceID.push_back(std::min(face, kNoSurface));
+                mg.runOriginalID = {Manifold::ReserveIDs(1)};
+                mg.runIndex = {0, (uint32_t)triIdx.size()};
+                r.importMarks[mg.runOriginalID[0]] = f.id;
+            }
             Manifold m(mg);
             if (m.Status() != Manifold::Error::NoError) {
                 mg.Merge();  // corners that are only nearly the same
@@ -2626,6 +2645,86 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
 }
 
 BuildResult buildModel(const Document& doc, BuildMemory* memory) { return buildSteps(doc, memory, false); }
+
+Feature stepFeature(const step::Solid& s, const std::string& file) {
+    Feature f;
+    f.type = FeatureType::Import;
+    std::vector<uint32_t> faces;
+    for (int k : s.triSurface) faces.push_back(k < 0 ? Feature::kNoFace : (uint32_t)k);
+    f.meshVerts    = std::vector<float>(s.verts.begin(), s.verts.end());
+    f.meshTris     = s.tris;
+    f.meshFaces    = std::move(faces);
+    f.meshSurfaces = step::packSurfaces(s.surfaces);
+    f.meshFile     = file;
+    f.meshPlace    = false;  // parts of an assembly keep their places
+    return f;
+}
+
+std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which) {
+    std::vector<step::Solid> out;
+    if (!r.solids) return out;
+    std::map<int, std::vector<step::Surface>> given;  // the surfaces that came with each opened file
+    for (auto& [id, body] : r.solids->bodies) {
+        if (!which.empty() && !which.count(id)) continue;
+        step::Solid s;
+        s.name  = doc.bodyName(id);
+        s.color = doc.bodyColor(id);
+        manifold::MeshGL64 mesh = body.GetMeshGL64();
+        // one number per corner: the mesh has more than one where different features meet
+        const size_t corners = mesh.NumVert();
+        std::vector<uint64_t> same(corners);
+        std::iota(same.begin(), same.end(), 0);
+        for (size_t k = 0; k < mesh.mergeFromVert.size(); k++) same[mesh.mergeFromVert[k]] = mesh.mergeToVert[k];
+        for (size_t v = 0; v < corners; v++) while (same[v] != same[same[v]]) same[v] = same[same[v]];
+        std::vector<uint32_t> number(corners, 0);
+        for (size_t v = 0; v < corners; v++) {
+            if (same[v] != v) continue;
+            number[v] = (uint32_t)(s.verts.size() / 3);
+            const double* p = &mesh.vertProperties[v * mesh.numProp];
+            s.verts.insert(s.verts.end(), {p[0], -p[2], p[1]});  // our world is Y-up, files are Z-up
+        }
+        for (uint64_t v : mesh.triVerts) s.tris.push_back(number[same[v]]);
+        s.triSurface.assign(s.tris.size() / 3, -1);
+        for (size_t run = 0; run < mesh.runOriginalID.size() && run + 1 < mesh.runIndex.size(); run++) {
+            auto mark = r.importMarks.find(mesh.runOriginalID[run]);
+            const Feature* f = mark == r.importMarks.end() ? nullptr : doc.find(mark->second);
+            if (!f || f->meshSurfaces.empty() || mesh.faceID.size() != s.triSurface.size()) continue;
+            auto [known, fresh] = given.insert({f->id, {}});
+            if (fresh) known->second = step::unpackSurfaces(f->meshSurfaces);
+            const std::vector<step::Surface>& from = known->second;
+            // from the file it came from (Z-up, before scaling) through all its moves to the file being written
+            const double* t = mesh.runTransform.size() >= 12 * (run + 1) ? &mesh.runTransform[12 * run] : nullptr;
+            const double size = f->scale > 0 ? f->scale : 1;
+            auto turn = [&](const double q[3], double to[3], bool shift) {
+                double p[3] = {q[0], q[2], -q[1]}, m[3] = {p[0], p[1], p[2]};
+                for (double& x : p) x *= shift ? size : 1;
+                if (t) for (int k = 0; k < 3; k++) m[k] = t[k] * p[0] + t[3 + k] * p[1] + t[6 + k] * p[2] + (shift ? t[9 + k] : 0);
+                else for (int k = 0; k < 3; k++) m[k] = p[k];
+                to[0] = m[0]; to[1] = -m[2]; to[2] = m[1];
+            };
+            std::map<uint64_t, int> moved;
+            for (size_t tri = mesh.runIndex[run] / 3; tri < mesh.runIndex[run + 1] / 3; tri++) {
+                uint64_t face = mesh.faceID[tri];
+                if (face >= from.size()) continue;
+                auto [at, first] = moved.insert({face, (int)s.surfaces.size()});
+                if (first) {
+                    step::Surface g = from[face];
+                    turn(from[face].at, g.at, true);
+                    turn(from[face].axis, g.axis, false);
+                    double grown = std::sqrt(g.axis[0] * g.axis[0] + g.axis[1] * g.axis[1] + g.axis[2] * g.axis[2]);
+                    if (grown > 1e-12) for (double& x : g.axis) x /= grown;
+                    if (g.type != step::Surface::Cone) g.r *= size * grown;
+                    g.r2 *= size * grown;
+                    step::moveShape(g, [&](double* q) { double p[3] = {q[0], q[1], q[2]}; turn(p, q, true); });
+                    s.surfaces.push_back(g);
+                }
+                s.triSurface[tri] = at->second;
+            }
+        }
+        out.push_back(std::move(s));
+    }
+    return out;
+}
 
 std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset) {
     std::vector<Polygon2> out;

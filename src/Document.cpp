@@ -1307,6 +1307,7 @@ std::string saveDocument(const Document& doc) {
                 }
                 jf["meshVerts"] = meshToText(f.meshVerts);
                 jf["meshTris"] = meshToText(f.meshTris);
+                if (!f.meshSurfaces.empty()) { jf["meshFaces"] = meshToText(f.meshFaces); jf["meshSurfaces"] = meshToText(f.meshSurfaces); }
                 jf["scale"] = f.scale;
                 jf["meshPlace"] = f.meshPlace;
                 if (!f.linkPath.empty()) { jf["linkPath"] = f.linkPath; jf["linkRel"] = f.linkRel; jf["linkStamp"] = f.linkStamp; }
@@ -1448,8 +1449,8 @@ bool sameDocument(const Document& a, const Document& b) {
     Document x = a, y = b;
     for (size_t i = 0; i < x.features.size(); i++) {  // the big things are shared between versions: quick to compare
         Feature &f = x.features[i], &g = y.features[i];
-        if (f.canvasData != g.canvasData || f.meshVerts != g.meshVerts || f.meshTris != g.meshTris) return false;
-        for (Feature* k : {&f, &g}) { k->canvasData.clear(); k->meshVerts.clear(); k->meshTris.clear(); }
+        if (f.canvasData != g.canvasData || f.meshVerts != g.meshVerts || f.meshTris != g.meshTris || f.meshFaces != g.meshFaces || f.meshSurfaces != g.meshSurfaces) return false;
+        for (Feature* k : {&f, &g}) { k->canvasData.clear(); k->meshVerts.clear(); k->meshTris.clear(); k->meshFaces.clear(); k->meshSurfaces.clear(); }
     }
     return saveDocument(x) == saveDocument(y);
 }
@@ -1711,6 +1712,13 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     std::vector<float>    verts;
                     std::vector<uint32_t> tris;
                     bool read = meshFromText(jf.value("meshVerts", std::string()), verts) && meshFromText(jf.value("meshTris", std::string()), tris);
+                    std::vector<uint32_t> faces;
+                    std::vector<double>   surfaces;
+                    if (jf.contains("meshSurfaces") && meshFromText(jf.value("meshFaces", std::string()), faces) &&
+                        meshFromText(jf.value("meshSurfaces", std::string()), surfaces) && faces.size() == tris.size() / 3) {
+                        f.meshFaces = std::move(faces);
+                        f.meshSurfaces = std::move(surfaces);
+                    }
                     f.meshVerts = std::move(verts);
                     f.meshTris = std::move(tris);
                     if (!read) {

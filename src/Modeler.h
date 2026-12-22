@@ -2,6 +2,7 @@
 // Rebuilds the solid part from the document's features, in order.
 
 #include "Document.h"
+#include "StepFile.h"
 #include <map>
 #include <memory>
 #include <set>
@@ -34,6 +35,7 @@ struct BuildResult {
     std::map<int, std::vector<EdgeRef>>        foundEdges; // fillets and shells: where their edges / faces are now
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;
+    std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
     mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
@@ -46,6 +48,10 @@ std::shared_ptr<BuildMemory> makeBuildMemory();
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
 // After building: put what the build learned about picked faces and edges back into the document it was built from.
 void rememberPicks(Document& doc, const BuildResult& r);
+// The bodies as solids for a STEP file, with what is known about their surfaces. which: only these (empty = all).
+std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which = {});
+// The other way: a body from a STEP file as an Import feature (id, name and body are for the caller to fill in).
+Feature stepFeature(const step::Solid& s, const std::string& file);
 // How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
 int edgeCount(const std::vector<EdgeRef>& edges);
 // Size and weight of each body, for the Properties panel.

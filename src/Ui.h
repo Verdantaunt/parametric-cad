@@ -104,6 +104,7 @@ enum class Icon {
     Data, ProjectFolder, NewModel, NewProject, NewNote, Note, Clip, List, Sort, Star, Bin, Computer, Check, Bullets, Restore, Rename, Copy, Docs,
     AddPicture, AddModel, AddDrawing, OpenOutside,
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
+    InsertStep, ExportStep,
 };
 
 // Draw an icon inside r (square works best).
