@@ -298,6 +298,35 @@ struct DrawingDim {
     Vector2 a{0, 0}, b{0, 0};  // measured points in the view (mm, view axes). Diameter: a = centre, b.x = radius, b.y = leader length (sheet mm)
     float offset = 10;       // sheet mm from point a to the dimension line (diameter: leader angle, degrees)
     std::string prefix, suffix;  // around the number, e.g. "2x " or " H7"
+    // Tolerance: 0 none, 1 plus/minus (tolUp), 2 deviations (tolUp over tolLo, signed), 3 limits (biggest over smallest size)
+    int   tol = 0;
+    float tolUp = 0.1f, tolLo = -0.1f;
+    std::string note;        // small text under the dimension line
+    // In DrawingSheet::autoEdits: which automatic dimension this changes, and whether it is dragged or taken away
+    std::string key;
+    bool  moved = false, hide = false;
+};
+// A view added by hand. Slots number the views of a sheet: 0..3 front, top, side, isometric, then 4 + index in `views`.
+struct DrawingView {
+    int     kind = 0;        // 0 section, 1 detail
+    int     parent = 0;      // slot of the view it is taken from (always before this one)
+    Vector2 a{0, 0}, b{0, 0};  // section: two points on the cutting line. Detail: centre, and radius in b.x (view mm)
+    bool    flip = false;    // section: look the other way
+    float   scale = 0;       // 0 = automatic (section: like its parent, detail: at least twice its parent)
+    Vector2 pos{0, 0};       // sheet mm from the middle of the parent view to the middle of this one
+    std::string letter;      // "A" gives A-A for a section, A for a detail
+};
+struct DrawingBalloon {      // an item number placed by hand (it replaces the automatic one of that part)
+    int     body = 1, view = 3;
+    Vector2 at{0, 0};        // where it points (view mm); moves to a visible spot if the part is not there any more
+    Vector2 pos{0, 0};       // sheet mm from the middle of the view to the balloon
+    bool    hide = false;    // the part gets no balloon
+};
+struct DrawingNote {
+    std::string text;        // "|" starts a new line
+    int     view = -1;       // -1 = lies on the sheet, no leader
+    Vector2 at{0, 0};        // where the leader points (view mm)
+    Vector2 pos{0, 0};       // start of the text, sheet mm (from the middle of the view when it has one)
 };
 struct DrawingSheet {
     int   paper = 0;          // 0 A4, 1 A3, 2 A2 (landscape)
@@ -310,10 +339,22 @@ struct DrawingSheet {
     Vector2 move[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};  // sheet mm each view was dragged from its place
     std::string title, partNo, material, drawnBy, date;
     std::vector<DrawingDim> dims;  // dimensions added by hand
+    std::vector<DrawingDim> autoEdits;  // changes to automatic dimensions (tolerance, text, place), found by key
+    std::vector<DrawingView> views;     // section and detail views
+    std::vector<DrawingBalloon> balloons;
+    std::vector<DrawingNote> notes;
+    bool  partsList = false;    // table over the title block
+    bool  autoBalloons = false; // a numbered balloon on every item
+    bool  exploded = false;     // isometric view with the bodies pulled apart
+    Vector2 partsMove{0, 0};    // sheet mm the parts list was dragged
+    int   generalTol = 0;       // 0 none, 1..4 = ISO 2768 f, m, c, v (title block)
+    std::map<int, std::string> partMaterials;  // body -> material typed in the parts list
     bool  made = false;       // asked for from the project page: listed there even with nothing changed on it
     bool used() const { return made || !dims.empty() || !title.empty() || !partNo.empty() || !material.empty() || !drawnBy.empty() ||
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
-                               move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y; }
+                               move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y ||
+                               !autoEdits.empty() || !views.empty() || !balloons.empty() || !notes.empty() || partsList || autoBalloons ||
+                               exploded || generalTol || !partMaterials.empty(); }
 };
 
 // RENDER workspace: materials and the scene around the part. Saved in the design.

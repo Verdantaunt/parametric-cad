@@ -2093,11 +2093,22 @@ void App::drawToolbar() {
         groupEnd(g, "FINISH");
     } else if (m_drawingWs) {
         float g = groupStart();
-        if (tool(110, Icon::Select, "Select", "Select / move  (S)\nDrag a view to move it (side and top views stay\nlined up with the front view). Drag a dimension\nto move it, Del deletes it.", m_dwgTool == 0)) { m_dwgTool = 0; m_dwgStep = 0; }
-        if (tool(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick two corners or line ends in a view, then where\nthe dimension goes. Click a circle for its diameter.", m_dwgTool == 1, !m_build.empty)) { m_dwgTool = 1; m_dwgStep = 0; }
         DrawingSheet& sh = m_doc.drawing;
+        if (tool(110, Icon::Select, "Select", "Select / move  (S)\nClick anything to change it in the panel, drag to\nmove it, Del deletes it. Side and top views stay\nlined up with the front view.", m_dwgTool == kDwgSelect)) setDwgTool(kDwgSelect);
+        if (tool(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick two corners or line ends in a view, then where\nthe dimension goes. Click a circle for its diameter.", m_dwgTool == kDwgDim, !m_build.empty)) setDwgTool(kDwgDim);
         if (tool(112, Icon::AutoDims, "Auto dims", "Automatic dimensions\nOverall width, height and depth, and the diameter\nof every round hole. On / off.", sh.autoDims)) { beginChange(); sh.autoDims = !sh.autoDims; m_dirty = true; }
+        if (tool(255, Icon::Leader, "Note", "Note  (T)\nText with an arrow: click what it is about, then\nwhere the text goes. Click beside the views for\ntext without an arrow.", m_dwgTool == kDwgNote, !m_build.empty)) setDwgTool(kDwgNote);
         groupEnd(g, "DIMENSIONS");
+        g = groupStart();
+        if (tool(250, Icon::Section, "Section view", "Section view  (C)\nCut the part open along a line: click two points in a\nview, then where the section goes. The side you put\nit on decides which way it looks.", m_dwgTool == kDwgSection, !m_build.empty)) setDwgTool(kDwgSection);
+        if (tool(251, Icon::DetailView, "Detail view", "Detail view  (M)\nA small area drawn bigger: click its middle, then\nhow big the circle is, then where the view goes.", m_dwgTool == kDwgDetail, !m_build.empty)) setDwgTool(kDwgDetail);
+        groupEnd(g, "VIEWS");
+        g = groupStart();
+        if (tool(252, Icon::PartsList, "Parts list", "Parts list  (P)\nA table of the bodies over the title block, with a\nnumbered balloon on each. Equal bodies share a line\nand are counted. On / off.", sh.partsList, !m_build.empty)) { beginChange(); sh.partsList = !sh.partsList; if (sh.partsList) sh.autoBalloons = true; }
+        if (tool(253, Icon::AutoBalloons, "Auto balloons", "Automatic balloons\nAn item number on every part. On / off.\nBalloons you placed yourself stay.", sh.autoBalloons, !m_build.empty)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }
+        if (tool(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", m_dwgTool == kDwgBalloon, !m_build.empty)) setDwgTool(kDwgBalloon);
+        if (tool(256, Icon::Explode, "Exploded", "Exploded isometric view\nPulls the bodies apart in the isometric view,\nso you can see them all. On / off.", sh.exploded, m_build.bodyIds.size() > 1)) { beginChange(); sh.exploded = !sh.exploded; if (sh.exploded) sh.iso = true; }
+        groupEnd(g, "PARTS");
         g = groupStart();
         if (tool(113, sh.hidden ? Icon::Eye : Icon::EyeOff, "Hidden", "Hidden lines\nDashed lines for edges behind the part. On / off.", sh.hidden)) { beginChange(); sh.hidden = !sh.hidden; m_dirty = true; }
         if (tool(114, Icon::Body, "Isometric", "Isometric view\nA 3D-looking view in the free corner. On / off.", sh.iso)) { beginChange(); sh.iso = !sh.iso; m_dirty = true; }

@@ -495,6 +495,34 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
         return filledIcon(which == Icon::AddPicture ? Icon::Picture : which == Icon::AddModel ? Icon::Body : Icon::Drawing, in, ink); }
     case Icon::OpenOutside:
         f.stroke({{12, 5}, {4, 5}, {4, 20}, {19, 20}, {19, 13}}, ink, 2); f.arrow(10, 14, 21.5f, 2.5f, f.blue(), 2.4f, 7); return true;
+    // ---- drawings: parts list, balloons, details, notes ----
+    case Icon::PartsList:
+        f.fill({{2, 3}, {22, 3}, {22, 21}, {2, 21}}, f.greyTop()); f.fill({{2, 16.5f}, {22, 16.5f}, {22, 21}, {2, 21}}, f.blue());
+        for (float y : {7.5f, 12.0f}) f.stroke({{2, y}, {22, y}}, f.greySide(), 1.1f);
+        f.stroke({{8, 3}, {8, 21}}, f.greySide(), 1.1f);
+        for (float y : {5.2f, 9.8f, 14.3f}) { f.dot(5, y, 1.2f, f.orange()); f.stroke({{10.5f, y}, {19, y}}, f.edge(), 1.1f); }
+        return true;
+    case Icon::Balloon:
+        f.box(2, 14, 9, 7, 2.5f, false); f.stroke({{7, 16.5f}, {13.5f, 10.5f}}, f.orange(), 1.4f); f.dot(7, 16.8f, 1.6f, f.orange());
+        f.dot(16.5f, 7.5f, 6, f.blue()); f.stroke({{14.8f, 6}, {16.9f, 4.4f}, {16.9f, 11}}, f.greyTop(), 1.6f);
+        return true;
+    case Icon::AutoBalloons:
+        f.box(7, 11, 8, 6, 2.5f, false);
+        for (int i = 0; i < 3; i++) {
+            float x = i == 0 ? 4.5f : i == 1 ? 19.5f : 12, y = i == 2 ? 20.5f : 4.5f;
+            f.stroke({{11, 13}, {x, y}}, f.orange(), 1.2f); f.dot(x, y, 3.6f, f.blue()); f.dot(x, y, 1.2f, f.greyTop());
+        }
+        return true;
+    case Icon::DetailView:
+        f.fill({{2, 12}, {11, 12}, {11, 22}, {2, 22}}, f.grey()); f.ring(9, 14, 2.6f, 3.8f, 0, 360, f.orange());
+        f.stroke({{11, 11.5f}, {12.5f, 9.5f}}, f.orange(), 1.3f); f.dot(16, 7.5f, 6.4f, f.blue()); f.fill({{11, 9}, {16, 9}, {16, 13.7f}, {13, 13.2f}, {11, 11.5f}}, f.greyTop());
+        f.ring(16, 7.5f, 5.8f, 7, 0, 360, f.orange());
+        return true;
+    case Icon::Leader:
+        f.stroke({{8, 12}, {12, 7}, {14, 7}}, f.orange(), 1.6f); f.arrow(11, 8.2f, 3, 18.2f, f.orange(), 1.6f, 5);
+        for (int i = 0; i < 3; i++) f.stroke({{15.5f, 4.0f + i * 3.6f}, {i == 2 ? 19.5f : 22.5f, 4.0f + i * 3.6f}}, ink, 1.7f);
+        f.fill({{9, 19}, {22, 19}, {22, 22}, {9, 22}}, f.grey());
+        return true;
     default: return false;
     }
 }

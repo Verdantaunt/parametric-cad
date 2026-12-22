@@ -635,29 +635,41 @@ private:
 
     // DRAWING workspace (AppDrawing.cpp): a paper sheet with views of the part, dimensions, title block
     bool            m_drawingWs = false;
-    dwg::ViewGeom   m_dwgViews[4];
+    dwg::Model      m_dwgModel;             // the views and what is in them
     int             m_dwgBuild = -1;        // m_buildCount the views were checked at
     double          m_dwgSum = 0;           // ...and a checksum of the triangles they came from
-    bool            m_dwgHave = false;
+    bool            m_dwgHave = false, m_dwgExploded = false;
+    std::vector<DrawingView> m_dwgExtra;    // the section and detail views as they were worked out last
     float           m_dwgZoom = 0;          // pixels per sheet mm, 0 = fit at the next frame
     Vector2         m_dwgOrigin{};          // where the sheet's top-left corner is on screen
     bool            m_dwgPanning = false;
-    int             m_dwgTool = 0;          // 0 select, 1 dimension
-    int             m_dwgSel = -1, m_dwgHover = -1, m_dwgHoverView = -1;  // hand-made dimensions (index in m_doc.drawing.dims)
-    int             m_dwgDrag = 0;          // 1 a view, 2 a dimension
-    int             m_dwgDragView = 0;
+    enum DwgTool { kDwgSelect, kDwgDim, kDwgSection, kDwgDetail, kDwgBalloon, kDwgNote };
+    int             m_dwgTool = kDwgSelect;
+    dwg::Pick       m_dwgSel, m_dwgHover;
+    dwg::Pick       m_dwgDrag;              // being dragged with the button down
     bool            m_dwgDragMoved = false;
-    Vector2         m_dwgDragStart{}, m_dwgDragFrom{};
-    int             m_dwgStep = 0;          // dimension tool: 0 first pick, 1 second point, 2 placing
+    Vector2         m_dwgDragStart{}, m_dwgDragFrom{}, m_dwgDragFrom2{};
+    int             m_dwgStep = 0;          // tools: 0 first pick, 1 second point, 2 placing
     int             m_dwgDimView = 0, m_dwgSnapView = 0;
     bool            m_dwgSnapOk = false, m_dwgCircleOk = false;
     Vector2         m_dwgSnap{}, m_dwgP1{}, m_dwgP2{};
     dwg::Circle     m_dwgCircle;
+    int             m_dwgHoverBody = 0;     // balloon tool: the body under the mouse
     DrawingDim      m_dwgPending;
+    DrawingSheet    m_dwgBefore;            // the sheet before a view, balloon or note was added, for Esc
+    void            setDwgTool(int tool);
+    void            dwgCancel();            // Esc, or another tool, halfway through placing something
+    void            dwgPlace(const dwg::Scene& sc, Vector2 at);  // the new view, balloon or note follows the mouse
+    void            dwgDragTo(const dwg::Scene& sc, Vector2 at);
+    void            dwgDelete();
+    DrawingDim*     dwgSelectedDim();       // the picked dimension; an automatic one gets its own settings the first time
+    DrawingDim&     dwgAutoEdit(const std::string& key);
+    void            dwgFocus(int id, const std::string& text);
+    bool            dwgText(int id, const char* label, std::string& value, const std::string& ghost = "");
+    void            drawDwgSelection(const dwg::Scene& sc);
     std::string     m_scriptDrawing;        // testing: --drawing-export f (.pdf / .dxf)
     void            enterDrawing(bool on);
     void            updateDrawingViews();
-    std::vector<DrawingDim> drawingDims(int& autoCount) const;
     void            exportDrawing(bool pdf, const std::string& given = "");
     std::string     drawingFileTitle() const;
     std::string     drawingHint() const;

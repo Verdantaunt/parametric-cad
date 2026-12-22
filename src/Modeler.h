@@ -4,6 +4,7 @@
 #include "Document.h"
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,6 +73,15 @@ std::vector<Gap> findGaps(const BuildResult& r, double searchLength = 5.0);
 // The outline where a plane cuts all bodies, in that plane's 2D coordinates.
 // axis 0/1/2 = X/Y/Z (plane at `offset` along it, seen like the Right / Top / Front origin plane).
 std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset);
+// The part cut by any plane through `point`, for section drawings: what lies on the far side along `dir`, closed
+// where it was cut, and the cut faces themselves in (u, v) coordinates. u, v, dir are unit vectors with
+// dir = v x u (dir points away from the viewer). Bodies in `skip` are left out.
+struct SectionCut {
+    std::vector<Triangle3> tris;
+    std::vector<int>       triBody;                               // the body of each triangle
+    std::vector<std::pair<int, std::vector<Polygon2>>> faces;     // body, outlines (holes too: fill them even-odd)
+};
+SectionCut sectionCut(const BuildResult& r, const std::set<int>& skip, Vector3 point, Vector3 u, Vector3 v, Vector3 dir);
 // Collisions during joint motion: each moving joint is stepped from its From to its To value and
 // its body tested against the others. One entry per joint that hits something.
 struct MotionHit {

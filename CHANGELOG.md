@@ -4,6 +4,24 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: drawings of assemblies
+
+The DRAWING workspace now handles designs with many parts and parts you have to look inside.
+
+- **Parts list** (`P`): a table over the title block with item number, quantity, name and material. Equal bodies share a
+  line and are counted, also when they are turned; mirrored ones are not mixed up. Click a line to change its name or material.
+- **Balloons:** every item gets its number beside the isometric view. Drag them where you want, or place one yourself
+  on a part in any view (`B`).
+- **Exploded isometric view:** pulls the bodies apart so all of them can be seen.
+- **Section views** (`C`): click two points in a view and the part is cut open along that line, with hatching (different
+  for each body), arrows and letters. The side you put it on decides which way it looks. Drag the line to cut somewhere else.
+- **Detail views** (`M`): a small area drawn bigger, also of a section.
+- **Tolerances:** pick a dimension and choose ±, upper and lower, or limits. Works on the automatic dimensions too, and they
+  keep following the part. A general tolerance (ISO 2768 f, m, c or v) goes in the title block.
+- **Notes** (`T`): text with an arrow, or loose on the sheet. Dimensions can have a line of text under them.
+- Automatic dimensions can be dragged and hidden one by one.
+- All of it is in the PDF and the DXF (hatching and balloons have their own DXF layers) and is saved with the design.
+
 ## Unreleased: home screen, projects and notes
 
 Your models now live **in the program**: a home screen with pictures of all of them, projects that hold several

@@ -143,6 +143,15 @@ an isometric view in the free corner, dashed **hidden lines**, centre marks on h
 - **Your own dimensions:** `D`, click two corners or line ends in a view, then where the line goes
   (move up/down for a horizontal one, sideways for a vertical one, to a corner for one along the slope). Click a circle for its diameter.
   Select one to add text before/after the number (`2×`, ` H7`, ` ±0.1`), drag it to move it, `Del` deletes it.
+- **Tolerances and text:** click any dimension, also an automatic one, and pick `±`, upper / lower or limits in the panel,
+  or put a line of text under it. *ISO 2768* puts a general tolerance in the title block.
+- **Section views:** `C`, click two points in the front, top or side view, then where the section goes. The part is cut open
+  along the line and hatched, each body its own way. Drag the line with the arrows to cut somewhere else.
+- **Detail views:** `M`, click the middle of an area, how big the circle is, and where the bigger copy goes. Works on sections too.
+- **Parts list:** `P` puts a table of the bodies over the title block (item, quantity, name, material) and a numbered **balloon** on
+  each. Equal bodies are counted on one line. Click a line to change the name or material. `B` places a balloon by hand,
+  and *Exploded* pulls the bodies apart in the isometric view.
+- **Notes:** `T`, click what the arrow points at, then where the text goes. `|` starts a new line.
 - **Drag views** to tidy up; the top and side views stay lined up with the front view.
 - **Export PDF** (vector, ready to print at the paper size) or **DXF** (mm, layers for visible, hidden and centre lines,
   dimensions and text) from the ribbon or the panel.
@@ -150,6 +159,8 @@ an isometric view in the free corner, dashed **hidden lines**, centre marks on h
 The drawing is saved in the `.pcad` file and follows every change to the part.
 
 ![The gearbox as a technical drawing](docs/drawing.png)
+
+![An assembly drawing: parts list, balloons, a section and a detail](docs/drawing-assembly.png)
 
 ### Rendering
 
@@ -331,6 +342,7 @@ Two examples are under **Examples** on the tab.
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [x] Home screen, projects with documentation, data panel, saving with one key
+- [x] Drawings of assemblies: parts list with balloons, section and detail views, tolerances and notes
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 

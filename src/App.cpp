@@ -847,6 +847,7 @@ void App::rebuild() {
 
 void App::undo() {
     if (m_mode == Mode::Sketch && (m_started || !m_linePts.empty())) { sketchCancel(); return; }
+    if (m_drawingWs && m_dwgStep > 0) { dwgCancel(); return; }  // halfway through placing something: that is what to undo
     if (m_undo.empty()) { message("Nothing to undo"); return; }
     m_redo.push_back(m_doc);
     m_doc = m_undo.back();
@@ -859,6 +860,7 @@ void App::undo() {
 }
 
 void App::redo() {
+    if (m_drawingWs) dwgCancel();
     if (m_redo.empty()) { message("Nothing to redo"); return; }
     m_undo.push_back(m_doc);
     m_doc = m_redo.back();
