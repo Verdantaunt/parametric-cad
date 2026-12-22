@@ -145,6 +145,7 @@ App::App(int argc, char** argv) {
     bool camArg = false;
     float camYaw = 0, camPitch = 0, camZoom = 1;
     std::string openPath, libraryArg;
+    std::vector<std::string> openPaths;  // designs named on the command line, each in its own tab
     std::vector<int> renderArgs;
     std::vector<float> lightArgs;
     std::vector<std::pair<int, int>> materialArgs;
@@ -217,10 +218,13 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--home") && i + 1 < argc) m_startPage = argv[++i];    // screenshots: home, models, examples, deleted, data, save or a project's name
         else if (!std::strcmp(argv[i], "--doc") && i + 1 < argc) m_startDoc = argv[++i];      // ... with this note or file open ("" = just the tab)
         else if (!std::strcmp(argv[i], "--fake-update") && i + 2 < argc) { fakeUpdate = std::atoi(argv[++i]); fakeTag = argv[++i]; }  // screenshots
-        else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
+        else if (argv[i][0] != '-') openPaths.push_back(argv[i]);  // double-clicked .pcad file
     }
+    if (!openPaths.empty()) openPath = openPaths[0];
+    m_tabs.resize(1);
+    m_tabs[0].id = m_nextTabId++;
     // Only a normal start (no test flags) keeps an autosave copy, and only if it isn't switched off in Settings
-    m_autosaveAllowed = forceAutosave || (argc == 1 || (argc == 2 && !openPath.empty()));
+    m_autosaveAllowed = forceAutosave || argc == 1 + (int)openPaths.size();
     m_autosaveOn = m_autosaveAllowed && (m_autosaveMinutes > 0 || forceAutosave);
     if (forceAutosave && m_autosaveMinutes <= 0) m_autosaveMinutes = 1;
 
@@ -328,12 +332,20 @@ App::App(int argc, char** argv) {
             editFeature(f.id);
         }
     }
+    if (openPaths.size() > 1) {  // more designs: a tab each, with the first one shown
+        int first = m_tabs[m_tab].id;
+        for (size_t i = 1; i < openPaths.size(); i++) this->openPath(openPaths[i]);
+        switchTab(first);
+    }
 }
 
 App::~App() {
     m_rgpu.reset();  // shaders and render targets go before the window does
     for (PartMesh& p : m_parts)
         if (p.loaded) UnloadModel(p.model);
+    for (DocTab& t : m_tabs)
+        for (PartMesh& p : t.parts)
+            if (p.loaded) UnloadModel(p.model);
     UnloadShader(m_shader);
     UnloadRenderTexture(m_cube);
     if (m_logo.id) UnloadTexture(m_logo);
@@ -343,10 +355,10 @@ App::~App() {
 
 void App::run() {
     while (true) {
-        if (WindowShouldClose()) guardUnsaved([this] { m_quitRequested = true; });
+        if (WindowShouldClose()) guardAllTabs([this] { m_quitRequested = true; });
         if (m_quitRequested) {
             flushNote();
-            clearAutosave();  // closed on purpose: nothing to recover next time
+            for (DocTab& t : m_tabs) dropAutosave(t);  // closed on purpose: nothing to recover next time
             break;
         }
         updateUpdater();
@@ -980,15 +992,10 @@ void App::redo() {
 }
 
 void App::newDocument() {
-    beginChange();  // so Ctrl+Z brings the old one back
-    m_doc = Document{};
-    m_suggestName.clear();
+    freshTab();
     m_home = false;
-    m_rollback = -1;
-    m_path.clear();
-    m_dirty = false;
-    enterModel();
     rebuild();
+    fitView();
     updateTitle();
     message("New design");
 }
@@ -1009,17 +1016,9 @@ void App::clearRecent() {
 }
 
 void App::openExample(int n) {
-    beginChange();  // Ctrl+Z brings back what was open before
+    freshTab();
     m_doc = makeDemo(n);
     m_suggestName = demoName(n);
-    m_rollback = -1;
-    m_path.clear();
-    m_dirty = false;
-    m_selectedFeature = -1;
-    m_selBodies.clear();
-    m_hiddenBodies.clear();
-    openMotionStudy(false);
-    enterModel();
     rebuild();
     fitView();
     updateTitle();
@@ -1034,6 +1033,7 @@ void App::openDocument() {
 }
 
 void App::openPath(const std::string& path) {
+    if (int tab = tabWith(path); tab >= 0) { switchTab(tab); return; }  // it is open already
     std::string data;
     if (!lib::readFile(path, data)) {
         message("Could not open " + path);
@@ -1043,19 +1043,10 @@ void App::openPath(const std::string& path) {
     Document d;
     std::string err;
     if (!loadDocument(data, d, err)) { message(err); return; }
+    freshTab();
     m_home = false;
-    m_hiddenBodies.clear();
-    m_selBodies.clear();
-    m_bodyPanel = false;
-    openMotionStudy(false);
-    m_undo.clear();
-    m_redo.clear();
     m_doc  = d;
-    m_rollback = -1;
     m_path = path;
-    m_dirty = false;
-    m_selectedFeature = -1;
-    enterModel();
     std::string linkNotes;
     int linked = refreshComponents(m_doc, m_path, false, linkNotes);  // parts that changed while this was closed
     m_lastLinkCheck = GetTime();
@@ -1106,45 +1097,83 @@ bool App::saveTo(const std::string& path) {
     return true;
 }
 
-static std::string autosavePath() { return std::string(GetApplicationDirectory()) + "autosave.pcad"; }
-static std::string autosaveNamePath() { return std::string(GetApplicationDirectory()) + "autosave-name.txt"; }
+// Each design with unsaved work has its own copy: autosave.pcad, autosave-2.pcad, ... and beside it a small file with
+// the path the design was opened from.
+static std::string autosavePath(int no) {
+    return std::string(GetApplicationDirectory()) + "autosave" + (no > 1 ? "-" + std::to_string(no) : "") + ".pcad";
+}
+static std::string autosaveNamePath(int no) {
+    return std::string(GetApplicationDirectory()) + "autosave" + (no > 1 ? "-" + std::to_string(no) : "") + "-name.txt";
+}
+constexpr int kMaxAutosaves = 99;
 
 void App::autosave() {
     m_lastAutosave = GetTime();
-    if (!m_dirty) return;
-    std::string text = ::saveDocument(m_doc);
-    if (text == m_lastAutosaveText) return;
-    std::ofstream out(autosavePath(), std::ios::binary);
-    if (!out) return;  // a read-only folder: just no autosave
-    out << text;
-    m_lastAutosaveText = text;
-    std::ofstream name(autosaveNamePath(), std::ios::binary);
-    name << m_path;
+    auto keep = [&](DocTab& t, const Document& doc, const std::string& path) {
+        std::string text = ::saveDocument(doc);
+        std::string kept = path + "\n" + text;  // (a renamed model needs a new name file)
+        if (t.autosaveNo && kept == t.autosaveText) return;
+        int no = t.autosaveNo;
+        for (int k = 1; !no && k <= kMaxAutosaves; k++)
+            if (!FileExists(autosavePath(k).c_str())) no = k;  // (a file nobody here made is from a crash: leave it)
+        if (!no) return;
+        std::ofstream out(autosavePath(no), std::ios::binary);
+        if (!out) return;  // a read-only folder: just no autosave
+        out << text;
+        t.autosaveNo = no;
+        t.autosaveText = std::move(kept);
+        std::ofstream name(autosaveNamePath(no), std::ios::binary);
+        name << path;
+    };
+    if (m_dirty) keep(m_tabs[m_tab], m_doc, m_path);
+    for (int i = 0; i < (int)m_tabs.size(); i++) {
+        DocTab& t = m_tabs[i];
+        if (i == m_tab || !t.autosaveDue) continue;
+        keep(t, t.doc, t.path);
+        t.autosaveDue = false;  // it can't change while it waits
+    }
 }
 
-void App::clearAutosave() {
-    if (!m_autosaveOn) return;
-    std::remove(autosavePath().c_str());
-    std::remove(autosaveNamePath().c_str());
-    m_lastAutosaveText.clear();
+void App::dropAutosave(DocTab& t) {
+    t.autosaveDue = false;
+    t.autosaveText.clear();
+    if (!t.autosaveNo) return;
+    std::remove(autosavePath(t.autosaveNo).c_str());
+    std::remove(autosaveNamePath(t.autosaveNo).c_str());
+    t.autosaveNo = 0;
 }
+
+void App::clearAutosave() { dropAutosave(m_tabs[m_tab]); }
 
 void App::recoverAutosave() {
-    std::ifstream in(autosavePath(), std::ios::binary);
-    if (!in) return;
-    std::stringstream ss;
-    ss << in.rdbuf();
-    in.close();
-    Document d;
-    std::string err;
-    if (!loadDocument(ss.str(), d, err)) { clearAutosave(); return; }
-    if (!askRecover()) { clearAutosave(); return; }
-    m_doc = d;
-    std::ifstream name(autosaveNamePath(), std::ios::binary);
-    std::getline(name, m_path);
-    m_dirty = true;  // still unsaved
-    m_lastAutosaveText = ss.str();
-    message("Brought back the unsaved work from last time. Save it with Ctrl+S.");
+    std::vector<DocTab> found;
+    for (int no = 1; no <= kMaxAutosaves; no++) {
+        std::ifstream in(autosavePath(no), std::ios::binary);
+        if (!in) continue;
+        std::stringstream ss;
+        ss << in.rdbuf();
+        in.close();
+        DocTab t;
+        t.autosaveNo = no;
+        std::string err;
+        if (!loadDocument(ss.str(), t.doc, err)) { dropAutosave(t); continue; }
+        std::ifstream name(autosaveNamePath(no), std::ios::binary);
+        std::getline(name, t.path);
+        t.autosaveText = t.path + "\n" + ss.str();
+        t.dirty = true;  // still unsaved
+        found.push_back(std::move(t));
+    }
+    if (found.empty()) return;
+    if (!askRecover()) {
+        for (DocTab& t : found) dropAutosave(t);
+        return;
+    }
+    size_t n = found.size();
+    m_tabs = std::move(found);
+    for (DocTab& t : m_tabs) t.id = m_nextTabId++;
+    loadTab(0);  // (the others are built when they are looked at)
+    message(n == 1 ? std::string("Brought back the unsaved work from last time. Save it with Ctrl+S.")
+                   : "Brought back " + std::to_string(n) + " designs with unsaved work from last time. Save each with Ctrl+S.");
 }
 
 std::vector<MfBody> App::mfBodies() const {
@@ -3680,6 +3709,7 @@ void App::handleShortcuts() {
         else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) confirmModal();
         return;
     }
+    if (tabKeys(ctrl, shift)) return;
     if (m_home) { homeKeys(ctrl, shift); return; }
     if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
     if (commandKeys()) return;  // the search box takes the keyboard while it's open
@@ -3719,7 +3749,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_Y)) redo();
         if (IsKeyPressed(KEY_S)) saveDocument(shift);
         if (IsKeyPressed(KEY_O)) openDocument();
-        if (IsKeyPressed(KEY_N)) requestNew();
+        if (IsKeyPressed(KEY_N)) newDocument();
         if (IsKeyPressed(KEY_P)) toggleDataPanel();
         if (IsKeyPressed(KEY_E)) openExportDialog(0);
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Model) runContextPick(5032);
@@ -4037,8 +4067,8 @@ void App::updateUpdater() {
 
 void App::restartForUpdate() {
     if (m_updater.state() != upd::State::Ready) return;
-    guardUnsaved([this] {
-        if (m_updater.installAndRestart(m_path)) m_quitRequested = true;
+    guardAllTabs([this] {
+        if (m_updater.installAndRestart(openFiles())) m_quitRequested = true;
         else message("Update: " + m_updater.error());
     });
 }

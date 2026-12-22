@@ -8,6 +8,7 @@
 // fine-grained "personal access token" with read-only access to Contents).
 // The token is kept in github-token.txt next to the program.
 #include <string>
+#include <vector>
 
 namespace upd {
 
@@ -40,7 +41,7 @@ public:
     void download();         // fetch the exe of the release found by check()
     // Swap the downloaded exe in and start it (with `openFile` if not empty).
     // True if the new program is starting: the caller should close now.
-    bool installAndRestart(const std::string& openFile);
+    bool installAndRestart(const std::vector<std::string>& openFiles);
 
     State state() const;
     std::string error() const;

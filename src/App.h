@@ -122,11 +122,9 @@ private:
     std::vector<std::string> m_recent;        // last opened / saved files, newest first (recent.txt next to the exe)
     void saveDocument(bool saveAs);           // Ctrl+S: straight to the file; a new design asks for a name first
     bool saveTo(const std::string& path);
-    // Something is about to replace the open design: ask about unsaved work first, then do it.
+    // The open design is about to go away: ask about unsaved work first, then do it.
     void guardUnsaved(std::function<void()> then);
-    void requestNew()                         { guardUnsaved([this] { newDocument(); }); }
     void requestOpen(const std::string& path);
-    void requestExample(int n)                { guardUnsaved([this, n] { openExample(n); }); }
     std::string designName() const;           // "Robot arm", or "Untitled"
     void exportStl();
     void exportStlPerBody(const std::string& path = "");
@@ -284,10 +282,58 @@ private:
     // Autosave: a copy of unsaved work every minute, offered back after a crash
     bool                  m_autosaveOn = false;
     double                m_lastAutosave = 0;
-    std::string           m_lastAutosaveText;
     void                  autosave();
-    void                  clearAutosave();
+    void                  clearAutosave();       // of the open design: it was saved
     void                  recoverAutosave();
+
+    // Document tabs (AppTabs.cpp): the design being shown is in the members above, the others wait here
+    struct DocTab {
+        int                   id = 0;
+        int                   autosaveNo = 0;     // its autosave file (0 = none), also while it is shown ...
+        std::string           autosaveText;       // ... and what is in it
+        bool                  autosaveDue = false;
+        int                   shownAt = 0;        // higher = shown later
+        // from here on: only right while the tab is waiting
+        Document              doc;
+        std::vector<Document> undo, redo;
+        BuildResult           build;
+        std::vector<PartMesh> parts;
+        std::vector<Vector3>  bodyCentres;
+        bool                  built = false;      // build, parts and the view are filled in
+        std::string           paramError, path, suggestName, versionMsg, dataProject;
+        bool                  dirty = false;
+        int                   rollback = -1, sketchId = -1, selectedFeature = -1, selectedBody = 1, lastVariant = -1;
+        std::set<int>         selBodies, hiddenBodies;
+        Vector3               viewTarget{0, 0, 0};
+        float                 viewYaw = 0, viewPitch = 0, viewDistance = 0;
+        bool                  section = false, sectionFlip = false, explodeOn = false, drawingWs = false, renderWs = false;
+        int                   sectionAxis = 0, designTab = 0;
+        float                 sectionOffset = 0, explode = 0.5f;
+    };
+    std::vector<DocTab>   m_tabs;                 // never empty
+    int                   m_tab = 0;              // the one being shown
+    int                   m_nextTabId = 1, m_shownCount = 0;
+    int                   m_tabDrag = -1;         // id of a tab being dragged along the row
+    int                   tabIndex(int id) const;
+    int                   tabWith(const std::string& path) const;
+    std::string           tabName(int i) const;
+    bool                  tabUnsaved(int i) const;
+    void                  parkTab();
+    void                  loadTab(int i);
+    void                  showLoadedTab();
+    void                  switchTab(int id);
+    void                  stepTab(int dir);
+    void                  freshTab();
+    void                  moveTab(int id, int to);
+    void                  closeTab(int id, std::function<void()> then = nullptr);  // asks about unsaved work
+    void                  closeOtherTabs(int id);
+    void                  dropTab(int id);                                         // doesn't ask
+    void                  guardAllTabs(std::function<void()> then, std::set<int> answered = {});
+    void                  dropAutosave(DocTab& t);
+    std::vector<std::string> openFiles() const;
+    bool                  tabKeys(bool ctrl, bool shift);
+    void                  tabMenu(int id, float x);
+    void                  drawTabs(float x, float right);
 
     Mode        m_mode = Mode::Model;
     SketchTool  m_tool = SketchTool::Select;
