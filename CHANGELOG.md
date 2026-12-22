@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## v1.19.1
+
+- Every release is now tested on a real Windows PC before it is published: the self-check runs there, and the
+  program has to open, build an example and save a screenshot. Crashes that only happen on Windows are caught
+  before you download.
+- `ParametricCAD.exe --check > out.txt` now writes the self-check results to the file instead of the console.
+
 ## Unreleased: sheet metal
 
 A new **SHEET METAL** tab for bent parts made from flat sheet.
