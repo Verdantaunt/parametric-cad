@@ -147,6 +147,10 @@ private:
     void enterModel();
     void startSketch();
     void createSketch(const SketchPlane& plane, const std::string& planeName);
+    void startReplaceSketch(int id);         // pick a new plane or face for a sketch that exists
+    void placeSketch(const SketchPlane& plane, const std::string& planeName);  // the plane is picked: new sketch, or that one
+    void dropLostPicks(Feature& f);          // forget picked edges / faces that are gone from the part
+    void panelLostPicks(Feature& f);
     void editSketch(int featureId);
     void finishSketch();
     void startFeature(FeatureType type);
@@ -182,7 +186,7 @@ private:
     void  message(const std::string& text);
     void  lookAt(const SketchPlane& plane);
     void  fitView();
-    bool  pickPart(Vector3& point, Vector3& normal, float& distance) const;
+    bool  pickPart(Vector3& point, Vector3& normal, float& distance, int* tri = nullptr) const;  // tri: which triangle of m_build
     bool  pickProfileUnderMouse(int& sketchId, int& shapeId) const;
     void  updateTitle();
 
@@ -348,6 +352,9 @@ private:
     int         m_hoverPlane = -1;      // 0 top, 1 front, 2 right, 3 face
     SketchPlane m_hoverFacePlane;
     int         m_hoverFaceAttach = -1, m_hoverFaceCap = 1;
+    Vector3     m_hoverFacePoint{0, 0, 0};
+    int         m_replaceSketch = -1;    // PickPlane: this sketch gets a new plane or face (no new sketch)...
+    int         m_replaceRollback = -1;  // ...with the timeline rolled back to it meanwhile; where the marker was
 
     // drawing in progress
     std::vector<Vector2> m_linePts;

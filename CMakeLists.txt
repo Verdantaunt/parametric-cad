@@ -49,6 +49,7 @@ add_executable(ParametricCAD
     src/App.cpp
     src/Demos.cpp
     src/Check.cpp
+    src/CheckRefs.cpp
     src/MeshImport.cpp
     src/SketchEdit.cpp
     src/SketchSolver.cpp
@@ -69,6 +70,7 @@ add_executable(ParametricCAD
     src/Document.cpp
     src/Modeler.cpp
     src/Pick.cpp
+    src/FaceRefs.cpp
     src/Motion.cpp
     src/Stress.cpp
     src/StressStudy.cpp

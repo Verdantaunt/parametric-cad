@@ -380,6 +380,7 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
 | `src/OrbitCamera.*` | The CAD-style camera. |
+| `src/FaceRefs.*` | Finds picked faces and edges again after the part changed: which feature and sketch line made them. |
 | `src/Library.*` | The library folder: models, projects, documents, deleted things, and links that follow when files move. |
 | `src/AppHome.cpp` | The home screen, project pages, data panel, preview pictures and the save box. |
 | `src/Note.*` | Notes: Markdown in and out, and the text editing. |

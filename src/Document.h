@@ -93,9 +93,23 @@ struct SketchRule {
     Vector2                labelOffset{0, 0};  // where the dimension's number sits, from its default place
 };
 
+// Which face of which feature (see FaceRefs.h). It stays the same when sizes change.
+struct FaceName {
+    int         feature = -1;  // the feature that put the face there
+    int         source = -1;   // the feature that shaped it: another one for the copies of a pattern or mirror
+    std::string role;          // which of its faces: an end, or the sketch line the wall stands on
+    bool operator==(const FaceName& o) const { return feature == o.feature && source == o.source && role == o.role; }
+    bool operator<(const FaceName& o) const { return feature != o.feature ? feature < o.feature : source != o.source ? source < o.source : role < o.role; }
+};
+
 struct EdgeRef {
     Vector3 a{}, b{}, n1{}, n2{};
     bool    concave = false;  // inside corner: rounding adds material instead of cutting it
+    // The faces beside n1 and n2, by name (several when the edge runs along more than one feature; a picked face
+    // uses only `first`). Filled in when the part is built. The rel values are the ends and normals measured on
+    // the feature itself, to tell faces with the same name apart.
+    std::vector<std::pair<FaceName, FaceName>> names{};
+    Vector3 relA{}, relB{}, relN1{}, relN2{};
 };
 
 struct Shape {
@@ -223,7 +237,7 @@ struct Feature {
     int   holeScrew = -1;       // screw size preset picked (index into the preset table), -1 none
     int   holeKind = 0;         // preset kind: 0 free fit, 1 counterbore, 2 countersink, 3 heat-set insert, 4 tap
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
-    // Edge fillet / chamfer on picked edges of the part
+    // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
@@ -457,7 +471,8 @@ struct Document {
 // Move sketches that sit on an extrude's end face to where that face is now.
 void updateAttachedPlanes(Document& doc);
 // If (point, normal) is an end face of an extrude, return that extrude's id (and which end).
-int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
+// owner: the feature known to have made that face (-1 = not known): only that one will do.
+int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, int owner = -1);
 
 // The region a shape encloses in its sketch: the shape minus closed shapes directly inside it.
 // Move shapes so the sketch's dimensions hold (in order: a shape can follow one that follows another).

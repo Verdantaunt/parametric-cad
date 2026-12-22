@@ -28,6 +28,11 @@ struct BuildResult {
     struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
+    std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
+    // Picked faces and edges (FaceRefs.h), by feature id
+    std::map<int, std::vector<EdgeRef>>        picks;      // to keep in the document: with names, joints and sketches moved along
+    std::map<int, std::vector<EdgeRef>>        foundEdges; // fillets and shells: where their edges / faces are now
+    std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;
     mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
@@ -39,6 +44,8 @@ struct BuildResult {
 struct BuildMemory;
 std::shared_ptr<BuildMemory> makeBuildMemory();
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
+// After building: put what the build learned about picked faces and edges back into the document it was built from.
+void rememberPicks(Document& doc, const BuildResult& r);
 // How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
 int edgeCount(const std::vector<EdgeRef>& edges);
 // Size and weight of each body, for the Properties panel.

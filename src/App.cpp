@@ -786,13 +786,14 @@ void App::fitView() {
     m_orbit.setView(c, yaw, pitch, std::max(size * 1.6f, 40.0f));
 }
 
-bool App::pickPart(Vector3& point, Vector3& normal, float& distance) const {
+bool App::pickPart(Vector3& point, Vector3& normal, float& distance, int* tri) const {
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
     TriangleHit hit = hitPart(m_build, ray, seenOnly());
     distance = hit.distance;
     if (!hit) return false;
     point  = hit.point;
     normal = m_build.tris[hit.tri].normal;
+    if (tri) *tri = hit.tri;
     return true;
 }
 
@@ -927,6 +928,8 @@ void App::rebuild() {
     m_buildCount++;
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
+    std::set<int> lostBefore;
+    for (auto& [id, list] : m_build.lostEdges) lostBefore.insert(id);
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
     BuildResult next;
@@ -942,16 +945,10 @@ void App::rebuild() {
     if (m_interference) runInterference();  // keep the interference results up to date
     m_limitsValid = false;  // the motion study works out where parts touch again
     m_gravityModel.clear();
-    for (auto& [id, plane] : m_build.sketchPlanes)
-        if (Feature* s = m_doc.find(id)) s->plane = plane;
-    // Joints follow their faces: remember where the faces are now, so the next change starts from there.
-    for (auto& [id, faces] : m_build.jointFaces)
-        if (Feature* j = m_doc.find(id); j && j->edges.size() >= 2) {
-            j->edges[0].a = faces.first;
-            j->edges[1].a = faces.second;
-        } else if (j && j->edges.size() == 1) {
-            j->edges[0].a = faces.first;  // press pull: one face
-        }
+    rememberPicks(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
+    for (auto& [id, list] : m_build.lostEdges)
+        if (const Feature* f = m_doc.find(id); f && !lostBefore.count(id))
+            message(f->name + " can't find its " + (f->type == FeatureType::EdgeFillet ? "edge" : "face") + " any more. Right-click it in the timeline to pick again");
     m_projTri = -1;  // triangle numbers change with the mesh
     m_projLoops.clear();
     m_measureFace = -1;
@@ -1327,6 +1324,64 @@ void App::enterModel() {
     m_selShapes.clear();
     m_focusField = -1;
     m_measurePts.clear();
+    if (m_replaceSketch >= 0) {  // done with (or gave up) picking a new face for a sketch
+        m_replaceSketch = -1;
+        m_rollback = m_replaceRollback;
+        rebuild();
+    }
+}
+
+// Put a sketch on another plane or face: the timeline rolls back to it, so only what it can sit on is there to click.
+void App::startReplaceSketch(int id) {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    enterModel();
+    int idx = m_doc.indexOf(id);
+    if (idx < 0) return;
+    m_replaceSketch   = id;
+    m_replaceRollback = m_rollback;
+    m_rollback        = idx;
+    m_mode            = Mode::PickPlane;
+    m_selectedFeature = id;
+    rebuild();
+}
+
+void App::placeSketch(const SketchPlane& plane, const std::string& planeName) {
+    bool face = planeName == "Face";
+    int id = m_replaceSketch;
+    if (id < 0) {
+        createSketch(plane, planeName);
+    } else {
+        beginChange();
+        Feature* s = m_doc.find(id);
+        if (!s) { enterModel(); return; }
+        s->plane = plane;
+        s->planeName = planeName;
+        s->planeOffset = s->planeTilt = 0;
+        s->exprs.erase("planeOffset");
+        s->exprs.erase("planeTilt");
+    }
+    Feature* s = id < 0 ? currentSketch() : m_doc.find(id);
+    if (!s) return;
+    s->attachFeature = face ? m_hoverFaceAttach : -1;
+    s->attachCap     = m_hoverFaceCap;
+    s->edges.clear();
+    if (face) s->edges.push_back({m_hoverFacePoint, m_hoverFacePoint, plane.n, {0, 0, 0}, false});
+    if (id < 0) rebuild();
+    else {
+        std::string name = s->name;
+        enterModel();  // puts the timeline marker back and builds
+        m_selectedFeature = id;
+        message(name + " sits on its new " + (face ? "face" : "plane"));
+    }
+}
+
+void App::dropLostPicks(Feature& f) {
+    auto it = m_build.lostEdges.find(f.id);
+    if (it == m_build.lostEdges.end()) return;
+    for (const EdgeRef& gone : it->second)
+        f.edges.erase(std::remove_if(f.edges.begin(), f.edges.end(), [&](const EdgeRef& e) {
+            return Vector3Distance(e.a, gone.a) < 1e-4f && Vector3Distance(e.b, gone.b) < 1e-4f && Vector3Distance(e.n1, gone.n1) < 1e-4f;
+        }), f.edges.end());
 }
 
 void App::startSketch() {
@@ -2133,6 +2188,13 @@ void App::editFeature(int id) {
     m_featureIsNew    = false;
     m_selectedFeature = id;
     m_fieldUndoTaken  = true;
+    if (auto now = m_build.foundEdges.find(id); now != m_build.foundEdges.end()) {
+        // the picks start from where the edges are now, so clicking one takes it out; lost ones stay on the list
+        std::vector<EdgeRef> list = now->second;
+        if (auto gone = m_build.lostEdges.find(id); gone != m_build.lostEdges.end()) list.insert(list.end(), gone->second.begin(), gone->second.end());
+        m_doc.find(id)->edges = list;
+        rebuild();
+    }
     focusMainField(*m_doc.find(id));
 }
 
@@ -3307,11 +3369,14 @@ void App::updateHover() {
         float best = 1e30f;
         Vector3 pt, n;
         float d;
-        if (pickPart(pt, n, d)) {
+        int tri = -1;
+        if (pickPart(pt, n, d, &tri)) {
             best = d;
             m_hoverPlane = 3;
             m_hoverFacePlane = planeFromFace(pt, n);
-            m_hoverFaceAttach = findCapFace(m_doc, pt, n, m_hoverFaceCap);
+            m_hoverFacePoint = pt;
+            int owner = tri >= 0 && tri < (int)m_build.triFeature.size() ? m_build.triFeature[tri] : -1;
+            m_hoverFaceAttach = findCapFace(m_doc, pt, n, m_hoverFaceCap, owner);
         }
         SketchPlane planes[3] = {topPlane(), frontPlane(), rightPlane()};
         for (int i = 0; i < 3; i++) {
@@ -3514,16 +3579,10 @@ void App::handleViewportClick() {
         m_boxStart = GetMousePosition();
         break;
     case Mode::PickPlane:
-        if (m_hoverPlane == 0) createSketch(topPlane(), "Top");
-        else if (m_hoverPlane == 1) createSketch(frontPlane(), "Front");
-        else if (m_hoverPlane == 2) createSketch(rightPlane(), "Right");
-        else if (m_hoverPlane == 3) {
-            createSketch(m_hoverFacePlane, "Face");
-            if (Feature* s = currentSketch()) {
-                s->attachFeature = m_hoverFaceAttach;
-                s->attachCap     = m_hoverFaceCap;
-            }
-        }
+        if (m_hoverPlane == 0) placeSketch(topPlane(), "Top");
+        else if (m_hoverPlane == 1) placeSketch(frontPlane(), "Front");
+        else if (m_hoverPlane == 2) placeSketch(rightPlane(), "Right");
+        else if (m_hoverPlane == 3) placeSketch(m_hoverFacePlane, "Face");
         break;
     case Mode::Sketch:
         if (m_mouseOnPlane) sketchClick();
@@ -3648,6 +3707,7 @@ void App::handleViewportClick() {
             for (size_t i = 0; i < f->edges.size(); i++)
                 if (sameFace(f->edges[i], t.a, t.normal)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
             if (!removed) {
+                dropLostPicks(*f);
                 if (f->edges.empty()) f->body = bodyOfTri(m_edgeBuild, m_hoverFace);
                 f->edges.push_back({t.a, t.a, t.normal, {0, 0, 0}});
             }
@@ -3675,6 +3735,7 @@ void App::handleViewportClick() {
                     for (size_t i = 0; i < f->edges.size(); i++)
                         if (same(f->edges[i], e)) { f->edges.erase(f->edges.begin() + i); break; }
             } else {
+                dropLostPicks(*f);
                 if (f->edges.empty()) f->body = bodyOfTri(m_edgeBuild, m_hoverFace);
                 for (const EdgeRef& e : around) {
                     bool has = false;
@@ -3697,6 +3758,7 @@ void App::handleViewportClick() {
             for (size_t i = 0; i < f->edges.size(); i++)
                 if (same(f->edges[i], e)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
         if (!removed) {
+            dropLostPicks(*f);
             if (f->edges.empty() && m_hoverEdge < (int)m_edgeBuild.edgeBody.size()) f->body = m_edgeBuild.edgeBody[m_hoverEdge];
             f->edges.insert(f->edges.end(), picked.begin(), picked.end());
         }
