@@ -18,6 +18,9 @@ on:
         type: boolean
         default: false
 
+concurrency:   # the same version started twice: the second one waits, then stops in the notes job
+  group: release-${{ inputs.version || github.ref_name }}
+
 permissions:
   contents: write   # needed to create the release
 
@@ -51,6 +54,15 @@ jobs:
         env:
           VERSION: ${{ inputs.version || github.ref_name }}
         run: scripts/release-notes.sh "$VERSION"
+      - name: Check the version is not released already   # before spending minutes on building it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "$VERSION is already released. Pick a new version number."
+            exit 1
+          fi
 
   check:   # Linux self-check, then the exe is built and tested on Windows (check.yml + windows.yml)
     if: ${{ !inputs.notes_only }}
