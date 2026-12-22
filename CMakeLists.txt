@@ -67,6 +67,7 @@ add_executable(ParametricCAD
     src/Components.cpp
     src/Document.cpp
     src/Modeler.cpp
+    src/Pick.cpp
     src/Motion.cpp
     src/Stress.cpp
     src/AppStress.cpp

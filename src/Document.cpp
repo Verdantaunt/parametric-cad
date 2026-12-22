@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <functional>
 #include <manifold/cross_section.h>
+#include <manifold/polygon.h>
 #include <nlohmann/json.hpp>
 #include <cmath>
 
@@ -901,6 +902,42 @@ void applyHolePreset(Feature& f, int screw, int kind) {
     for (const char* k : {"holeDia", "holeD2", "holeDepth2", "distance"}) f.exprs.erase(k);
 }
 
+size_t shapesPrint(const Feature& sketch) {
+    size_t h = sketch.shapes.size() * 131 + (size_t)sketch.id * 1000003;
+    auto add = [&](size_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
+    auto num = [&](float v) { add(std::hash<float>{}(v)); };
+    auto text = [&](const std::string& t) { add(std::hash<std::string>{}(t)); };
+    for (const Shape& s : sketch.shapes) {
+        add((size_t)s.id); add((size_t)s.type); add((s.closed ? 1 : 0) + (s.construction ? 2 : 0) + (s.spline ? 4 : 0));
+        num(s.pos.x); num(s.pos.y); num(s.pos2.x); num(s.pos2.y); num(s.w); num(s.h); num(s.diameter);
+        add((size_t)s.sides); num(s.starInner); num(s.rotation); num(s.radius); add((size_t)s.sourceShape);
+        text(s.text); text(s.font);
+        add(s.pts.size());
+        for (Vector2 p : s.pts) { num(p.x); num(p.y); }
+        for (float b : s.bulges) num(b);
+    }
+    return h;
+}
+
+std::vector<Vector2> fillTriangles(const Polygon2& outer, const std::vector<Polygon2>& holes) {
+    manifold::Polygons loops;
+    auto add = [&](const Polygon2& p) {
+        manifold::SimplePolygon q;
+        for (Vector2 v : p) q.push_back({v.x, v.y});
+        loops.push_back(std::move(q));
+    };
+    add(outer);
+    for (const Polygon2& h : holes) add(h);
+    // even-odd: it doesn't matter which way round the loops go
+    loops = manifold::CrossSection(loops, manifold::CrossSection::FillRule::EvenOdd).ToPolygons();
+    std::vector<Vector2> points, out;
+    for (const auto& l : loops)
+        for (auto v : l) points.push_back({(float)v.x, (float)v.y});
+    for (auto t : manifold::Triangulate(loops))
+        for (int k = 0; k < 3; k++) out.push_back(points[t[k]]);
+    return out;
+}
+
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes) {
     const Shape* target = nullptr;
     for (const Shape& s : sketch.shapes)
@@ -953,10 +990,18 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
         if (r.shape.id == shapeId || (!region && !r.openOnly)) continue;
         if (strictlyInside(r.shape.pts, outer)) inside.push_back(r.shape.pts);
     }
+    std::vector<Rectangle> box;  // a sketch can have hundreds of holes: only compare those whose boxes meet
+    for (const Polygon2& p : inside) {
+        Vector2 lo = p[0], hi = p[0];
+        for (Vector2 v : p) { lo = Vector2Min(lo, v); hi = Vector2Max(hi, v); }
+        box.push_back({lo.x, lo.y, hi.x, hi.y});  // (corners, not sizes)
+    }
     for (size_t j = 0; j < inside.size(); j++) {
         bool nested = false;
-        for (size_t k = 0; k < inside.size(); k++)
-            if (k != j && polygonInsidePolygon(inside[j], inside[k])) nested = true;
+        for (size_t k = 0; k < inside.size() && !nested; k++) {
+            if (k == j || box[j].x < box[k].x || box[j].y < box[k].y || box[j].width > box[k].width || box[j].height > box[k].height) continue;
+            nested = polygonInsidePolygon(inside[j], inside[k]);
+        }
         for (const Polygon2& h : holes)
             if (polygonInsidePolygon(inside[j], h)) nested = true;
         if (!nested) holes.push_back(inside[j]);
@@ -1506,7 +1551,12 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     f.canvasExt = jf.value("canvasExt", std::string(".png"));
                     f.canvasWidth = jf.value("canvasWidth", 100.0f);
                     f.thin = jf.value("thin", 0.8f);
-                    if (!meshFromText(jf.value("meshVerts", std::string()), f.meshVerts) || !meshFromText(jf.value("meshTris", std::string()), f.meshTris)) {
+                    std::vector<float>    verts;
+                    std::vector<uint32_t> tris;
+                    bool read = meshFromText(jf.value("meshVerts", std::string()), verts) && meshFromText(jf.value("meshTris", std::string()), tris);
+                    f.meshVerts = std::move(verts);
+                    f.meshTris = std::move(tris);
+                    if (!read) {
                         error = "The mesh in " + f.name + " is damaged";
                         return false;
                     }

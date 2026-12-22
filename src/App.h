@@ -7,9 +7,11 @@
 #include "Expr.h"
 #include "Modeler.h"
 #include "Motion.h"
+#include "Pick.h"
 #include "Stress.h"
 #include "ThreeMfExport.h"
 #include "OrbitCamera.h"
+#include <optional>
 #include "raylib.h"
 #include "Ui.h"
 #include "VersionStore.h"
@@ -192,8 +194,10 @@ private:
     void drawSketch(const Feature& sketch, bool active) const;
     void drawCanvas(const Feature& sketch, bool active) const;
     void setCanvas(const std::string& path);   // put a picture on the open sketch to trace over
-    struct CanvasTex { size_t key = 0; Texture2D tex{}; };
+    struct CanvasTex { std::optional<Shared<std::string>> data; Texture2D tex{}; };
     mutable std::map<int, CanvasTex> m_canvasTex;  // sketch id -> its picture, loaded once
+    struct RegionFill { size_t print = 0; int shape = 0; std::vector<Vector2> tris; };
+    mutable std::vector<RegionFill> m_regionFills;  // areas coloured lately, ready to draw
     void drawRegionFill(const Feature& sketch, int shapeId, Color c) const;
     void drawPart() const;
     void drawOriginPlanes() const;
@@ -266,6 +270,7 @@ private:
     Document              m_doc;
     std::vector<Document> m_undo, m_redo;
     BuildResult           m_build;
+    std::shared_ptr<BuildMemory> m_buildMemory = makeBuildMemory();  // so a change only rebuilds what comes after it
     std::string           m_scriptMesh;  // --mesh: import this mesh at start
     std::string           m_scriptComponent;  // --component: insert this design at start
     int                   m_scriptVariant = -1;  // --variant N: switch to variant N at start (tests)
@@ -334,7 +339,11 @@ private:
     void                 applySketchPattern();
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
-    std::vector<std::vector<Vector3>> faceLoops(int tri, float* area = nullptr) const;
+    PickFilter           seenOnly() const;
+    const std::vector<BodyStats>& stats() const;  // size and weight of the bodies, worked out once per build
+    mutable std::vector<BodyStats> m_stats;
+    mutable int          m_statsFor = -1;
+    std::vector<PartMesh> keepMeshes(const BuildResult& next);
     void                 projectFace();
     void                 toggleConstruction();
     int                  m_hoverFace = -1;   // triangle of m_edgeBuild under the mouse
@@ -373,6 +382,7 @@ private:
     bool                 m_measureHoverValid = false;
     Vector3              m_measureHover{};
     int                  m_measureFace = -1;   // flat face under the cursor
+    std::vector<int>     m_measureFaceTris;    // its triangles, in number order
     float                m_measureFaceArea = 0, m_measureFacePerim = 0;
     std::vector<std::vector<Vector3>> m_measureFaceLoops;
 
@@ -877,4 +887,6 @@ private:
     int   m_sliderParam = -1;      // parameter whose slider is being dragged
     float m_sliderLo = 0, m_sliderHi = 0;
     std::string m_scriptExport;
+    bool        m_bench = false;        // --bench: time the slow parts on the open design, print them and quit
+    void        runBench();
 };

@@ -27,21 +27,18 @@ int App::pickBody() const {
         if (m_hiddenBodies.count(id)) continue;
         // the ray moved into the body's own frame instead of moving every triangle (bodies only
         // turn and shift, so distances stay the same)
-        Matrix inv = MatrixInvert(motionMatrix(id));
+        Matrix pose = motionMatrix(id), inv = MatrixInvert(pose);
         Vector3 o = Vector3Transform(ray.position, inv);
         Vector3 e = Vector3Transform(Vector3Add(ray.position, ray.direction), inv);
         Ray r = {o, Vector3Normalize(Vector3Subtract(e, o))};
-        for (size_t k = m_build.bodyTris[b].first; k < m_build.bodyTris[b].second; k++) {
-            const Triangle3& t = m_build.tris[k];
-            RayCollision c = GetRayCollisionTriangle(r, t.a, t.b, t.c);
-            if (!c.hit) c = GetRayCollisionTriangle(r, t.a, t.c, t.b);
-            if (!c.hit || c.distance >= best) continue;
-            if (m_section) {  // the cut-away half can't be clicked
-                Vector4 pl = sectionPlane();
-                Vector3 p = Vector3Transform(c.point, motionMatrix(id));
-                if (p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f) continue;
-            }
-            best = c.distance;
+        PickFilter seen;
+        if (m_section)  // the cut-away half can't be clicked
+            seen = [pl = sectionPlane(), pose](int, Vector3 p) {
+                p = Vector3Transform(p, pose);
+                return p.x * pl.x + p.y * pl.y + p.z * pl.z <= pl.w + 1e-4f;
+            };
+        if (TriangleHit hit = hitBody(m_build, b, r, seen, best)) {
+            best = hit.distance;
             out = id;
         }
     }
@@ -87,9 +84,10 @@ void App::finishBoxSelect(Vector2 end) {
     bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     const Camera& cam = m_orbit.camera();
     Vector3 fwd = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    ui::ScreenView screen(cam);
     auto inside = [&](Vector3 p) {
         if (Vector3DotProduct(Vector3Subtract(p, cam.position), fwd) <= 0) return false;  // behind the camera
-        return CheckCollisionPointRec(ui::toScreen(p, cam), box);
+        return CheckCollisionPointRec(screen(p), box);
     };
     // does a set of points count: all of them inside (window) or any of them (crossing)
     auto pick = [&](const std::vector<Vector3>& pts) {

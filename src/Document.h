@@ -7,8 +7,29 @@
 #include "raylib.h"
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
+
+// A big piece of data (a mesh, a picture) that copies of a document share. Every undo step is a copy of the
+// whole document, so without this an imported mesh would be in memory once per step. Reading works like the
+// thing itself; to change it, assign a new one.
+template <class T> class Shared {
+public:
+    Shared() = default;
+    explicit Shared(T v) : m_p(std::make_shared<const T>(std::move(v))) {}
+    Shared& operator=(T v) { m_p = std::make_shared<const T>(std::move(v)); return *this; }
+    const T& get() const { static const T none{}; return m_p ? *m_p : none; }
+    operator const T&() const { return get(); }
+    bool   empty() const { return get().empty(); }
+    size_t size() const { return get().size(); }
+    void   clear() { m_p.reset(); }
+    const auto& operator[](size_t i) const { return get()[i]; }
+    bool   operator==(const Shared& o) const { return m_p == o.m_p || get() == o.get(); }
+    bool   operator!=(const Shared& o) const { return !(*this == o); }
+private:
+    std::shared_ptr<const T> m_p;
+};
 
 // A flat plane in 3D. 2D sketch point (x, y) = origin + x*u + y*v. n = u x v points "up" from the sketch.
 struct SketchPlane {
@@ -149,7 +170,8 @@ struct Feature {
     float              planeTilt = 0;    // and tipped this many degrees about its X axis
     // Canvas: a picture on the sketch plane to trace over (the file's bytes, base64), its width in mm,
     // where its centre is, and how see-through it is (0..100 %)
-    std::string        canvasData, canvasExt;
+    Shared<std::string> canvasData;
+    std::string        canvasExt;
     float              canvasWidth = 100, canvasOpacity = 50;
     Vector2            canvasPos{0, 0};
     std::string        planeName;
@@ -229,8 +251,8 @@ struct Feature {
     // view moves. A motion link (linkJoint = another joint's id) drives this joint from that one:
     // value = motionMin + linkRatio * (other's value - other's motionMin), like meshing gears.
     // Import: a triangle mesh read from an STL/OBJ file, kept in the document (file units, Z up)
-    std::vector<float>    meshVerts;
-    std::vector<uint32_t> meshTris;
+    Shared<std::vector<float>>    meshVerts;
+    Shared<std::vector<uint32_t>> meshTris;
     std::string           meshFile;       // the file's name, for showing
     float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
     bool                  meshPlace = true;  // centre it on the origin and stand it on the ground
@@ -377,6 +399,11 @@ void applySketchDims(Feature& sketch);
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out);
 // Ready-made solids: a sketch plus an extrude or revolve (0 box, 1 cylinder, 2 sphere, 3 torus). Appends to doc, returns the solid's feature id.
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt = -1);
+// A number that changes when anything about the shapes changes: tells if something worked out from a
+// sketch is still right. (Not the sketch's plane or rules.)
+size_t shapesPrint(const Feature& sketch);
+// The area regionFor gives, as triangles to draw it with (3 points each).
+std::vector<Vector2> fillTriangles(const Polygon2& outer, const std::vector<Polygon2>& holes);
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
 // An open line thickened into a wall `thickness` wide (centred on the line). False for anything else.
 bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes);

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+struct PickTree;    // for finding what the mouse is over (Pick.cpp)
 struct BodySolids;  // the bodies as solids (Modeler.cpp), for checks like interference
 
 struct BuildResult {
@@ -17,6 +18,7 @@ struct BuildResult {
     std::vector<bool>                         edgeConvex;
     std::vector<int>                          edgeBody;    // which body each edge belongs to  // outside corner (can be rounded by cutting)
     std::vector<Vector3>                      vertices; // corner points (for measuring/snapping)
+    std::vector<int>                          vertexBody; // the body each of them belongs to
     std::vector<std::string>                  errors;   // one per feature, "" when fine
     std::vector<int>                          bodyIds;  // the bodies that have material, in number order
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
@@ -26,11 +28,16 @@ struct BuildResult {
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::shared_ptr<const BodySolids>          solids;
+    mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
 };
 
-BuildResult buildModel(const Document& doc);
+// Remembers how the last few builds got on, so a changed document is only built again from the first
+// feature that is different (Modeler.cpp). Give the same one to every build of a design being edited.
+struct BuildMemory;
+std::shared_ptr<BuildMemory> makeBuildMemory();
+BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
 // How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
 int edgeCount(const std::vector<EdgeRef>& edges);
 // Size and weight of each body, for the Properties panel.
@@ -97,4 +104,4 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges).
-BuildResult buildModelBefore(const Document& doc, int beforeId);
+BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* memory = nullptr);

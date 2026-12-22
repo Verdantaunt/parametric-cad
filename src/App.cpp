@@ -82,29 +82,47 @@ void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shade
     // Smooth shading: each corner gets the average normal of the triangles meeting there that bend
     // less than about 35 degrees from this one (weighted by area). Sharp edges stay sharp; curved
     // faces (cylinders, fillets, twists) look round instead of striped.
-    std::unordered_map<uint64_t, std::vector<int>> at;  // position -> triangles touching it
     auto key = [](Vector3 v) {
-        auto q = [](float x) { return (uint64_t)(int64_t)std::llround(x * 1000.0f) & 0x1FFFFF; };
-        return q(v.x) | (q(v.y) << 21) | (q(v.z) << 42);
+        auto q = [](float x) { return (uint64_t)std::llround(x * 1000.0); };
+        uint64_t h = q(v.x) * 0x9e3779b97f4a7c15ull;
+        h = (h ^ h >> 29 ^ q(v.y)) * 0xbf58476d1ce4e5b9ull;
+        h = (h ^ h >> 32 ^ q(v.z)) * 0x94d049bb133111ebull;
+        return h ^ h >> 31;
     };
+    // the corners, those at the same place next to each other
+    std::vector<std::pair<uint64_t, int>> corners(tris.size() * 3);
     std::vector<Vector3> weighted(tris.size());
     for (size_t i = 0; i < tris.size(); i++) {
         const Triangle3& t = tris[i];
         weighted[i] = Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a));  // length = 2 x area
-        for (Vector3 v : {t.a, t.b, t.c}) at[key(v)].push_back((int)i);
-    }
-    const float crease = std::cos(35.0f * DEG2RAD);
-    int k = 0;
-    for (size_t i = 0; i < tris.size(); i++) {
-        const Triangle3& t = tris[i];
+        int k = (int)i * 3;
         for (Vector3 v : {t.a, t.b, t.c}) {
-            Vector3 n = {0, 0, 0};
-            for (int j : at[key(v)])
-                if (Vector3DotProduct(tris[j].normal, t.normal) > crease) n = Vector3Add(n, weighted[j]);
-            n = Vector3Length(n) > 1e-12f ? Vector3Normalize(n) : t.normal;
-            mesh.vertices[k] = v.x; mesh.vertices[k + 1] = v.y; mesh.vertices[k + 2] = v.z;
-            mesh.normals[k]  = n.x; mesh.normals[k + 1]  = n.y; mesh.normals[k + 2]  = n.z;
-            k += 3;
+            mesh.vertices[k * 3] = v.x; mesh.vertices[k * 3 + 1] = v.y; mesh.vertices[k * 3 + 2] = v.z;
+            corners[k] = {key(v), k};
+            k++;
+        }
+    }
+    std::sort(corners.begin(), corners.end());
+    const float crease = std::cos(35.0f * DEG2RAD);
+    std::vector<std::pair<Vector3, Vector3>> done;  // face direction -> smooth normal here, for flat faces with many triangles
+    for (size_t first = 0, end; first < corners.size(); first = end) {
+        for (end = first + 1; end < corners.size() && corners[end].first == corners[first].first; end++) {}
+        done.clear();
+        for (size_t c = first; c < end; c++) {
+            Vector3 mine = tris[corners[c].second / 3].normal, n = {0, 0, 0};
+            bool found = false;
+            for (const auto& [face, normal] : done)
+                if (face.x == mine.x && face.y == mine.y && face.z == mine.z) { n = normal; found = true; break; }
+            if (!found) {
+                for (size_t o = first; o < end; o++) {
+                    int j = corners[o].second / 3;
+                    if (Vector3DotProduct(tris[j].normal, mine) > crease) n = Vector3Add(n, weighted[j]);
+                }
+                n = Vector3Length(n) > 1e-12f ? Vector3Normalize(n) : mine;
+                done.push_back({mine, n});
+            }
+            int k = corners[c].second * 3;
+            mesh.normals[k] = n.x; mesh.normals[k + 1] = n.y; mesh.normals[k + 2] = n.z;
         }
     }
     UploadMesh(&mesh, false);
@@ -172,6 +190,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--study")) m_studyOpen = true;  // screenshots: the motion study panel
         else if (!std::strcmp(argv[i], "--joint") && i + 2 < argc) { m_scriptJoint = std::atoi(argv[i + 1]); m_scriptJointValue = (float)std::atof(argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--export") && i + 1 < argc) m_scriptExport = argv[++i];
+        else if (!std::strcmp(argv[i], "--bench")) m_bench = true;  // tests: print how long rebuilding, picking and drawing take
         else if (!std::strcmp(argv[i], "--drawing")) m_drawingWs = true;  // start in the DRAWING workspace
         else if (!std::strcmp(argv[i], "--render")) m_renderWs = true;    // start in the RENDER workspace
         else if (!std::strcmp(argv[i], "--render-export") && i + 1 < argc) m_scriptRender = argv[++i];  // tests: render a PNG
@@ -361,6 +380,7 @@ void App::run() {
         }
         frame();
         m_frame++;
+        if (m_bench && m_frame == 3) { runBench(); break; }
         if (!m_scriptExport.empty() && m_frame == 2) {
             if (m_scriptExport.size() > 4 && m_scriptExport.substr(m_scriptExport.size() - 4) == ".3mf")
                 write3mf(m_scriptExport, mfBodies());
@@ -394,6 +414,62 @@ void App::run() {
             break;
         }
     }
+}
+
+// How long the slow parts take on the open design (--bench). Run before and after a speed change.
+void App::runBench() {
+    auto time = [](const char* what, int n, const std::function<void(int)>& f) {
+        double t0 = GetTime();
+        for (int i = 0; i < n; i++) f(i);
+        std::printf("%-30s %9.2f ms\n", what, (GetTime() - t0) * 1000 / n);
+        std::fflush(stdout);
+    };
+    std::printf("%zu features, %zu triangles, %zu edges\n", m_doc.features.size(), m_build.tris.size(), m_build.edges.size());
+    SetTargetFPS(0);
+    m_undo.clear();
+    // change the last (then the first) solid feature a little, as dragging a number does
+    auto nudge = [&](bool last) {
+        int at = -1;
+        for (int i = 0; i < (int)m_doc.features.size(); i++)
+            if (m_doc.features[i].type == FeatureType::Extrude && (at < 0 || last)) at = i;
+        return at;
+    };
+    for (bool last : {true, false})
+        if (int at = nudge(last); at >= 0)
+            time(last ? "edit the last extrude" : "edit the first extrude", 3, [&](int i) { m_doc.features[at].distance += i % 2 ? -0.5f : 0.5f; rebuild(); });
+    Vector2 mid = {(float)GetScreenWidth() / 2, (float)GetScreenHeight() / 2};
+    int hits = 0;
+    time("body under the mouse", 20, [&](int i) { SetMousePosition((int)mid.x + i, (int)mid.y); hits += pickBody() >= 0; });
+    time("frame, mouse still", 20, [&](int) { frame(); });
+    time("frame, turning the view", 20, [&](int i) { m_orbit.setView(m_orbit.target(), 30.0f + i, 30, m_orbit.distance()); frame(); });
+    m_showEdges = false;
+    time("frame, edges hidden", 20, [&](int) { frame(); });
+    m_showEdges = true;
+    m_section = true;
+    time("frame, section view", 10, [&](int) { frame(); });
+    m_section = false;
+    m_massPanel = true;
+    time("frame, properties open", 10, [&](int) { frame(); });
+    m_massPanel = false;
+    const Feature* big = nullptr;  // the sketch with the most shapes
+    for (const Feature& f : m_doc.features)
+        if (f.type == FeatureType::Sketch && (!big || f.shapes.size() > big->shapes.size())) big = &f;
+    auto wiggle = [&](int i) { SetMousePosition((int)mid.x + 3 * i, (int)mid.y + i); frame(); };
+    if (big) {
+        std::printf("%zu shapes in the biggest sketch\n", big->shapes.size());
+        editSketch(big->id);
+        time("frame, sketch open", 10, wiggle);
+        setSketchTool(SketchTool::Line);
+        time("frame, drawing a line", 10, wiggle);
+        enterModel();
+        m_mode = Mode::PickProfile;
+        time("frame, picking a shape", 10, wiggle);
+    }
+    enterModel();
+    m_mode = Mode::Measure;
+    time("frame, measuring", 10, wiggle);
+    enterModel();
+    time("undo step", 10, [&](int) { beginChange(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -692,18 +768,29 @@ void App::fitView() {
 
 bool App::pickPart(Vector3& point, Vector3& normal, float& distance) const {
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
-    distance = 1e30f;
-    bool hit = false;
-    for (const Triangle3& t : m_build.tris) {
-        RayCollision c = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
-        if (c.hit && c.distance < distance) {
-            distance = c.distance;
-            point    = c.point;
-            normal   = t.normal;
-            hit      = true;
-        }
+    TriangleHit hit = hitPart(m_build, ray, seenOnly());
+    distance = hit.distance;
+    if (!hit) return false;
+    point  = hit.point;
+    normal = m_build.tris[hit.tri].normal;
+    return true;
+}
+
+const std::vector<BodyStats>& App::stats() const {
+    if (m_statsFor != m_buildCount) {
+        m_stats = bodyStats(m_build);
+        m_statsFor = m_buildCount;
     }
-    return hit;
+    return m_stats;
+}
+
+// What the mouse can hit: not hidden bodies, and not the half that the section view cuts away.
+PickFilter App::seenOnly() const {
+    if (m_hiddenBodies.empty() && !m_section) return {};
+    return [this, pl = sectionPlane()](int body, Vector3 p) {
+        if (m_hiddenBodies.count(body)) return false;
+        return !m_section || p.x * pl.x + p.y * pl.y + p.z * pl.z <= pl.w + 1e-4f;
+    };
 }
 
 int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
@@ -800,19 +887,38 @@ void App::addFeature(const Feature& f) {
     }
 }
 
+// The meshes of bodies that the new build leaves exactly as they were: they don't have to be sent to
+// the graphics card again.
+std::vector<PartMesh> App::keepMeshes(const BuildResult& next) {
+    std::vector<PartMesh> out(next.bodyIds.size());
+    for (size_t n = 0; n < out.size(); n++)
+        for (size_t o = 0; o < m_build.bodyIds.size() && o < m_parts.size(); o++) {
+            if (m_build.bodyIds[o] != next.bodyIds[n] || !m_parts[o].loaded) continue;
+            auto [a, b] = m_build.bodyTris[o];
+            auto [c, d] = next.bodyTris[n];
+            if (b - a != d - c || std::memcmp(&m_build.tris[a], &next.tris[c], (b - a) * sizeof(Triangle3)) != 0) continue;
+            out[n] = m_parts[o];
+            m_parts[o] = PartMesh{};
+        }
+    return out;
+}
+
 void App::rebuild() {
     m_buildCount++;
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
+    BuildResult next;
     if (m_rollback >= 0) {  // rolled back: build as if the later features weren't there yet
         Document upTo = m_doc;
         for (size_t i = m_rollback; i < upTo.features.size(); i++) upTo.features[i].suppressed = true;
-        m_build = buildModel(upTo);
+        next = buildModel(upTo, m_buildMemory.get());
     } else {
-        m_build = buildModel(m_doc);
+        next = buildModel(m_doc, m_buildMemory.get());
     }
+    std::vector<PartMesh> meshes = keepMeshes(next);
+    m_build = std::move(next);
     if (m_interference) runInterference();  // keep the interference results up to date
     m_limitsValid = false;  // the motion study works out where parts touch again
     m_gravityModel.clear();
@@ -828,10 +934,13 @@ void App::rebuild() {
         }
     m_projTri = -1;  // triangle numbers change with the mesh
     m_projLoops.clear();
+    m_measureFace = -1;
+    m_measureFaceLoops.clear();
     for (PartMesh& p : m_parts)
         if (p.loaded) UnloadModel(p.model);
-    m_parts.assign(m_build.bodyIds.size(), PartMesh{});
+    m_parts = std::move(meshes);
     for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
+        if (m_parts[i].loaded) continue;
         auto [a, b] = m_build.bodyTris[i];
         std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
         uploadPart(m_parts[i], tris, m_shader);
@@ -1549,7 +1658,7 @@ void App::startJoint(int motion) {
     if (motion == 2) { f.motionMin = 0; f.motionMax = 20; }
     if (motion == 3) { f.motionMin = 0; f.motionMax = 110; }
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -1660,7 +1769,7 @@ void App::startLayFlat() {
     f.body  = currentBody();
     f.angle = 0;
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -1709,7 +1818,7 @@ void App::startPressPull() {
     f.body     = currentBody();
     f.distance = 5;
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -1846,7 +1955,7 @@ void App::startBodyShell() {
     f.wall = 2;
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -1875,7 +1984,7 @@ void App::startEdgeFillet(bool chamfer) {
     }
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id);
+    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
     m_mode            = Mode::EditFeature;
     m_featureId       = f.id;
@@ -1976,7 +2085,7 @@ void App::editFeature(int id) {
         rebuild();
     }
     if (f->type == FeatureType::Sketch) { editSketch(id); return; }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id);
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
     enterModel();
     m_undo.push_back(m_doc);  // so Cancel can restore
     m_redo.clear();
@@ -2236,72 +2345,6 @@ void App::sketchClick() {
         return;
     }
     sketchCommit(false);
-}
-
-// The outline of the flat face that triangle `tri` belongs to: every loop of edges that only one of
-// the face's triangles uses. The first loop is the outer one (the longest).
-std::vector<std::vector<Vector3>> App::faceLoops(int tri, float* area) const {
-    const auto& T = m_build.tris;
-    const Triangle3& seed = T[tri];
-    Vector3 n = seed.normal;
-    float off = Vector3DotProduct(seed.a, n);
-    auto key = [](Vector3 p) {
-        return std::to_string(std::lround(p.x * 1000)) + "," + std::to_string(std::lround(p.y * 1000)) + "," + std::to_string(std::lround(p.z * 1000));
-    };
-    // all triangles on the same plane...
-    std::vector<int> onPlane;
-    for (size_t k = 0; k < T.size(); k++)
-        if (Vector3DotProduct(T[k].normal, n) > 0.999f && std::fabs(Vector3DotProduct(T[k].a, n) - off) < 1e-3f) onPlane.push_back((int)k);
-    // ...that connect to the seed through shared edges
-    std::map<std::string, std::vector<int>> byEdge;
-    auto edgeKey = [&](Vector3 p, Vector3 q) { std::string a = key(p), b = key(q); return a < b ? a + "|" + b : b + "|" + a; };
-    for (int k : onPlane) {
-        const Triangle3& t = T[k];
-        byEdge[edgeKey(t.a, t.b)].push_back(k);
-        byEdge[edgeKey(t.b, t.c)].push_back(k);
-        byEdge[edgeKey(t.c, t.a)].push_back(k);
-    }
-    std::set<int> face{tri};
-    std::vector<int> todo{tri};
-    while (!todo.empty()) {
-        const Triangle3& t = T[todo.back()];
-        todo.pop_back();
-        for (auto [p, q] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}})
-            for (int o : byEdge[edgeKey(p, q)])
-                if (face.insert(o).second) todo.push_back(o);
-    }
-    if (area) {
-        *area = 0;
-        for (int k : face) *area += 0.5f * Vector3Length(Vector3CrossProduct(Vector3Subtract(T[k].b, T[k].a), Vector3Subtract(T[k].c, T[k].a)));
-    }
-    // boundary edges, kept in the triangles' winding so loops chain head to tail
-    std::map<std::string, std::pair<Vector3, Vector3>> next;  // start point key -> edge
-    for (int k : face) {
-        const Triangle3& t = T[k];
-        for (auto [p, q] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}}) {
-            int users = 0;
-            for (int o : byEdge[edgeKey(p, q)]) users += face.count(o) ? 1 : 0;
-            if (users == 1) next[key(p)] = {p, q};
-        }
-    }
-    std::vector<std::vector<Vector3>> loops;
-    while (!next.empty()) {
-        std::vector<Vector3> loop;
-        auto it = next.begin();
-        std::string start = it->first;
-        std::string at = start;
-        for (size_t guard = 0; guard < 100000; guard++) {
-            auto e = next.find(at);
-            if (e == next.end()) break;
-            loop.push_back(e->second.first);
-            at = key(e->second.second);
-            next.erase(e);
-            if (at == start) break;
-        }
-        if (loop.size() >= 3) loops.push_back(loop);
-    }
-    std::sort(loops.begin(), loops.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
-    return loops;
 }
 
 void App::startSketchPattern() {
@@ -3252,21 +3295,21 @@ void App::updateHover() {
         if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
         if (pickingFace()) {
             Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
-            float best = 1e30f;
-            for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
-                const Triangle3& t = m_edgeBuild.tris[k];
-                RayCollision hit = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
-                if (!hit.hit) hit = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
-                if (hit.hit && hit.distance < best) { best = hit.distance; m_hoverFace = (int)k; }
-            }
+            m_hoverFace = hitPart(m_edgeBuild, ray, seenOnly()).tri;
         }
         if (editingEdges() || pickingHinge()) {
             // nearest edge on screen, within a few pixels
             Vector2 mouse = GetMousePosition();
             float best = 9.0f;
+            ui::ScreenView screen(m_orbit.camera());
+            PickFilter seen = seenOnly();
             for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
-                Vector2 a = ui::toScreen(m_edgeBuild.edges[k].first, m_orbit.camera());
-                Vector2 b = ui::toScreen(m_edgeBuild.edges[k].second, m_orbit.camera());
+                const auto& [ea, eb] = m_edgeBuild.edges[k];
+                if (seen) {
+                    int body = k < m_edgeBuild.edgeBody.size() ? m_edgeBuild.edgeBody[k] : 0;
+                    if (!seen(body, ea) && !seen(body, eb)) continue;
+                }
+                Vector2 a = screen(ea), b = screen(eb);
                 Vector2 ab = Vector2Subtract(b, a);
                 float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
                 float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
@@ -3274,13 +3317,7 @@ void App::updateHover() {
             }
             if (m_hoverEdge < 0 && editingEdges()) {  // over a face instead: clicking it picks all its edges
                 Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
-                float bestD = 1e30f;
-                for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
-                    const Triangle3& t = m_edgeBuild.tris[k];
-                    RayCollision hit = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
-                    if (!hit.hit) hit = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
-                    if (hit.hit && hit.distance < bestD) { bestD = hit.distance; m_hoverFace = (int)k; }
-                }
+                m_hoverFace = hitPart(m_edgeBuild, ray, seenOnly()).tri;
             }
         }
         break;
@@ -3381,48 +3418,38 @@ void App::updateHover() {
             }
         }
         if (m_tool == SketchTool::Project) {
-            int best = -1;
-            float bestD = 1e30f;
-            for (size_t k = 0; k < m_build.tris.size(); k++) {
-                const Triangle3& t = m_build.tris[k];
-                RayCollision c = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
-                if (!c.hit) c = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
-                if (c.hit && c.distance < bestD) { bestD = c.distance; best = (int)k; }
-            }
+            int best = hitPart(m_build, ray, seenOnly()).tri;
             if (best != m_projTri) {
                 m_projTri = best;
-                m_projLoops = best >= 0 ? faceLoops(best) : std::vector<std::vector<Vector3>>{};
+                m_projLoops = best >= 0 ? flatFaceLoops(m_build, best) : std::vector<std::vector<Vector3>>{};
             }
         }
         break;
     case Mode::Measure: {
         Vector2 mouse = GetMousePosition();
         float best = 14.0f;
+        ui::ScreenView screen(m_orbit.camera());
         auto consider = [&](Vector3 p) {
-            Vector2 s = ui::toScreen(p, m_orbit.camera());
+            Vector2 s = screen(p);
             float d = Vector2Distance(s, mouse);
             if (d < best) { best = d; m_measureHover = p; m_measureHoverValid = true; }
         };
-        for (Vector3 v : m_build.vertices) consider(v);
+        PickFilter seen = seenOnly();
+        for (size_t k = 0; k < m_build.vertices.size(); k++)
+            if (!seen || seen(m_build.vertexBody[k], m_build.vertices[k])) consider(m_build.vertices[k]);
         for (const Feature& f : m_doc.features)
             if (f.type == FeatureType::Sketch && !f.hidden)
                 for (const Shape& s : f.shapes)
                     for (Vector2 p : shapeKeyPoints(s)) consider(f.plane.to3D(p));
         // flat face under the cursor: area and edge length
         Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
-        int face = -1;
-        float faceD = 1e30f;
-        Vector3 faceHit{};
-        for (size_t k = 0; k < m_build.tris.size(); k++) {
-            const Triangle3& t = m_build.tris[k];
-            RayCollision c = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
-            if (!c.hit) c = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
-            if (c.hit && c.distance < faceD) { faceD = c.distance; face = (int)k; faceHit = c.point; }
-        }
+        TriangleHit hit = hitPart(m_build, ray, seenOnly());
+        int face = hit.tri;
         if (face >= 0) {
-            if (face != m_measureFace) {
+            // another triangle of the same face changes nothing
+            if (m_measureFace < 0 || !std::binary_search(m_measureFaceTris.begin(), m_measureFaceTris.end(), face)) {
                 m_measureFace = face;
-                m_measureFaceLoops = faceLoops(face, &m_measureFaceArea);
+                m_measureFaceLoops = flatFaceLoops(m_build, face, &m_measureFaceArea, &m_measureFaceTris);
                 m_measureFacePerim = 0;
                 for (const auto& L : m_measureFaceLoops)
                     for (size_t i = 0; i < L.size(); i++) m_measureFacePerim += Vector3Distance(L[i], L[(i + 1) % L.size()]);
@@ -3431,7 +3458,7 @@ void App::updateHover() {
             m_measureFace = -1;
             m_measureFaceLoops.clear();
         }
-        if (!m_measureHoverValid && face >= 0) { m_measureHover = faceHit; m_measureHoverValid = true; }
+        if (!m_measureHoverValid && face >= 0) { m_measureHover = hit.point; m_measureHoverValid = true; }
         break;
     }
     default:

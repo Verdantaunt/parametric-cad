@@ -542,10 +542,22 @@ void App::drawGrid(const SketchPlane& p, float extent, bool sketchGrid) const {
 }
 
 void App::drawRegionFill(const Feature& sketch, int shapeId, Color c) const {
-    Polygon2 outer;
-    std::vector<Polygon2> holes;
-    if (!regionFor(sketch, shapeId, outer, holes) && !thinRegion(sketch, shapeId, 2.0f, outer, holes)) return;
-    std::vector<Vector2> tris = triangulate(outer, holes);
+    // worked out once per shape and kept until the sketch changes
+    size_t print = shapesPrint(sketch);
+    RegionFill* fill = nullptr;
+    for (RegionFill& r : m_regionFills)
+        if (r.print == print && r.shape == shapeId) fill = &r;
+    if (!fill) {
+        if (m_regionFills.size() >= 32) m_regionFills.erase(m_regionFills.begin());
+        Polygon2 outer;
+        std::vector<Polygon2> holes;
+        std::vector<Vector2> tris;
+        if (regionFor(sketch, shapeId, outer, holes) || thinRegion(sketch, shapeId, 2.0f, outer, holes)) tris = fillTriangles(outer, holes);
+        m_regionFills.push_back({print, shapeId, std::move(tris)});
+        fill = &m_regionFills.back();
+    }
+    const std::vector<Vector2>& tris = fill->tris;
+    if (tris.empty()) return;
     rlDrawRenderBatchActive();
     rlDisableBackfaceCulling();
     for (size_t i = 0; i + 2 < tris.size(); i += 3)
@@ -559,8 +571,8 @@ void App::drawRegionFill(const Feature& sketch, int shapeId, Color c) const {
 void App::drawCanvas(const Feature& sk, bool active) const {
     if (sk.canvasData.empty()) return;
     CanvasTex& c = m_canvasTex[sk.id];
-    size_t key = std::hash<std::string>{}(sk.canvasData);
-    if (c.key != key) {
+    const std::string* key = &sk.canvasData.get();  // copies of a document share the picture
+    if (!c.data || &c.data->get() != key) {
         if (c.tex.id) UnloadTexture(c.tex);
         c = CanvasTex{};
         std::string bytes = fromBase64(sk.canvasData);
@@ -570,7 +582,7 @@ void App::drawCanvas(const Feature& sk, bool active) const {
             SetTextureFilter(c.tex, TEXTURE_FILTER_BILINEAR);
             UnloadImage(img);
         }
-        c.key = key;
+        c.data = sk.canvasData;  // kept, so its address stays taken
     }
     if (!c.tex.id || c.tex.width <= 0) return;
     float w = sk.canvasWidth, h = w * c.tex.height / c.tex.width;
@@ -604,20 +616,24 @@ void App::drawSketch(const Feature& sk, bool active) const {
         bool fixed = fr && fr->valid && fr->shapeFixed(s.id);
         Color c = sel ? kHighlight : s.construction ? kConstruction : fixed ? kText : shapeClosed(s) ? kSketch : kOpenLine;
         if (!active && m_mode == Mode::Sketch) c = Fade(c, 0.35f);
-        float dash = pixelSize() * 6;  // construction lines are dashed, a few pixels per dash
-        float run = 0;                 // distance along the outline, so dashes carry over short segments
+        double dash = pixelSize() * 6.0;  // construction lines are dashed, a few pixels per dash
+        double run = 0;                   // distance along the outline, so dashes carry over short segments
         auto seg = [&](Vector2 a, Vector2 b) {
             if (!s.construction) { DrawLine3D(nudge(sk.plane.to3D(a, 0.05f)), nudge(sk.plane.to3D(b, 0.05f)), c); return; }
-            float len = Vector2Distance(a, b), t = 0;
-            while (t < len - 1e-6f) {
-                float pos = run + t;
-                float step = std::min(len - t, dash - std::fmod(pos, dash));
-                if ((int)(pos / dash) % 2 == 0)
-                    DrawLine3D(nudge(sk.plane.to3D(Vector2Lerp(a, b, t / len), 0.05f)),
-                               nudge(sk.plane.to3D(Vector2Lerp(a, b, (t + step) / len), 0.05f)), c);
-                t += step;
-            }
+            // Dash number k runs from k * dash to (k + 1) * dash along the outline, every other one is
+            // drawn. Counted in whole dashes: adding up lengths can stop moving forward by rounding.
+            double len = Vector2Distance(a, b), from = run / dash, to = (run + len) / dash;
             run += len;
+            if (len <= 0) return;
+            if (to - from > 3000) {  // far too many to see: one plain line
+                DrawLine3D(nudge(sk.plane.to3D(a, 0.05f)), nudge(sk.plane.to3D(b, 0.05f)), c);
+                return;
+            }
+            for (long long k = (long long)std::floor(from); k < to; k++) {
+                if (k % 2 != 0) continue;
+                float t0 = (float)std::clamp((k - from) * dash / len, 0.0, 1.0), t1 = (float)std::clamp((k + 1 - from) * dash / len, 0.0, 1.0);
+                if (t1 > t0) DrawLine3D(nudge(sk.plane.to3D(Vector2Lerp(a, b, t0), 0.05f)), nudge(sk.plane.to3D(Vector2Lerp(a, b, t1), 0.05f)), c);
+            }
         };
         for (const Polygon2& o : shapeLoops(s, sk.shapes)) {
             size_t n = o.size();
@@ -1079,7 +1095,7 @@ void App::drawMassPanel() {
     if (!m_massPanel) return;
     static const char* names[4] = {"PLA", "PETG", "ABS", "TPU"};
     static const float density[4] = {1.24f, 1.27f, 1.04f, 1.21f};  // g/cm^3
-    std::vector<BodyStats> st = bodyStats(m_build);
+    const std::vector<BodyStats>& st = stats();
     float lh = 21, w = 420;
     float h = 104 + lh * 4 * std::max<size_t>(1, st.size());
     float x = kPanelLeft + 12, y = (float)kToolbarH + 12;
@@ -4811,7 +4827,7 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
         float s = pixelSize() * 14;
-        for (const BodyStats& b : bodyStats(m_build)) {
+        for (const BodyStats& b : stats()) {
             if (m_hiddenBodies.count(b.body)) continue;
             Vector3 c = b.centre;
             Color cc = {236, 140, 40, 255};
