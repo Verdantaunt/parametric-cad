@@ -29,8 +29,8 @@ struct Release {
 // Reads GitHub's answer for /releases/latest. False (and a reason) if it has no exe.
 bool parseRelease(const std::string& json, Release& out, std::string& error);
 
-// The first few lines of release notes as plain text (no ** or # marks), for the UI.
-std::string shortNotes(const std::string& markdown, int maxLines);
+// Release notes as plain text (no ** or # marks), a line for each point or paragraph, for the UI.
+std::string plainNotes(const std::string& markdown);
 
 enum class State { Idle, Checking, UpToDate, Available, Downloading, Ready, Failed };
 

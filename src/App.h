@@ -586,7 +586,10 @@ private:
     bool            m_quitRequested = false;   // restarting into a new version
     void            updateUpdater();           // every frame: report what the updater found
     void            restartForUpdate();
-    void            drawUpdatesPage(float x, float cx, float cy, float cw, float rowH);
+    void            drawUpdatesPage(float x, float cx, float cy, float cw, float rowH, float bottom);
+    std::string     m_notesFor;               // the version these lines are about
+    std::vector<std::string> m_notesLines;    // its release notes, wrapped to the window
+    float           m_notesScroll = 0;
     void            drawSettingsPanel();
     void            loadSettings();
     void            saveSettings() const;

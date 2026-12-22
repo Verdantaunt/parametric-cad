@@ -12,6 +12,7 @@
 // The material library and the saved scene settings are in Render.h / Document.h.
 
 #include "App.h"
+#include "Desktop.h"
 #include "FileDialog.h"
 #include "Render.h"
 #include "Ui.h"
@@ -1033,7 +1034,7 @@ void App::drawRenderWorkspace() {
     drawMenu();
     drawTooltip();
     drawModal();
-    EndDrawing();
+    desk::endFrame();
 }
 
 // ---------------------------------------------------------------------------

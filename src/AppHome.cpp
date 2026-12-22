@@ -6,6 +6,7 @@
 // and the work is done at the start of the next frame (runLater).
 
 #include "App.h"
+#include "Desktop.h"
 #include "Demos.h"
 #include "FileDialog.h"
 #include "Ui.h"
@@ -1100,7 +1101,7 @@ void App::drawHome() {
     drawMenu();
     drawTooltip();
     drawModal();
-    EndDrawing();
+    desk::endFrame();
 }
 
 // Home, All models, Examples, Deleted, and the MODELS tab of a project
@@ -1238,7 +1239,12 @@ void App::drawModelPages(Rectangle r) {
                 if (m2.time) recent.push_back(m2);
             }
         }
-        if (!recent.empty()) {
+        // Not when the same models stand in the list below anyway, all in one row
+        int loose = 0;
+        bool below = true;
+        for (const lib::Model& m : m_lib.models()) loose += m.project.empty();
+        for (const lib::Model& m : recent) { const lib::Model* k = m_lib.model(m.path); below = below && k && k->project.empty(); }
+        if (!recent.empty() && !(below && loose <= cols)) {
             heading("RECENT", x, y);
             y += 24;
             grid(recent, 235, 0);

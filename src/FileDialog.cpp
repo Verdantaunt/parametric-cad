@@ -54,9 +54,11 @@ static std::wstring wide(const std::string& s) {
     return w;
 }
 
-// "stl;*.obj" -> "Mesh (*.stl;*.obj)", with zeros between the parts as Windows wants it.
+// "Mesh", "stl;*.obj" -> "Mesh (*.stl;*.obj)", with zeros between the parts as Windows wants it. The list in the
+// Open window is narrow: a line that would be cut off there goes without the endings.
 static std::wstring makeFilter(const char* description, const char* extension) {
-    std::wstring ext = L"*." + wide(extension), f = wide(description) + L" (" + ext + L")";
+    std::wstring ext = L"*." + wide(extension), f = wide(description);
+    if (f.size() + ext.size() < 28) f += L" (" + ext + L")";
     f.push_back(L'\0');
     f += ext;
     f.push_back(L'\0');

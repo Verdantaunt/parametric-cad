@@ -1478,7 +1478,7 @@ double shellVolume(const std::vector<V3>& P, const std::vector<std::array<int, 3
     return v;
 }
 
-int writeShell(Text& w, const Shell& s, WriteReport& rep) {
+int writeShell(Text& w, const Shell& s, WriteReport& rep, std::vector<int>& allFaces) {
     std::map<int, int> vertex;
     auto corner = [&](int v) {
         int& id = vertex[v];
@@ -1563,6 +1563,7 @@ int writeShell(Text& w, const Shell& s, WriteReport& rep) {
         }
         face(bounds, w.surface(on, some), on.out);
     }
+    allFaces.insert(allFaces.end(), faceIds.begin(), faceIds.end());
     return w.add("CLOSED_SHELL(''," + Text::refs(faceIds) + ")");
 }
 
@@ -1593,18 +1594,35 @@ std::string wrap(const std::string& name, const std::string& data) {
            "ENDSEC;\nEND-ISO-10303-21;\n";
 }
 
-void finish(Text& w, const Units& u, const std::string& name, std::vector<int> items, const std::vector<std::pair<int, Color>>& colours) {
+struct Coloured {
+    int              solid;
+    Color            colour;
+    std::vector<int> faces;
+};
+
+void finish(Text& w, const Units& u, const std::string& name, std::vector<int> items, const std::vector<Coloured>& colours) {
     items.insert(items.begin(), w.axes({0, 0, 0}, {0, 0, 1}, {1, 0, 0}));
     int rep = w.add("ADVANCED_BREP_SHAPE_REPRESENTATION(" + Text::text(name) + "," + Text::refs(items) + "," + Text::ref(u.context) + ")");
     w.add("SHAPE_DEFINITION_REPRESENTATION(" + Text::ref(u.product) + "," + Text::ref(rep) + ")");
+    // The colour goes on the body and on each of its faces, and has a name: programs differ in where they look for it.
     std::vector<int> styled;
-    for (auto [solid, c] : colours) {
+    std::map<std::string, int> styles;
+    for (const Coloured& body : colours) {
+        const Color c = body.colour;
         if (!c.a) continue;
-        int rgb = w.add("COLOUR_RGB(''," + Text::num(c.r / 255.0) + "," + Text::num(c.g / 255.0) + "," + Text::num(c.b / 255.0) + ")");
-        int a = w.add("FILL_AREA_STYLE_COLOUR(''," + Text::ref(rgb) + ")"), b = w.add("FILL_AREA_STYLE('',(" + Text::ref(a) + "))");
-        int d = w.add("SURFACE_STYLE_FILL_AREA(" + Text::ref(b) + ")"), e = w.add("SURFACE_SIDE_STYLE('',(" + Text::ref(d) + "))");
-        int f = w.add("SURFACE_STYLE_USAGE(.BOTH.," + Text::ref(e) + ")"), g = w.add("PRESENTATION_STYLE_ASSIGNMENT((" + Text::ref(f) + "))");
-        styled.push_back(w.add("STYLED_ITEM('',(" + Text::ref(g) + ")," + Text::ref(solid) + ")"));
+        char code[24];
+        std::snprintf(code, sizeof code, "Colour %02X%02X%02X", c.r, c.g, c.b);
+        int& style = styles[code];
+        if (!style) {
+            const std::string name = Text::text(code);
+            int rgb = w.add("COLOUR_RGB(" + name + "," + Text::num(c.r / 255.0) + "," + Text::num(c.g / 255.0) + "," + Text::num(c.b / 255.0) + ")");
+            int a = w.add("FILL_AREA_STYLE_COLOUR(" + name + "," + Text::ref(rgb) + ")"), b = w.add("FILL_AREA_STYLE(" + name + ",(" + Text::ref(a) + "))");
+            int d = w.add("SURFACE_STYLE_FILL_AREA(" + Text::ref(b) + ")"), e = w.add("SURFACE_SIDE_STYLE('',(" + Text::ref(d) + "))");
+            int f = w.add("SURFACE_STYLE_USAGE(.BOTH.," + Text::ref(e) + ")");
+            style = w.add("PRESENTATION_STYLE_ASSIGNMENT((" + Text::ref(f) + "))");
+        }
+        styled.push_back(w.add("STYLED_ITEM('',(" + Text::ref(style) + ")," + Text::ref(body.solid) + ")"));
+        for (int face : body.faces) styled.push_back(w.add("STYLED_ITEM('',(" + Text::ref(style) + ")," + Text::ref(face) + ")"));
     }
     if (!styled.empty())
         w.add("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION(''," + Text::refs(styled) + "," + Text::ref(u.context) + ")");
@@ -1664,7 +1682,7 @@ std::string write(const std::vector<Solid>& bodies, const std::string& name, Wri
     Text w;
     Units units = heading(w, name);
     std::vector<int> items;
-    std::vector<std::pair<int, Color>> colours;
+    std::vector<Coloured> colours;
     for (const Solid& body : bodies) {
         // the separate lumps: outer walls first, then the hollows inside them
         size_t nv = body.verts.size() / 3, nt = body.tris.size() / 3;
@@ -1745,9 +1763,11 @@ std::string write(const std::vector<Solid>& bodies, const std::string& name, Wri
                         return "";
                     }
                 }
+                std::vector<int> faceIds;
                 auto put = [&](Text& to, WriteReport& rep) {
                     std::vector<int> ids;
-                    for (Shell* s : shells) ids.push_back(writeShell(to, *s, rep));
+                    faceIds.clear();
+                    for (Shell* s : shells) ids.push_back(writeShell(to, *s, rep, faceIds));
                     if (ids.size() == 1) return to.add("MANIFOLD_SOLID_BREP(" + Text::text(body.name) + "," + Text::ref(ids[0]) + ")");
                     std::vector<int> voids;
                     for (size_t k = 1; k < ids.size(); k++) voids.push_back(to.add("ORIENTED_CLOSED_SHELL('',*," + Text::ref(ids[k]) + ",.T.)"));
@@ -1781,7 +1801,7 @@ std::string write(const std::vector<Solid>& bodies, const std::string& name, Wri
                 }
                 rough = rough || attempt == kLast;
                 items.push_back(put(w, report));
-                colours.push_back({items.back(), body.color});
+                colours.push_back({items.back(), body.color, faceIds});
                 report.solids++;
                 for (Shell* s : shells) {  // flat pieces that bend only a little into the next one stand in for a curve
                     std::set<int> bent;

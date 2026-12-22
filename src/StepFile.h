@@ -9,6 +9,7 @@
 #include "raylib.h"
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,7 @@ std::vector<Surface> unpackSurfaces(const std::vector<double>& v);
 
 struct Solid {
     std::string           name;
+    std::string           product;            // the component it belongs to in the file
     Color                 color{0, 0, 0, 0};  // a = 0: the file doesn't say
     std::vector<double>   verts;              // x, y, z per corner, shared between triangles
     std::vector<uint32_t> tris;               // three corners per triangle, counter-clockwise from outside
@@ -66,6 +68,11 @@ constexpr int kMaxFaces = 60000;  // more than this and other programs choke on 
 std::string write(const std::vector<Solid>& bodies, const std::string& name, WriteReport& report, std::string& error);
 // Reads every solid in a file, assemblies included (each part where the assembly has it). quick: gives up sooner.
 bool read(const std::string& text, std::vector<Solid>& out, ReadReport& report, std::string& error, bool quick = false);
+
+// Gives every solid a name of its own, also different from the `taken` ones. A solid that is only called "Body1" or
+// shares its name with one in another component is named after its component, as Fusion calls the body of every
+// component Body1.
+void nameApart(std::vector<Solid>& solids, std::set<std::string> taken = {});
 
 double volume(const Solid& s);
 bool   isStepName(const std::string& path);  // ends in .step, .stp or .p21

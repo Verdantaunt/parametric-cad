@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "Desktop.h"
 #include "TimeLimit.h"
 #include "Render.h"
 #include "ImageTrace.h"
@@ -236,10 +237,11 @@ App::App(int argc, char** argv) {
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1500, 900, "ParametricCAD");
+    desk::watchInput();
     {
         // On a high-DPI monitor (Windows scale 125%, 150%...) start with a window of the same
         // size on screen as on a normal one, but never bigger than the monitor.
-        float dpi = std::max(1.0f, GetWindowScaleDPI().x);
+        float dpi = desk::screenScale();
         int mon = GetCurrentMonitor();
         int mw = GetMonitorWidth(mon), mh = GetMonitorHeight(mon);
         if (dpi > 1.01f && mw > 0 && mh > 0) {
@@ -314,7 +316,13 @@ App::App(int argc, char** argv) {
         m_updater.fake((upd::State)fakeUpdate, fakeTag,
                        "- **Motion study.** Hinges swing, gravity pulls, parts stop when they touch.\n"
                        "- **Updates from GitHub**: the program finds and installs new versions itself.\n"
-                       "  - nested detail that is left out\n- New logo.");
+                       "  - nested detail\n- New logo.\n\n### Easier assemblies\n\n"
+                       "- **Insert your own models:** press Insert on the ASSEMBLE tab and pick one, or drag a model out of the data panel and drop\n"
+                       "  it where it should stand. It shows where it will land while you drag.\n"
+                       "- **An inserted model keeps its bodies apart**, with their names and colours. It is one component: a click takes all of it,\n"
+                       "  and it moves in one piece. Assemblies can hold other assemblies.\n"
+                       "- **Drag a part to move it.** Hold `Shift` for up and down, `Alt` for no snapping.\n"
+                       "- **Lock a component in place.** It can't be dragged, and in a joint the other part comes to it.\n");
         m_updateSeen = (upd::State)fakeUpdate;
     } else if (m_autosaveAllowed && m_updateCheckOnStart) {
         m_updater.check();
@@ -654,6 +662,8 @@ void applyLayout() {
 void App::setTheme(int index) {
     ui::applyTheme(index);
     applyLayout();
+    auto rgb = [](Color c) { return desk::Rgb{c.r, c.g, c.b}; };
+    desk::titleBar(ui::theme.dark, rgb(ui::col::appBar), rgb(ui::col::appBarText));
 }
 
 void App::cycleTheme() { pickTheme((ui::currentTheme() + 1) % ui::themeCount()); }
@@ -1165,7 +1175,7 @@ void App::openExample(int n) {
 }
 
 void App::openDocument() {
-    std::string path = openFileDialog("ParametricCAD project or STEP file", "pcad;*.step;*.stp");
+    std::string path = openFileDialog("Design or STEP file", "pcad;*.step;*.stp");
     if (path.empty()) return;
     requestOpen(path);
 }
@@ -4311,7 +4321,7 @@ void App::frame() {
         }
     }
     if (m_drawingWs && m_modal == Modal::None) drawingInput();
-    // (read before draw(): EndDrawing() inside it polls the next frame's input)
+    // (read before draw(): the end of the frame, inside it, reads the next frame's input)
     bool leftPressed = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     draw();
     // A panel over the 3D view (motion study sliders, exploded view, section...) took this click:

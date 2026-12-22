@@ -1,4 +1,5 @@
 #include "Ui.h"
+#include "Desktop.h"
 #include "raymath.h"
 #include "rlgl.h"
 
@@ -31,8 +32,7 @@ void  setScaleSetting(int percent) { g_scaleSetting = percent <= 0 ? 0 : std::cl
 
 float autoScale() {
     // The monitor's own scale (Windows "Display > Scale", 125%, 150%...)
-    Vector2 dpi = GetWindowScaleDPI();
-    float d = std::max(1.0f, dpi.x);
+    float d = desk::screenScale();
     // The layout was made for a window of about 1500 x 900. A bigger window (fullscreen on a
     // 1440p or 4K screen) grows the UI with it, half as fast as the window, so it gets bigger
     // without wasting the extra room.
@@ -47,6 +47,8 @@ void updateScale() {
     float s = g_scaleSetting > 0 ? g_scaleSetting / 100.0f : autoScale();
     // Never so big that the UI no longer fits in the window (about 1000 x 620 UI pixels at least)
     float fit = std::min(GetScreenWidth() / 1000.0f, GetScreenHeight() / 620.0f);
+    // ... and automatic also leaves room for the widest ribbon (SKETCH, about 1240)
+    if (g_scaleSetting == 0) fit = std::min(fit, GetScreenWidth() / 1240.0f);
     if (fit > 0) s = std::min(s, std::max(fit, 0.75f));
     s = std::clamp(s, 0.75f, 3.0f);
     g_scale = s;

@@ -4,6 +4,21 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: fixes from a test on Windows
+
+- **Quick clicks and key presses always count.** A tap on the touchpad, or a click while the program was busy drawing, could
+  get lost. Now every one is handled, in the right order and where the mouse was.
+- **The program follows the size you have set in Windows** (Settings > Display > Scale). At 150 % the text, icons and
+  panels, and the window it starts in, are now as big as in other programs. In a small window it shrinks a little so the whole ribbon fits.
+- **The title bar has the program's colours**, dark in the dark theme.
+- **STEP files:** a body is named after its component when it is only called "Body1", as in files from Fusion, and no two bodies
+  get the same name. Saved files hold the colour of each face as well as of the body, with a name, so more programs show it.
+- **Hover boxes on the ribbon** come after a second and under the ribbon, so they no longer hide the buttons beside the mouse.
+- **Settings > Updates** shows all of what is new, and the wheel scrolls it. The part about a token is gone unless it is needed.
+  A click on the version number at the top right goes there.
+- **Edges of the part are smooth, even lines.** Round ones looked dashed.
+- The file type in the Open window is no longer cut off, and the home screen doesn't show the same models twice.
+
 ## Unreleased: tidier tool lists
 
 - **The tools' drop-down lists are sorted.** Lines split them by what the tools are for, so in CREATE the holes and threads,

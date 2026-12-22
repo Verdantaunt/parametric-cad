@@ -1,6 +1,7 @@
 // Drawing: the 3D view, the toolbar, the timeline, the properties panel and small widgets.
 
 #include "App.h"
+#include "Desktop.h"
 #include "Render.h"
 #include "GifWriter.h"
 #include "Demos.h"
@@ -599,6 +600,40 @@ void App::panelText(const char* text, Color c) {
 // ---------------------------------------------------------------------------
 // 3D drawing
 // ---------------------------------------------------------------------------
+// Lines with a real width in screen pixels, as flat strips that face the viewer. The graphics card's own lines are one
+// pixel wide and leave small gaps where short pieces meet, so round edges looked dashed.
+class LinePen {
+public:
+    LinePen(const Camera& c, float px) : m_eye(c.position), m_look(Vector3Normalize(Vector3Subtract(c.target, c.position))), m_ortho(c.projection == CAMERA_ORTHOGRAPHIC) {
+        float h = (float)std::max(1, GetScreenHeight());
+        m_half = px / 2 * (m_ortho ? c.fovy / h : 2 * std::tan(c.fovy * DEG2RAD / 2) / h);
+    }
+    void line(Vector3 a, Vector3 b, Color c) const {
+        Vector3 along = Vector3Subtract(b, a);
+        float len = Vector3Length(along);
+        if (len < 1e-7f) return;
+        along = Vector3Scale(along, 1 / len);
+        Vector3 back = m_ortho ? Vector3Negate(m_look) : Vector3Subtract(m_eye, Vector3Lerp(a, b, 0.5f));
+        Vector3 side = Vector3CrossProduct(back, along);
+        float sl = Vector3Length(side);
+        if (sl < 1e-7f) return;  // seen exactly from its end
+        side = Vector3Scale(side, 1 / sl);
+        float wa = half(a), wb = half(b);
+        a = Vector3Subtract(a, Vector3Scale(along, wa * 0.7f));  // a little longer, so it overlaps the next piece
+        b = Vector3Add(b, Vector3Scale(along, wb * 0.7f));
+        Vector3 sa = Vector3Scale(side, wa), sb = Vector3Scale(side, wb);
+        rlBegin(RL_QUADS);
+        rlColor4ub(c.r, c.g, c.b, c.a);
+        for (Vector3 p : {Vector3Subtract(a, sa), Vector3Subtract(b, sb), Vector3Add(b, sb), Vector3Add(a, sa)}) rlVertex3f(p.x, p.y, p.z);
+        rlEnd();
+    }
+private:
+    float half(Vector3 p) const { return m_ortho ? m_half : m_half * std::max(0.01f, Vector3DotProduct(Vector3Subtract(p, m_eye), m_look)); }
+    Vector3 m_eye, m_look;
+    bool    m_ortho;
+    float   m_half;
+};
+
 void App::drawGrid(const SketchPlane& p, float extent, bool sketchGrid) const {
     float step = pixelSize() > 0.6f ? 50.0f : 10.0f;
     float major = step * 5;
@@ -687,6 +722,7 @@ void App::drawCanvas(const Feature& sk, bool active) const {
 void App::drawSketch(const Feature& sk, bool active) const {
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.001f)); };
+    const LinePen pen(m_orbit.camera(), 1.25f * std::max(1.0f, ui::scale()));
     // the open sketch: shapes that can't move any more (fully constrained) are drawn in the text colour
     const SketchFreedom* fr = active && m_mode == Mode::Sketch ? &freedom(sk) : nullptr;
     for (const Shape& s : sk.shapes) {
@@ -698,20 +734,20 @@ void App::drawSketch(const Feature& sk, bool active) const {
         double dash = pixelSize() * 6.0;  // construction lines are dashed, a few pixels per dash
         double run = 0;                   // distance along the outline, so dashes carry over short segments
         auto seg = [&](Vector2 a, Vector2 b) {
-            if (!s.construction) { DrawLine3D(nudge(sk.plane.to3D(a, 0.05f)), nudge(sk.plane.to3D(b, 0.05f)), c); return; }
+            if (!s.construction) { pen.line(nudge(sk.plane.to3D(a, 0.05f)), nudge(sk.plane.to3D(b, 0.05f)), c); return; }
             // Dash number k runs from k * dash to (k + 1) * dash along the outline, every other one is
             // drawn. Counted in whole dashes: adding up lengths can stop moving forward by rounding.
             double len = Vector2Distance(a, b), from = run / dash, to = (run + len) / dash;
             run += len;
             if (len <= 0) return;
             if (to - from > 3000) {  // far too many to see: one plain line
-                DrawLine3D(nudge(sk.plane.to3D(a, 0.05f)), nudge(sk.plane.to3D(b, 0.05f)), c);
+                pen.line(nudge(sk.plane.to3D(a, 0.05f)), nudge(sk.plane.to3D(b, 0.05f)), c);
                 return;
             }
             for (long long k = (long long)std::floor(from); k < to; k++) {
                 if (k % 2 != 0) continue;
                 float t0 = (float)std::clamp((k - from) * dash / len, 0.0, 1.0), t1 = (float)std::clamp((k + 1 - from) * dash / len, 0.0, 1.0);
-                if (t1 > t0) DrawLine3D(nudge(sk.plane.to3D(Vector2Lerp(a, b, t0), 0.05f)), nudge(sk.plane.to3D(Vector2Lerp(a, b, t1), 0.05f)), c);
+                if (t1 > t0) pen.line(nudge(sk.plane.to3D(Vector2Lerp(a, b, t0), 0.05f)), nudge(sk.plane.to3D(Vector2Lerp(a, b, t1), 0.05f)), c);
             }
         };
         if (!sel && !fixed && fr && fr->valid && s.type == ShapeType::Polyline && !s.spline && !s.construction && s.radius <= 0) {
@@ -858,6 +894,7 @@ void App::drawPart() const {
     }
     Vector3 cam = m_orbit.camera().position;
     auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.002f)); };
+    const LinePen pen(m_orbit.camera(), 1.25f * std::max(1.0f, ui::scale()));
     auto hidden = [&](Vector3 p) { return sectionOn() && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }  // see every edge, front and back
     std::map<int, Matrix> moved;  // where each body is drawn now
@@ -879,27 +916,26 @@ void App::drawPart() const {
                 Vector3 m = Vector3Lerp(a, b, da / (da - db));
                 if (hidden(a)) a = m; else b = m;
             }
-            DrawLine3D(nudge(a), nudge(b), m_xray ? Fade(kEdgeColor, 0.9f) : kEdgeColor);
+            pen.line(nudge(a), nudge(b), m_xray ? Fade(kEdgeColor, 0.9f) : kEdgeColor);
         }
     if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthTest(); }
     // Selected bodies: their edges in bright blue, thick, and seen through the part a little
     if (m_mode == Mode::Model && !m_selBodies.empty()) {
         rlDrawRenderBatchActive();
-        rlSetLineWidth(3.0f);
+        const LinePen thick(m_orbit.camera(), 3.0f * std::max(1.0f, ui::scale()));
         for (int pass = 0; pass < 2; pass++) {
-            if (pass == 1) { rlDrawRenderBatchActive(); rlDisableDepthTest(); rlSetLineWidth(1.0f); }
+            if (pass == 1) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }
             for (size_t k = 0; k < m_build.edges.size() && k < m_build.edgeBody.size(); k++) {
                 int body = m_build.edgeBody[k];
                 if (!m_selBodies.count(body) || m_hiddenBodies.count(body)) continue;
                 const Matrix mm = moves ? moved[body] : MatrixIdentity();
                 Vector3 a = Vector3Transform(m_build.edges[k].first, mm), b = Vector3Transform(m_build.edges[k].second, mm);
                 if (hidden(a) && hidden(b)) continue;
-                DrawLine3D(nudge(a), nudge(b), pass == 0 ? kSelectEdge : Fade(kSelectEdge, 0.18f));
+                (pass == 0 ? thick : pen).line(nudge(a), nudge(b), pass == 0 ? kSelectEdge : Fade(kSelectEdge, 0.18f));
             }
         }
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
-        rlSetLineWidth(1.0f);
     }
 }
 
@@ -987,8 +1023,10 @@ void App::drawSettingsPanel() {
     if (!m_settingsOpen) { m_settingsRect = {}; return; }
     static const char* tabs[] = {"Appearance", "View & mouse", "Files", "3D printing", "Updates"};
     const float rowH = 32, w = 620, labelW = 170;
-    float h = 32 + 34 + 7 * rowH + 20 + 44;  // title, tabs, the tallest page (Updates), footer
+    float h = 32 + 34 + 10 * rowH + 20 + 44;  // title, tabs, the tallest page (Updates), footer
     float x = kViewLeft + (ui::screenW() - kViewLeft - w) / 2;
+    h = std::min(h, ui::screenH() - kToolbarH - kStatusH - 16);  // small windows
+    h = std::max(h, 32 + 34 + 6 * rowH + 20 + 44);
     float y = std::max((float)kToolbarH + 8, (ui::screenH() - kStatusH - h + kToolbarH) / 2);
     Rectangle r = {x, y, w, h};
     m_settingsRect = r;
@@ -1081,7 +1119,7 @@ void App::drawSettingsPanel() {
         uiDrawText("Autosave keeps a copy of unsaved work and offers it back after a crash.", (int)cx, (int)cy + 4, 13, kSubtle);
         uiDrawText("Versions: see them all with the clock button (Ctrl+H).", (int)cx, (int)cy + 22, 13, kSubtle);
     } else if (m_settingsTab == 4) {
-        drawUpdatesPage(x, cx, cy, cw, rowH);
+        drawUpdatesPage(x, cx, cy, cw, rowH, y + h - 54);
     } else {
         int p = choice("Material", {"PLA", "PETG", "ABS", "TPU"}, m_material, 300);
         if (p >= 0) { m_material = p; saveSettings(); }
@@ -1103,7 +1141,7 @@ void App::drawSettingsPanel() {
 
 // Settings > Updates: which version this is, look for a newer one on GitHub, download it
 // and restart into it. A token is only needed while the repository is private.
-void App::drawUpdatesPage(float x, float cx, float cy, float cw, float rowH) {
+void App::drawUpdatesPage(float x, float cx, float cy, float cw, float rowH, float bottom) {
     using upd::State;
     auto label = [&](const char* t) { uiDrawText(t, (int)x + 20, (int)cy + 4, 15, kText); };
     State st = m_updater.state();
@@ -1163,8 +1201,16 @@ void App::drawUpdatesPage(float x, float cx, float cy, float cw, float rowH) {
     }
     cy += rowH;
 
-    label("Private repo");
-    if (m_updater.token().empty()) {
+    // A token is only for a private repository: nothing to see here unless one is saved, or GitHub hides the releases
+    if (!m_updater.token().empty()) {
+        label("GitHub token");
+        if (button({cx, cy, bw, 24}, "Remove token")) { m_updater.setToken(""); message("Token removed"); }
+        std::string t = m_updater.token();
+        std::string shown = "Token saved (" + t.substr(0, std::min<size_t>(8, t.size())) + "...)";
+        uiDrawText(shown.c_str(), (int)(cx + bw + 12), (int)cy + 5, 13, kSubtle);
+        cy += rowH;
+    } else if (st == State::Failed && m_updater.error().find("private") != std::string::npos) {
+        label("GitHub token");
         if (button({cx, cy, bw, 24}, "Paste token")) {
             const char* clip = GetClipboardText();
             std::string t = clip ? clip : "";
@@ -1173,28 +1219,44 @@ void App::drawUpdatesPage(float x, float cx, float cy, float cw, float rowH) {
         }
         uiDrawText("Only while the repository is private: a read-only", (int)(cx + bw + 12), (int)cy - 3, 13, kSubtle);
         uiDrawText("GitHub token (Contents: Read). See README.", (int)(cx + bw + 12), (int)cy + 13, 13, kSubtle);
-    } else {
-        if (button({cx, cy, bw, 24}, "Remove token")) { m_updater.setToken(""); message("Token removed"); }
-        std::string t = m_updater.token();
-        std::string shown = "Token saved (" + t.substr(0, std::min<size_t>(8, t.size())) + "...)";
-        uiDrawText(shown.c_str(), (int)(cx + bw + 12), (int)cy + 5, 13, kSubtle);
+        cy += rowH;
     }
-    cy += rowH + 4;
+    cy += 4;
 
-    if (!rel.notes.empty() && st != State::UpToDate && st != State::Idle && st != State::Failed) {
-        std::string head = "New in " + rel.tag + ":";
-        text(head, x + 20, cy, 13, kText, Weight::Bold);
+    if (!rel.notes.empty() && st != State::Idle && st != State::Failed) {
+        text("New in " + rel.tag + ":", x + 20, cy, 13, kText, Weight::Bold);
         cy += 20;
-        std::string notes = upd::shortNotes(rel.notes, 4);
-        size_t pos = 0;
-        while (pos < notes.size()) {
-            size_t end = notes.find('\n', pos);
-            if (end == std::string::npos) end = notes.size();
-            std::string line = notes.substr(pos, end - pos);
-            while (!line.empty() && textWidth(line, 13) > cw + 150) line = line.substr(0, line.size() - 5) + "...";
-            uiDrawText(line.c_str(), (int)x + 28, (int)cy, 13, kSubtle);
-            cy += 18;
-            pos = end + 1;
+        // all of it, in whole lines; the wheel scrolls
+        Rectangle area = {x + 20, cy, m_settingsRect.width - 40, bottom - cy};
+        const float lineH = 18, wide = area.width - 26;
+        if (m_notesFor != rel.tag || m_notesLines.empty()) {
+            m_notesFor = rel.tag;
+            m_notesLines.clear();
+            m_notesScroll = 0;
+            std::istringstream in(upd::plainNotes(rel.notes));
+            for (std::string para; std::getline(in, para);) {
+                const bool point = para.rfind("- ", 0) == 0;
+                std::istringstream words(para);
+                std::string line, word;
+                while (words >> word) {
+                    if (!line.empty() && textWidth(line + " " + word, 13) > wide) { m_notesLines.push_back(line); line = point ? "   " : ""; }
+                    line += (line.empty() || line == "   " ? "" : " ") + word;
+                }
+                m_notesLines.push_back(line);
+            }
+        }
+        float all = m_notesLines.size() * lineH, most = std::max(0.0f, all - area.height);
+        if (CheckCollisionPointRec(GetMousePosition(), area)) m_notesScroll -= GetMouseWheelMove() * 3 * lineH;
+        m_notesScroll = std::clamp(m_notesScroll, 0.0f, most);
+        for (size_t i = (size_t)(m_notesScroll / lineH); i < m_notesLines.size(); i++) {
+            float ly = area.y + (i - std::floor(m_notesScroll / lineH)) * lineH;
+            if (ly + lineH > area.y + area.height + 1) break;
+            uiDrawText(m_notesLines[i].c_str(), (int)area.x + 8, (int)ly, 13, kSubtle);
+        }
+        if (most > 0) {  // where in the text this is
+            float bar = std::max(20.0f, area.height * area.height / all);
+            DrawRectangleRec({area.x + area.width - 5, area.y, 5, area.height}, col::field);
+            DrawRectangleRec({area.x + area.width - 5, area.y + (area.height - bar) * m_notesScroll / most, 5, bar}, col::faint);
         }
     } else {
         uiDrawText("New versions come from the Releases page on GitHub. Your designs and settings", (int)x + 20, (int)cy, 13, kSubtle);
@@ -1899,9 +1961,18 @@ void App::drawToolbar() {
     // Right side: theme switch and the version it is (v1.18.0, or "dev" for a home-made build)
     {
         Rectangle vr = {(float)W - 14 - verW - 10, 9, verW + 10, 18};
+        bool hover = CheckCollisionPointRec(mouse, vr);
         DrawRectangleRec(vr, col::appBarHover);
+        if (hover) hoverOutline(vr);
         text(ver, vr.x + 5, 11, 12, col::appBarText, Weight::Bold);
-        if (CheckCollisionPointRec(mouse, vr)) setTip(12, vr, "The version you are running", "Settings > Updates shows what's new\nand downloads newer versions.");
+        if (hover) setTip(12, vr, "The version you are running", "Click for Settings > Updates: what's new,\nand newer versions.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            m_menuOpen = -1;
+            m_historyOpen = false;
+            m_settingsOpen = true;
+            m_settingsTab = 4;
+        }
     }
     {
         // Settings: theme, UI size, view, autosave... in one window (Ctrl+,)
@@ -3345,7 +3416,9 @@ void App::drawTooltip() {
     }
     const bool ofMenu = m_tipId >= kMenuTip;
     if (m_menuOpen >= 0 && !ofMenu) return;  // it would cover the open menu
-    if (m_tipId < 0 || GetTime() - m_tipStart < 0.45) return;
+    // the ribbon's come later and under the whole ribbon: they must not hide the buttons beside the mouse
+    const bool ofRibbon = !m_home && !ofMenu && m_tipRect.y >= kAppBarH && m_tipRect.y + m_tipRect.height <= kToolbarH + 1;
+    if (m_tipId < 0 || GetTime() - m_tipStart < (ofRibbon ? 1.0 : 0.45)) return;
     // Split "Title\nmore lines"
     // (the reason a tool is grey comes right under its name)
     std::vector<std::string> lines;
@@ -3373,6 +3446,7 @@ void App::drawTooltip() {
     float h = lines.size() * 18.0f + 12;
     float x = m_tipRect.x, y = m_tipRect.y + m_tipRect.height + 6;
     if (x + w + 20 > ui::screenWi()) x = ui::screenWi() - w - 24;
+    if (ofRibbon) y = kToolbarH + 4.0f;
     if (y + h > ui::screenHi()) y = m_tipRect.y - h - 6;
     if (ofMenu) {  // beside the menu, so its other lines stay readable
         x = m_tipRect.x + m_tipRect.width + 6;
@@ -4996,7 +5070,7 @@ void App::draw() {
         drawMenu();
         drawTooltip();
         drawModal();
-        EndDrawing();
+        desk::endFrame();
         return;
     }
     drawViewCube();  // renders into its own texture, before the main frame
@@ -5422,5 +5496,5 @@ void App::draw() {
     drawMenu();
     drawTooltip();
     drawModal();
-    EndDrawing();
+    desk::endFrame();
 }
