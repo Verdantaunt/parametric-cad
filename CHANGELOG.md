@@ -4,13 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: tidier tool lists
+## v1.22.0
 
-- **The tools' drop-down lists are sorted.** Lines split them by what the tools are for, so in CREATE the holes and threads,
-  the basic shapes, the ready-made parts and what you bring in from files each stand together. The icons are as small as
-  the text, and the lists are shorter.
+Assemblies are much easier to build, sketching works more like Fusion, and parts can move to and from other CAD programs as
+STEP files. Heavy steps no longer freeze the program, and the tool lists are tidier. Tested on Windows before it was published,
+but STEP files have not been tried in Fusion itself yet.
 
-## Unreleased: easier assemblies
+### Easier assemblies
 
 - **Insert your own models:** press Insert on the ASSEMBLE tab and pick one, or drag a model out of the data panel and drop
   it where it should stand. It shows where it will land while you drag.
@@ -28,7 +28,7 @@ so **add a section here before releasing a new version**.
 - To pick other faces for a joint, press **Pick the faces again** in its panel. Clicking a third time no longer starts over.
 - Designs with a component from an older version look the same as before. Insert the model again to get its bodies apart.
 
-## Unreleased: sketching like Fusion
+### Sketching like Fusion
 
 - **Help while you draw.** The mouse snaps to ends, middles, centres, quarter points, crossings and anywhere on a line or
   circle. Dashed lines show which points you are in line with. Hold `Ctrl` to draw without any of it.
@@ -51,17 +51,12 @@ so **add a section here before releasing a new version**.
 - **Changed:** `Esc` no longer leaves the sketch, it only steps back. `Enter` or the green tick finishes it. `Esc` in a
   menu closes just the menu.
 
-## Unreleased: no more freezing on heavy parts
-
-- **Patterns are many times faster** when there are many copies: 200 copies of a detailed part take seconds, not minutes.
-- **A shell, pattern or mirror that takes more than 30 seconds stops.** Before, a shell of a very detailed part could freeze
-  the program for many minutes. The step stays in the timeline, marked as failed, and in the saved file.
-- **Let it run to the end** on the right-click menu gives such a step the time it needs. That is saved with the design.
-- **An export asks first** when a step that was stopped is missing from the part.
-
-## Unreleased: STEP files
+### STEP files
 
 Parts can now move between this program and **Fusion** (and FreeCAD, SolidWorks, Onshape...) as **STEP files**, both ways.
+
+**Not tried in Fusion itself yet.** The files have only been checked with other tools so far, so look over a part the first
+time you move it to or from Fusion, and say so if something looks wrong.
 
 - **Save as STEP**: MAKE > OTHER CAD, the list under MAKE in the SOLID tab, or right-click a body. Pick the bodies
   first. Names and colours go along, sizes are in mm.
@@ -79,6 +74,20 @@ Parts can now move between this program and **Fusion** (and FreeCAD, SolidWorks,
 - Threads, twists, coils and most lofts are saved as many small flat pieces. They look right, but Fusion can't treat them as
   one curved face, and a part with thousands of them is slow to work with there.
 - A STEP file never holds the sketches and steps behind a part, so those don't come along either way.
+
+### Tidier tool lists
+
+- **The tools' drop-down lists are sorted.** Lines split them by what the tools are for, so in CREATE the holes and threads,
+  the basic shapes, the ready-made parts and what you bring in from files each stand together. The icons are as small as
+  the text, and the lists are shorter.
+
+### No more freezing on heavy parts
+
+- **Patterns are many times faster** when there are many copies: 200 copies of a detailed part take seconds, not minutes.
+- **A shell, pattern or mirror that takes more than 30 seconds stops.** Before, a shell of a very detailed part could freeze
+  the program for many minutes. The step stays in the timeline, marked as failed, and in the saved file.
+- **Let it run to the end** on the right-click menu gives such a step the time it needs. That is saved with the design.
+- **An export asks first** when a step that was stopped is missing from the part.
 
 ## v1.21.0
 
