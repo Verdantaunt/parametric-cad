@@ -4,6 +4,11 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: clearer browser tree
+
+- **The browser shows what belongs to what.** Everything under a folder now starts further right than the folder itself,
+  one step for each level, so sketches, bodies and joints no longer line up with their own heading.
+
 ## Unreleased: home screen, projects and notes
 
 Your models now live **in the program**: a home screen with pictures of all of them, projects that hold several
