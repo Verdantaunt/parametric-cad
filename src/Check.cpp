@@ -378,6 +378,93 @@ int checkMeshImport() {
     return ok ? 0 : 1;
 }
 
+// STEP files: save a part, open the file, and it is the same part with the same round faces. Opened parts can be cut and
+// scaled, go through a .pcad file, and still have their round faces when they are saved as STEP again.
+int checkStep() {
+    int failures = 0;
+    auto size = [](const std::vector<step::Solid>& list) { double v = 0; for (const step::Solid& s : list) v += step::volume(s); return v; };
+    auto report = [&](bool ok, const char* what, const std::string& got) {
+        std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", what, got.c_str());
+        failures += !ok;
+    };
+    // demo, flat faces, round faces: plate with holes, knob with rounded rims, spur gears, robot arm
+    struct Want { int demo, flat, round; };
+    for (Want w : {Want{1, 8, 8}, Want{10, 7, 7}, Want{16, 76, 74}, Want{33, 49, 19}}) {
+        Document d = makeDemo(w.demo);
+        updateAttachedPlanes(d);
+        std::vector<step::Solid> parts = stepBodies(d, buildModel(d)), back;
+        step::WriteReport wr;
+        step::ReadReport rr;
+        std::string err, text = step::write(parts, "check", wr, err);
+        bool ok = !text.empty() && step::read(text, back, rr, err) && back.size() == parts.size() && wr.planes == w.flat && wr.round == w.round && !wr.facets && !wr.roughBodies;
+        double a = size(parts), b = size(back);
+        ok = ok && std::fabs(a - b) < 0.012 * a;  // the flat strips of a cylinder hold a little less than the real one
+        for (size_t k = 0; ok && k < back.size(); k++) ok = back[k].name == parts[k].name;
+        char line[200];
+        std::snprintf(line, sizeof line, "demo %d: %d flat, %d round, %d facets, %.0f mm3 back (the part: %.0f) %s", w.demo, wr.planes, wr.round, wr.facets, b, a, err.c_str());
+        report(ok, "step-round-trip", line);
+    }
+    {   // a cylinder of 20 mm across and 30 high, opened, scaled to twice the size, with a hole across it, saved again
+        Document d;
+        addPrimitiveFeatures(d, 1, 1);
+        d.bodyNames[1] = "R\xC3\xB8r \xC3\xA6\xC3\xA5";
+        std::vector<step::Solid> parts = stepBodies(d, buildModel(d)), back;
+        step::WriteReport wr;
+        step::ReadReport rr;
+        std::string err, text = step::write(parts, "check", wr, err);
+        bool ok = step::read(text, back, rr, err) && back.size() == 1 && back[0].name == d.bodyNames[1];
+        double r = 0, r2 = 0;
+        int round = 0, kept = 0;
+        if (ok) {
+            Document e;
+            Feature f = stepFeature(back[0], "check.step");
+            f.id = e.nextId++;
+            e.features.push_back(f);
+            Feature s;
+            s.id = e.nextId++; s.type = FeatureType::Scale; s.scale = 2;
+            e.features.push_back(s);
+            Document saved;
+            ok = loadDocument(saveDocument(e), saved, err) && sameDocument(e, saved);
+            Document box;  // cuts a corner off, so the round side is not whole any more
+            addPrimitiveFeatures(saved, 0, 1);
+            saved.features.back().cut = true;
+            BuildResult b = buildModel(saved);
+            for (const std::string& x : b.errors) if (!x.empty()) err = x;
+            std::vector<step::Solid> again = stepBodies(saved, b), last;
+            for (const step::Surface& x : again.empty() ? std::vector<step::Surface>() : again[0].surfaces) if (x.type == step::Surface::Cylinder) { round++; r2 = x.r; }
+            for (const step::Surface& x : back[0].surfaces) if (x.type == step::Surface::Cylinder) r = x.r;
+            text = step::write(again, "check", wr, err);
+            ok = ok && err.empty() && step::read(text, last, rr, err) && round == 1 && std::fabs(r2 - 2 * r) < 1e-6 && wr.round == 1 && !wr.facets;
+            kept = wr.round;
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "\"%s\" r %.3f, twice the size r %.3f, %d round face kept after a cut %s", back.empty() ? "" : back[0].name.c_str(), r, r2, kept, err.c_str());
+        report(ok, "step-open-and-save", line);
+        // the same file with inches in it, and broken files
+        std::string inch = text;
+        const std::string mm = "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))";
+        size_t at = inch.find(mm);
+        std::vector<step::Solid> small, big;
+        std::string e1, e2;
+        ok = at != std::string::npos && step::read(text, small, rr, e1);
+        if (ok) inch.replace(at, mm.size(), "(CONVERSION_BASED_UNIT('INCH',#900001)LENGTH_UNIT()NAMED_UNIT(*));\n#900001=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#900002);\n#900002=" + mm);
+        ok = ok && step::read(inch, big, rr, e2);
+        double grown = ok ? size(big) / size(small) : 0;
+        ok = ok && std::fabs(grown - 25.4 * 25.4 * 25.4) < 30;
+        int crashed = 0;
+        for (size_t cut = 0; cut < text.size(); cut += text.size() / 40 + 1) {
+            std::string part = text.substr(0, cut), swapped = text;
+            std::swap(swapped[cut], swapped[(cut * 7 + 13) % swapped.size()]);
+            if (step::read(part, small, rr, e1)) crashed++;  // half a file is never a whole part
+            step::read(swapped, small, rr, e1);              // any answer will do, as long as there is one
+        }
+        ok = ok && crashed <= 1;  // (the last bit cut off may be only the closing line)
+        std::snprintf(line, sizeof line, "inches: %.0f times the volume (want 16387), %d cut-off files taken for whole %s", grown, crashed, e2.c_str());
+        report(ok, "step-units-damaged", line);
+    }
+    return failures;
+}
+
 // Split demo 1 at 10 mm up: body 1 keeps the top, body 2 gets the bottom, nothing is lost.
 // Then scale body 2 by 2: its volume grows 8 times and it stays on the ground.
 int checkSplitScale() {
@@ -3012,6 +3099,7 @@ int runCheck(int argc, char** argv) {
     failures += checkAsBuilt();
     failures += checkInterference();
     failures += checkMeshImport();
+    failures += checkStep();
     failures += checkSplitScale();
     failures += checkOverhang();
     failures += checkCurvedFillet();

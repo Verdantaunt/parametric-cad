@@ -75,6 +75,7 @@ Change any number later and everything after it rebuilds.
 | Motion study | SIMULATE tab | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Robot arm*, *Gear train with crank*, *Cabinet*, *Tower crane*. |
 | Select | click / drag in the 3D view | Click a body to select it (`Shift`/`Ctrl` adds). Drag a box over empty space: left to right picks what is inside, right to left also what it touches. Right-click for a menu. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
+| STEP files | MAKE > OTHER CAD, `Ctrl+O` | Move parts to and from Fusion and other CAD programs. Flat faces, holes, cylinders, cones, balls and rounded rims are real surfaces in the file. Threads and twists are saved as small flat pieces, and the program says so. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
 | Sketch fillet | `F` | Set a radius in the panel, then click corners of line shapes to round them. |
@@ -363,6 +364,7 @@ Two examples are under **Examples** on the tab.
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [x] v1.21: home screen, projects with documentation, data panel, saving with one key; several models in tabs; drawings of assemblies (parts list with balloons, section and detail views, tolerances and notes); stress study with several loads and a PDF report; features that follow the part; Fusion's look and shortcut keys
 - [x] Easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning
+- [x] STEP files, open and save, with real round surfaces
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
@@ -390,6 +392,7 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/Document.*` | The timeline: sketches, shapes, features, and the `.pcad` file format. |
 | `src/Modeler.*` | Rebuilds the solid from the timeline using [Manifold](https://github.com/elalish/manifold). |
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |
+| `src/StepWrite.cpp`, `src/StepRead.cpp` | STEP files: finds the round surfaces behind the triangles and writes them, reads files from other programs (no library). `src/AppStep.cpp` is the screen side. |
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
 | `src/OrbitCamera.*` | The CAD-style camera. |
 | `src/FaceRefs.*` | Finds picked faces and edges again after the part changed: which feature and sketch line made them. |

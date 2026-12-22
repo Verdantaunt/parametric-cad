@@ -271,6 +271,13 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
         f.fill({{1, 4}, {23, 4}, {23, 20}, {1, 20}}, f.grey()); f.fill({{6, 6}, {18, 6}, {18, 18}, {6, 18}}, f.edge());
         for (int i = 0; i < 4; i++) for (float x : {3.4f, 20.6f}) f.square(x, 6.6f + i * 3.6f, f.edge(), 1);
         f.fill({{9.5f, 8}, {16, 12}, {9.5f, 16}}, f.blue()); return true;
+    case Icon::InsertStep: case Icon::ExportStep: {  // a block with a step in it, coming in or going out
+        f.fill({{1.5f, 13}, {7, 13}, {7, 17}, {12.5f, 17}, {12.5f, 22.5f}, {1.5f, 22.5f}}, f.blue());
+        f.fill({{1.5f, 13}, {7, 13}, {10, 10}, {4.5f, 10}}, f.blueTop()); f.fill({{7, 17}, {12.5f, 17}, {15.5f, 14}, {10, 14}}, f.blueTop());
+        f.fill({{7, 13}, {10, 10}, {10, 14}, {7, 17}}, f.blueSide()); f.fill({{12.5f, 17}, {15.5f, 14}, {15.5f, 19.5f}, {12.5f, 22.5f}}, f.blueSide());
+        if (which == Icon::InsertStep) f.arrow(20, 1.5f, 20, 14, f.green(), 2.2f, 5.5f);
+        else f.arrow(20, 14, 20, 1.5f, f.orange(), 2.2f, 5.5f);
+        return true; }
     case Icon::Export3mf:
         f.box(1.5f, 11, 11, 11, 4, true); f.arrow(20.5f, 14, 20.5f, 1.5f, f.orange(), 2.2f, 5.5f); return true;
     case Icon::FileDxf: case Icon::FilePdf:

@@ -288,7 +288,10 @@ App::App(int argc, char** argv) {
     }
     // Unsaved work from a crash comes first, also when the program was started by double-clicking a design
     bool recovered = m_autosaveOn && !demoNo && recoverAutosave();
-    if (!openPath.empty() && !recovered) {
+    if (!openPath.empty() && !recovered && step::isStepName(openPath)) {
+        insertStep(openPath);
+        m_suggestName = lib::stem(openPath);
+    } else if (!openPath.empty() && !recovered) {
         std::string data, err;
         if (!lib::readFile(openPath, data)) {
             message("Could not open " + openPath);
@@ -411,7 +414,14 @@ void App::run() {
                 write3mf(m_scriptExport, mfBodies());
             else if (m_scriptExport.size() > 5 && m_scriptExport.substr(m_scriptExport.size() - 5) == ".pcad")
                 std::ofstream(m_scriptExport, std::ios::binary) << ::saveDocument(m_doc);  // tests: the design file
-            else
+            else if (step::isStepName(m_scriptExport)) {
+                step::WriteReport rep;
+                std::string error;
+                double t0 = GetTime();
+                writeStep(m_scriptExport, {}, rep, error);
+                std::printf("%s: %d bodies, %d flat, %d round, %d curved, %d facets, %d rough, %.2f s %s\n", m_scriptExport.c_str(), rep.solids, rep.planes - rep.facets,
+                            rep.round, rep.curved, rep.facets, rep.roughBodies, GetTime() - t0, error.c_str());
+            } else
                 writeStl(m_scriptExport, m_build.tris);
             if (m_screenshot.empty()) break;
         }
@@ -1155,12 +1165,13 @@ void App::openExample(int n) {
 }
 
 void App::openDocument() {
-    std::string path = openFileDialog("ParametricCAD project", "pcad");
+    std::string path = openFileDialog("ParametricCAD project or STEP file", "pcad;*.step;*.stp");
     if (path.empty()) return;
     requestOpen(path);
 }
 
 void App::openPath(const std::string& path) {
+    if (step::isStepName(path)) { openStep(path); return; }
     if (int tab = tabWith(path); tab >= 0) { switchTab(tab); return; }  // it is open already
     std::string data;
     if (!lib::readFile(path, data)) {
@@ -2060,6 +2071,7 @@ void App::startImport(const std::string& given) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     std::string path = given.empty() ? openFileDialog("Mesh (STL or OBJ)", "stl;*.obj") : given;
     if (path.empty()) return;
+    if (step::isStepName(path)) { insertStep(path); return; }
     ImportedMesh mesh;
     std::string error;
     if (!readMeshFile(path, mesh, error)) { message(error); return; }

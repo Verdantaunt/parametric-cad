@@ -19,5 +19,7 @@ bool lithophaneMesh(const std::string& bytes, const std::string& ext, float widt
 // Compact text form for saving in .pcad files (base64 of the raw numbers).
 std::string meshToText(const std::vector<float>& v);
 std::string meshToText(const std::vector<uint32_t>& v);
+std::string meshToText(const std::vector<double>& v);
 bool        meshFromText(const std::string& s, std::vector<float>& v);
 bool        meshFromText(const std::string& s, std::vector<uint32_t>& v);
+bool        meshFromText(const std::string& s, std::vector<double>& v);

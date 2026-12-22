@@ -285,6 +285,11 @@ struct Feature {
     // Import: a triangle mesh read from an STL/OBJ file, kept in the document (file units, Z up)
     Shared<std::vector<float>>    meshVerts;
     Shared<std::vector<uint32_t>> meshTris;
+    // From a STEP file: which real surface (cylinder, ball...) each triangle was cut from (kNoFace = not known), and
+    // those surfaces (step::packSurfaces). Only for saving as STEP again.
+    static constexpr uint32_t kNoFace = 0xffffffffu;
+    Shared<std::vector<uint32_t>> meshFaces;
+    Shared<std::vector<double>>   meshSurfaces;
     std::string           meshFile;       // the file's name, for showing
     float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
     bool                  meshPlace = true;  // centre it on the origin and stand it on the ground

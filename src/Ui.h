@@ -107,6 +107,7 @@ enum class Icon {
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
     Component, MakeComponent, Lock, Unlock, Collide,
     Rect3, Circle2, ArcCentre, Collinear,
+    InsertStep, ExportStep,
 };
 
 // Draw an icon inside r (square works best).

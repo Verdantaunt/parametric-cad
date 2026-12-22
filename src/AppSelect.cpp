@@ -213,6 +213,7 @@ void App::openContextMenu() {
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
         item(5004, Icon::Export, "Export selected as STL...");
         item(5005, Icon::Export, "Export selected as 3MF...");
+        item(5012, Icon::ExportStep, "Export selected as STEP...");
         item(5006, Icon::Paint, "Colour...", "A");
         if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
         if (!comp) item(5057, Icon::MakeComponent, "Make a component");
@@ -293,6 +294,7 @@ void App::runContextPick(int id) {
     case 5003: case 5033: m_hiddenBodies.clear(); break;
     case 5004: openExportDialog(0); break;
     case 5005: openExportDialog(1); break;
+    case 5012: openExportDialog(2); break;
     case 5006:
         if (!m_selBodies.empty()) m_selectedBody = *m_selBodies.begin();
         m_colorPicker = true;
@@ -405,14 +407,14 @@ void App::drawExportDialog() {
     const float rowH = 26;
     size_t n = m_build.bodyIds.size();
     float w = 400, listH = rowH * std::min<size_t>(n, 10);
-    float h = 34 + 28 + listH + 12 + (m_exportFormat == 0 ? 3 * 26 + 30 : 40) + 48;
+    float h = 34 + 28 + listH + 12 + (m_exportFormat == 0 ? 3 * 26 + 30 : m_exportFormat == 1 ? 40 : 88) + 48;
     float x = std::round((screenW() - w) / 2), y = std::round(std::max((float)kToolbarH + 20, (screenH() - h) / 2 - 40));
     Rectangle r = {x, y, w, h};
     m_dialogRect = r;  // keeps clicks out of the 3D view
     DrawRectangle((int)x + 3, (int)y + 4, (int)w, (int)h, col::shadow);
     DrawRectangleRec(r, col::dialog);
     DrawRectangleLinesEx(r, 1.0f, col::border);
-    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "Export STL" : "Export 3MF");
+    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "Export STL" : m_exportFormat == 1 ? "Export 3MF" : "Export STEP");
     Vector2 m = GetMousePosition();
     if (CheckCollisionPointRec(m, r) && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) m_mouseUsed = true;
     float cy = y + 34;
@@ -461,6 +463,12 @@ void App::drawExportDialog() {
         }
         text("STL has no units or colours: slicers read it as mm.", x + 12, cy + 4, 12, col::faint);
         cy += 30;
+    } else if (m_exportFormat == 2) {
+        const char* lines[5] = {"For Fusion and other CAD programs. Sizes are in mm.", "Exact: flat faces, holes, cylinders, cones, balls and rings.",
+                                "Close: other smooth curves, such as splines and ellipses.", "Not smooth: threads, twists and lofts become small flat pieces.",
+                                "The sketches and steps behind the part are not in the file."};
+        for (int k = 0; k < 5; k++) text(lines[k], x + 12, cy + 2 + 16 * k, 12, col::faint);
+        cy += 88;
     } else {
         text("Each body becomes its own object with its colour,", x + 12, cy + 2, 12, col::faint);
         text("so the slicer can set them up one by one.", x + 12, cy + 18, 12, col::faint);
@@ -495,6 +503,11 @@ void App::runExport() {
     }
     if (m_exportBodies.size() == 1 && m_build.bodyIds.size() > 1) base += "_" + m_doc.bodyName(*m_exportBodies.begin());
     base = lib::cleanFileName(base);
+    if (m_exportFormat == 2) {
+        std::string path = saveFileDialog("STEP file", "step", base + ".step");
+        if (!path.empty()) exportStep(path, m_exportBodies);
+        return;
+    }
     if (m_exportFormat == 1) {
         std::string path = saveFileDialog("3MF file", "3mf", base + ".3mf");
         if (path.empty()) return;
