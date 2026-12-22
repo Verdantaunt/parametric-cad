@@ -299,7 +299,7 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
     float eps = std::max(size * 2e-4f, 1e-3f);
 
     // The edges a drawing shows: creases, outlines (silhouettes) and open borders.
-    struct Edge3 { Vector3 a, b; };
+    struct Edge3 { Vector3 a, b; bool outline = false; };
     std::vector<Edge3> shown;
     const float creaseCos = std::cos(25 * DEG2RAD);
     auto onCut = [&](Vector3 p) { return !cut.empty() && std::fabs(Vector3DotProduct(p, dir) - cutAt) < 2e-3f; };
@@ -307,7 +307,7 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
         for (const Polygon2& q : f.loops)
             for (size_t i = 0; i < q.size(); i++) {
                 auto in3 = [&](Vector2 p) { return Vector3Add(Vector3Add(Vector3Scale(u, p.x), Vector3Scale(v, p.y)), Vector3Scale(dir, cutAt)); };
-                shown.push_back({in3(q[i]), in3(q[(i + 1) % q.size()])});
+                shown.push_back({in3(q[i]), in3(q[(i + 1) % q.size()]), true});
             }
     for (const auto& [key, e] : edges) {
         bool show = false;
@@ -363,6 +363,24 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
     float step = diag / 400;
     float tiny = diag * 1e-5f;
 
+    // Everything else lies behind the cut faces of a section. Asked of their outlines, not of the triangles that fill
+    // them: a line right behind the joint of two triangles would show through.
+    std::vector<std::pair<Vector2, Vector2>> faceBox;
+    for (const CutFace& f : cut) {
+        Vector2 a{1e30f, 1e30f}, b{-1e30f, -1e30f};
+        for (const Polygon2& q : f.loops) for (Vector2 p : q) { a = Vector2Min(a, p); b = Vector2Max(b, p); }
+        faceBox.push_back({a, b});
+    }
+    auto behindCut = [&](Vector2 p) {
+        for (size_t i = 0; i < cut.size(); i++) {
+            if (p.x < faceBox[i].first.x || p.y < faceBox[i].first.y || p.x > faceBox[i].second.x || p.y > faceBox[i].second.y) continue;
+            bool in = false;
+            for (const Polygon2& q : cut[i].loops) if (pointInPolygon(p, q)) in = !in;
+            if (in) return true;
+        }
+        return false;
+    };
+
     // Split every edge into pieces you see and pieces behind the part.
     std::vector<std::pair<Vector2, Vector2>> vis, hid;
     struct Proj { Vector2 a, b; float visibleFrac; };
@@ -381,7 +399,8 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
             bool vk = true;
             if (k < n) {
                 float t = (k + 0.5f) / n;
-                vk = !occ.covered(Vector2Lerp(a, b, t), da + (db - da) * t, eps);
+                Vector2 p = Vector2Lerp(a, b, t);
+                vk = e.outline || (!occ.covered(p, da + (db - da) * t, eps) && !behindCut(p));
                 if (vk) seen++;
             }
             if (k == 0) { runVis = vk; continue; }
