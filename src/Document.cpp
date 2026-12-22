@@ -796,6 +796,7 @@ int Document::maxBody(int exceptId) const {
     for (const Feature& f : features) {
         if (f.id == exceptId || f.type == FeatureType::Sketch) continue;
         m = std::max({m, f.body, f.type == FeatureType::Move ? f.copyBody : 0});
+        for (int b : f.copyBodies) m = std::max(m, b);
         for (const LinkPart& p : f.parts) m = std::max(m, p.body);
     }
     return m;
@@ -1137,9 +1138,10 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
-    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("edgeSize", f.edgeSize);
+    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize);
     fn("offX", f.offX); fn("offY", f.offY);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
+    fn("turnX", f.turn.x); fn("turnY", f.turn.y); fn("turnZ", f.turn.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
     fn("sheetThickness", f.sheetThickness); fn("bendRadius", f.bendRadius); fn("kFactor", f.kFactor);
     fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale);
@@ -1201,7 +1203,14 @@ std::string applyParameters(Document& doc) {
             if (f.type == FeatureType::Sketch && f.planeTilt != oldTilt) tiltPlane(f.plane, f.planeTilt - oldTilt);
         }
         for (Shape& s : f.shapes) {
-            if (!s.exprs.empty()) visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
+            if (!s.exprs.empty()) {
+                const float w = s.w, h = s.h;
+                visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
+                if (s.centred && s.type == ShapeType::Rect) {  // the middle stays where it is
+                    if (!s.exprs.count("x")) s.pos.x -= (s.w - w) / 2;
+                    if (!s.exprs.count("y")) s.pos.y -= (s.h - h) / 2;
+                }
+            }
             if (!s.cons.empty() && !solveConstraints(s) && first.empty())
                 first = f.name + ": its constraints can't all be met";
         }
@@ -1314,6 +1323,7 @@ std::string saveDocument(const Document& doc) {
                 js["w"] = s.w; js["h"] = s.h; js["diameter"] = s.diameter; js["radius"] = s.radius;
                 js["closed"] = s.closed;
                 if (s.construction) js["construction"] = true;
+                if (s.centred) js["centred"] = true;
                 if (s.spline) js["spline"] = true;
                 json pts = json::array();
                 for (Vector2 p : s.pts) pts.push_back(vec2(p));
@@ -1357,7 +1367,17 @@ std::string saveDocument(const Document& doc) {
             if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
-            if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; if (!f.moveBodies.empty()) jf["bodies"] = f.moveBodies; }
+            if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; if (!f.moveBodies.empty()) jf["bodies"] = f.moveBodies;
+                if (!f.copyBodies.empty()) jf["copyBodies"] = f.copyBodies;
+                if (f.turn.x || f.turn.y || f.turn.z) jf["turn"] = vec3(f.turn);
+                if (f.pivotKind) { jf["pivotKind"] = f.pivotKind; jf["pivot"] = vec3(f.pivot); }
+            }
+            if (f.type == FeatureType::Hole) {
+                if (f.holeTip != 0) jf["holeTip"] = f.holeTip;
+                if (f.holeSink != 90) jf["holeSink"] = f.holeSink;
+                if (!f.edges.empty()) { jf["holeOff1"] = f.holeOff1; jf["holeOff2"] = f.holeOff2; }
+            }
+            if (f.primitive) jf["primitive"] = f.primitive;
             if (f.type == FeatureType::Split) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
             if (f.type == FeatureType::Scale) jf["scale"] = f.scale;
             if (f.body != 1) jf["body"] = f.body;
@@ -1780,6 +1800,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.diameter = js.value("diameter", 0.0f); s.radius = js.value("radius", 0.0f);
                     s.closed = js.value("closed", false);
                     s.construction = js.value("construction", false);
+                    s.centred = js.value("centred", false);
                     s.spline = js.value("spline", false);
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
                     if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
@@ -1798,6 +1819,15 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("move")) f.move = toVec3(jf.at("move"));
                 f.moveAxis = jf.value("moveAxis", 1);
                 f.copyBody = jf.value("copyBody", 0);
+                if (jf.contains("copyBodies")) f.copyBodies = jf["copyBodies"].get<std::vector<int>>();
+                if (jf.contains("turn")) f.turn = toVec3(jf.at("turn"));
+                f.pivotKind = std::clamp(jf.value("pivotKind", 0), 0, 2);
+                if (jf.contains("pivot")) f.pivot = toVec3(jf.at("pivot"));
+                f.holeTip = jf.value("holeTip", 0.0f);
+                f.holeSink = jf.value("holeSink", 90.0f);
+                f.holeOff1 = jf.value("holeOff1", 10.0f);
+                f.holeOff2 = jf.value("holeOff2", 10.0f);
+                f.primitive = jf.value("primitive", 0);
                 f.body = jf.value("body", 1);
                 f.combineOp = jf.value("combineOp", 0);
                 f.keepTool = jf.value("keepTool", false);

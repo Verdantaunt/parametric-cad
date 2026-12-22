@@ -343,7 +343,36 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
 // ---------------------------------------------------------------------------
 // Hole: a drilled hole at a sketch circle, optionally with a counterbore or countersink.
 // ---------------------------------------------------------------------------
-static Manifold makeHole(const Feature& f, const Feature& sk, std::string& error) {
+// Where the middle of a hole goes: `at`, moved so it lies off1 / off2 from the edges (one or two of them), into the face.
+static bool holeFromEdges(const std::vector<EdgeRef>& edges, const float off[2], const SketchPlane& p, Vector2& at, std::string& error) {
+    struct Line { Vector2 on, in; } lines[2];
+    const size_t count = std::min<size_t>(edges.size(), 2);
+    for (size_t k = 0; k < count; k++) {
+        const EdgeRef& e = edges[k];
+        Vector2 a = p.to2D(e.a), d = Vector2Subtract(p.to2D(e.b), a);
+        if (Vector2Length(d) < 0.02f * Vector3Distance(e.a, e.b)) { error = "Edge " + std::to_string(k + 1) + " stands straight up from the face: pick one that runs along it"; return false; }
+        d = Vector2Normalize(d);
+        // The face beside the hole's own one tells which side the material is on: it looks away from it, or (at the
+        // foot of a wall) along the free part of the face.
+        const bool first = Vector3DotProduct(e.n1, p.n) >= Vector3DotProduct(e.n2, p.n);
+        Vector3 beside = first ? e.n2 : e.n1;
+        Vector2 out = {Vector3DotProduct(beside, p.u), Vector3DotProduct(beside, p.v)};
+        Vector2 in = {-d.y, d.x};
+        if ((Vector2DotProduct(in, out) > 0) != e.concave) in = Vector2Negate(in);
+        lines[k] = {a, in};
+    }
+    auto miss = [&](int k) { return off[k] - Vector2DotProduct(Vector2Subtract(at, lines[k].on), lines[k].in); };
+    if (count == 1) at = Vector2Add(at, Vector2Scale(lines[0].in, miss(0)));
+    if (count == 2) {
+        Vector2 a = lines[0].in, b = lines[1].in;
+        float det = a.x * b.y - a.y * b.x, ma = miss(0), mb = miss(1);
+        if (std::fabs(det) < 0.01f) { error = "The two edges run the same way: pick one that crosses the other"; return false; }
+        at = Vector2Add(at, {(ma * b.y - mb * a.y) / det, (a.x * mb - b.x * ma) / det});
+    }
+    return true;
+}
+
+static Manifold makeHole(const Feature& f, const Feature& sk, const Vector2* placed, std::string& error) {
     const Shape* c = nullptr;
     for (const Shape& s : sk.shapes)
         if (s.id == f.shapeId) c = &s;
@@ -357,15 +386,23 @@ static Manifold makeHole(const Feature& f, const Feature& sk, std::string& error
     const double lift = 0.05;  // start just above the face so it cuts cleanly
     // Built along +z (the drilling direction), from z = -lift.
     Manifold m = Manifold::Cylinder(depth + lift, r, r, seg).Translate({0, 0, -lift});
+    if (!f.holeThrough && f.holeTip > 0) {  // the cone the drill's point leaves
+        if (f.holeTip < 10 || f.holeTip > 179) { error = "The drill point must be between 10 and 179 degrees"; return Manifold(); }
+        double h = r / std::tan(f.holeTip * DEG2RAD / 2);
+        m = m + Manifold::Cylinder(h, r, 0, seg).Translate({0, 0, depth});
+    }
     double r2 = std::max((double)f.holeD2 / 2, r);
     if (f.holeType == 1 && f.holeDepth2 > 0) {
         double d2 = std::min((double)f.holeDepth2, depth);
         m = m + Manifold::Cylinder(d2 + lift, r2, r2, seg).Translate({0, 0, -lift});
     } else if (f.holeType == 2 && r2 > r) {
-        double h = r2 - r;  // 90 degree countersink
-        m = m + Manifold::Cylinder(h + lift, r2 + lift, r, seg).Translate({0, 0, -lift});
+        if (f.holeSink < 10 || f.holeSink > 170) { error = "The countersink must be between 10 and 170 degrees"; return Manifold(); }
+        double slope = std::tan(f.holeSink * DEG2RAD / 2);
+        double h = (r2 - r) / slope;
+        m = m + Manifold::Cylinder(h + lift, r2 + lift * slope, r, seg).Translate({0, 0, -lift});
     }
-    m = m.Translate({c->pos.x, c->pos.y, 0});
+    Vector2 at = placed ? *placed : c->pos;
+    m = m.Translate({at.x, at.y, 0});
     // Drill against the sketch normal (into the face it sits on), unless flipped.
     if (!f.holeFlip) m = m.Mirror({0, 0, 1});
     const SketchPlane& p = sk.plane;
@@ -1579,6 +1616,13 @@ void rememberPicks(Document& doc, const BuildResult& r) {
         if (Feature* s = doc.find(id)) s->plane = plane;
     for (auto& [id, picks] : r.picks)
         if (Feature* f = doc.find(id)) f->edges = picks;
+    for (auto& [id, at] : r.holeAt) {  // the circle of a hole that is placed from edges
+        const Feature* f = doc.find(id);
+        Feature* sk = f ? doc.find(f->sketchId) : nullptr;
+        if (!sk) continue;
+        for (Shape& s : sk->shapes)
+            if (s.id == f->shapeId && !s.exprs.count("x") && !s.exprs.count("y")) s.pos = at;
+    }
     for (int k = 0; k < 2; k++)
         for (auto& [id, off] : r.snapNow[k])
             if (Feature* f = doc.find(id)) f->snaps[k].off = off;
@@ -2050,6 +2094,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     for (auto& [mark, feature] : was.importMarks) if (feature == id) r.importMarks[mark] = feature;
                     if (auto s = was.picks.find(id); s != was.picks.end()) r.picks.insert(*s);
                     if (auto s = was.foundEdges.find(id); s != was.foundEdges.end()) r.foundEdges.insert(*s);
+                    if (auto s = was.movePivot.find(id); s != was.movePivot.end()) r.movePivot.insert(*s);
+                    if (auto s = was.holeAt.find(id); s != was.holeAt.end()) r.holeAt.insert(*s);
                     if (was.timedOut.count(id)) r.timedOut.insert(id);
                     if (auto s = was.lostEdges.find(id); s != was.lostEdges.end()) r.lostEdges.insert(*s);
                 }
@@ -2598,8 +2644,17 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         if (f.type == FeatureType::Move) {
             double a = std::fmod(f.angle, 360.0);
+            vec3 pivot = f.pivotKind == 2 ? vec3(f.pivot.x, f.pivot.y, f.pivot.z) : vec3(0, 0, 0);
+            if (f.pivotKind == 1) {
+                manifold::Box box;
+                for (int b : f.moveBodies.empty() ? std::vector<int>{partId} : f.moveBodies)
+                    if (!blank(b)) box = box.Union(bodies[b].BoundingBox());
+                if (box.IsFinite()) pivot = box.Center();
+                r.movePivot[f.id] = {(float)pivot.x, (float)pivot.y, (float)pivot.z};
+            }
             auto shifted = [&](Manifold m) {
                 if (std::fabs(a) > 1e-9) m = m.Rotate(f.moveAxis == 0 ? a : 0, f.moveAxis == 1 ? a : 0, f.moveAxis == 2 ? a : 0);
+                if (f.turn.x || f.turn.y || f.turn.z) m = m.Translate(-pivot).Rotate(f.turn.x, f.turn.y, f.turn.z).Translate(pivot);
                 return m.Translate({f.move.x, f.move.y, f.move.z});
             };
             if (!f.moveBodies.empty()) {  // several together
@@ -2608,6 +2663,15 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (!blank(b)) moving.insert(b);
                 if (moving.empty()) { r.errors[i] = "The bodies it moves are gone"; continue; }
                 mat3x4 by = refs::transformOf(shifted);
+                if (!f.copyBodies.empty()) {
+                    for (size_t k = 0; k < f.moveBodies.size() && k < f.copyBodies.size(); k++) {
+                        int from = f.moveBodies[k], to = f.copyBodies[k];
+                        if (!moving.count(from) || to == from) continue;
+                        addTo(to, shifted(bodies[from]));
+                        track.copyTo(from, to, by);
+                    }
+                    continue;
+                }
                 carryJoints(i, moving, by);
                 for (int b : moving) {
                     bodies[b] = shifted(bodies[b]);
@@ -2760,7 +2824,34 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             } else if (f.type == FeatureType::Rib) {
                 solid = makeRib(f, doc.features[si], part, error);
             } else {
-                solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], error)
+                Vector2 at{};
+                const bool placed = f.type == FeatureType::Hole && !f.edges.empty();
+                if (placed) {
+                    for (const Shape& s : doc.features[si].shapes) if (s.id == f.shapeId) at = s.pos;
+                    std::vector<EdgeRef> stored, now, lost;
+                    for (size_t k = 0; k < f.edges.size() && k < 2; k++) {
+                        refs::EdgeResult hit;
+                        for (auto& [id, b] : bodies) {  // a hole through every body: any of them can have the edge
+                            if ((f.body != 0 && id != partId) || blank(id)) continue;
+                            hit = track.findEdges({f.edges[k]}, id, b);
+                            if (!hit.found.empty()) break;
+                        }
+                        stored.push_back(hit.found.empty() || hit.stored.empty() ? f.edges[k] : hit.stored[0]);
+                        if (hit.found.empty()) lost.push_back(f.edges[k]);
+                        else now.push_back(hit.found[0]);
+                    }
+                    r.picks[f.id] = stored;
+                    r.foundEdges[f.id] = now;
+                    if (!lost.empty()) {
+                        r.lostEdges[f.id] = lost;
+                        r.errors[i] = "An edge it is measured from is gone (" + track.reason(lost[0]) + "). Edit it and pick another edge";
+                        continue;
+                    }
+                    const float off[2] = {f.holeOff1, f.holeOff2};
+                    if (!holeFromEdges(now, off, doc.features[si].plane, at, error)) { r.errors[i] = error; continue; }
+                    r.holeAt[f.id] = at;
+                }
+                solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], placed ? &at : nullptr, error)
                       : f.type == FeatureType::Coil ? makeCoil(f, doc.features[si], error)
                                                     : makeSolid(f, doc.features[si], error);
             }
@@ -2788,6 +2879,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         rememberPicks(after, r);
         for (auto& [id, plane] : r.sketchPlanes) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         for (auto& [id, picks] : r.picks) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
+        for (auto& [id, at] : r.holeAt)
+            if (const Feature* h = after.find(id)) if (int k = after.indexOf(h->sketchId); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         for (auto& [id, hinge] : r.jointHinges) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         run.solids = solids;
         run.result = r;

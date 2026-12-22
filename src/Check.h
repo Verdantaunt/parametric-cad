@@ -10,3 +10,4 @@ int runCheck(int argc, char** argv);
 int checkSpeed();     // the shortcuts for large designs, broken files (CheckSpeed.cpp)
 int checkAssembly();  // components, joints between them, collisions (CheckAssembly.cpp)
 int checkFaceRefs();  // features follow the part (CheckRefs.cpp): how many checks failed
+int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)
