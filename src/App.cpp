@@ -71,7 +71,7 @@ void main() {
 }
 )";
 
-static void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
+void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
     part = PartMesh{};
     if (tris.empty()) return;
     Mesh mesh{};
@@ -126,7 +126,7 @@ App::App(int argc, char** argv) {
     int themeArg = -1, editArg = 0, viewArg = -1, shapeArg = 0;
     bool camArg = false;
     float camYaw = 0, camPitch = 0, camZoom = 1;
-    std::string openPath;
+    std::string openPath, libraryArg;
     std::vector<int> renderArgs;
     std::vector<float> lightArgs;
     std::vector<std::pair<int, int>> materialArgs;
@@ -194,6 +194,9 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) m_scriptTrace = argv[++i];
         else if (!std::strcmp(argv[i], "--canvas") && i + 1 < argc) m_scriptCanvas = argv[++i];
         else if (!std::strcmp(argv[i], "--autosave")) forceAutosave = true;  // testing
+        else if (!std::strcmp(argv[i], "--library") && i + 1 < argc) libraryArg = argv[++i];  // tests: another library folder
+        else if (!std::strcmp(argv[i], "--home") && i + 1 < argc) m_startPage = argv[++i];    // screenshots: home, models, examples, deleted, data, save or a project's name
+        else if (!std::strcmp(argv[i], "--doc") && i + 1 < argc) m_startDoc = argv[++i];      // ... with this note or file open ("" = just the tab)
         else if (!std::strcmp(argv[i], "--fake-update") && i + 2 < argc) { fakeUpdate = std::atoi(argv[++i]); fakeTag = argv[++i]; }  // screenshots
         else if (argv[i][0] != '-') openPath = argv[i];  // double-clicked .pcad file
     }
@@ -247,13 +250,12 @@ App::App(int argc, char** argv) {
     m_clipOnLoc    = GetShaderLocation(m_shader, "clipOn");
     m_cutColorLoc  = GetShaderLocation(m_shader, "cutColor");
 
-    if (demoNo) { m_doc = makeDemo(demoNo); m_dirty = false; }
+    if (demoNo) { m_doc = makeDemo(demoNo); m_suggestName = demoName(demoNo); m_dirty = false; }
     if (!openPath.empty()) {
-        std::ifstream in(openPath, std::ios::binary);
-        std::stringstream ss;
-        ss << in.rdbuf();
-        std::string err;
-        if (loadDocument(ss.str(), m_doc, err)) {
+        std::string data, err;
+        if (!lib::readFile(openPath, data)) {
+            message("Could not open " + openPath);
+        } else if (loadDocument(data, m_doc, err)) {
             m_path = openPath;
             rememberRecent(openPath);
             std::string notes;
@@ -269,6 +271,9 @@ App::App(int argc, char** argv) {
             if (!line.empty() && m_recent.size() < 8) m_recent.push_back(line);
     }
     if (m_autosaveOn && openPath.empty() && !demoNo) recoverAutosave();
+    initLibrary(libraryArg);
+    // A normal start with nothing to open: the home screen
+    if (argc == 1 && m_showStart && !m_dirty) goHome();
     // Updates: tidy up after one, then (on a normal start) look for the next in the background
     m_updater.loadToken();
     if (upd::Updater::cleanUpAfterUpdate()) message(std::string("Updated to ") + upd::currentVersion() + ". See what's new in Settings > Updates.");
@@ -319,8 +324,9 @@ App::~App() {
 
 void App::run() {
     while (true) {
-        if (WindowShouldClose() || m_quitRequested) {
-            if (m_dirty && !m_quitRequested && askSaveChanges()) saveDocument(false);
+        if (WindowShouldClose()) guardUnsaved([this] { m_quitRequested = true; });
+        if (m_quitRequested) {
+            flushNote();
             clearAutosave();  // closed on purpose: nothing to recover next time
             break;
         }
@@ -383,7 +389,7 @@ void App::run() {
             std::printf("%s\n", m_message.c_str());
             if (m_screenshot.empty()) break;
         }
-        if (!m_screenshot.empty() && m_frame == 6) {
+        if (!m_screenshot.empty() && m_frame >= 6 && (m_previewJobs.empty() || m_frame > 600)) {
             TakeScreenshot(m_screenshot.c_str());
             break;
         }
@@ -470,6 +476,7 @@ void App::updateMotion(float dt) {
 }
 
 void App::message(const std::string& text) {
+    m_messageDone = false;
     m_message     = text;
     m_messageTime = GetTime();
 }
@@ -523,8 +530,8 @@ void App::stepUiScale(int dir) {
 void applyLayout() {
     kRibbonH  = 64;
     kToolbarH = kAppBarH + kTabH + kRibbonH;
-    kViewLeft = ui::theme.floatingBrowser ? 0 : kTimelineW;
-    kPanelLeft = kTimelineW;
+    kViewLeft = kDataW + (ui::theme.floatingBrowser ? 0 : kTimelineW);
+    kPanelLeft = kDataW + kTimelineW;
 }
 
 void App::setTheme(int index) {
@@ -562,6 +569,9 @@ void App::loadSettings() {
         else if (key == "material") m_material = std::clamp((int)v, 0, 3);
         else if (key == "infill") m_infill = std::clamp(v, 0.0f, 100.0f);
         else if (key == "versions") m_versionOnSave = v != 0;
+        else if (key == "datapanel") m_dataOpen = v != 0;
+        else if (key == "liblist") m_libList = v != 0;
+        else if (key == "libbyname") m_libByName = v != 0;
         else if (key == "updatecheck") m_updateCheckOnStart = v != 0;
     }
 }
@@ -579,6 +589,9 @@ void App::saveSettings() const {
         << "material " << m_material << "\n"
         << "infill " << m_infill << "\n"
         << "versions " << (m_versionOnSave ? 1 : 0) << "\n"
+        << "datapanel " << (m_dataOpen ? 1 : 0) << "\n"
+        << "liblist " << (m_libList ? 1 : 0) << "\n"
+        << "libbyname " << (m_libByName ? 1 : 0) << "\n"
         << "updatecheck " << (m_updateCheckOnStart ? 1 : 0) << "\n";
 }
 
@@ -614,7 +627,7 @@ bool App::browserHit(Vector2 m) const {
 }
 
 bool App::mouseInViewport() const {
-    if (m_drawingWs) return false;  // the sheet has its own mouse handling
+    if (m_drawingWs || m_home || m_modal != Modal::None) return false;  // the sheet has its own mouse handling
     if (renderPanelHit()) return false;
     Vector2 m = GetMousePosition();
     if (!(m.x > kViewLeft && m.x < ui::screenWi() && m.y > kToolbarH && m.y < ui::screenHi() - kStatusH)) return false;
@@ -650,12 +663,10 @@ float App::typed(int field, bool& has) const {
     return (float)std::atof(s.c_str());
 }
 
+std::string App::designName() const { return m_path.empty() ? "Untitled" : lib::stem(m_path); }
+
 void App::updateTitle() {
-    std::string name = "Untitled";
-    if (!m_path.empty()) {
-        size_t slash = m_path.find_last_of("/\\");
-        name = slash == std::string::npos ? m_path : m_path.substr(slash + 1);
-    }
+    std::string name = designName();
     std::string ver = upd::currentVersion();
     if (!ver.empty() && ver[0] >= '0' && ver[0] <= '9') ver = "v" + ver;
     std::string title = "ParametricCAD " + ver + " - " + name + (m_dirty ? " *" : "");
@@ -862,14 +873,15 @@ void App::redo() {
 void App::newDocument() {
     beginChange();  // so Ctrl+Z brings the old one back
     m_doc = Document{};
-    m_startClosed = false;
+    m_suggestName.clear();
+    m_home = false;
     m_rollback = -1;
     m_path.clear();
     m_dirty = false;
     enterModel();
     rebuild();
     updateTitle();
-    message("New project (Ctrl+Z brings the old one back)");
+    message("New design");
 }
 
 void App::rememberRecent(const std::string& path) {
@@ -890,6 +902,7 @@ void App::clearRecent() {
 void App::openExample(int n) {
     beginChange();  // Ctrl+Z brings back what was open before
     m_doc = makeDemo(n);
+    m_suggestName = demoName(n);
     m_rollback = -1;
     m_path.clear();
     m_dirty = false;
@@ -901,27 +914,31 @@ void App::openExample(int n) {
     rebuild();
     fitView();
     updateTitle();
-    message(std::string("Example: ") + demoName(n) + "  (Ctrl+Z goes back to what you had)");
+    m_home = false;
+    message(std::string("Example: ") + demoName(n) + ".  Ctrl+S keeps your own copy.");
 }
 
 void App::openDocument() {
     std::string path = openFileDialog("ParametricCAD project", "pcad");
     if (path.empty()) return;
-    openPath(path);
+    requestOpen(path);
 }
 
 void App::openPath(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    std::string data;
+    if (!lib::readFile(path, data)) {
         message("Could not open " + path);
         m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), path), m_recent.end());  // gone: forget it
         return;
     }
-    std::stringstream ss;
-    ss << in.rdbuf();
     Document d;
     std::string err;
-    if (!loadDocument(ss.str(), d, err)) { message(err); return; }
+    if (!loadDocument(data, d, err)) { message(err); return; }
+    m_home = false;
+    m_hiddenBodies.clear();
+    m_selBodies.clear();
+    m_bodyPanel = false;
+    openMotionStudy(false);
     m_undo.clear();
     m_redo.clear();
     m_doc  = d;
@@ -937,34 +954,47 @@ void App::openPath(const std::string& path) {
     fitView();
     updateTitle();
     rememberRecent(path);
-    if (!linkNotes.empty()) message("Opened " + path + ". Components: " + linkNotes);
-    else if (linked) { m_dirty = true; message("Opened " + path + " and updated " + std::to_string(linked) + (linked == 1 ? " component" : " components") + " whose file changed"); }
-    else message("Opened " + path);
+    std::string name = designName();
+    if (!linkNotes.empty()) message("Opened " + name + ". Components: " + linkNotes);
+    else if (linked) { m_dirty = true; message("Opened " + name + " and updated " + std::to_string(linked) + (linked == 1 ? " component" : " components") + " whose file changed"); }
+    else message("Opened " + name);
 }
 
 void App::saveDocument(bool saveAs) {
-    std::string path = m_path;
-    if (path.empty() || saveAs) path = saveFileDialog("ParametricCAD project", "pcad", "part.pcad");
-    if (path.empty()) return;
+    if (m_path.empty() || saveAs) {
+        if (m_path.empty() && m_doc.features.empty()) { message("Nothing to save yet"); return; }
+        openSaveBox(!m_path.empty());
+        return;
+    }
+    saveTo(m_path);
+}
+
+bool App::saveTo(const std::string& path) {
     for (Feature& f : m_doc.features)  // components: remember where they are from this file's folder
         if (f.type == FeatureType::Import && !f.linkPath.empty()) {
             std::string file = componentFile(f, m_path);
             if (fileStamp(file)) { f.linkPath = file; f.linkRel = componentRelPath(file, path); }
         }
-    std::ofstream out(path, std::ios::binary);
-    if (!out) { message("Could not save " + path); return; }
-    out << ::saveDocument(m_doc);
-    out.close();
+    if (!lib::writeFile(path, ::saveDocument(m_doc))) { message("Could not save " + path); return false; }
     m_path  = path;
     m_dirty = false;
     updateTitle();
     clearAutosave();
     rememberRecent(path);
-    message("Saved " + path);
-    if (m_versionOnSave && saveVersion(m_versionMsg, true)) {
-        m_versionMsg.clear();
-        message("Saved " + path + "  (version " + std::to_string(m_historyLog.size()) + " on " + m_historyBranch + ")");
+    messageDone(designName());
+    if (m_versionOnSave) {
+        bool made = saveVersion(m_versionMsg, true);
+        if (made) m_versionMsg.clear();
+        if (made || m_messageDone)  // (otherwise the message says why there is no version)
+            messageDone(designName() + ", version " + std::to_string(m_historyLog.size()) + (m_historyBranch == "main" ? "" : " on " + m_historyBranch));
     }
+    if (m_versionOnSave || m_lib.contains(path)) {
+        // a new preview picture, made before the next frame is drawn
+        forgetPreview(path);
+        m_previewJobs.push_back(path);
+    }
+    scanLibrary(true);
+    return true;
 }
 
 static std::string autosavePath() { return std::string(GetApplicationDirectory()) + "autosave.pcad"; }
@@ -3618,6 +3648,12 @@ void App::handleShortcuts() {
     bool fieldFocused = m_focusField >= 0;
 
     if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();  // fullscreen on/off
+    if (m_modal != Modal::None) {
+        if (IsKeyPressed(KEY_ESCAPE)) closeModal();
+        else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) confirmModal();
+        return;
+    }
+    if (m_home) { homeKeys(ctrl, shift); return; }
     if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
     if (commandKeys()) return;  // the search box takes the keyboard while it's open
     if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; m_historyOpen = false; return; }
@@ -3627,8 +3663,7 @@ void App::handleShortcuts() {
         bool enterKey = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
         if (fieldFocused && enterKey && m_focusField == 855) {
             m_focusField = -1;
-            std::ofstream out(m_path, std::ios::binary);
-            if (!m_path.empty() && out) { out << ::saveDocument(m_doc); out.close(); m_dirty = false; updateTitle(); }
+            if (!m_path.empty() && lib::writeFile(m_path, ::saveDocument(m_doc))) { m_dirty = false; updateTitle(); }
             if (saveVersion(m_versionMsg, false)) m_versionMsg.clear();
             return;
         }
@@ -3657,7 +3692,8 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_Y)) redo();
         if (IsKeyPressed(KEY_S)) saveDocument(shift);
         if (IsKeyPressed(KEY_O)) openDocument();
-        if (IsKeyPressed(KEY_N)) newDocument();
+        if (IsKeyPressed(KEY_N)) requestNew();
+        if (IsKeyPressed(KEY_P)) toggleDataPanel();
         if (IsKeyPressed(KEY_E)) openExportDialog(0);
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Model) runContextPick(5032);
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Sketch) runContextPick(5047);
@@ -3785,6 +3821,11 @@ void App::handleShortcuts() {
 
 void App::frame() {
     ui::updateScale();  // window may have been resized, maximized or moved to another monitor
+    runLater();
+    takeDroppedFiles();
+    kDataW = m_dataOpen && !m_home && !m_drawingWs && !m_renderWs ? 330 : 0;
+    applyLayout();
+    ui::setViewShift(kDataW / 2.0f);
     m_chars.clear();
     for (int ch = GetCharPressed(); ch != 0; ch = GetCharPressed()) m_chars.push_back(ch);
     m_mouseUsed = false;
@@ -3794,6 +3835,11 @@ void App::frame() {
     if (m_mode == Mode::EditFeature && !m_doc.find(m_featureId)) enterModel();
     if (m_selectedFeature >= 0 && !m_doc.find(m_selectedFeature)) m_selectedFeature = -1;
 
+    if (m_home) {  // the design waits behind the home screen
+        handleShortcuts();
+        draw();
+        return;
+    }
     updateMotion(GetFrameTime());
     if (m_mode != Mode::EditFeature) checkComponents(false);  // a linked part's file changed?
 
@@ -3937,7 +3983,7 @@ void App::frame() {
             }
         }
     }
-    if (m_drawingWs) drawingInput();
+    if (m_drawingWs && m_modal == Modal::None) drawingInput();
     // (read before draw(): EndDrawing() inside it polls the next frame's input)
     bool leftPressed = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     draw();
@@ -3964,10 +4010,8 @@ void App::updateUpdater() {
 
 void App::restartForUpdate() {
     if (m_updater.state() != upd::State::Ready) return;
-    if (m_dirty && askSaveChanges()) {
-        saveDocument(false);
-        if (m_dirty) return;  // saving was cancelled or went wrong: stay
-    }
-    if (m_updater.installAndRestart(m_path)) m_quitRequested = true;
-    else message("Update: " + m_updater.error());
+    guardUnsaved([this] {
+        if (m_updater.installAndRestart(m_path)) m_quitRequested = true;
+        else message("Update: " + m_updater.error());
+    });
 }

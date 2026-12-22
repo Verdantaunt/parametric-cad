@@ -4,6 +4,27 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: home screen, projects and notes
+
+Your models now live **in the program**: a home screen with pictures of all of them, projects that hold several
+models and their documentation, and a `Ctrl+S` that just saves.
+
+- **Ctrl+S saves at once.** The first time you give the model a name and pick a project. After that every `Ctrl+S`
+  saves the newest version, with no window in the way. `Ctrl+Shift+S` saves a copy.
+- **Home** (the house tab): the last models you worked on, your projects, and models without a project, all with
+  pictures. Search, sort by date or name, show as pictures or a list. Double-click opens. Right-click to rename,
+  move, copy, delete, see versions, or insert the model into the one you have open.
+- **Projects.** Put models that belong together in a project. Drag a model onto a project to move it. Pick a model to
+  see its size, bodies, joints and versions, and which notes mention it. Double-click an old version to open it.
+- **Documentation** in every project: notes with headings, check lists, bold and italic, plus pictures, PDFs and other
+  files (drop them on the page). A note can show a model or its drawing, always the newest version. Notes save by themselves.
+- **Data panel** (the four squares top left, `Ctrl+P`): the models and documents of a project beside the 3D view.
+- **Deleted** keeps what you delete until you restore it or remove it for good.
+- The program asks before you lose unsaved work: when you open another model, start a new one, or close the window.
+- Everything is ordinary files in `Documents\ParametricCAD`: a project is a folder, a note is a Markdown file.
+  Files you already have somewhere else still open with `Ctrl+O`, and can be copied into the library with a right-click.
+- Rather start with an empty design? **Settings > Files > Start with**.
+
 ## v1.20.0
 
 A big one: a new flat look, a real sketch solver, stress study, a render workspace, linked components, variants and command search with an undo list. Also tested on Windows before it was published.

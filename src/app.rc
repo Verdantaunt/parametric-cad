@@ -1,2 +1,6 @@
 // Windows resources: the logo becomes the icon of ParametricCAD.exe (Explorer, taskbar, shortcuts).
 IDI_APP ICON "../assets/logo/logo.ico"
+#ifdef PCAD_MANIFEST
+// Text and file names are UTF-8 everywhere, so Norwegian letters in names work (Windows 10 1903 and newer).
+1 24 "app.manifest"
+#endif

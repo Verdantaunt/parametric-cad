@@ -60,6 +60,10 @@ add_executable(ParametricCAD
     src/AppSelect.cpp
     src/AppRules.cpp
     src/AppCommands.cpp
+    src/AppHome.cpp
+    src/AppNotes.cpp
+    src/Library.cpp
+    src/Note.cpp
     src/Components.cpp
     src/Document.cpp
     src/Modeler.cpp
@@ -90,14 +94,21 @@ add_executable(ParametricCAD
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
     ${CMAKE_BINARY_DIR}/gen/logo_png.cpp
 )
+# photos in a project's documentation are usually .jpg (raylib leaves that out unless asked)
+target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
 target_link_libraries(ParametricCAD PRIVATE raylib manifold::manifold nlohmann_json::nlohmann_json)
 # The release workflow passes the version (-DPCAD_VERSION=v1.2.3) so the updater knows what it is.
 set(PCAD_VERSION "dev" CACHE STRING "Version this build is released as")
 target_compile_definitions(ParametricCAD PRIVATE PCAD_VERSION="${PCAD_VERSION}")
 if(WIN32)
-    target_link_libraries(ParametricCAD PRIVATE comdlg32 winhttp)  # open/save dialogs, update downloads
+    target_link_libraries(ParametricCAD PRIVATE comdlg32 winhttp shell32 ole32 uuid)  # open/save dialogs, update downloads, the Documents folder
     enable_language(RC)
     target_sources(ParametricCAD PRIVATE src/app.rc)        # logo as the .exe icon in Explorer
+    if(MSVC)
+        target_sources(ParametricCAD PRIVATE src/app.manifest)  # Visual Studio merges it with its own
+    else()
+        set_source_files_properties(src/app.rc PROPERTIES COMPILE_DEFINITIONS PCAD_MANIFEST)
+    endif()
 endif()
 
 if(MSVC)

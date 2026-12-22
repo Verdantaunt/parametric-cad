@@ -16,8 +16,11 @@
 #include "Updater.h"
 #include "SketchSolver.h"
 #include "Components.h"
+#include "Library.h"
+#include "Note.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -33,6 +36,7 @@ constexpr int kStripH     = 40;   // timeline strip at the bottom
 constexpr int kStatusBarH = 24;
 constexpr int kStatusH    = kStripH + kStatusBarH;
 constexpr int kTimelineW  = 250;  // browser width
+inline int    kDataW      = 0;    // width of the data panel when it is open (it pushes everything else right)
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 inline int    kPanelLeft  = 0;    // where small panels start: right of the browser, docked or floating
 constexpr int kPanelW     = 300;  // floating dialog
@@ -56,6 +60,10 @@ struct PartMesh {
     Model model{};
     bool  loaded = false;
 };
+
+inline Color quiet() { return ColorLerp(ui::col::faint, ui::col::subtle, 0.55f); }  // small print that must still be readable
+std::string whenShort(int64_t time);  // "5 min ago", "yesterday", "14 Dec" (AppHome.cpp)
+void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader);
 
 enum class Mode {
     Model,        // looking at the part, timeline on the left
@@ -110,7 +118,14 @@ private:
     void openExample(int n);                  // a built-in example part, as a new unsaved design
     void rememberRecent(const std::string& path);
     std::vector<std::string> m_recent;        // last opened / saved files, newest first (recent.txt next to the exe)
-    void saveDocument(bool saveAs);
+    void saveDocument(bool saveAs);           // Ctrl+S: straight to the file; a new design asks for a name first
+    bool saveTo(const std::string& path);
+    // Something is about to replace the open design: ask about unsaved work first, then do it.
+    void guardUnsaved(std::function<void()> then);
+    void requestNew()                         { guardUnsaved([this] { newDocument(); }); }
+    void requestOpen(const std::string& path);
+    void requestExample(int n)                { guardUnsaved([this, n] { openExample(n); }); }
+    std::string designName() const;           // "Robot arm", or "Untitled"
     void exportStl();
     void exportStlPerBody(const std::string& path = "");
     void exportVariants(const std::string& path = "");   // one STL per design-table variant
@@ -206,7 +221,7 @@ private:
     // ---- immediate-mode widgets (AppDraw.cpp) ----
     bool button(Rectangle r, const char* label, bool active = false, bool enabled = true);
     bool numberField(int id, Rectangle r, float& value);
-    bool textField(int id, Rectangle r, std::string& value);
+    bool textField(int id, Rectangle r, std::string& value, float indent = 0);
     bool panelTextField(int id, const char* label, std::string& value);
     void offsetSelectedShape();
     void polylineConstraints(Shape& s);
@@ -396,7 +411,7 @@ private:
     int             m_settingsTab = 0;
     bool            m_autosaveAllowed = false; // a normal start (not a test run)
     int             m_autosaveMinutes = 1;     // 0 = off
-    bool            m_showStart = true;        // the start panel on an empty design
+    bool            m_showStart = true;        // start on the home screen (otherwise: an empty design)
     // Updates from GitHub releases (Settings > Updates, and a button in the app bar when one is out)
     upd::Updater    m_updater;
     bool            m_updateCheckOnStart = true;  // look for a new version on a normal start
@@ -433,8 +448,6 @@ private:
     void            createBranch(std::string name, std::string from);
     bool            m_newPipe = false;        // the sweep being started is a round pipe (one pick: the path)
     bool            m_loftAdding = false;     // editing a loft: the next click picks one more shape
-    bool            m_startClosed = false;    // the start panel on an empty design was closed
-    void            drawStartPanel();
     void            exportPrintLayout(const std::string& given = "");  // all bodies on the ground, side by side, one STL
     void            drawKeysPanel();
     int             m_material = 0;           // PLA, PETG, ABS, TPU
@@ -711,8 +724,153 @@ private:
     void            drawSheetPickPanel(float x);
     bool            drawSheetDialog(Feature* f);
 
+    // ---- library: home screen, data panel, projects (AppHome.cpp) ----
+    enum class Page { Home, Models, Examples, Project, Trash };
+    enum class Modal { None, Save, Unsaved, Name, Confirm };
+    lib::Library    m_lib;
+    double          m_libScanned = -100;       // when the folders were read last
+    bool            m_home = false;            // the home screen is showing (the design stays open behind it)
+    bool            m_dataOpen = false;        // the data panel beside the 3D view
+    Page            m_page = Page::Home;
+    std::string     m_project;                 // the project on the home screen ...
+    bool            m_projectDocs = false;     // ... and its DOCUMENTATION tab
+    std::string     m_dataProject;             // the project in the data panel ("" = models without one)
+    std::string     m_libSel;                  // path of the picked model
+    std::string     m_libQuery, m_dataQuery;   // search boxes
+    bool            m_libList = false;         // rows instead of pictures
+    bool            m_libByName = false;       // sorted by name instead of newest first
+    float           m_libScroll = 0, m_libContentH = 0, m_navScroll = 0, m_navContentH = 0;
+    float           m_dataScroll = 0, m_dataContentH = 0, m_detailScroll = 0, m_detailContentH = 0;
+    std::string     m_dragModel;               // a model being dragged to a project
+    Vector2         m_dragStart{};
+    bool            m_dragLive = false;
+    std::string     m_lastClickPath;           // double click on a model
+    double          m_lastClickAt = -10;
+    std::vector<Rectangle> m_clips;            // nested scrolling areas: only what shows can be clicked
+    std::vector<std::function<void()>> m_later;        // done at the start of the next frame, not while drawing lists
+    std::vector<std::function<void()>> m_menuActions;  // what the rows of menu 96 do (picks 7000+)
+    float           m_menuY = 0;               // menu 96: where it opens
+    void            later(std::function<void()> f) { m_later.push_back(std::move(f)); }
+    void            runLater();
+    void            initLibrary(const std::string& root);
+    void            scanLibrary(bool now = false);
+    void            focusSearch();
+    std::string     noteText(const std::string& path, int64_t time);  // cached, for searching
+    std::map<std::string, std::pair<int64_t, std::string>> m_noteTexts;
+    std::vector<lib::Doc> docsAbout(const lib::Model& m);  // the notes that show or name it
+    void            openModel(const std::string& path);  // also "demo:33", an example
+    void            newModelIn(const std::string& project);
+    void            newProject(std::function<void(const std::string&)> then = nullptr);
+    void            moveMenu(const lib::Model& m, float x, float y);
+    void            renameModel(const lib::Model& m);
+    void            deleteModel(const lib::Model& m);
+    void            goHome(Page page = Page::Home, const std::string& project = "", bool docs = false);
+    void            leaveHome();
+    void            toggleDataPanel();
+    std::string     openProject() const;       // the project the open design is in
+    // Rename, move, delete...: runs it, then lets the open design, its links and the lists follow
+    bool            changeLibrary(const std::function<bool(lib::Moved&, std::string&)>& op);
+    void            insertFromLibrary(const std::string& path);
+    void            takeDroppedFiles();
+    void            homeKeys(bool ctrl, bool shift);
+    void            drawHome();
+    void            drawNav(Rectangle r);
+    void            drawModelPages(Rectangle r);
+    void            drawModelDetails(Rectangle r, const lib::Model& m);
+    void            drawDataPanel();
+    void            drawMessage();
+    void            modelMenu(const lib::Model& m);
+    void            docMenu(const lib::Doc& d);
+    void            projectMenu(const std::string& name);
+    void            addAction(ui::Icon icon, const std::string& label, std::function<void()> f, bool enabled = true, const std::string& shortcut = "", bool active = false);
+    void            openActions(float x, float y);  // show the rows added with addAction (after clearing m_menuItems)
+    void            clearActions();
+    bool            hot(Rectangle r) const;    // the mouse is on it and nothing lies over it
+    bool            clicked(Rectangle r);
+    void            pushClip(Rectangle r);
+    void            popClip();
+    bool            homeButton(int id, Rectangle r, ui::Icon icon, const char* tip, bool active = false, bool enabled = true);
+    void            searchField(int id, Rectangle r, std::string& value, const char* hint);
+    float           scrollArea(Rectangle r, float& scroll, float contentH);  // wheel + scroll bar; returns the offset
+    bool            modelCard(const lib::Model& m, Rectangle r, const std::string& sub);
+    void            modelRow(const lib::Model& m, Rectangle r, bool wide);
+    void            modelInput(const lib::Model& m, Rectangle r);
+    std::vector<lib::Model> sortedModels(std::vector<lib::Model> v) const;
+    int             versionCount(const std::string& path) { return (int)versionsOf(path).size(); }
+    struct Versions { std::string head; std::vector<vc::Commit> log; double checked = -200; };
+    std::map<std::string, Versions> m_versionCache;  // by path
+    const std::vector<vc::Commit>& versionsOf(const std::string& path);
+
+    // Preview pictures of models and drawings
+    struct Preview { Texture2D model{}, drawing{}; lib::Info info; int64_t time = 0; bool ready = false, asked = false; };
+    std::map<std::string, Preview> m_previews;  // by path ("demo:33" for an example)
+    std::vector<std::string> m_previewJobs;     // to be made, one per frame, before the window is drawn
+    int             m_previewLoads = 0;         // read from disk this frame (a few at a time)
+    const Preview&  preview(const std::string& path, int64_t time);
+    void            runPreviewJob();
+    void            forgetPreview(const std::string& path);
+    void            drawPreview(const std::string& path, int64_t time, Rectangle r);
+    static void     drawCover(Texture2D t, Rectangle r);  // fitted into r
+    Image           renderModel(const Document& doc, const BuildResult& b, int w, int h);
+    Image           renderDrawing(const Document& doc, const BuildResult& b, const std::string& title, int w);
+
+    // Questions in the middle of the window; nothing else works until they are answered
+    Modal           m_modal = Modal::None;
+    std::string     m_suggestName;             // for the save box: the name of the example this came from
+    std::string     m_saveName, m_saveProject, m_saveNewProject, m_modalError;
+    bool            m_saveNaming = false, m_saveList = false, m_saveCopy = false;
+    float           m_saveScroll = 0;
+    std::function<void()> m_afterSave;
+    Texture2D       m_savePicture{};           // the design as it looks now, in the save box
+    std::string     m_modalTitle, m_modalText, m_modalButton, m_modalValue;
+    std::function<std::string(const std::string&)> m_modalName;  // gives back what is wrong, or ""
+    std::function<void()> m_modalDo;
+    void            openSaveBox(bool copy);
+    void            askName(const std::string& title, const std::string& value, std::function<std::string(const std::string&)> f);
+    void            askConfirm(const std::string& title, const std::string& text, const std::string& button, std::function<void()> f);
+    void            closeModal();
+    void            confirmModal();            // Enter, or the blue button
+    void            drawModal();
+    void            focusField(int id, const std::string& value);
+
+    // ---- documentation of a project (AppNotes.cpp) ----
+    std::string     m_docSel;                  // path of the note or file being shown, or "drawing:<model path>"
+    std::string     m_notePath;                // the note in the editor
+    std::string     m_noteSaved;               // what is in its file
+    note::Editor    m_note;
+    bool            m_noteFocus = false, m_noteDragging = false, m_noteFollow = false;
+    double          m_noteChanged = -1;        // unsaved typing since then (-1 = none)
+    void            reloadNote();              // the file was changed by something else
+    void            addFiles(const std::string& project, const std::vector<std::string>& files);
+    void            drawFileView(Rectangle r, const lib::Doc& d);
+    void            drawDrawingView(Rectangle r, const lib::Model& m);
+    std::string     sheetText(const std::string& modelPath, int64_t time);  // "A4, 1:5"
+    std::map<std::string, std::pair<int64_t, std::string>> m_sheetTexts;
+    float           m_noteScroll = 0, m_noteH = 0, m_noteGoalX = -1, m_docScroll = 0, m_docContentH = 0;
+    struct NoteRow { int line = 0, from = 0, to = 0; float x = 0, y = 0, h = 0; int size = 16; bool bold = false; };
+    std::vector<NoteRow> m_noteRows;           // the wrapped lines as laid out last
+    std::map<int, Rectangle> m_noteEmbeds;     // line -> where its card is
+    struct Picture { Texture2D tex{}; int64_t time = 0; bool failed = false; };
+    std::map<std::string, Picture> m_pictures;
+    void            openDoc(const std::string& path);
+    void            flushNote();               // write the note if it changed
+    void            noteEdited();
+    void            newNote(const std::string& project);
+    void            noteKeys(bool ctrl, bool shift);
+    void            drawDocsPage(Rectangle r);
+    void            drawNoteEditor(Rectangle r, const lib::Project& p);
+    void            layoutNote(float x, float w);
+    note::Pos       noteHit(Vector2 m) const;
+    float           noteCharX(const NoteRow& row, int ch) const;
+    const Texture2D* picture(const std::string& path, int64_t time);
+    void            openDrawingOf(const std::string& modelPath);
+
     std::string m_message;
     double      m_messageTime = -100;
+    bool        m_messageDone = false;  // with a green tick: something was saved
+    void        messageDone(const std::string& text) { message(text); m_messageDone = true; }
+    std::string m_startPage;            // screenshots: --home and friends
+    std::string m_startDoc;
     int         m_frame = 0;
     std::string m_screenshot;
     std::string m_picturePending;  // a picture to render at the start of the next frame

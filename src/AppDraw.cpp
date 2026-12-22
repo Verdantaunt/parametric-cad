@@ -152,7 +152,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
     return changed;
 }
 
-bool App::textField(int id, Rectangle r, std::string& value) {
+bool App::textField(int id, Rectangle r, std::string& value, float indent) {
     Vector2 m = GetMousePosition();
     bool hover = CheckCollisionPointRec(m, r);
     bool changed = false;
@@ -192,12 +192,12 @@ bool App::textField(int id, Rectangle r, std::string& value) {
     std::string shown = focused ? m_fieldBuf : value;
     if (focused && m_fieldFresh) {
         float tw = textWidth(shown, 14);
-        DrawRectangle((int)r.x + 5, (int)r.y + 4, (int)tw + 4, (int)r.height - 8, col::fieldSelect);
+        DrawRectangle((int)(r.x + indent) + 5, (int)r.y + 4, (int)tw + 4, (int)r.height - 8, col::fieldSelect);
     }
-    text(shown, r.x + 7, r.y + (r.height - 14) / 2 - 1, 14, col::text);
+    text(shown, r.x + indent + 7, r.y + (r.height - 14) / 2 - 1, 14, col::text);
     if (focused && !m_fieldFresh && std::fmod(GetTime(), 1.0) < 0.5) {
         float tw = textWidth(shown, 14);
-        DrawLine((int)(r.x + 9 + tw), (int)r.y + 5, (int)(r.x + 9 + tw), (int)(r.y + r.height - 5), col::text);
+        DrawLine((int)(r.x + indent + 9 + tw), (int)r.y + 5, (int)(r.x + indent + 9 + tw), (int)(r.y + r.height - 5), col::text);
     }
     return changed;
 }
@@ -825,7 +825,7 @@ void App::drawKeysPanel() {
         {"K", "New sketch"}, {"E", "Extrude"}, {"V", "Revolve"}, {"H", "Hole"}, {"Q", "Press pull face"},
         {"A", "Pattern"}, {"I", "Mirror"}, {"M", "Measure"}, {"F", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
-        {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save as)"}, {"Ctrl+O / Ctrl+N", "Open / new"},
+        {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new"}, {"Ctrl+P", "Data panel (saved models)"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
         {"Ctrl+K", "Search commands"}, {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
@@ -945,7 +945,7 @@ void App::drawSettingsPanel() {
         }
         p = choice("Versions", {"Every save", "Only by hand"}, m_versionOnSave ? 0 : 1, 230);
         if (p >= 0) { m_versionOnSave = p == 0; saveSettings(); }
-        p = choice("Start panel", {"Show", "Hide"}, m_showStart ? 0 : 1);
+        p = choice("Start with", {"Home screen", "New design"}, m_showStart ? 0 : 1, 230);
         if (p >= 0) { m_showStart = p == 0; saveSettings(); }
         label("Recent files");
         std::string lbl = "Clear the list (" + std::to_string(m_recent.size()) + ")";
@@ -1072,48 +1072,6 @@ void App::drawUpdatesPage(float x, float cx, float cy, float cw, float rowH) {
     } else {
         uiDrawText("New versions come from the Releases page on GitHub. Your designs and settings", (int)x + 20, (int)cy, 13, kSubtle);
         uiDrawText("stay as they are; the old program is swapped for the new one and restarted.", (int)x + 20, (int)cy + 18, 13, kSubtle);
-    }
-}
-
-// On an empty design: ways to begin (sketch, open, recent files, examples). Goes away once there is a feature.
-void App::drawStartPanel() {
-    if (!m_showStart || m_startClosed || !m_doc.features.empty() || m_mode != Mode::Model || m_keysPanel || m_settingsOpen || m_historyOpen) return;
-    size_t nRecent = std::min<size_t>(m_recent.size(), 5);
-    const std::vector<int>& examples = listedDemos();
-    int rowsEx = ((int)examples.size() + 1) / 2;
-    float lh = 26, w = 640;
-    float h = 108 + (nRecent ? 30 + lh * nRecent : 0) + 30 + lh * rowsEx + 12;
-    float x = kViewLeft + (ui::screenW() - kViewLeft - w) / 2, y = (float)kToolbarH + 30;
-    Rectangle r = {x, y, w, h};
-    DrawRectangleRec(r, col::overlay);
-    DrawRectangleLinesEx(r, 1.0f, col::border);
-    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    uiDrawText("Start", (int)x + 10, (int)y + 9, 16, kText);
-    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) m_startClosed = true;
-    float by = y + 40;
-    if (button({x + 14, by, 190, 30}, "New sketch  (K)")) { m_startClosed = true; startSketch(); }
-    if (button({x + 214, by, 190, 30}, "Open a file...  (Ctrl+O)")) openDocument();
-    if (button({x + 414, by, 210, 30}, "Keyboard shortcuts  (F1)")) m_keysPanel = true;
-    uiDrawText("Or start from a box, gear, hinge... in the CREATE drop-down list.", (int)x + 14, (int)by + 40, 15, kSubtle);
-    float cy = by + 68;
-    if (nRecent) {
-        uiDrawText("RECENT", (int)x + 14, (int)cy, 15, kSubtle);
-        cy += 24;
-        for (size_t k = 0; k < nRecent; k++) {
-            std::string path = m_recent[k];
-            size_t cut = path.find_last_of("/\\");
-            std::string name = cut == std::string::npos ? path : path.substr(cut + 1);
-            if (button({x + 14, cy, w - 28, lh - 4}, name.c_str())) { openPath(path); return; }
-            cy += lh;
-        }
-        cy += 6;
-    }
-    uiDrawText("EXAMPLES", (int)x + 14, (int)cy, 15, kSubtle);
-    cy += 24;
-    float cw = (w - 28 - 10) / 2;
-    for (size_t i = 0; i < examples.size(); i++) {
-        Rectangle b = {x + 14 + (i % 2) * (cw + 10), cy + (i / 2) * lh, cw, lh - 4};
-        if (button(b, demoName(examples[i]))) { openExample(examples[i]); return; }
     }
 }
 
@@ -1249,7 +1207,7 @@ void App::drawMotionStudyPanel() {
         if (button({x + 214, ty, 96, 26}, "Slider", false, two)) { openMotionStudy(false); startJoint(2); return; }
         ty += 34;
         uiDrawText("Or open a ready-made mechanism:", (int)x + 10, (int)ty + 5, 15, kSubtle);
-        if (button({x + 236, ty, 184, 26}, "Robot arm example")) { openExample(33); openMotionStudy(true); return; }
+        if (button({x + 236, ty, 184, 26}, "Robot arm example")) { guardUnsaved([this] { openExample(33); openMotionStudy(true); }); return; }
         return;
     }
     Rectangle cube = cubeRect();
@@ -1680,7 +1638,17 @@ void App::drawToolbar() {
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_mouseUsed = true; return true; }
         return false;
     };
-    if (quick(1, Icon::New, "New design  (Ctrl+N)")) newDocument();
+    {
+        // Data panel: the models of a project beside the 3D view
+        Rectangle r = {x, 0, 36, (float)kAppBarH - 1};
+        bool hover = CheckCollisionPointRec(mouse, r), on = m_dataOpen && !m_home;
+        if (on || hover) DrawRectangleRec(r, on ? col::accentSoft : col::appBarHover);
+        icon(Icon::Data, {r.x + 8, r.y + 8, 20, 20}, col::appBarText);
+        if (hover) setTip(17, r, "Data panel  (Ctrl+P)", "Your saved models and documentation,\nbeside the design you are working on.");
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; later([this] { toggleDataPanel(); }); }
+        x += 42;
+    }
+    if (quick(1, Icon::New, "New design  (Ctrl+N)")) requestNew();
     if (quick(2, Icon::Open, "Open  (Ctrl+O)")) openDocument();
     {
         // a small arrow next to Open: the recent files
@@ -1747,17 +1715,17 @@ void App::drawToolbar() {
     if (m_menuPick > 2000 && m_menuPick <= 2000 + kDemoCount) {
         int n = m_menuPick - 2000;
         m_menuPick = -1;
-        openExample(n);
+        requestExample(n);
     }
     if (m_menuPick >= 1000 && m_menuPick < 1000 + (int)m_recent.size()) {
         std::string p = m_recent[m_menuPick - 1000];
         m_menuPick = -1;
-        openPath(p);
+        requestOpen(p);
     }
-    if (quick(3, Icon::Save, "Save  (Ctrl+S)")) saveDocument(false);
+    if (quick(3, Icon::Save, "Save  (Ctrl+S)")) later([this] { saveDocument(false); });
     DrawLine((int)x + 3, 10, (int)x + 3, kAppBarH - 10, col::ribbonLine);
     x += 8;
-    if (quick(5, Icon::Undo, "Undo  (Ctrl+Z)", !m_undo.empty())) undo();
+    if (quick(5, Icon::Undo, "Undo  (Ctrl+Z)", !m_undo.empty() && !m_home)) undo();
     {
         // a small arrow next to Undo: the last steps by name, to jump back several at once
         Rectangle r = {x - 2, 5, 12, 26};
@@ -1772,31 +1740,57 @@ void App::drawToolbar() {
         }
         x += 12;
     }
-    if (quick(6, Icon::Redo, "Redo  (Ctrl+Y)", !m_redo.empty())) redo();
-    if (quick(14, Icon::Search, "Search commands  (Ctrl+K)\nType part of a tool's name and run it,\nwhatever tab its button is on.")) openCommandSearch(!m_cmdOpen);
+    if (quick(6, Icon::Redo, "Redo  (Ctrl+Y)", !m_redo.empty() && !m_home)) redo();
+    if (quick(14, Icon::Search, "Search commands  (Ctrl+K)\nType part of a tool's name and run it,\nwhatever tab its button is on.")) { m_home = false; openCommandSearch(!m_cmdOpen); }
     if (m_menuPick > 6000 && m_menuPick <= 6300) {  // undo list
         int steps = m_menuPick - 6000;
         m_menuPick = -1;
         undoSteps(steps);
     }
 
-    // Document tab, like a browser tab
-    {
-        std::string name = m_path.empty() ? "Untitled" : m_path.substr(m_path.find_last_of("/\\") + 1);
-        if (m_dirty) name += " *";
-        float tw = std::max(150.0f, textWidth(name, 13, Weight::Bold) + 56);
-        Rectangle tab = {x + 24, 6, tw, (float)kAppBarH - 6};
-        DrawRectangleRec(tab, col::ribbon);
-        DrawRectangle((int)tab.x, kAppBarH - 1, (int)tab.width, 1, col::ribbon);
-        icon(Icon::Body, {tab.x + 10, tab.y + 6, 18, 18}, col::subtle);
-        text(name, tab.x + 34, tab.y + 8, 13, col::text, Weight::Bold);
-    }
-
-    // Right side: theme switch and the version it is (v1.18.0, or "dev" for a home-made build)
+    // (the version, far right, decides how much room the tabs have)
     std::string ver = upd::currentVersion();
     if (!ver.empty() && ver[0] >= '0' && ver[0] <= '9') ver = "v" + ver;
     float verW = textWidth(ver, 12, Weight::Bold);
     float brandW = verW + 10;
+    // Tabs: the home screen and the open design
+    {
+        auto top = [&](Rectangle tab, bool on) {
+            bool hover = CheckCollisionPointRec(mouse, tab);
+            if (on || hover) DrawRectangleRec(tab, on ? col::ribbon : col::appBarHover);
+            if (on) {
+                DrawRectangle((int)tab.x, kAppBarH - 1, (int)tab.width, 1, col::ribbon);
+                DrawRectangle((int)tab.x, (int)tab.y, (int)tab.width, 2, col::accent);
+            }
+            bool click = hover && !on && !m_mouseUsed && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+            if (click) m_mouseUsed = true;
+            return std::make_pair(hover, click);
+        };
+        Rectangle home = {x + 16, 6, 46, (float)kAppBarH - 6};
+        auto [hh, hc] = top(home, m_home);
+        icon(Icon::Home, {home.x + 13, home.y + 5, 20, 20}, col::text);
+        if (hh) setTip(18, home, "Home", "Saved models, projects and documentation.");
+        if (hc) later([this] { goHome(m_page, m_project, m_projectDocs); });  // back to where you were
+        std::string name = designName();
+        float tw = std::min(std::max(150.0f, textWidth(name, 14, Weight::Bold) + 70), std::max(60.0f, W - brandW - 330 - (home.x + 48)));
+        Rectangle tab = {home.x + 48, 6, tw, (float)kAppBarH - 6};
+        auto [dh, dc] = top(tab, !m_home);
+        icon(Icon::Body, {tab.x + 11, tab.y + 6, 19, 19}, col::subtle);
+        while (name.size() > 3 && textWidth(name, 14, Weight::Bold) > tw - 58) {
+            name.resize(name.size() - (name.size() > 6 && name.compare(name.size() - 3, 3, "...") == 0 ? 3 : 0));
+            while ((name.back() & 0xC0) == 0x80) name.pop_back();  // never half a letter
+            name.pop_back();
+            name += "...";
+        }
+        text(name, tab.x + 37, tab.y + 8, 14, m_home ? col::subtle : col::text, Weight::Bold);
+        if (m_dirty) DrawRectangleRec({tab.x + 45 + textWidth(name, 14, Weight::Bold), tab.y + 11, 8, 8}, col::highlight);
+        static std::string s_tabTip;
+        s_tabTip = designName() + (m_dirty ? "  (not saved)" : "");
+        if (dh) setTip(19, tab, s_tabTip.c_str(), m_path.empty() ? "Ctrl+S saves it in your library." : m_path.c_str());
+        if (dc) later([this] { leaveHome(); });
+    }
+
+    // Right side: theme switch and the version it is (v1.18.0, or "dev" for a home-made build)
     {
         Rectangle vr = {(float)W - 14 - verW - 10, 9, verW + 10, 18};
         DrawRectangleRec(vr, col::appBarHover);
@@ -1911,6 +1905,8 @@ void App::drawToolbar() {
         if (hover) setTip(7, r, s_tip.c_str(), "Click to switch between light and dark");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_mouseUsed = true; cycleTheme(); }
     }
+
+    if (m_home) return;  // the home screen has no tools
 
     // ---- Toolbar: workspace menu on the left, tabs, then icon groups ----
     float ty = kAppBarH;
@@ -2449,7 +2445,7 @@ void App::drawTimeline() {
     int H = ui::screenHi();
     const bool floating = theme.floatingBrowser;
     // L/BW: left edge and width of the browser; it is either a docked column or a card over the 3D view.
-    const float L = floating ? 10.0f : 0.0f;
+    const float L = kDataW + (floating ? 10.0f : 0.0f);
     const float BW = floating ? 236.0f : (float)kTimelineW;
     float top = (float)kToolbarH + (floating ? 10 : 1), bottom = (float)H - kStatusH;
     const float headH = 28;
@@ -2457,9 +2453,9 @@ void App::drawTimeline() {
         float h = m_browserOpen ? std::min(m_browserH, bottom - top - 100) : headH;  // the axis triad stays free below it
         m_browserRect = {L, top, BW, h};
     } else {
-        m_browserRect = {0, top, BW, bottom - top};
-        DrawRectangle(0, (int)top, (int)BW, (int)(bottom - top), col::panel);
-        DrawLine((int)BW, (int)top, (int)BW, (int)bottom, col::border);
+        m_browserRect = {L, top, BW, bottom - top};
+        DrawRectangle((int)L, (int)top, (int)BW, (int)(bottom - top), col::panel);
+        DrawLine((int)(L + BW), (int)top, (int)(L + BW), (int)bottom, col::border);
     }
     {
         // Title bar; click it to fold the tree away
@@ -2537,7 +2533,7 @@ void App::drawTimeline() {
         return !folded;
     };
 
-    std::string docName = m_path.empty() ? "Untitled" : m_path.substr(m_path.find_last_of("/\\") + 1);
+    std::string docName = designName();
     header(0, docName, Icon::Body);
     bool originOpen = header(1, "Origin", Icon::Folder, true);
     const char* planeNames[3] = {"Top plane", "Front plane", "Right plane"};
@@ -2863,9 +2859,9 @@ void App::drawMenu() {
     const float rowH = 30, w = 250;
     float h = m_menuItems.size() * rowH + 8;
     Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 || m_menuOpen == 92 || m_menuOpen == 95 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
-    if (m_menuOpen == 93) {  // right-click menu: at the mouse, kept on screen
-        r.y = m_ctxPos.y;
-        if (r.y + h > ui::screenH() - 4) r.y = std::max((float)kToolbarH, ui::screenH() - 4 - h);
+    if (m_menuOpen == 93 || m_menuOpen == 96) {  // right-click menu: at the mouse, kept on screen
+        r.y = m_menuOpen == 96 ? m_menuY : m_ctxPos.y;
+        if (r.y + h > ui::screenH() - 4) r.y = std::max((float)(m_menuOpen == 96 ? kAppBarH : kToolbarH), ui::screenH() - 4 - h);
     }
     if (r.x + w > ui::screenWi() - 4) r.x = ui::screenWi() - 4 - w;
     m_menuRect = r;
@@ -2896,7 +2892,7 @@ void App::drawMenu() {
     }
     // A click anywhere else closes it (the toolbar handles clicks on its own titles).
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed && !CheckCollisionPointRec(m, r)) m_menuOpen = -1;
-    if (m_menuOpen == 93 && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !CheckCollisionPointRec(m, r)) m_menuOpen = -1;
+    if ((m_menuOpen == 93 || m_menuOpen == 96) && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !CheckCollisionPointRec(m, r)) m_menuOpen = -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -3382,8 +3378,7 @@ void App::drawPropertiesBody(float x) {
             if (panelButton("Open that design")) {
                 std::string w = where;
                 finishFeature(true);
-                if (m_dirty && askSaveChanges()) saveDocument(false);
-                openPath(w);
+                later([this, w] { requestOpen(w); });
                 return;
             }
             if (panelButton("Unlink (keep a copy)")) {
@@ -4509,13 +4504,7 @@ void App::drawStatus() {
         }
     }
 
-    if (GetTime() - m_messageTime < 4.0) {
-        float mw = textWidth(m_message, 15);
-        float cx = kViewLeft + (w - kViewLeft) / 2.0f;
-        Rectangle r = {cx - mw / 2.0f - 16, kToolbarH + 14.0f, mw + 32, 34};
-        box(r, 3, {16, 21, 28, 240});
-        textCentered(m_message, r, 15, WHITE);
-    }
+    drawMessage();
 }
 
 // The part as it is in view, twice the window's size, without panels, toolbars or the view cube:
@@ -4582,6 +4571,9 @@ void App::exportTurntable() {
 
 void App::draw() {
     m_tipId = -1;
+    runPreviewJob();
+    // While a question is open, everything under it is only a picture: the mouse is somewhere else.
+    if (m_modal != Modal::None) ui::hideMouse(true);
     // An open menu sits on top of everything, so it gets the click before the widgets under it.
     m_menuClickTaken = false;
     if (m_menuOpen >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), m_menuRect)) {
@@ -4605,6 +4597,10 @@ void App::draw() {
         if (renderPicture(path)) message("Saved picture " + path);
         else message("Could not write " + path);
     }
+    if (m_home) {
+        drawHome();
+        return;
+    }
     if (m_renderWs) {
         drawRenderWorkspace();
         return;
@@ -4623,6 +4619,7 @@ void App::draw() {
         drawCommandSearch();
         drawMenu();
         drawTooltip();
+        drawModal();
         EndDrawing();
         return;
     }
@@ -4637,6 +4634,7 @@ void App::draw() {
 
     const Feature* active = m_doc.find(m_sketchId);
     BeginMode3D(m_orbit.camera());
+    ui::beginShiftedView();
     if (m_mode == Mode::Sketch && active) drawGrid(active->plane, 200, true);
     else if (m_showGrid) drawGrid(topPlane(), 200, false);
 
@@ -4836,6 +4834,7 @@ void App::draw() {
                             DrawLine3D(sk->plane.to3D(o[i], 0.1f), sk->plane.to3D(o[(i + 1) % o.size()], 0.1f), kHighlight);
                     }
     EndMode3D();
+    ui::endShiftedView();
 
     // Overlays in screen space
     if (m_mode == Mode::Sketch && active && m_mouseOnPlane && mouseInViewport() && m_tool != SketchTool::Select) {
@@ -5035,11 +5034,11 @@ void App::draw() {
     drawMassPanel();
     drawColorPicker();
     drawToolbar();
+    drawDataPanel();
     drawTimeline();
     drawTimelineStrip();
     drawProperties();
     drawStatus();
-    drawStartPanel();
     drawBoxSelect();
     drawExportDialog();
     drawKeysPanel();
@@ -5048,5 +5047,6 @@ void App::draw() {
     drawCommandSearch();
     drawMenu();
     drawTooltip();
+    drawModal();
     EndDrawing();
 }

@@ -437,6 +437,64 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
         f.arrow(3.5f, 8, 3.5f, 3, f.blue(), 1.2f, 3.4f); f.arrow(3.5f, 10, 3.5f, 15, f.blue(), 1.2f, 3.4f);
         return true;
     case Icon::Finish: f.stroke({{3, 13}, {9.5f, 19.5f}, {21, 5}}, f.green(), 3.6f); return true;
+    // ---- the library: home screen, data panel, projects, notes ----
+    case Icon::Data:
+        for (int i = 0; i < 4; i++) f.fill({{3.0f + i % 2 * 10, 3.0f + i / 2 * 10}, {11.0f + i % 2 * 10, 3.0f + i / 2 * 10}, {11.0f + i % 2 * 10, 11.0f + i / 2 * 10}, {3.0f + i % 2 * 10, 11.0f + i / 2 * 10}}, i ? f.grey() : f.blue());
+        return true;
+    case Icon::ProjectFolder: case Icon::NewProject: {
+        float w = which == Icon::ProjectFolder ? 0 : 3;
+        f.fill({{2, 4}, {9.5f, 4}, {11.5f, 7}, {22 - w, 7}, {22 - w, 9}, {2, 9}}, f.blueSide());
+        f.fill({{2, 9}, {22 - w, 9}, {22 - w, 20 - w}, {2, 20 - w}}, f.blueTop());
+        if (w > 0) { f.stroke({{18, 12.5f}, {18, 23.5f}}, f.green(), 3.4f); f.stroke({{12.5f, 18}, {23.5f, 18}}, f.green(), 3.4f); }
+        return true; }
+    case Icon::NewModel:
+        f.box(2, 7, 11, 11, 4.5f, false); f.stroke({{18, 12.5f}, {18, 23.5f}}, f.green(), 3.4f); f.stroke({{12.5f, 18}, {23.5f, 18}}, f.green(), 3.4f); return true;
+    case Icon::Note: case Icon::NewNote: {
+        f.fill({{4, 1.5f}, {14, 1.5f}, {20, 7.5f}, {4, 7.5f}}, f.greyTop()); f.fill({{4, 7.5f}, {20, 7.5f}, {20, 22.5f}, {4, 22.5f}}, f.greyTop()); f.fill({{14, 1.5f}, {20, 7.5f}, {14, 7.5f}}, f.greySide());
+        for (int i = 0; i < 3; i++) f.stroke({{7, 11.0f + i * 3.6f}, {i == 2 ? 13.0f : 17.0f, 11.0f + i * 3.6f}}, f.greySide(), 1.5f);
+        if (which == Icon::NewNote) { f.stroke({{18, 12.5f}, {18, 23.5f}}, f.green(), 3.4f); f.stroke({{12.5f, 18}, {23.5f, 18}}, f.green(), 3.4f); }
+        return true; }
+    case Icon::Clip:
+        f.stroke({{17, 6}, {17, 16}}, ink, 1.8f); f.stroke(f.arcPts(12, 16, 5, 0, 180), ink, 1.8f); f.stroke({{7, 16}, {7, 6}}, ink, 1.8f);
+        f.stroke(f.arcPts(10.5f, 6, 3.5f, 180, 360), ink, 1.8f); f.stroke({{14, 6}, {14, 15}}, ink, 1.8f); f.stroke(f.arcPts(12, 15, 2, 0, 180), ink, 1.8f); f.stroke({{10, 15}, {10, 8}}, ink, 1.8f);
+        return true;
+    case Icon::List:
+        for (int i = 0; i < 3; i++) { f.square(4.5f, 5.0f + i * 7, i ? f.grey() : f.blue(), 2.2f); f.stroke({{9, 5.0f + i * 7}, {22, 5.0f + i * 7}}, f.grey(), 3.2f); }
+        return true;
+    case Icon::Bullets:
+        for (int i = 0; i < 3; i++) { f.dot(4.5f, 5.0f + i * 7, 2, f.blue()); f.stroke({{9.5f, 5.0f + i * 7}, {21, 5.0f + i * 7}}, ink, 1.8f); }
+        return true;
+    case Icon::Check:
+        f.stroke({{3, 3}, {21, 3}, {21, 21}, {3, 21}}, ink, 1.8f, true); f.stroke({{7, 12.5f}, {11, 16.5f}, {17.5f, 7.5f}}, f.green(), 2.8f); return true;
+    case Icon::Sort: f.arrow(7, 21, 7, 3, ink, 2.6f, 6.5f); f.arrow(17, 3, 17, 21, ink, 2.6f, 6.5f); return true;
+    case Icon::Star: {
+        Pts out;
+        for (int i = 0; i < 10; i++) { float q = i % 2 ? 4.4f : 11, a = (i * 36 - 90) * DEG2RAD; out.push_back({12 + q * std::cos(a), 12.8f + q * std::sin(a)}); }
+        for (int i = 0; i < 10; i++) f.fill({{12, 12.8f}, out[i], out[(i + 1) % 10]}, f.orange());
+        return true; }
+    case Icon::Bin:
+        f.fill({{3, 4}, {21, 4}, {21, 7}, {3, 7}}, f.grey()); f.fill({{9, 1.5f}, {15, 1.5f}, {15, 4}, {9, 4}}, f.grey());
+        f.fill({{5, 8.5f}, {19, 8.5f}, {18, 22.5f}, {6, 22.5f}}, f.greySide()); for (float x : {9.0f, 12.0f, 15.0f}) f.stroke({{x, 11}, {x, 20}}, f.edge(), 1); return true;
+    case Icon::Computer:
+        f.fill({{2, 3}, {22, 3}, {22, 17}, {2, 17}}, f.grey()); f.fill({{4, 5}, {20, 5}, {20, 15}, {4, 15}}, f.blue()); f.fill({{10, 17}, {14, 17}, {17, 21.5f}, {7, 21.5f}}, f.greySide()); return true;
+    case Icon::Restore:
+        f.stroke(f.arcPts(12, 13, 8, -150, 150), ink, 2.4f); f.arrow(9.5f, 6, 2.5f, 9.5f, ink, 2.4f, 6.5f); return true;
+    case Icon::Rename:
+        f.fill({{3, 21}, {5, 15}, {9, 19}}, f.orange()); f.fill({{5, 15}, {16, 4}, {20, 8}, {9, 19}}, f.blue()); f.fill({{16, 4}, {18, 2}, {22, 6}, {20, 8}}, f.greyTop()); return true;
+    case Icon::Copy:
+        f.fill({{3, 3}, {15, 3}, {15, 17}, {3, 17}}, f.greySide()); f.fill({{8, 7}, {21, 7}, {21, 22}, {8, 22}}, f.greyTop());
+        for (int i = 0; i < 3; i++) f.stroke({{11, 11.0f + i * 3.6f}, {18, 11.0f + i * 3.6f}}, f.greySide(), 1.3f);
+        return true;
+    case Icon::Docs:
+        f.fill({{2, 3}, {11, 5}, {11, 21}, {2, 19}}, f.blue()); f.fill({{13, 5}, {22, 3}, {22, 19}, {13, 21}}, f.greyTop());
+        for (int i = 0; i < 3; i++) f.stroke({{15.5f, 9.0f + i * 3.6f}, {19.7f, 8.0f + i * 3.6f}}, f.greySide(), 1.3f);
+        return true;
+    case Icon::AddPicture: case Icon::AddModel: case Icon::AddDrawing: {  // the thing, between two lines of text
+        f.stroke({{2, 2}, {22, 2}}, f.grey(), 1.6f); f.stroke({{2, 22}, {15, 22}}, f.grey(), 1.6f);
+        Rectangle in = {f.r.x + 4 * s, f.r.y + 4 * s, 16 * s, 16 * s};
+        return filledIcon(which == Icon::AddPicture ? Icon::Picture : which == Icon::AddModel ? Icon::Body : Icon::Drawing, in, ink); }
+    case Icon::OpenOutside:
+        f.stroke({{12, 5}, {4, 5}, {4, 20}, {19, 20}, {19, 13}}, ink, 2); f.arrow(10, 14, 21.5f, 2.5f, f.blue(), 2.4f, 7); return true;
     default: return false;
     }
 }

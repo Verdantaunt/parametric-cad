@@ -310,7 +310,8 @@ struct DrawingSheet {
     Vector2 move[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};  // sheet mm each view was dragged from its place
     std::string title, partNo, material, drawnBy, date;
     std::vector<DrawingDim> dims;  // dimensions added by hand
-    bool used() const { return !dims.empty() || !title.empty() || !partNo.empty() || !material.empty() || !drawnBy.empty() ||
+    bool  made = false;       // asked for from the project page: listed there even with nothing changed on it
+    bool used() const { return made || !dims.empty() || !title.empty() || !partNo.empty() || !material.empty() || !drawnBy.empty() ||
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y; }
 };

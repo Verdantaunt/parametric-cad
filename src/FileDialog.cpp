@@ -1,11 +1,14 @@
 // Kept in its own file because windows.h clashes with raylib names (DrawText, Rectangle...).
 #include "FileDialog.h"
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
 #ifdef _WIN32
 #include <windows.h>
 #include <commdlg.h>
+#include <shellapi.h>
+#include <shlobj.h>
 
 // raylib's window handle (declared here because raylib.h and windows.h can't be included together).
 extern "C" void* GetWindowHandle(void);
@@ -62,18 +65,43 @@ std::string openFileDialog(const char* description, const char* extension) {
     return "";
 }
 
-bool askSaveChanges() {
-    return ask("Save changes to your project before closing?") == IDYES;
-}
-
 bool askRecover() {
     return ask("ParametricCAD was closed without saving last time.\n\nBring back the unsaved work?") == IDYES;
+}
+
+static std::string utf8(const wchar_t* w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return "";
+    std::string s(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    s.pop_back();
+    return s;
+}
+
+std::string documentsFolder() {
+    PWSTR w = nullptr;
+    std::string s;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &w)) && w) s = utf8(w);
+    CoTaskMemFree(w);
+    return s;
+}
+
+void openInSystem(const std::string& path) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+    if (n <= 1) return;
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
+    ShellExecuteW(ownerWindow(), L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 #else
 std::string saveFileDialog(const char*, const char* extension, const std::string&) {
     return std::string("output.") + extension;
 }
 std::string openFileDialog(const char*, const char* extension) { return std::string("input.") + extension; }
-bool askSaveChanges() { return false; }
 bool askRecover() { return true; }
+std::string documentsFolder() {
+    const char* home = std::getenv("HOME");
+    return std::string(home && *home ? home : ".") + "/Documents";
+}
+void openInSystem(const std::string&) {}
 #endif

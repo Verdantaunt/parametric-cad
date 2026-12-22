@@ -1314,6 +1314,7 @@ std::string saveDocument(const Document& doc) {
             dims.push_back({{"view", d.view}, {"kind", d.kind}, {"a", vec2(d.a)}, {"b", vec2(d.b)}, {"offset", d.offset},
                             {"prefix", d.prefix}, {"suffix", d.suffix}});
         jd["dims"] = dims;
+        if (dw.made) jd["made"] = true;
         root["drawing"] = jd;
     }
     if (doc.render.used()) {
@@ -1380,6 +1381,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             dw.material = jd.value("material", "");
             dw.drawnBy = jd.value("drawnBy", "");
             dw.date = jd.value("date", "");
+            dw.made = jd.value("made", false);
             if (jd.contains("move"))
                 for (size_t i = 0; i < 4 && i < jd.at("move").size(); i++) dw.move[i] = toVec2(jd.at("move")[i]);
             if (jd.contains("dims"))
