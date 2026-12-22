@@ -61,6 +61,7 @@ add_executable(ParametricCAD
     src/AppRules.cpp
     src/AppCommands.cpp
     src/AppHome.cpp
+    src/AppTabs.cpp
     src/AppNotes.cpp
     src/Library.cpp
     src/Note.cpp

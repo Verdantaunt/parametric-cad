@@ -375,7 +375,7 @@ void Updater::download() {
     }).detach();
 }
 
-bool Updater::installAndRestart(const std::string& openFile) {
+bool Updater::installAndRestart(const std::vector<std::string>& openFiles) {
     if (state() != State::Ready) return false;
     std::wstring exe = exePath(), tmp = exe + L".download", old = exe + L".old";
     DeleteFileW(old.c_str());
@@ -390,7 +390,7 @@ bool Updater::installAndRestart(const std::string& openFile) {
         return false;
     }
     std::wstring cmd = L"\"" + exe + L"\"";
-    if (!openFile.empty()) cmd += L" \"" + widen(openFile, CP_ACP) + L"\"";
+    for (const std::string& openFile : openFiles) cmd += L" \"" + widen(openFile, CP_ACP) + L"\"";
     std::wstring dir = exe.substr(0, exe.find_last_of(L"\\/"));
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -422,7 +422,7 @@ bool Updater::cleanUpAfterUpdate() {
 namespace upd {
 void Updater::check() { shared().fail("Updates only work in the Windows version"); }
 void Updater::download() {}
-bool Updater::installAndRestart(const std::string&) { return false; }
+bool Updater::installAndRestart(const std::vector<std::string>&) { return false; }
 bool Updater::cleanUpAfterUpdate() { return false; }
 }  // namespace upd
 #endif
