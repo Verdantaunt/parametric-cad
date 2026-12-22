@@ -1992,33 +1992,37 @@ int checkAssemblyDrawing() {
     BuildResult gb = buildModel(makeDemo(26));
     DrawingSheet gears;
     cut.parent = dwg::Top;
-    cut.a = {-60, 4};
-    cut.b = {60, 4};
     gears.views.push_back(cut);
     dwg::Model gm;
     dwg::buildViews(gm, gb, {}, false);
-    dwg::buildExtraViews(gm, gb, {}, gears);
     int stray = 0;
-    for (const auto& line : gm.views[4].visible)
-        for (size_t i = 0; i + 1 < line.size(); i++) {
-            Vector2 p = Vector2Lerp(line[i], line[i + 1], 0.5f);
-            bool in = false;
-            float edge = 1e9f;  // to the nearest outline of any part (the stud's thread reaches into the nut's)
-            for (const dwg::CutFace& f : gm.views[4].cut) {
-                bool inThis = false;
-                for (const Polygon2& q : f.loops) {
-                    if (pointInPolygon(p, q)) inThis = !inThis;
-                    for (size_t k = 0; k < q.size(); k++) {
-                        Vector2 a = q[k], ab = Vector2Subtract(q[(k + 1) % q.size()], a);
-                        float t = std::clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-12f), 0.0f, 1.0f);
-                        edge = std::min(edge, Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))));
+    size_t parts = 0;
+    for (float y : {4.0f, 3.3f, 1.7f, 0.0f, -2.9f, 5.1f}) {
+        gears.views[0].a = {-60, y};
+        gears.views[0].b = {60, y};
+        dwg::buildExtraViews(gm, gb, {}, gears);
+        parts = std::max(parts, gm.views[4].cut.size());
+        for (const auto& line : gm.views[4].visible)
+            for (size_t i = 0; i + 1 < line.size(); i++) {
+                Vector2 p = Vector2Lerp(line[i], line[i + 1], 0.5f);
+                bool in = false;
+                float edge = 1e9f;  // to the nearest outline of any part (the stud's thread reaches into the nut's)
+                for (const dwg::CutFace& f : gm.views[4].cut) {
+                    bool inThis = false;
+                    for (const Polygon2& q : f.loops) {
+                        if (pointInPolygon(p, q)) inThis = !inThis;
+                        for (size_t k = 0; k < q.size(); k++) {
+                            Vector2 a = q[k], ab = Vector2Subtract(q[(k + 1) % q.size()], a);
+                            float t = std::clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-12f), 0.0f, 1.0f);
+                            edge = std::min(edge, Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))));
+                        }
                     }
+                    in |= inThis;
                 }
-                in |= inThis;
+                stray += in && edge > 0.05f;
             }
-            stray += in && edge > 0.05f;
-        }
-    want(gm.views[4].cut.size() == 5 && stray == 0, "gearbox section: 5 cut parts (" + std::to_string(gm.views[4].cut.size()) + "), " + std::to_string(stray) + " stray lines on them");
+    }
+    want(parts == 5 && stray == 0, "gearbox section: " + std::to_string(parts) + " cut parts (want 5), " + std::to_string(stray) + " stray lines on them");
 
     // A whole assembly: a line and a balloon for each part, nothing on top of each other
     Document arm = makeDemo(33);
