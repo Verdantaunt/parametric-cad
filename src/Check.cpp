@@ -3178,6 +3178,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSpeed();
     failures += checkAssembly();
     failures += checkConstruct();
+    failures += checkTools();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

@@ -133,6 +133,7 @@ struct Shape {
     int     sides = 6;     // polygon
     float   starInner = 0; // polygon: > 0 makes a star, the inner points at this % of the outer size
     float   rotation = 0;  // polygon, degrees
+    bool    centred = false;  // rect: a new size grows from its middle instead of from its corner
     // Rounded corners (rect and closed polyline)
     float radius = 0;
     // Text: the letters (height in `h`, rotation in `rotation`, baseline start in `pos`)
@@ -259,6 +260,7 @@ struct Feature {
     float startSize = 2.0f;
     bool  shell     = false;  // hollow it out
     float wall      = 2.0f;   // shell wall thickness
+    int   primitive = 0;      // made as a basic shape: 1 box, 2 cylinder, 3 sphere, 4 torus, 5 tube (0 = no)
     float thin      = 0.0f;   // extrude of an open line: wall thickness around it (0 = a closed shape)
     bool  shellOpenEnd = true;  // leave the far end open (a box), else closed (a hollow block)
     bool  shellOpenStart = false;  // leave the sketch end open too (a tube)
@@ -271,12 +273,21 @@ struct Feature {
     int   holeScrew = -1;       // screw size preset picked (index into the preset table), -1 none
     int   holeKind = 0;         // preset kind: 0 free fit, 1 counterbore, 2 countersink, 3 heat-set insert, 4 tap
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
+    float holeTip = 0;          // angle of the drill's point in degrees (118 = a normal drill), 0 = a flat bottom
+    float holeSink = 90;        // countersink: the angle of its cone, in degrees
+    // Hole placed from edges: `edges` holds up to two straight edges, and the middle lies this far from each of them,
+    // into the face. (The circle in the sketch is moved there.) No edges: where the circle is.
+    float holeOff1 = 10, holeOff2 = 10;
     // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
-    // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z), then shift it
+    // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z) through the origin, then turn
+    // it by `turn` (degrees about X, then Y, then Z) around the pivot, then shift it
     Vector3 move{0, 0, 0};
+    Vector3 turn{0, 0, 0};
+    int     pivotKind = 0;       // 0 the origin, 1 the middle of what is moved, 2 the point `pivot`
+    Vector3 pivot{0, 0, 0};
     int     copyBody = 0;  // Move: 0 = move the body itself, else put a moved copy into this body and keep the original
     // Thread: a screw thread at a sketch circle (length in `distance`, direction from holeFlip)
     float   pitch = 1.25f;
@@ -319,6 +330,8 @@ struct Feature {
     std::vector<LinkPart> parts;
     // Move: these bodies move together (empty = just `body`)
     std::vector<int>      moveBodies;
+    // ... and with these filled in (as many as moveBodies) the originals stay and moved copies become these bodies
+    std::vector<int>      copyBodies;
     // Split: cut body `body` with a plane square to world axis `moveAxis` (0 X, 1 Y up, 2 Z) at
     // `distance`. The side the axis points to stays; the other goes to body `sourceId` (combineOp 0)
     // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.

@@ -207,6 +207,7 @@ static bool touches(const Feature& f, const std::set<int>& bodies) {
     if (f.body == 0) return true;  // a cut through everything
     for (const LinkPart& p : f.parts) if (bodies.count(p.body)) return true;
     for (int b : f.moveBodies) if (bodies.count(b)) return true;
+    for (int b : f.copyBodies) if (bodies.count(b)) return true;
     if (!f.parts.empty() || !f.moveBodies.empty()) return false;
     if (bodies.count(std::max(1, f.body)) || (f.type == FeatureType::Move && bodies.count(f.copyBody))) return true;
     return (f.type == FeatureType::Joint || f.type == FeatureType::Combine || f.type == FeatureType::Split) && bodies.count(f.sourceId);
@@ -245,7 +246,7 @@ int placeBodies(Document& doc, const std::vector<int>& bodies, Vector3 by, int e
     for (int i = n - 1; i >= 0; i--) {
         Feature& f = doc.features[i];
         if (f.suppressed || !touches(f, all)) continue;
-        if (f.type == FeatureType::Move && !f.copyBody && std::set<int>(f.moveBodies.begin(), f.moveBodies.end()) == all) return shift(f);
+        if (f.type == FeatureType::Move && !f.copyBody && f.copyBodies.empty() && std::set<int>(f.moveBodies.begin(), f.moveBodies.end()) == all) return shift(f);
         break;
     }
     Feature f;
