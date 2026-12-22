@@ -12,6 +12,9 @@ on:
         type: string
         default: ""
 
+permissions:
+  contents: read   # building and testing never needs to write to the repo
+
 jobs:
   build:
     runs-on: ubuntu-latest

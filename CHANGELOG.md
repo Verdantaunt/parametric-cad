@@ -4,6 +4,11 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: ready for a public repository
+
+- **Updates:** an old or expired GitHub token no longer stops the update check when the repository is public.
+- Licence texts for the libraries and fonts are in `THIRD-PARTY-NOTICES.txt`, next to the program on the release page.
+
 ## Unreleased: faster with large models, and a round of bug fixes
 
 **Faster**

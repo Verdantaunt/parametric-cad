@@ -393,3 +393,4 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 - [IBM Plex Sans Condensed](https://github.com/IBM/plex) for the interface (SIL Open Font License, see `assets/fonts/IBMPlex-LICENSE.txt`)
 - [Inter](https://rsms.me/inter/) for text on parts (SIL Open Font License, see `assets/fonts/Inter-LICENSE.txt`)
 - Icons are drawn in code (`src/Ui.cpp`).
+- The full licence texts are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which also comes with every release.

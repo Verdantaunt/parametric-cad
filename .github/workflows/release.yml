@@ -22,11 +22,13 @@ concurrency:   # the same version started twice: the second one waits, then stop
   group: release-${{ inputs.version || github.ref_name }}
 
 permissions:
-  contents: write   # needed to create the release
+  contents: read   # only the jobs that write releases get more, see below
 
 jobs:
   refresh-notes:
     if: ${{ inputs.notes_only }}
+    permissions:
+      contents: write   # edits the release texts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -74,6 +76,8 @@ jobs:
   publish:
     if: ${{ !inputs.notes_only }}
     needs: check   # no release if the self-check fails on Linux or Windows
+    permissions:
+      contents: write   # creates the release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -94,7 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version || github.ref_name }}
         run: |
-          gh release create "$VERSION" build-win/ParametricCAD.exe \
+          gh release create "$VERSION" build-win/ParametricCAD.exe THIRD-PARTY-NOTICES.txt \
             --target "$GITHUB_SHA" \
             --title "$VERSION" \
             --notes-file notes.md
