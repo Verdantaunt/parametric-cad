@@ -2463,6 +2463,29 @@ std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset)
     return out;
 }
 
+SectionCut sectionCut(const BuildResult& r, const std::set<int>& skip, Vector3 point, Vector3 u, Vector3 v, Vector3 dir) {
+    SectionCut out;
+    if (!r.solids) return out;
+    // u, v and "towards the viewer" become x, y, z; the cut is then at one height
+    mat3x4 m(manifold::vec3(u.x, v.x, -dir.x), manifold::vec3(u.y, v.y, -dir.y), manifold::vec3(u.z, v.z, -dir.z), manifold::vec3(0, 0, 0));
+    double at = Vector3DotProduct(dir, point);
+    for (const auto& [id, b] : r.solids->bodies) {
+        if (b.IsEmpty() || skip.count(id)) continue;
+        std::vector<Triangle3> t = trianglesOf(b.TrimByPlane(manifold::vec3(dir.x, dir.y, dir.z), at));
+        out.triBody.insert(out.triBody.end(), t.size(), id);
+        out.tris.insert(out.tris.end(), t.begin(), t.end());
+        manifold::Polygons polys = b.Transform(m).Slice(-at);
+        std::vector<Polygon2> loops;
+        for (const auto& sp : manifold::CrossSection(polys, manifold::CrossSection::FillRule::Positive).ToPolygons()) {
+            Polygon2 q;
+            for (auto p : sp) q.push_back({(float)p.x, (float)p.y});
+            if (q.size() >= 3) loops.push_back(q);
+        }
+        if (!loops.empty()) out.faces.push_back({id, loops});
+    }
+    return out;
+}
+
 std::vector<Gap> findGaps(const BuildResult& r, double searchLength) {
     std::vector<Gap> out;
     if (!r.solids) return out;

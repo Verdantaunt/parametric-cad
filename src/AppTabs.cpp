@@ -60,6 +60,7 @@ bool App::tabUnsaved(int i) const {
 // Switching
 
 void App::parkTab() {
+    dwgCancel();  // a view or note halfway onto the sheet does not go along
     // Finish what is going on: an open dialog counts as OK, and a sketch opens again when you come back
     int sketch = m_mode == Mode::Sketch ? m_sketchId : -1;
     if (m_mode == Mode::EditFeature) finishFeature(true);
@@ -172,9 +173,11 @@ void App::loadTab(int i) {
     m_selRule = m_hoverRule = -1;
     m_freedomKey = 0;
     m_freedomSketch = -1;
-    m_dwgSel = m_dwgHover = -1;
-    m_dwgDrag = m_dwgStep = m_dwgTool = 0;
+    m_dwgSel = m_dwgHover = m_dwgDrag = {};
+    m_dwgStep = 0;
+    m_dwgTool = kDwgSelect;
     m_dwgZoom = 0;
+    m_dwgHave = false;
     m_dragging = m_dragMarker = m_arrowDrag = m_boxPending = m_boxSel = false;
     m_lastClickFeature = -1;
     m_bodyPanel = m_exportOpen = m_colorPicker = m_branchNaming = m_cmdOpen = false;

@@ -1916,8 +1916,8 @@ int checkDrawing() {
     auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
     Document doc = makeDemo(1);  // plate 90 x 60 x 5 with a boss (hole 16) and two 6 mm holes
     BuildResult b = buildModel(doc);
-    dwg::ViewGeom g[4];
-    for (int v = 0; v < 4; v++) g[v] = dwg::projectView(b.tris, v);
+    std::vector<dwg::ViewGeom> g;
+    for (int v = 0; v < 4; v++) g.push_back(dwg::projectView(b.tris, v));
     Vector2 fs0 = Vector2Subtract(g[dwg::Front].hi, g[dwg::Front].lo), ts = Vector2Subtract(g[dwg::Top].hi, g[dwg::Top].lo);
     want(std::fabs(fs0.x - 90) < 0.01f && std::fabs(fs0.y - 20) < 0.01f, "front view 90 x 20");
     want(std::fabs(ts.x - 90) < 0.01f && std::fabs(ts.y - 60) < 0.01f, "top view 90 x 60");
@@ -1962,9 +1962,11 @@ int checkDrawing() {
     // files
     fs::path dir = fs::temp_directory_path();
     std::string pdf = (dir / "pcad-check-drawing.pdf").string(), dxf = (dir / "pcad-check-drawing.dxf").string();
-    dims.push_back(manual);
-    want(dwg::writePdf(pdf, sheet, l, g, dims, "Bracket").empty(), "write PDF");
-    want(dwg::writeDxf(dxf, sheet, l, g, dims, "Bracket").empty(), "write DXF");
+    dwg::Model model;
+    dwg::buildViews(model, b, {}, false);
+    dwg::Scene scene = dwg::makeScene(doc, model, "Bracket");
+    want(dwg::writePdf(pdf, scene).empty(), "write PDF");
+    want(dwg::writeDxf(dxf, scene).empty(), "write DXF");
     std::string pdfText, dxfText;
     want(readFile(pdf, pdfText) && pdfText.rfind("%PDF-1.4", 0) == 0 && pdfText.find("%%EOF") != std::string::npos &&
          pdfText.find("/Helvetica") != std::string::npos, "PDF looks like a PDF");
@@ -1972,6 +1974,215 @@ int checkDrawing() {
          dxfText.find("EOF") != std::string::npos, "DXF has hidden layer and diameters");
     bool ok = bad.empty();
     std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing", ok ? "views, hidden lines, holes, layout, PDF, DXF" : bad[0].c_str());
+    return ok ? 0 : 1;
+}
+
+// Drawings of assemblies: section and detail views, the parts list, balloons, tolerances and notes
+int checkAssemblyDrawing() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto same = [](Vector3 a, Vector3 b) { return Vector3Distance(a, b) < 1e-4f; };
+    auto areaOf = [](const std::vector<Polygon2>& loops) { double a = 0; for (const Polygon2& l : loops) a += signedArea(l); return std::fabs(a); };
+    // Sections: the plate with the boss, cut upright through its middle
+    Document doc = makeDemo(1);
+    BuildResult b = buildModel(doc);
+    DrawingSheet& sheet = doc.drawing;
+    DrawingView cut;
+    cut.parent = dwg::Top;
+    cut.a = {0, -30};
+    cut.b = {0, 30};
+    cut.letter = dwg::nextLetter(sheet);
+    sheet.views.push_back(cut);
+    DrawingView detail;
+    detail.kind = 1;
+    detail.parent = dwg::FirstExtra;
+    detail.b = {8, 0};
+    detail.letter = dwg::nextLetter(sheet);
+    dwg::Model m;
+    dwg::buildViews(m, b, {}, false);
+    dwg::buildExtraViews(m, b, {}, sheet);
+    const dwg::ViewGeom sec = m.views[4];
+    want(cut.letter == "A" && detail.letter == "B", "letters A and B");
+    Vector2 size = Vector2Subtract(sec.hi, sec.lo);
+    want(std::fabs(std::min(size.x, size.y) - 20) < 0.01f && std::fabs(std::max(size.x, size.y) - 60) < 0.01f, "section 60 x 20");
+    double cutArea = sec.cut.size() == 1 ? areaOf(sec.cut[0].loops) : 0, plane = areaOf(sectionLoops(b, 0, 0));
+    want(plane > 100 && std::fabs(cutArea - plane) < 0.01 * plane, "cut face " + std::to_string(cutArea) + " mm2, want " + std::to_string(plane));
+    // looking down from the front view gives the top view the same way up; looking sideways keeps up as up
+    dwg::Axes front, top, look;
+    dwg::viewAxes(dwg::Front, front.u, front.v, front.dir);
+    dwg::viewAxes(dwg::Top, top.u, top.v, top.dir);
+    DrawingView down;
+    down.a = {-10, 3};
+    down.b = {10, 3};
+    look = dwg::sectionAxes(front, down);
+    want(same(look.u, top.u) && same(look.v, top.v) && same(look.dir, top.dir), "a section looking down is turned like the top view");
+    DrawingView across;
+    across.a = {0, 0};
+    across.b = {0, 10};
+    look = dwg::sectionAxes(front, across);
+    want(same(look.v, {0, 1, 0}) && same(look.dir, {1, 0, 0}), "looking right, up stays up");
+    across.flip = true;
+    want(same(dwg::sectionAxes(front, across).dir, {-1, 0, 0}), "flipped: looking left");
+    cut.a.x = cut.b.x = 500;  // past the part
+    sheet.views[0] = cut;
+    dwg::buildExtraViews(m, b, {}, sheet);
+    want(m.views[4].empty && !dwg::makeScene(doc, m, "").l.has(4), "a cut that misses shows nothing");
+    // Details: only what is inside the circle, twice the size
+    cut.a.x = cut.b.x = 0;
+    sheet.views[0] = cut;
+    detail.a = Vector2Scale(Vector2Add(sec.lo, sec.hi), 0.5f);
+    sheet.views.push_back(detail);
+    dwg::buildExtraViews(m, b, {}, sheet);
+    bool inside = !m.views[5].visible.empty();
+    for (const auto& line : m.views[5].visible) for (Vector2 p : line) inside &= Vector2Distance(p, detail.a) < 8.001f;
+    want(inside, "detail trimmed to its circle");
+    dwg::Scene sc = dwg::makeScene(doc, m, "Plate");
+    want(sc.l.has(5) && std::fabs(sc.l.viewScale(5) - 2 * sc.l.viewScale(4)) < 1e-4f, "detail twice as big");
+    // Taking the section away takes its detail along, and leaves the rest pointing at the right views
+    DrawingSheet gone = sheet;
+    gone.views.push_back(cut);
+    DrawingDim on6;
+    on6.view = 6;
+    gone.dims.push_back(on6);
+    on6.view = 5;
+    gone.dims.push_back(on6);
+    dwg::removeView(gone, 4);
+    want(gone.views.size() == 1 && gone.dims.size() == 1 && gone.dims[0].view == 4, "remove a view with what sits on it");
+    // Tolerances
+    DrawingDim d;
+    d.b = {20, 0};
+    d.tol = 1;
+    d.tolUp = 0.05f;
+    want(dwg::dimText(d) == "20 \xC2\xB1" "0.05", "plus-minus: " + dwg::dimText(d));
+    d.tol = 2;
+    d.tolUp = 0.021f;
+    d.tolLo = 0;
+    want(dwg::dimText(d) == "20 +0.021 / 0", "deviations: " + dwg::dimText(d));
+    d.tol = 3;
+    d.tolLo = -0.1f;
+    want(dwg::dimText(d) == "20.021 / 19.9", "limits: " + dwg::dimText(d));
+    // A tolerance on an automatic dimension stays on it when the part changes size
+    DrawingDim edit;
+    edit.key = "Front width";
+    edit.tol = 1;
+    sheet.autoEdits.push_back(edit);
+    std::vector<dwg::ViewGeom> wide = m.views;
+    wide[0].hi.x += 7;
+    std::string texts;
+    for (const DrawingDim& x : dwg::autoDimensions(sheet, wide)) texts += dwg::dimText(x) + ";";
+    want(texts.find("97 \xC2\xB1" "0.1;") != std::string::npos, "tolerance follows the size: " + texts);
+
+    // Equal parts: turned and moved is the same part, mirrored is not
+    auto boxes = [](Matrix t, bool mirrored) {
+        std::vector<Triangle3> out;
+        const float at[3][6] = {{0, 0, 0, 30, 6, 5}, {0, 6, 0, 5, 12, 4}, {22, 0, 5, 4, 3, 9}};
+        for (const float* q : at) {
+            Vector3 c[8];
+            for (int i = 0; i < 8; i++) {
+                c[i] = {q[0] + (i & 1 ? q[3] : 0), q[1] + (i & 2 ? q[4] : 0), q[2] + (i & 4 ? q[5] : 0)};
+                if (mirrored) c[i].x = -c[i].x;
+                c[i] = Vector3Transform(c[i], t);
+            }
+            const int f[12][3] = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+            for (const int* k : f) out.push_back(mirrored ? Triangle3{c[k[0]], c[k[2]], c[k[1]], {}} : Triangle3{c[k[0]], c[k[1]], c[k[2]], {}});
+        }
+        return out;
+    };
+    Matrix turned = MatrixMultiply(MatrixRotateXYZ({0.7f, 1.9f, -0.4f}), MatrixTranslate(120, -40, 15));
+    dwg::BodyShape one = dwg::bodyShape(1, boxes(MatrixIdentity(), false)), two = dwg::bodyShape(2, boxes(turned, false)), other = dwg::bodyShape(3, boxes(turned, true));
+    want(std::fabs(one.volume - (30 * 6 * 5 + 5 * 12 * 4 + 4 * 3 * 9)) < 0.01, "volume of a body");
+    want(dwg::sameShape(one, two), "a turned part is the same part");
+    want(one.hand != 0 && !dwg::sameShape(one, other), "a mirrored part is another part");
+    Document names;
+    names.bodyNames = {{1, "Bolt 1"}, {2, "Bolt 2"}, {3, "Left arm"}};
+    std::vector<dwg::PartItem> items = dwg::partItems(names, {one, two, other});
+    want(items.size() == 2 && items[0].bodies.size() == 2 && items[0].name == "Bolt" && items[1].name == "Left arm", "parts list counts equal parts");
+
+    // Nothing may be drawn across a cut face but its hatching, also with threads and knurls cut open
+    BuildResult gb = buildModel(makeDemo(26));
+    DrawingSheet gears;
+    cut.parent = dwg::Top;
+    cut.a = {-60, 4};
+    cut.b = {60, 4};
+    gears.views.push_back(cut);
+    dwg::Model gm;
+    dwg::buildViews(gm, gb, {}, false);
+    dwg::buildExtraViews(gm, gb, {}, gears);
+    int stray = 0;
+    for (const auto& line : gm.views[4].visible)
+        for (size_t i = 0; i + 1 < line.size(); i++) {
+            Vector2 p = Vector2Lerp(line[i], line[i + 1], 0.5f);
+            bool in = false;
+            float edge = 1e9f;  // to the nearest outline of any part (the stud's thread reaches into the nut's)
+            for (const dwg::CutFace& f : gm.views[4].cut) {
+                bool inThis = false;
+                for (const Polygon2& q : f.loops) {
+                    if (pointInPolygon(p, q)) inThis = !inThis;
+                    for (size_t k = 0; k < q.size(); k++) {
+                        Vector2 a = q[k], ab = Vector2Subtract(q[(k + 1) % q.size()], a);
+                        float t = std::clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-12f), 0.0f, 1.0f);
+                        edge = std::min(edge, Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))));
+                    }
+                }
+                in |= inThis;
+            }
+            stray += in && edge > 0.05f;
+        }
+    want(gm.views[4].cut.size() == 5 && stray == 0, "gearbox section: 5 cut parts (" + std::to_string(gm.views[4].cut.size()) + "), " + std::to_string(stray) + " stray lines on them");
+
+    // A whole assembly: a line and a balloon for each part, nothing on top of each other
+    Document arm = makeDemo(33);
+    BuildResult ab = buildModel(arm);
+    arm.drawing.partsList = arm.drawing.autoBalloons = arm.drawing.exploded = true;
+    arm.drawing.partMaterials[2] = "PETG";
+    arm.drawing.generalTol = 2;
+    DrawingBalloon hand;
+    hand.body = 3;
+    hand.view = dwg::Front;
+    hand.pos = {-40, -30};
+    arm.drawing.balloons.push_back(hand);
+    arm.drawing.notes.push_back({"Print flat|no support", dwg::Front, {0, 0}, {30, 30}});
+    cut.parent = dwg::Front;
+    cut.a = {-10, 20};
+    cut.b = {10, 20};
+    arm.drawing.views.push_back(cut);
+    dwg::Model am;
+    dwg::buildViews(am, ab, {}, true);
+    dwg::buildExtraViews(am, ab, {}, arm.drawing);
+    dwg::Scene as = dwg::makeScene(arm, am, "Robot arm");
+    want(as.items.size() == 5 && as.items[0].name == "Base" && as.items[1].material == "PETG", "robot arm: 5 items");
+    want(as.balloons.size() == 5, "a balloon on every item, found " + std::to_string(as.balloons.size()));
+    int byHand = 0;
+    for (size_t i = 0; i < as.balloons.size(); i++) {
+        const dwg::Balloon& x = as.balloons[i];
+        byHand += x.hand >= 0;
+        want(CheckCollisionPointRec(x.centre, as.l.frame), "balloon on the sheet");
+        for (size_t k = 0; k < i; k++) want(Vector2Distance(x.centre, as.balloons[k].centre) > 2 * dwg::kBalloonR, "balloons apart");
+    }
+    want(byHand == 1, "one balloon placed by hand");
+    want(as.l.parts.y > as.l.frame.y && std::fabs(as.l.parts.y + as.l.parts.height - as.l.titleBlock.y) < 0.01f, "parts list stands on the title block");
+    for (int v = 0; v < 4; v++) want(!CheckCollisionRecs(as.l.box[v], as.l.parts), "views clear of the parts list");
+    want(am.views[4].cut.size() >= 1, "the arm is cut");
+    dwg::buildViews(am, ab, {5}, false);
+    want(dwg::partItems(arm, am.bodies).size() == 4, "a hidden body is not in the list");
+    dwg::buildViews(am, ab, {}, true);
+    dwg::buildExtraViews(am, ab, {}, arm.drawing);
+    // saved and read back the same
+    arm.drawing.dims.push_back(d);
+    arm.drawing.autoEdits.push_back(edit);
+    Document back;
+    std::string err, text = saveDocument(arm);
+    want(loadDocument(text, back, err) && saveDocument(back) == text, "saved and opened the same " + err);
+    want(back.drawing.views.size() == 1 && back.drawing.notes.size() == 1 && back.drawing.balloons.size() == 1 && back.drawing.partsList, "views, notes and balloons kept");
+    as = dwg::makeScene(arm, am, "Robot arm");
+    std::string pdf = (fs::temp_directory_path() / "pcad-check-assembly.pdf").string(), dxf = (fs::temp_directory_path() / "pcad-check-assembly.dxf").string(), pt, dt;
+    want(dwg::writePdf(pdf, as).empty() && dwg::writeDxf(dxf, as).empty() && readFile(pdf, pt) && readFile(dxf, dt), "write the files");
+    for (const char* t : {"A-A", "Turntable", "PETG", "Print flat", "no support", "ISO 2768-m"})
+        want(pt.find(t) != std::string::npos && dt.find(t) != std::string::npos, std::string(t) + " in PDF and DXF");
+    want(dt.find("LINE\n8\nHATCH") != std::string::npos && dt.find("LINE\n8\nBALLOONS") != std::string::npos, "hatching and balloons on their own DXF layers");
+    bool ok = bad.empty();
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing-assembly", ok ? "sections, details, parts list, balloons, tolerances, notes" : bad[0].c_str());
     return ok ? 0 : 1;
 }
 
@@ -2753,6 +2964,7 @@ int runCheck(int argc, char** argv) {
     failures += checkNotes();
     failures += checkUpdater();
     failures += checkDrawing();
+    failures += checkAssemblyDrawing();
     failures += checkRender();
     failures += checkSheetMetal();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
