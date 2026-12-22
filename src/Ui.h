@@ -39,7 +39,6 @@ struct Theme {
     bool        dark        = false;
     bool        floatingBrowser = true;   // browser as a card over the 3D view instead of a docked column
     bool        colorIcons  = true;       // two-tone icons with coloured fills
-    bool        compactRibbon = false;    // small icons without labels
     bool        navBar      = true;       // floating view toolbar at the bottom of the 3D view
 };
 inline Theme theme;
@@ -54,21 +53,23 @@ inline Color appBar, appBarText, appBarFaint, appBarHover;
 inline Color tabBar, ribbon, ribbonLine, tabActive;
 inline Color panel, panelHeader, border, borderHover;
 inline Color text, subtle, faint;
-inline Color accent, accentSoft, hover;
+inline Color accent, hover;
+inline Color accentSoft;     // solid fill of a chosen or hovered row / dialog button ...
+inline Color onAccent;       // ... and the text on it
 inline Color error, ok, sketch, highlight;
 inline Color bgTop, bgBottom;
 inline Color dialog, dialogHeader, dialogTitle, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
 inline Color gridMinor, gridMajor, part, partSketch, edge, openLine;
-inline Color bevelHi, bevelLo, titleTop, titleBottom, tooltipText, buttonTop, buttonBottom;
+inline Color title, tooltipText;
 inline Color cubeFace, cubeHover, cubeEdge, cubeText, label, labelBorder;
 }  // namespace col
 
 // Rectangles with a small corner radius given in pixels (the look is mostly square).
 void box(Rectangle r, float radius, Color c);
 void boxLines(Rectangle r, float radius, float thick, Color c);
-// Classic 3D edge: light top/left and dark bottom/right (or the other way round when sunken).
+// Thin flat edge round a field, check box or list (sunken fields get the lighter line).
 void bevel(Rectangle r, bool sunken);
-// Gradient title bar with a caption.
+// Flat title bar with a caption.
 void titleBar(Rectangle r, const std::string& title);
 
 // Fill colour for the coloured parts of an icon (by tool family).
@@ -78,6 +79,9 @@ enum class Icon {
     New, Open, Save, Export, Undo, Redo,
     Sketch, Extrude, Revolve, Pattern, Mirror, Measure, Fit, Home,
     Line, Rect, Circle, Slot, Polygon, Select, Delete, LookAt, Finish,
+    MatPlastic, MatMetal, MatChrome, MatWood, MatGlass, Refine, FloorReflection, FirstAngle, ThirdAngle, AutoDims, PrintedHinge,
+    Box, Cylinder, Tube, Sphere, Torus, Nut, LidBox, Hook, Pipe, Gear, Ellipse, Circle3, CenterRect,
+    TurnJoint, SliderJoint, Explode, Contact, ThinWall, Gravity, Insert, Picture, Trace, Film, Export3mf, FileDxf, FilePdf, PrintBed,
     Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset, Arc, Loft, Params, Hole, Sweep, Project, Section, Move, Paint, Thread, Spline, Combine, Joint, Motion, Interference, Mesh, Split, Scale, Overhang, Mass, LayFlat, PressPull, Trim, Coil, Extend, Honeycomb, Rib,
     Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff, XRay, Ortho, Settings, History,
     Drawing, Dimension, Hinge, Play,
@@ -87,5 +91,7 @@ enum class Icon {
 
 // Draw an icon inside r (square works best).
 void icon(Icon which, Rectangle r, Color c);
+// The filled icons (UiIcons.cpp). Returns false for icons that only exist as line drawings.
+bool filledIcon(Icon which, Rectangle r, Color ink);
 
 }  // namespace ui

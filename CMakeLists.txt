@@ -38,7 +38,8 @@ FetchContent_MakeAvailable(raylib manifold json)
 
 # --- Embedded assets (fonts) --------------------------------------------------
 include(cmake/embed.cmake)
-embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf  font_regular  ${CMAKE_BINARY_DIR}/gen/font_regular.cpp)
+embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/IBMPlexSansCondensed-Medium.ttf font_ui      ${CMAKE_BINARY_DIR}/gen/font_ui.cpp)
+embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/IBMPlexSansCondensed-Bold.ttf   font_ui_bold ${CMAKE_BINARY_DIR}/gen/font_ui_bold.cpp)
 embed_file(${CMAKE_SOURCE_DIR}/assets/fonts/Inter-SemiBold.ttf font_semibold ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp)
 embed_file(${CMAKE_SOURCE_DIR}/assets/logo/logo-256.png        logo_png      ${CMAKE_BINARY_DIR}/gen/logo_png.cpp)
 
@@ -74,6 +75,7 @@ add_executable(ParametricCAD
     src/GifWriter.cpp
     src/FileDialog.cpp
     src/Ui.cpp
+    src/UiIcons.cpp
     src/TextOutline.cpp
     src/Expr.cpp
     src/VersionStore.cpp
@@ -83,7 +85,8 @@ add_executable(ParametricCAD
     src/Render.cpp
     src/AppRender.cpp
     src/AppSheet.cpp
-    ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
+    ${CMAKE_BINARY_DIR}/gen/font_ui.cpp
+    ${CMAKE_BINARY_DIR}/gen/font_ui_bold.cpp
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp
     ${CMAKE_BINARY_DIR}/gen/logo_png.cpp
 )

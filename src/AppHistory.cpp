@@ -185,7 +185,7 @@ void App::drawHistoryPanel() {
         Rectangle br = {lx, ly, leftW, 26};
         bool cur = b == m_historyBranch;
         bool hover = CheckCollisionPointRec(mouse, br);
-        if (cur) DrawRectangleRec(br, col::accentSoft);
+        if (cur) DrawRectangleRec(br, Fade(col::accent, 0.28f));
         else if (hover) DrawRectangleRec(br, col::hover);
         if (cur) DrawRectangle((int)br.x, (int)br.y, 3, (int)br.height, col::accent);
         if (s_deleteAsk == b) {
@@ -271,7 +271,7 @@ void App::drawHistoryPanel() {
         Rectangle row = {rx + 1, listTop + 1 + (i - first) * rowH, rw - 2, rowH};
         bool sel = c.id == m_historySel;
         bool hover = CheckCollisionPointRec(mouse, row);
-        if (sel) DrawRectangleRec(row, col::accentSoft);
+        if (sel) DrawRectangleRec(row, Fade(col::accent, 0.28f));
         else if (hover) DrawRectangleRec(row, col::hover);
         DrawLine((int)row.x, (int)(row.y + row.height - 1), (int)(row.x + row.width), (int)(row.y + row.height - 1), col::ribbonLine);
         if (hover && click) m_historySel = sel ? "" : c.id;

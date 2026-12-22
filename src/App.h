@@ -26,14 +26,15 @@
 
 // Screen layout (pixels). Some of these depend on the theme: see applyLayout().
 constexpr int kAppBarH    = 36;   // dark bar: quick-access icons + file name
-constexpr int kTabH       = 26;   // SOLID / SKETCH tabs
-inline int    kRibbonH    = 68;   // grouped tool icons (smaller in the compact theme)
+constexpr int kTabH       = 28;   // SOLID / SKETCH tabs
+inline int    kRibbonH    = 64;   // grouped tool icons
 inline int    kToolbarH   = kAppBarH + kTabH + kRibbonH;
 constexpr int kStripH     = 40;   // timeline strip at the bottom
 constexpr int kStatusBarH = 24;
 constexpr int kStatusH    = kStripH + kStatusBarH;
 constexpr int kTimelineW  = 250;  // browser width
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
+inline int    kPanelLeft  = 0;    // where small panels start: right of the browser, docked or floating
 constexpr int kPanelW     = 300;  // floating dialog
 constexpr int kCubeSize   = 128;  // view cube
 
@@ -158,6 +159,7 @@ private:
 
     // ---- helpers ----
     bool  mouseInViewport() const;
+    bool browserHit(Vector2 m) const;  // on the browser? (floating: only its header and row labels count)
     bool  panelVisible() const;
     Rectangle cubeRect() const;  // where the view cube sits (left of the dialog when one is open)
     float pixelSize() const;
@@ -499,6 +501,7 @@ private:
     float           m_browserScroll = 0, m_browserContentH = 0;
     std::map<std::string, bool> m_browserFolded;  // folder rows folded away (by label)
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
+    std::vector<Rectangle> m_browserRows;  // floating browser: the row labels drawn last, in screen order
     Rectangle       m_navRect{};       // floating view toolbar
     void            drawNavBar();
     void            drawMenu();

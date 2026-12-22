@@ -180,18 +180,19 @@ void App::drawCommandSearch() {
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover && (GetMouseDelta().x != 0 || GetMouseDelta().y != 0)) m_cmdSel = i;
         if (i == m_cmdSel) DrawRectangleRec(r, col::accentSoft);
+        bool chosen = i == m_cmdSel;
         icon(e.icon, {r.x + 6, r.y + 6, 20, 20}, e.enabled ? col::text : col::faint);
         std::string name = e.label;
-        text(name, r.x + 34, r.y + 3, 13, e.enabled ? col::text : col::faint, Weight::Bold);
+        text(name, r.x + 34, r.y + 3, 13, chosen ? col::onAccent : e.enabled ? col::text : col::faint, Weight::Bold);
         // the tooltip's second line says what it does
         std::string what;
         size_t nl = e.tip.find('\n');
         if (nl != std::string::npos) what = e.tip.substr(nl + 1, e.tip.find('\n', nl + 1) - nl - 1);
         if (what.size() > 70) what = what.substr(0, 68) + "...";
-        text(what, r.x + 34, r.y + 18, 11, col::subtle);
+        text(what, r.x + 34, r.y + 18, 11, chosen ? col::onAccent : col::subtle);
         std::string right = std::string(ctxName(e.ctx)) + (e.shortcut.empty() ? "" : "   " + e.shortcut);
         float rw = textWidth(right, 11);
-        text(right, r.x + r.width - rw - 8, r.y + 10, 11, col::subtle);
+        text(right, r.x + r.width - rw - 8, r.y + 10, 11, chosen ? col::onAccent : col::subtle);
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             m_mouseUsed = true;
             runCommand(e);
