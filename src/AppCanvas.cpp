@@ -343,7 +343,8 @@ std::string App::selectionInfo() const {
         double volume = 0;
         for (const BodyStats& s : stats())
             if (m_selBodies.count(s.body)) volume += s.volume;
-        std::string what = m_selBodies.size() == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(m_selBodies.size()) + " bodies";
+        const Component* whole = m_doc.component(selectedComponent());
+        std::string what = whole ? whole->name : m_selBodies.size() == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(m_selBodies.size()) + " bodies";
         return what + "  |  Volume " + fmt((float)(volume / 1000)) + " cm\xC2\xB3";
     }
     const Feature* f = m_doc.find(m_selectedFeature);

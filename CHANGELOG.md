@@ -4,6 +4,24 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: easier assemblies
+
+- **Insert your own models:** press Insert on the ASSEMBLE tab and pick one, or drag a model out of the data panel and drop
+  it where it should stand. It shows where it will land while you drag.
+- **An inserted model keeps its bodies apart**, with their names and colours. It is one component: a click takes all of it,
+  and it moves in one piece. Assemblies can hold other assemblies.
+- **Components have their own level in the browser,** with their bodies under them. Hide, rename, lock, insert another or
+  open the original from the right-click menu. **Make component** puts bodies you drew here together.
+- **Drag a part to move it.** Hold `Shift` for up and down, `Alt` for no snapping. Sides snap level with the parts next to
+  it, and everything joined to it goes along. A part on a hinge, turn or slider joint moves the way the joint lets it.
+- **Lock a component in place.** It can't be dragged, and in a joint the other part comes to it.
+- **Joints show the part where it will go** before you click. They hold on to holes, corners and edge middles as well as the
+  middle of a face: point at a bolt, then at a hole. New in the panel: flip, and an offset along the face.
+- **Collision warning:** parts turn red when they run into each other while you drag, and a bar tells you afterwards.
+  Ignore it for parts that should overlap, or switch it off on the ASSEMBLE tab.
+- To pick other faces for a joint, press **Pick the faces again** in its panel. Clicking a third time no longer starts over.
+- Designs with a component from an older version look the same as before. Insert the model again to get its bodies apart.
+
 ## Unreleased: works more like Fusion
 
 Built from recordings of Fusion in use.

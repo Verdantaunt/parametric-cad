@@ -48,7 +48,7 @@ When you rename a model or a picture in the program, the notes in its project ar
 
 ## Links between models
 
-A model can hold another one as a component (**ASSEMBLE > Component**). When a model or a project is moved or renamed in
+A model can hold another one as a component (**ASSEMBLE > Insert**, or drag it from the data panel into the view). When a model or a project is moved or renamed in
 the program, the links to it are updated in every model in the library. Moving files in Explorer doesn't do that, but
 models moved together with what they hold still find each other.
 

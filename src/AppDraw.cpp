@@ -906,7 +906,7 @@ void App::drawKeysPanel() {
         {"K", "New sketch"}, {"E", "Extrude"}, {"F", "Fillet"}, {"H", "Hole"}, {"Q", "Press pull face"}, {"M", "Move"}, {"J", "Joint"},
         {"I", "Measure"}, {"A", "Colour"}, {"V", "Hide / show the selected"}, {"S", "Search commands at the mouse"}, {"F6", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Shift+V", "Revolve"}, {"Shift+A", "Pattern"}, {"Shift+I", "Mirror"},
-        {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
+        {"Del", "Delete selected feature"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
     static const char* general[][2] = {
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
@@ -2705,6 +2705,82 @@ void App::drawTimeline() {
         }
     }
 
+    // Components: each its own level with its bodies, and the components inside it, under it
+    struct Inside { int body; std::vector<std::string> path; std::string name; };
+    // `id`: the component's number, 0 = one that lies inside an inserted design. Returns whether it is folded out.
+    auto groupRow = [&](int depth, const std::string& key, int id, const std::string& label, const std::vector<int>& bodies) {
+        auto it = m_browserFolded.find(key);
+        const bool folded = it != m_browserFolded.end() ? it->second : bodies.size() < 2 || id == 0 || m_doc.components.size() > 8;
+        bool shown = false, selected = !bodies.empty();
+        for (int b : bodies) { shown = shown || !m_hiddenBodies.count(b); selected = selected && m_selBodies.count(b); }
+        const Component* c = m_doc.component(id);
+        const float x0 = rowX(depth), y0 = y;
+        bool hover = row(depth, c && c->fixed ? Icon::Lock : Icon::Component, label, selected || (c && m_mode == Mode::EditFeature && m_featureId == id), shown ? col::text : col::subtle, shown ? 1 : 0, folded ? 1 : 0);
+        const Rectangle eye = eyeRect, tri = {x0 - 4, y0, arrowW + 3, rowH - 2};
+        const bool eh = CheckCollisionPointRec(m, eye), th = CheckCollisionPointRec(m, tri);
+        if (hover) m_browserGroup.insert(bodies.begin(), bodies.end());
+        if (eh) setTip(7000 + 40 * depth + id, eye, shown ? "Hide component" : "Show component", nullptr);
+        else if (hover && c) setTip(7500 + id, {L + 4, y0, BW - 8, rowH}, c->fixed ? "Locked in place" : "Click to select (Shift/Ctrl: add)", c->inserted ? "An inserted design. Double-click for its exact place,\nright-click for more: lock, insert another, open it..." : "Bodies that move as one.\nRight-click for more: lock, rename, joint...");
+        auto selectAll = [&](bool add) {
+            bool was = selected;
+            if (!add) m_selBodies.clear();
+            for (int b : bodies) if (add && was) m_selBodies.erase(b); else m_selBodies.insert(b);
+            if (!bodies.empty()) m_selectedBody = bodies[0];
+            m_selectedFeature = -1;
+            m_bodyPanel = false;
+        };
+        if (hover && !eh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            if (m_mode != Mode::Model) enterModel();
+            if (!selected) selectAll(false);
+            openContextMenu();
+        }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed && (hover || th)) {
+            m_mouseUsed = true;
+            if (th) m_browserFolded[key] = !folded;
+            else if (eh) for (int b : bodies) { if (shown) m_hiddenBodies.insert(b); else m_hiddenBodies.erase(b); }
+            else {
+                double now = GetTime();
+                bool twice = c && now - m_lastClickTime < 0.4 && m_lastClickFeature == id;
+                m_lastClickTime = now;
+                m_lastClickFeature = c ? id : -1;
+                if (twice && c->inserted) { later([this, id] { editFeature(id); }); return !folded; }
+                bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+                if (m_mode != Mode::Model) enterModel();
+                selectAll(add);
+            }
+        }
+        return !folded;
+    };
+    std::function<void(int, const std::string&, size_t, const std::vector<Inside>&)> level = [&](int depth, const std::string& key, size_t deep, const std::vector<Inside>& list) {
+        for (const Inside& k : list) if (k.path.size() <= deep) bodyRow(depth, k.body, k.name);
+        std::vector<std::string> subs;
+        for (const Inside& k : list)
+            if (k.path.size() > deep && std::find(subs.begin(), subs.end(), k.path[deep]) == subs.end()) subs.push_back(k.path[deep]);
+        for (const std::string& name : subs) {
+            std::vector<Inside> under;
+            std::vector<int> bodies;
+            for (const Inside& k : list) if (k.path.size() > deep && k.path[deep] == name) { under.push_back(k); bodies.push_back(k.body); }
+            if (groupRow(depth, key + "/" + name, 0, name, bodies)) level(depth + 1, key + "/" + name, deep + 1, under);
+        }
+    };
+    const std::vector<Component> shownComponents = m_doc.components;  // (a click may change the list)
+    for (const Component& c : shownComponents) {
+        std::vector<Inside> list;
+        std::vector<int> bodies;
+        const Feature* f = c.inserted ? m_doc.find(c.id) : nullptr;
+        for (int b : c.bodies) {
+            if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) == m_build.bodyIds.end()) continue;
+            Inside k{b, {}, m_doc.bodyName(b)};
+            if (f) for (const LinkPart& p : f->parts) if (p.body == b) k.path = p.path;
+            list.push_back(k);
+            bodies.push_back(b);
+        }
+        if (bodies.empty()) continue;  // (switched off, or later than the marker in the timeline)
+        const std::string key = "#" + std::to_string(c.id);
+        if (groupRow(1, key, c.id, c.name, bodies)) level(2, key, 0, list);
+    }
+
     // Joints (hinges, turns, sliders) and the motion study
     std::vector<Feature*> joints;
     for (Feature& f : m_doc.features)
@@ -2785,82 +2861,6 @@ void App::drawTimeline() {
                 if (!m_studyOpen) openMotionStudy(true);
             }
         }
-    }
-
-    // Components: each its own level with its bodies, and the components inside it, under it
-    struct Inside { int body; std::vector<std::string> path; std::string name; };
-    // `id`: the component's number, 0 = one that lies inside an inserted design. Returns whether it is folded out.
-    auto groupRow = [&](int depth, const std::string& key, int id, const std::string& label, const std::vector<int>& bodies) {
-        auto it = m_browserFolded.find(key);
-        const bool folded = it != m_browserFolded.end() ? it->second : bodies.size() < 2 || id == 0 || m_doc.components.size() > 8;
-        bool shown = false, selected = !bodies.empty();
-        for (int b : bodies) { shown = shown || !m_hiddenBodies.count(b); selected = selected && m_selBodies.count(b); }
-        const Component* c = m_doc.component(id);
-        const float x0 = rowX(depth), y0 = y;
-        bool hover = row(depth, c && c->fixed ? Icon::Lock : Icon::Component, label, selected || (c && m_mode == Mode::EditFeature && m_featureId == id), shown ? col::text : col::subtle, shown ? 1 : 0, folded ? 1 : 0);
-        const Rectangle eye = eyeRect, tri = {x0 - 4, y0, arrowW + 3, rowH - 2};
-        const bool eh = CheckCollisionPointRec(m, eye), th = CheckCollisionPointRec(m, tri);
-        if (hover) m_browserGroup.insert(bodies.begin(), bodies.end());
-        if (eh) setTip(7000 + 40 * depth + id, eye, shown ? "Hide component" : "Show component", nullptr);
-        else if (hover && c) setTip(7500 + id, {L + 4, y0, BW - 8, rowH}, c->fixed ? "Locked in place" : "Click to select (Shift/Ctrl: add)", c->inserted ? "An inserted design. Double-click for its exact place,\nright-click for more: lock, insert another, open it..." : "Bodies that move as one.\nRight-click for more: lock, rename, joint...");
-        auto selectAll = [&](bool add) {
-            bool was = selected;
-            if (!add) m_selBodies.clear();
-            for (int b : bodies) if (add && was) m_selBodies.erase(b); else m_selBodies.insert(b);
-            if (!bodies.empty()) m_selectedBody = bodies[0];
-            m_selectedFeature = -1;
-            m_bodyPanel = false;
-        };
-        if (hover && !eh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
-            m_mouseUsed = true;
-            if (m_mode != Mode::Model) enterModel();
-            if (!selected) selectAll(false);
-            openContextMenu();
-        }
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed && (hover || th)) {
-            m_mouseUsed = true;
-            if (th) m_browserFolded[key] = !folded;
-            else if (eh) for (int b : bodies) { if (shown) m_hiddenBodies.insert(b); else m_hiddenBodies.erase(b); }
-            else {
-                double now = GetTime();
-                bool twice = c && now - m_lastClickTime < 0.4 && m_lastClickFeature == id;
-                m_lastClickTime = now;
-                m_lastClickFeature = c ? id : -1;
-                if (twice && c->inserted) { later([this, id] { editFeature(id); }); return !folded; }
-                bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-                if (m_mode != Mode::Model) enterModel();
-                selectAll(add);
-            }
-        }
-        return !folded;
-    };
-    std::function<void(int, const std::string&, size_t, const std::vector<Inside>&)> level = [&](int depth, const std::string& key, size_t deep, const std::vector<Inside>& list) {
-        for (const Inside& k : list) if (k.path.size() <= deep) bodyRow(depth, k.body, k.name);
-        std::vector<std::string> subs;
-        for (const Inside& k : list)
-            if (k.path.size() > deep && std::find(subs.begin(), subs.end(), k.path[deep]) == subs.end()) subs.push_back(k.path[deep]);
-        for (const std::string& name : subs) {
-            std::vector<Inside> under;
-            std::vector<int> bodies;
-            for (const Inside& k : list) if (k.path.size() > deep && k.path[deep] == name) { under.push_back(k); bodies.push_back(k.body); }
-            if (groupRow(depth, key + "/" + name, 0, name, bodies)) level(depth + 1, key + "/" + name, deep + 1, under);
-        }
-    };
-    const std::vector<Component> shownComponents = m_doc.components;  // (a click may change the list)
-    for (const Component& c : shownComponents) {
-        std::vector<Inside> list;
-        std::vector<int> bodies;
-        const Feature* f = c.inserted ? m_doc.find(c.id) : nullptr;
-        for (int b : c.bodies) {
-            if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) == m_build.bodyIds.end()) continue;
-            Inside k{b, {}, m_doc.bodyName(b)};
-            if (f) for (const LinkPart& p : f->parts) if (p.body == b) k.path = p.path;
-            list.push_back(k);
-            bodies.push_back(b);
-        }
-        if (bodies.empty()) continue;  // (switched off, or later than the marker in the timeline)
-        const std::string key = "#" + std::to_string(c.id);
-        if (groupRow(1, key, c.id, c.name, bodies)) level(2, key, 0, list);
     }
 
     scissor.on = false;

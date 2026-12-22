@@ -70,6 +70,7 @@ Change any number later and everything after it rebuilds.
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
 | Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
 | Combine | ribbon, MODIFY | Join, cut or intersect one body with another, and keep or use up the tool body. |
+| Insert / Make component / Lock | ASSEMBLE tab, COMPONENTS | Put one of your models into this design, or drag it in from the data panel. Drag a part to move it, `Shift` for up and down. A locked part stays where it is. |
 | Joint / Hinge / Turn / Slider | SOLID tab, JOINTS (all four on the ASSEMBLE tab) | Click a flat face of one body, then a face of another: the first body snaps onto it, centred, faces touching (or pick **As built** to leave it where it is). Set a gap and a turn. Hinge: then click an edge for the hinge line. **Driven by** links it to another joint with a ratio. |
 | Motion study | SIMULATE tab | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Robot arm*, *Gear train with crank*, *Cabinet*, *Tower crane*. |
 | Select | click / drag in the 3D view | Click a body to select it (`Shift`/`Ctrl` adds). Drag a box over empty space: left to right picks what is inside, right to left also what it touches. Right-click for a menu. |
@@ -353,6 +354,7 @@ Two examples are under **Examples** on the tab.
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [x] Home screen, projects with documentation, data panel, saving with one key
+- [x] Easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning
 - [x] Drawings of assemblies: parts list with balloons, section and detail views, tolerances and notes
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer

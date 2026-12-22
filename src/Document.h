@@ -500,6 +500,7 @@ struct Document {
 
     const Component* componentOf(int body) const;       // nullptr when it is a loose body
     Component*       component(int id);
+    const Component* component(int id) const { return const_cast<Document*>(this)->component(id); }
     std::vector<int> together(int body) const;          // the bodies of its component, or just the body
     bool             sameUnit(int a, int b) const;      // one body, or two of the same component
     int              maxBody(int exceptId = -1) const;  // the highest body number any feature uses

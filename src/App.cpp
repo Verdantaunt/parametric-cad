@@ -1050,7 +1050,7 @@ void App::rebuild() {
 int App::buildLimit() const {
     int n = (int)m_doc.features.size(), limit = m_rollback >= 0 ? m_rollback : n;
     if (m_mode == Mode::EditFeature)
-        if (const Feature* f = m_doc.find(m_featureId); f && f->type != FeatureType::Joint)  // (a joint is about the whole assembly)
+        if (const Feature* f = m_doc.find(m_featureId); f && f->type != FeatureType::Joint && f->parts.empty())  // (a joint, or where a component stands, is about the whole assembly)
             limit = std::min(limit, m_doc.indexOf(f->id) + 1);
     return limit >= n ? -1 : limit;
 }

@@ -501,7 +501,10 @@ void App::drawPartDrag() const {
     std::string s;
     if (d.driver >= 0) {
         const Feature* j = m_doc.find(d.driver);
-        if (j) s = j->name + "  " + fmt(d.value) + (j->motion == 2 ? " mm" : "\xC2\xB0");
+        if (j) {
+            s = j->name + "  " + fmt(d.value) + (j->motion == 2 ? " mm" : "\xC2\xB0");
+            if (d.value <= std::min(j->motionMin, j->motionMax) || d.value >= std::max(j->motionMin, j->motionMax)) s += "   the joint's limit";
+        }
     } else {
         s = "X " + fmt(d.by.x) + "   Y " + fmt(d.by.y) + "   Z " + fmt(d.by.z) + " mm";
         if (d.flush) s += "   level with its neighbour";
