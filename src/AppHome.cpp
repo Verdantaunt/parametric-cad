@@ -239,44 +239,34 @@ void App::requestOpen(const std::string& path) {
         m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), path), m_recent.end());
         return;
     }
-    if (m_lib.contains(path) && lib::samePath(path, m_path)) { leaveHome(); return; }  // it is open already
-    guardUnsaved([this, path] {
-        flushNote();
-        openPath(path);
-        if (const lib::Model* m = m_lib.model(path)) m_dataProject = m->project;
-    });
+    flushNote();
+    openPath(path);
+    if (const lib::Model* m = m_lib.model(path)) m_dataProject = m->project;
 }
 
 void App::openModel(const std::string& path) {
-    if (isDemo(path)) requestExample(std::atoi(path.c_str() + 5));
+    if (isDemo(path)) openExample(std::atoi(path.c_str() + 5));
     else requestOpen(path);
 }
 
 void App::newModelIn(const std::string& project) {
-    guardUnsaved([this, project] {
-        flushNote();
-        newDocument();
-        m_dataProject = project;  // the save box starts with it
-    });
+    flushNote();
+    newDocument();
+    m_dataProject = project;  // the save box starts with it
 }
 
 void App::openDrawingOf(const std::string& path) {
-    auto show = [this] {
-        leaveHome();
-        if (!m_doc.drawing.used()) {
-            m_doc.drawing.made = true;
-            m_dirty = true;
-            updateTitle();
-        }
-        enterRender(false);
-        enterDrawing(true);
-    };
-    if (lib::samePath(path, m_path)) { show(); return; }
-    guardUnsaved([this, path, show] {
-        flushNote();
-        openPath(path);
-        if (lib::samePath(path, m_path)) show();
-    });
+    flushNote();
+    openPath(path);
+    if (!lib::samePath(path, m_path)) return;  // (it says why)
+    leaveHome();
+    if (!m_doc.drawing.used()) {
+        m_doc.drawing.made = true;
+        m_dirty = true;
+        updateTitle();
+    }
+    enterRender(false);
+    enterDrawing(true);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -290,19 +280,24 @@ bool App::changeLibrary(const std::function<bool(lib::Moved&, std::string&)>& op
     if (!ok) message(error.empty() ? "That did not work" : error);
     if (!mv.from.empty()) {
         auto follow = [&](std::string& p) { p = mv.map(p); };
-        std::string old = m_path;
-        follow(m_path);
-        auto links = [&](Document& d) {
-            for (Feature& f : d.features) {
-                if (f.type != FeatureType::Import || f.linkPath.empty()) continue;
-                std::string file = mv.map(componentFile(f, old));
-                f.linkPath = file;
-                f.linkRel = componentRelPath(file, m_path);
-            }
+        auto design = [&](std::string& path, Document& doc, std::vector<Document>& undo, std::vector<Document>& redo) {
+            std::string old = path;
+            follow(path);
+            auto links = [&](Document& d) {
+                for (Feature& f : d.features) {
+                    if (f.type != FeatureType::Import || f.linkPath.empty()) continue;
+                    std::string file = mv.map(componentFile(f, old));
+                    f.linkPath = file;
+                    f.linkRel = componentRelPath(file, path);
+                }
+            };
+            links(doc);
+            for (Document& d : undo) links(d);
+            for (Document& d : redo) links(d);
         };
-        links(m_doc);
-        for (Document& d : m_undo) links(d);
-        for (Document& d : m_redo) links(d);
+        design(m_path, m_doc, m_undo, m_redo);
+        for (int i = 0; i < (int)m_tabs.size(); i++)  // and the designs in the other tabs
+            if (DocTab& t = m_tabs[i]; i != m_tab) { design(t.path, t.doc, t.undo, t.redo); t.autosaveDue = t.dirty; }
         follow(m_notePath);
         follow(m_libSel);
         if (m_docSel.compare(0, 8, "drawing:") == 0) m_docSel = "drawing:" + mv.map(m_docSel.substr(8));
@@ -318,6 +313,11 @@ bool App::changeLibrary(const std::function<bool(lib::Moved&, std::string&)>& op
         m_path.clear();
         m_dirty = !m_doc.features.empty();
     }
+    for (int i = 0; i < (int)m_tabs.size(); i++)
+        if (DocTab& t = m_tabs[i]; i != m_tab && !t.path.empty() && !lib::exists(t.path)) {
+            t.path.clear();
+            t.dirty = t.autosaveDue = !t.doc.features.empty();
+        }
     updateTitle();
     scanLibrary(true);
     return ok;
@@ -402,8 +402,10 @@ void App::takeDroppedFiles() {
         }
         return;
     }
-    if (design(files[0])) requestOpen(files[0]);
-    else message("Drop pictures and files on the DOCUMENTATION tab of a project");
+    bool any = false;
+    for (const std::string& f : files)
+        if (design(f)) { requestOpen(f); any = true; }
+    if (!any) message("Drop pictures and files on the DOCUMENTATION tab of a project");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -455,7 +457,7 @@ void App::modelMenu(const lib::Model& m) {
         addAction(Icon::History, "Versions", [this, p = m.path] {
             auto show = [this] { leaveHome(); if (!m_historyOpen) toggleHistory(); };
             if (lib::samePath(p, m_path)) show();
-            else guardUnsaved([this, p, show] { flushNote(); openPath(p); show(); });
+            else { flushNote(); openPath(p); show(); }
         });
     }
     if (in) {
@@ -1218,7 +1220,7 @@ void App::drawModelPages(Rectangle r) {
         if (m_lib.models().empty() && m_lib.projects().empty() && m_recent.empty()) {
             nothing("Welcome", "Make a new model and press Ctrl+S: it is saved here. Or start from an example.");
             if (button({x, y, 150, 30}, "New model", true)) later([this] { newModelIn(""); });
-            if (button({x + 160, y, 150, 30}, "Robot arm example")) later([this] { requestExample(33); });
+            if (button({x + 160, y, 150, 30}, "Robot arm example")) later([this] { openExample(33); });
             y += 50;
         }
         std::vector<lib::Model> recent;
@@ -1361,7 +1363,9 @@ void App::drawModelDetails(Rectangle r, const lib::Model& m) {
         if (clicked(row)) {
             if (m_lastClickPath == log[i].id && GetTime() - m_lastClickAt < 0.45)
                 later([this, p = m.path, id = log[i].id, newest = i == 0] {
-                    guardUnsaved([this, p, id, newest] { flushNote(); openPath(p); if (!newest) restoreVersion(id); });
+                    flushNote();
+                    openPath(p);
+                    if (!newest && lib::samePath(p, m_path)) restoreVersion(id);
                 });
             m_lastClickPath = log[i].id;
             m_lastClickAt = GetTime();
@@ -1637,7 +1641,7 @@ void App::drawModal() {
         text(fit(designName(), 300, 17, Weight::Bold), r.x + 20, r.y + 56, 17, col::text, Weight::Bold);
         text("has changes that are not saved.", r.x + 20, r.y + 78, 15, col::subtle);
         float y = r.y + r.height - 50;
-        if (btn({r.x + 16, y, 120, 34}, "Don't save", false)) later([this] { auto f = m_modalDo; m_dirty = false; clearAutosave(); closeModal(); f(); });
+        if (btn({r.x + 16, y, 120, 34}, "Don't save", false)) later([this] { auto f = m_modalDo; closeModal(); f(); });
         if (btn({r.x + r.width - 232, y, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
         if (btn({r.x + r.width - 120, y, 104, 34}, "Save", true)) later([this] { confirmModal(); });
         return;

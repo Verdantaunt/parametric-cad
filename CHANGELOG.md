@@ -4,6 +4,35 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: better stress study
+
+The stress study now handles real cases, and **remembers its setup**.
+
+- **Saved in the design:** what is held and what pushes comes back when you open the model, follows the part when it
+  changes, and can be undone with `Ctrl+Z`. If a face disappears, the study says which one instead of guessing.
+- **Several loads at once:** force, **pressure**, **twist** and the part's **own weight**, each with its own size and direction.
+- **Several held faces:** *Fixed*, or *Slides* (held square to the face, free along it; a pin or bearing in a round hole).
+- **The weakest spot** is labelled in the view with its safety factor, and the panel says which load causes it. Buttons
+  1, 2 and 3 turn the view to the weakest spots.
+- **Safety view:** colours by safety factor, so red always means it breaks. The colour map is also much finer.
+- **Report as PDF:** one page with the answer, pictures, loads and weakest spots.
+- A part that can still slide away or turn is now refused with a message, instead of giving a wrong answer.
+
+## Unreleased: several models in tabs
+
+Have **several models open at once**, each in its own tab at the top.
+
+- Opening a model, an example or a new design no longer closes the one you have open: it gets **its own tab**. Opening a
+  model that is open already goes to its tab. A file dropped on the window opens in a tab too, also several at once.
+- Every tab keeps its **own undo list, view, workspace** (design, drawing or render), hidden bodies, section view and
+  the sketch you were in the middle of. Going back to a tab is instant.
+- `Ctrl+Tab` and `Ctrl+Shift+Tab` go through the tabs, `Ctrl+W` or a middle click closes one. Drag a tab to move it.
+  Right-click for save, show in Explorer and close the others. With more tabs than fit, the arrow at the end lists them all.
+- An orange square on a tab means **not saved**. Closing it asks about that model, and closing the program asks about each
+  model with unsaved work. Cancel at any point and nothing is lost.
+- **Autosave** keeps a copy of every tab with unsaved work, and brings them all back after a crash.
+- Change a part in one tab and press `Ctrl+S`: an assembly in another tab that uses it is up to date when you go back to it.
+
 ## Unreleased: home screen, projects and notes
 
 Your models now live **in the program**: a home screen with pictures of all of them, projects that hold several
