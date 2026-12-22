@@ -4,6 +4,25 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: works more like Fusion
+
+Built from recordings of Fusion in use.
+
+- **Numbers where you look:** while you drag an extrude, press pull or fillet, its size sits in a box beside the arrow.
+  Type there or in the panel, it is the same number.
+- **Fillet and chamfer have an arrow** to drag, at the edge you picked last.
+- **Drawing in a sketch:** the sizes sit beside the shape instead of at the bottom of the window. A line now has an angle
+  too: type the length, `Tab`, the angle, `Enter`.
+- **Editing an earlier step shows the part as it was then.** Later steps are grey in the timeline and come back when you
+  press OK. An export or a motion study always uses the whole part.
+- **Point at a step in the timeline** and the faces it made turn blue. **Point at a body in the browser** and it lights up,
+  also when it is hidden (then you can see through it).
+- **`V` hides or shows** the body or sketch that is selected. With nothing selected it still starts a revolve.
+- **`S` opens the command search at the mouse.**
+- **What is selected** is written at the bottom right of the view, with its length, area or volume.
+- **Right-click a step in the timeline** to edit its sketch or roll the timeline back to it.
+- **OK is grey** while the size is 0 or nothing is picked, and says what is missing when you point at it.
+
 ## Unreleased: grey tools tell you why
 
 - **Point at a grey icon** and it says why it can't be used now, and what to do about it ("Needs a part. Draw a sketch

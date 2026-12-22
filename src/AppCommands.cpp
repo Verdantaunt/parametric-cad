@@ -46,8 +46,9 @@ void App::recordCommand(int id, Icon ic, const char* label, const char* tip, con
     e.why = on.why;
 }
 
-void App::openCommandSearch(bool open) {
+void App::openCommandSearch(bool open, bool atMouse) {
     m_cmdOpen = open;
+    m_cmdPos = atMouse ? GetMousePosition() : Vector2{-1, -1};
     m_cmdQuery.clear();
     m_cmdSel = 0;
     m_menuOpen = -1;
@@ -153,6 +154,11 @@ void App::drawCommandSearch() {
     std::vector<CmdEntry> list = commandMatches();
     int n = std::min((int)list.size(), 12);
     const float rowH = 34;
+    if (m_cmdPos.x >= 0) {  // opened with S: at the mouse, with room below for a full list
+        bw = box.width = std::min(420.0f, W - 40);
+        box.x = std::clamp(m_cmdPos.x - 24, 10.0f, W - bw - 10);
+        box.y = std::clamp(m_cmdPos.y - 20, (float)kToolbarH + 6, std::max((float)kToolbarH + 6, ui::screenH() - 12 * rowH - 70));
+    }
     Rectangle whole = {box.x, box.y, box.width, box.height + 6 + std::max(1, n) * rowH + 8};
     DrawRectangleRec({whole.x + 4, whole.y + 5, whole.width, whole.height}, col::shadow);
     DrawRectangleRec(whole, col::dialog);
@@ -161,7 +167,7 @@ void App::drawCommandSearch() {
     DrawRectangleRec({box.x + 8, box.y + 8, box.width - 16, 28}, col::field);
     DrawRectangleLinesEx({box.x + 8, box.y + 8, box.width - 16, 28}, 1, col::accent);
     icon(Icon::Search, {box.x + 14, box.y + 13, 18, 18}, col::subtle);
-    if (m_cmdQuery.empty()) text("Search commands: type a name, like fillet, hinge or section", box.x + 40, box.y + 14, 13, col::faint);
+    if (m_cmdQuery.empty()) text(m_cmdPos.x >= 0 ? "Search commands" : "Search commands: type a name, like fillet, hinge or section", box.x + 40, box.y + 14, 13, col::faint);
     else text(m_cmdQuery, box.x + 40, box.y + 14, 13, col::text);
     if (((int)(GetTime() * 2)) % 2 == 0) {
         float cx = box.x + 40 + (m_cmdQuery.empty() ? 0 : textWidth(m_cmdQuery, 13));
@@ -186,7 +192,8 @@ void App::drawCommandSearch() {
         size_t nl = e.tip.find('\n');
         if (nl != std::string::npos) what = e.tip.substr(nl + 1, e.tip.find('\n', nl + 1) - nl - 1);
         if (!e.enabled && !e.why.empty()) what = e.why;
-        if (what.size() > 70) what = what.substr(0, 68) + "...";
+        size_t room = m_cmdPos.x >= 0 ? 46 : 70;
+        if (what.size() > room) what = what.substr(0, room - 2) + "...";
         text(what, r.x + 34, r.y + 18, 11, chosen ? col::onAccent : col::subtle);
         std::string right = std::string(ctxName(e.ctx)) + (e.shortcut.empty() ? "" : "   " + e.shortcut);
         float rw = textWidth(right, 11);

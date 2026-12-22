@@ -140,6 +140,10 @@ void App::loadTab(int i) {
     m_versionMsg = t.versionMsg;
     if (m_path.empty() && t.built) m_dataProject = t.dataProject;  // where a new model is going to be saved
     m_rollback = t.rollback;
+    m_builtUpTo = buildLimit();
+    m_lostSeen.clear();
+    for (auto& [id, list] : m_build.lostEdges) m_lostSeen.insert(id);
+    m_stripHover = m_browserBody = -1;
     m_selectedFeature = t.selectedFeature;
     m_selectedBody = t.selectedBody;
     m_lastVariant = t.lastVariant;

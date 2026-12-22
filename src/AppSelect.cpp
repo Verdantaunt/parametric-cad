@@ -179,7 +179,9 @@ void App::openContextMenu() {
         int n = (int)m_selBodies.size();
         std::string what = n == 1 ? m_doc.bodyName(*m_selBodies.begin()) : std::to_string(n) + " bodies";
         item(-5, Icon::Body, what, "", Avail(false, ""));
-        item(5001, Icon::EyeOff, "Hide");
+        bool shown = false;
+        for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
+        item(5001, shown ? Icon::EyeOff : Icon::Eye, shown ? "Hide" : "Show", "V");
         item(5002, Icon::Eye, "Show only " + std::string(n == 1 ? "this" : "these"));
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
         item(5004, Icon::Export, "Export selected as STL...");
@@ -203,7 +205,9 @@ void App::openContextMenu() {
             item(5024, Icon::Motion, m_motionPlaying && m_motionOnly == f->id ? "Stop playing" : "Play this joint");
             item(5025, Icon::Motion, "Motion study");
         }
-        if (f->type == FeatureType::Sketch) item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show sketch" : "Hide sketch");
+        if (f->type == FeatureType::Sketch) item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show sketch" : "Hide sketch", "V");
+        if (f->type != FeatureType::Sketch && m_doc.find(f->sketchId)) item(5028, Icon::Sketch, "Edit its sketch");
+        item(5029, Icon::Undo, "Roll the timeline back to here", "", Avail(m_doc.indexOf(f->id) + 1 != (m_rollback >= 0 ? m_rollback : (int)m_doc.features.size()), "The marker is here already."));
         item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
         item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
@@ -245,7 +249,7 @@ void App::runContextPick(int id) {
         }
         break;
     // bodies
-    case 5001: for (int b : m_selBodies) m_hiddenBodies.insert(b); m_selBodies.clear(); break;
+    case 5001: toggleShown(); break;
     case 5002:
         m_hiddenBodies.clear();
         for (int b : m_build.bodyIds)
@@ -282,6 +286,16 @@ void App::runContextPick(int id) {
             rebuild();
         }
         break;
+    case 5028:
+        if (const Feature* f = m_doc.find(m_selectedFeature)) editSketch(f->sketchId);
+        break;
+    case 5029: {
+        int to = m_doc.indexOf(m_selectedFeature) + 1;
+        m_rollback = to >= (int)m_doc.features.size() ? -1 : to;
+        rebuild();
+        message(m_rollback < 0 ? "Timeline back at the end: everything is built" : "Rolled back: new features go in at the marker. Drag it to the end to see everything again.");
+        break;
+    }
     case 5027: startReplaceSketch(m_selectedFeature); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
@@ -316,6 +330,7 @@ void App::runContextPick(int id) {
 // Export dialog: tick the bodies that go into the file, pick how, then choose where to save
 // ---------------------------------------------------------------------------
 void App::openExportDialog(int format) {
+    needWholePart();
     if (m_build.empty) { message("Nothing to export yet: extrude something first"); return; }
     m_exportFormat = format;
     m_exportBodies.clear();

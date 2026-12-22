@@ -106,6 +106,8 @@ enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicula
 
 enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule };
 
+std::string fmt(float v);  // a number as it is shown: at most two decimals (AppDraw.cpp)
+
 class App {
 public:
     App(int argc, char** argv);
@@ -123,6 +125,11 @@ private:
     void beginChange();
     void addFeature(const Feature& f);  // at the timeline marker (the end, unless rolled back)
     int  m_rollback = -1;               // timeline rolled back: only features before this index are built (-1 = all)
+    // While a feature's dialog is open the part is shown as it was at that feature, without what comes after it.
+    int  buildLimit() const;            // features from this index on are left out (-1 = everything is built)
+    int  m_builtUpTo = -1;              // the limit m_build was made with
+    std::set<int> m_lostSeen;           // features whose lost edge or face the user has been told about
+    void needWholePart();               // before exports and studies: closes a dialog that hides later features
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void rebuild();
     void undo();
@@ -219,9 +226,23 @@ private:
     void drawPart() const;
     void drawOriginPlanes() const;
     void drawLabel(Vector3 at, const std::string& text) const;
-    // Editing an extrude: an arrow at its end to drag the distance. Screen points of the end and the
-    // handle, the screen direction of growing, and pixels per mm along it. false when it can't be shown.
-    bool extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const;
+    // Editing an extrude, press pull or fillet: an arrow in the view to drag its main number. Screen points of the
+    // end and the handle, the screen direction of growing, and pixels per mm along it. false when it can't be shown.
+    bool dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const;
+    // ... and that number, with the name its formula is stored under
+    static float& arrowValue(Feature& f, const char*& key);
+    // In the view (AppCanvas.cpp): the number beside the arrow, sizes beside what is being drawn, what a feature made
+    bool arrowBox(Rectangle& r) const;
+    void drawArrow();
+    void valueBox(Rectangle r, const std::string& value, const char* unit, bool focused, bool selected) const;
+    void drawSketchSizes();
+    void drawFeatureFaces() const;
+    void drawBodyGhost() const;
+    void drawSelectionInfo() const;
+    std::string selectionInfo() const;
+    void toggleShown();                 // V: hide or show what is selected
+    int  m_stripHover = -1;             // the feature under the mouse in the timeline
+    int  m_browserBody = -1;            // the body under the mouse in the browser
     bool  m_arrowDrag = false;
     float m_arrowStartDist = 0;
     Vector2 m_arrowStartMouse{};
@@ -277,7 +298,8 @@ private:
     void beginPanel(float x, float y, float w, const char* title);
     bool panelNumber(int id, const char* label, float& value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
-    bool panelButton(const char* label);
+    bool panelButton(const char* label, const char* why = "");  // why: the reason it is grey
+    const char* cantFinish() const;
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
 
@@ -597,6 +619,7 @@ private:
     void            drawColorPicker();
     bool            m_browserOpen = true;
     float           m_browserH = 400;
+    Vector2         m_cmdPos{-1, -1};   // where the command search opens (-1 = top middle)
     float           m_browserScroll = 0, m_browserContentH = 0;
     std::map<std::string, bool> m_browserFolded;  // folder rows folded away (by label)
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
@@ -690,7 +713,7 @@ private:
     std::string            m_cmdQuery;
     int                    m_cmdSel = 0;
     void                   recordCommand(int id, ui::Icon ic, const char* label, const char* tip, const std::string& shortcut, const Avail& on, bool sketching);
-    void                   openCommandSearch(bool open);
+    void                   openCommandSearch(bool open, bool atMouse = false);
     void                   indexCommands();
     std::vector<CmdEntry>  commandMatches() const;
     void                   runCommand(const CmdEntry& e);

@@ -45,7 +45,7 @@ static int uiMeasure(const char* s, int size) {
     return (int)ui::textWidth(s, fs);
 }
 
-static std::string fmt(float v) {
+std::string fmt(float v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.2f", v);
     std::string s = buf;
@@ -484,10 +484,29 @@ void App::panelBody(Feature& f, const char* label, int& value, bool allowAll, bo
     }
 }
 
-bool App::panelButton(const char* label) {
-    bool r = button({m_panelX, m_panelY, m_panelW, 26}, label);
+bool App::panelButton(const char* label, const char* why) {
+    Rectangle at = {m_panelX, m_panelY, m_panelW, 26};
+    bool on = !why[0], r = button(at, label, false, on);
+    if (!on && CheckCollisionPointRec(GetMousePosition(), at)) setTip(960, at, label, nullptr, why);
     m_panelY += 32;
     return r;
+}
+
+// Why the open dialog can't be finished yet ("" = it can): OK is grey and says so.
+const char* App::cantFinish() const {
+    const Feature* f = m_mode == Mode::EditFeature ? m_doc.find(m_featureId) : nullptr;
+    if (!f) return "";
+    switch (f->type) {
+    case FeatureType::EdgeFillet:
+        if (f->edges.empty()) return "Click at least one edge of the part first.";
+        return f->edgeSize > 1e-4f ? "" : "The size must be more than 0.";
+    case FeatureType::PressPull:
+        if (f->edges.empty()) return "Click a flat face of the part first.";
+        return std::fabs(f->distance) > 1e-4f ? "" : "The distance can't be 0.";
+    case FeatureType::Extrude: return std::fabs(f->distance) > 1e-4f ? "" : "The distance can't be 0.";
+    case FeatureType::BodyShell: return f->wall > 1e-4f ? "" : "The wall must be more than 0.";
+    default: return "";
+    }
 }
 
 void App::panelText(const char* text, Color c) {
@@ -699,6 +718,7 @@ void App::drawPart() const {
         bool selected = m_mode == Mode::Model && m_selBodies.count(id);
         if (selected) c = ColorLerp(c, kSelectBlue, 0.6f);                       // picked: clearly blue
         else if (m_mode == Mode::Model && id == m_hoverBody) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
+        if (id == m_browserBody) c = ColorLerp(c, WHITE, 0.5f);  // under the mouse in the browser
         if (m_xray) c = Fade(c, 0.22f);
         Model m = m_parts[i].model;
         m.transform = motionMatrix(id);
@@ -841,7 +861,7 @@ void App::drawColorPicker() {
 void App::drawKeysPanel() {
     if (!m_keysPanel) return;
     static const char* model[][2] = {
-        {"K", "New sketch"}, {"E", "Extrude"}, {"V", "Revolve"}, {"H", "Hole"}, {"Q", "Press pull face"},
+        {"K", "New sketch"}, {"E", "Extrude"}, {"V", "Hide / show the selected, or revolve"}, {"H", "Hole"}, {"Q", "Press pull face"},
         {"A", "Pattern"}, {"I", "Mirror"}, {"M", "Measure"}, {"F", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
@@ -1435,44 +1455,6 @@ void App::drawOriginPlanes() const {
     }
     rlDrawRenderBatchActive();
     rlEnableBackfaceCulling();
-}
-
-bool App::extrudeArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const {
-    if (m_mode != Mode::EditFeature) return false;
-    const Feature* f = m_doc.find(m_featureId);
-    if (f && f->type == FeatureType::PressPull && !f->edges.empty()) {  // press pull: from the picked face
-        Vector3 n = Vector3Normalize(f->edges[0].n1);
-        Vector3 a = Vector3Add(f->edges[0].a, Vector3Scale(n, f->distance)), b = Vector3Add(a, n);
-        tip = ui::toScreen(a, m_orbit.camera());
-        Vector2 v = Vector2Subtract(ui::toScreen(b, m_orbit.camera()), tip);
-        pxPerMm = Vector2Length(v);
-        if (pxPerMm < 0.05f) return false;
-        dir = Vector2Scale(v, 1.0f / pxPerMm);
-        handle = Vector2Add(tip, Vector2Scale(dir, f->distance >= 0 ? 56.0f : -56.0f));
-        return true;
-    }
-    if (!f || f->type != FeatureType::Extrude) return false;
-    const Feature* sk = m_doc.find(f->sketchId);
-    if (!sk) return false;
-    Polygon2 outer;
-    std::vector<Polygon2> holes;
-    if (!featureRegion(*sk, *f, outer, holes) || outer.empty()) return false;
-    Vector2 c{};
-    for (Vector2 q : outer) c = Vector2Add(c, q);
-    c = Vector2Scale(c, 1.0f / outer.size());
-    float d = f->symmetric ? std::fabs(f->distance) : f->distance;
-    float grow = f->symmetric && f->distance < 0 ? -1.0f : 1.0f;
-    Vector3 a = sk->plane.to3D(c, d), b = sk->plane.to3D(c, d + grow);
-    tip = ui::toScreen(a, m_orbit.camera());
-    Vector2 tb = ui::toScreen(b, m_orbit.camera());
-    Vector2 v = Vector2Subtract(tb, tip);
-    pxPerMm = Vector2Length(v);
-    if (pxPerMm < 0.05f) return false;  // looking straight down the arrow
-    dir = Vector2Scale(v, 1.0f / pxPerMm);
-    // the arrow always points the way the extrude grows (towards the far end)
-    float side = d >= 0 ? 1.0f : -1.0f;
-    handle = Vector2Add(tip, Vector2Scale(dir, 56 * side));
-    return true;
 }
 
 void App::drawLabel(Vector3 at, const std::string& text) const {
@@ -2473,6 +2455,7 @@ void App::drawToolbar() {
 // ---------------------------------------------------------------------------
 void App::drawTimeline() {
     int H = ui::screenHi();
+    m_browserBody = -1;
     const bool floating = theme.floatingBrowser;
     // L/BW: left edge and width of the browser; it is either a docked column or a card over the 3D view.
     const float L = kDataW + (floating ? 10.0f : 0.0f);
@@ -2622,6 +2605,7 @@ void App::drawTimeline() {
         for (int id : m_build.bodyIds) {
             bool off = m_hiddenBodies.count(id) > 0;
             bool hover = row(2, Icon::Body, m_doc.bodyName(id), m_selBodies.count(id) > 0 || (many && m_bodyPanel && id == m_selectedBody), off ? col::subtle : col::text, off ? 0 : 1);
+            if (hover) m_browserBody = id;
             Rectangle eye = bulbRect;
             bool eh = CheckCollisionPointRec(m, eye);
             if (eh) setTip(4000 + id, eye, off ? "Show body" : "Hide body", nullptr);
@@ -2754,6 +2738,7 @@ void App::drawTimeline() {
 // Bottom: timeline strip
 // ---------------------------------------------------------------------------
 void App::drawTimelineStrip() {
+    m_stripHover = -1;
     int W = ui::screenWi(), H = ui::screenHi();
     float y = (float)H - kStatusH;
     DrawRectangle(0, (int)y, W, kStripH, col::strip);
@@ -2797,6 +2782,7 @@ void App::drawTimelineStrip() {
     DrawLine((int)x - 10, (int)y + 8, (int)x - 10, (int)y + kStripH - 8, col::border);
     float x0 = x;
     int marker = m_rollback >= 0 && m_rollback < n ? m_rollback : n;  // features from here on are rolled back
+    int built = m_mode == Mode::EditFeature && m_builtUpTo >= 0 ? m_builtUpTo : n;  // and these are left out while one is edited
     // Dragging the end-of-history marker rolls the timeline back (or forward again)
     if (m_dragMarker) {
         if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_dragMarker = false;
@@ -2826,14 +2812,14 @@ void App::drawTimelineStrip() {
         bool err = i < m_build.errors.size() && !m_build.errors[i].empty();
         if (sel) { DrawRectangleRec(r, Fade(col::accent, 0.28f)); DrawRectangleLinesEx(r, 1.0f, col::accent); }
         else if (hover) DrawRectangleRec(r, col::hover);
-        if (hover) hoverOutline(r);
+        if (hover) { hoverOutline(r); m_stripHover = f.id; }
         if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, col::error);
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
                 : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : Icon::Mirror;
-        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : (f.suppressed || (int)i >= marker) ? col::faint : col::text);
+        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
         if (err && m_build.lostEdges.count(f.id)) {  // it lost a face or edge it was made on: a warning sign on the icon
             float wx = r.x + r.width - 7, wy = r.y + 1;
             DrawTriangle({wx, wy}, {wx - 7, wy + 12}, {wx + 7, wy + 12}, col::error);
@@ -2849,7 +2835,8 @@ void App::drawTimelineStrip() {
             if (err) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Problem: ") + m_build.errors[i];
             if (f.suppressed) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Suppressed: switched off, the part is built without it");
             tipBody += (tipBody.empty() ? "" : "\n") + std::string("Double-click to edit, right-click for a menu (edit, switch off, delete...)");
-            setTip(1000 + f.id, r, f.name.c_str(), tipBody.c_str(), (int)i >= marker ? "Not built now: it comes after the timeline marker. Drag the marker past it." : "");
+            setTip(1000 + f.id, r, f.name.c_str(), tipBody.c_str(), (int)i >= marker ? "Not built now: it comes after the timeline marker. Drag the marker past it."
+                                                                    : (int)i >= built ? "Not shown while you edit an earlier step. It comes back when you press OK." : "");
         }
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
             m_mouseUsed = true;
@@ -3323,7 +3310,7 @@ void App::drawPropertiesBody(float x) {
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
-            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
@@ -3337,7 +3324,7 @@ void App::drawPropertiesBody(float x) {
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
-            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
@@ -3356,7 +3343,7 @@ void App::drawPropertiesBody(float x) {
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
-            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
@@ -3435,7 +3422,7 @@ void App::drawPropertiesBody(float x) {
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
-            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
@@ -3470,7 +3457,7 @@ void App::drawPropertiesBody(float x) {
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
-            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
@@ -3506,7 +3493,7 @@ void App::drawPropertiesBody(float x) {
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
-            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
@@ -3526,7 +3513,7 @@ void App::drawPropertiesBody(float x) {
                 panelText(m_build.errors[idx].c_str(), kError);
             m_panelY += 8;
             panelText("Enter = OK, Esc = Cancel", kSubtle);
-            if (panelButton("OK")) { finishFeature(true); return; }
+            if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
@@ -3789,7 +3776,7 @@ void App::drawPropertiesBody(float x) {
             panelText(m_build.errors[idx].c_str(), kError);
         m_panelY += 8;
         panelText("Enter = OK, Esc = Cancel", kSubtle);
-        if (panelButton("OK")) { finishFeature(true); return; }
+        if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
         if (panelButton("Cancel")) { finishFeature(false); return; }
         break;
     }
@@ -4427,10 +4414,9 @@ void App::drawStatus() {
     DrawLine(0, h - kStatusBarH, w, h - kStatusBarH, col::ribbonLine);
 
     std::string hint;
-    std::vector<std::string> fields;
     switch (m_mode) {
     case Mode::Model:
-        hint = "K sketch  E extrude  V revolve  Q press pull  M measure  F fit  0-3 views  F1 all keys  |  Right drag orbit, middle drag pan, wheel zoom";
+        hint = "K sketch  E extrude  V hide/show  Q press pull  M measure  F fit  0-3 views  F1 all keys  |  Right drag orbit, middle drag pan, wheel zoom";
         break;
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
@@ -4456,12 +4442,10 @@ void App::drawStatus() {
                  : "Click where the arc ends; it follows on smoothly. L: back to lines. Click the start point to close. Esc: stop.";
             break;
         case SketchTool::Line:
-            hint = m_linePts.empty() ? "Click to start a line." : "Click the next point or type a length + Enter. Click the start point to close. Esc: stop.";
-            if (!m_linePts.empty()) fields = {"Length"};
+            hint = m_linePts.empty() ? "Click to start a line." : "Click the next point, or type the length, Tab, the angle, Enter. Click the start point to close. Esc: stop.";
             break;
         case SketchTool::Rect:
             hint = m_started ? "Click the opposite corner, or type width, Tab, height, Enter." : "Click the first corner.";
-            if (m_started) fields = {"Width", "Height"};
             break;
         case SketchTool::Circle3:
             hint = m_c3Pts.empty() ? "Click the first point on the circle." : (m_c3Pts.size() == 1 ? "Click the second point." : "Click the third point: the circle goes through all three.");
@@ -4474,19 +4458,15 @@ void App::drawStatus() {
             break;
         case SketchTool::Ellipse:
             hint = !m_started ? "Click the centre of the ellipse." : (m_c3Pts.empty() ? "Click the end of the long side (sets width and angle), or type width, Tab, height, Enter." : "Click to set the height, or type it + Enter.");
-            if (m_started) fields = {"Width", "Height"};
             break;
         case SketchTool::RectCenter:
             hint = m_started ? "Click a corner, or type width, Tab, height, Enter." : "Click the centre of the rectangle.";
-            if (m_started) fields = {"Width", "Height"};
             break;
         case SketchTool::Circle:
             hint = m_started ? "Click to set the size, or type a diameter + Enter." : "Click the centre.";
-            if (m_started) fields = {"Diameter"};
             break;
         case SketchTool::Slot:
             hint = m_started ? "Click the other end, or type length, Tab, width, Enter." : "Click the first end of the slot.";
-            if (m_started) fields = {"Length", "Width"};
             break;
         case SketchTool::Text:
             hint = "Click where the text should start (bottom left).";
@@ -4524,7 +4504,6 @@ void App::drawStatus() {
             break;
         case SketchTool::Polygon:
             hint = m_started ? "Click to set size and rotation, or type a diameter + Enter. Change sides in the panel." : "Click the centre.";
-            if (m_started) fields = {"Diameter"};
             break;
         }
         break;
@@ -4532,11 +4511,9 @@ void App::drawStatus() {
 
     if (m_drawingWs) {
         hint = drawingHint();
-        fields.clear();
     }
     if (m_renderWs) {
         hint = renderHint();
-        fields.clear();
     }
     text(hint, 12, (float)h - kStatusBarH + 5, 12, col::subtle);
 
@@ -4562,27 +4539,6 @@ void App::drawStatus() {
             DrawRectangleRec(cr, col::panel);
             bevel(cr, true);
             text(cells[i], cr.x + 8, cr.y + 3, 12, col::text);
-        }
-    }
-
-    // Typed dimensions while drawing: a floating input box near the bottom of the view.
-    if (!fields.empty()) {
-        float bw = 0;
-        for (auto& f : fields) bw += textWidth(f + ":", 14) + 120;
-        float bx = kViewLeft + (w - kViewLeft - bw) / 2.0f, by = (float)h - kStatusH - (theme.navBar ? 104 : 56);
-        box({bx - 10, by - 8, bw + 20, 44}, 3, col::overlay);
-        boxLines({bx - 10, by - 8, bw + 20, 44}, 3, 1.0f, col::border);
-        float x = bx;
-        for (size_t i = 0; i < fields.size(); i++) {
-            std::string label = fields[i] + ":";
-            text(label, x, by + 6, 14, col::subtle);
-            x += textWidth(label, 14) + 8;
-            Rectangle box = {x, by, 100, 28};
-            DrawRectangleRec(box, col::field);
-            DrawRectangleLinesEx(box, (int)i == m_activeField ? 2.0f : 1.0f, (int)i == m_activeField ? kAccent : col::border);
-            std::string v = m_fields[i].empty() ? "type..." : m_fields[i] + " mm";
-            text(v, x + 8, by + 6, 14, m_fields[i].empty() ? col::faint : col::text);
-            x += 112;
         }
     }
 
@@ -4722,6 +4678,8 @@ void App::draw() {
     else if (m_showGrid) drawGrid(topPlane(), 200, false);
 
     drawPart();
+    drawFeatureFaces();
+    drawBodyGhost();
     if (m_mode == Mode::Sketch && (m_tool == SketchTool::Trim || m_tool == SketchTool::Extend) && m_trimPreview.size() >= 2)
         if (const Feature* sk = currentSketch()) {
             rlDrawRenderBatchActive();
@@ -4870,8 +4828,10 @@ void App::draw() {
         rlEnableDepthTest();
     }
 
-    for (const Feature& f : m_doc.features) {
+    for (size_t i = 0; i < m_doc.features.size(); i++) {
+        const Feature& f = m_doc.features[i];
         if (f.type != FeatureType::Sketch) continue;
+        if (m_mode == Mode::EditFeature && m_builtUpTo >= 0 && (int)i >= m_builtUpTo) continue;  // comes later than what is edited
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
         bool show = !f.hidden || isActive || m_mode == Mode::PickProfile || f.id == m_selectedFeature;
         if (show && !isActive) { drawCanvas(f, false); drawSketch(f, false); }
@@ -4942,8 +4902,6 @@ void App::draw() {
         Vector2 s = ui::toScreen(active->plane.to3D(cur, 0.05f), m_orbit.camera());
         if (m_snapped) DrawCircleLines((int)s.x, (int)s.y, 7, kHighlight);
         else DrawCircle((int)s.x, (int)s.y, 3, kHighlight);
-        bool hasA, hasB;
-        float a = typed(0, hasA), b = typed(1, hasB);
         const SketchPlane& p = active->plane;
         if (m_tool == SketchTool::Arc && !m_linePts.empty()) {
             Vector2 a = m_linePts.back(), b = m_arcPending ? m_arcEnd : cur;
@@ -4954,21 +4912,7 @@ void App::draw() {
                 drawLabel(p.to3D(Vector2Scale(Vector2Add(a, b), 0.5f)), "R " + fmt(r) + " mm");
             }
         }
-        if (m_tool == SketchTool::Line && !m_linePts.empty()) {
-            Vector2 last = m_linePts.back();
-            drawLabel(p.to3D(Vector2Scale(Vector2Add(last, cur), 0.5f)), fmt(Vector2Distance(last, cur)) + " mm");
-        }
-        if (m_tool == SketchTool::Rect && m_started) {
-            Vector2 d = Vector2Subtract(m_mouse2D, m_start);
-            float w = hasA ? std::fabs(a) : std::fabs(d.x), h = hasB ? std::fabs(b) : std::fabs(d.y);
-            float sx = d.x < 0 ? -1.0f : 1.0f, sy = d.y < 0 ? -1.0f : 1.0f;
-            drawLabel(p.to3D({m_start.x + sx * w / 2, m_start.y}), fmt(w) + " mm");
-            drawLabel(p.to3D({m_start.x + sx * w, m_start.y + sy * h / 2}), fmt(h) + " mm");
-        }
-        if (m_tool == SketchTool::Circle && m_started) {
-            float d = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_mouse2D);
-            drawLabel(p.to3D(m_start), "D " + fmt(d) + " mm");
-        }
+        drawSketchSizes();
     }
     if (m_mode == Mode::Sketch && active) drawRuleOverlay(*active);
     if (m_mode == Mode::Sketch && active) {
@@ -5087,28 +5031,13 @@ void App::draw() {
                     Vector2 c{};
                     for (Vector2 q : outer) c = Vector2Add(c, q);
                     c = Vector2Scale(c, 1.0f / outer.size());
-                    if (f->type == FeatureType::Extrude) {
-                        drawLabel(sk->plane.to3D(c, f->symmetric ? std::fabs(f->distance) : f->distance), fmt(f->distance) + " mm");
-                    }
-                    else if (f->type == FeatureType::Revolve)
+                    if (f->type == FeatureType::Revolve)
                         drawLabel(sk->plane.to3D(c), fmt(f->angle) + " deg");
                 }
             }
-        if (const Feature* f = m_doc.find(m_featureId); f && f->type == FeatureType::PressPull && !f->edges.empty() && std::fabs(f->distance) > 1e-6f)
-            drawLabel(Vector3Add(f->edges[0].a, Vector3Scale(Vector3Normalize(f->edges[0].n1), f->distance)), fmt(f->distance) + " mm");
-        Vector2 tip, handle, dir;
-        float ppm;
-        if (extrudeArrow(tip, handle, dir, ppm)) {  // the drag arrow (extrude, press pull)
-            bool hot = m_arrowDrag || Vector2Distance(GetMousePosition(), handle) < 12;
-            Color ac = hot ? kHighlight : col::accent;
-            Vector2 u = Vector2Normalize(Vector2Subtract(handle, tip)), n = {-u.y, u.x};
-            Vector2 back = Vector2Subtract(handle, Vector2Scale(u, 12));
-            DrawLineEx(tip, Vector2Subtract(handle, Vector2Scale(u, 10)), 2.0f, ac);
-            DrawTriangle(handle, Vector2Add(back, Vector2Scale(n, 6)), Vector2Subtract(back, Vector2Scale(n, 6)), ac);
-            DrawTriangle(handle, Vector2Subtract(back, Vector2Scale(n, 6)), Vector2Add(back, Vector2Scale(n, 6)), ac);
-            DrawCircleV(tip, 3, ac);
-        }
+        drawArrow();  // extrude, press pull, fillet: the arrow to drag, with its number
     }
+    drawSelectionInfo();
 
     // View cube
     {

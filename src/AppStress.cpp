@@ -101,6 +101,7 @@ void App::stressFindFaces() {
 }
 
 void App::openStress(bool open) {
+    if (open) needWholePart();
     m_stressOpen = open;
     m_stressPick = 0;
     m_stressHover = -1;
