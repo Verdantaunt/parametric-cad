@@ -1,5 +1,6 @@
 #include "Modeler.h"
 #include "Shell.h"
+#include "TimeLimit.h"
 #include "FaceRefs.h"
 #include "MeshImport.h"
 #include "Motion.h"
@@ -11,6 +12,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <functional>
 #include <climits>
 #include <tuple>
 #include <map>
@@ -1247,7 +1249,7 @@ static void axisRotation(Vector3 k, double deg, double R[3][3]);
 
 // Copies spread along a 3D polyline: same arc-length steps from the start to the end (a closed curve
 // shares them around). With pathTurn, each copy turns about `n` as the curve turns.
-static Manifold copiesAlongPath(const Feature& f, const Manifold& src, const std::vector<Vector3>& path, bool closed, Vector3 n, std::string& error) {
+static Manifold copiesAlongPath(const Feature& f, const Manifold& src, const std::vector<Vector3>& path, bool closed, Vector3 n, std::string& error, const TimeLimit& limit) {
     int count = std::max(1, std::min(f.count, 200));
     if (count < 2) { error = "Count must be at least 2"; return Manifold(); }
     std::vector<Vector3> pts = path;
@@ -1281,38 +1283,42 @@ static Manifold copiesAlongPath(const Feature& f, const Manifold& src, const std
         }
         parts.push_back(m.Translate(v3(p)));
     }
-    return Manifold::BatchBoolean(parts, manifold::OpType::Add);
+    return limit.settle(Manifold::BatchBoolean(parts, manifold::OpType::Add));
 }
 
-static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& error) {
+// `count` copies of src, number i put in its place by place(src, i). Groups of copies are added together and the group is
+// copied again: 8 rounds of work for 200 copies instead of 199. (place must be the same step for every number.)
+static Manifold copyRow(const Manifold& src, int count, const std::function<Manifold(const Manifold&, int)>& place, const TimeLimit& limit) {
+    std::vector<Manifold> out;
+    Manifold group = src;
+    int done = 0;
+    for (int size = 1; size <= count; size *= 2) {
+        if (count & size) { out.push_back(place(group, done)); done += size; }
+        if (size * 2 <= count) group = limit.settle(Manifold::BatchBoolean({group, place(group, size)}, manifold::OpType::Add));
+    }
+    return limit.settle(Manifold::BatchBoolean(out, manifold::OpType::Add));
+}
+
+static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& error, const TimeLimit& limit) {
     if (f.type == FeatureType::Mirror) {
         Vector3 n = f.direction == 0 ? Vector3{0, 1, 0} : f.direction == 1 ? Vector3{0, 0, 1} : Vector3{1, 0, 0};
-        return src + src.Mirror(v3(n));
+        return limit.settle(src + src.Mirror(v3(n)));
     }
     int count = std::max(1, std::min(f.count, 200));
     int rows = f.circular ? 1 : std::max(1, std::min(f.count2, 200));
     if (count < 2 && rows < 2) { error = "Count must be at least 2"; return Manifold(); }
     if (count * rows > 2000) { error = "Too many copies (at most 2000)"; return Manifold(); }
-    std::vector<Manifold> parts = {src};
     Vector3 axis = userAxis(f.direction);
-    if (rows > 1) {
-        // a grid: every column in every row
-        Vector3 axis2 = userAxis(f.direction2);
-        for (int r = 0; r < rows; r++)
-            for (int i = 0; i < count; i++)
-                if (r || i) parts.push_back(src.Translate(v3(Vector3Add(Vector3Scale(axis, f.spacing * i), Vector3Scale(axis2, f.spacing2 * r)))));
-        return Manifold::BatchBoolean(parts, manifold::OpType::Add);
+    if (f.circular) {
+        bool full = std::fabs(std::fabs(f.angle) - 360.0f) < 0.01f;
+        double deg = f.angle / (double)(full ? count : (count - 1));
+        return copyRow(src, count, [&](const Manifold& m, int i) { return m.Rotate(axis.x * deg * i, axis.y * deg * i, axis.z * deg * i); }, limit);
     }
-    for (int i = 1; i < count; i++) {
-        if (!f.circular) {
-            parts.push_back(src.Translate(v3(Vector3Scale(axis, f.spacing * i))));
-        } else {
-            bool full = std::fabs(std::fabs(f.angle) - 360.0f) < 0.01f;
-            double deg = f.angle * i / (full ? count : (count - 1));
-            parts.push_back(src.Rotate(axis.x * deg, axis.y * deg, axis.z * deg));
-        }
-    }
-    return Manifold::BatchBoolean(parts, manifold::OpType::Add);
+    auto along = [](Vector3 dir, float step) {
+        return [dir, step](const Manifold& m, int i) { return m.Translate(v3(Vector3Scale(dir, step * i))); };
+    };
+    Manifold row = copyRow(src, count, along(axis, f.spacing), limit);
+    return rows > 1 ? copyRow(row, rows, along(userAxis(f.direction2), f.spacing2), limit) : row;  // a grid: the row, copied
 }
 
 // Rotation by `deg` degrees about unit axis `k` (Rodrigues), as rows.
@@ -1598,16 +1604,20 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     };
     static std::vector<Entry> cache;
     manifold::Box bb = part.BoundingBox();
-    std::vector<double> key = {(double)part.NumVert(), (double)part.NumTri(), part.Volume(), part.SurfaceArea(),
-                               bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z, wall, (double)segs};
+    std::vector<double> key = partKey(part);
+    key.insert(key.end(), {wall, (double)segs});
     for (const EdgeRef& e : faces)
         for (double v : {e.a.x, e.a.y, e.a.z, e.n1.x, e.n1.y, e.n1.z}) key.push_back(v);
     for (const Entry& c : cache)
         if (c.key == key) return c.cut;
 
     if (std::min({bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z}) <= 2.0 * wall) { error = "The wall is too thick for this part"; return {}; }
+    const std::string slow = "This part is too detailed to hollow out: stopped after " + std::to_string((int)kStepSeconds) + " s. Move the shell to before the small details, or make a thicker wall";
+    if (ranOutOfTime(key)) { error = slow; return {}; }
+    TimeLimit limit;
     // The inside is the part shrunk by the wall thickness.
-    Manifold inner = shrinkPart(part, wall, segs);
+    Manifold inner = shrinkPart(part, wall, segs, limit);
+    if (limit.over()) { rememberSlow(key); error = slow; return {}; }
     if (inner.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
     // Open faces: push the inside out through each picked face, so the face is removed.
     manifold::vec3 diag = bb.max - bb.min;
@@ -1617,9 +1627,10 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
         Vector3 n = face.n1;
         if (Vector3Length(n) < 0.5f) continue;
         n = Vector3Normalize(n);
-        cuts.push_back(sweepOut(inner, manifold::vec3(n.x, n.y, n.z), reach, wall * 0.01));
+        cuts.push_back(sweepOut(inner, manifold::vec3(n.x, n.y, n.z), reach, wall * 0.01, limit));
     }
-    Manifold cut = Manifold::BatchBoolean(cuts, manifold::OpType::Add);
+    Manifold cut = limit.settle(Manifold::BatchBoolean(cuts, manifold::OpType::Add));
+    if (limit.over()) { rememberSlow(key); error = slow; return {}; }
     cache.push_back({key, cut});
     if (cache.size() > 6) cache.erase(cache.begin());
     return cut;
@@ -2408,8 +2419,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             continue;
         }
         if (f.type == FeatureType::Pattern || f.type == FeatureType::Mirror) {
-            auto makeAll = [&](const Manifold& src, std::string& error) {
-                if (f.type != FeatureType::Pattern || !f.alongPath) return makeCopies(f, src, error);
+            auto copiesOf = [&](const Manifold& src, std::string& error, const TimeLimit& limit) {
+                if (f.type != FeatureType::Pattern || !f.alongPath) return makeCopies(f, src, error, limit);
                 const Feature* sk = doc.find(f.sketchId2);
                 const Shape* sh = nullptr;
                 if (sk)
@@ -2418,14 +2429,25 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 if (!sh) { error = "Pick a sketch line for the path"; return Manifold(); }
                 std::vector<Vector3> path;
                 for (Vector2 q : shapeOutline(*sh)) path.push_back(sk->plane.to3D(q));
-                return copiesAlongPath(f, src, path, shapeClosed(*sh), sk->plane.n, error);
+                return copiesAlongPath(f, src, path, shapeClosed(*sh), sk->plane.n, error, limit);
+            };
+            auto makeAll = [&](const Manifold& src, std::string& error) {
+                std::vector<double> key = partKey(src);
+                for (float v : {(float)f.type, (float)f.count, (float)f.count2, f.spacing, f.spacing2, f.angle, (float)f.direction, (float)f.direction2, (float)f.circular, (float)f.alongPath, (float)f.pathTurn}) key.push_back(v);
+                const std::string slow = "Too much detail to copy " + std::string(f.type == FeatureType::Mirror ? "like this" : "this many times") + ": stopped after " + std::to_string((int)kStepSeconds) +
+                                         " s. " + (f.type == FeatureType::Mirror ? "Mirror before the small details" : "Use fewer copies, or copy before the small details");
+                if (ranOutOfTime(key)) { error = slow; return Manifold(); }
+                TimeLimit limit;
+                Manifold all = copiesOf(src, error, limit);
+                if (error.empty() && limit.over()) { rememberSlow(key); error = slow; }
+                return all;
             };
             if (f.sourceId == 0) {  // copy the whole part built so far
                 if (blank(partId)) { r.errors[i] = "Nothing to copy yet"; continue; }
                 std::string error;
                 Manifold copies = makeAll(part, error);
                 if (!error.empty()) { r.errors[i] = error; continue; }
-                part = part + copies;
+                part = copies;  // (the part itself is the first of them)
                 track.add(std::max(1, f.body), f.id, copies);
                 solids[f.id] = {copies, false};
                 continue;

@@ -4,11 +4,14 @@
 
 #include "Document.h"
 
+#include "TimeLimit.h"
+
 #include <manifold/manifold.h>
 #include <vector>
 
 // The part without everything closer than `wall` to its surface. `segs` = how round the inner corners get.
-manifold::Manifold shrinkPart(const manifold::Manifold& part, double wall, int segs);
+// (Empty when `limit` runs out.)
+manifold::Manifold shrinkPart(const manifold::Manifold& part, double wall, int segs, const TimeLimit& limit);
 
 // `inner`, swept a long way (`reach`) in direction n.
-manifold::Manifold sweepOut(const manifold::Manifold& inner, manifold::vec3 n, double reach, double thick);
+manifold::Manifold sweepOut(const manifold::Manifold& inner, manifold::vec3 n, double reach, double thick, const TimeLimit& limit);

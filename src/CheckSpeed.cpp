@@ -7,9 +7,11 @@
 #include "Expr.h"
 #include "Modeler.h"
 #include "Pick.h"
+#include "TimeLimit.h"
 #include "raymath.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -51,6 +53,60 @@ int checkBuildMemory() {
         }
     }
     return report("build-memory", bad == 0, std::to_string(done) + " builds after a change, " + std::to_string(bad) + " differ" + where);
+}
+
+// Copies are made in groups: the right number of them, in the right places.
+int checkCopies() {
+    std::string bad;
+    auto volume = [&](int count, int rows, bool circular) {
+        Document doc;
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        Shape s;
+        s.id = sk.nextShapeId++; s.type = ShapeType::Rect; s.pos = {circular ? 40.0f : 0.0f, -2}; s.w = 10; s.h = 4;
+        sk.shapes.push_back(s);
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.sketchId = sk.id; e.shapeId = 1; e.distance = 5;
+        Feature p;
+        p.id = doc.nextId++; p.type = FeatureType::Pattern; p.sourceId = 0; p.count = count; p.count2 = rows; p.circular = circular; p.angle = 360;
+        p.spacing = 7; p.spacing2 = 9; p.direction = circular ? 1 : 0; p.direction2 = 2;
+        doc.features = {sk, e, p};
+        BuildResult r = buildModel(doc);
+        for (const std::string& err : r.errors) if (!err.empty()) bad = err;
+        double v = 0;
+        for (const BodyStats& b : bodyStats(r)) v += b.volume;
+        return v;
+    };
+    // 10 wide, one every 7: they overlap. The rows (4 wide, one every 9) and the round ones don't.
+    for (int n : {2, 3, 7, 13, 64, 200}) {
+        double want = (7.0 * (n - 1) + 10) * 4 * 5, got = volume(n, 1, false);
+        if (std::fabs(got - want) > 0.01 * n) bad = std::to_string(n) + " in a row: " + std::to_string(got) + " for " + std::to_string(want);
+    }
+    if (double got = volume(6, 5, false); std::fabs(got - 45 * 4 * 5 * 5) > 0.1) bad = "6 x 5: " + std::to_string(got);
+    if (double got = volume(11, 1, true); std::fabs(got - 11 * 200) > 0.1) bad = "11 round: " + std::to_string(got);
+    return report("copies", bad.empty(), bad.empty() ? "rows, grids and circles of copies" : bad);
+}
+
+// Work that takes too long is broken off, and quick work isn't touched.
+int checkTimeLimit() {
+    using manifold::Manifold;
+    auto heavy = [] {
+        std::vector<Manifold> balls;
+        for (int i = 0; i < 300; i++) balls.push_back(Manifold::Sphere(10, 128).Translate({i * 0.37, i * 0.11, 0}));
+        return Manifold::BatchBoolean(balls, manifold::OpType::Add);
+    };
+    auto t0 = std::chrono::steady_clock::now();
+    bool stopped, kept;
+    {
+        TimeLimit limit(0.2);
+        stopped = limit.settle(heavy()).IsEmpty() && limit.over();
+    }
+    double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    {
+        TimeLimit limit(60);
+        kept = std::fabs(limit.settle(Manifold::Cube({2, 3, 4})).Volume() - 24) < 1e-9 && !limit.over();
+    }
+    return report("time-limit", stopped && kept && took < 5, "broken off after " + std::to_string(took).substr(0, 4) + " s");
 }
 
 // The tree finds the same triangle as trying them all.
@@ -134,4 +190,4 @@ int checkBrokenFiles() {
 
 }  // namespace
 
-int checkSpeed() { return checkBuildMemory() + checkPicking() + checkFill() + checkBrokenFiles(); }
+int checkSpeed() { return checkBuildMemory() + checkCopies() + checkTimeLimit() + checkPicking() + checkFill() + checkBrokenFiles(); }

@@ -77,6 +77,7 @@ add_executable(ParametricCAD
     src/Modeler.cpp
     src/Monkey.cpp
     src/Shell.cpp
+    src/TimeLimit.cpp
     src/Pick.cpp
     src/FaceRefs.cpp
     src/Motion.cpp

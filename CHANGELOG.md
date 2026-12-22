@@ -45,6 +45,12 @@ so **add a section here before releasing a new version**.
 - **Changed:** `Esc` no longer leaves the sketch, it only steps back. `Enter` or the green tick finishes it. `Esc` in a
   menu closes just the menu.
 
+## Unreleased: no more freezing on heavy parts
+
+- **Patterns are many times faster** when there are many copies: 200 copies of a detailed part take seconds, not minutes.
+- **A shell, pattern or mirror that takes more than 30 seconds stops** and says what to do instead. Before, a shell of a very
+  detailed part could freeze the program for many minutes.
+
 ## v1.21.0
 
 Your models now live in the program, with a home screen, projects and tabs, and it works and looks much more like Fusion.

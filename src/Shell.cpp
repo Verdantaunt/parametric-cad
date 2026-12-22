@@ -118,7 +118,7 @@ std::vector<Piece> piecesOf(const Surface& s, const std::vector<bool>& wanted) {
 }
 
 // All pieces, each swept with the convex shape `with` (its corners), added together.
-Manifold sweepAll(std::vector<Piece> pieces, const std::vector<vec3>& with) {
+Manifold sweepAll(std::vector<Piece> pieces, const std::vector<vec3>& with, const TimeLimit& limit) {
     if (pieces.empty()) return {};
     // neighbours together, so that each group is a compact lump
     vec3 lo = pieces[0][0], hi = lo;
@@ -147,20 +147,19 @@ Manifold sweepAll(std::vector<Piece> pieces, const std::vector<vec3>& with) {
         for (std::thread& t : threads) t.join();
     };
     everywhere(parts.size(), [&](size_t g) {
+        if (limit.over()) return;
         std::vector<Manifold> hulls;
         for (size_t i = g * kGroup; i < std::min(pieces.size(), (g + 1) * kGroup); i++) {
             std::vector<vec3> points;
             for (vec3 v : pieces[order[i].second]) for (vec3 w : with) points.push_back(v + w);
             hulls.push_back(Manifold::Hull(points));
         }
-        parts[g] = Manifold::BatchBoolean(hulls, OpType::Add);
-        parts[g].Status();  // do the work now, on this core
+        parts[g] = limit.settle(Manifold::BatchBoolean(hulls, OpType::Add));  // do the work now, on this core
     });
     while (parts.size() > 1) {
         std::vector<Manifold> next((parts.size() + 1) / 2);
         everywhere(next.size(), [&](size_t i) {
-            next[i] = 2 * i + 1 < parts.size() ? parts[2 * i] + parts[2 * i + 1] : parts[2 * i];
-            next[i].Status();
+            next[i] = limit.settle(2 * i + 1 < parts.size() ? parts[2 * i] + parts[2 * i + 1] : parts[2 * i]);
         });
         parts = std::move(next);
     }
@@ -169,7 +168,7 @@ Manifold sweepAll(std::vector<Piece> pieces, const std::vector<vec3>& with) {
 
 }  // namespace
 
-Manifold shrinkPart(const Manifold& part, double wall, int segs) {
+Manifold shrinkPart(const Manifold& part, double wall, int segs, const TimeLimit& limit) {
     // Detail far smaller than the wall can't be seen on the inside: leave out as much of it as it takes.
     Manifold rough = part;
     for (double off = 0.004; rough.NumTri() > 2000 && off < 0.06; off *= 2) rough = part.Simplify(wall * off);
@@ -177,10 +176,11 @@ Manifold shrinkPart(const Manifold& part, double wall, int segs) {
     manifold::MeshGL64 ball = Manifold::Sphere(wall, segs).GetMeshGL64();
     std::vector<vec3> with;
     for (size_t i = 0; i < ball.NumVert(); i++) with.push_back(ball.GetVertPos(i));
-    return part - sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with);
+    Manifold skin = sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with, limit);
+    return limit.settle(part - skin);
 }
 
-Manifold sweepOut(const Manifold& inner, vec3 n, double reach, double thick) {
+Manifold sweepOut(const Manifold& inner, vec3 n, double reach, double thick, const TimeLimit& limit) {
     // Only the sides that look the way we go: the rest ends up inside. Slivers thinner than `thick` don't matter.
     Surface s = surfaceOf(inner.Simplify(thick / 2));
     vec3 x = std::fabs(n.x) < 0.9 ? vec3(1, 0, 0) : vec3(0, 1, 0);
@@ -237,6 +237,6 @@ Manifold sweepOut(const Manifold& inner, vec3 n, double reach, double thick) {
     std::vector<vec3> rod;
     for (double along : {0.0, reach})
         for (vec3 side : {x, y, -x, -y}) rod.push_back(n * along + side * thick);
-    if (std::vector<Piece> pieces = piecesOf(s, rest); !pieces.empty()) all.push_back(sweepAll(pieces, rod));
-    return Manifold::BatchBoolean(all, OpType::Add);
+    if (std::vector<Piece> pieces = piecesOf(s, rest); !pieces.empty()) all.push_back(sweepAll(pieces, rod, limit));
+    return limit.settle(Manifold::BatchBoolean(all, OpType::Add));
 }
