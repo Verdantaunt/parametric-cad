@@ -825,7 +825,7 @@ void App::drawKeysPanel() {
         {"K", "New sketch"}, {"E", "Extrude"}, {"V", "Revolve"}, {"H", "Hole"}, {"Q", "Press pull face"},
         {"A", "Pattern"}, {"I", "Mirror"}, {"M", "Measure"}, {"F", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Del", "Delete selected feature"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"},
-        {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new"}, {"Ctrl+P", "Data panel (saved models)"},
+        {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
         {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
         {"Ctrl+K", "Search commands"}, {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
@@ -1207,7 +1207,7 @@ void App::drawMotionStudyPanel() {
         if (button({x + 214, ty, 96, 26}, "Slider", false, two)) { openMotionStudy(false); startJoint(2); return; }
         ty += 34;
         uiDrawText("Or open a ready-made mechanism:", (int)x + 10, (int)ty + 5, 15, kSubtle);
-        if (button({x + 236, ty, 184, 26}, "Robot arm example")) { guardUnsaved([this] { openExample(33); openMotionStudy(true); }); return; }
+        if (button({x + 236, ty, 184, 26}, "Robot arm example")) { openExample(33); openMotionStudy(true); return; }
         return;
     }
     Rectangle cube = cubeRect();
@@ -1648,7 +1648,7 @@ void App::drawToolbar() {
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; later([this] { toggleDataPanel(); }); }
         x += 42;
     }
-    if (quick(1, Icon::New, "New design  (Ctrl+N)")) requestNew();
+    if (quick(1, Icon::New, "New design  (Ctrl+N)")) newDocument();
     if (quick(2, Icon::Open, "Open  (Ctrl+O)")) openDocument();
     {
         // a small arrow next to Open: the recent files
@@ -1715,7 +1715,7 @@ void App::drawToolbar() {
     if (m_menuPick > 2000 && m_menuPick <= 2000 + kDemoCount) {
         int n = m_menuPick - 2000;
         m_menuPick = -1;
-        requestExample(n);
+        openExample(n);
     }
     if (m_menuPick >= 1000 && m_menuPick < 1000 + (int)m_recent.size()) {
         std::string p = m_recent[m_menuPick - 1000];
@@ -1753,41 +1753,11 @@ void App::drawToolbar() {
     if (!ver.empty() && ver[0] >= '0' && ver[0] <= '9') ver = "v" + ver;
     float verW = textWidth(ver, 12, Weight::Bold);
     float brandW = verW + 10;
-    // Tabs: the home screen and the open design
+    // Tabs: the home screen and the open designs, up to the buttons on the right (AppTabs.cpp)
     {
-        auto top = [&](Rectangle tab, bool on) {
-            bool hover = CheckCollisionPointRec(mouse, tab);
-            if (on || hover) DrawRectangleRec(tab, on ? col::ribbon : col::appBarHover);
-            if (on) {
-                DrawRectangle((int)tab.x, kAppBarH - 1, (int)tab.width, 1, col::ribbon);
-                DrawRectangle((int)tab.x, (int)tab.y, (int)tab.width, 2, col::accent);
-            }
-            bool click = hover && !on && !m_mouseUsed && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-            if (click) m_mouseUsed = true;
-            return std::make_pair(hover, click);
-        };
-        Rectangle home = {x + 16, 6, 46, (float)kAppBarH - 6};
-        auto [hh, hc] = top(home, m_home);
-        icon(Icon::Home, {home.x + 13, home.y + 5, 20, 20}, col::text);
-        if (hh) setTip(18, home, "Home", "Saved models, projects and documentation.");
-        if (hc) later([this] { goHome(m_page, m_project, m_projectDocs); });  // back to where you were
-        std::string name = designName();
-        float tw = std::min(std::max(150.0f, textWidth(name, 14, Weight::Bold) + 70), std::max(60.0f, W - brandW - 330 - (home.x + 48)));
-        Rectangle tab = {home.x + 48, 6, tw, (float)kAppBarH - 6};
-        auto [dh, dc] = top(tab, !m_home);
-        icon(Icon::Body, {tab.x + 11, tab.y + 6, 19, 19}, col::subtle);
-        while (name.size() > 3 && textWidth(name, 14, Weight::Bold) > tw - 58) {
-            name.resize(name.size() - (name.size() > 6 && name.compare(name.size() - 3, 3, "...") == 0 ? 3 : 0));
-            while ((name.back() & 0xC0) == 0x80) name.pop_back();  // never half a letter
-            name.pop_back();
-            name += "...";
-        }
-        text(name, tab.x + 37, tab.y + 8, 14, m_home ? col::subtle : col::text, Weight::Bold);
-        if (m_dirty) DrawRectangleRec({tab.x + 45 + textWidth(name, 14, Weight::Bold), tab.y + 11, 8, 8}, col::highlight);
-        static std::string s_tabTip;
-        s_tabTip = designName() + (m_dirty ? "  (not saved)" : "");
-        if (dh) setTip(19, tab, s_tabTip.c_str(), m_path.empty() ? "Ctrl+S saves it in your library." : m_path.c_str());
-        if (dc) later([this] { leaveHome(); });
+        upd::State us = m_updater.state();
+        const char* lbl = us == upd::State::Ready ? "Restart to update" : us == upd::State::Downloading ? "Downloading..." : us == upd::State::Available ? "Update" : nullptr;
+        drawTabs(x + 16, W - brandW - 160 - (lbl ? textWidth(lbl, 12, Weight::Bold) + 30 : 0));
     }
 
     // Right side: theme switch and the version it is (v1.18.0, or "dev" for a home-made build)

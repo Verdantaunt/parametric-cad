@@ -22,6 +22,21 @@ The DRAWING workspace now handles designs with many parts and parts you have to 
 - Automatic dimensions can be dragged and hidden one by one.
 - All of it is in the PDF and the DXF (hatching and balloons have their own DXF layers) and is saved with the design.
 
+## Unreleased: several models in tabs
+
+Have **several models open at once**, each in its own tab at the top.
+
+- Opening a model, an example or a new design no longer closes the one you have open: it gets **its own tab**. Opening a
+  model that is open already goes to its tab. A file dropped on the window opens in a tab too, also several at once.
+- Every tab keeps its **own undo list, view, workspace** (design, drawing or render), hidden bodies, section view and
+  the sketch you were in the middle of. Going back to a tab is instant.
+- `Ctrl+Tab` and `Ctrl+Shift+Tab` go through the tabs, `Ctrl+W` or a middle click closes one. Drag a tab to move it.
+  Right-click for save, show in Explorer and close the others. With more tabs than fit, the arrow at the end lists them all.
+- An orange square on a tab means **not saved**. Closing it asks about that model, and closing the program asks about each
+  model with unsaved work. Cancel at any point and nothing is lost.
+- **Autosave** keeps a copy of every tab with unsaved work, and brings them all back after a crash.
+- Change a part in one tab and press `Ctrl+S`: an assembly in another tab that uses it is up to date when you go back to it.
+
 ## Unreleased: home screen, projects and notes
 
 Your models now live **in the program**: a home screen with pictures of all of them, projects that hold several

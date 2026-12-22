@@ -106,6 +106,7 @@ Change any number later and everything after it rebuilds.
 | Standard views: iso / front / top / right | `0` / `1` / `2` / `3` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
 | New / Open / Save / Save a copy | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` (a new model asks for a name and a project the first time) |
+| Next tab / previous tab / close the tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` / `Ctrl+W` (every open model has its own tab) |
 | Data panel: your models beside the 3D view | `Ctrl+P` |
 | Export STL for your slicer (pick the bodies first) | `Ctrl+E` |
 | Select all bodies (or all shapes in a sketch) | `Ctrl+A` |

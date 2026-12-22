@@ -102,6 +102,7 @@ void App::updateDrawingViews() {
     double sum = (double)m_build.tris.size() + 1e3 * m_hiddenBodies.size();
     for (int b : m_hiddenBodies) sum += b * 7.3;
     for (const Triangle3& t : m_build.tris) sum += t.a.x * 1.1 + t.a.y * 1.3 + t.a.z * 1.7 + t.b.x * 0.7 + t.c.y * 0.3 + t.c.z * 0.9;
+    for (size_t i = 0; i < m_build.bodyIds.size() && i < m_build.bodyTris.size(); i++) sum += m_build.bodyIds[i] * 3.1 * (i + 1) + m_build.bodyTris[i].second * 0.17;
     m_dwgBuild = m_buildCount;
     if (sum != m_dwgSum || !m_dwgHave || m_dwgExploded != m_doc.drawing.exploded) {
         dwg::buildViews(m_dwgModel, m_build, m_hiddenBodies, m_doc.drawing.exploded);
