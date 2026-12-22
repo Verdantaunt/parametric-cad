@@ -1,0 +1,777 @@
+#include "FaceRefs.h"
+#include "raymath.h"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <unordered_map>
+
+using manifold::Manifold;
+using manifold::mat3;
+using manifold::mat3x4;
+using manifold::MeshGL;
+using manifold::vec3;
+
+namespace refs {
+
+static constexpr float kNear = 1e-3f;   // mm: the same place
+static constexpr float kTurn = 0.82f;   // cos 35 degrees: an edge that bends less carries on smoothly (as App::edgePick)
+static constexpr float kFar  = 0.35f;   // how far off a loosely named face may be (share of its feature's size)
+
+static vec3    toV(Vector3 v) { return {v.x, v.y, v.z}; }
+static Vector3 toR(vec3 v) { return {(float)v.x, (float)v.y, (float)v.z}; }
+static mat3x4  identity() { return mat3x4({1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}); }
+static vec3    place(const mat3x4& m, vec3 p) { return m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3]; }
+static vec3    turn(const mat3x4& m, vec3 d) {
+    vec3 r = m[0] * d.x + m[1] * d.y + m[2] * d.z;
+    double l = linalg::length(r);
+    return l > 1e-12 ? r / l : r;
+}
+
+mat3x4 inverse(const mat3x4& m) {
+    mat3 r = linalg::inverse(mat3(m[0], m[1], m[2]));
+    vec3 t = -(r[0] * m[3].x + r[1] * m[3].y + r[2] * m[3].z);
+    return mat3x4(r[0], r[1], r[2], t);
+}
+
+mat3x4 compose(const mat3x4& a, const mat3x4& b) {
+    auto dir = [&](vec3 d) { return a[0] * d.x + a[1] * d.y + a[2] * d.z; };
+    return mat3x4(dir(b[0]), dir(b[1]), dir(b[2]), place(a, b[3]));
+}
+
+static mat3x4 runPose(const MeshGL& mesh, size_t run) {
+    if (mesh.runTransform.size() < 12 * (run + 1)) return identity();
+    const float* t = &mesh.runTransform[12 * run];
+    return mat3x4({t[0], t[1], t[2]}, {t[3], t[4], t[5]}, {t[6], t[7], t[8]}, {t[9], t[10], t[11]});
+}
+
+mat3x4 poseOf(const Manifold& m) { return runPose(m.GetMeshGL(), 0); }
+
+static double difference(const mat3x4& a, const mat3x4& b) {
+    double d = linalg::length(a[3] - b[3]);
+    for (int k = 0; k < 3; k++) d += 100 * linalg::length(a[k] - b[k]);
+    return d;
+}
+
+// ---------------------------------------------------------------------------
+// Keeping track of who made what
+// ---------------------------------------------------------------------------
+Tracker::Tracker(const Document& doc) : m_doc(doc) {}
+
+void Tracker::add(int body, int feature, const Manifold& solid) {
+    m_surfaces.erase(body);
+    if (solid.IsEmpty()) return;
+    MeshGL mesh = solid.GetMeshGL();
+    manifold::Box box = solid.BoundingBox();
+    std::vector<Piece>& list = m_bodies[body];
+    for (size_t k = 0; k < mesh.runOriginalID.size(); k++) {
+        Piece p;
+        p.mark = mesh.runOriginalID[k];
+        p.pose = runPose(mesh, k);
+        bool known = false;
+        for (const Piece& o : list) known = known || (o.mark == p.mark && difference(o.pose, p.pose) < 1e-3);
+        if (known) continue;  // a mirror or pattern of the whole part also holds the part itself
+        p.feature = p.source = feature;
+        p.back = p.toSource = identity();
+        p.lo = box.min;
+        p.hi = box.max;
+        auto first = m_first.find(p.mark);
+        if (first == m_first.end()) {
+            m_first[p.mark] = {p.pose, feature};
+        } else if (first->second.feature != feature) {
+            p.source   = first->second.feature;
+            p.toSource = compose(first->second.pose, inverse(p.pose));
+        }
+        list.push_back(p);
+    }
+}
+
+void Tracker::move(int body, const mat3x4& m) {
+    m_surfaces.erase(body);
+    auto it = m_bodies.find(body);
+    if (it == m_bodies.end()) return;
+    mat3x4 undo = inverse(m);
+    for (Piece& p : it->second) {
+        p.pose = compose(m, p.pose);
+        p.back = compose(p.back, undo);
+    }
+}
+
+void Tracker::copyTo(int from, int to, const mat3x4& m) {
+    if (from == to) return;
+    m_surfaces.erase(to);
+    std::vector<Piece> pieces = m_bodies[from];
+    mat3x4 undo = inverse(m);
+    for (Piece& p : pieces) {
+        p.pose = compose(m, p.pose);
+        p.back = compose(p.back, undo);
+        m_bodies[to].push_back(p);
+    }
+}
+
+void Tracker::drop(int body) {
+    m_surfaces.erase(body);
+    m_bodies.erase(body);
+}
+
+const Piece* Tracker::piece(int body, uint32_t mark, const mat3x4& pose) const {
+    auto it = m_bodies.find(body);
+    if (it == m_bodies.end()) return nullptr;
+    const Piece* best = nullptr;
+    double bestD = 0;
+    for (const Piece& p : it->second) {
+        if (p.mark != mark) continue;
+        double d = difference(p.pose, pose);
+        if (!best || d < bestD) { best = &p; bestD = d; }
+    }
+    return best;
+}
+
+std::vector<int> Tracker::owners(int body, const MeshGL& mesh) const {
+    std::vector<int> out(mesh.triVerts.size() / 3, -1);
+    for (size_t k = 0; k < mesh.runOriginalID.size() && k + 1 < mesh.runIndex.size(); k++)
+        if (const Piece* p = piece(body, mesh.runOriginalID[k], runPose(mesh, k)))
+            for (size_t t = mesh.runIndex[k] / 3; t < mesh.runIndex[k + 1] / 3; t++) out[t] = p->feature;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Which part of its feature a face is
+// ---------------------------------------------------------------------------
+// The sketch line a wall stands on. `p` is a point of the wall in the sketch, `n` the way it faces there.
+//   s3.1/4o   line 1 of the 4 lines of shape 3, facing its right-hand side (i: the left-hand side)
+//   s3.r2/4   the rounded corner at point 2
+//   s3        a curve (circle, ellipse, spline...): the whole outline is one face
+static std::string sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) {
+    std::string best;
+    float bestD = 1e30f;
+    auto segDist = [](Vector2 q, Vector2 a, Vector2 b) {
+        Vector2 ab = Vector2Subtract(b, a);
+        float t = Clamp(Vector2DotProduct(Vector2Subtract(q, a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-12f), 0, 1);
+        return Vector2Distance(q, Vector2Add(a, Vector2Scale(ab, t)));
+    };
+    for (const Shape& s : sketch.shapes) {
+        if (s.construction || s.type == ShapeType::Text) continue;
+        float bias = s.id == shapeId ? 0.0f : 1e-3f;  // two shapes in one place: the feature's own
+        auto take = [&](float d, const std::string& role) {
+            if (d + bias < bestD) { bestD = d + bias; best = role; }
+        };
+        const std::string id = "s" + std::to_string(s.id);
+        bool lines = s.type == ShapeType::Rect || (s.type == ShapeType::Polyline && !s.spline && s.pts.size() <= 300);
+        if (!lines) {
+            for (const Polygon2& loop : shapeLoops(s, sketch.shapes)) {
+                size_t segs = shapeClosed(s) ? loop.size() : loop.size() - (loop.empty() ? 0 : 1);
+                for (size_t k = 0; k < segs; k++) take(segDist(p, loop[k], loop[(k + 1) % loop.size()]), id);
+            }
+            continue;
+        }
+        Polygon2 pts = s.pts;
+        if (s.type == ShapeType::Rect) {
+            float x0 = std::min(s.pos.x, s.pos.x + s.w), x1 = std::max(s.pos.x, s.pos.x + s.w);
+            float y0 = std::min(s.pos.y, s.pos.y + s.h), y1 = std::max(s.pos.y, s.pos.y + s.h);
+            pts = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+        }
+        bool closed = shapeClosed(s);
+        int count = (int)(closed ? pts.size() : pts.size() - (pts.empty() ? 0 : 1));
+        const std::string of = "/" + std::to_string(count);
+        for (int k = 0; k < count; k++) {
+            Vector2 a = pts[k], b = pts[(k + 1) % pts.size()];
+            float bulge = s.type == ShapeType::Polyline && k < (int)s.bulges.size() ? s.bulges[k] : 0;
+            Polygon2 run = {a};
+            if (bulge != 0) for (Vector2 q : arcPoints(a, b, bulge)) run.push_back(q);
+            else run.push_back(b);
+            for (size_t j = 0; j + 1 < run.size(); j++) {
+                Vector2 d = Vector2Normalize(Vector2Subtract(run[j + 1], run[j]));
+                float facing = n.x * d.y - n.y * d.x;  // 1 = faces the line's right-hand side
+                if (std::fabs(facing) < (bulge != 0 ? 0.95f : 0.995f)) continue;
+                take(segDist(p, run[j], run[j + 1]), id + "." + std::to_string(k) + of + (facing > 0 ? "o" : "i"));
+            }
+        }
+        // walls that turn between two lines: a rounded corner, or the end of a thin wall
+        for (size_t k = 0; k < pts.size(); k++) take(Vector2Distance(p, pts[k]) + 0.02f, id + ".r" + std::to_string(k) + of);
+    }
+    return best;
+}
+
+std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
+    const Feature* f = m_doc.find(piece.source);
+    if (!f) return "";
+    const Feature* sk = m_doc.find(f->sketchId);
+    if (!sk || sk->type != FeatureType::Sketch) return "";
+    vec3 p = place(piece.toSource, place(piece.back, at));
+    vec3 n = turn(piece.toSource, turn(piece.back, normal));
+    const SketchPlane& pl = sk->plane;
+    vec3 d = p - toV(pl.origin);
+    double x = linalg::dot(d, toV(pl.u)), y = linalg::dot(d, toV(pl.v)), z = linalg::dot(d, toV(pl.n));
+    double nx = linalg::dot(n, toV(pl.u)), ny = linalg::dot(n, toV(pl.v)), nz = linalg::dot(n, toV(pl.n));
+
+    if (f->type == FeatureType::Hole) return nz > 0.999 ? "c+" : nz < -0.999 ? "c-" : "";
+    if (f->type == FeatureType::Extrude) {
+        if (f->wrapRadius > 1e-3f) return "";
+        double far = f->distance, start = f->symmetric ? -f->distance : 0;
+        if (std::fabs(nz) > 0.9999) {  // an end: the far one, the one at the sketch, or a floor inside a shell
+            if (std::fabs(z - far) < 1e-2) return "cEnd";
+            if (std::fabs(z - start) < 1e-2) return "cStart";
+            return nz > 0 ? "c+" : "c-";
+        }
+        if (f->twist != 0) return "";
+        double len = std::sqrt(nx * nx + ny * ny);
+        if (len < 1e-6) return "";
+        // rounded or bevelled ends belong to the end, not to a side
+        double lean = std::fabs(f->taper) > 0.01f || f->endScale != 100 ? 0.95 : 0.02;
+        if (std::fabs(nz) > lean) return std::fabs(z - far) < std::fabs(z - start) ? "eEnd" : "eStart";
+        if (f->endScale != 100) return "";
+        return sideRole(*sk, f->shapeId, {(float)x, (float)y}, {(float)(nx / len), (float)(ny / len)});
+    }
+    if (f->type == FeatureType::Revolve) {
+        Vector2 o = {0, 0}, dir = f->axis == 0 ? Vector2{1, 0} : Vector2{0, 1};
+        if (f->axis == 2) {
+            const Shape* line = nullptr;
+            for (const Shape& s : sk->shapes)
+                if (s.id == f->shapeId2 && s.pts.size() >= 2) line = &s;
+            if (!line) return "";
+            o = line->pts[0];
+            dir = Vector2Normalize(Vector2Subtract(line->pts[1], line->pts[0]));
+        }
+        Vector2 perp = {dir.y, -dir.x};
+        double along = (x - o.x) * dir.x + (y - o.y) * dir.y, across = (x - o.x) * perp.x + (y - o.y) * perp.y;
+        double r = std::sqrt(across * across + z * z);
+        if (r < 1e-6) return "";
+        double nAlong = nx * dir.x + ny * dir.y, nAcross = nx * perp.x + ny * perp.y;
+        double nOut = (nAcross * across + nz * z) / r;
+        double nRound = (nz * across - nAcross * z) / r;
+        if (std::fabs(nRound) > 0.9) return std::fabs(z) < 1e-2 ? "cStart" : "cEnd";  // the flat ends of a part turn
+        double len = std::sqrt(nAlong * nAlong + nOut * nOut);
+        if (len < 1e-6) return "";
+        // the shape may be on either side of the axis: the side where a shape is near wins
+        auto spot = [&](double side) { return Vector2{(float)(o.x + dir.x * along + perp.x * r * side), (float)(o.y + dir.y * along + perp.y * r * side)}; };
+        Polygon2 outer;
+        std::vector<Polygon2> holes;
+        double side = 1;
+        if (featureRegion(*sk, *f, outer, holes)) {
+            double sum = 0;
+            for (Vector2 q : outer) sum += (q.x - o.x) * perp.x + (q.y - o.y) * perp.y;
+            side = sum < 0 ? -1 : 1;
+        }
+        Vector2 n2 = {(float)((dir.x * nAlong + perp.x * nOut * side) / len), (float)((dir.y * nAlong + perp.y * nOut * side) / len)};
+        return sideRole(*sk, f->shapeId, spot(side), n2);
+    }
+    return "";
+}
+
+// A name that points out one flat face (or one line of the sketch), not just "somewhere on this feature".
+static bool precise(const FaceName& n) {
+    return n.role.rfind("cEnd", 0) == 0 || n.role.rfind("cStart", 0) == 0 || n.role.find('.') != std::string::npos;
+}
+
+// Same feature, and both on the same shape of its sketch (or the same kind of end): what is left of a name when lines were
+// added to or taken from the shape, so that its lines are numbered anew.
+static bool akin(const FaceName& a, const FaceName& b) {
+    if (a.feature != b.feature || a.source != b.source) return false;
+    if (a.role == b.role) return true;
+    if (a.role.empty() || b.role.empty() || a.role[0] != 's' || b.role[0] != 's') return false;
+    std::string sa = a.role.substr(0, a.role.find('.')), sb = b.role.substr(0, b.role.find('.'));
+    if (sa != sb) return false;
+    // the same number of lines: the numbers still hold, so a different one is a different line
+    auto count = [](const std::string& r) {
+        size_t k = r.find('/');
+        return k == std::string::npos ? -1 : std::atoi(r.c_str() + k + 1);
+    };
+    return count(a.role) != count(b.role);
+}
+
+std::string Tracker::reason(const EdgeRef& pick) const {
+    for (const auto& [n1, n2] : pick.names)
+        for (const FaceName* n : {&n1, &n2})
+            for (int id : {n->feature, n->source}) {
+                if (id < 0) continue;
+                const Feature* f = m_doc.find(id);
+                if (!f) return "the feature that made it was deleted";
+                if (f->suppressed) return f->name + " is switched off";
+            }
+    for (const auto& [n1, n2] : pick.names) {
+        int late = m_doc.indexOf(n1.feature) >= m_doc.indexOf(n2.feature) ? n1.feature : n2.feature;
+        if (const Feature* f = m_doc.find(late)) return f->name + " no longer makes it";
+    }
+    return "the part has changed there";
+}
+
+// ---------------------------------------------------------------------------
+// The faces and sharp edges of one body
+// ---------------------------------------------------------------------------
+class Surface {
+public:
+    struct Tri {
+        Vector3 v[3];
+        Vector3 n{0, 0, 0};
+        float   area = 0;
+        const Piece* piece = nullptr;
+        int     face = -1;
+    };
+    struct Face {
+        Vector3 n{0, 0, 0}, centre{0, 0, 0};
+        float   offset = 0, area = 0;
+        std::vector<int> tris;
+        std::map<const Piece*, FaceName> names;  // filled in when asked for
+    };
+    struct Seg {
+        int     va = 0, vb = 0;
+        Vector3 a{}, b{}, n1{}, n2{};
+        bool    concave = false;
+        int     t1 = 0, t2 = 0;
+    };
+    // An edge piece as remembered: names, and position and normals relative to the feature that made it.
+    struct Named {
+        FaceName f1, f2;
+        Vector3  a{}, b{}, n1{}, n2{};
+    };
+
+    const Tracker&    tracker;
+    std::vector<Tri>  tris;
+    std::vector<Face> faces;
+    std::vector<Seg>  segs;
+
+    Surface(const Tracker& t, int body, const Manifold& solid) : tracker(t) {
+        MeshGL mesh = solid.GetMeshGL();
+        size_t n = mesh.triVerts.size() / 3;
+        tris.resize(n);
+        auto vert = [&](uint32_t i) {
+            const float* p = &mesh.vertProperties[i * mesh.numProp];
+            return Vector3{p[0], p[1], p[2]};
+        };
+        for (size_t k = 0; k < mesh.runOriginalID.size() && k + 1 < mesh.runIndex.size(); k++) {
+            const Piece* p = t.piece(body, mesh.runOriginalID[k], runPose(mesh, k));
+            for (size_t i = mesh.runIndex[k] / 3; i < mesh.runIndex[k + 1] / 3; i++) tris[i].piece = p;
+        }
+        std::unordered_map<uint64_t, std::pair<int, int>> sides;  // mesh edge -> its two triangles
+        sides.reserve(n * 2);
+        auto key = [](uint32_t a, uint32_t b) { return ((uint64_t)std::min(a, b) << 32) | std::max(a, b); };
+        for (size_t i = 0; i < n; i++) {
+            Tri& tr = tris[i];
+            for (int k = 0; k < 3; k++) tr.v[k] = vert(mesh.triVerts[3 * i + k]);
+            Vector3 c = Vector3CrossProduct(Vector3Subtract(tr.v[1], tr.v[0]), Vector3Subtract(tr.v[2], tr.v[0]));
+            tr.area = Vector3Length(c) / 2;
+            tr.n = Vector3Normalize(c);
+            for (int k = 0; k < 3; k++) {
+                auto [it, fresh] = sides.insert({key(mesh.triVerts[3 * i + k], mesh.triVerts[3 * i + (k + 1) % 3]), {(int)i, -1}});
+                if (!fresh) it->second.second = (int)i;
+            }
+        }
+        // flat faces: triangles side by side in one plane, starting from the big ones (slivers have no real normal)
+        std::vector<int> order(n);
+        for (size_t i = 0; i < n; i++) order[i] = (int)i;
+        std::sort(order.begin(), order.end(), [&](int a, int b) { return tris[a].area != tris[b].area ? tris[a].area > tris[b].area : a < b; });
+        for (int s : order) {
+            if (tris[s].face >= 0 || tris[s].area < 1e-9f) continue;
+            int id = (int)faces.size();
+            faces.push_back({});
+            Face& f = faces.back();
+            f.n = tris[s].n;
+            f.offset = Vector3DotProduct(tris[s].v[0], f.n);
+            tris[s].face = id;
+            std::vector<int> todo = {s};
+            while (!todo.empty()) {
+                int t0 = todo.back();
+                todo.pop_back();
+                f.tris.push_back(t0);
+                for (int k = 0; k < 3; k++) {
+                    auto [x, y] = sides[key(mesh.triVerts[3 * t0 + k], mesh.triVerts[3 * t0 + (k + 1) % 3])];
+                    int o = x == t0 ? y : x;
+                    if (o < 0 || tris[o].face >= 0) continue;
+                    if (tris[o].area > 1e-3f && Vector3DotProduct(tris[o].n, f.n) < 0.9999f) continue;
+                    bool flat = true;
+                    for (const Vector3& v : tris[o].v) flat = flat && std::fabs(Vector3DotProduct(v, f.n) - f.offset) < kNear;
+                    if (!flat) continue;
+                    tris[o].face = id;
+                    todo.push_back(o);
+                }
+            }
+            Vector3 sum{0, 0, 0};
+            for (int t0 : f.tris) {
+                f.area += tris[t0].area;
+                sum = Vector3Add(sum, Vector3Scale(Vector3Add(Vector3Add(tris[t0].v[0], tris[t0].v[1]), tris[t0].v[2]), tris[t0].area / 3));
+            }
+            f.centre = Vector3Scale(sum, 1 / f.area);
+        }
+        // sharp edges, by the same rule as the ones drawn and picked (finish() in Modeler.cpp)
+        for (size_t i = 0; i < n; i++)
+            for (int k = 0; k < 3; k++) {
+                uint32_t va = mesh.triVerts[3 * i + k], vb = mesh.triVerts[3 * i + (k + 1) % 3];
+                auto [x, y] = sides[key(va, vb)];
+                if (x != (int)i || y < 0) continue;
+                if (std::min(tris[x].area, tris[y].area) < 1e-3f || Vector3DotProduct(tris[x].n, tris[y].n) >= 0.9f) continue;
+                Seg s;
+                s.va = (int)va; s.vb = (int)vb;
+                s.a = tris[i].v[k]; s.b = tris[i].v[(k + 1) % 3];
+                s.n1 = tris[x].n; s.n2 = tris[y].n;
+                s.t1 = x; s.t2 = y;
+                for (const Vector3& v : tris[y].v)
+                    if (Vector3DotProduct(s.n1, Vector3Subtract(v, s.a)) > 1e-5f) s.concave = true;
+                segs.push_back(s);
+            }
+        for (size_t k = 0; k < segs.size(); k++) { m_at[segs[k].va].push_back((int)k); m_at[segs[k].vb].push_back((int)k); }
+    }
+
+    const FaceName& nameOf(int tri) {
+        static const FaceName none;
+        const Tri& t = tris[tri];
+        if (t.face < 0 || !t.piece) return none;
+        Face& f = faces[t.face];
+        auto it = f.names.find(t.piece);
+        if (it != f.names.end()) return it->second;
+        int big = tri;  // the biggest triangle this feature has in the face says it best
+        for (int o : f.tris)
+            if (tris[o].piece == t.piece && tris[o].area > tris[big].area) big = o;
+        const Tri& b = tris[big];
+        Vector3 mid = Vector3Scale(Vector3Add(Vector3Add(b.v[0], b.v[1]), b.v[2]), 1.0f / 3);
+        FaceName name{t.piece->feature, t.piece->source, tracker.role(*t.piece, toV(mid), toV(f.n))};
+        return f.names.emplace(t.piece, name).first->second;
+    }
+
+    static Vector3 relative(const Piece& p, Vector3 at) {
+        vec3 q = place(p.back, toV(at)), size = p.hi - p.lo, r = q - p.lo;
+        for (int k = 0; k < 3; k++) r[k] /= size[k] > 1e-3 ? size[k] : 1.0;
+        return toR(r);
+    }
+
+    // a and b: which stretch of the edge to remember (usually its own ends)
+    Named named(const Seg& s, Vector3 a, Vector3 b) {
+        Named out;
+        out.f1 = nameOf(s.t1);
+        out.f2 = nameOf(s.t2);
+        const Piece *p1 = tris[s.t1].piece, *p2 = tris[s.t2].piece;
+        if (!p1 || !p2) return out;
+        // positions are measured on the later feature: a hole's rim belongs to the hole, not the plate
+        int i1 = tracker.m_doc.indexOf(p1->feature), i2 = tracker.m_doc.indexOf(p2->feature);
+        const Piece& base = i1 > i2 || (i1 == i2 && !(out.f2 < out.f1)) ? *p1 : *p2;
+        out.a = relative(base, a);
+        out.b = relative(base, b);
+        out.n1 = toR(turn(base.back, toV(s.n1)));
+        out.n2 = toR(turn(base.back, toV(s.n2)));
+        return out;
+    }
+
+    // Do both faces turn gently from seg i to seg k, and does the edge run on in about the same direction?
+    bool carriesOn(int i, int k) const {
+        const Seg &p = segs[i], &q = segs[k];
+        if (i == k || p.concave != q.concave) return false;
+        int corner = p.va == q.va || p.va == q.vb ? p.va : p.vb;
+        Vector3 into = Vector3Normalize(corner == p.vb ? Vector3Subtract(p.b, p.a) : Vector3Subtract(p.a, p.b));
+        Vector3 out = Vector3Normalize(corner == q.va ? Vector3Subtract(q.b, q.a) : Vector3Subtract(q.a, q.b));
+        if (Vector3DotProduct(into, out) < kTurn) return false;
+        return std::max(std::min(Vector3DotProduct(p.n1, q.n1), Vector3DotProduct(p.n2, q.n2)),
+                        std::min(Vector3DotProduct(p.n1, q.n2), Vector3DotProduct(p.n2, q.n1))) > kTurn;
+    }
+
+    // Everything reached from `start` along smooth edges, only through `allowed` if given.
+    std::vector<int> chain(std::vector<int> start, const std::set<int>* allowed) const {
+        std::set<int> in(start.begin(), start.end());
+        for (size_t k = 0; k < start.size(); k++)
+            for (int v : {segs[start[k]].va, segs[start[k]].vb})
+                for (int o : m_at.at(v))
+                    if (!in.count(o) && (!allowed || allowed->count(o)) && carriesOn(start[k], o)) { in.insert(o); start.push_back(o); }
+        return start;
+    }
+
+    // Pieces of one straight edge joined end to end, as picking makes them.
+    std::vector<EdgeRef> joined(const std::vector<int>& list) const {
+        std::vector<EdgeRef> out;
+        std::set<int> left(list.begin(), list.end());
+        while (!left.empty()) {
+            int s = *left.begin();
+            left.erase(left.begin());
+            Vector3 dir = Vector3Normalize(Vector3Subtract(segs[s].b, segs[s].a));
+            EdgeRef e{segs[s].a, segs[s].b, segs[s].n1, segs[s].n2, segs[s].concave};
+            int ends[2] = {segs[s].va, segs[s].vb};
+            for (int side = 0; side < 2; side++)
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (int o : m_at.at(ends[side])) {
+                        if (!left.count(o)) continue;
+                        const Seg& q = segs[o];
+                        if (std::fabs(Vector3DotProduct(Vector3Normalize(Vector3Subtract(q.b, q.a)), dir)) < 0.99999f) continue;
+                        bool same = (Vector3DotProduct(q.n1, e.n1) > 0.9999f && Vector3DotProduct(q.n2, e.n2) > 0.9999f) ||
+                                    (Vector3DotProduct(q.n1, e.n2) > 0.9999f && Vector3DotProduct(q.n2, e.n1) > 0.9999f);
+                        if (!same) continue;
+                        bool atA = q.va == ends[side];
+                        ends[side] = atA ? q.vb : q.va;
+                        (side ? e.b : e.a) = atA ? q.b : q.a;
+                        left.erase(o);
+                        grew = true;
+                        break;
+                    }
+                }
+            out.push_back(e);
+        }
+        return out;
+    }
+
+    // Is `p` (on the face's plane) inside the face?
+    bool over(const Face& f, Vector3 p) const {
+        for (int t : f.tris) {
+            const Tri& tr = tris[t];
+            if (tr.area < 1e-6f) continue;
+            bool in = true;
+            for (int k = 0; k < 3; k++) {
+                Vector3 side = Vector3Subtract(tr.v[(k + 1) % 3], tr.v[k]);
+                float d = Vector3DotProduct(Vector3CrossProduct(side, Vector3Subtract(p, tr.v[k])), f.n) / std::max(Vector3Length(side), 1e-9f);
+                in = in && d > -kNear;
+            }
+            if (in) return true;
+        }
+        return false;
+    }
+
+private:
+    std::unordered_map<int, std::vector<int>> m_at;  // corner -> the sharp edges that end there
+};
+
+Tracker::~Tracker() = default;
+
+Surface& Tracker::surface(int body, const Manifold& solid) const {
+    std::unique_ptr<Surface>& s = m_surfaces[body];
+    if (!s) s = std::make_unique<Surface>(*this, body, solid);
+    return *s;
+}
+
+static float pointSegment(Vector3 p, Vector3 a, Vector3 b) {
+    Vector3 ab = Vector3Subtract(b, a);
+    float t = Clamp(Vector3DotProduct(Vector3Subtract(p, a), ab) / std::max(Vector3DotProduct(ab, ab), 1e-12f), 0, 1);
+    return Vector3Distance(p, Vector3Add(a, Vector3Scale(ab, t)));
+}
+
+// Distance from a point to a triangle.
+static float pointTriangle(Vector3 p, Vector3 a, Vector3 b, Vector3 c) {
+    Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a)));
+    bool in = Vector3Length(n) > 0.5f;
+    const Vector3 v[3] = {a, b, c};
+    for (int k = 0; k < 3 && in; k++)
+        in = Vector3DotProduct(Vector3CrossProduct(Vector3Subtract(v[(k + 1) % 3], v[k]), Vector3Subtract(p, v[k])), n) >= 0;
+    if (in) return std::fabs(Vector3DotProduct(Vector3Subtract(p, a), n));
+    return std::min({pointSegment(p, a, b), pointSegment(p, b, c), pointSegment(p, c, a)});
+}
+
+// ---------------------------------------------------------------------------
+// Edges
+// ---------------------------------------------------------------------------
+EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const Manifold& solid) const {
+    EdgeResult out;
+    Surface& sf = surface(body, solid);
+    std::vector<Surface::Named> names;
+    names.reserve(sf.segs.size());
+    for (const Surface::Seg& s : sf.segs) names.push_back(sf.named(s, s.a, s.b));
+
+    // The pieces of the part's edges that lie on the pick, and whether they are all of it and nothing more.
+    auto onPick = [&](const EdgeRef& e, const std::set<int>* only, bool& whole) {
+        std::vector<int> list;
+        std::vector<std::pair<float, float>> spans;
+        whole = false;
+        Vector3 d = Vector3Subtract(e.b, e.a);
+        float len = Vector3Length(d);
+        if (len < 1e-5f) return list;
+        d = Vector3Scale(d, 1 / len);
+        for (int k = 0; k < (int)sf.segs.size(); k++) {
+            const Surface::Seg& s = sf.segs[k];
+            if (only && !only->count(k)) continue;
+            Vector3 pa = Vector3Subtract(s.a, e.a), pb = Vector3Subtract(s.b, e.a);
+            float ta = Vector3DotProduct(pa, d), tb = Vector3DotProduct(pb, d);
+            if (std::min(ta, tb) > len - kNear || std::max(ta, tb) < kNear) continue;
+            if (Vector3Distance(pa, Vector3Scale(d, ta)) > kNear || Vector3Distance(pb, Vector3Scale(d, tb)) > kNear) continue;
+            bool faces = (Vector3DotProduct(s.n1, e.n1) > 0.995f && Vector3DotProduct(s.n2, e.n2) > 0.995f) ||
+                         (Vector3DotProduct(s.n1, e.n2) > 0.995f && Vector3DotProduct(s.n2, e.n1) > 0.995f);
+            if (!faces) continue;
+            list.push_back(k);
+            spans.push_back({std::min(ta, tb), std::max(ta, tb)});
+        }
+        if (list.empty()) return list;
+        std::sort(spans.begin(), spans.end());
+        float reach = spans[0].second;
+        bool gap = std::fabs(spans[0].first) > 2 * kNear;
+        for (const auto& s : spans) {
+            if (s.first > reach + 2 * kNear) gap = true;
+            reach = std::max(reach, s.second);
+        }
+        whole = !gap && std::fabs(reach - len) < 2 * kNear;
+        return list;
+    };
+    auto giveNames = [&](EdgeRef& e, const std::vector<int>& on) {
+        e.names.clear();
+        int longest = on[0];
+        for (int k : on) {
+            const Surface::Seg& s = sf.segs[k];
+            if (Vector3Distance(s.a, s.b) > Vector3Distance(sf.segs[longest].a, sf.segs[longest].b)) longest = k;
+            std::pair<FaceName, FaceName> p = {names[k].f1, names[k].f2};
+            if (p.first.feature < 0 || p.second.feature < 0) continue;
+            if (std::find(e.names.begin(), e.names.end(), p) == e.names.end() &&
+                std::find(e.names.begin(), e.names.end(), std::make_pair(p.second, p.first)) == e.names.end()) e.names.push_back(p);
+        }
+        Surface::Named r = sf.named(sf.segs[longest], e.a, e.b);
+        e.relA = r.a; e.relB = r.b; e.relN1 = r.n1; e.relN2 = r.n2;
+    };
+
+    std::set<int> taken;  // pieces already in `found`
+    for (const EdgeRef& pick : picks) {
+        EdgeRef e = pick;
+        bool whole = false;
+        std::vector<int> here = onPick(e, nullptr, whole);
+        if (e.names.empty()) {  // just clicked, or from a file made before edges had names
+            if (here.empty()) { out.stored.push_back(e); out.lost.push_back(e); continue; }
+            giveNames(e, here);
+            if (e.names.empty()) { out.stored.push_back(e); out.found.push_back(e); continue; }
+        }
+        auto matching = [&](bool loose) {
+            std::set<int> s;
+            for (int k = 0; k < (int)names.size(); k++)
+                for (const auto& [f1, f2] : e.names) {
+                    const FaceName &a = names[k].f1, &b = names[k].f2;
+                    bool hit = loose ? (akin(a, f1) && akin(b, f2)) || (akin(a, f2) && akin(b, f1)) : (a == f1 && b == f2) || (a == f2 && b == f1);
+                    if (hit) { s.insert(k); break; }
+                }
+            return s;
+        };
+        auto keep = [&](const std::vector<int>& on) {  // it is where it was
+            bool fresh = false;
+            for (int k : on) fresh = taken.insert(k).second || fresh;
+            if (fresh) { EdgeRef plain = e; out.found.push_back(plain); }
+            out.stored.push_back(e);
+        };
+        std::set<int> cands = matching(false);
+        if (!cands.empty()) {
+            bool all = false;
+            std::vector<int> on = onPick(e, &cands, all);
+            if (all) { keep(on); continue; }
+        }
+        bool loose = false;
+        if (cands.empty() && whole) { giveNames(e, here); keep(here); continue; }  // the same edge, now made by something else
+        if (cands.empty()) { cands = matching(true); loose = true; }
+
+        // Smooth runs among the candidates, and how well each one fits
+        std::vector<std::vector<int>> runs;
+        std::set<int> left = cands;
+        while (!left.empty()) {
+            runs.push_back(sf.chain({*left.begin()}, &cands));
+            for (int k : runs.back()) left.erase(k);
+        }
+        Vector3 mid = Vector3Scale(Vector3Add(e.relA, e.relB), 0.5f), rd = Vector3Subtract(e.relB, e.relA);
+        float rl = Vector3Length(rd);
+        if (rl > 1e-9f) rd = Vector3Scale(rd, 1 / rl);
+        std::vector<int> chosen;
+        int best = -1;
+        float bestD = 1e30f;
+        for (size_t r = 0; r < runs.size(); r++) {
+            float d = 1e30f, over = 0, total = 0;
+            for (int k : runs[r]) {
+                const Surface::Named& c = names[k];
+                float turned = std::min(2 - Vector3DotProduct(c.n1, e.relN1) - Vector3DotProduct(c.n2, e.relN2),
+                                        2 - Vector3DotProduct(c.n1, e.relN2) - Vector3DotProduct(c.n2, e.relN1));
+                d = std::min(d, pointSegment(mid, c.a, c.b) + 0.5f * turned);
+                float ta = Vector3DotProduct(Vector3Subtract(c.a, e.relA), rd), tb = Vector3DotProduct(Vector3Subtract(c.b, e.relA), rd);
+                bool inLine = Vector3Distance(Vector3Subtract(c.a, e.relA), Vector3Scale(rd, ta)) < 0.02f &&
+                              Vector3Distance(Vector3Subtract(c.b, e.relA), Vector3Scale(rd, tb)) < 0.02f && turned < 0.05f;
+                total += Vector3Distance(c.a, c.b);
+                if (inLine) over += std::max(0.0f, std::min(rl, std::max(ta, tb)) - std::max(0.0f, std::min(ta, tb)));
+            }
+            // an edge that was split in two: every part that lies in the old stretch
+            if (over > 0.5f * total || (rl > 1e-6f && over > 0.5f * rl)) chosen.push_back((int)r);
+            if (d < bestD) { bestD = d; best = (int)r; }
+        }
+        if (chosen.empty() && best >= 0) {
+            bool sure = !loose;
+            for (const auto& [f1, f2] : e.names) sure = sure && precise(f1) && precise(f2);
+            if (sure || bestD < kFar) chosen.push_back(best);
+        }
+        if (chosen.empty()) { out.stored.push_back(e); out.lost.push_back(e); continue; }
+        std::vector<int> pieces;
+        for (int r : chosen) pieces.insert(pieces.end(), runs[r].begin(), runs[r].end());
+        std::vector<int> fresh;
+        for (int k : sf.chain(pieces, nullptr))
+            if (taken.insert(k).second) fresh.push_back(k);
+        for (EdgeRef& n : sf.joined(fresh)) out.found.push_back(n);
+        out.stored.push_back(e);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Faces
+// ---------------------------------------------------------------------------
+static FaceHit hitOf(const Surface& sf, const Surface::Face& f, int body) {
+    FaceHit h;
+    h.body = body;
+    h.centre = f.centre;
+    h.normal = f.n;
+    h.offset = f.offset;
+    for (int t : f.tris) h.tris.push_back({sf.tris[t].v[0], sf.tris[t].v[1], sf.tris[t].v[2]});
+    return h;
+}
+
+bool Tracker::findFace(const EdgeRef& pick, const Bodies& bodies, FaceHit& hit) const {
+    if (pick.names.empty()) return false;
+    const FaceName& want = pick.names[0].first;
+    float bestD[2] = {1e30f, 1e30f};  // by its full name / by a loose one
+    FaceHit found[2], same;
+    bool samePlace = false;
+    for (const auto& [id, solid] : bodies) {
+        if (!solid || solid->IsEmpty()) continue;
+        Surface& sf = surface(id, *solid);
+        for (Surface::Face& f : sf.faces) {
+            if (!samePlace && Vector3DotProduct(f.n, pick.n1) > 0.9999f && std::fabs(Vector3DotProduct(pick.a, f.n) - f.offset) < kNear &&
+                (sf.over(f, pick.a) || Vector3Distance(f.centre, pick.a) < kNear)) {
+                same = hitOf(sf, f, id);
+                samePlace = true;
+            }
+            std::set<const Piece*> seen;
+            for (int t : f.tris) {
+                const Piece* p = sf.tris[t].piece;
+                if (!p || p->feature != want.feature || p->source != want.source || !seen.insert(p).second) continue;
+                const FaceName& name = sf.nameOf(t);
+                bool exact = name == want;
+                if (!exact && !akin(name, want)) continue;
+                float facing = Vector3DotProduct(toR(turn(p->back, toV(f.n))), pick.relN1);
+                if (facing < 0.2f) continue;
+                float d = 1e30f;
+                for (int o : f.tris)
+                    if (sf.tris[o].piece == p)
+                        d = std::min(d, pointTriangle(pick.relA, Surface::relative(*p, sf.tris[o].v[0]), Surface::relative(*p, sf.tris[o].v[1]), Surface::relative(*p, sf.tris[o].v[2])));
+                d += 1 - facing;
+                if (!(exact && precise(want)) && d > kFar) continue;
+                if (d < bestD[exact ? 0 : 1]) { bestD[exact ? 0 : 1] = d; found[exact ? 0 : 1] = hitOf(sf, f, id); }
+            }
+        }
+    }
+    if (bestD[0] < 1e29f) { hit = found[0]; return true; }
+    if (samePlace) { hit = same; return true; }
+    if (bestD[1] < 1e29f) { hit = found[1]; return true; }
+    return false;
+}
+
+bool Tracker::nameFace(EdgeRef& pick, Vector3 point, Vector3 normal, const Bodies& bodies, bool anywhere) const {
+    float bestD = 1e30f;
+    normal = Vector3Normalize(normal);
+    for (const auto& [id, solid] : bodies) {
+        if (!solid || solid->IsEmpty()) continue;
+        Surface& sf = surface(id, *solid);
+        for (Surface::Face& f : sf.faces) {
+            if (Vector3DotProduct(f.n, normal) < 0.9999f || std::fabs(Vector3DotProduct(point, f.n) - f.offset) > 2 * kNear) continue;
+            float d = 1e30f;
+            int at = f.tris[0];
+            for (int t : f.tris) {
+                float dt = pointTriangle(point, sf.tris[t].v[0], sf.tris[t].v[1], sf.tris[t].v[2]);
+                if (dt < d) { d = dt; at = t; }
+            }
+            bool centre = Vector3Distance(f.centre, point) < 2 * kNear;  // a ring's centre is in its hole
+            if (centre) d = 0;
+            if (d >= bestD || (!anywhere && d > 2 * kNear)) continue;
+            const Piece* p = sf.tris[at].piece;
+            const FaceName& name = sf.nameOf(at);
+            if (!p || name.feature < 0) continue;
+            bestD = d;
+            pick.names = {{name, FaceName{}}};
+            pick.relA = pick.relB = Surface::relative(*p, point);
+            pick.relN1 = toR(turn(p->back, toV(f.n)));
+        }
+    }
+    return bestD < 1e29f;
+}
+
+}  // namespace refs

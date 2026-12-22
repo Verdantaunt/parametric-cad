@@ -2798,6 +2798,12 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
                 : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? Icon::Mesh : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : (f.suppressed || (int)i >= marker) ? col::faint : col::text);
+        if (err && m_build.lostEdges.count(f.id)) {  // it lost a face or edge it was made on: a warning sign on the icon
+            float wx = r.x + r.width - 7, wy = r.y + 1;
+            DrawTriangle({wx, wy}, {wx - 7, wy + 12}, {wx + 7, wy + 12}, col::error);
+            DrawRectangle((int)wx, (int)wy + 4, 1, 4, WHITE);
+            DrawRectangle((int)wx, (int)wy + 9, 1, 1, WHITE);
+        }
         if (f.suppressed) DrawLineEx({r.x + 4, r.y + r.height - 5}, {r.x + r.width - 4, r.y + 5}, 2.0f, col::error);  // crossed out
         if (hover) {
             std::string tipBody;
@@ -3091,17 +3097,32 @@ void App::drawProperties() {
     if (h > 60) m_dialogH = h;
 }
 
+// In a fillet's or shell's window: what to do about picks that are gone from the part (the reason is in the error below).
+void App::panelLostPicks(Feature& f) {
+    auto gone = m_build.lostEdges.find(f.id);
+    if (gone == m_build.lostEdges.end()) return;
+    bool faces = f.type == FeatureType::BodyShell;
+    int n = faces ? (int)gone->second.size() : edgeCount(gone->second);
+    std::string t = std::to_string(n) + (faces ? (n == 1 ? " face is" : " faces are") : (n == 1 ? " edge is" : " edges are")) +
+                    " gone from the part (red). Click the new " + (faces ? "face" : "edge") + " to use that instead.";
+    panelText(t.c_str(), kError);
+    if (panelButton(n == 1 ? "Forget the lost one" : "Forget the lost ones")) { dropLostPicks(f); m_dirty = true; rebuild(); }
+}
+
 void App::drawPropertiesBody(float x) {
     int W = ui::screenWi();
     (void)W;
 
     switch (m_mode) {
     case Mode::PickPlane: {
-        beginPanel(x, kToolbarH, kPanelW, "New sketch");
-        panelText("Click one of the coloured planes, or a flat face of your part, to sketch on it.", kSubtle);
-        if (panelButton("Top (ground)")) { createSketch(topPlane(), "Top"); return; }
-        if (panelButton("Front")) { createSketch(frontPlane(), "Front"); return; }
-        if (panelButton("Right")) { createSketch(rightPlane(), "Right"); return; }
+        const Feature* moving = m_doc.find(m_replaceSketch);
+        beginPanel(x, kToolbarH, kPanelW, moving ? "Place sketch" : "New sketch");
+        std::string what = moving ? "Click the face or plane that " + moving->name + " should sit on. The part is shown as it was before that sketch."
+                                  : "Click one of the coloured planes, or a flat face of your part, to sketch on it.";
+        panelText(what.c_str(), kSubtle);
+        if (panelButton("Top (ground)")) { placeSketch(topPlane(), "Top"); return; }
+        if (panelButton("Front")) { placeSketch(frontPlane(), "Front"); return; }
+        if (panelButton("Right")) { placeSketch(rightPlane(), "Right"); return; }
         m_panelY += 10;
         if (panelButton("Cancel")) enterModel();
         break;
@@ -3567,15 +3588,18 @@ void App::drawPropertiesBody(float x) {
             std::string t = std::to_string(f->edges.size()) + (f->edges.size() == 1 ? " open face" : " open faces") +
                             ". Click flat faces of the part to leave them open (click again to close). No faces: a closed hollow part.";
             panelText(t.c_str(), kSubtle);
+            panelLostPicks(*f);
             if (!f->edges.empty() && panelButton("Close all faces")) { f->edges.clear(); rebuild(); }
         } else if (f->type == FeatureType::EdgeFillet) {
             panelNumber(1, f->edgeChamfer ? "Distance (mm)" : "Radius (mm)", f->edgeSize);
             int ch = f->edgeChamfer ? 1 : 0;
             if (panelToggle("Style", "Round", "Bevel", ch)) { f->edgeChamfer = ch == 1; rebuild(); }
             int ne = edgeCount(f->edges);
+            if (auto gone = m_build.lostEdges.find(f->id); gone != m_build.lostEdges.end()) ne = std::max(0, ne - edgeCount(gone->second));
             std::string t = std::to_string(ne) + (ne == 1 ? " edge" : " edges") +
                             " picked. Click edges of the part to add or remove them (a curved edge is picked all the way along). Click a flat face to pick every edge around it.";
             panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
+            panelLostPicks(*f);
             if (panelButton("All edges of the body")) {
                 // every edge of the body: the quick way to soften a whole part
                 int body = std::max(1, f->body);
@@ -3703,7 +3727,8 @@ void App::drawPropertiesBody(float x) {
             }
         }
         int idx = m_doc.indexOf(f->id);
-        if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
+        if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() &&
+            !(m_build.lostEdges.count(f->id) && (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell)))  // panelLostPicks said it
             panelText(m_build.errors[idx].c_str(), kError);
         m_panelY += 8;
         panelText("Enter = OK, Esc = Cancel", kSubtle);
@@ -4350,7 +4375,7 @@ void App::drawStatus() {
     case Mode::Model:
         hint = "K sketch  E extrude  V revolve  Q press pull  M measure  F fit  0-3 views  F1 all keys  |  Right drag orbit, middle drag pan, wheel zoom";
         break;
-    case Mode::PickPlane:   hint = "Click a plane or a flat face to sketch on. Esc: cancel."; break;
+    case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = editingPressPull() ? "Click a flat face, type how far to pull it out (below 0 pushes it in). Enter: OK, Esc: cancel."
@@ -4734,13 +4759,30 @@ void App::draw() {
         }
         rlDrawRenderBatchActive();
     }
+    if (auto gone = m_build.lostEdges.find(m_mode == Mode::EditFeature ? m_featureId : m_replaceSketch >= 0 ? m_replaceSketch : m_selectedFeature);
+        gone != m_build.lostEdges.end() && (m_mode == Mode::EditFeature || m_mode == Mode::Model || m_mode == Mode::PickPlane)) {
+        // picks that are gone from the part, in red where they last were (a face: a pin standing on it)
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        for (const EdgeRef& e : gone->second) {
+            bool edge = Vector3Distance(e.a, e.b) > 1e-3f && Vector3Length(e.n2) > 0.5f;
+            if (edge) { DrawCylinderEx(e.a, e.b, pixelSize() * 2, pixelSize() * 2, 6, col::error); continue; }
+            DrawCylinderEx(e.a, Vector3Add(e.a, Vector3Scale(e.n1, pixelSize() * 26)), pixelSize() * 1.5f, pixelSize() * 1.5f, 6, col::error);
+            DrawSphere(e.a, pixelSize() * 4, col::error);
+        }
+        rlDrawRenderBatchActive();
+        rlEnableDepthTest();
+    }
     if (editingEdges()) {
         // picked edges in blue, the one under the mouse in orange
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
         if (const Feature* f = m_doc.find(m_featureId))
             for (const EdgeRef& e : f->edges) {
-                DrawCylinderEx(e.a, e.b, pixelSize() * 2, pixelSize() * 2, 6, {40, 140, 255, 255});
+                bool lost = false;  // drawn in red above
+                if (auto gone = m_build.lostEdges.find(f->id); gone != m_build.lostEdges.end())
+                    for (const EdgeRef& g : gone->second) lost = lost || (Vector3Distance(g.a, e.a) < 1e-4f && Vector3Distance(g.b, e.b) < 1e-4f);
+                if (!lost) DrawCylinderEx(e.a, e.b, pixelSize() * 2, pixelSize() * 2, 6, {40, 140, 255, 255});
             }
         if (m_hoverEdge >= 0)
             for (const EdgeRef& e : edgePick(m_hoverEdge))

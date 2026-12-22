@@ -2571,6 +2571,7 @@ int runCheck(int argc, char** argv) {
         std::printf("wrote %s\n", expectedPath.c_str());
     }
     failures += checkJointFollows();
+    failures += checkFaceRefs();
     failures += checkStress();
     failures += checkSketchFollows();
     failures += checkJointMotion();

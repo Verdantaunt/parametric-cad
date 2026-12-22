@@ -797,9 +797,9 @@ static void capRange(const Feature& f, float& lo, float& hi) {
     else { lo = std::min(0.0f, d); hi = std::max(0.0f, d); }
 }
 
-int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap) {
+int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, int owner) {
     for (const Feature& f : doc.features) {
-        if (f.type != FeatureType::Extrude) continue;
+        if (f.type != FeatureType::Extrude || f.suppressed || (owner >= 0 && f.id != owner)) continue;
         const Feature* sk = doc.find(f.sketchId);
         if (!sk) continue;
         if (std::fabs(Vector3DotProduct(Vector3Normalize(normal), sk->plane.n)) < 0.999f) continue;
@@ -1132,6 +1132,37 @@ static json vec2(Vector2 v) { return {v.x, v.y}; }
 static Vector3 toVec3(const json& j) { return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>()}; }
 static Vector2 toVec2(const json& j) { return {j[0].get<float>(), j[1].get<float>()}; }
 
+// Picked edges and faces: [a, b, n1, n2, concave, {names, rel}]. Programs from before names read the first five.
+static json edgesToJson(const std::vector<EdgeRef>& edges) {
+    json es = json::array();
+    for (const EdgeRef& e : edges) {
+        json je = {vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)};
+        if (e.concave || !e.names.empty()) je.push_back(e.concave);
+        if (!e.names.empty()) {
+            json names = json::array();
+            for (const auto& [p, q] : e.names) names.push_back({p.feature, p.source, p.role, q.feature, q.source, q.role});
+            je.push_back({{"names", names}, {"rel", {vec3(e.relA), vec3(e.relB), vec3(e.relN1), vec3(e.relN2)}}});
+        }
+        es.push_back(je);
+    }
+    return es;
+}
+
+static std::vector<EdgeRef> edgesFromJson(const json& es) {
+    std::vector<EdgeRef> out;
+    for (const json& je : es) {
+        EdgeRef e{toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()};
+        if (je.size() > 5 && je[5].is_object() && je[5].contains("names") && je[5].contains("rel")) {
+            for (const json& n : je[5].at("names"))
+                e.names.push_back({{n.at(0).get<int>(), n.at(1).get<int>(), n.at(2).get<std::string>()}, {n.at(3).get<int>(), n.at(4).get<int>(), n.at(5).get<std::string>()}});
+            const json& r = je[5].at("rel");
+            e.relA = toVec3(r.at(0)); e.relB = toVec3(r.at(1)); e.relN1 = toVec3(r.at(2)); e.relN2 = toVec3(r.at(3));
+        }
+        out.push_back(e);
+    }
+    return out;
+}
+
 std::string saveDocument(const Document& doc) {
     json root;
     root["app"]     = "ParametricCAD";
@@ -1210,18 +1241,11 @@ std::string saveDocument(const Document& doc) {
                 }
                 jf["rules"] = rs;
             }
+            if (!f.edges.empty()) jf["face"] = edgesToJson(f.edges);
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
                             : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : "mirror";
-            if (!f.edges.empty()) {
-                json es = json::array();
-                for (const EdgeRef& e : f.edges) {
-                    json je = {vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)};
-                    if (e.concave) je.push_back(true);
-                    es.push_back(je);
-                }
-                jf["edges"] = es;
-            }
+            if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
             if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; }
@@ -1445,6 +1469,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("dims"))
                     for (const json& jd : jf.at("dims"))
                         f.dims.push_back({jd[0].get<int>(), jd[1].get<int>(), jd[2].get<int>(), jd[3].get<int>(), jd[4].get<float>(), jd[5].get<float>()});
+                if (jf.contains("face")) f.edges = edgesFromJson(jf.at("face"));
                 if (jf.contains("rules"))
                     for (const json& jr : jf.at("rules")) {
                         SketchRule r;
@@ -1488,9 +1513,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
                             : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : FeatureType::Extrude;
-                if (jf.contains("edges"))
-                    for (const json& je : jf.at("edges"))
-                        f.edges.push_back({toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()});
+                if (jf.contains("edges")) f.edges = edgesFromJson(jf.at("edges"));
                 f.edgeSize = jf.value("edgeSize", 2.0f);
                 f.edgeChamfer = jf.value("edgeChamfer", false);
                 if (jf.contains("move")) f.move = toVec3(jf.at("move"));

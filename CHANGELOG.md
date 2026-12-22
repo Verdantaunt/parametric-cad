@@ -25,6 +25,21 @@ models and their documentation, and a `Ctrl+S` that just saves.
   Files you already have somewhere else still open with `Ctrl+O`, and can be copied into the library with a right-click.
 - Rather start with an empty design? **Settings > Files > Start with**.
 
+## Unreleased: features that follow the part
+
+Change an early sketch or size, and everything you built on it later finds its place again.
+
+- **Fillets and chamfers follow.** A rounded edge stays rounded when the box gets longer, the hole gets bigger or the
+  plate gets thicker. Before this, a fillet stayed where the edge used to be.
+- **The right face, not just the nearest.** Joints, sketches on faces, press pull, shells and lay flat now remember which
+  feature made the face and which sketch line it stands on. A sketch also turns along when its face starts to lean, and
+  a hinge line stays on its edge.
+- **You see what broke.** When a face or edge is really gone, that feature gets a red warning sign in the timeline and
+  says why ("BigHole is switched off"). The rest of the part is still built. Turn the feature on again and it heals itself.
+- **Pick again.** Right-click the feature: **Pick its edges again**, or **Pick a new face** for a sketch. What is lost is
+  shown in red where it last was. Sketches also have **Place on another face**, at any time.
+- Old files open as before and get the same help from then on.
+
 ## v1.20.0
 
 A big one: a new flat look, a real sketch solver, stress study, a render workspace, linked components, variants and command search with an undo list. Also tested on Windows before it was published.

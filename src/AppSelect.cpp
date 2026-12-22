@@ -194,7 +194,11 @@ void App::openContextMenu() {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
         item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : Icon::Extrude, f->name, "", false);
+        bool lost = m_build.lostEdges.count(f->id) > 0;
+        if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::EdgeFillet ? "Pick its edges again" : "Pick its face again");
+        if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
         item(5020, Icon::Params, f->type == FeatureType::Sketch ? "Edit sketch" : "Edit", "Enter");
+        if (f->type == FeatureType::Sketch && !lost) item(5027, Icon::Select, "Place on another face");
         if (f->type == FeatureType::Joint && f->motion) {
             item(5024, Icon::Motion, m_motionPlaying && m_motionOnly == f->id ? "Stop playing" : "Play this joint");
             item(5025, Icon::Motion, "Motion study");
@@ -278,6 +282,7 @@ void App::runContextPick(int id) {
             rebuild();
         }
         break;
+    case 5027: startReplaceSketch(m_selectedFeature); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {
