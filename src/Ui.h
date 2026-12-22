@@ -73,7 +73,7 @@ inline Color onAccent;       // ... and the text on it
 inline Color error, ok, sketch, highlight;
 inline Color bgTop, bgBottom;
 inline Color dialog, dialogHeader, dialogTitle, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
-inline Color gridMinor, gridMajor, part, partSketch, edge, openLine;
+inline Color gridMinor, gridMajor, part, partSketch, edge, openLine, dimension;
 inline Color title, tooltipText, tooltipWarn;
 inline Color cubeFace, cubeHover, cubeEdge, cubeText, label, labelBorder;
 }  // namespace col
@@ -97,7 +97,7 @@ enum class Icon {
     Box, Cylinder, Tube, Sphere, Torus, Nut, LidBox, Hook, Pipe, Gear, Ellipse, Circle3, CenterRect,
     TurnJoint, SliderJoint, Explode, Contact, ThinWall, Gravity, Insert, Picture, Trace, Film, Export3mf, FileDxf, FilePdf, PrintBed,
     Plane, Body, Eye, EyeOff, Folder, Cut, Fillet, Chamfer, Shell, Text, Offset, Arc, Loft, Params, Hole, Sweep, Project, Section, Move, Paint, Thread, Spline, Combine, Joint, Motion, Interference, Mesh, Split, Scale, Overhang, Mass, LayFlat, PressPull, Trim, Coil, Extend, Honeycomb, Rib,
-    Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, BulbOff, XRay, Ortho, Settings, History,
+    Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, XRay, Ortho, Settings, History,
     Drawing, Dimension, Hinge, Play,
     Sheet, Flange, Bend, Unfold,
     Coincident, Tangent, Parallel, Perpendicular, HorizVert, Equal, Concentric, Midpoint, Symmetric, Fix, Search, Stress, Render, Material,

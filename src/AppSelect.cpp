@@ -168,8 +168,8 @@ void App::openContextMenu() {
         if (any) {
             item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
             item(5041, Icon::Offset, "Copy", "Ctrl+C", one);
-            item(5042, Icon::Offset, "Offset", "G", one);
-            item(5043, Icon::Mirror, "Mirror", "I", one);
+            item(5042, Icon::Offset, "Offset", "O", one);
+            item(5043, Icon::Mirror, "Mirror", "Shift+I", one);
             item(5044, Icon::Line, "Construction on / off", "X", one);
         }
         item(5047, Icon::Select, "Select all shapes", "Ctrl+A");
@@ -186,7 +186,7 @@ void App::openContextMenu() {
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
         item(5004, Icon::Export, "Export selected as STL...");
         item(5005, Icon::Export, "Export selected as 3MF...");
-        item(5006, Icon::Paint, "Colour...");
+        item(5006, Icon::Paint, "Colour...", "A");
         item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
         item(5009, Icon::Revolve, "Turn joint", "", two);
@@ -214,7 +214,7 @@ void App::openContextMenu() {
     } else if (m_mode == Mode::Model) {
         item(5032, Icon::Select, "Select all bodies", "Ctrl+A", needPart());
         item(5033, Icon::Eye, "Show all bodies", "", hidden);
-        item(5030, Icon::Fit, "Fit view", "F");
+        item(5030, Icon::Fit, "Fit view", "F6");
         item(5031, Icon::Home, "Home view", "0");
         item(5034, Icon::Motion, "Motion study");
         item(5035, Icon::Section, m_section ? "Close section view" : "Section view", "", {}, m_section);

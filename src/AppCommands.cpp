@@ -1,4 +1,4 @@
-// Command search (Ctrl+K, or S outside a sketch, or the magnifier in the app bar): type part of a tool's name
+// Command search (Ctrl+K, or S at the mouse, or the magnifier in the app bar): type part of a tool's name
 // and run it from the list, wherever its button lives. And the undo list: the arrow next to Undo shows the
 // last steps by name, so you can jump back several at once.
 

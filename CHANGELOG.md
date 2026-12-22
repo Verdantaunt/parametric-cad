@@ -17,8 +17,15 @@ Built from recordings of Fusion in use.
   press OK. An export or a motion study always uses the whole part.
 - **Point at a step in the timeline** and the faces it made turn blue. **Point at a body in the browser** and it lights up,
   also when it is hidden (then you can see through it).
-- **`V` hides or shows** the body or sketch that is selected. With nothing selected it still starts a revolve.
-- **`S` opens the command search at the mouse.**
+- **New look, closer to Fusion:** blue-grey colours, dialogs at the right edge with drop-down lists, OK and Cancel side by
+  side, eyes in the browser, and the X, Y and Z axes on the view cube. The light theme keeps its colours.
+- **Sketch panel with switches** for the grid, snapping to it, closed areas in blue, points, dimensions and constraints.
+  Dimensions are green lines with arrows, and there are numbers along the axes.
+- **The grid** can be switched off in sketches too, in the sketch panel or with the grid button under the view.
+- **Shortcut keys are Fusion's:** `F` fillet, `M` move, `I` measure, `J` joint, `A` colour, `V` hide or show, `S` search at
+  the mouse, `F6` fit. In a sketch: `D` dimension, `F` fillet, `T` trim, `O` offset, `P` project. The tools that lost their
+  key have it with `Shift`: revolve `Shift+V`, pattern `Shift+A`, mirror `Shift+I`, slot `Shift+O`, polygon `Shift+P`, text
+  `Shift+T`. `F1` shows them all.
 - **What is selected** is written at the bottom right of the view, with its length, area or volume.
 - **Right-click a step in the timeline** to edit its sketch or roll the timeline back to it.
 - **OK is grey** while the size is 0 or nothing is picked, and says what is missing when you point at it.

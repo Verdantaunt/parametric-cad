@@ -355,3 +355,61 @@ void App::drawSelectionInfo() const {
     if (s.empty()) return;
     text(s, ui::screenW() - textWidth(s, 13) - 14, (float)ui::screenH() - kStatusH - 24, 13, col::text);
 }
+
+// ---------------------------------------------------------------------------
+// The sketch: points, numbers along the axes, and sizes as green dimension lines
+// ---------------------------------------------------------------------------
+void App::drawSketchMarks(const Feature& sk) const {
+    Camera cam = m_orbit.camera();
+    auto at = [&](Vector2 p) { return ui::toScreen(sk.plane.to3D(p, 0.05f), cam); };
+    if (m_showGrid) {
+        float step = 1000;
+        for (float s : {1.0f, 2.0f, 5.0f, 10.0f, 25.0f, 50.0f, 100.0f, 250.0f, 500.0f})
+            if (s / pixelSize() > 55) { step = s; break; }
+        for (int i = -40; i <= 40; i++) {
+            float v = i * step;
+            if (!i || std::fabs(v) > 200) continue;  // as far as the grid goes
+            Vector2 x = at({v, 0}), y = at({0, v});
+            text(fmt(v), x.x + 3, x.y + 3, 11, {225, 130, 120, 255});
+            text(fmt(v), y.x + 4, y.y - 14, 11, theme.dark ? Color{140, 205, 130, 255} : Color{50, 130, 60, 255});
+        }
+    }
+    if (!m_showPoints) return;
+    size_t drawn = 0;
+    for (const Shape& s : sk.shapes) {
+        if (s.type == ShapeType::Text) continue;
+        for (Vector2 p : shapeKeyPoints(s)) {
+            if (++drawn > 3000) return;  // an imported drawing
+            Vector2 q = at(p);
+            DrawCircleV(q, 3.0f, col::bgBottom);
+            DrawCircleV(q, 2.2f, col::sketch);
+        }
+    }
+}
+
+void App::drawSizeLine(const SketchPlane& p, Vector2 a, Vector2 b, Vector2 out, const std::string& label) const {
+    Camera cam = m_orbit.camera();
+    auto at = [&](Vector2 q) { return ui::toScreen(p.to3D(q, 0.05f), cam); };
+    const Color c = col::dimension;
+    Vector2 off = Vector2Scale(out, 26 * pixelSize()), end = Vector2Scale(out, 32 * pixelSize());
+    Vector2 pa = at(Vector2Add(a, off)), pb = at(Vector2Add(b, off));
+    if (Vector2Length(out) > 0) {
+        DrawLineEx(at(a), at(Vector2Add(a, end)), 1, Fade(c, 0.6f));
+        DrawLineEx(at(b), at(Vector2Add(b, end)), 1, Fade(c, 0.6f));
+    }
+    DrawLineEx(pa, pb, 1.2f, c);
+    float len = Vector2Distance(pa, pb);
+    if (len > 24) {
+        Vector2 u = Vector2Scale(Vector2Subtract(pb, pa), 1.0f / len), n = {-u.y, u.x};
+        for (int k = 0; k < 2; k++) {
+            Vector2 tip = k ? pb : pa, back = Vector2Add(tip, Vector2Scale(u, k ? -9.0f : 9.0f));
+            Vector2 l = Vector2Add(back, Vector2Scale(n, 3)), r = Vector2Subtract(back, Vector2Scale(n, 3));
+            DrawTriangle(tip, l, r, c);
+            DrawTriangle(tip, r, l, c);
+        }
+    }
+    Vector2 mid = Vector2Lerp(pa, pb, 0.5f);
+    float w = textWidth(label, 14, Weight::Bold);
+    DrawRectangleRec({mid.x - w / 2 - 4, mid.y - 9, w + 8, 18}, col::bgBottom);
+    text(label, mid.x - w / 2, mid.y - 8, 14, c, Weight::Bold);
+}

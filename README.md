@@ -57,15 +57,15 @@ Change any number later and everything after it rebuilds.
 | Spline | `W` | Click points: a smooth curve goes through all of them. Click the first point to close it into a profile you can extrude, or press `Enter` to keep it open (for sweep paths). |
 | Rectangle | `R` | Click a corner, then the opposite corner. Or type width, `Tab`, height, `Enter`. |
 | Circle | `C` | Click the centre, then the size. Or type a diameter + `Enter`. |
-| Slot | `O` | Click one end, then the other. Or type length, `Tab`, width, `Enter`. |
-| Polygon | `P` | Click the centre, then the size (6 sides; change sides and rotation in the panel). |
-| Text | `T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
-| Offset | `G` | Select a closed shape, press `G`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
+| Slot | `Shift+O` | Click one end, then the other. Or type length, `Tab`, width, `Enter`. |
+| Polygon | `Shift+P` | Click the centre, then the size (6 sides; change sides and rotation in the panel). |
+| Text | `Shift+T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
+| Offset | `O` | Select a closed shape, press `O`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
 | Import SVG | ribbon, SKETCH | Brings the outlines of an SVG file (a logo, an Inkscape drawing, an icon) into the open sketch, centred on the origin. Real sizes (mm, cm, in) are kept; unitless icons are scaled to 50 mm. Convert text to paths first. |
 | Construction | `X` | Select a shape and press X: it becomes a dashed helper that never turns into solid (no profile, no hole). X again to undo. |
-| Sketch mirror | `I` (in a sketch) | Select a shape, press I, click a straight line or an axis: a mirrored copy appears on the other side. |
+| Sketch mirror | `Shift+I` (in a sketch) | Select a shape, press Shift+I, click a straight line or an axis: a mirrored copy appears on the other side. |
 | Sketch pattern | ribbon | Select a shape, press Pattern, set count and step (row) or count and angle (circle around the origin), then Apply. |
-| Dimension | `B` | Click a point, then a point on another shape: that shape stays at the typed X/Y distance from the first (or from the origin). |
+| Dimension | `D` | Click a point, then a point on another shape: that shape stays at the typed X/Y distance from the first (or from the origin). |
 | Move | ribbon, MODIFY | Shift and turn the whole part. **Drop onto the ground** puts its lowest point at height 0 for printing. |
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
 | Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
@@ -76,9 +76,9 @@ Change any number later and everything after it rebuilds.
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
-| Sketch fillet | `D` | Set a radius in the panel, then click corners of line shapes to round them. |
-| Project | `J` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. |
-| Select | `S` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
+| Sketch fillet | `F` | Set a radius in the panel, then click corners of line shapes to round them. |
+| Project | `P` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. |
+| Select | `Esc` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
 | Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). **=** and **//** make two lines equal or parallel: click it on one line, then on the other. **T** makes an arc flow smoothly from the segment before it. Typed lengths and flat/upright lines become rules automatically while you draw. |
 
 `Enter` or `Esc` (with nothing selected) finishes the sketch.
@@ -88,21 +88,24 @@ Change any number later and everything after it rebuilds.
 | Feature | Key | How |
 | --- | --- | --- |
 | Extrude | `E` | Click a closed shape, type a distance, `Enter`. Shapes drawn inside it become holes. Choose **Join** or **Cut**, one side or both. |
-| Revolve | `V` | Click a closed shape; it spins around the sketch's X or Y axis (the red/green line). Great for round things. |
+| Revolve | `Shift+V` | Click a closed shape; it spins around the sketch's X or Y axis (the red/green line). Great for round things. |
 | Fillet / Chamfer / Shell | ribbon, MODIFY | With nothing selected, Fillet/Chamfer lets you click any straight edge of the part (inside or outside) and type a radius, and Shell hollows the whole part (click faces to leave them open). With an extrude selected, rounds or bevels its end/start edges, or hollows it out with a wall thickness (open or closed). The extrude dialog also has **Taper** (draft angle). |
 | Loft | ribbon, CREATE | Click one shape, then a shape in another sketch: makes a smooth skin between them (square base to round top, and so on). To get a sketch above another one, set **Plane offset** in the sketch dialog. |
 | Sweep | ribbon, CREATE | Click a closed shape, then a path (line, arcs, outline) in another sketch: the shape slides along it. Pipes, handles, rails. |
 | Hole | `H` | Sketch a circle where the hole goes, press `H`, click the circle. Through or to a depth; simple, counterbore or countersink. |
-| Pattern | `A` | Copies the whole part, or only the feature selected in the timeline, in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
-| Mirror | `I` | Mirrors the whole part (or the feature selected in the timeline) across the Top, Front or Right plane. |
+| Pattern | `Shift+A` | Copies the whole part, or only the feature selected in the timeline, in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
+| Mirror | `Shift+I` | Mirrors the whole part (or the feature selected in the timeline) across the Top, Front or Right plane. |
 | Parameters | ribbon, MODIFY | Make named numbers (like `wall = 2`). Type a name or a formula (`wall * 2`, `40/2 + 3`) in any number box; a small **fx** shows it comes from a formula. Change the parameter and everything follows. |
 
 **3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click the view cube faces (top right) to look from that side. Sketches drawn on a face move along when that face moves.
 
 | Other | Key |
 | --- | --- |
-| Measure two points | `M` |
-| Fit view | `F` |
+| Measure two points | `I` |
+| Move / joint / colour | `M` / `J` / `A` |
+| Hide or show what is selected | `V` |
+| Search for a tool, at the mouse | `S` |
+| Fit view | `F6` |
 | Standard views: iso / front / top / right | `0` / `1` / `2` / `3` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
 | New / Open / Save / Save a copy | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` (a new model asks for a name and a project the first time) |

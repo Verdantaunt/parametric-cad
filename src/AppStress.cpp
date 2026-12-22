@@ -321,7 +321,7 @@ void App::drawStressPanel() {
     // ---- layout ----
     const float w = 400, rowH = 28;
     const Rectangle cube = cubeRect();
-    const float x = cube.x + cube.width - w, y = cube.y + cube.height + 10;
+    const float x = floatRight() - w, y = cube.y + cube.height + 10;
     const float rest = 38 + 30 + 30 + 34 + 30 + (solved ? 154 : 0);  // all but the rows of the lists
     const int rows = (int)std::max<size_t>(1, st.holds.size()) + (int)std::max<size_t>(1, st.loads.size());
     const float room = ui::screenH() - kStatusH - 8 - y;

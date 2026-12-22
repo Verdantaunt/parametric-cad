@@ -202,6 +202,7 @@ private:
     bool  mouseInViewport() const;
     bool browserHit(Vector2 m) const;  // on the browser? (floating: only its header and row labels count)
     bool  panelVisible() const;
+    float floatRight() const;  // where floating cards end: the edge of the view, or beside the dialog
     Rectangle cubeRect() const;  // where the view cube sits (left of the dialog when one is open)
     float pixelSize() const;
     float typed(int field, bool& has) const;
@@ -239,6 +240,8 @@ private:
     void drawFeatureFaces() const;
     void drawBodyGhost() const;
     void drawSelectionInfo() const;
+    void drawSketchMarks(const Feature& sk) const;  // points of the shapes, numbers along the axes
+    void drawSizeLine(const SketchPlane& p, Vector2 a, Vector2 b, Vector2 out, const std::string& label) const;
     std::string selectionInfo() const;
     void toggleShown();                 // V: hide or show what is selected
     int  m_stripHover = -1;             // the feature under the mouse in the timeline
@@ -300,6 +303,12 @@ private:
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
     bool panelButton(const char* label, const char* why = "");  // why: the reason it is grey
     const char* cantFinish() const;
+    // A row with the choice in a drop-down list. Returns the new choice.
+    int  panelDrop(const char* label, const std::vector<std::string>& options, int value);
+    std::string m_dropKey;              // the row whose list is open (menu 98, picks 8000 and up)
+    std::string m_dropShut;             // ...or was closed by this click, so the same click doesn't open it again
+    bool m_dialogBesideCube = false;    // a tall dialog goes up beside the view cube
+    bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
 
@@ -628,7 +637,6 @@ private:
     void            drawNavBar();
     void            drawMenu();
     void            rowLine();
-    void            drawAxisTriad();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
     // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress.

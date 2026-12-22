@@ -440,6 +440,7 @@ void App::drawRuleOverlay(const Feature& sk) const {
         const SketchRule& r = sk.rules[i];
         if (r.refs.empty()) continue;
         bool isDim = ruleHasValue(r.type);
+        if (!(isDim ? m_showDims : m_showRules) && (int)i != m_selRule) continue;  // switched off in the sketch palette
         std::string label;
         Vector2 at{};
         SketchEntity e0, e1;
@@ -456,7 +457,7 @@ void App::drawRuleOverlay(const Feature& sk) const {
             if (r.type == RuleType::Angle) label += "\xC2\xB0";
             if (r.type == RuleType::Diameter) label = "\xC3\x98" + label;
             if (r.type == RuleType::Radius) label = "R" + label;
-            Color dc = (int)i == focus ? hov : col::accent;
+            Color dc = (int)i == focus ? hov : col::dimension;
             if (r.type == RuleType::Distance && r.refs.size() == 1 && e0.ref.kind == RefKind::Line) {
                 // a length: a dimension line beside the line, with end ticks
                 Vector2 sa = scr(e0.a), sb = scr(e0.b), d = Vector2Subtract(sb, sa);
@@ -490,9 +491,9 @@ void App::drawRuleOverlay(const Feature& sk) const {
             }
             float tw = textWidth(label, 12, Weight::Bold) + 10;
             Rectangle box = {at.x - tw / 2, at.y - 9, tw, 18};
-            DrawRectangleRec(box, (int)i == focus ? Fade(col::highlight, 0.25f) : col::panel);
-            DrawRectangleLinesEx(box, 1, dc);
-            textCentered(label, box, 12, col::text, Weight::Bold);
+            DrawRectangleRec(box, col::bgBottom);
+            if ((int)i == focus) DrawRectangleLinesEx(box, 1, dc);
+            textCentered(label, box, 13, dc, Weight::Bold);
             m_ruleRects.push_back({(int)i, box});
             continue;
         }

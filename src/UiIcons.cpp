@@ -67,7 +67,7 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
     bool off = ink.r == col::faint.r && ink.g == col::faint.g && ink.b == col::faint.b;
     Brush f{{r.x + (r.width - 24 * s) / 2, r.y + (r.height - 24 * s) / 2, 24 * s, 24 * s}, s, off};
     switch (which) {
-    case Icon::Bulb: {  // lit; the dark one (BulbOff) is a line drawing
+    case Icon::Bulb: {
         Color glass = f.tone(theme.dark ? 0xffd25a : 0xf2b21c);
         f.dot(12, 9.5f, 7.4f, glass); f.fill({{6.8f, 14}, {17.2f, 14}, {15.4f, 17.6f}, {8.6f, 17.6f}}, glass);
         f.fill({{8.8f, 18.6f}, {15.2f, 18.6f}, {14, 23}, {10, 23}}, f.grey()); f.stroke({{8.8f, 20.6f}, {15, 20.6f}}, f.edge(), 0.8f);

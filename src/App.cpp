@@ -666,6 +666,11 @@ void App::loadSettings() {
         if (key == "autosave") m_autosaveMinutes = std::clamp((int)v, 0, 60);
         else if (key == "grid") m_showGrid = v != 0;
         else if (key == "edges") m_showEdges = v != 0;
+        else if (key == "sketchsnap") m_snapGrid = v != 0;
+        else if (key == "sketchareas") m_showProfiles = v != 0;
+        else if (key == "sketchpoints") m_showPoints = v != 0;
+        else if (key == "sketchdims") m_showDims = v != 0;
+        else if (key == "sketchrules") m_showRules = v != 0;
         else if (key == "ortho") m_orbit.setOrtho(v != 0);
         else if (key == "orbit") m_orbit.orbitSpeed = std::clamp(v, 0.1f, 3.0f);
         else if (key == "zoominvert") m_orbit.invertZoom = v != 0;
@@ -686,6 +691,11 @@ void App::saveSettings() const {
     out << "autosave " << m_autosaveMinutes << "\n"
         << "grid " << (m_showGrid ? 1 : 0) << "\n"
         << "edges " << (m_showEdges ? 1 : 0) << "\n"
+        << "sketchsnap " << (m_snapGrid ? 1 : 0) << "\n"
+        << "sketchareas " << (m_showProfiles ? 1 : 0) << "\n"
+        << "sketchpoints " << (m_showPoints ? 1 : 0) << "\n"
+        << "sketchdims " << (m_showDims ? 1 : 0) << "\n"
+        << "sketchrules " << (m_showRules ? 1 : 0) << "\n"
         << "ortho " << (m_orbit.ortho() ? 1 : 0) << "\n"
         << "orbit " << m_orbit.orbitSpeed << "\n"
         << "zoominvert " << (m_orbit.invertZoom ? 1 : 0) << "\n"
@@ -749,8 +759,10 @@ bool App::mouseInViewport() const {
     return !CheckCollisionPointRec(m, cube);
 }
 
+float App::floatRight() const { return ui::screenW() - (panelVisible() ? kPanelW + 8.0f : 14.0f); }
+
 Rectangle App::cubeRect() const {
-    float x = ui::screenW() - kCubeSize - 14 - (panelVisible() ? kPanelW + 14 : 0);
+    float x = ui::screenW() - kCubeSize - 14 - (panelVisible() && m_dialogBesideCube ? kPanelW : 0);
     return {x, (float)kToolbarH + 8, (float)kCubeSize, (float)kCubeSize};
 }
 
@@ -2389,7 +2401,7 @@ Vector2 App::snap(Vector2 raw, bool& snapped) const {
         Vector2 on;
         if (nearestOnCurve(*sk, raw, tol * 0.6f, on)) { result = on; snapped = true; }  // anywhere on a line or curve
     }
-    if (snapped || IsKeyDown(KEY_LEFT_ALT)) return result;
+    if (snapped || !m_snapGrid || IsKeyDown(KEY_LEFT_ALT)) return result;
     float step = pixelSize() > 0.5f ? 5.0f : (pixelSize() < 0.04f ? 0.5f : 1.0f);
     return {std::round(raw.x / step) * step, std::round(raw.y / step) * step};
 }
@@ -3869,6 +3881,7 @@ void App::handleShortcuts() {
         else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) confirmModal();
         return;
     }
+    if (m_menuOpen == 98 && (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))) { m_menuOpen = -1; return; }  // only the list closes
     if (tabKeys(ctrl, shift)) return;
     if (m_home) { homeKeys(ctrl, shift); return; }
     if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
@@ -3994,7 +4007,10 @@ void App::handleShortcuts() {
         }
         return;
     }
-    if (IsKeyPressed(KEY_F)) fitView();
+    // The letters are Fusion's. What Fusion has no letter for, and used to have one here, is on Shift + that letter.
+    auto key = [&](int k) { return !shift && IsKeyPressed(k); };
+    auto shifted = [&](int k) { return shift && IsKeyPressed(k); };
+    if (IsKeyPressed(KEY_F6)) fitView();
     if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
     if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0);
     if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
@@ -4002,23 +4018,22 @@ void App::handleShortcuts() {
     if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) setStandardView(3);
 
     if (m_mode == Mode::Sketch) {
-        if (IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
-        if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
-        if (IsKeyPressed(KEY_R)) setSketchTool(SketchTool::Rect);
-        if (IsKeyPressed(KEY_C)) setSketchTool(SketchTool::Circle);
-        if (IsKeyPressed(KEY_S)) setSketchTool(SketchTool::Select);
-        if (IsKeyPressed(KEY_O)) setSketchTool(SketchTool::Slot);
-        if (IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Polygon);
-        if (IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Text);
-        if (IsKeyPressed(KEY_J)) setSketchTool(SketchTool::Project);
-        if (IsKeyPressed(KEY_D)) setSketchTool(SketchTool::Fillet);
-        if (IsKeyPressed(KEY_Y)) setSketchTool(SketchTool::Trim);
-        if (IsKeyPressed(KEY_U)) setSketchTool(SketchTool::Extend);
-        if (IsKeyPressed(KEY_G)) offsetSelectedShape();
-        if (IsKeyPressed(KEY_X)) toggleConstruction();
-        if (IsKeyPressed(KEY_I)) startSketchMirror();
-        if (IsKeyPressed(KEY_B)) startRuleTool(RkDimension);
-        if (IsKeyPressed(KEY_W)) setSketchTool(SketchTool::Spline);
+        if (key(KEY_L)) setSketchTool(SketchTool::Line);
+        if (key(KEY_A)) setSketchTool(SketchTool::Arc);
+        if (key(KEY_R)) setSketchTool(SketchTool::Rect);
+        if (key(KEY_C)) setSketchTool(SketchTool::Circle);
+        if (key(KEY_D)) startRuleTool(RkDimension);
+        if (key(KEY_F)) setSketchTool(SketchTool::Fillet);
+        if (key(KEY_O)) offsetSelectedShape();
+        if (key(KEY_P)) setSketchTool(SketchTool::Project);
+        if (key(KEY_T)) setSketchTool(SketchTool::Trim);
+        if (key(KEY_U)) setSketchTool(SketchTool::Extend);
+        if (key(KEY_W)) setSketchTool(SketchTool::Spline);
+        if (key(KEY_X)) toggleConstruction();
+        if (shifted(KEY_O)) setSketchTool(SketchTool::Slot);
+        if (shifted(KEY_P)) setSketchTool(SketchTool::Polygon);
+        if (shifted(KEY_T)) setSketchTool(SketchTool::Text);
+        if (shifted(KEY_I)) startSketchMirror();
         if ((IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) && m_selRule >= 0) deleteRule(m_selRule);
         else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter && m_tool == SketchTool::Rule) ruleClick(true);
@@ -4027,21 +4042,29 @@ void App::handleShortcuts() {
         else if (enter) finishSketch();
     } else {
         if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
-        if (!ctrl && IsKeyPressed(KEY_S) && m_mode == Mode::Model) { openCommandSearch(true, true); return; }  // S: search commands
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
     }
-    if (IsKeyPressed(KEY_K)) startSketch();
-    if (IsKeyPressed(KEY_E)) startFeature(FeatureType::Extrude);
-    if (IsKeyPressed(KEY_V)) {  // like Fusion: hides or shows what is selected; with nothing selected it still starts a revolve
-        if (m_mode == Mode::Model && (!m_selBodies.empty() || (m_doc.find(m_selectedFeature) && m_doc.find(m_selectedFeature)->type == FeatureType::Sketch))) toggleShown();
-        else startFeature(FeatureType::Revolve);
+    if (key(KEY_S)) { openCommandSearch(true, true); return; }
+    if (key(KEY_K)) startSketch();
+    if (key(KEY_E)) startFeature(FeatureType::Extrude);
+    if (shifted(KEY_V)) startFeature(FeatureType::Revolve);
+    if (key(KEY_H)) startFeature(FeatureType::Hole);
+    if (key(KEY_Q)) startPressPull();
+    if (key(KEY_I)) { enterModel(); m_mode = Mode::Measure; }
+    if (m_mode != Mode::Sketch) {
+        if (key(KEY_M)) startMove();
+        if (key(KEY_J)) startJoint();
+        if (key(KEY_F)) { m_designTab = 0; m_menuPick = 49; }  // as if the button was clicked
+        if (key(KEY_A)) { m_designTab = 0; m_menuPick = 47; }
     }
-    if (IsKeyPressed(KEY_H)) startFeature(FeatureType::Hole);
-    if (IsKeyPressed(KEY_Q)) startPressPull();
-    if (IsKeyPressed(KEY_M)) { enterModel(); m_mode = Mode::Measure; }
     if (m_mode == Mode::Model) {
-        if (IsKeyPressed(KEY_A)) startCopy(FeatureType::Pattern);
-        if (IsKeyPressed(KEY_I)) startCopy(FeatureType::Mirror);
+        if (key(KEY_V)) {
+            const Feature* f = m_doc.find(m_selectedFeature);
+            if (!m_selBodies.empty() || (f && f->type == FeatureType::Sketch)) toggleShown();
+            else message("V hides or shows a body or a sketch: select one first. Revolve is on Shift+V");
+        }
+        if (shifted(KEY_A)) startCopy(FeatureType::Pattern);
+        if (shifted(KEY_I)) startCopy(FeatureType::Mirror);
     }
 }
 
