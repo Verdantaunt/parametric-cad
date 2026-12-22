@@ -6,3 +6,6 @@
 //
 // Returns the exit code (0 = all fine), or -1 when the arguments don't ask for a check.
 int runCheck(int argc, char** argv);
+
+int checkSpeed();     // the shortcuts for large designs, broken files (CheckSpeed.cpp)
+int checkFaceRefs();  // features follow the part (CheckRefs.cpp): how many checks failed

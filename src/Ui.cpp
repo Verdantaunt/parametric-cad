@@ -89,6 +89,24 @@ Vector2 toScreen(Vector3 p, Camera c) {
     Vector2 s = GetWorldToScreenEx(p, c, (int)std::lround(screenW()), (int)std::lround(screenH()));
     return {s.x + g_viewShift, s.y};
 }
+ScreenView::ScreenView(Camera c) : m_w(std::round(screenW())), m_h(std::round(screenH())), m_shift(g_viewShift) {
+    double aspect = m_w / m_h;
+    Matrix proj = MatrixIdentity();
+    if (c.projection == CAMERA_ORTHOGRAPHIC) {
+        double top = c.fovy / 2.0, right = top * aspect;
+        proj = MatrixOrtho(-right, right, -top, top, rlGetCullDistanceNear(), rlGetCullDistanceFar());
+    } else {
+        proj = MatrixPerspective(c.fovy * DEG2RAD, aspect, rlGetCullDistanceNear(), rlGetCullDistanceFar());
+    }
+    m_m = MatrixMultiply(MatrixLookAt(c.position, c.target, c.up), proj);
+}
+Vector2 ScreenView::operator()(Vector3 p) const {
+    float x = m_m.m0 * p.x + m_m.m4 * p.y + m_m.m8 * p.z + m_m.m12;
+    float y = m_m.m1 * p.x + m_m.m5 * p.y + m_m.m9 * p.z + m_m.m13;
+    float w = m_m.m3 * p.x + m_m.m7 * p.y + m_m.m11 * p.z + m_m.m15;
+    if (w <= 1e-6f) return {-1e7f, -1e7f};
+    return {(x / w + 1) / 2 * m_w + m_shift, (1 - y / w) / 2 * m_h};
+}
 Ray toWorldRay(Vector2 p, Camera c) {
     return GetScreenToWorldRayEx({p.x - g_viewShift, p.y}, c, (int)std::lround(screenW()), (int)std::lround(screenH()));
 }

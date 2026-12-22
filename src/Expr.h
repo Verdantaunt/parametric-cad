@@ -7,6 +7,7 @@
 using NameLookup = std::function<bool(const std::string& name, double& value)>;
 
 // Returns false (with a short reason in error) if the text isn't a valid expression.
+constexpr double kMaxNumber = 1e7;  // bigger ones are a slip of the finger (10 km), and break the maths
 bool evalExpr(const std::string& text, const NameLookup& lookup, double& out, std::string& error);
 
 // True if the text is just a plain number like "12.5" or "-3".

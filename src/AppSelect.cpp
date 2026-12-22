@@ -27,21 +27,18 @@ int App::pickBody() const {
         if (m_hiddenBodies.count(id)) continue;
         // the ray moved into the body's own frame instead of moving every triangle (bodies only
         // turn and shift, so distances stay the same)
-        Matrix inv = MatrixInvert(motionMatrix(id));
+        Matrix pose = motionMatrix(id), inv = MatrixInvert(pose);
         Vector3 o = Vector3Transform(ray.position, inv);
         Vector3 e = Vector3Transform(Vector3Add(ray.position, ray.direction), inv);
         Ray r = {o, Vector3Normalize(Vector3Subtract(e, o))};
-        for (size_t k = m_build.bodyTris[b].first; k < m_build.bodyTris[b].second; k++) {
-            const Triangle3& t = m_build.tris[k];
-            RayCollision c = GetRayCollisionTriangle(r, t.a, t.b, t.c);
-            if (!c.hit) c = GetRayCollisionTriangle(r, t.a, t.c, t.b);
-            if (!c.hit || c.distance >= best) continue;
-            if (m_section) {  // the cut-away half can't be clicked
-                Vector4 pl = sectionPlane();
-                Vector3 p = Vector3Transform(c.point, motionMatrix(id));
-                if (p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f) continue;
-            }
-            best = c.distance;
+        PickFilter seen;
+        if (m_section)  // the cut-away half can't be clicked
+            seen = [pl = sectionPlane(), pose](int, Vector3 p) {
+                p = Vector3Transform(p, pose);
+                return p.x * pl.x + p.y * pl.y + p.z * pl.z <= pl.w + 1e-4f;
+            };
+        if (TriangleHit hit = hitBody(m_build, b, r, seen, best)) {
+            best = hit.distance;
             out = id;
         }
     }
@@ -87,9 +84,10 @@ void App::finishBoxSelect(Vector2 end) {
     bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     const Camera& cam = m_orbit.camera();
     Vector3 fwd = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    ui::ScreenView screen(cam);
     auto inside = [&](Vector3 p) {
         if (Vector3DotProduct(Vector3Subtract(p, cam.position), fwd) <= 0) return false;  // behind the camera
-        return CheckCollisionPointRec(ui::toScreen(p, cam), box);
+        return CheckCollisionPointRec(screen(p), box);
     };
     // does a set of points count: all of them inside (window) or any of them (crossing)
     auto pick = [&](const std::vector<Vector3>& pts) {
@@ -194,7 +192,11 @@ void App::openContextMenu() {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
         item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : Icon::Extrude, f->name, "", false);
+        bool lost = m_build.lostEdges.count(f->id) > 0;
+        if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::EdgeFillet ? "Pick its edges again" : "Pick its face again");
+        if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
         item(5020, Icon::Params, f->type == FeatureType::Sketch ? "Edit sketch" : "Edit", "Enter");
+        if (f->type == FeatureType::Sketch && !lost) item(5027, Icon::Select, "Place on another face");
         if (f->type == FeatureType::Joint && f->motion) {
             item(5024, Icon::Motion, m_motionPlaying && m_motionOnly == f->id ? "Stop playing" : "Play this joint");
             item(5025, Icon::Motion, "Motion study");
@@ -278,6 +280,7 @@ void App::runContextPick(int id) {
             rebuild();
         }
         break;
+    case 5027: startReplaceSketch(m_selectedFeature); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {
@@ -419,8 +422,7 @@ void App::runExport() {
         base = dot == std::string::npos ? name : name.substr(0, dot);
     }
     if (m_exportBodies.size() == 1 && m_build.bodyIds.size() > 1) base += "_" + m_doc.bodyName(*m_exportBodies.begin());
-    for (char& c : base)
-        if (c == ' ' || c == '/' || c == '\\' || c == ':') c = '_';
+    base = lib::cleanFileName(base);
     if (m_exportFormat == 1) {
         std::string path = saveFileDialog("3MF file", "3mf", base + ".3mf");
         if (path.empty()) return;
@@ -436,14 +438,15 @@ void App::runExport() {
         if (path.empty()) return;
         if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
         int written = 0;
+        std::set<std::string> used;
         for (size_t i = 0; i < part.bodyIds.size(); i++) {
-            std::string nm = m_doc.bodyName(part.bodyIds[i]);
-            for (char& c : nm)
-                if (c == ' ' || c == '/' || c == '\\' || c == ':') c = '_';
+            std::string nm = lib::cleanFileName(m_doc.bodyName(part.bodyIds[i]));
+            if (!used.insert(lib::lower(nm)).second) nm += "_" + std::to_string(part.bodyIds[i]);  // two bodies with one name
             std::vector<Triangle3> tris(part.tris.begin() + part.bodyTris[i].first, part.tris.begin() + part.bodyTris[i].second);
             if (writeStl(path + "_" + nm + ".stl", tris)) written++;
         }
-        message("Exported " + std::to_string(written) + " STL file(s) next to " + path);
+        if (written < (int)part.bodyIds.size()) message("Could not write " + std::to_string(part.bodyIds.size() - written) + " of the files next to " + path);
+        else message("Exported " + std::to_string(written) + " STL file(s) next to " + path);
         return;
     }
     std::string path = saveFileDialog(m_exportSplit == 2 ? "STL file (laid out for printing)" : "STL file", "stl", base + (m_exportSplit == 2 ? "_plate.stl" : ".stl"));

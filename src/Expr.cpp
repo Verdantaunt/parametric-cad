@@ -114,6 +114,7 @@ bool evalExpr(const std::string& text, const NameLookup& lookup, double& out, st
     p.skip();
     if (p.i != text.size()) { error = "Unexpected '" + text.substr(p.i, 1) + "'"; return false; }
     if (!std::isfinite(v)) { error = "Not a number"; return false; }
+    if (std::fabs(v) > kMaxNumber) { error = "That number is too big"; return false; }
     out = v;
     return true;
 }

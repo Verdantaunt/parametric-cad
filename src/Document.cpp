@@ -1,5 +1,6 @@
 #include "Document.h"
 #include "Render.h"
+#include "Stress.h"
 #include "SketchEdit.h"
 #include "SketchSolver.h"
 #include "MeshImport.h"
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <functional>
 #include <manifold/cross_section.h>
+#include <manifold/polygon.h>
 #include <nlohmann/json.hpp>
 #include <cmath>
 
@@ -797,9 +799,9 @@ static void capRange(const Feature& f, float& lo, float& hi) {
     else { lo = std::min(0.0f, d); hi = std::max(0.0f, d); }
 }
 
-int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap) {
+int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, int owner) {
     for (const Feature& f : doc.features) {
-        if (f.type != FeatureType::Extrude) continue;
+        if (f.type != FeatureType::Extrude || f.suppressed || (owner >= 0 && f.id != owner)) continue;
         const Feature* sk = doc.find(f.sketchId);
         if (!sk) continue;
         if (std::fabs(Vector3DotProduct(Vector3Normalize(normal), sk->plane.n)) < 0.999f) continue;
@@ -901,6 +903,42 @@ void applyHolePreset(Feature& f, int screw, int kind) {
     for (const char* k : {"holeDia", "holeD2", "holeDepth2", "distance"}) f.exprs.erase(k);
 }
 
+size_t shapesPrint(const Feature& sketch) {
+    size_t h = sketch.shapes.size() * 131 + (size_t)sketch.id * 1000003;
+    auto add = [&](size_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
+    auto num = [&](float v) { add(std::hash<float>{}(v)); };
+    auto text = [&](const std::string& t) { add(std::hash<std::string>{}(t)); };
+    for (const Shape& s : sketch.shapes) {
+        add((size_t)s.id); add((size_t)s.type); add((s.closed ? 1 : 0) + (s.construction ? 2 : 0) + (s.spline ? 4 : 0));
+        num(s.pos.x); num(s.pos.y); num(s.pos2.x); num(s.pos2.y); num(s.w); num(s.h); num(s.diameter);
+        add((size_t)s.sides); num(s.starInner); num(s.rotation); num(s.radius); add((size_t)s.sourceShape);
+        text(s.text); text(s.font);
+        add(s.pts.size());
+        for (Vector2 p : s.pts) { num(p.x); num(p.y); }
+        for (float b : s.bulges) num(b);
+    }
+    return h;
+}
+
+std::vector<Vector2> fillTriangles(const Polygon2& outer, const std::vector<Polygon2>& holes) {
+    manifold::Polygons loops;
+    auto add = [&](const Polygon2& p) {
+        manifold::SimplePolygon q;
+        for (Vector2 v : p) q.push_back({v.x, v.y});
+        loops.push_back(std::move(q));
+    };
+    add(outer);
+    for (const Polygon2& h : holes) add(h);
+    // even-odd: it doesn't matter which way round the loops go
+    loops = manifold::CrossSection(loops, manifold::CrossSection::FillRule::EvenOdd).ToPolygons();
+    std::vector<Vector2> points, out;
+    for (const auto& l : loops)
+        for (auto v : l) points.push_back({(float)v.x, (float)v.y});
+    for (auto t : manifold::Triangulate(loops))
+        for (int k = 0; k < 3; k++) out.push_back(points[t[k]]);
+    return out;
+}
+
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes) {
     const Shape* target = nullptr;
     for (const Shape& s : sketch.shapes)
@@ -953,10 +991,18 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
         if (r.shape.id == shapeId || (!region && !r.openOnly)) continue;
         if (strictlyInside(r.shape.pts, outer)) inside.push_back(r.shape.pts);
     }
+    std::vector<Rectangle> box;  // a sketch can have hundreds of holes: only compare those whose boxes meet
+    for (const Polygon2& p : inside) {
+        Vector2 lo = p[0], hi = p[0];
+        for (Vector2 v : p) { lo = Vector2Min(lo, v); hi = Vector2Max(hi, v); }
+        box.push_back({lo.x, lo.y, hi.x, hi.y});  // (corners, not sizes)
+    }
     for (size_t j = 0; j < inside.size(); j++) {
         bool nested = false;
-        for (size_t k = 0; k < inside.size(); k++)
-            if (k != j && polygonInsidePolygon(inside[j], inside[k])) nested = true;
+        for (size_t k = 0; k < inside.size() && !nested; k++) {
+            if (k == j || box[j].x < box[k].x || box[j].y < box[k].y || box[j].width > box[k].width || box[j].height > box[k].height) continue;
+            nested = polygonInsidePolygon(inside[j], inside[k]);
+        }
         for (const Polygon2& h : holes)
             if (polygonInsidePolygon(inside[j], h)) nested = true;
         if (!nested) holes.push_back(inside[j]);
@@ -1132,6 +1178,37 @@ static json vec2(Vector2 v) { return {v.x, v.y}; }
 static Vector3 toVec3(const json& j) { return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>()}; }
 static Vector2 toVec2(const json& j) { return {j[0].get<float>(), j[1].get<float>()}; }
 
+// Picked edges and faces: [a, b, n1, n2, concave, {names, rel}]. Programs from before names read the first five.
+static json edgesToJson(const std::vector<EdgeRef>& edges) {
+    json es = json::array();
+    for (const EdgeRef& e : edges) {
+        json je = {vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)};
+        if (e.concave || !e.names.empty()) je.push_back(e.concave);
+        if (!e.names.empty()) {
+            json names = json::array();
+            for (const auto& [p, q] : e.names) names.push_back({p.feature, p.source, p.role, q.feature, q.source, q.role});
+            je.push_back({{"names", names}, {"rel", {vec3(e.relA), vec3(e.relB), vec3(e.relN1), vec3(e.relN2)}}});
+        }
+        es.push_back(je);
+    }
+    return es;
+}
+
+static std::vector<EdgeRef> edgesFromJson(const json& es) {
+    std::vector<EdgeRef> out;
+    for (const json& je : es) {
+        EdgeRef e{toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()};
+        if (je.size() > 5 && je[5].is_object() && je[5].contains("names") && je[5].contains("rel")) {
+            for (const json& n : je[5].at("names"))
+                e.names.push_back({{n.at(0).get<int>(), n.at(1).get<int>(), n.at(2).get<std::string>()}, {n.at(3).get<int>(), n.at(4).get<int>(), n.at(5).get<std::string>()}});
+            const json& r = je[5].at("rel");
+            e.relA = toVec3(r.at(0)); e.relB = toVec3(r.at(1)); e.relN1 = toVec3(r.at(2)); e.relN2 = toVec3(r.at(3));
+        }
+        out.push_back(e);
+    }
+    return out;
+}
+
 std::string saveDocument(const Document& doc) {
     json root;
     root["app"]     = "ParametricCAD";
@@ -1210,18 +1287,11 @@ std::string saveDocument(const Document& doc) {
                 }
                 jf["rules"] = rs;
             }
+            if (!f.edges.empty()) jf["face"] = edgesToJson(f.edges);
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
                             : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : "mirror";
-            if (!f.edges.empty()) {
-                json es = json::array();
-                for (const EdgeRef& e : f.edges) {
-                    json je = {vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)};
-                    if (e.concave) je.push_back(true);
-                    es.push_back(je);
-                }
-                jf["edges"] = es;
-            }
+            if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
             if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; }
@@ -1310,10 +1380,31 @@ std::string saveDocument(const Document& doc) {
         for (Vector2 m : dw.move) mv.push_back(vec2(m));
         jd["move"] = mv;
         json dims = json::array();
-        for (const DrawingDim& d : dw.dims)
-            dims.push_back({{"view", d.view}, {"kind", d.kind}, {"a", vec2(d.a)}, {"b", vec2(d.b)}, {"offset", d.offset},
-                            {"prefix", d.prefix}, {"suffix", d.suffix}});
+        auto dimJson = [&](const DrawingDim& d) {
+            json j = {{"view", d.view}, {"kind", d.kind}, {"a", vec2(d.a)}, {"b", vec2(d.b)}, {"offset", d.offset},
+                      {"prefix", d.prefix}, {"suffix", d.suffix}};
+            if (d.tol) { j["tol"] = d.tol; j["tolUp"] = d.tolUp; j["tolLo"] = d.tolLo; }
+            if (!d.note.empty()) j["note"] = d.note;
+            if (!d.key.empty()) j["key"] = d.key;
+            if (d.moved) j["moved"] = true;
+            if (d.hide) j["hide"] = true;
+            return j;
+        };
+        for (const DrawingDim& d : dw.dims) dims.push_back(dimJson(d));
         jd["dims"] = dims;
+        for (const DrawingDim& d : dw.autoEdits) jd["autoEdits"].push_back(dimJson(d));
+        for (const DrawingView& v : dw.views)
+            jd["views"].push_back({{"kind", v.kind}, {"parent", v.parent}, {"a", vec2(v.a)}, {"b", vec2(v.b)}, {"flip", v.flip},
+                                   {"scale", v.scale}, {"pos", vec2(v.pos)}, {"letter", v.letter}});
+        for (const DrawingBalloon& b : dw.balloons)
+            jd["balloons"].push_back({{"body", b.body}, {"view", b.view}, {"at", vec2(b.at)}, {"pos", vec2(b.pos)}, {"hide", b.hide}});
+        for (const DrawingNote& n : dw.notes)
+            jd["notes"].push_back({{"text", n.text}, {"view", n.view}, {"at", vec2(n.at)}, {"pos", vec2(n.pos)}});
+        if (dw.partsList) { jd["partsList"] = true; jd["partsMove"] = vec2(dw.partsMove); }
+        if (dw.autoBalloons) jd["autoBalloons"] = true;
+        if (dw.exploded) jd["exploded"] = true;
+        if (dw.generalTol) jd["generalTol"] = dw.generalTol;
+        for (const auto& [b, m] : dw.partMaterials) jd["partMaterials"][std::to_string(b)] = m;
         if (dw.made) jd["made"] = true;
         root["drawing"] = jd;
     }
@@ -1327,17 +1418,60 @@ std::string saveDocument(const Document& doc) {
         jr["materials"] = mats;
         root["render"] = jr;
     }
+    if (doc.stress.used()) {
+        const StressStudy& st = doc.stress;
+        auto faces = [](const std::vector<StressFace>& list) {
+            json a = json::array();
+            for (const StressFace& f : list) a.push_back({f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z});
+            return a;
+        };
+        json js = {{"body", st.body}, {"weight", st.weight}, {"material", fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].name}, {"detail", st.detail}};
+        json holds = json::array(), loads = json::array();
+        for (const StressHold& h : st.holds) holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
+        for (const StressLoad& l : st.loads)
+            loads.push_back({{"kind", l.kind}, {"amount", l.amount}, {"dir", l.dir}, {"faces", faces(l.faces)}});
+        js["holds"] = holds;
+        js["loads"] = loads;
+        root["stress"] = js;
+    }
     if (!doc.bodyColors.empty()) {
         json bc = json::object();
         for (const auto& [b, c] : doc.bodyColors) bc[std::to_string(b)] = {c.r, c.g, c.b};
         root["bodyColors"] = bc;
     }
-    return root.dump(2);
+    // (text that isn't proper UTF-8, from an old file or a strange file name, must not stop the saving)
+    return root.dump(2, ' ', false, json::error_handler_t::replace);
+}
+
+bool sameDocument(const Document& a, const Document& b) {
+    if (a.features.size() != b.features.size()) return false;
+    Document x = a, y = b;
+    for (size_t i = 0; i < x.features.size(); i++) {  // the big things are shared between versions: quick to compare
+        Feature &f = x.features[i], &g = y.features[i];
+        if (f.canvasData != g.canvasData || f.meshVerts != g.meshVerts || f.meshTris != g.meshTris) return false;
+        for (Feature* k : {&f, &g}) { k->canvasData.clear(); k->meshVerts.clear(); k->meshTris.clear(); }
+    }
+    return saveDocument(x) == saveDocument(y);
+}
+
+// A number that went wrong (infinite) is saved as null. Leave those out, so the rest of the design opens.
+static void dropNulls(json& j) {
+    if (j.is_object())
+        for (auto it = j.begin(); it != j.end();) {
+            if (it->is_null()) it = j.erase(it);
+            else dropNulls(*it++);
+        }
+    else if (j.is_array())
+        for (json& e : j) {
+            if (e.is_null()) e = 0;
+            else dropNulls(e);
+        }
 }
 
 bool loadDocument(const std::string& text, Document& doc, std::string& error) {
     try {
         json root = json::parse(text);
+        dropNulls(root);
         if (root.value("app", "") != "ParametricCAD") { error = "Not a ParametricCAD file"; return false; }
         Document d;
         d.nextId = root.value("nextId", 1);
@@ -1366,6 +1500,38 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     if (m >= 0) rs.materials[std::stoi(k)] = m;
                 }
         }
+        if (root.contains("stress")) {
+            const json& js = root.at("stress");
+            StressStudy& st = d.stress;
+            auto faces = [](const json& j) {
+                std::vector<StressFace> out;
+                if (j.contains("faces"))
+                    for (const json& f : j.at("faces"))
+                        out.push_back({{f.at(0).get<float>(), f.at(1).get<float>(), f.at(2).get<float>()},
+                                       {f.at(3).get<float>(), f.at(4).get<float>(), f.at(5).get<float>()}});
+                return out;
+            };
+            st.body = js.value("body", -1);
+            st.weight = js.value("weight", false);
+            st.detail = std::clamp(js.value("detail", 1), 0, 2);
+            std::string mat = js.value("material", "");
+            for (size_t m = 0; m < fea::materials().size(); m++)
+                if (mat == fea::materials()[m].name) st.material = (int)m;
+            if (js.contains("holds"))
+                for (const json& j : js.at("holds")) {
+                    StressHold h{std::clamp(j.value("kind", 0), 0, 1), faces(j)};
+                    if (!h.faces.empty()) st.holds.push_back(h);
+                }
+            if (js.contains("loads"))
+                for (const json& j : js.at("loads")) {
+                    StressLoad l;
+                    l.kind = std::clamp(j.value("kind", 0), 0, 2);
+                    l.faces = faces(j);
+                    l.amount = std::clamp(j.value("amount", 100.0f), 0.0f, 1e7f);
+                    l.dir = std::clamp(j.value("dir", 0), 0, l.kind == 0 ? 7 : 1);
+                    if (!l.faces.empty()) st.loads.push_back(l);
+                }
+        }
         if (root.contains("drawing")) {
             const json& jd = root.at("drawing");
             DrawingSheet& dw = d.drawing;
@@ -1384,8 +1550,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             dw.made = jd.value("made", false);
             if (jd.contains("move"))
                 for (size_t i = 0; i < 4 && i < jd.at("move").size(); i++) dw.move[i] = toVec2(jd.at("move")[i]);
-            if (jd.contains("dims"))
-                for (const json& j : jd.at("dims")) {
+            auto readDims = [&](const char* name, std::vector<DrawingDim>& to) {
+                if (!jd.contains(name)) return;
+                for (const json& j : jd.at(name)) {
                     DrawingDim dd;
                     dd.view = j.value("view", 0);
                     dd.kind = j.value("kind", 0);
@@ -1394,8 +1561,44 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     dd.offset = j.value("offset", 10.0f);
                     dd.prefix = j.value("prefix", "");
                     dd.suffix = j.value("suffix", "");
-                    dw.dims.push_back(dd);
+                    dd.tol = j.value("tol", 0);
+                    dd.tolUp = j.value("tolUp", 0.1f);
+                    dd.tolLo = j.value("tolLo", -0.1f);
+                    dd.note = j.value("note", "");
+                    dd.key = j.value("key", "");
+                    dd.moved = j.value("moved", false);
+                    dd.hide = j.value("hide", false);
+                    to.push_back(dd);
                 }
+            };
+            readDims("dims", dw.dims);
+            readDims("autoEdits", dw.autoEdits);
+            if (jd.contains("views"))
+                for (const json& j : jd.at("views")) {
+                    DrawingView v;
+                    v.kind = j.value("kind", 0);
+                    v.parent = std::clamp(j.value("parent", 0), 0, 3 + (int)dw.views.size());  // only views before it
+                    v.a = toVec2(j.at("a"));
+                    v.b = toVec2(j.at("b"));
+                    v.flip = j.value("flip", false);
+                    v.scale = j.value("scale", 0.0f);
+                    v.pos = toVec2(j.at("pos"));
+                    v.letter = j.value("letter", "");
+                    dw.views.push_back(v);
+                }
+            if (jd.contains("balloons"))
+                for (const json& j : jd.at("balloons"))
+                    dw.balloons.push_back({j.value("body", 1), j.value("view", 3), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("hide", false)});
+            if (jd.contains("notes"))
+                for (const json& j : jd.at("notes"))
+                    dw.notes.push_back({j.value("text", ""), j.value("view", -1), toVec2(j.at("at")), toVec2(j.at("pos"))});
+            dw.partsList = jd.value("partsList", false);
+            if (jd.contains("partsMove")) dw.partsMove = toVec2(jd.at("partsMove"));
+            dw.autoBalloons = jd.value("autoBalloons", false);
+            dw.exploded = jd.value("exploded", false);
+            dw.generalTol = jd.value("generalTol", 0);
+            if (jd.contains("partMaterials"))
+                for (const auto& [k, m] : jd.at("partMaterials").items()) dw.partMaterials[std::stoi(k)] = m.get<std::string>();
         }
         if (root.contains("bodyColors"))
             for (const auto& [k, c] : root.at("bodyColors").items())
@@ -1445,6 +1648,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("dims"))
                     for (const json& jd : jf.at("dims"))
                         f.dims.push_back({jd[0].get<int>(), jd[1].get<int>(), jd[2].get<int>(), jd[3].get<int>(), jd[4].get<float>(), jd[5].get<float>()});
+                if (jf.contains("face")) f.edges = edgesFromJson(jf.at("face"));
                 if (jf.contains("rules"))
                     for (const json& jr : jf.at("rules")) {
                         SketchRule r;
@@ -1488,9 +1692,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
                             : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : FeatureType::Extrude;
-                if (jf.contains("edges"))
-                    for (const json& je : jf.at("edges"))
-                        f.edges.push_back({toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()});
+                if (jf.contains("edges")) f.edges = edgesFromJson(jf.at("edges"));
                 f.edgeSize = jf.value("edgeSize", 2.0f);
                 f.edgeChamfer = jf.value("edgeChamfer", false);
                 if (jf.contains("move")) f.move = toVec3(jf.at("move"));
@@ -1506,7 +1708,12 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     f.canvasExt = jf.value("canvasExt", std::string(".png"));
                     f.canvasWidth = jf.value("canvasWidth", 100.0f);
                     f.thin = jf.value("thin", 0.8f);
-                    if (!meshFromText(jf.value("meshVerts", std::string()), f.meshVerts) || !meshFromText(jf.value("meshTris", std::string()), f.meshTris)) {
+                    std::vector<float>    verts;
+                    std::vector<uint32_t> tris;
+                    bool read = meshFromText(jf.value("meshVerts", std::string()), verts) && meshFromText(jf.value("meshTris", std::string()), tris);
+                    f.meshVerts = std::move(verts);
+                    f.meshTris = std::move(tris);
+                    if (!read) {
                         error = "The mesh in " + f.name + " is damaged";
                         return false;
                     }

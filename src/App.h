@@ -7,9 +7,11 @@
 #include "Expr.h"
 #include "Modeler.h"
 #include "Motion.h"
-#include "Stress.h"
+#include "Pick.h"
+#include "StressStudy.h"
 #include "ThreeMfExport.h"
 #include "OrbitCamera.h"
+#include <optional>
 #include "raylib.h"
 #include "Ui.h"
 #include "VersionStore.h"
@@ -21,6 +23,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <deque>
+#include <random>
 #include <map>
 #include <memory>
 #include <set>
@@ -35,7 +39,7 @@ inline int    kToolbarH   = kAppBarH + kTabH + kRibbonH;
 constexpr int kStripH     = 40;   // timeline strip at the bottom
 constexpr int kStatusBarH = 24;
 constexpr int kStatusH    = kStripH + kStatusBarH;
-constexpr int kTimelineW  = 250;  // browser width
+constexpr int kTimelineW  = 266;  // browser width
 inline int    kDataW      = 0;    // width of the data panel when it is open (it pushes everything else right)
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 inline int    kPanelLeft  = 0;    // where small panels start: right of the browser, docked or floating
@@ -120,11 +124,9 @@ private:
     std::vector<std::string> m_recent;        // last opened / saved files, newest first (recent.txt next to the exe)
     void saveDocument(bool saveAs);           // Ctrl+S: straight to the file; a new design asks for a name first
     bool saveTo(const std::string& path);
-    // Something is about to replace the open design: ask about unsaved work first, then do it.
+    // The open design is about to go away: ask about unsaved work first, then do it.
     void guardUnsaved(std::function<void()> then);
-    void requestNew()                         { guardUnsaved([this] { newDocument(); }); }
     void requestOpen(const std::string& path);
-    void requestExample(int n)                { guardUnsaved([this, n] { openExample(n); }); }
     std::string designName() const;           // "Robot arm", or "Untitled"
     void exportStl();
     void exportStlPerBody(const std::string& path = "");
@@ -147,6 +149,10 @@ private:
     void enterModel();
     void startSketch();
     void createSketch(const SketchPlane& plane, const std::string& planeName);
+    void startReplaceSketch(int id);         // pick a new plane or face for a sketch that exists
+    void placeSketch(const SketchPlane& plane, const std::string& planeName);  // the plane is picked: new sketch, or that one
+    void dropLostPicks(Feature& f);          // forget picked edges / faces that are gone from the part
+    void panelLostPicks(Feature& f);
     void editSketch(int featureId);
     void finishSketch();
     void startFeature(FeatureType type);
@@ -154,6 +160,8 @@ private:
     void setStandardView(int which);   // 0 iso, 1 front, 2 top, 3 right
     void createFeature(int sketchId, int shapeId);
     void editFeature(int featureId);
+    void beginEdit(bool isNew);
+    void showVersion(Document next);
     void finishFeature(bool keep);
     void deleteFeature(int featureId);
     void duplicateFeature(int featureId);  // a copy right after it (with its own copy of the sketch it uses)
@@ -182,7 +190,7 @@ private:
     void  message(const std::string& text);
     void  lookAt(const SketchPlane& plane);
     void  fitView();
-    bool  pickPart(Vector3& point, Vector3& normal, float& distance) const;
+    bool  pickPart(Vector3& point, Vector3& normal, float& distance, int* tri = nullptr) const;  // tri: which triangle of m_build
     bool  pickProfileUnderMouse(int& sketchId, int& shapeId) const;
     void  updateTitle();
 
@@ -192,8 +200,10 @@ private:
     void drawSketch(const Feature& sketch, bool active) const;
     void drawCanvas(const Feature& sketch, bool active) const;
     void setCanvas(const std::string& path);   // put a picture on the open sketch to trace over
-    struct CanvasTex { size_t key = 0; Texture2D tex{}; };
+    struct CanvasTex { std::optional<Shared<std::string>> data; Texture2D tex{}; };
     mutable std::map<int, CanvasTex> m_canvasTex;  // sketch id -> its picture, loaded once
+    struct RegionFill { size_t print = 0; int shape = 0; std::vector<Vector2> tris; };
+    mutable std::vector<RegionFill> m_regionFills;  // areas coloured lately, ready to draw
     void drawRegionFill(const Feature& sketch, int shapeId, Color c) const;
     void drawPart() const;
     void drawOriginPlanes() const;
@@ -265,7 +275,11 @@ private:
 
     Document              m_doc;
     std::vector<Document> m_undo, m_redo;
+    std::vector<Document> m_oldRedo, m_editRedo;  // what redo held before the last change / before the open dialog
+    bool                  m_wasDirty = false, m_editDirty = false;
+    int                   m_editBase = -1;         // the open dialog's Cancel goes back to m_undo[this]
     BuildResult           m_build;
+    std::shared_ptr<BuildMemory> m_buildMemory = makeBuildMemory();  // so a change only rebuilds what comes after it
     std::string           m_scriptMesh;  // --mesh: import this mesh at start
     std::string           m_scriptComponent;  // --component: insert this design at start
     int                   m_scriptVariant = -1;  // --variant N: switch to variant N at start (tests)
@@ -279,10 +293,58 @@ private:
     // Autosave: a copy of unsaved work every minute, offered back after a crash
     bool                  m_autosaveOn = false;
     double                m_lastAutosave = 0;
-    std::string           m_lastAutosaveText;
     void                  autosave();
-    void                  clearAutosave();
-    void                  recoverAutosave();
+    void                  clearAutosave();       // of the open design: it was saved
+    bool                  recoverAutosave();  // true when there was something
+
+    // Document tabs (AppTabs.cpp): the design being shown is in the members above, the others wait here
+    struct DocTab {
+        int                   id = 0;
+        int                   autosaveNo = 0;     // its autosave file (0 = none), also while it is shown ...
+        std::string           autosaveText;       // ... and what is in it
+        bool                  autosaveDue = false;
+        int                   shownAt = 0;        // higher = shown later
+        // from here on: only right while the tab is waiting
+        Document              doc;
+        std::vector<Document> undo, redo;
+        BuildResult           build;
+        std::vector<PartMesh> parts;
+        std::vector<Vector3>  bodyCentres;
+        bool                  built = false;      // build, parts and the view are filled in
+        std::string           paramError, path, suggestName, versionMsg, dataProject;
+        bool                  dirty = false;
+        int                   rollback = -1, sketchId = -1, selectedFeature = -1, selectedBody = 1, lastVariant = -1;
+        std::set<int>         selBodies, hiddenBodies;
+        Vector3               viewTarget{0, 0, 0};
+        float                 viewYaw = 0, viewPitch = 0, viewDistance = 0;
+        bool                  section = false, sectionFlip = false, explodeOn = false, drawingWs = false, renderWs = false;
+        int                   sectionAxis = 0, designTab = 0;
+        float                 sectionOffset = 0, explode = 0.5f;
+    };
+    std::vector<DocTab>   m_tabs;                 // never empty
+    int                   m_tab = 0;              // the one being shown
+    int                   m_nextTabId = 1, m_shownCount = 0;
+    int                   m_tabDrag = -1;         // id of a tab being dragged along the row
+    int                   tabIndex(int id) const;
+    int                   tabWith(const std::string& path) const;
+    std::string           tabName(int i) const;
+    bool                  tabUnsaved(int i) const;
+    void                  parkTab();
+    void                  loadTab(int i);
+    void                  showLoadedTab();
+    void                  switchTab(int id);
+    void                  stepTab(int dir);
+    void                  freshTab();
+    void                  moveTab(int id, int to);
+    void                  closeTab(int id, std::function<void()> then = nullptr);  // asks about unsaved work
+    void                  closeOtherTabs(int id);
+    void                  dropTab(int id);                                         // doesn't ask
+    void                  guardAllTabs(std::function<void()> then, std::set<int> answered = {});
+    void                  dropAutosave(DocTab& t);
+    std::vector<std::string> openFiles() const;
+    bool                  tabKeys(bool ctrl, bool shift);
+    void                  tabMenu(int id, float x);
+    void                  drawTabs(float x, float right);
 
     Mode        m_mode = Mode::Model;
     SketchTool  m_tool = SketchTool::Select;
@@ -297,6 +359,9 @@ private:
     int         m_hoverPlane = -1;      // 0 top, 1 front, 2 right, 3 face
     SketchPlane m_hoverFacePlane;
     int         m_hoverFaceAttach = -1, m_hoverFaceCap = 1;
+    Vector3     m_hoverFacePoint{0, 0, 0};
+    int         m_replaceSketch = -1;    // PickPlane: this sketch gets a new plane or face (no new sketch)...
+    int         m_replaceRollback = -1;  // ...with the timeline rolled back to it meanwhile; where the marker was
 
     // drawing in progress
     std::vector<Vector2> m_linePts;
@@ -334,7 +399,11 @@ private:
     void                 applySketchPattern();
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
-    std::vector<std::vector<Vector3>> faceLoops(int tri, float* area = nullptr) const;
+    PickFilter           seenOnly() const;
+    const std::vector<BodyStats>& stats() const;  // size and weight of the bodies, worked out once per build
+    mutable std::vector<BodyStats> m_stats;
+    mutable int          m_statsFor = -1;
+    std::vector<PartMesh> keepMeshes(const BuildResult& next);
     void                 projectFace();
     void                 toggleConstruction();
     int                  m_hoverFace = -1;   // triangle of m_edgeBuild under the mouse
@@ -373,6 +442,7 @@ private:
     bool                 m_measureHoverValid = false;
     Vector3              m_measureHover{};
     int                  m_measureFace = -1;   // flat face under the cursor
+    std::vector<int>     m_measureFaceTris;    // its triangles, in number order
     float                m_measureFaceArea = 0, m_measureFacePerim = 0;
     std::vector<std::vector<Vector3>> m_measureFaceLoops;
 
@@ -459,6 +529,9 @@ private:
     float           m_thinLimit = 1.0f;
     mutable std::vector<float> m_thinValues;  // wall thickness per triangle of m_build (worked out when shown)
     mutable int     m_thinFor = -1;           // the build m_thinValues belong to
+    double          m_buildSeconds = 0;       // how long the last rebuild took
+    int             m_typedFrame = -1;        // a number was typed in this frame
+    double          m_rebuildAt = 0;          // slow designs: rebuild at this time, when the typing has stopped (0 = nothing waits)
     int             m_buildCount = 0;         // goes up on every rebuild
     void            drawThinPanel();
     void            drawExplodePanel();
@@ -522,37 +595,51 @@ private:
     void            drawAxisTriad();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
-    // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress
-    struct StressFace { Vector3 p{0, 0, 0}, n{0, 0, 0}; };  // a picked face: a point on it and its normal
-    struct StressJob;                                        // the solve running in the background
+    // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress.
+    // What is held and what pushes is m_doc.stress; this is the panel and the answer.
+    struct StressJob;                        // the solve running in the background
     bool            m_stressOpen = false;
-    int             m_stressPick = 0;        // clicking faces adds: 1 held-still faces, 2 force faces
-    int             m_stressBody = -1;       // the body being studied (from the first picked face)
-    std::vector<StressFace> m_stressFixed, m_stressLoad;
-    float           m_stressForce = 100;     // newtons
-    int             m_stressDir = 0;         // 0 push in, 1 pull out, 2 down, 3 up, 4 along X, 5 along Z
-    int             m_stressMat = 0;         // index into fea::materials()
-    int             m_stressDetail = 1;      // 0 coarse, 1 normal, 2 fine
+    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load
+    int             m_stressItem = 0;        // ... number this one; one past the end = a new one
+    int             m_stressNewKind = 0;     // the kind of that new load
+    int             m_stressView = 1;        // 0 setup, 1 stress, 2 safety factor
     bool            m_stressDeform = false;  // show the bent shape (exaggerated)
+    int             m_stressScroll = 0;      // first row of the list shown
+    Rectangle       m_stressRect{};          // the panel, kept out of the 3D view's clicks
     int             m_stressHover = -1;      // triangle of m_build under the mouse while picking
+    std::vector<int> m_stressHoverFace;      // ... and the whole face around it
+    study::Found    m_stressFound;           // the picked faces' triangles
+    std::string     m_stressFoundKey;        // ... for this part and these faces
     std::shared_ptr<StressJob> m_stressJob;
     fea::Result     m_stressResult;
     std::vector<Triangle3> m_stressTris;     // the body's triangles the result belongs to
-    int             m_stressFor = -1;        // m_buildCount of the result (-1: none)
-    std::string     m_stressNote;
-    std::string     m_stressKey;             // what the last solve was started for (faces, direction, material...)
-    float           m_stressSolvedF = 0;     // the force that solve used (stress grows in step with the force)
+    std::string     m_stressKey, m_stressResultKey;  // the setup as it is now, and the one solved ("" = none)
+    std::vector<float> m_stressAmounts;      // the load sizes the result is worked out for
+    std::string     m_stressNote;            // what went wrong
     bool            m_stressAutoPending = false;
+    bool            m_stressPaper = false;   // drawing a picture for the report
+    std::string     m_stressReportPending;   // write the report here at the next frame
+    std::string     m_scriptStress;          // testing: --stress-report f
     void            openStress(bool open);
     void            stressClick();
+    void            stressPick(int which, int item, int kind = 0);
+    bool            stressBody(size_t& first, size_t& end) const;
+    void            stressFindFaces();
     void            runStress(bool wait = false);
-    bool            stressShown() const { return m_stressOpen && m_stressResult.ok && m_stressFor == m_buildCount; }
-    bool            stressHidesBody(int id) const { return stressShown() && m_stressDeform && id == m_stressBody; }
-    std::vector<int> stressFaceTris(const StressFace& f) const;
-    Vector3         stressForceDir() const;
+    bool            stressSolved() const { return m_stressResult.ok && !m_stressKey.empty() && m_stressResultKey == m_stressKey; }
+    bool            stressShown() const { return m_stressOpen && stressSolved() && m_stressView > 0 && (!m_stressPick || m_stressPaper); }
+    bool            stressHidesBody(int id) const { return stressShown() && m_stressDeform && id == m_doc.stress.body; }
+    float           stressBend() const;      // how many times bigger the movement is drawn
+    bool            stressSees(Vector3 spot, Vector3 toCamera) const;
+    void            stressShowSpot(int spot);
     void            drawStressPanel();
+    void            drawStressLabels();
     void            drawStressOverlay() const;
-    void            stressAuto();           // --stress: picks the two ends of the first body and solves (tests)
+    void            drawStressLoads() const;
+    void            stressAuto();            // --stress: picks the two ends of the first body and solves (tests)
+    void            exportStressReport();
+    std::string     writeStressReport(const std::string& path);
+    study::Picture  stressPicture(int w, int h, int view);
     // Selection in the 3D view: bodies picked by clicking or by dragging a box (Shift/Ctrl add)
     std::set<int>   m_selBodies;
     int             m_hoverBody = -1;
@@ -635,29 +722,41 @@ private:
 
     // DRAWING workspace (AppDrawing.cpp): a paper sheet with views of the part, dimensions, title block
     bool            m_drawingWs = false;
-    dwg::ViewGeom   m_dwgViews[4];
+    dwg::Model      m_dwgModel;             // the views and what is in them
     int             m_dwgBuild = -1;        // m_buildCount the views were checked at
     double          m_dwgSum = 0;           // ...and a checksum of the triangles they came from
-    bool            m_dwgHave = false;
+    bool            m_dwgHave = false, m_dwgExploded = false;
+    std::vector<DrawingView> m_dwgExtra;    // the section and detail views as they were worked out last
     float           m_dwgZoom = 0;          // pixels per sheet mm, 0 = fit at the next frame
     Vector2         m_dwgOrigin{};          // where the sheet's top-left corner is on screen
     bool            m_dwgPanning = false;
-    int             m_dwgTool = 0;          // 0 select, 1 dimension
-    int             m_dwgSel = -1, m_dwgHover = -1, m_dwgHoverView = -1;  // hand-made dimensions (index in m_doc.drawing.dims)
-    int             m_dwgDrag = 0;          // 1 a view, 2 a dimension
-    int             m_dwgDragView = 0;
+    enum DwgTool { kDwgSelect, kDwgDim, kDwgSection, kDwgDetail, kDwgBalloon, kDwgNote };
+    int             m_dwgTool = kDwgSelect;
+    dwg::Pick       m_dwgSel, m_dwgHover;
+    dwg::Pick       m_dwgDrag;              // being dragged with the button down
     bool            m_dwgDragMoved = false;
-    Vector2         m_dwgDragStart{}, m_dwgDragFrom{};
-    int             m_dwgStep = 0;          // dimension tool: 0 first pick, 1 second point, 2 placing
+    Vector2         m_dwgDragStart{}, m_dwgDragFrom{}, m_dwgDragFrom2{};
+    int             m_dwgStep = 0;          // tools: 0 first pick, 1 second point, 2 placing
     int             m_dwgDimView = 0, m_dwgSnapView = 0;
     bool            m_dwgSnapOk = false, m_dwgCircleOk = false;
     Vector2         m_dwgSnap{}, m_dwgP1{}, m_dwgP2{};
     dwg::Circle     m_dwgCircle;
+    int             m_dwgHoverBody = 0;     // balloon tool: the body under the mouse
     DrawingDim      m_dwgPending;
+    DrawingSheet    m_dwgBefore;            // the sheet before a view, balloon or note was added, for Esc
+    void            setDwgTool(int tool);
+    void            dwgCancel();            // Esc, or another tool, halfway through placing something
+    void            dwgPlace(const dwg::Scene& sc, Vector2 at);  // the new view, balloon or note follows the mouse
+    void            dwgDragTo(const dwg::Scene& sc, Vector2 at);
+    void            dwgDelete();
+    DrawingDim*     dwgSelectedDim();       // the picked dimension; an automatic one gets its own settings the first time
+    DrawingDim&     dwgAutoEdit(const std::string& key);
+    void            dwgFocus(int id, const std::string& text);
+    bool            dwgText(int id, const char* label, std::string& value, const std::string& ghost = "");
+    void            drawDwgSelection(const dwg::Scene& sc);
     std::string     m_scriptDrawing;        // testing: --drawing-export f (.pdf / .dxf)
     void            enterDrawing(bool on);
     void            updateDrawingViews();
-    std::vector<DrawingDim> drawingDims(int& autoCount) const;
     void            exportDrawing(bool pdf, const std::string& given = "");
     std::string     drawingFileTitle() const;
     std::string     drawingHint() const;
@@ -877,4 +976,17 @@ private:
     int   m_sliderParam = -1;      // parameter whose slider is being dragged
     float m_sliderLo = 0, m_sliderHi = 0;
     std::string m_scriptExport;
+    // --monkey: random clicks and keys for testing (Monkey.cpp)
+    void monkeyStart();
+    void monkeyStep();
+    void monkeyKey(int key, int with = 0);
+    void monkeyProblem(const std::string& what);
+    double monkeyCompare(const Document& doc, const BuildResult& quick);
+    int  m_monkeyCount = 0, m_monkeyDone = 0, m_monkeyBad = 0;
+    std::mt19937 m_monkeyDice;
+    double m_monkeyTime = 0;
+    std::deque<std::function<void()>> m_monkeyTodo;
+    std::vector<int> m_monkeyChars;
+    bool        m_bench = false;        // --bench: time the slow parts on the open design, print them and quit
+    void        runBench();
 };

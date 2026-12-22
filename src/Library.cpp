@@ -29,19 +29,6 @@ const char* kTrash   = ".deleted";
 
 fs::path P(const std::string& s) { return fs::u8path(s); }
 
-std::string lower(std::string s) {
-    for (size_t i = 0; i < s.size(); i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 128) s[i] = (char)std::tolower(c);
-        else if (c == 0xC3 && i + 1 < s.size()) {  // Æ Ø Å É ... -> æ ø å é
-            unsigned char d = (unsigned char)s[i + 1];
-            if (d >= 0x80 && d <= 0x9E && d != 0x97) s[i + 1] = (char)(d + 0x20);
-            i++;
-        }
-    }
-    return s;
-}
-
 bool endsWith(const std::string& s, const std::string& end) {
     return s.size() >= end.size() && lower(s.substr(s.size() - end.size())) == lower(end);
 }
@@ -82,6 +69,25 @@ bool copyFile(const fs::path& from, const fs::path& to) {
 }
 
 }  // namespace
+
+std::string lower(std::string s) {
+    for (size_t i = 0; i < s.size(); i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 128) s[i] = (char)std::tolower(c);
+        else if (c == 0xC3 && i + 1 < s.size()) {  // Æ Ø Å É ... -> æ ø å é
+            unsigned char d = (unsigned char)s[i + 1];
+            if (d >= 0x80 && d <= 0x9E && d != 0x97) s[i + 1] = (char)(d + 0x20);
+            i++;
+        }
+    }
+    return s;
+}
+
+std::string cleanFileName(std::string s) {
+    for (char& c : s)
+        if ((unsigned char)c <= 32 || std::strchr("<>:\"/\\|?*", c)) c = '_';
+    return s;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Names and files

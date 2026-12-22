@@ -1,0 +1,106 @@
+#pragma once
+// Finding faces and edges again after the part changed.
+//
+// Every solid a feature adds or cuts keeps its mark through the later joins, cuts and moves (Manifold calls it the
+// original ID). So a face of the finished part can tell which feature made it, and from the feature's sketch which
+// line of the drawing it stands on. That is its name (FaceName in Document.h): "the side of Extrude1 on line 2 of
+// rectangle 1". An edge is named by the two faces that meet there. Fillets, joints, face sketches and the like
+// remember names, so they still find their face when a size changes.
+
+#include "Document.h"
+#include "Modeler.h"
+
+#include <manifold/manifold.h>
+
+#include <array>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace refs {
+
+// One feature's solid (or one copy of it) inside a body.
+struct Piece {
+    uint32_t         mark = 0;    // Manifold's original ID
+    manifold::mat3x4 pose;        // where that original is now
+    int              feature = -1;  // who put it here
+    int              source = -1;   // who shaped it (differs for the copies of a pattern or mirror)
+    manifold::mat3x4 back;        // from now to where the feature made it (undoes later moves)
+    manifold::mat3x4 toSource;    // from there to where the source feature made the first one
+    manifold::vec3   lo, hi;      // the feature's solid: positions are remembered relative to this box
+};
+
+struct FaceHit {
+    int     body = 0;
+    Vector3 centre{0, 0, 0}, normal{0, 0, 0};
+    float   offset = 0;  // of its plane, along the normal
+    std::vector<std::array<Vector3, 3>> tris;
+};
+
+struct EdgeResult {
+    std::vector<EdgeRef> found;   // where the edges are now
+    std::vector<EdgeRef> stored;  // the picks, with names filled in (same order as they came)
+    std::vector<EdgeRef> lost;    // picks with no edge any more
+};
+
+class Surface;  // one body's faces and sharp edges, worked out once
+
+class Tracker {
+public:
+    explicit Tracker(const Document& doc);
+    ~Tracker();
+    // Everything it knows, to carry on from later (a build that starts halfway down the timeline).
+    struct First { manifold::mat3x4 pose; int feature; };
+    struct State {
+        std::map<int, std::vector<Piece>> bodies;
+        std::map<uint32_t, First>         first;  // where each original was first used
+    };
+    State state() const { return {m_bodies, m_first}; }
+    void  restore(const State& s);
+    // Keep these in step with the bodies while the model is built: call one of them after every change to a body.
+    void add(int body, int feature, const manifold::Manifold& solid);
+    void move(int body, const manifold::mat3x4& m);
+    void copyTo(int from, int to, const manifold::mat3x4& m);  // `to` also gets the pieces of `from`, moved by m
+    void drop(int body);
+
+    // The feature that made each triangle of a mesh of this body (-1 = unknown).
+    std::vector<int> owners(int body, const manifold::MeshGL& mesh) const;
+
+    EdgeResult findEdges(const std::vector<EdgeRef>& picks, int body, const manifold::Manifold& solid) const;
+    // Find a picked face by its name in any of these bodies; false when it is gone.
+    using Bodies = std::vector<std::pair<int, const manifold::Manifold*>>;
+    bool findFace(const EdgeRef& pick, const Bodies& bodies, FaceHit& hit) const;
+    // Name the flat face at `point` (on its plane, facing `normal`). anywhere: when the point is beside every face
+    // on that plane, take the nearest one. False if no face is there.
+    bool nameFace(EdgeRef& pick, Vector3 point, Vector3 normal, const Bodies& bodies, bool anywhere) const;
+
+    // Why a pick can't be found: "Extrude2 is switched off", "it was made by a feature that is deleted"...
+    std::string reason(const EdgeRef& pick) const;
+
+private:
+    friend class Surface;
+    Surface&     surface(int body, const manifold::Manifold& solid) const;  // kept until the body changes
+    const Piece* piece(int body, uint32_t mark, const manifold::mat3x4& pose) const;
+    std::string  role(const Piece& p, manifold::vec3 at, manifold::vec3 normal) const;
+
+    const Document&                   m_doc;
+    std::map<int, std::vector<Piece>> m_bodies;
+    mutable std::map<int, std::unique_ptr<Surface>> m_surfaces;
+    std::map<uint32_t, First>         m_first;  // where each original was first used
+};
+
+// The transform that `op` does to a solid (for operations made of several turns and shifts).
+template <class Op>
+manifold::mat3x4 transformOf(Op op);
+manifold::mat3x4 poseOf(const manifold::Manifold& m);
+manifold::mat3x4 inverse(const manifold::mat3x4& m);
+manifold::mat3x4 compose(const manifold::mat3x4& a, const manifold::mat3x4& b);  // first b, then a
+
+template <class Op>
+manifold::mat3x4 transformOf(Op op) {
+    manifold::Manifold probe = manifold::Manifold::Tetrahedron();
+    return compose(poseOf(op(probe)), inverse(poseOf(probe)));
+}
+
+}  // namespace refs

@@ -18,7 +18,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "Drawing.h"
-#include "Stress.h"
+#include "StressStudy.h"
 #include "SheetMetal.h"
 #include "raylib.h"
 #include "raymath.h"
@@ -805,50 +805,161 @@ int checkThinExtrude() {
     return ok ? 0 : 1;
 }
 
-// Stress study: a 100 x 10 x 10 PLA beam held at one end, 10 N down on the other. Textbook answer:
-// bends 1.14 mm at the tip, 6 MPa at the root. Face picking: an end is 2 triangles, a cylinder wall many.
+// Stress study against textbook answers, on a 100 x 10 x 10 PLA beam and a 20 mm round rod; then the
+// saved setup, faces that move with the part, and the report.
 int checkStress() {
-    auto part = [](ShapeType type) {
+    int fails = 0;
+    auto report = [&](bool ok, const char* name, const std::string& text) {
+        std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", name, text.c_str());
+        if (!ok) fails++;
+    };
+    auto about = [](float v, double want, double tol) { return std::fabs(v - want) <= std::fabs(want) * tol; };
+    char buf[256];
+    auto part = [](ShapeType type, float length) {
         Document doc;
         Feature s1;
         s1.id = doc.nextId++; s1.type = FeatureType::Sketch; s1.name = "Sketch1"; s1.plane = topPlane(); s1.planeName = "Top";
         Shape r;
-        r.id = 1; r.type = type;
-        if (type == ShapeType::Rect) { r.pos = {0, 0}; r.w = 100; r.h = 10; }
-        else { r.pos = {0, 0}; r.diameter = 20; }
+        r.id = 1; r.type = type; r.pos = {0, 0};
+        if (type == ShapeType::Rect) { r.w = length; r.h = 10; }
+        else r.diameter = 20;
         s1.shapes = {r};
         doc.features.push_back(s1);
         Feature e;
-        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1; e.distance = 10;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = "Extrude1"; e.sketchId = s1.id; e.shapeId = 1;
+        e.distance = type == ShapeType::Rect ? 10 : length;
         doc.features.push_back(e);
-        return buildModel(doc);
+        return doc;
     };
-    BuildResult beam = part(ShapeType::Rect);
-    int lo = -1, hi = -1;
-    for (size_t k = 0; k < beam.tris.size(); k++) {
-        if (beam.tris[k].normal.x < -0.99f) lo = (int)k;
-        if (beam.tris[k].normal.x > 0.99f) hi = (int)k;
-    }
+    // the whole face whose outward direction is n
+    auto faceTo = [](const BuildResult& b, Vector3 n) {
+        for (size_t k = 0; k < b.tris.size(); k++)
+            if (Vector3DotProduct(b.tris[k].normal, n) > 0.99f) return fea::smoothFace(b.tris, 0, b.tris.size(), (int)k);
+        return std::vector<int>{};
+    };
+    using fea::LoadKind;
+
+    // --- the beam: w = 10, h = 10, I = 833.3 mm4, W = 166.7 mm3, E = 3500 MPa ---
+    BuildResult beam = buildModel(part(ShapeType::Rect, 100));
     fea::Setup s;
     s.tris = beam.tris;
-    if (lo >= 0) s.fixedTris = fea::smoothFace(beam.tris, 0, beam.tris.size(), lo);
-    if (hi >= 0) s.loadTris = fea::smoothFace(beam.tris, 0, beam.tris.size(), hi);
-    s.force = {0, -10, 0};
-    s.material = fea::materials()[0];
-    s.targetElements = 15000;
+    const std::vector<int> left = faceTo(beam, {-1, 0, 0}), right = faceTo(beam, {1, 0, 0}), top = faceTo(beam, {0, 1, 0});
+    s.supports = {{left, false}};
+    s.loads = {{LoadKind::Force, right, {0, -1, 0}, 10, "Force 1"}, {LoadKind::Pressure, top, {}, 0.01f, "Pressure 1"}, {LoadKind::Weight, {}, {0, -1, 0}, 1, "Weight"}};
     fea::Result r = fea::solve(s);
-    bool ok = r.ok && s.fixedTris.size() == 2 && s.loadTris.size() == 2 && std::fabs(r.maxDisp - 1.143f) < 0.15f && std::fabs(r.maxStress - 6.0f) < 1.5f;
-    std::printf("%s %-24s tip %.3f mm (want 1.14), %.2f MPa (want 6), %d cubes, %d steps %s\n", ok ? "ok  " : "FAIL", "stress-beam",
-                r.maxDisp, r.maxStress, r.elements, r.iterations, r.error.c_str());
-    BuildResult rod = part(ShapeType::Circle);
+    auto alone = [&](std::vector<float> k) { fea::combine(r, k); };
+    alone({10, 0, 0});  // F L3 / 3 E I and F L / W
+    bool ok = r.ok && left.size() == 2 && right.size() == 2 && about(r.maxDisp, 1.143, 0.08) && about(r.maxStress, 6.0, 0.15) && r.maxAt.x < 5;
+    std::snprintf(buf, sizeof buf, "tip %.3f mm (want 1.14), %.2f MPa (want 6), %d cubes, %d steps %s", r.maxDisp, r.maxStress, r.elements, r.iterations, r.error.c_str());
+    report(ok, "stress-beam", buf);
+    alone({0, 0.01f, 0});  // w L4 / 8 E I and w L2 / 2 W
+    ok = r.ok && about(r.maxDisp, 0.4286, 0.08) && about(r.maxStress, 3.0, 0.15);
+    std::snprintf(buf, sizeof buf, "tip %.3f mm (want 0.43), %.2f MPa (want 3)", r.maxDisp, r.maxStress);
+    report(ok, "stress-pressure", buf);
+    alone({0, 0, 1});
+    ok = r.ok && about(r.maxDisp, 0.005214, 0.08) && about(r.maxStress, 0.03649, 0.15);
+    std::snprintf(buf, sizeof buf, "tip %.5f mm (want 0.00521), %.4f MPa (want 0.0365)", r.maxDisp, r.maxStress);
+    report(ok, "stress-own-weight", buf);
+    alone({10, 0.01f, 0});
+    ok = r.ok && about(r.maxStress, 9.0, 0.15) && !r.spots.empty() && r.spots[0].load == 0 && about(r.safety, 45 / r.maxStress, 0.001);
+    std::snprintf(buf, sizeof buf, "%.2f MPa (want 9), safety factor %.2f, mostly from load %d", r.maxStress, r.safety, r.spots.empty() ? -1 : r.spots[0].load + 1);
+    report(ok, "stress-two-loads", buf);
+
+    // --- sliding supports: a pull on a beam that may get thinner is the same stress everywhere ---
+    s.supports = {{left, true}, {faceTo(beam, {0, -1, 0}), true}, {faceTo(beam, {0, 0, -1}), true}};
+    s.loads = {{LoadKind::Force, right, {1, 0, 0}, 1000, "Force 1"}};
+    r = fea::solve(s);
+    ok = r.ok && about(r.maxStress, 10, 0.2) && about(r.maxDisp, 0.2857, 0.08);  // F / A and F L / E A
+    std::snprintf(buf, sizeof buf, "%.2f MPa (want 10), %.3f mm (want 0.286) %s", r.maxStress, r.maxDisp, r.error.c_str());
+    report(ok, "stress-slides", buf);
+    s.supports = {{left, true}};
+    r = fea::solve(s);
+    ok = !r.ok && r.error.find("slide or turn") != std::string::npos;
+    report(ok, "stress-loose", ok ? "refused: " + r.error : "a part that can slide away was not refused");
+    s.supports = {{left, false}};
+    s.loads = {{LoadKind::Force, left, {0, -1, 0}, 10, "Force 1"}};
+    r = fea::solve(s);
+    ok = !r.ok && r.error.find("Force 1") == 0;
+    report(ok, "stress-held-load", ok ? "refused: " + r.error : "a load on a held face was not refused");
+
+    // --- the rod: picking the whole wall, its axis, and a twist: G = E / 2(1 + nu), J = pi r4 / 2 ---
+    BuildResult rod = buildModel(part(ShapeType::Circle, 60));
     int side = -1;
-    for (size_t k = 0; k < rod.tris.size(); k++) if (std::fabs(rod.tris[k].normal.y) < 0.01f) side = (int)k;
-    size_t wall = side >= 0 ? fea::smoothFace(rod.tris, 0, rod.tris.size(), side).size() : 0;
     size_t total = 0;
-    for (const Triangle3& t : rod.tris) if (std::fabs(t.normal.y) < 0.01f) total++;
-    bool ok2 = wall > 0 && wall == total;
-    std::printf("%s %-24s %zu of %zu side triangles\n", ok2 ? "ok  " : "FAIL", "stress-face-pick", wall, total);
-    return (ok ? 0 : 1) + (ok2 ? 0 : 1);
+    for (size_t k = 0; k < rod.tris.size(); k++) if (std::fabs(rod.tris[k].normal.y) < 0.01f) { side = (int)k; total++; }
+    std::vector<int> wall = side >= 0 ? fea::smoothFace(rod.tris, 0, rod.tris.size(), side) : std::vector<int>{};
+    Vector3 at{}, dir{};
+    float radius = 0;
+    ok = !wall.empty() && wall.size() == total && fea::faceAxis(rod.tris, wall, at, dir, radius) && about(radius, 10, 0.01) && dir.y > 0.999f &&
+         std::fabs(at.x) < 0.01f && std::fabs(at.z) < 0.01f;
+    std::snprintf(buf, sizeof buf, "%zu of %zu side triangles, axis found, radius %.2f (want 10)", wall.size(), total, radius);
+    report(ok, "stress-face-pick", buf);
+    s = {};
+    s.tris = rod.tris;
+    s.supports = {{faceTo(rod, {0, -1, 0}), false}};
+    s.loads = {{LoadKind::Twist, faceTo(rod, {0, 1, 0}), {}, 1000, "Twist 1"}};
+    r = fea::solve(s);
+    const double J = PI * 1e4 / 2, G = 3500 / (2 * 1.36);
+    ok = r.ok && about(r.maxDisp, 1000 * 60 / (G * J) * 10, 0.2) && about(r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, 0.3);
+    std::snprintf(buf, sizeof buf, "edge moves %.4f mm (want %.4f), %.2f MPa (want %.2f) %s", r.maxDisp, 1000 * 60 / (G * J) * 10, r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, r.error.c_str());
+    report(ok, "stress-twist", buf);
+    s.supports = {{wall, true}};  // in a bearing it can turn
+    r = fea::solve(s);
+    ok = !r.ok && r.error.find("slide or turn") != std::string::npos;
+    report(ok, "stress-bearing-turns", ok ? "refused: " + r.error : "a rod turning in a bearing was not refused");
+
+    // --- the saved setup ---
+    Document doc = part(ShapeType::Rect, 100);
+    ok = saveDocument(doc).find("\"stress\"") == std::string::npos;  // nothing set up: nothing in the file
+    StressStudy& st = doc.stress;
+    st.body = beam.bodyIds[0];
+    st.holds = {{0, {{{0, 5, 5}, {-1, 0, 0}}}}, {1, {{{20, 0, 5}, {0, -1, 0}}}}};
+    st.loads = {{0, {{{100, 5, 5}, {1, 0, 0}}}, 25, 2}, {1, {{{50, 10, 5}, {0, 1, 0}}}, 0.02f, 0}, {2, {{{100, 5, 5}, {1, 0, 0}}}, 1.5f, 1}};
+    // points that lie on the beam, wherever the sketch put it
+    for (auto* f : {&st.holds[0].faces[0], &st.holds[1].faces[0], &st.loads[0].faces[0], &st.loads[1].faces[0], &st.loads[2].faces[0]})
+        for (const Triangle3& t : beam.tris)
+            if (Vector3DotProduct(t.normal, f->n) > 0.99f) { f->p = Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3); break; }
+    st.weight = true;
+    st.material = 3;
+    st.detail = 0;
+    Document back;
+    std::string err;
+    ok = ok && loadDocument(saveDocument(doc), back, err);
+    const StressStudy& bs = back.stress;
+    ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 3 && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
+         bs.loads[1].amount == 0.02f && bs.loads[2].dir == 1 && bs.weight && bs.material == 3 && bs.detail == 0 &&
+         Vector3Distance(bs.loads[0].faces[0].p, st.loads[0].faces[0].p) < 1e-4f && saveDocument(back) == saveDocument(doc);
+    report(ok, "stress-saved", ok ? "2 held faces, 3 loads, weight, material and detail come back" : "the setup changed on the way " + err);
+
+    // --- the part grows: the faces are found where they are now ---
+    BuildResult longer = buildModel(part(ShapeType::Rect, 140));
+    study::Found found = study::findFaces(longer.tris, 0, longer.tris.size(), back.stress);
+    ok = !found.lost && found.loads.size() == 3;
+    if (ok) {
+        std::vector<int> end = faceTo(longer, {1, 0, 0}), got = study::allTris(found.loads[0]);
+        std::sort(end.begin(), end.end());
+        ok = got == end && std::fabs(back.stress.loads[0].faces[0].p.x - longer.boundsMax.x) < 1e-3f;
+    }
+    StressStudy slanted = back.stress;
+    slanted.loads[0].faces[0].n = Vector3Normalize({1, 1, 0});  // a face the part does not have
+    study::Found gone = study::findFaces(longer.tris, 0, longer.tris.size(), slanted);
+    ok = ok && gone.lost && gone.firstLost == "Force 1";
+    report(ok, "stress-faces-follow", ok ? "end face followed from 100 to 140 mm, a missing face is reported" : "wrong faces after the part changed");
+
+    // --- and the report ---
+    fea::Result res = fea::solve(study::makeSetup(back.stress, found, longer.tris, 0, longer.tris.size()));
+    study::Report rep;
+    rep.part = "Bj\xC3\xB8rn (1)";
+    rep.date = "2026-01-01";
+    std::string pdf;
+    err = study::reportPdf(rep, back.stress, res, pdf);
+    size_t xref = pdf.rfind("startxref\n");
+    ok = err.empty() && res.ok && pdf.compare(0, 5, "%PDF-") == 0 && xref != std::string::npos &&
+         pdf.compare((size_t)std::atol(pdf.c_str() + xref + 10), 4, "xref") == 0 && pdf.find("Force 1: 25 N, down, 1 face") != std::string::npos &&
+         pdf.find("Bj\xF8rn \\(1\\)") != std::string::npos && pdf.find("Weakest spots") != std::string::npos;
+    std::snprintf(buf, sizeof buf, "%zu bytes, safety factor %.1f %s%s", pdf.size(), res.safety, err.c_str(), res.error.c_str());
+    report(ok, "stress-report", buf);
+    return fails;
 }
 
 // Ellipse 40 x 20, tilted 30 degrees, 10 mm tall; kept through save and open
@@ -1805,8 +1916,8 @@ int checkDrawing() {
     auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
     Document doc = makeDemo(1);  // plate 90 x 60 x 5 with a boss (hole 16) and two 6 mm holes
     BuildResult b = buildModel(doc);
-    dwg::ViewGeom g[4];
-    for (int v = 0; v < 4; v++) g[v] = dwg::projectView(b.tris, v);
+    std::vector<dwg::ViewGeom> g;
+    for (int v = 0; v < 4; v++) g.push_back(dwg::projectView(b.tris, v));
     Vector2 fs0 = Vector2Subtract(g[dwg::Front].hi, g[dwg::Front].lo), ts = Vector2Subtract(g[dwg::Top].hi, g[dwg::Top].lo);
     want(std::fabs(fs0.x - 90) < 0.01f && std::fabs(fs0.y - 20) < 0.01f, "front view 90 x 20");
     want(std::fabs(ts.x - 90) < 0.01f && std::fabs(ts.y - 60) < 0.01f, "top view 90 x 60");
@@ -1851,9 +1962,11 @@ int checkDrawing() {
     // files
     fs::path dir = fs::temp_directory_path();
     std::string pdf = (dir / "pcad-check-drawing.pdf").string(), dxf = (dir / "pcad-check-drawing.dxf").string();
-    dims.push_back(manual);
-    want(dwg::writePdf(pdf, sheet, l, g, dims, "Bracket").empty(), "write PDF");
-    want(dwg::writeDxf(dxf, sheet, l, g, dims, "Bracket").empty(), "write DXF");
+    dwg::Model model;
+    dwg::buildViews(model, b, {}, false);
+    dwg::Scene scene = dwg::makeScene(doc, model, "Bracket");
+    want(dwg::writePdf(pdf, scene).empty(), "write PDF");
+    want(dwg::writeDxf(dxf, scene).empty(), "write DXF");
     std::string pdfText, dxfText;
     want(readFile(pdf, pdfText) && pdfText.rfind("%PDF-1.4", 0) == 0 && pdfText.find("%%EOF") != std::string::npos &&
          pdfText.find("/Helvetica") != std::string::npos, "PDF looks like a PDF");
@@ -1861,6 +1974,219 @@ int checkDrawing() {
          dxfText.find("EOF") != std::string::npos, "DXF has hidden layer and diameters");
     bool ok = bad.empty();
     std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing", ok ? "views, hidden lines, holes, layout, PDF, DXF" : bad[0].c_str());
+    return ok ? 0 : 1;
+}
+
+// Drawings of assemblies: section and detail views, the parts list, balloons, tolerances and notes
+int checkAssemblyDrawing() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto same = [](Vector3 a, Vector3 b) { return Vector3Distance(a, b) < 1e-4f; };
+    auto areaOf = [](const std::vector<Polygon2>& loops) { double a = 0; for (const Polygon2& l : loops) a += signedArea(l); return std::fabs(a); };
+    // Sections: the plate with the boss, cut upright through its middle
+    Document doc = makeDemo(1);
+    BuildResult b = buildModel(doc);
+    DrawingSheet& sheet = doc.drawing;
+    DrawingView cut;
+    cut.parent = dwg::Top;
+    cut.a = {0, -30};
+    cut.b = {0, 30};
+    cut.letter = dwg::nextLetter(sheet);
+    sheet.views.push_back(cut);
+    DrawingView detail;
+    detail.kind = 1;
+    detail.parent = dwg::FirstExtra;
+    detail.b = {8, 0};
+    detail.letter = dwg::nextLetter(sheet);
+    dwg::Model m;
+    dwg::buildViews(m, b, {}, false);
+    dwg::buildExtraViews(m, b, {}, sheet);
+    const dwg::ViewGeom sec = m.views[4];
+    want(cut.letter == "A" && detail.letter == "B", "letters A and B");
+    Vector2 size = Vector2Subtract(sec.hi, sec.lo);
+    want(std::fabs(std::min(size.x, size.y) - 20) < 0.01f && std::fabs(std::max(size.x, size.y) - 60) < 0.01f, "section 60 x 20");
+    double cutArea = sec.cut.size() == 1 ? areaOf(sec.cut[0].loops) : 0, plane = areaOf(sectionLoops(b, 0, 0));
+    want(plane > 100 && std::fabs(cutArea - plane) < 0.01 * plane, "cut face " + std::to_string(cutArea) + " mm2, want " + std::to_string(plane));
+    // looking down from the front view gives the top view the same way up; looking sideways keeps up as up
+    dwg::Axes front, top, look;
+    dwg::viewAxes(dwg::Front, front.u, front.v, front.dir);
+    dwg::viewAxes(dwg::Top, top.u, top.v, top.dir);
+    DrawingView down;
+    down.a = {-10, 3};
+    down.b = {10, 3};
+    look = dwg::sectionAxes(front, down);
+    want(same(look.u, top.u) && same(look.v, top.v) && same(look.dir, top.dir), "a section looking down is turned like the top view");
+    DrawingView across;
+    across.a = {0, 0};
+    across.b = {0, 10};
+    look = dwg::sectionAxes(front, across);
+    want(same(look.v, {0, 1, 0}) && same(look.dir, {1, 0, 0}), "looking right, up stays up");
+    across.flip = true;
+    want(same(dwg::sectionAxes(front, across).dir, {-1, 0, 0}), "flipped: looking left");
+    cut.a.x = cut.b.x = 500;  // past the part
+    sheet.views[0] = cut;
+    dwg::buildExtraViews(m, b, {}, sheet);
+    want(m.views[4].empty && !dwg::makeScene(doc, m, "").l.has(4), "a cut that misses shows nothing");
+    // Details: only what is inside the circle, twice the size
+    cut.a.x = cut.b.x = 0;
+    sheet.views[0] = cut;
+    detail.a = Vector2Scale(Vector2Add(sec.lo, sec.hi), 0.5f);
+    sheet.views.push_back(detail);
+    dwg::buildExtraViews(m, b, {}, sheet);
+    bool inside = !m.views[5].visible.empty();
+    for (const auto& line : m.views[5].visible) for (Vector2 p : line) inside &= Vector2Distance(p, detail.a) < 8.001f;
+    want(inside, "detail trimmed to its circle");
+    dwg::Scene sc = dwg::makeScene(doc, m, "Plate");
+    want(sc.l.has(5) && std::fabs(sc.l.viewScale(5) - 2 * sc.l.viewScale(4)) < 1e-4f, "detail twice as big");
+    // Taking the section away takes its detail along, and leaves the rest pointing at the right views
+    DrawingSheet gone = sheet;
+    gone.views.push_back(cut);
+    DrawingDim on6;
+    on6.view = 6;
+    gone.dims.push_back(on6);
+    on6.view = 5;
+    gone.dims.push_back(on6);
+    dwg::removeView(gone, 4);
+    want(gone.views.size() == 1 && gone.dims.size() == 1 && gone.dims[0].view == 4, "remove a view with what sits on it");
+    // Tolerances
+    DrawingDim d;
+    d.b = {20, 0};
+    d.tol = 1;
+    d.tolUp = 0.05f;
+    want(dwg::dimText(d) == "20 \xC2\xB1" "0.05", "plus-minus: " + dwg::dimText(d));
+    d.tol = 2;
+    d.tolUp = 0.021f;
+    d.tolLo = 0;
+    want(dwg::dimText(d) == "20 +0.021 / 0", "deviations: " + dwg::dimText(d));
+    d.tol = 3;
+    d.tolLo = -0.1f;
+    want(dwg::dimText(d) == "20.021 / 19.9", "limits: " + dwg::dimText(d));
+    // A tolerance on an automatic dimension stays on it when the part changes size
+    DrawingDim edit;
+    edit.key = "Front width";
+    edit.tol = 1;
+    sheet.autoEdits.push_back(edit);
+    std::vector<dwg::ViewGeom> wide = m.views;
+    wide[0].hi.x += 7;
+    std::string texts;
+    for (const DrawingDim& x : dwg::autoDimensions(sheet, wide)) texts += dwg::dimText(x) + ";";
+    want(texts.find("97 \xC2\xB1" "0.1;") != std::string::npos, "tolerance follows the size: " + texts);
+
+    // Equal parts: turned and moved is the same part, mirrored is not
+    auto boxes = [](Matrix t, bool mirrored) {
+        std::vector<Triangle3> out;
+        const float at[3][6] = {{0, 0, 0, 30, 6, 5}, {0, 6, 0, 5, 12, 4}, {22, 0, 5, 4, 3, 9}};
+        for (const float* q : at) {
+            Vector3 c[8];
+            for (int i = 0; i < 8; i++) {
+                c[i] = {q[0] + (i & 1 ? q[3] : 0), q[1] + (i & 2 ? q[4] : 0), q[2] + (i & 4 ? q[5] : 0)};
+                if (mirrored) c[i].x = -c[i].x;
+                c[i] = Vector3Transform(c[i], t);
+            }
+            const int f[12][3] = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+            for (const int* k : f) out.push_back(mirrored ? Triangle3{c[k[0]], c[k[2]], c[k[1]], {}} : Triangle3{c[k[0]], c[k[1]], c[k[2]], {}});
+        }
+        return out;
+    };
+    Matrix turned = MatrixMultiply(MatrixRotateXYZ({0.7f, 1.9f, -0.4f}), MatrixTranslate(120, -40, 15));
+    dwg::BodyShape one = dwg::bodyShape(1, boxes(MatrixIdentity(), false)), two = dwg::bodyShape(2, boxes(turned, false)), other = dwg::bodyShape(3, boxes(turned, true));
+    want(std::fabs(one.volume - (30 * 6 * 5 + 5 * 12 * 4 + 4 * 3 * 9)) < 0.01, "volume of a body");
+    want(dwg::sameShape(one, two), "a turned part is the same part");
+    want(one.hand != 0 && !dwg::sameShape(one, other), "a mirrored part is another part");
+    Document names;
+    names.bodyNames = {{1, "Bolt 1"}, {2, "Bolt 2"}, {3, "Left arm"}};
+    std::vector<dwg::PartItem> items = dwg::partItems(names, {one, two, other});
+    want(items.size() == 2 && items[0].bodies.size() == 2 && items[0].name == "Bolt" && items[1].name == "Left arm", "parts list counts equal parts");
+
+    // Nothing may be drawn across a cut face but its hatching, also with threads and knurls cut open
+    BuildResult gb = buildModel(makeDemo(26));
+    DrawingSheet gears;
+    cut.parent = dwg::Top;
+    gears.views.push_back(cut);
+    dwg::Model gm;
+    dwg::buildViews(gm, gb, {}, false);
+    int stray = 0;
+    size_t parts = 0;
+    for (float y : {4.0f, 3.3f, 1.7f, 0.0f, -2.9f, 5.1f}) {
+        gears.views[0].a = {-60, y};
+        gears.views[0].b = {60, y};
+        dwg::buildExtraViews(gm, gb, {}, gears);
+        parts = std::max(parts, gm.views[4].cut.size());
+        for (const auto& line : gm.views[4].visible)
+            for (size_t i = 0; i + 1 < line.size(); i++) {
+                Vector2 p = Vector2Lerp(line[i], line[i + 1], 0.5f);
+                bool in = false;
+                float edge = 1e9f;  // to the nearest outline of any part (the stud's thread reaches into the nut's)
+                for (const dwg::CutFace& f : gm.views[4].cut) {
+                    bool inThis = false;
+                    for (const Polygon2& q : f.loops) {
+                        if (pointInPolygon(p, q)) inThis = !inThis;
+                        for (size_t k = 0; k < q.size(); k++) {
+                            Vector2 a = q[k], ab = Vector2Subtract(q[(k + 1) % q.size()], a);
+                            float t = std::clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-12f), 0.0f, 1.0f);
+                            edge = std::min(edge, Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))));
+                        }
+                    }
+                    in |= inThis;
+                }
+                stray += in && edge > 0.05f;
+            }
+    }
+    want(parts == 5 && stray == 0, "gearbox section: " + std::to_string(parts) + " cut parts (want 5), " + std::to_string(stray) + " stray lines on them");
+
+    // A whole assembly: a line and a balloon for each part, nothing on top of each other
+    Document arm = makeDemo(33);
+    BuildResult ab = buildModel(arm);
+    arm.drawing.partsList = arm.drawing.autoBalloons = arm.drawing.exploded = true;
+    arm.drawing.partMaterials[2] = "PETG";
+    arm.drawing.generalTol = 2;
+    DrawingBalloon hand;
+    hand.body = 3;
+    hand.view = dwg::Front;
+    hand.pos = {-40, -30};
+    arm.drawing.balloons.push_back(hand);
+    arm.drawing.notes.push_back({"Print flat|no support", dwg::Front, {0, 0}, {30, 30}});
+    cut.parent = dwg::Front;
+    cut.a = {-10, 20};
+    cut.b = {10, 20};
+    arm.drawing.views.push_back(cut);
+    dwg::Model am;
+    dwg::buildViews(am, ab, {}, true);
+    dwg::buildExtraViews(am, ab, {}, arm.drawing);
+    dwg::Scene as = dwg::makeScene(arm, am, "Robot arm");
+    want(as.items.size() == 5 && as.items[0].name == "Base" && as.items[1].material == "PETG", "robot arm: 5 items");
+    want(as.balloons.size() == 5, "a balloon on every item, found " + std::to_string(as.balloons.size()));
+    int byHand = 0;
+    for (size_t i = 0; i < as.balloons.size(); i++) {
+        const dwg::Balloon& x = as.balloons[i];
+        byHand += x.hand >= 0;
+        want(CheckCollisionPointRec(x.centre, as.l.frame), "balloon on the sheet");
+        for (size_t k = 0; k < i; k++) want(Vector2Distance(x.centre, as.balloons[k].centre) > 2 * dwg::kBalloonR, "balloons apart");
+    }
+    want(byHand == 1, "one balloon placed by hand");
+    want(as.l.parts.y > as.l.frame.y && std::fabs(as.l.parts.y + as.l.parts.height - as.l.titleBlock.y) < 0.01f, "parts list stands on the title block");
+    for (int v = 0; v < 4; v++) want(!CheckCollisionRecs(as.l.box[v], as.l.parts), "views clear of the parts list");
+    want(am.views[4].cut.size() >= 1, "the arm is cut");
+    dwg::buildViews(am, ab, {5}, false);
+    want(dwg::partItems(arm, am.bodies).size() == 4, "a hidden body is not in the list");
+    dwg::buildViews(am, ab, {}, true);
+    dwg::buildExtraViews(am, ab, {}, arm.drawing);
+    // saved and read back the same
+    arm.drawing.dims.push_back(d);
+    arm.drawing.autoEdits.push_back(edit);
+    Document back;
+    std::string err, text = saveDocument(arm);
+    want(loadDocument(text, back, err) && saveDocument(back) == text, "saved and opened the same " + err);
+    want(back.drawing.views.size() == 1 && back.drawing.notes.size() == 1 && back.drawing.balloons.size() == 1 && back.drawing.partsList, "views, notes and balloons kept");
+    as = dwg::makeScene(arm, am, "Robot arm");
+    std::string pdf = (fs::temp_directory_path() / "pcad-check-assembly.pdf").string(), dxf = (fs::temp_directory_path() / "pcad-check-assembly.dxf").string(), pt, dt;
+    want(dwg::writePdf(pdf, as).empty() && dwg::writeDxf(dxf, as).empty() && readFile(pdf, pt) && readFile(dxf, dt), "write the files");
+    for (const char* t : {"A-A", "Turntable", "PETG", "Print flat", "no support", "ISO 2768-m"})
+        want(pt.find(t) != std::string::npos && dt.find(t) != std::string::npos, std::string(t) + " in PDF and DXF");
+    want(dt.find("LINE\n8\nHATCH") != std::string::npos && dt.find("LINE\n8\nBALLOONS") != std::string::npos, "hatching and balloons on their own DXF layers");
+    bool ok = bad.empty();
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing-assembly", ok ? "sections, details, parts list, balloons, tolerances, notes" : bad[0].c_str());
     return ok ? 0 : 1;
 }
 
@@ -1964,6 +2290,12 @@ int checkLibrary() {
     want(l.renameProject("Robot", "Robotarm", mv, err), "rename a project");
     asmPath = mv.map(asmPath);
     want(l.project("Robotarm") && l.project("Robotarm")->docs.size() == 1 && lib::samePath(linkOf(asmPath), partPath), "components follow a project");
+    if (!l.project("Robotarm")) {  // the rest needs it
+        std::printf("%-26s FAILED:", "library");
+        for (const std::string& b : bad) std::printf(" [%s]", b.c_str());
+        std::printf(" (%s)\n", err.c_str());
+        return (int)bad.size();
+    }
     // copies get a free name and their own versions
     std::string copy = l.copyModel(partPath, "", err);
     want(lib::stem(copy) == "Kl\xC3\xB8r 2" && vc::Repo(vc::Repo::folderFor(copy)).log().size() == 1, "copy");
@@ -2571,6 +2903,7 @@ int runCheck(int argc, char** argv) {
         std::printf("wrote %s\n", expectedPath.c_str());
     }
     failures += checkJointFollows();
+    failures += checkFaceRefs();
     failures += checkStress();
     failures += checkSketchFollows();
     failures += checkJointMotion();
@@ -2642,8 +2975,10 @@ int runCheck(int argc, char** argv) {
     failures += checkNotes();
     failures += checkUpdater();
     failures += checkDrawing();
+    failures += checkAssemblyDrawing();
     failures += checkRender();
     failures += checkSheetMetal();
+    failures += checkSpeed();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

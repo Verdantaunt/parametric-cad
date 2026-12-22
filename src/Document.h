@@ -7,8 +7,29 @@
 #include "raylib.h"
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
+
+// A big piece of data (a mesh, a picture) that copies of a document share. Every undo step is a copy of the
+// whole document, so without this an imported mesh would be in memory once per step. Reading works like the
+// thing itself; to change it, assign a new one.
+template <class T> class Shared {
+public:
+    Shared() = default;
+    explicit Shared(T v) : m_p(std::make_shared<const T>(std::move(v))) {}
+    Shared& operator=(T v) { m_p = std::make_shared<const T>(std::move(v)); return *this; }
+    const T& get() const { static const T none{}; return m_p ? *m_p : none; }
+    operator const T&() const { return get(); }
+    bool   empty() const { return get().empty(); }
+    size_t size() const { return get().size(); }
+    void   clear() { m_p.reset(); }
+    const auto& operator[](size_t i) const { return get()[i]; }
+    bool   operator==(const Shared& o) const { return m_p == o.m_p || get() == o.get(); }
+    bool   operator!=(const Shared& o) const { return !(*this == o); }
+private:
+    std::shared_ptr<const T> m_p;
+};
 
 // A flat plane in 3D. 2D sketch point (x, y) = origin + x*u + y*v. n = u x v points "up" from the sketch.
 struct SketchPlane {
@@ -72,9 +93,23 @@ struct SketchRule {
     Vector2                labelOffset{0, 0};  // where the dimension's number sits, from its default place
 };
 
+// Which face of which feature (see FaceRefs.h). It stays the same when sizes change.
+struct FaceName {
+    int         feature = -1;  // the feature that put the face there
+    int         source = -1;   // the feature that shaped it: another one for the copies of a pattern or mirror
+    std::string role;          // which of its faces: an end, or the sketch line the wall stands on
+    bool operator==(const FaceName& o) const { return feature == o.feature && source == o.source && role == o.role; }
+    bool operator<(const FaceName& o) const { return feature != o.feature ? feature < o.feature : source != o.source ? source < o.source : role < o.role; }
+};
+
 struct EdgeRef {
     Vector3 a{}, b{}, n1{}, n2{};
     bool    concave = false;  // inside corner: rounding adds material instead of cutting it
+    // The faces beside n1 and n2, by name (several when the edge runs along more than one feature; a picked face
+    // uses only `first`). Filled in when the part is built. The rel values are the ends and normals measured on
+    // the feature itself, to tell faces with the same name apart.
+    std::vector<std::pair<FaceName, FaceName>> names{};
+    Vector3 relA{}, relB{}, relN1{}, relN2{};
 };
 
 struct Shape {
@@ -149,7 +184,8 @@ struct Feature {
     float              planeTilt = 0;    // and tipped this many degrees about its X axis
     // Canvas: a picture on the sketch plane to trace over (the file's bytes, base64), its width in mm,
     // where its centre is, and how see-through it is (0..100 %)
-    std::string        canvasData, canvasExt;
+    Shared<std::string> canvasData;
+    std::string        canvasExt;
     float              canvasWidth = 100, canvasOpacity = 50;
     Vector2            canvasPos{0, 0};
     std::string        planeName;
@@ -201,7 +237,7 @@ struct Feature {
     int   holeScrew = -1;       // screw size preset picked (index into the preset table), -1 none
     int   holeKind = 0;         // preset kind: 0 free fit, 1 counterbore, 2 countersink, 3 heat-set insert, 4 tap
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
-    // Edge fillet / chamfer on picked edges of the part
+    // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
@@ -229,8 +265,8 @@ struct Feature {
     // view moves. A motion link (linkJoint = another joint's id) drives this joint from that one:
     // value = motionMin + linkRatio * (other's value - other's motionMin), like meshing gears.
     // Import: a triangle mesh read from an STL/OBJ file, kept in the document (file units, Z up)
-    std::vector<float>    meshVerts;
-    std::vector<uint32_t> meshTris;
+    Shared<std::vector<float>>    meshVerts;
+    Shared<std::vector<uint32_t>> meshTris;
     std::string           meshFile;       // the file's name, for showing
     float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
     bool                  meshPlace = true;  // centre it on the origin and stand it on the ground
@@ -298,6 +334,35 @@ struct DrawingDim {
     Vector2 a{0, 0}, b{0, 0};  // measured points in the view (mm, view axes). Diameter: a = centre, b.x = radius, b.y = leader length (sheet mm)
     float offset = 10;       // sheet mm from point a to the dimension line (diameter: leader angle, degrees)
     std::string prefix, suffix;  // around the number, e.g. "2x " or " H7"
+    // Tolerance: 0 none, 1 plus/minus (tolUp), 2 deviations (tolUp over tolLo, signed), 3 limits (biggest over smallest size)
+    int   tol = 0;
+    float tolUp = 0.1f, tolLo = -0.1f;
+    std::string note;        // small text under the dimension line
+    // In DrawingSheet::autoEdits: which automatic dimension this changes, and whether it is dragged or taken away
+    std::string key;
+    bool  moved = false, hide = false;
+};
+// A view added by hand. Slots number the views of a sheet: 0..3 front, top, side, isometric, then 4 + index in `views`.
+struct DrawingView {
+    int     kind = 0;        // 0 section, 1 detail
+    int     parent = 0;      // slot of the view it is taken from (always before this one)
+    Vector2 a{0, 0}, b{0, 0};  // section: two points on the cutting line. Detail: centre, and radius in b.x (view mm)
+    bool    flip = false;    // section: look the other way
+    float   scale = 0;       // 0 = automatic (section: like its parent, detail: at least twice its parent)
+    Vector2 pos{0, 0};       // sheet mm from the middle of the parent view to the middle of this one
+    std::string letter;      // "A" gives A-A for a section, A for a detail
+};
+struct DrawingBalloon {      // an item number placed by hand (it replaces the automatic one of that part)
+    int     body = 1, view = 3;
+    Vector2 at{0, 0};        // where it points (view mm); moves to a visible spot if the part is not there any more
+    Vector2 pos{0, 0};       // sheet mm from the middle of the view to the balloon
+    bool    hide = false;    // the part gets no balloon
+};
+struct DrawingNote {
+    std::string text;        // "|" starts a new line
+    int     view = -1;       // -1 = lies on the sheet, no leader
+    Vector2 at{0, 0};        // where the leader points (view mm)
+    Vector2 pos{0, 0};       // start of the text, sheet mm (from the middle of the view when it has one)
 };
 struct DrawingSheet {
     int   paper = 0;          // 0 A4, 1 A3, 2 A2 (landscape)
@@ -310,10 +375,22 @@ struct DrawingSheet {
     Vector2 move[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};  // sheet mm each view was dragged from its place
     std::string title, partNo, material, drawnBy, date;
     std::vector<DrawingDim> dims;  // dimensions added by hand
+    std::vector<DrawingDim> autoEdits;  // changes to automatic dimensions (tolerance, text, place), found by key
+    std::vector<DrawingView> views;     // section and detail views
+    std::vector<DrawingBalloon> balloons;
+    std::vector<DrawingNote> notes;
+    bool  partsList = false;    // table over the title block
+    bool  autoBalloons = false; // a numbered balloon on every item
+    bool  exploded = false;     // isometric view with the bodies pulled apart
+    Vector2 partsMove{0, 0};    // sheet mm the parts list was dragged
+    int   generalTol = 0;       // 0 none, 1..4 = ISO 2768 f, m, c, v (title block)
+    std::map<int, std::string> partMaterials;  // body -> material typed in the parts list
     bool  made = false;       // asked for from the project page: listed there even with nothing changed on it
     bool used() const { return made || !dims.empty() || !title.empty() || !partNo.empty() || !material.empty() || !drawnBy.empty() ||
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
-                               move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y; }
+                               move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y ||
+                               !autoEdits.empty() || !views.empty() || !balloons.empty() || !notes.empty() || partsList || autoBalloons ||
+                               exploded || generalTol || !partMaterials.empty(); }
 };
 
 // RENDER workspace: materials and the scene around the part. Saved in the design.
@@ -331,6 +408,30 @@ struct RenderScene {
     std::map<int, int> materials;  // body -> rnd::kMaterials index (missing = glossy plastic)
     bool used() const { return env || !floor || reflect != 1 || plainBack || lightTurn != 80 || lightHeight != 50 ||
                                softness != 0.45f || brightness != 1.0f || size != 2 || quality != 1 || !materials.empty(); }
+};
+
+// Stress study (SIMULATE > Stress): what is held and what pushes. Saved in the design; the answer is
+// worked out again each time. A face is remembered as a point on it and which way it looks.
+struct StressFace { Vector3 p{0, 0, 0}, n{0, 1, 0}; };
+struct StressHold {
+    int kind = 0;                   // 0 fixed, 1 slides along the face (on a round hole: a pin)
+    std::vector<StressFace> faces;
+};
+struct StressLoad {
+    int   kind = 0;                 // 0 force (N), 1 pressure (MPa), 2 twist (N m)
+    std::vector<StressFace> faces;
+    float amount = 100;
+    int   dir = 0;                  // force: 0 push in, 1 pull out, 2 down, 3 up, 4 +X, 5 -X, 6 +Z, 7 -Z
+                                    // pressure: 0 push, 1 suck. twist: 0 clockwise seen from outside, 1 the other way
+};
+struct StressStudy {
+    int  body = -1;                 // the body studied (from the first face picked)
+    std::vector<StressHold> holds;
+    std::vector<StressLoad> loads;
+    bool weight = false;            // the body's own weight pulls too
+    int  material = 0;              // index into fea::materials() (saved by name)
+    int  detail = 1;                // 0 coarse, 1 normal, 2 fine
+    bool used() const { return !holds.empty() || !loads.empty() || weight || material || detail != 1; }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.
@@ -353,6 +454,7 @@ struct Document {
     std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
     DrawingSheet         drawing;            // the technical drawing (DRAWING workspace)
     RenderScene          render;             // materials and scene (RENDER workspace)
+    StressStudy          stress;             // the stress study (SIMULATE tab)
     std::map<std::string, std::string> fonts;  // fonts used by text shapes: name -> font file, base64
     Color bodyColor(int body) const {
         if (body <= 1) return color;
@@ -369,7 +471,8 @@ struct Document {
 // Move sketches that sit on an extrude's end face to where that face is now.
 void updateAttachedPlanes(Document& doc);
 // If (point, normal) is an end face of an extrude, return that extrude's id (and which end).
-int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap);
+// owner: the feature known to have made that face (-1 = not known): only that one will do.
+int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, int owner = -1);
 
 // The region a shape encloses in its sketch: the shape minus closed shapes directly inside it.
 // Move shapes so the sketch's dimensions hold (in order: a shape can follow one that follows another).
@@ -377,6 +480,11 @@ void applySketchDims(Feature& sketch);
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out);
 // Ready-made solids: a sketch plus an extrude or revolve (0 box, 1 cylinder, 2 sphere, 3 torus). Appends to doc, returns the solid's feature id.
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt = -1);
+// A number that changes when anything about the shapes changes: tells if something worked out from a
+// sketch is still right. (Not the sketch's plane or rules.)
+size_t shapesPrint(const Feature& sketch);
+// The area regionFor gives, as triangles to draw it with (3 points each).
+std::vector<Vector2> fillTriangles(const Polygon2& outer, const std::vector<Polygon2>& holes);
 bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<Polygon2>& holes);
 // An open line thickened into a wall `thickness` wide (centred on the line). False for anything else.
 bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes);
@@ -403,4 +511,5 @@ bool        evalWithParams(const Document& doc, const std::string& text, double&
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);
 
 std::string saveDocument(const Document& doc);
+bool        sameDocument(const Document& a, const Document& b);  // would they be saved as the same file?
 bool        loadDocument(const std::string& text, Document& doc, std::string& error);

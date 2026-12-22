@@ -336,13 +336,10 @@ void App::ruleClick(bool fromEnter) {
 
 const SketchFreedom& App::freedom(const Feature& sk) const {
     // a cheap fingerprint of everything the answer depends on
-    size_t h = sk.shapes.size() * 131 + sk.rules.size() * 7 + sk.dims.size() * 3 + (size_t)sk.id * 1000003;
+    size_t h = shapesPrint(sk) + sk.rules.size() * 7 + sk.dims.size() * 3;
     auto mix = [&](float v) { h ^= std::hash<float>{}(v) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
     for (const Shape& s : sk.shapes) {
-        mix((float)s.id); mix((float)s.type); mix(s.pos.x); mix(s.pos.y); mix(s.pos2.x); mix(s.pos2.y);
-        mix(s.w); mix(s.h); mix(s.diameter); mix(s.rotation); mix((float)s.cons.size()); mix((float)s.exprs.size());
-        for (Vector2 p : s.pts) { mix(p.x); mix(p.y); }
-        for (float b : s.bulges) mix(b);
+        mix((float)s.cons.size()); mix((float)s.exprs.size());
     }
     for (const SketchRule& r : sk.rules) {
         mix((float)r.type);

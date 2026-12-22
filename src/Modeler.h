@@ -4,10 +4,12 @@
 #include "Document.h"
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+struct PickTree;    // for finding what the mouse is over (Pick.cpp)
 struct BodySolids;  // the bodies as solids (Modeler.cpp), for checks like interference
 
 struct BuildResult {
@@ -17,6 +19,7 @@ struct BuildResult {
     std::vector<bool>                         edgeConvex;
     std::vector<int>                          edgeBody;    // which body each edge belongs to  // outside corner (can be rounded by cutting)
     std::vector<Vector3>                      vertices; // corner points (for measuring/snapping)
+    std::vector<int>                          vertexBody; // the body each of them belongs to
     std::vector<std::string>                  errors;   // one per feature, "" when fine
     std::vector<int>                          bodyIds;  // the bodies that have material, in number order
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
@@ -25,12 +28,24 @@ struct BuildResult {
     struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
+    std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
+    // Picked faces and edges (FaceRefs.h), by feature id
+    std::map<int, std::vector<EdgeRef>>        picks;      // to keep in the document: with names, joints and sketches moved along
+    std::map<int, std::vector<EdgeRef>>        foundEdges; // fillets and shells: where their edges / faces are now
+    std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;
+    mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
 };
 
-BuildResult buildModel(const Document& doc);
+// Remembers how the last few builds got on, so a changed document is only built again from the first
+// feature that is different (Modeler.cpp). Give the same one to every build of a design being edited.
+struct BuildMemory;
+std::shared_ptr<BuildMemory> makeBuildMemory();
+BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
+// After building: put what the build learned about picked faces and edges back into the document it was built from.
+void rememberPicks(Document& doc, const BuildResult& r);
 // How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
 int edgeCount(const std::vector<EdgeRef>& edges);
 // Size and weight of each body, for the Properties panel.
@@ -72,6 +87,15 @@ std::vector<Gap> findGaps(const BuildResult& r, double searchLength = 5.0);
 // The outline where a plane cuts all bodies, in that plane's 2D coordinates.
 // axis 0/1/2 = X/Y/Z (plane at `offset` along it, seen like the Right / Top / Front origin plane).
 std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset);
+// The part cut by any plane through `point`, for section drawings: what lies on the far side along `dir`, closed
+// where it was cut, and the cut faces themselves in (u, v) coordinates. u, v, dir are unit vectors with
+// dir = v x u (dir points away from the viewer). Bodies in `skip` are left out.
+struct SectionCut {
+    std::vector<Triangle3> tris;
+    std::vector<int>       triBody;                               // the body of each triangle
+    std::vector<std::pair<int, std::vector<Polygon2>>> faces;     // body, outlines (holes too: fill them even-odd)
+};
+SectionCut sectionCut(const BuildResult& r, const std::set<int>& skip, Vector3 point, Vector3 u, Vector3 v, Vector3 dir);
 // Collisions during joint motion: each moving joint is stepped from its From to its To value and
 // its body tested against the others. One entry per joint that hits something.
 struct MotionHit {
@@ -97,4 +121,4 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges).
-BuildResult buildModelBefore(const Document& doc, int beforeId);
+BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* memory = nullptr);

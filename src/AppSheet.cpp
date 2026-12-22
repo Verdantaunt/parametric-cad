@@ -80,9 +80,8 @@ void App::startFlange() {
     f.angle = 90;
     addFeature(f);
     rebuild();
-    m_mode = Mode::EditFeature;
+    beginEdit(true);
     m_featureId = f.id;
-    m_featureIsNew = true;
     m_selectedFeature = f.id;
     m_fieldUndoTaken = true;
     m_sheetPickBuild = -1;

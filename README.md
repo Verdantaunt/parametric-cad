@@ -106,6 +106,7 @@ Change any number later and everything after it rebuilds.
 | Standard views: iso / front / top / right | `0` / `1` / `2` / `3` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
 | New / Open / Save / Save a copy | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` (a new model asks for a name and a project the first time) |
+| Next tab / previous tab / close the tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` / `Ctrl+W` (every open model has its own tab) |
 | Data panel: your models beside the 3D view | `Ctrl+P` |
 | Export STL for your slicer (pick the bodies first) | `Ctrl+E` |
 | Select all bodies (or all shapes in a sketch) | `Ctrl+A` |
@@ -143,6 +144,15 @@ an isometric view in the free corner, dashed **hidden lines**, centre marks on h
 - **Your own dimensions:** `D`, click two corners or line ends in a view, then where the line goes
   (move up/down for a horizontal one, sideways for a vertical one, to a corner for one along the slope). Click a circle for its diameter.
   Select one to add text before/after the number (`2×`, ` H7`, ` ±0.1`), drag it to move it, `Del` deletes it.
+- **Tolerances and text:** click any dimension, also an automatic one, and pick `±`, upper / lower or limits in the panel,
+  or put a line of text under it. *ISO 2768* puts a general tolerance in the title block.
+- **Section views:** `C`, click two points in the front, top or side view, then where the section goes. The part is cut open
+  along the line and hatched, each body its own way. Drag the line with the arrows to cut somewhere else.
+- **Detail views:** `M`, click the middle of an area, how big the circle is, and where the bigger copy goes. Works on sections too.
+- **Parts list:** `P` puts a table of the bodies over the title block (item, quantity, name, material) and a numbered **balloon** on
+  each. Equal bodies are counted on one line. Click a line to change the name or material. `B` places a balloon by hand,
+  and *Exploded* pulls the bodies apart in the isometric view.
+- **Notes:** `T`, click what the arrow points at, then where the text goes. `|` starts a new line.
 - **Drag views** to tidy up; the top and side views stay lined up with the front view.
 - **Export PDF** (vector, ready to print at the paper size) or **DXF** (mm, layers for visible, hidden and centre lines,
   dimensions and text) from the ribbon or the panel.
@@ -150,6 +160,8 @@ an isometric view in the free corner, dashed **hidden lines**, centre marks on h
 The drawing is saved in the `.pcad` file and follows every change to the part.
 
 ![The gearbox as a technical drawing](docs/drawing.png)
+
+![An assembly drawing: parts list, balloons, a section and a detail](docs/drawing-assembly.png)
 
 ### Rendering
 
@@ -170,16 +182,23 @@ Materials and the scene are saved in the `.pcad` file.
 
 ### Stress study: will it hold?
 
-**SIMULATE > Stress.** Click the faces that are held still (screwed or glued down, blue), then the faces a force
-pushes on (orange). Type the force in newtons, pick its direction (push in, pull out, down, up, along X or Z) and
-a material: **PLA, PETG, ABS or steel**. The part is filled with small cubes and worked out as a linear elastic
-solid (finite elements) in the background, usually in a second or two.
+**SIMULATE > Stress.** Click a face that is held (screwed or glued down, blue), then a face a force pushes on
+(orange). The part is filled with small cubes and worked out as a linear elastic solid (finite elements) in the
+background, usually in a second or two.
 
-- **Colour map** from blue (relaxed) to red (working hardest), with the highest stress labelled in the view.
+- **Held faces**, as many as you need: *Fixed* cannot move at all, *Slides* is held square to the face but free to
+  slide along it. On a round hole that is a pin or bearing.
+- **Loads**, as many as you need: **force** (N, in any direction), **pressure** (MPa, square to the face), **twist**
+  (Nm, round the middle of a round or flat face) and the part's **own weight**.
 - **Safety factor:** how many times stronger the part is than it needs to be. Green above 2, orange between 1 and 2,
   red below 1 (it breaks).
-- **Most movement** in mm, and **Show bent shape** to see how it bends (exaggerated so you can see it).
-- Change the force and the numbers update at once; **Detail** (coarse, normal, fine) trades speed for accuracy.
+- **Weakest spot:** labelled in the view, with the load that causes most of it. The buttons **1 2 3** turn the view to
+  the weakest spots.
+- Three views: **Setup** (faces and loads), **Stress** (blue relaxed, red working hardest) and **Safety** (red breaks,
+  yellow is 2 times stronger than needed). **Bent shape** shows how it bends, exaggerated so you can see it.
+- **Report...** writes one page as PDF: the answer, pictures, everything that holds and pushes, and the weakest spots.
+- Materials: **PLA, PETG, ABS or steel**. Change the size of a load and the numbers update at once.
+- The setup is **saved in the design** and follows the part when it changes. If a face is gone, the study says which one.
 
 It is an estimate: printed parts are weaker across their layers than these material numbers, so print the part so the
 force runs along the layers, or keep a safety factor of 2 or more.
@@ -331,6 +350,7 @@ Two examples are under **Examples** on the tab.
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [x] Home screen, projects with documentation, data panel, saving with one key
+- [x] Drawings of assemblies: parts list with balloons, section and detail views, tolerances and notes
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
@@ -360,6 +380,7 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
 | `src/OrbitCamera.*` | The CAD-style camera. |
+| `src/FaceRefs.*` | Finds picked faces and edges again after the part changed: which feature and sketch line made them. |
 | `src/Library.*` | The library folder: models, projects, documents, deleted things, and links that follow when files move. |
 | `src/AppHome.cpp` | The home screen, project pages, data panel, preview pictures and the save box. |
 | `src/Note.*` | Notes: Markdown in and out, and the text editing. |
