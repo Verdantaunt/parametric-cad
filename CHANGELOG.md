@@ -4,6 +4,12 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: tidier tool lists
+
+- **The tools' drop-down lists are sorted.** Lines split them by what the tools are for, so in CREATE the holes and threads,
+  the basic shapes, the ready-made parts and what you bring in from files each stand together. The icons are as small as
+  the text, and the lists are shorter.
+
 ## Unreleased: easier assemblies
 
 - **Insert your own models:** press Insert on the ASSEMBLE tab and pick one, or drag a model out of the data panel and drop

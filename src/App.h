@@ -68,6 +68,7 @@ struct MenuItem {
     std::string label, shortcut;
     bool        enabled, active;
     std::string why = {};  // greyed out: the reason, shown beside the menu
+    bool        line = false;  // starts a new category: a line above it
 };
 
 // The solid part, ready for the GPU.
@@ -688,6 +689,9 @@ private:
     Rectangle       m_navRect{};       // floating view toolbar
     void            drawNavBar();
     void            drawMenu();
+    std::vector<float> menuRows() const;  // top of every row in the open menu (from the menu's own top), and its height last
+    float           menuRowH() const { return toolMenuOpen() ? 24.0f : 30.0f; }
+    bool            toolMenuOpen() const { return m_menuOpen > 0 && m_menuOpen < 90; }  // a tool group's list (0 = workspaces, 90+ = other menus)
     void            rowLine();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
