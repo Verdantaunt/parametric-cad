@@ -2290,6 +2290,12 @@ int checkLibrary() {
     want(l.renameProject("Robot", "Robotarm", mv, err), "rename a project");
     asmPath = mv.map(asmPath);
     want(l.project("Robotarm") && l.project("Robotarm")->docs.size() == 1 && lib::samePath(linkOf(asmPath), partPath), "components follow a project");
+    if (!l.project("Robotarm")) {  // the rest needs it
+        std::printf("%-26s FAILED:", "library");
+        for (const std::string& b : bad) std::printf(" [%s]", b.c_str());
+        std::printf(" (%s)\n", err.c_str());
+        return (int)bad.size();
+    }
     // copies get a free name and their own versions
     std::string copy = l.copyModel(partPath, "", err);
     want(lib::stem(copy) == "Kl\xC3\xB8r 2" && vc::Repo(vc::Repo::folderFor(copy)).log().size() == 1, "copy");
