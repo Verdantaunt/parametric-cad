@@ -4,6 +4,39 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: render workspace
+
+A new **RENDER** workspace (workspace menu top left, or **Render** on the MAKE tab) makes pictures of your part
+that look like the real thing.
+
+- **Material library.** Click a body, then a material: glossy or matte plastic, PLA print (you can see the
+  0.2 mm layer lines), rubber, car paint, white ceramic, brushed, polished or anodised aluminium, steel, chrome,
+  gold, copper, brass, oak (with grain) and glass. Plastics and paint use the body's own colour.
+  With no body picked the material goes on every body.
+- **Light.** Studio, Outdoor (blue sky and sun), Dark studio and White. The light shows up in shiny surfaces.
+  Sliders turn the light, raise it and make the shadows harder or softer; Brightness for the rest.
+- **Floor.** Catches the shadow, gets a soft dark patch where the part stands, and can reflect the part
+  (Soft or Mirror). Turn it off for a part floating in the environment.
+- **In-canvas render.** While nothing moves the view keeps getting smoother: softer shadows and clean edges.
+  Switch it off with **Refine** for the fastest view.
+- **Render PNG** (`R`): 1280x720 up to 3840x2160 (4K), or twice the size of the view; Draft, Good or Best quality.
+- Materials and the scene are saved in the design (old versions of the program just ignore them).
+
+## Next: stress study
+
+Will the part hold? **SIMULATE > Stress** works it out.
+
+- **Pick the faces that are held still** (screwed or glued down) and **the faces a force pushes on**. One click picks
+  a whole face, also a curved one like the inside of a hole. Click a picked face again to take it away.
+- **Force** in newtons (the panel shows it in kg too), pointing into the face, out of it, down, up, along X or along Z.
+- **Material:** PLA, PETG, ABS or steel.
+- The part turns into a **colour map** from blue to red, with the highest stress marked, and the panel shows the
+  **safety factor** (green: holds, orange: close, red: breaks), the highest stress and how far the part moves.
+- **Show bent shape** draws the part bent the way the force bends it (made bigger so you can see it).
+- It runs in the background (a progress bar, Stop button) and changing the force updates the numbers at once.
+- Behind it: linear finite elements on small cubes, checked against the textbook answer for a beam
+  (within 5%). Printed parts are weaker across their layers, so keep a safety factor of 2 or more.
+
 ## v1.23.0
 
 - **Variants (design table).** In the Parameters panel, *Save values as new variant* stores the current

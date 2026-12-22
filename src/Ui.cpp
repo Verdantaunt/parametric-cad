@@ -746,6 +746,21 @@ void icon(Icon which, Rectangle r, Color c) {
         b.arrowHead(11, 1, 0, -1);
         break;
     }
+    case Icon::Stress: {
+        // a beam held in a wall, bending under an orange arrow, coloured blue to red
+        p.line(3, 3, 3, 21);
+        p.line(3, 6, 1, 8); p.line(3, 11, 1, 13); p.line(3, 16, 1, 18);
+        Pen hot = p; hot.c = Color{225, 60, 50, 255}; hot.w = p.w * 2.2f;
+        hot.line(4, 10, 9, 10.5f);
+        Pen mid = hot; mid.c = Color{240, 200, 50, 255};
+        mid.line(9, 10.5f, 14, 11.5f);
+        Pen cold = hot; cold.c = Color{60, 130, 230, 255};
+        cold.line(14, 11.5f, 20, 13.5f);
+        Pen o = p; o.c = Color{236, 140, 40, 255};
+        o.line(20, 3, 20, 9);
+        o.arrowHead(20, 10, 0, 1);
+        break;
+    }
     case Icon::Mass: {
         // a weight with a handle, "g" in blue
         p.line(7, 8, 17, 8); p.line(7, 8, 4, 21); p.line(17, 8, 20, 21); p.line(4, 21, 20, 21);
@@ -919,6 +934,26 @@ void icon(Icon which, Rectangle r, Color c) {
         p.line(12, 3, 12, 21); p.line(3, 12, 21, 12);
         p.line(12, 3, 9, 6); p.line(12, 3, 15, 6); p.line(12, 21, 9, 18); p.line(12, 21, 15, 18);
         p.line(3, 12, 6, 9); p.line(3, 12, 6, 15); p.line(21, 12, 18, 9); p.line(21, 12, 18, 15);
+        break;
+    }
+    case Icon::Render: {
+        // a lit ball on a floor, with its shadow and a light above
+        if (tinted) { Pen f = p; f.c = Fade(soft, 0.35f); f.fillCircle(11, 12, 6); }
+        p.circle(11, 12, 6);
+        Pen b = p; b.c = blue;
+        b.fillCircle(9, 10, 1.6f);      // highlight
+        p.line(3, 20, 21, 20);
+        Pen sh = p; sh.c = Fade(p.c, 0.45f);
+        sh.line(12, 20, 19, 20); sh.line(13, 21.5f, 18, 21.5f);
+        b.line(19, 2, 19, 5); b.line(17.5f, 3.5f, 20.5f, 3.5f);
+        break;
+    }
+    case Icon::Material: {
+        // a shaded ball: dark side, light side, a sharp highlight
+        p.circle(12, 12, 8);
+        p.arc(12, 12, 5.5f, 200, 340);
+        Pen b = p; b.c = blue;
+        b.fillCircle(9, 8.5f, 2.0f);
         break;
     }
     case Icon::Drawing: {

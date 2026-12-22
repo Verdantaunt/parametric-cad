@@ -63,6 +63,8 @@ add_executable(ParametricCAD
     src/Document.cpp
     src/Modeler.cpp
     src/Motion.cpp
+    src/Stress.cpp
+    src/AppStress.cpp
     src/OrbitCamera.cpp
     src/Geometry.cpp
     src/StlExport.cpp
@@ -78,6 +80,8 @@ add_executable(ParametricCAD
     src/Updater.cpp
     src/Drawing.cpp
     src/AppDrawing.cpp
+    src/Render.cpp
+    src/AppRender.cpp
     src/AppSheet.cpp
     ${CMAKE_BINARY_DIR}/gen/font_regular.cpp
     ${CMAKE_BINARY_DIR}/gen/font_semibold.cpp

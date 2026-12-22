@@ -140,6 +140,41 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 
 ![The gearbox as a technical drawing](docs/drawing.png)
 
+### Rendering
+
+Pick **RENDER** in the workspace menu (or **Render** on the MAKE tab) for pictures that look like the real thing:
+
+- **Materials:** click a body, then a ball in the material library: glossy or matte plastic, PLA print with
+  layer lines, rubber, car paint, ceramic, brushed / polished / anodised aluminium, steel, chrome, gold, copper,
+  brass, oak and glass. Plastics and paint keep the body's own colour. No body picked = every body.
+- **Light:** Studio, Outdoor (sky and sun), Dark studio or White. The light also shows up in reflections.
+  Turn it, raise or lower it, and make the shadows harder or softer with the sliders.
+- **Floor:** catches the shadow, darkens softly where the part stands on it, and can reflect the part (soft or mirror).
+- **In-canvas render:** while nothing moves, the view keeps getting smoother (soft shadows, clean edges).
+- **Render PNG** (`R`): up to 3840 x 2160, Draft / Good / Best quality.
+
+Materials and the scene are saved in the `.pcad` file.
+
+![The gearbox rendered: brushed aluminium, gold, PLA and chrome](docs/render.png)
+
+### Stress study: will it hold?
+
+**SIMULATE > Stress.** Click the faces that are held still (screwed or glued down, blue), then the faces a force
+pushes on (orange). Type the force in newtons, pick its direction (push in, pull out, down, up, along X or Z) and
+a material: **PLA, PETG, ABS or steel**. The part is filled with small cubes and worked out as a linear elastic
+solid (finite elements) in the background, usually in a second or two.
+
+- **Colour map** from blue (relaxed) to red (working hardest), with the highest stress labelled in the view.
+- **Safety factor:** how many times stronger the part is than it needs to be. Green above 2, orange between 1 and 2,
+  red below 1 (it breaks).
+- **Most movement** in mm, and **Show bent shape** to see how it bends (exaggerated so you can see it).
+- Change the force and the numbers update at once; **Detail** (coarse, normal, fine) trades speed for accuracy.
+
+It is an estimate: printed parts are weaker across their layers than these material numbers, so print the part so the
+force runs along the layers, or keep a safety factor of 2 or more.
+
+![Stress study on the L bracket](docs/stress.png)
+
 ### Sheet metal
 
 The **SHEET METAL** tab (next to MAKE) makes bent parts from flat sheet: brackets, trays, covers.
@@ -283,6 +318,8 @@ Two examples are under **Examples** on the tab.
 - [x] v1.21: search commands (Ctrl+K), undo list
 - [x] v1.22: linked components (insert another design, updates when it changes)
 - [x] v1.23: variants / design table (S/M/L of one part, export them all)
+- [x] Stress study: fixed faces, force, PLA/PETG/ABS/steel, colour map and safety factor
+- [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md)
 - [ ] Slicer
 

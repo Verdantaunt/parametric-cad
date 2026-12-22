@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "Render.h"
 #include "SketchEdit.h"
 #include "SketchSolver.h"
 #include "MeshImport.h"
@@ -1315,6 +1316,16 @@ std::string saveDocument(const Document& doc) {
         jd["dims"] = dims;
         root["drawing"] = jd;
     }
+    if (doc.render.used()) {
+        const RenderScene& rs = doc.render;
+        json jr = {{"env", rs.env}, {"floor", rs.floor}, {"reflect", rs.reflect}, {"plainBack", rs.plainBack},
+                   {"lightTurn", rs.lightTurn}, {"lightHeight", rs.lightHeight}, {"softness", rs.softness},
+                   {"brightness", rs.brightness}, {"size", rs.size}, {"quality", rs.quality}};
+        json mats = json::object();  // by name, so the library can grow and change order
+        for (const auto& [b, m] : rs.materials) mats[std::to_string(b)] = rnd::material(m).name;
+        jr["materials"] = mats;
+        root["render"] = jr;
+    }
     if (!doc.bodyColors.empty()) {
         json bc = json::object();
         for (const auto& [b, c] : doc.bodyColors) bc[std::to_string(b)] = {c.r, c.g, c.b};
@@ -1335,6 +1346,25 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         }
         if (root.contains("bodyNames"))
             for (const auto& [k, n] : root.at("bodyNames").items()) d.bodyNames[std::stoi(k)] = n.get<std::string>();
+        if (root.contains("render")) {
+            const json& jr = root.at("render");
+            RenderScene& rs = d.render;
+            rs.env = std::clamp(jr.value("env", 0), 0, rnd::kEnvCount - 1);
+            rs.floor = jr.value("floor", true);
+            rs.reflect = std::clamp(jr.value("reflect", 1), 0, 2);
+            rs.plainBack = jr.value("plainBack", false);
+            rs.lightTurn = jr.value("lightTurn", 80.0f);
+            rs.lightHeight = jr.value("lightHeight", 50.0f);
+            rs.softness = jr.value("softness", 0.45f);
+            rs.brightness = jr.value("brightness", 1.0f);
+            rs.size = std::clamp(jr.value("size", 2), 0, rnd::kSizeCount - 1);
+            rs.quality = std::clamp(jr.value("quality", 1), 0, rnd::kQualityCount - 1);
+            if (jr.contains("materials"))
+                for (const auto& [k, n] : jr.at("materials").items()) {
+                    int m = rnd::findMaterial(n.get<std::string>());
+                    if (m >= 0) rs.materials[std::stoi(k)] = m;
+                }
+        }
         if (root.contains("drawing")) {
             const json& jd = root.at("drawing");
             DrawingSheet& dw = d.drawing;
