@@ -405,7 +405,13 @@ void App::takeDroppedFiles() {
     bool any = false;
     for (const std::string& f : files)
         if (design(f)) { requestOpen(f); any = true; }
-    if (!any) message("Drop pictures and files on the DOCUMENTATION tab of a project");
+    if (any) return;
+    // a mesh or a drawing dropped on the open design goes into it
+    std::string ext = files[0].find_last_of('.') == std::string::npos ? "" : lib::lower(files[0].substr(files[0].find_last_of('.')));
+    if (!m_home && !m_drawingWs && !m_renderWs && (ext == ".stl" || ext == ".obj")) startImport(files[0]);
+    else if (!m_home && m_mode == Mode::Sketch && (ext == ".svg" || ext == ".dxf")) importSvg(files[0]);
+    else if (!m_home && (ext == ".svg" || ext == ".dxf")) message("Open a sketch first, then drop the drawing on it");
+    else message("Drop pictures and files on the DOCUMENTATION tab of a project");
 }
 
 // ---------------------------------------------------------------------------------------------

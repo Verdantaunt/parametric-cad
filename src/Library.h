@@ -63,6 +63,8 @@ struct Info {
 
 // Why this can't be the name of a model, project or note ("" = it can).
 std::string checkName(const std::string& name);
+std::string lower(std::string s);        // small letters, also for æøå
+std::string cleanFileName(std::string s); // characters a file name can't have (and spaces) become _
 bool        sameName(const std::string& a, const std::string& b);  // like Windows: capitals don't matter
 bool        matches(const std::string& text, const std::string& query);  // is the search text somewhere in it?
 bool        samePath(const std::string& a, const std::string& b);

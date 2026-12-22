@@ -422,8 +422,7 @@ void App::runExport() {
         base = dot == std::string::npos ? name : name.substr(0, dot);
     }
     if (m_exportBodies.size() == 1 && m_build.bodyIds.size() > 1) base += "_" + m_doc.bodyName(*m_exportBodies.begin());
-    for (char& c : base)
-        if (c == ' ' || c == '/' || c == '\\' || c == ':') c = '_';
+    base = lib::cleanFileName(base);
     if (m_exportFormat == 1) {
         std::string path = saveFileDialog("3MF file", "3mf", base + ".3mf");
         if (path.empty()) return;
@@ -439,14 +438,15 @@ void App::runExport() {
         if (path.empty()) return;
         if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
         int written = 0;
+        std::set<std::string> used;
         for (size_t i = 0; i < part.bodyIds.size(); i++) {
-            std::string nm = m_doc.bodyName(part.bodyIds[i]);
-            for (char& c : nm)
-                if (c == ' ' || c == '/' || c == '\\' || c == ':') c = '_';
+            std::string nm = lib::cleanFileName(m_doc.bodyName(part.bodyIds[i]));
+            if (!used.insert(lib::lower(nm)).second) nm += "_" + std::to_string(part.bodyIds[i]);  // two bodies with one name
             std::vector<Triangle3> tris(part.tris.begin() + part.bodyTris[i].first, part.tris.begin() + part.bodyTris[i].second);
             if (writeStl(path + "_" + nm + ".stl", tris)) written++;
         }
-        message("Exported " + std::to_string(written) + " STL file(s) next to " + path);
+        if (written < (int)part.bodyIds.size()) message("Could not write " + std::to_string(part.bodyIds.size() - written) + " of the files next to " + path);
+        else message("Exported " + std::to_string(written) + " STL file(s) next to " + path);
         return;
     }
     std::string path = saveFileDialog(m_exportSplit == 2 ? "STL file (laid out for printing)" : "STL file", "stl", base + (m_exportSplit == 2 ? "_plate.stl" : ".stl"));

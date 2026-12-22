@@ -983,6 +983,9 @@ void App::rebuild() {
     for (auto& [id, list] : m_build.lostEdges)
         if (const Feature* f = m_doc.find(id); f && !lostBefore.count(id))
             message(f->name + " can't find its " + (f->type == FeatureType::EdgeFillet ? "edge" : "face") + " any more. Right-click it in the timeline to pick again");
+    for (auto it = m_selBodies.begin(); it != m_selBodies.end();)  // what is gone can't stay selected
+        if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), *it) == m_build.bodyIds.end()) it = m_selBodies.erase(it);
+        else ++it;
     m_projTri = -1;  // triangle numbers change with the mesh
     m_projLoops.clear();
     m_measureFace = -1;
@@ -1319,14 +1322,15 @@ void App::exportVariants(const std::string& given) {
     if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
     int written = 0;
     std::string problems;
+    std::set<std::string> used;
     for (size_t i = 0; i < m_doc.variants.size(); i++) {
         Document d = m_doc;
         useVariant(d, (int)i);
         std::string err = applyParameters(d);
+        updateAttachedPlanes(d);  // sketches on faces that moved
         BuildResult b = buildModel(d);
-        std::string name;  // the variant's name, safe for a file name
-        for (char ch : m_doc.variants[i].name) name += std::isalnum((unsigned char)ch) || ch == '-' || ch == '_' ? ch : '_';
-        if (name.empty()) name = std::to_string(i + 1);
+        std::string name = lib::cleanFileName(m_doc.variants[i].name);
+        if (name.empty() || !used.insert(lib::lower(name)).second) name += std::to_string(i + 1);
         if (b.tris.empty()) { problems += (problems.empty() ? "" : ", ") + m_doc.variants[i].name; continue; }
         if (writeStl(path + "_" + name + ".stl", b.tris)) written++;
     }
