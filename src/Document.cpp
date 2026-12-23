@@ -1690,7 +1690,8 @@ std::string saveDocument(const Document& doc) {
             json a = json::array();
             for (const StressFace& f : list) {
                 a.push_back({f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z});
-                if (f.spot > 0) a.back().push_back(f.spot);
+                if (f.spot > 0 || f.body >= 0) a.back().push_back(f.spot);
+                if (f.body >= 0) a.back().push_back(f.body);
             }
             return a;
         };
@@ -1705,6 +1706,11 @@ std::string saveDocument(const Document& doc) {
         if (!st.probes.empty()) js["probes"] = faces(st.probes);
         if (st.kind) js["kind"] = st.kind;
         if (st.bothWays) js["bothWays"] = true;
+        if (!st.more.empty()) {
+            js["more"] = json::array();
+            for (const StressPart& p : st.more) js["more"].push_back({{"body", p.body}, {"material", fea::materials()[std::clamp(p.material, 0, (int)fea::materials().size() - 1)].name}});
+        }
+        if (st.join != 0.05f) js["join"] = st.join;
         if (st.keep != 50) js["keep"] = st.keep;
         if (!st.warm.empty() || st.air != 20 || st.cooling != 10) {
             json warm = json::array();
@@ -1805,7 +1811,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     for (const json& f : j.at(name))
                         out.push_back({{f.at(0).get<float>(), f.at(1).get<float>(), f.at(2).get<float>()},
                                        {f.at(3).get<float>(), f.at(4).get<float>(), f.at(5).get<float>()},
-                                       f.size() > 6 ? std::clamp(f.at(6).get<float>(), 0.0f, 1e4f) : 0.0f});
+                                       f.size() > 6 ? std::clamp(f.at(6).get<float>(), 0.0f, 1e4f) : 0.0f, f.size() > 7 ? f.at(7).get<int>() : -1});
                 return out;
             };
             st.body = js.value("body", -1);
@@ -1826,9 +1832,16 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     StressHeat w{j.value("fixed", true), faces(j), std::clamp(j.value("amount", 60.0f), -1e5f, 1e5f)};
                     if (!w.faces.empty()) st.warm.push_back(w);
                 }
-            std::string mat = js.value("material", "");
-            for (size_t m = 0; m < fea::materials().size(); m++)
-                if (mat == fea::materials()[m].name) st.material = (int)m;
+            auto material = [](const json& j) {
+                const std::string mat = j.value("material", "");
+                for (size_t m = 0; m < fea::materials().size(); m++) if (mat == fea::materials()[m].name) return (int)m;
+                return 0;
+            };
+            st.material = material(js);
+            st.join = std::clamp(js.value("join", 0.05f), 0.001f, 10.0f);
+            if (js.contains("more"))
+                for (const json& j : js.at("more"))
+                    if (st.more.size() < 19) st.more.push_back({j.value("body", 0), material(j)});
             if (js.contains("holds"))
                 for (const json& j : js.at("holds")) {
                     StressHold h{std::clamp(j.value("kind", 0), 0, 1), faces(j)};

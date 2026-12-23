@@ -12,4 +12,5 @@ int checkAssembly();  // components, joints between them, collisions (CheckAssem
 int checkConstruct();  // construction planes, axes and points (CheckConstruct.cpp)
 int checkFaceRefs();  // features follow the part (CheckRefs.cpp): how many checks failed
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
+int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)

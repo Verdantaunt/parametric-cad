@@ -11,6 +11,10 @@
 // together less well than the plastic itself (Setup::layers), and the inside is mostly air
 // (Setup::infill, walls). The stress shown is the stress in the plastic, also in the infill.
 //
+// Several parts at once (Setup::parts): each is filled with cubes of its own material. Where two surfaces
+// are closer than Setup::join the cubes share corners there, as if the parts were glued; elsewhere they
+// move freely, and can even pass through each other: parts that only press on each other are not worked out.
+//
 // Units: millimetres, newtons, megapascals (N/mm^2). This is a quick estimate, not a certified
 // analysis: printed parts are weaker across their layers than the material numbers say.
 #pragma once
@@ -58,6 +62,15 @@ struct Load {
     Vector3          axisAt{0, 0, 0}, axisDir{0, 1, 0};
 };
 
+// One of several parts that are tested together.
+struct Part {
+    std::string name;
+    Material    material;
+    size_t      tris = 0;      // how many of Setup::tris are its surface; the parts follow each other
+    float       infill = 1;    // instead of Setup::infill
+    int         index = 0;     // the material's number in materials()
+};
+
 struct Setup {
     std::vector<Triangle3> tris;       // the body's surface (closed)
     std::vector<Triangle3> spots;      // bits of faces: small places that are held or pushed on
@@ -69,6 +82,9 @@ struct Setup {
     Vector3                layers{0, 0, 0};   // which way the layers are stacked; zero = the same strength every way
     float                  infill = 1;        // share of plastic inside the walls, 0..1
     float                  walls = 1.2f;      // thickness of walls, floors and roofs, mm (only used with infill < 1)
+    std::vector<Part>      parts;             // empty: all of `tris` is one part of `material`
+    std::vector<int>       spotPart;          // which part each of `spots` lies on (may be empty)
+    float                  join = 0.05f;      // parts closer than this are joined, mm
 };
 
 // A place where the stress peaks.
@@ -79,11 +95,36 @@ struct HotSpot {
     float   safety = 0;     // the lower of the two safety factors here
     bool    byLayers = false;  // ... and it is the layers that let go first
     int     load = -1;      // the load that causes most of it
+    int     part = 0;       // which part it is in
+};
+
+// How one part does, for the load sizes last given to combine().
+struct PartAnswer {
+    std::string name;
+    int   material = 0;                // its number in materials()
+    float yield = 0, layerYield = 0;   // what it takes, MPa (0 = its layers are not counted)
+    float density = 1;                 // g/cm3
+    float mass = 0;                    // g
+    int   elements = 0;                // 0: not joined to anything that is held, so left out
+    float maxStress = 0, maxLayer = 0, maxDisp = 0, safety = 999;
+    float gap = -1;                    // left out: how far it is from the nearest other part, mm (-1 = far)
+};
+// What two parts that are joined do to each other.
+struct Joint {
+    int     a = 0, b = 0;              // parts
+    float   area = 0;                  // mm2
+    Vector3 at{0, 0, 0};               // the middle of it
+    Vector3 force{0, 0, 0};            // what b pushes a with, N
+    float   pull = 0;                  // the part of it that works to pull them apart, N (added up over the joint)
+    float   worst = 0;                 // the hardest pull and slide at one place, added up like layerPull, MPa
+    struct Bit { int a, b; Vector3 n; };   // corners in each part, and the way out of a
+    std::vector<Bit> bits;
 };
 
 // Triangles with the answer painted on their corners (3 per triangle).
 struct Skin {
     std::vector<Triangle3> tris;
+    std::vector<unsigned char> part;  // per triangle: which part it is on
     std::vector<int>       node;      // 8 nodes per corner (-1 = no element there)
     std::vector<Vector3>   at;        // ... and where in that element, 0..1
     std::vector<float>     stress;    // von Mises, MPa
@@ -120,9 +161,14 @@ struct Result {
         std::vector<Vector3> react;   // per support, N
         std::vector<float> force;     // 3 per node: what the load pushes with
         bool everywhere = false;      // the body's own weight: pulls in all of it, not on a face
+        std::vector<Vector3> pass;    // what goes through the joints: one per Joint::Bit, joint after joint, N
     };
     std::vector<Unit>    units;
+    // Corners. Where joined parts meet, each part has a corner of its own (its stress is its own); those
+    // extra ones come after the corners of the grid, and cornerNode says which of these they move with.
     std::vector<Vector3> nodeAt;
+    std::vector<int>     cornerNode;
+    std::vector<unsigned char> cornerPart, elemPart;
     std::vector<char>    nodeHeld;
     std::vector<int>     nodeNext;    // 26 neighbours per node, -1 = none
     std::vector<int>     cellElem;    // element per grid cell, -1 = air
@@ -138,10 +184,21 @@ struct Result {
     std::vector<float>   plastic;         // share of plastic in each cube
     float                volume = 0;      // of the part, mm3
     float                density = 1;     // g/cm3
+    std::vector<PartAnswer> parts;        // at least one
+    std::vector<Joint>   joints;
+    std::vector<int>     trisPart;        // part of each of Setup::tris and Setup::spots (-1 = not known)
+    float yieldAt(size_t corner) const { return parts[cornerPart[corner]].yield; }
+    float layerYieldAt(size_t corner) const { return parts[cornerPart[corner]].layerYield; }
+    float useAt(size_t corner) const;     // share of the strength used up, 1 = gives way
 };
 
 // Runs the whole study. `progress` (0..1) and `cancel` may be watched/set from another thread.
 Result solve(const Setup& s, std::atomic<float>* progress = nullptr, std::atomic<bool>* cancel = nullptr);
+
+// Fills in what follows from the movement u (3 per corner of the grid): movement, stress and what goes through
+// the joints. pushed: 3 per corner, what works on the part itself there. press: per cube, the stress that would
+// keep it from growing in the heat (or empty).
+void fillUnit(const Result& r, const GridSolver& solver, const Vec& u, const Vec& pushed, const std::vector<double>& press, Result::Unit& unit);
 
 // Works the answers out again for other load sizes (one per load of the setup). Quick: no new solve.
 void combine(Result& r, const std::vector<float>& amounts);
@@ -150,17 +207,20 @@ void combine(Result& r, const std::vector<float>& amounts);
 void showShape(Result& r, const std::vector<float>& shape);
 
 // Paints the answer on other triangles of the same part, such as one that is cut open.
-Skin paint(const Result& r, const std::vector<Triangle3>& tris);
+// `part` says which part each triangle is of; empty with only one.
+Skin paint(const Result& r, const std::vector<Triangle3>& tris, const std::vector<int>& part = {});
 
 // The answer at one point of the surface (n = outward there). ok = false outside the part.
 struct Sample { bool ok = false; float stress = 0, layer = 0, safety = 0; Vector3 disp{0, 0, 0}; };
-Sample sampleAt(const Result& r, Vector3 p, Vector3 n);
+Sample sampleAt(const Result& r, Vector3 p, Vector3 n, int part = -1);
 
 // The pull that works to separate layers stacked along d: straight pull and sliding, added up the way
 // von Mises does. Pressing the layers together does no harm. q = xx yy zz xy yz zx.
 float layerPull(const float* q, Vector3 d);
 // The safety factor if the layers were stacked along d and took layerYield.
 float safetyWithLayers(const Result& r, Vector3 d, float yield, float layerYield);
+// ... with every part in its own material.
+float safetyStacked(const Result& r, Vector3 d, const std::vector<Material>& of);
 // One load by itself: the highest stress and movement it makes.
 struct Alone { float stress = 0, disp = 0; };
 Alone loadAlone(const Result& r, int l, float amount);
@@ -171,6 +231,7 @@ std::vector<float> useShares(const Result& r, const std::vector<float>& limits);
 float mostAmount(const Result& r, const std::vector<float>& amounts, int l, float target);
 
 // A face cut into bits no bigger than a cube, each with the cube behind it and where in that (0..1).
+// `tris` are the setup's triangles and then its spots.
 struct FaceBit { int elem; Vector3 in, at, n; float area; };
 std::vector<FaceBit> faceBits(const Result& r, const std::vector<Triangle3>& tris, const std::vector<int>& face);
 

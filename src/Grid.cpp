@@ -222,7 +222,10 @@ void GridSolver::inBlocks(const Level& L, const std::function<void(int, int)>& e
     }
 }
 
-GridSolver::GridSolver(const Grid& g) : m_g(g), m_brick(g.E, g.nu, g.h) {
+GridSolver::GridSolver(const Grid& g) : m_g(g) {
+    if (g.mix.empty() || g.elemMix.empty()) { m_bricks.emplace_back(g.E, g.nu, g.h); m_g.elemMix.clear(); }
+    else for (const Grid::Mix& m : g.mix) m_bricks.emplace_back(m.E, m.nu, g.h);
+    m_eighth.resize(m_bricks.size() * 8);
     m_holdOf.assign(g.nodes, -1);
     for (size_t i = 0; i < g.holds.size(); i++) m_holdOf[g.holds[i].node] = (int)i;
 
@@ -238,16 +241,19 @@ GridSolver::GridSolver(const Grid& g) : m_g(g), m_brick(g.E, g.nu, g.h) {
                 }
                 P[a][c] = w;
             }
-        m_eighth[q].assign(576, 0.0f);
-        for (int c = 0; c < 8; c++)
-            for (int e = 0; e < 8; e++)
-                for (int i = 0; i < 3; i++)
-                    for (int j = 0; j < 3; j++) {
-                        double v = 0;
-                        for (int a = 0; a < 8; a++)
-                            for (int b = 0; b < 8; b++) v += P[a][c] * m_brick.K[3 * a + i][3 * b + j] * P[b][e];
-                        m_eighth[q][(3 * c + i) * 24 + 3 * e + j] = (float)v;
-                    }
+        for (size_t m = 0; m < m_bricks.size(); m++) {
+            std::vector<float>& out = m_eighth[m * 8 + q];
+            out.assign(576, 0.0f);
+            for (int c = 0; c < 8; c++)
+                for (int e = 0; e < 8; e++)
+                    for (int i = 0; i < 3; i++)
+                        for (int j = 0; j < 3; j++) {
+                            double v = 0;
+                            for (int a = 0; a < 8; a++)
+                                for (int b = 0; b < 8; b++) v += P[a][c] * m_bricks[m].K[3 * a + i][3 * b + j] * P[b][e];
+                            out[(3 * c + i) * 24 + 3 * e + j] = (float)v;
+                        }
+        }
     }
 
     // the finest level, then ever bigger cubes
@@ -270,22 +276,77 @@ GridSolver::GridSolver(const Grid& g) : m_g(g), m_brick(g.E, g.nu, g.h) {
             big[c] = i / 2 + cx * (j / 2 + cy * (k / 2));
             L.eighth[c] = (char)((i & 1) | (j & 1) << 1 | (k & 1) << 2);
         }
-        std::vector<int> cells = big;
-        std::sort(cells.begin(), cells.end());
-        cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
-        L.cells = (int)cells.size();
+        // A big cube holds the small ones in it that hang together; bits side by side that do not touch (a slot, a
+        // part beside another) get one each, or the big cubes would glue them and the long waves come out wrong.
+        std::vector<int> order(F.cells);
+        for (int c = 0; c < F.cells; c++) order[c] = c;
+        std::stable_sort(order.begin(), order.end(), [&](int p, int q) { return big[p] < big[q]; });
         L.child.resize(F.cells);
-        for (int c = 0; c < F.cells; c++) L.child[c] = (int)(std::lower_bound(cells.begin(), cells.end(), big[c]) - cells.begin());
-        std::vector<int> idx((size_t)(cx + 1) * (cy + 1) * (cz + 1), -1), lat;
-        L.cellNode.resize((size_t)L.cells * 8);
+        std::vector<int> cells;  // where each big cube sits
+        for (size_t from = 0; from < order.size();) {
+            size_t to = from;
+            while (to < order.size() && big[order[to]] == big[order[from]]) to++;
+            std::vector<int> group(to - from);
+            for (size_t p = 0; p < group.size(); p++) {
+                group[p] = (int)p;
+                for (size_t q = 0; q < p; q++) {
+                    if (group[q] == group[p]) continue;
+                    const int* x = &F.cellNode[(size_t)order[from + p] * 8];
+                    const int* y = &F.cellNode[(size_t)order[from + q] * 8];
+                    if (std::find_first_of(x, x + 8, y, y + 8) == x + 8) continue;
+                    const int old = group[p], now = group[q];
+                    for (size_t k = 0; k <= p; k++) if (group[k] == old) group[k] = now;
+                }
+            }
+            for (size_t p = 0; p < group.size(); p++) {
+                size_t first = 0;
+                while (group[first] != group[p]) first++;
+                if (first == p) { L.child[order[from + p]] = (int)cells.size(); cells.push_back(big[order[from]]); }
+                else L.child[order[from + p]] = L.child[order[from + first]];
+            }
+            from = to;
+        }
+        L.cells = (int)cells.size();
+        // big cubes that share a small corner share their own corners there too
+        std::vector<int> same((size_t)L.cells * 8);
+        for (size_t q = 0; q < same.size(); q++) same[q] = (int)q;
+        auto root = [&](int q) { while (same[q] != q) q = same[q] = same[same[q]]; return q; };
+        std::vector<int> firstAt(F.nodes, -1);  // of each small corner: a big cube it is in
+        std::vector<std::pair<int, int>> pairs;
+        {
+            std::vector<std::vector<int>> at;  // ... and all of them, where there are more
+            std::vector<int> listOf(F.nodes, -1);
+            for (int c = 0; c < F.cells; c++)
+                for (int a = 0; a < 8; a++) {
+                    const int n = F.cellNode[(size_t)c * 8 + a], mine = L.child[c];
+                    if (firstAt[n] < 0) { firstAt[n] = mine; continue; }
+                    if (firstAt[n] == mine) continue;
+                    if (listOf[n] < 0) { listOf[n] = (int)at.size(); at.push_back({firstAt[n]}); }
+                    std::vector<int>& list = at[listOf[n]];
+                    if (std::find(list.begin(), list.end(), mine) != list.end()) continue;
+                    for (int o : list) pairs.push_back({std::min(o, mine), std::max(o, mine)});
+                    list.push_back(mine);
+                }
+        }
+        std::sort(pairs.begin(), pairs.end());
+        pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+        auto cornerLat = [&](int c, int a) {
+            const int i = cells[c] % cx, j = cells[c] / cx % cy, k = cells[c] / (cx * cy);
+            return i + (a & 1) + (cx + 1) * (j + ((a >> 1) & 1) + (cy + 1) * (k + ((a >> 2) & 1)));
+        };
+        for (const auto& [p, q] : pairs)
+            for (int a = 0; a < 8; a++)
+                for (int e = 0; e < 8; e++)
+                    if (cornerLat(p, a) == cornerLat(q, e)) same[root(p * 8 + a)] = root(q * 8 + e);
+        std::vector<int> idx(same.size(), -1), lat;
+        L.cellNode.resize(same.size());
         layer.resize(L.cells);
         for (int c = 0; c < L.cells; c++) {
-            const int i = cells[c] % cx, j = cells[c] / cx % cy, k = cells[c] / (cx * cy);
-            layer[c] = k;
+            layer[c] = cells[c] / (cx * cy);
             for (int a = 0; a < 8; a++) {
-                const int n = i + (a & 1) + (cx + 1) * (j + ((a >> 1) & 1) + (cy + 1) * (k + ((a >> 2) & 1)));
-                if (idx[n] < 0) { idx[n] = (int)lat.size(); lat.push_back(n); }
-                L.cellNode[(size_t)c * 8 + a] = idx[n];
+                int& n = idx[root(c * 8 + a)];
+                if (n < 0) { n = (int)lat.size(); lat.push_back(cornerLat(c, a)); }
+                L.cellNode[(size_t)c * 8 + a] = n;
             }
         }
         L.nodes = (int)lat.size();
@@ -293,16 +354,17 @@ GridSolver::GridSolver(const Grid& g) : m_g(g), m_brick(g.E, g.nu, g.h) {
         L.weight.assign((size_t)F.nodes * 8, 0.0f);
         for (int n = 0; n < F.nodes; n++) {
             const int at[3] = {latAt[n] % (nx + 1), latAt[n] / (nx + 1) % (ny + 1), latAt[n] / ((nx + 1) * (ny + 1))};
+            const int home = firstAt[n], cell[3] = {cells[home] % cx, cells[home] / cx % cy, cells[home] / (cx * cy)};
             for (int a = 0; a < 8; a++) {
                 float w = 1;
-                int q[3];
+                int corner = 0;
                 for (int i = 0; i < 3; i++) {
                     const int side = (a >> i) & 1;
-                    q[i] = at[i] / 2 + side;
+                    corner |= (at[i] / 2 + side - cell[i]) << i;  // 0 or 1 wherever the weight is not 0
                     w *= (at[i] & 1) ? 0.5f : side ? 0.0f : 1.0f;
                 }
                 if (w == 0) continue;
-                L.parent[(size_t)n * 8 + a] = idx[q[0] + (cx + 1) * (q[1] + (cy + 1) * q[2])];
+                L.parent[(size_t)n * 8 + a] = L.cellNode[(size_t)home * 8 + corner];
                 L.weight[(size_t)n * 8 + a] = w;
             }
         }
@@ -343,7 +405,8 @@ void GridSolver::setStiff(const std::vector<float>& stiff) {
                 for (int a = 0; a < 8; a++) held |= m_holdOf[F.cellNode[(size_t)c * 8 + a]] >= 0;
                 if (!held) {
                     const float s = stiff[c];
-                    for (int i = 0; i < 576; i++) out[i] += s * m_eighth[q][i];
+                    const std::vector<float>& own = m_eighth[(m_g.elemMix.empty() ? 0 : (size_t)m_g.elemMix[c] * 8) + q];
+                    for (int i = 0; i < 576; i++) out[i] += s * own[i];
                     return;
                 }
             }
@@ -366,7 +429,7 @@ void GridSolver::setStiff(const std::vector<float>& stiff) {
             }
             for (int i = 0; i < 24; i++)
                 for (int k = 0; k < 24; k++) {
-                    const double v = l == 1 ? m_brick.K[i][k] * stiff[c] : (double)F.K[(size_t)c * 576 + i * 24 + k];
+                    const double v = l == 1 ? brickOf(c).K[i][k] * stiff[c] : (double)F.K[(size_t)c * 576 + i * 24 + k];
                     for (int j = 0; j < 24; j++) KR[i][j] += v * R[k][j];
                 }
             for (int i = 0; i < 24; i++)
@@ -385,7 +448,7 @@ void GridSolver::setStiff(const std::vector<float>& stiff) {
             for (int a = 0; a < 8; a++)
                 for (int d = 0; d < 3; d++) {
                     const int i = 3 * a + d;
-                    L.inv[(size_t)L.cellNode[(size_t)c * 8 + a] * 3 + d] += l ? L.K[(size_t)c * 576 + i * 25] : m_brick.K[i][i] * stiff[c];
+                    L.inv[(size_t)L.cellNode[(size_t)c * 8 + a] * 3 + d] += l ? L.K[(size_t)c * 576 + i * 25] : brickOf(c).K[i][i] * stiff[c];
                 }
         double most = 0;
         for (double v : L.inv) most = std::max(most, v);
@@ -412,7 +475,7 @@ void GridSolver::setStiff(const std::vector<float>& stiff) {
     for (int c = 0; c < C.cells; c++)
         for (int i = 0; i < 24; i++)
             for (int j = 0; j < 24; j++) {
-                const double v = m_levels.size() > 1 ? (double)C.K[(size_t)c * 576 + i * 24 + j] : m_brick.K[i][j] * stiff[c];
+                const double v = m_levels.size() > 1 ? (double)C.K[(size_t)c * 576 + i * 24 + j] : brickOf(c).K[i][j] * stiff[c];
                 m_direct[(size_t)(C.cellNode[(size_t)c * 8 + i / 3] * 3 + i % 3) * n + C.cellNode[(size_t)c * 8 + j / 3] * 3 + j % 3] += v;
             }
     double most = 0;
@@ -443,7 +506,7 @@ void GridSolver::applyLevel(int l, const Vec& x, Vec& y) const {
                 for (int d = 0; d < 3; d++) xe[3 * a + d] = x[(size_t)cn[a] * 3 + d];
             double s = 1;
             if (l) cellTimes(&L.K[(size_t)c * 576], xe, ye);
-            else { cellTimes(&m_brick.K[0][0], xe, ye); s = m_g.stiff[c]; }
+            else { cellTimes(&brickOf(c).K[0][0], xe, ye); s = m_g.stiff[c]; }
             for (int a = 0; a < 8; a++)
                 for (int d = 0; d < 3; d++) y[(size_t)cn[a] * 3 + d] += s * ye[3 * a + d];
         }
@@ -458,7 +521,7 @@ void GridSolver::apply(const Vec& x, Vec& y, bool free) const {
         const int* cn = &m_g.elemNode[(size_t)c * 8];
         double xe[24], ye[24] = {};
         for (int i = 0; i < 24; i++) xe[i] = x[(size_t)cn[i / 3] * 3 + i % 3];
-        cellTimes(&m_brick.K[0][0], xe, ye);
+        cellTimes(&brickOf(c).K[0][0], xe, ye);
         for (int i = 0; i < 24; i++) y[(size_t)cn[i / 3] * 3 + i % 3] += m_g.stiff[c] * ye[i];
     }
 }

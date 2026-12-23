@@ -244,17 +244,28 @@ struct Writer {
     const StressStudy& s;
     const fea::Result& res;
     const fea::Material& mat;
-    const bool printed, layered;
+    const bool many, printed, layered;
     const std::vector<float> size;
     Book b;
     char buf[320];
 
     Writer(const Report& r, const StressStudy& s, const fea::Result& res)
-        : r(r), s(s), res(res), mat(fea::materials()[std::clamp(s.material, 0, (int)fea::materials().size() - 1)]), printed(mat.layer > 0),
+        : r(r), s(s), res(res), mat(fea::materials()[std::clamp(s.material, 0, (int)fea::materials().size() - 1)]), many(res.parts.size() > 1), printed(anyPrinted(res)),
           layered(res.layerYield > 0), size(amounts(s)) {
         b.part = r.part + (r.body.empty() ? "" : ", " + r.body);
         b.date = r.date;
     }
+
+    static bool anyPrinted(const fea::Result& res) {
+        for (const fea::PartAnswer& p : res.parts) if (fea::materials()[p.material].layer > 0) return true;
+        return false;
+    }
+    std::vector<fea::Material> materialsNow() const {
+        std::vector<fea::Material> out;
+        for (const fea::PartAnswer& p : res.parts) out.push_back(fea::materials()[p.material]);
+        return out;
+    }
+    std::string partText(int p) const { return res.parts[p].name + " (" + fea::materials()[res.parts[p].material].name + ")"; }
 
     // --- small things ---
     void stressScale(float x, float y, float w) {
@@ -351,8 +362,10 @@ struct Writer {
     {
         auto pair = [&](const char* name, const std::string& value) { b.p().text(name, kLeft, b.y, kText, kGrey); b.p().text(value, kLeft + 48, b.y, kText); b.y += kRow; };
         std::snprintf(buf, sizeof buf, "%s, gives way at %.0f MPa, stiffness %.0f MPa, %.2f g/cm3", mat.name, mat.yield, mat.E, mat.density);
-        pair("Material", buf);
-        if (layered) {
+        if (!many) pair("Material", buf);
+        else pair("Material", "each part has its own, see the list of parts");
+        if (layered && many) pair("Layers", layerText(s.layers) + " in every printed part");
+        else if (layered) {
             std::snprintf(buf, sizeof buf, "%s, the bond takes %.0f MPa (%.0f%%)", layerText(s.layers).c_str(), res.layerYield, mat.layer * 100);
             pair("Layers", buf);
         } else if (printed) pair("Layers", "not counted: as strong between the layers as along them");
@@ -362,6 +375,48 @@ struct Writer {
             pair("Inside", buf);
         }
     }
+    }
+
+    // --- several parts: how each of them does, and what the joints have to hold ---
+    void parts() {
+        if (!many) return;
+        b.page("The parts and their joints", "Parts that touch are worked out as if they were glued to each other.");
+        b.heading("Parts", kLeft, kWide);
+        const bool strained = s.kind != 1;
+        const std::vector<float> ends = {58, 82, 104, 132, 156, kWide};
+        b.row({"Part", "Material", "Weight", strained ? "Stress" : "", strained ? "Takes" : "", strained ? "Safety factor" : ""}, ends, kLeft, true);
+        std::string loose;
+        for (const fea::PartAnswer& p : res.parts) {
+            b.room(kRow * 2, "The parts and their joints");
+            const std::string name = shortened(p.name, kText, 40), of = fea::materials()[p.material].name;
+            if (!p.elements) {
+                loose += (loose.empty() ? "" : ", ") + p.name + (p.gap >= 0 ? " (" + shortNum(p.gap) + " mm off)" : "");
+                b.row({name, of, "left out"}, ends, kLeft, false, kGrey);
+            } else if (strained) b.row({name, of, num3(p.mass) + " g", num3(p.maxStress) + " MPa", num3(p.yield) + " MPa", factorText(p.safety)}, ends, kLeft, false, safetyInk(p.safety));
+            else b.row({name, of, num3(p.mass) + " g"}, ends, kLeft);
+        }
+        if (!loose.empty()) { b.y += 1; b.words("Left out, as they touch nothing that is held: " + loose + ".", kLeft, kWide, kText); }
+        b.y += 5;
+        if (res.joints.empty()) return;
+        b.room(40, "Joints");
+        b.heading("Joints", kLeft, kWide);
+        const std::vector<float> to = strained ? std::vector<float>{74, 98, 122, 150, kWide} : std::vector<float>{74, 98};
+        if (strained) b.row({"Between", "Size", "Carries", "Pulls apart", "Worst place"}, to, kLeft, true);
+        else b.row({"Between", "Size"}, to, kLeft, true);
+        std::vector<const fea::Joint*> hard;
+        for (const fea::Joint& j : res.joints) hard.push_back(&j);
+        std::stable_sort(hard.begin(), hard.end(), [](const fea::Joint* p, const fea::Joint* q) { return p->worst > q->worst; });
+        for (const fea::Joint* j : hard) {
+            b.room(kRow * 2, "Joints");
+            const std::string name = shortened(jointName(res, *j), kText, 58);
+            if (strained) b.row({name, num3(j->area) + " mm2", shortNum(Vector3Length(j->force)) + " N", shortNum(j->pull) + " N", num3(j->worst) + " MPa"}, to, kLeft);
+            else b.row({name, num3(j->area) + " mm2"}, to, kLeft);
+        }
+        if (strained)
+            b.words("Carries: the whole force that goes through. Pulls apart: how hard the joint is pulled open, where it is pulled; screws have to hold at least this. "
+                    "Worst place: the hardest pull and slide at one point, which glue has to take. At the edge of a joint between two materials that number has no real limit "
+                    "and grows with smaller cubes, so use it to compare joints.", kLeft, kWide, kSmall, kGrey);
+        b.y += 3;
     }
 
     // --- pages about stress ---
@@ -448,8 +503,10 @@ struct Writer {
         b.p().text("Safety factor " + factorText(h.safety), R2 + 7.5f, b.y, 4.6f, safetyInk(h.safety), true);
         b.y += 8;
         auto pair = [&](const char* name, const std::string& value) { b.p().text(name, R2, b.y, kText, kGrey); b.p().text(value, R2 + kHalf, b.y, kText, kInk, false, 2); b.y += kRow; };
-        pair("Stress", num3(h.stress) + " of " + num3(res.yield) + " MPa");
-        if (layered) pair("Pull between layers", num3(h.layer) + " of " + num3(res.layerYield) + " MPa");
+        const fea::PartAnswer& P = res.parts[h.part];
+        if (many) pair("In", shortened(partText(h.part), kText, 60));
+        pair("Stress", num3(h.stress) + " of " + num3(P.yield) + " MPa");
+        if (P.layerYield > 0) pair("Pull between layers", num3(h.layer) + " of " + num3(P.layerYield) + " MPa");
         std::snprintf(buf, sizeof buf, "X %.1f, Y %.1f, Z %.1f mm", h.at.x, h.at.y, h.at.z);
         pair("Where", buf);
         if (res.units.size() > 1 && h.load >= 0) pair("Mostly from", solvedName(s, h.load));
@@ -457,7 +514,11 @@ struct Writer {
         bool byHold = false;
         for (size_t n = 0; n < res.nodeAt.size() && !byHold; n++) byHold = res.nodeHeld[n] && Vector3Distance(res.nodeAt[n], h.at) < res.h * 2.6f;
         std::string say = h.byLayers ? "The layers let go first here. Print the part so that the pull runs along the layers, or make it thicker here."
-                                     : "The plastic itself gives way first here. A rounded inside corner or more material here helps the most.";
+                                     : "The material itself gives way first here. A rounded inside corner or more material here helps the most.";
+        bool byJoint = false;
+        for (const fea::Joint& j : res.joints)
+            for (const fea::Joint::Bit& q : j.bits) byJoint |= Vector3Distance(res.nodeAt[q.a], h.at) < res.h * 1.6f;
+        if (byJoint) say += " It is at a joint: the edge of one is sharp here, and glue or a rounded edge takes some of that away.";
         if (byHold) say += " It is right beside a held face, where the numbers are least certain.";
         bool byPoint = false;
         auto close = [&](const std::vector<StressFace>& faces) { for (const StressFace& f : faces) byPoint |= f.spot > 0 && Vector3Distance(f.p, h.at) < f.spot / 2 + res.h * 2; };
@@ -469,18 +530,21 @@ struct Writer {
     }
     }
     void otherWays() {
-    b.page("Other ways to make it", "The same shape and the same loads, worked out for other print directions and materials.");
+    b.page("Other ways to make it", many ? "The same shape and the same loads, worked out for other print directions." : "The same shape and the same loads, worked out for other print directions and materials.");
     if (printed) {
-        const float bond = mat.yield * mat.layer;
         b.heading("Print direction", kLeft, kWide);
         const std::vector<float> ends = {84, 104};
-        b.row({"The part is printed", "Safety factor"}, ends, kLeft, true);
+        b.row({many ? "Every printed part" : "The part is printed", "Safety factor"}, ends, kLeft, true);
         for (int k = 1; k <= 3; k++) {
-            const float q = fea::safetyWithLayers(res, layerDir(k), mat.yield, bond);
+            const float q = fea::safetyStacked(res, layerDir(k), materialsNow());
             bars(kLeft + 112, q);
             b.row({layerText(k) + (k == s.layers ? "  (now)" : ""), factorText(q)}, ends, kLeft, false, safetyInk(q), k == s.layers);
         }
         b.y += 5;
+    }
+    if (many) {
+        b.words("Other materials are not compared when several parts are tested: change one in the panel and look again.", kLeft, kWide, kText);
+        return;
     }
     b.heading("Material", kLeft, kWide);
     {
@@ -518,11 +582,16 @@ struct Writer {
         b.y += 5;
         if (b.y + 48 > kBottom) b.page("How it was worked out");
         else b.heading("How it was worked out", kLeft, kWide);
-        std::snprintf(buf, sizeof buf, "The part was filled with %d cubes of %s mm, and ", res.elements, num3(res.h).c_str());
+        std::snprintf(buf, sizeof buf, many ? "The parts were filled with %d cubes of %s mm, and " : "The part was filled with %d cubes of %s mm, and ", res.elements, num3(res.h).c_str());
         b.words(buf + worked, kLeft, kWide, kText);
         b.y += 1;
         b.words(counted, kLeft, kWide, kText);
         b.y += 1;
+        if (many) {
+            b.words("Parts closer than " + shortNum(s.join) + " mm are joined as if they were glued all over, and the glue never lets go. Other parts can move freely, even through each other: "
+                    "parts that only lean on each other, rub or slide are not worked out.", kLeft, kWide, kText);
+            b.y += 1;
+        }
         if (printed && s.kind != 1) {
             b.words("The strengths are typical numbers from makers of filament. Your own printer, temperature and settings can be well off them, so aim for a safety factor of 2 or more.", kLeft, kWide, kText);
             b.y += 1;
@@ -563,13 +632,13 @@ void Writer::stress() {
     else std::snprintf(buf, sizeof buf, "The weakest spot gives way at about %.0f%% of these loads.", sf * 100);
     b.p().text(buf, kLeft + 40, 51.5f, 3.6f);
     if (layered && !res.spots.empty())
-        b.p().text(res.spots[0].byLayers ? "The layers come apart there before the plastic itself gives way." : "There the plastic itself gives way, not the bond between the layers.", kLeft + 40, 56.5f, 3.6f);
+        b.p().text(res.spots[0].byLayers ? "The layers come apart there before the plastic itself gives way." : "There the material itself gives way, not the bond between the layers.", kLeft + 40, 56.5f, 3.6f);
     b.y = 63;
     b.y += b.picture(r.stress, kLeft, b.y, kWide, "Stress, seen from the weakest spot. The numbers are the weakest spots, orange is what pushes.") + 3;
     stressScale(kLeft, b.y, kWide);
     b.y += 13;
     std::vector<std::pair<std::string, std::string>> cells = {{"Highest stress", num3(res.maxStress) + " MPa"}, {"Most movement", num3(res.maxDisp) + " mm"},
-                                                              {"Weight of the part", num3(res.mass) + " g"}};
+                                                              {many ? "Weight of the parts" : "Weight of the part", num3(res.mass) + " g"}};
     if (layered) cells.insert(cells.begin() + 1, {"Pull between layers", num3(res.maxLayer) + " MPa"});
     figures(cells);
     {
@@ -577,18 +646,23 @@ void Writer::stress() {
         if (!res.spots.empty()) {
             const fea::HotSpot& h = res.spots[0];
             std::snprintf(buf, sizeof buf, "The weakest spot is at X %.1f, Y %.1f (up), Z %.1f mm", h.at.x, h.at.y, h.at.z);
-            points.push_back(std::string(buf) + (res.units.size() > 1 && h.load >= 0 ? ", mostly because of " + solvedName(s, h.load) + "." : "."));
+            points.push_back(std::string(buf) + (many ? ", in " + partText(h.part) : "") + (res.units.size() > 1 && h.load >= 0 ? ", mostly because of " + solvedName(s, h.load) + "." : "."));
         }
         if (s.loads.size() == 1) points.push_back("It takes " + mostText(s, res, 0, 2) + " with a safety factor of 2, and gives way at about " + mostText(s, res, 0, 1) + ".");
         if (layered) {
             int best = 1;
             float bestSf = 0;
             for (int k = 1; k <= 3; k++) {
-                float q = fea::safetyWithLayers(res, layerDir(k), mat.yield, res.layerYield);
+                float q = fea::safetyStacked(res, layerDir(k), materialsNow());
                 if (q > bestSf * 1.03f) { bestSf = q; best = k; }
             }
             if (best != s.layers && bestSf > sf * 1.03f) points.push_back("Printed " + layerText(best) + " the safety factor would be " + factorText(bestSf) + " instead of " + big + ".");
             else points.push_back("It is printed the way that makes it strongest.");
+        }
+        if (!res.joints.empty()) {
+            const fea::Joint* j = &res.joints[0];
+            for (const fea::Joint& q : res.joints) if (q.worst > j->worst) j = &q;
+            points.push_back("The joint that works hardest is " + jointName(res, *j) + ". It carries " + jointText(*j) + ".");
         }
         inShort(points);
     }
@@ -598,6 +672,7 @@ void Writer::stress() {
     loads();
     b.y += 5;
     material();
+    parts();
     allRound();
     safetyAndMovement();
     inside();
@@ -627,7 +702,7 @@ void Writer::vibration() {
            "Everything has speeds where it starts to shake by itself. A motor or fan that turns close to this one makes the part shake hard. Slower than " + whole(calm) + " rpm is calm.");
     b.y += b.picture(r.shapes.empty() ? r.setup : r.shapes[0], kLeft, b.y, kWide, "How it shakes at " + num3(slow) + " Hz, drawn much bigger than it is") + 3;
     moveScale();
-    figures({{"Slowest", num3(slow) + " Hz"}, {"As turns", whole(slow * 60) + " rpm"}, {"It", swayText(modes[0])}, {"Weight of the part", num3(res.mass) + " g"}});
+    figures({{"Slowest", num3(slow) + " Hz"}, {"As turns", whole(slow * 60) + " rpm"}, {"It", swayText(modes[0])}, {many ? "Weight of the parts" : "Weight of the part", num3(res.mass) + " g"}});
 
     b.heading("Speeds to stay away from", kLeft, kWide);
     const float top = bad.back().y * 1.03f;
@@ -659,27 +734,30 @@ void Writer::vibration() {
     for (size_t i = 0; i < modes.size(); i++) captions.push_back(std::to_string(i + 1) + ": " + num3(modes[i].hz) + " Hz, " + swayText(modes[i]));
     shapes(captions);
 
-    setup("What holds, and other materials", "Blue: held still. Turquoise: slides.");
+    setup(many ? "What holds" : "What holds, and other materials", "Blue: held still. Turquoise: slides.");
     heldOnly();
     b.y += 5;
     material();
     b.y += 5;
-    b.room(75 + kRow * fea::materials().size(), "Other materials");  // with how it was worked out below it
-    b.heading("The slowest vibration in other materials", kLeft, kWide);
-    {
-        // the same shape: the speed follows the root of stiffness over weight
-        auto speed = [&](const fea::Material& o) { return slow * std::sqrt(o.E / o.density / (mat.E / mat.density)); };
-        float most = 0;
-        eachMaterial([&](size_t, const fea::Material& o, const std::string&) { most = std::max(most, speed(o)); });
-        const std::vector<float> ends = {50, 76, 104};
-        b.row({"", "Speed", "Turns"}, ends, kLeft, true);
-        eachMaterial([&](size_t m, const fea::Material& o, const std::string& name) {
-            b.p().rect(kLeft + 112, b.y - 2.9f, 50 * speed(o) / most, 3.4f, kBlue);
-            b.row({name, num3(speed(o)) + " Hz", whole(speed(o) * 60) + " rpm"}, ends, kLeft, false, kInk, (int)m == s.material);
-        });
-        b.y += 1;
-        b.words("Higher is usually better, as the part then stays calm up to a higher speed. Thicker or shorter does more than another material: a leg that is twice as thick shakes about twice as fast." + noMetals(),
-                kLeft, kWide, kSmall, kGrey);
+    if (many) parts();
+    else {
+        b.room(75 + kRow * fea::materials().size(), "Other materials");  // with how it was worked out below it
+        b.heading("The slowest vibration in other materials", kLeft, kWide);
+        {
+            // the same shape: the speed follows the root of stiffness over weight
+            auto speed = [&](const fea::Material& o) { return slow * std::sqrt(o.E / o.density / (mat.E / mat.density)); };
+            float most = 0;
+            eachMaterial([&](size_t, const fea::Material& o, const std::string&) { most = std::max(most, speed(o)); });
+            const std::vector<float> ends = {50, 76, 104};
+            b.row({"", "Speed", "Turns"}, ends, kLeft, true);
+            eachMaterial([&](size_t m, const fea::Material& o, const std::string& name) {
+                b.p().rect(kLeft + 112, b.y - 2.9f, 50 * speed(o) / most, 3.4f, kBlue);
+                b.row({name, num3(speed(o)) + " Hz", whole(speed(o) * 60) + " rpm"}, ends, kLeft, false, kInk, (int)m == s.material);
+            });
+            b.y += 1;
+            b.words("Higher is usually better, as the part then stays calm up to a higher speed. Thicker or shorter does more than another material: a leg that is twice as thick shakes about twice as fast." + noMetals(),
+                    kLeft, kWide, kSmall, kGrey);
+        }
     }
     how("the slowest ways it can shake were worked out from its own weight and stiffness.",
         "Counted: the part as it is held here. Not counted: the loads, the weight of things that are screwed on (they make the real speeds lower), how hard it shakes, and how fast it calms down.");
@@ -706,7 +784,7 @@ void Writer::buckling() {
         stressScale(kLeft, b.y, kWide);
         b.y += 13;
     }
-    figures({{"Buckles at", timesText(never ? 0 : f)}, {"The material gives way at", factorText(sf) + " x"}, {"Highest stress", num3(res.maxStress) + " MPa"}, {"Weight of the part", num3(res.mass) + " g"}});
+    figures({{"Buckles at", timesText(never ? 0 : f)}, {"The material gives way at", factorText(sf) + " x"}, {"Highest stress", num3(res.maxStress) + " MPa"}, {many ? "Weight of the parts" : "Weight of the part", num3(res.mass) + " g"}});
     {
         std::vector<std::string> say;
         say.push_back(first ? "It buckles before the material gives way, so buckling decides how much the part takes."
@@ -755,19 +833,22 @@ void Writer::buckling() {
     b.y += 5;
     material();
 
-    b.page("Other materials", "The same shape and the same loads.");
-    {
-        const std::vector<float> ends = {50, 72, 94, 112};
-        b.row({"", "Buckles", "Gives way", "Weight"}, ends, kLeft, true);
-        eachMaterial([&](size_t m, const fea::Material& o, const std::string& name) {
-            const float bond = o.layer > 0 && (layered || !printed) && s.layers ? o.yield * o.layer : 0;
-            const float give = fea::safetyWithLayers(res, layerDir(s.layers), o.yield, bond), jump = never ? 1e9f : f * o.E / mat.E, worst = std::min(give, jump);
-            const float w = 44, x = kLeft + 122;
-            b.p().rect(x, b.y - 2.9f, w * std::min(worst, 5.0f) / 5, 3.4f, jump < give ? safetyInk(jump >= 3 ? 9.0f : jump >= 1 ? 1.0f : 0.0f) : safetyInk(give));
-            b.row({name, timesText(jump >= 999 ? 0 : jump), factorText(give) + " x", num3(res.mass * o.density / mat.density) + " g"}, ends, kLeft, false, kInk, (int)m == s.material);
-        });
-        b.y += 1;
-        b.words("Buckling follows how stiff the material is, not how strong. Bars show the one that comes first, from 0 to 5 times the loads. These are close estimates." + noMetals(), kLeft, kWide, kSmall, kGrey);
+    if (many) parts();
+    else {
+        b.page("Other materials", "The same shape and the same loads.");
+        {
+            const std::vector<float> ends = {50, 72, 94, 112};
+            b.row({"", "Buckles", "Gives way", "Weight"}, ends, kLeft, true);
+            eachMaterial([&](size_t m, const fea::Material& o, const std::string& name) {
+                const float bond = o.layer > 0 && (layered || !printed) && s.layers ? o.yield * o.layer : 0;
+                const float give = fea::safetyWithLayers(res, layerDir(s.layers), o.yield, bond), jump = never ? 1e9f : f * o.E / mat.E, worst = std::min(give, jump);
+                const float w = 44, x = kLeft + 122;
+                b.p().rect(x, b.y - 2.9f, w * std::min(worst, 5.0f) / 5, 3.4f, jump < give ? safetyInk(jump >= 3 ? 9.0f : jump >= 1 ? 1.0f : 0.0f) : safetyInk(give));
+                b.row({name, timesText(jump >= 999 ? 0 : jump), factorText(give) + " x", num3(res.mass * o.density / mat.density) + " g"}, ends, kLeft, false, kInk, (int)m == s.material);
+            });
+            b.y += 1;
+            b.words("Buckling follows how stiff the material is, not how strong. Bars show the one that comes first, from 0 to 5 times the loads. These are close estimates." + noMetals(), kLeft, kWide, kSmall, kGrey);
+        }
     }
     how("the stress was solved from the loads. Then the smallest size of the same loads that lets the part jump out to the side was worked out.",
         "Counted: a perfectly straight part of springy material. Not counted: parts that are a bit crooked from the start, loads that push a bit off the middle, and what happens after it has buckled.");
@@ -778,13 +859,13 @@ void Writer::buckling() {
 // ---------------------------------------------------------------------------
 void Writer::heat() {
     const fea::Heat& h = *r.heat;
-    const fea::Thermal& th = fea::thermalOf(s.material);
-    const float sf = res.safety;
-    const bool melts = h.highest >= th.soft, near = h.highest >= th.soft - 10;
+    const Softest warm = softest(res, h);  // with several parts: the one closest to going soft
+    const float sf = res.safety, soft = warm.soft;
+    const bool melts = warm.highest >= soft, near = warm.highest >= soft - 10;
     auto warmScale = [&](float x, float y, float w) { b.scale(x, y, w, [](float f) { return fea::stressColor(f, 1); }, degrees(h.lowest), "", degrees(h.highest)); };
     front("Heat study");
-    answer("Warmest", degrees(h.highest), safetyInk(melts ? 0.0f : near ? 1.0f : 9.0f), melts ? "Too warm: it goes soft" : near ? "Close to going soft" : "Fine: it stays hard",
-           std::string(mat.name) + " goes soft from about " + degrees(th.soft) + (melts ? ". The part loses its shape there, whatever the stress says." : ", which is " + num3(th.soft - h.highest) + " degrees more than the warmest place."));
+    answer(many ? "Closest to soft" : "Warmest", degrees(warm.highest), safetyInk(melts ? 0.0f : near ? 1.0f : 9.0f), melts ? "Too warm: it goes soft" : near ? "Close to going soft" : "Fine: it stays hard",
+           (many ? partText(warm.part) : std::string(mat.name)) + " goes soft from about " + degrees(soft) + (melts ? ". The part loses its shape there, whatever the stress says." : ", which is " + num3(soft - warm.highest) + " degrees more than " + (many ? "its" : "the") + " warmest place."));
     b.y += b.picture(r.warm, kLeft, b.y, kWide, "How warm each place gets in the end") + 3;
     warmScale(kLeft, b.y, kWide);
     b.y += 13;
@@ -846,19 +927,22 @@ void Writer::heat() {
     safetyAndMovement();
     weakest();
 
-    b.page("Other materials", "The same shape, the same heat and the same air.");
-    if (r.warmest.size() == fea::materials().size()) {
-        const std::vector<float> ends = {50, 74, 98, 122};
-        b.row({"", "Gets", "Soft from", "Room left"}, ends, kLeft, true);
-        eachMaterial([&](size_t m, const fea::Material&, const std::string& name) {
-            const float soft = fea::thermalOf((int)m).soft, left = soft - r.warmest[m];
-            const Color c = safetyInk(left <= 0 ? 0.0f : left <= 10 ? 1.0f : 9.0f);
-            b.p().rect(kLeft + 128, b.y - 2.9f, 50 * std::clamp(left / 100, 0.01f, 1.0f), 3.4f, c);
-            b.row({name, degrees(r.warmest[m]), degrees(soft), left <= 0 ? "too warm" : num3(left)}, ends, kLeft, false, c, (int)m == s.material);
-        });
-        b.y += 1;
-        b.words("Worked out again for each material. Bars show how many degrees are left before it goes soft, up to 100. The stress is not worked out for the others: a stiffer material that grows as much is strained more." + noMetals(),
-                kLeft, kWide, kSmall, kGrey);
+    if (many) parts();
+    else {
+        b.page("Other materials", "The same shape, the same heat and the same air.");
+        if (r.warmest.size() == fea::materials().size()) {
+            const std::vector<float> ends = {50, 74, 98, 122};
+            b.row({"", "Gets", "Soft from", "Room left"}, ends, kLeft, true);
+            eachMaterial([&](size_t m, const fea::Material&, const std::string& name) {
+                const float soft = fea::thermalOf((int)m).soft, left = soft - r.warmest[m];
+                const Color c = safetyInk(left <= 0 ? 0.0f : left <= 10 ? 1.0f : 9.0f);
+                b.p().rect(kLeft + 128, b.y - 2.9f, 50 * std::clamp(left / 100, 0.01f, 1.0f), 3.4f, c);
+                b.row({name, degrees(r.warmest[m]), degrees(soft), left <= 0 ? "too warm" : num3(left)}, ends, kLeft, false, c, (int)m == s.material);
+            });
+            b.y += 1;
+            b.words("Worked out again for each material. Bars show how many degrees are left before it goes soft, up to 100. The stress is not worked out for the others: a stiffer material that grows as much is strained more." + noMetals(),
+                    kLeft, kWide, kSmall, kGrey);
+        }
     }
     b.y += 5;
     points();
