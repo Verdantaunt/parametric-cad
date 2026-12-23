@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: one Import button
+
+- **Import** (`Ctrl+I`) is one button for every file the program can read. It has its own **INSERT** group on the SOLID tab, and is there
+  while you sketch too. The kind of file decides what happens:
+  - **STL, OBJ and STEP** become bodies in the design.
+  - **SVG and DXF** become a sketch. You no longer have to open one first: click the plane or face the drawing should lie on.
+  - **A design (.pcad)** comes in as a linked component.
+- Dropping a file on the open design does the same.
+- The old entries for mesh, STEP and SVG files at the bottom of CREATE and on the MAKE tab are gone. *Insert one of my designs*,
+  *Lithophane*, *Canvas* and *Trace a picture* moved to the INSERT list.
+
 ## v1.23.0
 
 Holes, boxes and moving parts now work like in Fusion, with arrows to drag and numbers to type right where you work. New construction

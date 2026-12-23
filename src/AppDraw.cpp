@@ -1020,7 +1020,7 @@ void App::drawKeysPanel() {
         {"Del", "Delete selected feature"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
     static const char* general[][2] = {
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
-        {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
+        {"Ctrl+I", "Import a file"}, {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
         {"Ctrl+K", "Search commands"}, {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"D", "Dimension (drives the sketch)"},
@@ -2306,6 +2306,21 @@ void App::drawToolbar() {
         }
     };
 
+    // INSERT: everything that comes in from a file. The same first button when a sketch is open.
+    auto insertGroup = [&]() {
+        float g = groupStart();
+        if (tool(340, Icon::Import, "Import", "Import  (Ctrl+I)\nBring a file into this design. STL, OBJ and STEP become\nbodies, SVG and DXF become a sketch, and another design\n(.pcad) becomes a linked component. Dropping works too.", false)) later([this] { importFile(); });
+        if (sketching) {
+            if (listTool(78, Icon::Picture, "Canvas (picture to trace)", false)) setCanvas("");
+            if (listTool(102, Icon::Trace, "Trace a picture into outlines", false)) tracePicture("");
+            groupEnd(g, "INSERT", {{340}, {78, 102}});
+        } else {
+            if (listTool(151, Icon::Insert, "Insert one of my designs", false)) insertMenu();
+            if (listTool(89, Icon::Picture, "Lithophane from a picture", false)) startLithophane("");
+            groupEnd(g, "INSERT", {{340}, {151, 89}});
+        }
+    };
+
     if (m_renderWs) {
         RenderScene& rs = m_doc.render;
         float g = groupStart();
@@ -2379,17 +2394,14 @@ void App::drawToolbar() {
         if (tool(23, Icon::Slot, "Slot", "Slot  (Shift+O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
         if (tool(24, Icon::Polygon, "Polygon", "Polygon  (Shift+P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (tool(31, Icon::Text, "Text", "Text  (Shift+T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
-        if (listTool(40, Icon::Insert, "Import SVG / DXF", false)) importSvg("");
         if (listTool(74, Icon::FileDxf, "Export sketch as DXF", false)) exportDxf("");
-        if (listTool(78, Icon::Picture, "Canvas (picture to trace)", false)) setCanvas("");
-        if (listTool(102, Icon::Trace, "Trace a picture into outlines", false)) tracePicture("");
         if (listTool(34, Icon::Project, "Project a face  (P)", m_tool == SketchTool::Project, part)) setSketchTool(SketchTool::Project);
         if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet / chamfer  (F)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
             setSketchTool(SketchTool::Fillet);
         groupEnd(g, "CREATE", {{20, 39, 33, 282},                                  // lines
                                {21, 81, 280, 22, 80, 281, 82, 23, 24, 90, 31},   // shapes
                                {35, 34},                                         // corners and edges
-                               {40, 74, 78, 102}});
+                               {74}});
         g = groupStart();
         const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (Esc).");
         if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
@@ -2443,6 +2455,7 @@ void App::drawToolbar() {
         if (tool(27, Icon::Extrude, "Extrude", "Extrude  (E)", false)) startFeature(FeatureType::Extrude);
         if (tool(28, Icon::Revolve, "Revolve", "Revolve  (Shift+V)", false)) startFeature(FeatureType::Revolve);
         groupEnd(g, "SOLID");
+        insertGroup();
         g = groupStart();
         if (tool(29, Icon::LookAt, "Look At", "Look straight at the sketch", false))
             if (Feature* sk = currentSketch()) lookAt(sk->plane);
@@ -2473,8 +2486,6 @@ void App::drawToolbar() {
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
         if (listTool(99, Icon::Pipe, "Pipe along a path", pipeOn)) { startFeature(FeatureType::Sweep); m_newPipe = m_mode == Mode::PickProfile; }
-        if (listTool(151, Icon::Insert, "Insert a design (component)", false)) insertMenu();
-        if (listTool(89, Icon::Picture, "Lithophane from a picture", false)) startLithophane("");
         if (listTool(85, Icon::Box, "Box", false)) addPrimitive(0);
         if (listTool(86, Icon::Cylinder, "Cylinder", false)) addPrimitive(1);
         if (listTool(98, Icon::Tube, "Tube", false)) addPrimitive(8);
@@ -2488,14 +2499,11 @@ void App::drawToolbar() {
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nClick a face to drill in, and two edges to measure from.\nSimple, or with room for the head of a screw.\nA circle in a sketch works too.", holeOn, part)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Mirror);
-        if (tool(61, Icon::Mesh, "Mesh", "Insert mesh\nBring in an STL or OBJ file (from Printables,\nThingiverse, another CAD) as a solid body.", false)) startImport();
-        if (listTool(270, Icon::InsertStep, "STEP file from another CAD", false)) startStep();
         groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77},   // from a sketch
                                {54, 58, 73},               // holes and threads
                                {85, 86, 98, 87, 88},       // basic shapes
                                {91, 92, 93, 96, 100},      // ready-made parts
-                               {43, 44},                   // copies
-                               {151, 270, 61, 89}});
+                               {43, 44}});                 // copies
         g = groupStart();
         const Feature* selF = m_doc.find(m_selectedFeature);
         bool extOk = selF && selF->type == FeatureType::Extrude;
@@ -2560,6 +2568,7 @@ void App::drawToolbar() {
         }
         if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.\n(Only the view: saving and STL are untouched.)", m_section)) m_section = !m_section;
         groupEnd(g, "INSPECT", {{45, 69}, {68, 97, 63}, {46, 47}});
+        insertGroup();
         g = groupStart();
         if (tool(66, Icon::Fit, "Fit", "Fit the part in view  (F6)", false)) fitView();
         if (tool(67, Icon::Home, "Home", "Home view  (0)", false)) setStandardView(0);
@@ -2716,7 +2725,6 @@ void App::drawToolbar() {
         groupEnd(g, "3D PRINT");
         g = groupStart();
         if (tool(271, Icon::ExportStep, "Export STEP", "Export STEP\nFor Fusion and other CAD programs: flat faces and holes\nare real surfaces there, not triangles.", m_exportOpen && m_exportFormat == 2, part)) openExportDialog(2);
-        if (tool(270, Icon::InsertStep, "Insert STEP", "Insert STEP\nBring in parts from Fusion and other CAD programs\n(.step, .stp). Each solid becomes a body with its name\nand colour. How it was built is not in such a file.", false)) startStep();
         groupEnd(g, "OTHER CAD");
         g = groupStart();
         if (tool(94, Icon::Picture, "Picture", "Picture (PNG)\nThe part as it is in view.", false, part)) exportPicture();
@@ -3650,8 +3658,9 @@ void App::drawPropertiesBody(float x) {
     switch (m_mode) {
     case Mode::PickPlane: {
         const Feature* moving = m_doc.find(m_replaceSketch);
-        beginPanel(x, kToolbarH, kPanelW, moving ? "Place sketch" : "New sketch");
+        beginPanel(x, kToolbarH, kPanelW, moving ? "Place sketch" : m_sketchImport.empty() ? "New sketch" : "Import drawing");
         std::string what = moving ? "Click the face or plane that " + moving->name + " should sit on. The part is shown as it was before that sketch."
+                         : !m_sketchImport.empty() ? "Where should " + lib::fileName(m_sketchImport) + " lie? Click a coloured plane, a construction plane, or a flat face of your part."
                                   : "Click one of the coloured planes, a construction plane, or a flat face of your part, to sketch on it.";
         panelText(what.c_str(), kSubtle);
         if (panelButton("Top (ground)")) { placeSketch(topPlane(), "Top"); return; }
@@ -4880,7 +4889,7 @@ void App::drawStatus() {
     case Mode::Model:
         hint = "K sketch  E extrude  F fillet  Q press pull  M move  I measure  V hide/show  S search  F6 fit  0-3 views  F1 all keys  |  Right drag orbit, middle drag pan, wheel zoom";
         break;
-    case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
+    case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()

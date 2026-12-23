@@ -271,6 +271,9 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
         f.fill({{1, 4}, {23, 4}, {23, 20}, {1, 20}}, f.grey()); f.fill({{6, 6}, {18, 6}, {18, 18}, {6, 18}}, f.edge());
         for (int i = 0; i < 4; i++) for (float x : {3.4f, 20.6f}) f.square(x, 6.6f + i * 3.6f, f.edge(), 1);
         f.fill({{9.5f, 8}, {16, 12}, {9.5f, 16}}, f.blue()); return true;
+    case Icon::Import:  // an arrow down into an open tray
+        f.fill({{2, 13}, {5.5f, 13}, {5.5f, 18.5f}, {18.5f, 18.5f}, {18.5f, 13}, {22, 13}, {22, 22}, {2, 22}}, f.blue());
+        f.arrow(12, 1.5f, 12, 15.5f, f.green(), 3, 7); return true;
     case Icon::InsertStep: case Icon::ExportStep: {  // a block with a step in it, coming in or going out
         f.fill({{1.5f, 13}, {7, 13}, {7, 17}, {12.5f, 17}, {12.5f, 22.5f}, {1.5f, 22.5f}}, f.blue());
         f.fill({{1.5f, 13}, {7, 13}, {10, 10}, {4.5f, 10}}, f.blueTop()); f.fill({{7, 17}, {12.5f, 17}, {15.5f, 14}, {10, 14}}, f.blueTop());
