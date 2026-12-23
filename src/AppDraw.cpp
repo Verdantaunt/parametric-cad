@@ -2487,7 +2487,7 @@ void App::drawToolbar() {
         if (listTool(93, Icon::LidBox, "Box with lid", false)) addPrimitive(6);
         if (listTool(96, Icon::PrintedHinge, "Hinge (print in place)", false)) addPrimitive(7);
         if (listTool(100, Icon::Hook, "Snap-fit hook", false)) addPrimitive(9);
-        if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nClick a face to drill in, and two edges to measure from.\nSimple, or with room for the head of a screw.\nA circle in a sketch works too.", holeOn, part)) startFeature(FeatureType::Hole);
+        if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nClick a face to drill in, and two edges to measure from.\nSimple, threaded, or with room for the head of a screw.\nOne or several in one go. Circles in a sketch work too.", holeOn, part)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77},   // from a sketch

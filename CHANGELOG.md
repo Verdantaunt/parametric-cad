@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: threads and several holes in the Hole window
+
+- **Real threads.** Pick a screw in the Hole window and choose **Threaded**: the hole gets a thread you can print and turn a real
+  screw into. Pitch and room for the screw are filled in, and you can change both. Works with counterbore and countersink too.
+- **Several holes in one step.** Set **Placement** to **Several holes** and click the face once for each. They share the same size,
+  and each has its own distances from the edges. Click a dot to pick a hole, drag it to move it.
+- **Several sketch circles.** With **At sketch circles** you click as many circles as you like, or press one button to take all of
+  the same size.
+- New screw sizes: M10, M12, M16 and M20.
+- Holes in designs you have saved are not changed.
+
 ## Unreleased: vibration, buckling, heat and lighter shapes
 
 The stress study can now answer more of the questions that the big professional programs answer. Choose in the list at the top of

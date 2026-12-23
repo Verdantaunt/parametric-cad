@@ -271,7 +271,8 @@ struct Feature {
     float holeDepth2 = 4;       // counterbore depth
     float holeDia = 0;          // hole diameter; 0 = the circle's size
     int   holeScrew = -1;       // screw size preset picked (index into the preset table), -1 none
-    int   holeKind = 0;         // preset kind: 0 free fit, 1 counterbore, 2 countersink, 3 heat-set insert, 4 tap
+    int   holeKind = 0;         // preset kind: 0 free fit, 1 counterbore, 2 countersink, 3 heat-set insert, 4 tap,
+                                // 5 a thread for that screw (pitch, clearance): holeDia is then the size of the screw
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
     float holeTip = 0;          // angle of the drill's point in degrees (118 = a normal drill), 0 = a flat bottom
     float holeSink = 90;        // countersink: the angle of its cone, in degrees
@@ -279,6 +280,9 @@ struct Feature {
     // into the face. (The circle in the sketch is moved there.) No edges: where the circle is.
     float holeOff1 = 10, holeOff2 = 10;
     bool  holePlaced = false;   // clicked straight onto a face: the sketch it uses was made for it and goes with it
+    // More holes of the same kind, at other circles in the same sketch, each with its own distances from the edges
+    struct HoleSpot { int shapeId = -1; float off1 = 10, off2 = 10; };
+    std::vector<HoleSpot> holeMore;
     // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
     float edgeSize = 2;         // radius (round) or distance (chamfer)
@@ -617,9 +621,20 @@ Vector3 turnedBy(Vector3 v, Vector3 turn);
 Vector3 turnMore(Vector3 turn, int axis, float deg);
 // Which sketch goes with this feature when it is deleted: made for it, hidden, and nothing else uses it (-1 = none).
 int ownSketch(const Document& doc, const Feature& f);
-constexpr int kScrewCount = 7;
+constexpr int kScrewCount = 11;
 extern const char* const kScrewNames[kScrewCount];
 void applyHolePreset(Feature& f, int screw, int kind);
+void applyHoleHead(Feature& f, int type);    // room for that screw's head: 0 none, 1 counterbore, 2 countersink
+bool screwHasInsert(int screw);              // is there a heat-set insert this size?
+constexpr int kHoleThread = 5;               // Feature::holeKind
+inline bool holeThreaded(const Feature& f) { return f.type == FeatureType::Hole && f.holeKind == kHoleThread; }
+double threadDepth(double pitch);            // how deep a metric thread is cut, on one side
+// The holes of one Hole step: 0 is its own circle, 1... are holeMore.
+inline int holeCount(const Feature& f) { return 1 + (int)f.holeMore.size(); }
+inline int holeShape(const Feature& f, int k) { return k > 0 && k <= (int)f.holeMore.size() ? f.holeMore[k - 1].shapeId : f.shapeId; }
+float&      holeOff(Feature& f, int k, int edge);         // how far hole k is from edge 0 or 1
+std::string holeOffKey(const Feature& f, int k, int edge);  // ... and the name of its formula
+void        removeHole(Document& doc, Feature& f, int k);   // one of several; its circle goes too when it was made for the hole
 
 // Parameters and formulas: evaluate params, then put every formula's result into its number.
 // Returns the first problem found (empty if all fine).
