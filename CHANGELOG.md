@@ -25,6 +25,11 @@ A design that uses these needs this version or newer to open correctly.
 
 ## Unreleased: Delete works on bodies
 
+## v1.25.1
+
+Delete works on whole bodies.
+Tested automatically on Windows before it was published. Not tried by hand on a real PC yet.
+
 - **Del deletes the body you clicked.** Nothing happened before, and the right-click menu had no **Delete** for an ordinary body. It
   becomes a step in the timeline (*Remove1*), so what was made from the body stays as it is. Ctrl+Z brings the body back, and so does
   deleting that step.
