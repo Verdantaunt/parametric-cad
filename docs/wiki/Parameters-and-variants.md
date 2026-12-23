@@ -22,6 +22,10 @@ They work in all number boxes, with or without parameters.
 | `sin` `cos` `tan`, in degrees | `40 * sin(30)` |
 | `pi` | `pi * d` |
 
+A number is in mm. With another unit behind it, it is worked out for you: `2 cm`, `0.5 m`, `1.5 in`, `3/4"`.
+
+A red box means that the text can't be used. *OK* waits until it can, and the number stays as it was.
+
 A parameter can use other parameters: `height` = `width * 1.5`.
 
 ## Variants

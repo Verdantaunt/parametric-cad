@@ -1,0 +1,518 @@
+#include "FaceEdit.h"
+
+#include <algorithm>
+#include <functional>
+#include <cmath>
+#include <map>
+#include <numeric>
+#include <set>
+
+using manifold::Manifold;
+using manifold::vec3;
+
+namespace faces {
+
+static double len(vec3 v) { return linalg::length(v); }
+static vec3   unit(vec3 v) { double l = len(v); return l > 1e-14 ? v / l : vec3(0, 0, 0); }
+
+Mesh meshOf(const Manifold& solid, const std::vector<int>& face) {
+    Mesh m;
+    const manifold::MeshGL64 g = solid.GetMeshGL64();
+    const size_t corners = g.NumVert(), count = g.NumTri();
+    // one number per corner: the mesh has more than one where the marks of two features meet
+    std::vector<uint64_t> same(corners);
+    std::iota(same.begin(), same.end(), 0);
+    for (size_t k = 0; k < g.mergeFromVert.size(); k++) same[g.mergeFromVert[k]] = g.mergeToVert[k];
+    for (size_t v = 0; v < corners; v++) while (same[v] != same[same[v]]) same[v] = same[same[v]];
+    for (size_t v = 0; v < corners; v++) m.verts.push_back({g.vertProperties[v * g.numProp], g.vertProperties[v * g.numProp + 1], g.vertProperties[v * g.numProp + 2]});
+    m.face = face;
+    m.face.resize(count, -1);
+    std::map<std::pair<int, int>, std::pair<int, int>> sides;  // from corner to corner -> triangle and side
+    for (size_t t = 0; t < count; t++) {
+        std::array<int, 3> c;
+        for (int k = 0; k < 3; k++) c[k] = (int)same[g.triVerts[3 * t + k]];
+        m.tris.push_back(c);
+        const vec3 x = linalg::cross(m.verts[c[1]] - m.verts[c[0]], m.verts[c[2]] - m.verts[c[0]]);
+        m.areas.push_back(len(x) / 2);
+        m.normals.push_back(m.areas.back() > 1e-10 ? unit(x) : vec3(0, 0, 0));
+        m.beside.push_back({-1, -1, -1});
+        for (int k = 0; k < 3; k++) sides[{c[k], c[(k + 1) % 3]}] = {(int)t, k};
+    }
+    for (const auto& [ends, at] : sides)
+        if (auto o = sides.find({ends.second, ends.first}); o != sides.end()) m.beside[at.first][at.second] = o->second.first;
+    return m;
+}
+
+Manifold Change::on(const Manifold& part) const {
+    Manifold out = part;
+    if (!cut.IsEmpty()) out = out - cut;
+    if (!add.IsEmpty()) out = out + add;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Moving faces
+// ---------------------------------------------------------------------------
+
+// The directions of a small symmetric matrix (columns of `v`) and how much it has in each (Jacobi).
+static void directions(double a[3][3], double value[3], vec3 v[3]) {
+    double q[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    for (int round = 0; round < 30; round++) {
+        if (std::fabs(a[0][1]) + std::fabs(a[0][2]) + std::fabs(a[1][2]) < 1e-15) break;
+        for (int i = 0; i < 2; i++)
+            for (int j = i + 1; j < 3; j++) {
+                if (std::fabs(a[i][j]) < 1e-18) continue;
+                const double t0 = (a[j][j] - a[i][i]) / (2 * a[i][j]);
+                const double t = (t0 >= 0 ? 1 : -1) / (std::fabs(t0) + std::sqrt(t0 * t0 + 1)), c = 1 / std::sqrt(t * t + 1), s = t * c;
+                for (int k = 0; k < 3; k++) { const double x = a[k][i], y = a[k][j]; a[k][i] = c * x - s * y; a[k][j] = s * x + c * y; }
+                for (int k = 0; k < 3; k++) { const double x = a[i][k], y = a[j][k]; a[i][k] = c * x - s * y; a[j][k] = s * x + c * y; }
+                for (int k = 0; k < 3; k++) { const double x = q[k][i], y = q[k][j]; q[k][i] = c * x - s * y; q[k][j] = s * x + c * y; }
+            }
+    }
+    for (int k = 0; k < 3; k++) { value[k] = a[k][k]; v[k] = {q[0][k], q[1][k], q[2][k]}; }
+}
+
+struct Pull { vec3 n; double by; };  // go this far along n
+
+// Where a corner goes: as far as every moved face says. What that leaves open is used to stay in the faces beside them.
+static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still) {
+    auto solve = [](const std::vector<Pull>& rows, double least, std::vector<vec3>* open) {
+        double a[3][3] = {}, value[3];
+        vec3 b(0, 0, 0), v[3], out(0, 0, 0);
+        for (const Pull& p : rows) {
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) a[i][j] += p.n[i] * p.n[j];
+            b += p.n * p.by;
+        }
+        directions(a, value, v);
+        const double top = std::max({value[0], value[1], value[2]});
+        for (int k = 0; k < 3; k++) {
+            if (value[k] > std::max(least, 0.004 * top)) out += v[k] * (linalg::dot(v[k], b) / value[k]);
+            else if (open) open->push_back(v[k]);
+        }
+        return out;
+    };
+    std::vector<vec3> open;
+    const vec3 first = solve(moved, 1e-9, &open);
+    if (open.empty() || still.empty()) return first;
+    std::vector<Pull> rest;
+    for (vec3 n : still) {
+        vec3 in(0, 0, 0);
+        for (vec3 o : open) in += o * linalg::dot(o, n);
+        // A face that nearly goes the same way (a rounding running into it) would send the corner far off
+        if (len(in) > 0.25) rest.push_back({in, -linalg::dot(n, first)});
+    }
+    return rest.empty() ? first : first + solve(rest, 0.02, nullptr);
+}
+
+// The layer between some triangles and where their corners go. outwards: the corners go out of the part.
+static Manifold layer(const std::vector<vec3>& verts, const std::vector<std::array<int, 3>>& tris, const std::vector<vec3>& by, bool outwards) {
+    manifold::MeshGL64 g;
+    g.numProp = 3;
+    std::map<int, uint64_t> low, high;
+    auto put = [&](vec3 p) {
+        g.vertProperties.insert(g.vertProperties.end(), {p.x, p.y, p.z});
+        return (uint64_t)(g.vertProperties.size() / 3 - 1);
+    };
+    for (const auto& t : tris)
+        for (int v : t) {
+            if (low.count(v)) continue;
+            low[v] = put(verts[v]);
+            high[v] = len(by[v]) > 1e-9 ? put(verts[v] + by[v]) : low[v];
+        }
+    auto add = [&](uint64_t a, uint64_t b, uint64_t c) {
+        if (a == b || b == c || a == c) return;
+        if (!outwards) std::swap(b, c);
+        g.triVerts.insert(g.triVerts.end(), {a, b, c});
+    };
+    std::set<std::pair<int, int>> sides;
+    for (const auto& t : tris) for (int k = 0; k < 3; k++) sides.insert({t[k], t[(k + 1) % 3]});
+    for (const auto& t : tris) {
+        if (high[t[0]] == low[t[0]] && high[t[1]] == low[t[1]] && high[t[2]] == low[t[2]]) continue;
+        add(high[t[0]], high[t[1]], high[t[2]]);
+        add(low[t[0]], low[t[2]], low[t[1]]);
+        for (int k = 0; k < 3; k++) {
+            const int a = t[k], b = t[(k + 1) % 3];
+            if (sides.count({b, a})) continue;
+            add(low[a], low[b], high[b]);
+            add(low[a], high[b], high[a]);
+        }
+    }
+    return g.triVerts.empty() ? Manifold() : Manifold(g);
+}
+
+// The planes a corner has to keep to, from the triangles around it.
+struct Around { std::vector<Pull> moved; std::vector<vec3> still; };
+
+static void addPull(std::vector<Pull>& list, Pull p) {
+    for (const Pull& o : list) if (linalg::dot(o.n, p.n) > 1 - 1e-9 && std::fabs(o.by - p.by) < 1e-7) return;
+    list.push_back(p);
+}
+
+static bool folds(const std::vector<vec3>& verts, const std::vector<std::array<int, 3>>& tris, const std::vector<vec3>& by) {
+    for (const auto& t : tris) {
+        const vec3 a = verts[t[0]], b = verts[t[1]], c = verts[t[2]];
+        const vec3 was = linalg::cross(b - a, c - a), is = linalg::cross(b + by[t[1]] - a - by[t[0]], c + by[t[2]] - a - by[t[0]]);
+        if (len(was) > 1e-7 && linalg::dot(was, is) <= 0) return true;
+    }
+    return false;
+}
+
+static const char* kTooFar = "Too far: the face would fold over itself there. Use a smaller number";
+
+static Manifold offsetLayer(const Mesh& m, const std::vector<char>& picked, double distance, bool square, std::string& error) {
+    std::map<int, Around> around;
+    std::vector<std::array<int, 3>> tris;
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (picked[t]) {
+            tris.push_back(m.tris[t]);
+            for (int v : m.tris[t]) {
+                Around& a = around[v];
+                if (m.areas[t] > 1e-9) addPull(a.moved, {m.normals[t], distance});
+            }
+        }
+    if (!square)
+        for (size_t t = 0; t < m.tris.size(); t++)
+            if (!picked[t] && m.areas[t] > 1e-9)
+                for (int v : m.tris[t])
+                    if (auto a = around.find(v); a != around.end()) a->second.still.push_back(m.normals[t]);
+    std::vector<vec3> by(m.verts.size(), vec3(0, 0, 0));
+    for (const auto& [v, a] : around) by[v] = slide(a.moved, a.still);
+    if (folds(m.verts, tris, by)) { error = kTooFar; return Manifold(); }
+    Manifold out = layer(m.verts, tris, by, distance > 0);
+    if (out.Status() != Manifold::Error::NoError || out.IsEmpty()) { error = "Can't move this face like that"; return Manifold(); }
+    return out;
+}
+
+Change offset(const Mesh& m, const std::vector<char>& picked, double distance, std::string& error) {
+    Change c;
+    (distance > 0 ? c.add : c.cut) = offsetLayer(m, picked, distance, false, error);
+    return c;
+}
+
+Manifold thicken(const Mesh& m, const std::vector<char>& picked, double thickness, std::string& error) {
+    return offsetLayer(m, picked, thickness, true, error);
+}
+
+Change draft(const Mesh& m, const std::vector<char>& picked, vec3 at, vec3 pull, double degrees, std::string& error) {
+    Change out;
+    pull = unit(pull);
+    const double angle = degrees * 3.14159265358979323846 / 180, height0 = linalg::dot(at, pull);
+    // Each triangle's plane turns about the line where it crosses the fixed plane.
+    struct Plane { vec3 n; double d; };
+    std::vector<Plane> leaned(m.tris.size());
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (!picked[t] || m.areas[t] <= 1e-9) continue;
+        const vec3 n = m.normals[t];
+        const double up = linalg::dot(n, pull);
+        const vec3 side = n - pull * up;
+        if (len(side) < 0.05) { error = "That face lies flat on the pull direction, so it can't lean. Pick faces that stand up from the fixed one"; return out; }
+        // the point of the plane at the height of the fixed plane
+        const vec3 p = m.verts[m.tris[t][0]];
+        const vec3 h = unit(side);
+        const vec3 on = p + pull * (height0 - linalg::dot(p, pull)) + h * (up * (linalg::dot(p, pull) - height0) / linalg::dot(n, h));
+        const double now = std::atan2(up, len(side)) + angle;
+        if (std::fabs(now) > 1.5) { error = "The angle is too big for this face"; return out; }
+        const vec3 to = h * std::cos(now) + pull * std::sin(now);
+        leaned[t] = {to, linalg::dot(to, on)};
+    }
+    std::vector<vec3> verts = m.verts, by(m.verts.size(), vec3(0, 0, 0));
+    std::map<int, Around> around;
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (picked[t] && m.areas[t] > 1e-9)
+            for (int v : m.tris[t]) addPull(around[v].moved, {leaned[t].n, leaned[t].d - linalg::dot(leaned[t].n, m.verts[v])});
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (!picked[t] && m.areas[t] > 1e-9)
+            for (int v : m.tris[t])
+                if (auto a = around.find(v); a != around.end()) a->second.still.push_back(m.normals[t]);
+    auto height = [&](int v) { double h = linalg::dot(verts[v], pull) - height0; return std::fabs(h) < 1e-6 ? 0.0 : h; };
+    for (const auto& [v, a] : around) if (height(v) != 0) by[v] = slide(a.moved, a.still);
+    // Above the fixed plane the faces go one way and below it the other: two layers, split where they meet.
+    std::map<std::pair<int, int>, int> halfway;
+    auto crossing = [&](int a, int b) {
+        if (a > b) std::swap(a, b);
+        auto [it, fresh] = halfway.insert({{a, b}, (int)verts.size()});
+        if (fresh) {
+            const double ha = height(a), hb = height(b);
+            verts.push_back(verts[a] + (verts[b] - verts[a]) * (ha / (ha - hb)));
+            by.push_back(vec3(0, 0, 0));
+        }
+        return it->second;
+    };
+    std::vector<std::array<int, 3>> half[2];
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (!picked[t]) continue;
+        for (int s = 0; s < 2; s++) {
+            std::vector<int> loop;
+            bool any = false;
+            for (int k = 0; k < 3; k++) {
+                const int a = m.tris[t][k], b = m.tris[t][(k + 1) % 3];
+                const double ha = s ? -height(a) : height(a), hb = s ? -height(b) : height(b);
+                if (ha >= 0) loop.push_back(a);
+                any = any || ha > 0;
+                if (ha * hb < 0) loop.push_back(crossing(a, b));
+            }
+            if (any) for (size_t k = 1; k + 1 < loop.size(); k++) half[s].push_back({loop[0], loop[k], loop[k + 1]});
+        }
+    }
+    for (int s = 0; s < 2; s++) {
+        if (half[s].empty()) continue;
+        if (folds(verts, half[s], by)) { error = kTooFar; return Change(); }
+        const bool outwards = (degrees < 0) != (s == 1);
+        const Manifold l = layer(verts, half[s], by, outwards);
+        if (l.Status() != Manifold::Error::NoError) { error = "Can't lean this face over like that"; return Change(); }
+        (outwards ? out.add : out.cut) = l;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Taking faces away
+// ---------------------------------------------------------------------------
+
+// Is a point inside a solid? Counts how often a ray from it goes through the skin.
+class Inside {
+public:
+    explicit Inside(const Manifold& m) : m_mesh(m.GetMeshGL64()) {}
+    bool operator()(vec3 p) const {
+        const vec3 d = unit(vec3(0.5257311, 0.8017837, 0.2839371));  // (along no face of an ordinary part)
+        bool in = false;
+        for (size_t t = 0; t < m_mesh.NumTri(); t++) {
+            const vec3 a = at(m_mesh.triVerts[3 * t]), e1 = at(m_mesh.triVerts[3 * t + 1]) - a, e2 = at(m_mesh.triVerts[3 * t + 2]) - a;
+            const vec3 q = linalg::cross(d, e2);
+            const double det = linalg::dot(e1, q);
+            if (std::fabs(det) < 1e-14) continue;
+            const vec3 s = p - a, r = linalg::cross(s, e1);
+            const double u = linalg::dot(s, q) / det, v = linalg::dot(d, r) / det;
+            if (u >= 0 && v >= 0 && u + v <= 1 && linalg::dot(e2, r) / det > 0) in = !in;
+        }
+        return in;
+    }
+private:
+    vec3 at(uint64_t v) const { const double* p = &m_mesh.vertProperties[v * m_mesh.numProp]; return {p[0], p[1], p[2]}; }
+    manifold::MeshGL64 m_mesh;
+};
+
+struct Sample { vec3 out, in; };  // just outside and just inside a triangle
+
+static std::vector<Sample> samples(const Mesh& m, std::vector<int> tris, size_t most) {
+    std::sort(tris.begin(), tris.end(), [&](int a, int b) { return m.areas[a] != m.areas[b] ? m.areas[a] > m.areas[b] : a < b; });
+    std::vector<Sample> list;
+    for (int t : tris) {
+        if (list.size() >= most || m.areas[t] < 1e-7) break;
+        const vec3 mid = (m.verts[m.tris[t][0]] + m.verts[m.tris[t][1]] + m.verts[m.tris[t][2]]) / 3.0;
+        const vec3 step = m.normals[t] * std::min(1e-3, 0.02 * std::sqrt(m.areas[t]));
+        list.push_back({mid + step, mid - step});
+    }
+    return list;
+}
+
+// One face around the ones that go, carried on past its ends: everything on the inside of it.
+struct Carried {
+    int              face = -1;
+    std::vector<int> tris;     // the triangles of it that touch
+    bool             hollow = false;  // curves inwards, like the wall of a hole
+    Manifold         side[3];  // as it is, a hair smaller and a hair bigger
+};
+constexpr double kHair = 1e-4;  // mm
+
+static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<char>& picked, const std::vector<int>& gone, std::string& error) {
+    static const char* kNo = "The faces around it don't meet when it is taken away. Click the faces beside it too, or fewer";
+    std::vector<Carried> around;
+    std::map<int, int> number;
+    std::set<int> rim;  // corners of what goes
+    for (int t : gone)
+        for (int k = 0; k < 3; k++) {
+            rim.insert(m.tris[t][k]);
+            const int o = m.beside[t][k];
+            if (o < 0 || picked[o]) continue;
+            auto [it, fresh] = number.insert({m.face[o], (int)around.size()});
+            if (fresh) { around.push_back({}); around.back().face = m.face[o]; }
+            if (m.areas[o] > 1e-9) around[it->second].tris.push_back(o);
+        }
+    if (around.empty()) { error = "That is the whole body. Click the body and press Del to remove it"; return {}; }
+    // which way each face curves, and how neighbours meet at the rim: 1 = outside corner, -1 = inside corner
+    const int n = (int)around.size();
+    std::vector<int> bend(n, 0);
+    std::map<std::pair<int, int>, int> meet;
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        auto a = number.find(m.face[t]);
+        if (picked[t] || a == number.end() || m.areas[t] <= 1e-9) continue;
+        for (int k = 0; k < 3; k++) {
+            const int o = m.beside[t][k];
+            if (o < (int)t || picked[o] || m.areas[o] <= 1e-9) continue;
+            auto b = number.find(m.face[o]);
+            if (b == number.end()) continue;
+            const int corner = m.tris[t][k], far = m.tris[t][(k + 1) % 3];
+            double rise = -1e300;
+            for (int v : m.tris[o]) if (v != corner && v != far) rise = linalg::dot(m.normals[t], m.verts[v] - m.verts[corner]);
+            if (std::fabs(linalg::dot(m.normals[t], m.normals[o])) > 1 - 1e-9) continue;
+            const int way = rise < 0 ? 1 : -1;
+            if (a == b) bend[a->second] += way;
+            else if (rim.count(corner) || rim.count(far)) meet[std::minmax(a->second, b->second)] += way;
+        }
+    }
+    const manifold::Box box = part.BoundingBox();
+    const double room = 0.5 * len(box.Size()) + 1;
+    const vec3 lo = box.min - vec3(room), hi = box.max + vec3(room);
+    const Manifold everywhere = Manifold::Cube(hi - lo).Translate(lo);
+    for (int k = 0; k < n; k++) {
+        Carried& c = around[k];
+        c.hollow = bend[k] < 0;
+        // The flat pieces of it that touch, each by its biggest triangle: a sliver's own normal says nothing
+        std::vector<int> all;
+        for (size_t t = 0; t < m.tris.size(); t++) if (!picked[t] && m.face[t] == c.face && m.areas[t] > 1e-9) all.push_back((int)t);
+        std::sort(all.begin(), all.end(), [&](int a, int b) { return m.areas[a] != m.areas[b] ? m.areas[a] > m.areas[b] : a < b; });
+        std::set<int> planes;
+        for (int t : c.tris)
+            for (int o : all) {
+                double off = 0;
+                for (int v : m.tris[t]) off = std::max(off, std::fabs(linalg::dot(m.normals[o], m.verts[v] - m.verts[m.tris[o][0]])));
+                if (off < 1e-4) { planes.insert(o); break; }
+            }
+        for (int size = 0; size < 3; size++) {
+            const double grow = size == 0 ? 0 : size == 1 ? -kHair : kHair;
+            Manifold keep = everywhere;
+            for (int t : planes) {
+                const double at = linalg::dot(m.normals[t], m.verts[m.tris[t][0]]) + grow;
+                keep = c.hollow ? keep.TrimByPlane(m.normals[t], at) : keep.TrimByPlane(-m.normals[t], -at);
+            }
+            c.side[size] = c.hollow ? everywhere - keep : keep;
+        }
+    }
+    const std::vector<Sample> skin = samples(m, gone, 60);
+    std::vector<std::vector<Sample>> stay(n);  // each face around must still be there afterwards
+    for (int k = 0; k < n; k++) {
+        std::vector<int> all;
+        for (size_t t = 0; t < m.tris.size(); t++) if (!picked[t] && m.face[t] == around[k].face) all.push_back((int)t);
+        stay[k] = samples(m, all, 12);
+    }
+    // Is this the part, closed again and without the old faces?
+    auto works = [&](const Change& c) {
+        if (c.add.IsEmpty() && c.cut.IsEmpty()) return false;
+        const Manifold after = c.on(part);
+        if (after.IsEmpty()) return false;
+        const Inside in(after);
+        for (const Sample& s : skin) if (in(s.out) != in(s.in)) return false;
+        for (const auto& list : stay) {
+            bool there = list.empty();
+            for (const Sample& s : list) there = there || (!in(s.out) && in(s.in));
+            if (!there) return false;
+        }
+        return true;
+    };
+    // Try one way for the faces around to meet: fill what is missing, or cut what is too much, or both.
+    auto attempt = [&](const Manifold (&want)[3], Change& c) {
+        // Which lumps belong to what goes. Two faces in one plane are never exactly in it, so the lumps would hang together by films
+        // of no thickness. The hair takes those away, and shows where to look in the real thing.
+        // `apart`: the lumps, `real`: the same without the hair, `solid`: all that is there, also where the part is already.
+        auto lumps = [&](const Manifold& apart, const Manifold& real, const std::function<Manifold(const Manifold&)>& solid, bool outside, Manifold& into) {
+            std::vector<manifold::Box> mine, others;
+            for (const Manifold& lump : apart.Decompose()) {
+                if (lump.IsEmpty() || lump.Volume() <= 0) continue;  // (a hollow in another lump comes as one of its own)
+                const Inside in(lump);
+                bool touches = false;
+                for (const Sample& s : skin) if (in(outside ? s.out : s.in)) { touches = true; break; }
+                const manifold::Box b = lump.BoundingBox();
+                if (touches) for (int k = 0; k < 3; k++) if (b.min[k] < lo[k] + 0.1 * room || b.max[k] > hi[k] - 0.1 * room) return false;  // never closes
+                // (it runs thin where a rounding starts, and the hair cuts that off: look a little further)
+                (touches ? mine : others).push_back({b.min - vec3(0.05), b.max + vec3(0.05)});
+            }
+            for (const manifold::Box& b : mine) {
+                const Manifold here = Manifold::Cube(b.Size()).Translate(b.min);
+                const bool alone = std::none_of(others.begin(), others.end(), [&](const manifold::Box& o) { return o.DoesOverlap(b); });
+                into = into + (alone ? solid(here) : real ^ here);  // overlapping the part leaves no seam
+            }
+            return true;
+        };
+        Change both;
+        const bool fills = lumps(want[1] - part, want[0] - part, [&](const Manifold& here) { return want[0] ^ here; }, true, both.add);
+        const bool cuts  = lumps(part - want[2], part - want[0], [&](const Manifold& here) { return here - want[0]; }, false, both.cut);
+        if (fills && works(c = Change{both.add, Manifold()})) return true;
+        if (cuts && works(c = Change{Manifold(), both.cut})) return true;
+        return fills && cuts && !both.add.IsEmpty() && !both.cut.IsEmpty() && works(c = both);
+    };
+    // Outside corners: what is inside all of the faces. Inside corners: inside any of them. A mix has a group of
+    // one kind among the other; the corners that are still there rule most of those out.
+    auto fits = [&](unsigned group, bool all) {
+        for (const auto& [pair, way] : meet) {
+            const bool both = (group >> pair.first & 1) && (group >> pair.second & 1);
+            if (way != 0 && (way > 0) != (both ? !all : all)) return false;
+        }
+        return true;
+    };
+    Change best;
+    double least = 1e300;
+    const unsigned whole = 1u << std::min(n, 8);
+    int tries = 0;
+    for (int size = 0; size <= std::min(n, 8) && least > 1e299; size++) {  // the plainest way first
+        if (size == 1) continue;
+        for (unsigned group = 0; group < whole; group++) {
+            int in = 0;
+            for (unsigned g = group; g; g &= g - 1) in++;
+            if (in != size) continue;
+            for (bool all : {true, false}) {  // the rest: inside all of them, or any
+                if (!fits(group, all) || tries++ > 60) continue;
+                Manifold want[3];
+                for (int hair = 0; hair < 3; hair++) {
+                    Manifold lump, rest;
+                    bool some = false, others = false;
+                    for (int k = 0; k < n; k++) {
+                        const bool mine = k < 8 && (group >> k & 1);
+                        Manifold& to = mine ? lump : rest;
+                        bool& any = mine ? some : others;
+                        const bool inAll = mine ? !all : all;
+                        to = !any ? around[k].side[hair] : inAll ? to ^ around[k].side[hair] : to + around[k].side[hair];
+                        any = true;
+                    }
+                    want[hair] = !some ? rest : !others ? lump : all ? rest ^ lump : rest + lump;
+                }
+                Change c;
+                if (!attempt(want, c)) continue;
+                const double v = (c.add - part).Volume() + (c.cut ^ part).Volume();
+                if (v < least) { least = v; best = c; }
+            }
+        }
+    }
+    if (least > 1e299) { error = kNo; return {}; }
+    return best;
+}
+
+Change remove(const Manifold& part, const Mesh& m, std::vector<char> picked, std::string& error) {
+    Change all;
+    std::vector<char> seen(m.tris.size(), 0);
+    for (size_t s = 0; s < m.tris.size(); s++) {  // faces that hang together are taken in one go
+        if (!picked[s] || seen[s]) continue;
+        std::vector<int> gone = {(int)s};
+        seen[s] = 1;
+        for (size_t k = 0; k < gone.size(); k++)
+            for (int o : m.beside[gone[k]]) if (o >= 0 && picked[o] && !seen[o]) { seen[o] = 1; gone.push_back(o); }
+        Change c = removeOne(part, m, picked, gone, error);
+        while (!error.empty()) {
+            // A face that only touches faces that go, like the bottom of a hole, may have to go with them.
+            std::map<int, bool> island;
+            std::vector<char> going(m.tris.size(), 0);
+            for (int t : gone) going[t] = 1;
+            for (int t : gone) for (int o : m.beside[t]) if (o >= 0 && !picked[o]) island[m.face[o]] = true;
+            for (size_t t = 0; t < m.tris.size(); t++)
+                if (auto i = island.find(m.face[t]); i != island.end())
+                    for (int o : m.beside[t]) if (o >= 0 && !going[o] && !picked[o] && m.face[o] != m.face[t]) i->second = false;
+            const size_t before = gone.size();
+            for (size_t t = 0; t < m.tris.size(); t++)
+                if (auto i = island.find(m.face[t]); !going[t] && i != island.end() && i->second) { gone.push_back((int)t); picked[t] = seen[t] = 1; }
+            if (gone.size() == before) return {};
+            for (size_t k = 0; k < gone.size(); k++)  // and picked faces on the other side of it
+                for (int o : m.beside[gone[k]]) if (o >= 0 && picked[o] && !going[o]) {
+                    going[o] = seen[o] = 1;
+                    if (std::find(gone.begin(), gone.end(), o) == gone.end()) gone.push_back(o);
+                }
+            std::string again;
+            c = removeOne(part, m, picked, gone, again);
+            error = again;
+        }
+        all.add = all.add + c.add;
+        all.cut = all.cut + c.cut;
+    }
+    return all;
+}
+
+}  // namespace faces

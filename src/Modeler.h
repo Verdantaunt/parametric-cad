@@ -34,6 +34,8 @@ struct BuildResult {
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
+    std::vector<int>                           triFace;     // which face each triangle is on, curved ones too (only from buildModelBefore)
+    std::map<int, std::pair<float, float>>     spans;       // extrudes with more than a distance: where they start and end, from their sketch
     // Picked faces and edges (FaceRefs.h), by feature id
     std::map<int, std::vector<EdgeRef>>        picks;      // to keep in the document: with names, joints and sketches moved along
     struct Drawn { std::vector<Shape> shapes; std::vector<SketchRule> rules; };
@@ -99,6 +101,9 @@ struct Overlap {
     std::vector<Triangle3> tris;         // the shared lump, to show it
 };
 std::vector<Overlap> findOverlaps(const BuildResult& r);
+// How the body `tool` meets the others: the one it shares the most space with, or else one it touches (body 0 = none).
+struct Meeting { int body = 0; double shared = 0, own = 0; };  // mm^3: what they share, and the whole tool
+Meeting meets(const BuildResult& r, int tool, const std::set<int>& skip);
 // The bodies that `movers` would run into when they are all moved by `by`.
 std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers, Matrix by);
 // Places on a flat face where a joint can take hold (kinds as in JointSnap): the middles of holes and round edges,
@@ -151,5 +156,5 @@ std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int bo
 bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
-// The part as it was just before feature `beforeId` (for picking its edges).
+// The part as it was just before feature `beforeId` (for picking its edges and faces).
 BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* memory = nullptr);

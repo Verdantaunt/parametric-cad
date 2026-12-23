@@ -1,6 +1,7 @@
 #pragma once
 // The step between a saved stress study (Document.h) and the maths (Stress.h): finds the picked faces
-// on the part as it is now, turns loads into forces, puts it all into words, and writes the report.
+// on the part as it is now, turns loads into forces, puts it all into words, and writes the report
+// (StressReport.cpp).
 // No drawing or window code here, so --check can test it.
 
 #include "Document.h"
@@ -85,14 +86,24 @@ struct Report {
     Picture safety, layers, move, bent;                   // `layers` only when they count
     float   bend = 1;                                     // how much bigger the bent shape is drawn
     std::vector<Picture> spots;                           // close up, one per weakest spot
+    // the other studies (StressStudy::kind)
+    const fea::Modes*   modes = nullptr;                  // vibration
+    const fea::Buckles* buckles = nullptr;                // buckling
+    const fea::Heat*    heat = nullptr;                   // heat
+    std::vector<Picture> shapes;                          // how it moves, one per way of shaking or buckling
+    Picture warm;                                         // the temperatures ...
+    std::vector<std::pair<std::string, Picture>> warmSides;  // ... from all round and cut open, with captions
+    std::vector<float> warmest;                           // the highest temperature in each of fea::materials(), or empty
 };
+const char* reportName(int kind);  // "stress", "vibration"
 // How big a load may get before the safety factor is `target`: "96 N", "no limit", "nothing"
 std::string mostText(const StressStudy& s, const fea::Result& r, int load, float target);
 std::string layerText(int layers);  // "on its side (layers along X)"
 
 // A4 pages: the answer first, then what holds and pushes, the part from all sides, cut open, the weakest
 // spots close up, and how other materials and print directions would do. Pictures that are missing are left empty.
-// Returns "" when fine, or what went wrong.
+// The vibration, buckling and heat studies have pages of their own; the lighter shape has no report.
+// Returns "" when fine, or what went wrong. (StressReport.cpp)
 std::string reportPdf(const Report& r, const StressStudy& s, const fea::Result& res, std::string& pdf);
 
 }  // namespace study
