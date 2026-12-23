@@ -61,7 +61,7 @@ Change any number later and everything after it rebuilds.
 | Polygon | `Shift+P` | Click the centre, then the size (6 sides; change sides and rotation in the panel). |
 | Text | `Shift+T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
 | Offset | `O` | Select a closed shape, press `O`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
-| Import SVG | ribbon, SKETCH | Brings the outlines of an SVG file (a logo, an Inkscape drawing, an icon) into the open sketch, centred on the origin. Real sizes (mm, cm, in) are kept; unitless icons are scaled to 50 mm. Convert text to paths first. |
+| Import | Ctrl+I, or INSERT on the ribbon | One button for STL, OBJ, STEP, SVG, DXF and other designs (.pcad). An SVG or DXF drawing lands in the open sketch, or in a new one on the plane or face you click. Real sizes (mm, cm, in) are kept; unitless icons are scaled to 50 mm. Convert text to paths first. |
 | Construction | `X` | Select a shape and press X: it becomes a dashed helper that never turns into solid (no profile, no hole). X again to undo. |
 | Sketch mirror | `Shift+I` (in a sketch) | Select a shape, press Shift+I, click a straight line or an axis: a mirrored copy appears on the other side. |
 | Sketch pattern | ribbon | Select a shape, press Pattern, set count and step (row) or count and angle (circle around the origin), then Apply. |
@@ -75,7 +75,7 @@ Change any number later and everything after it rebuilds.
 | Motion study | SIMULATE tab | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Robot arm*, *Gear train with crank*, *Cabinet*, *Tower crane*. |
 | Select | click / drag in the 3D view | Click a body to select it (`Shift`/`Ctrl` adds). Drag a box over empty space: left to right picks what is inside, right to left also what it touches. Right-click for a menu. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
-| STEP files | MAKE > OTHER CAD, `Ctrl+O` | Move parts to and from Fusion and other CAD programs. Flat faces, holes, cylinders, cones, balls and rounded rims are real surfaces in the file. Threads and twists are saved as small flat pieces, and the program says so. |
+| STEP files | `Ctrl+I`, `Ctrl+O`, MAKE > OTHER CAD | Move parts to and from Fusion and other CAD programs. Flat faces, holes, cylinders, cones, balls and rounded rims are real surfaces in the file. Threads and twists are saved as small flat pieces, and the program says so. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
 | Sketch fillet | `F` | Set a radius in the panel, then click corners of line shapes to round them. |
@@ -108,7 +108,7 @@ Blue lines can still move, white (dark in the light theme) ones are fully decide
 | Construction planes, axes, points | ribbon, CONSTRUCT | Click what the plane or axis should come from (a face, an edge, a hole, corners), type a distance or angle, OK. It follows the part when that changes. Sketch on a plane, mirror or split the part there, or turn a revolve or pattern round an axis. |
 | Parameters | ribbon, MODIFY | Make named numbers (like `wall = 2`). Type a name or a formula (`wall * 2`, `40/2 + 3`) in any number box; a small **fx** shows it comes from a formula. Change the parameter and everything follows. |
 
-**3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click the view cube faces (top right) to look from that side. Sketches drawn on a face move along when that face moves.
+**3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click a side, an edge or a corner of the view cube (top right) to look from there, or drag the cube to turn the view. Sketches drawn on a face move along when that face moves.
 
 | Other | Key |
 | --- | --- |
