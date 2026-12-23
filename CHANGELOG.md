@@ -4,7 +4,10 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: Delete works on bodies
+## v1.25.1
+
+Delete works on whole bodies.
+Tested automatically on Windows before it was published. Not tried by hand on a real PC yet.
 
 - **Del deletes the body you clicked.** Nothing happened before, and the right-click menu had no **Delete** for an ordinary body. It
   becomes a step in the timeline (*Remove1*), so what was made from the body stays as it is. Ctrl+Z brings the body back, and so does
