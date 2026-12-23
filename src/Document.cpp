@@ -165,7 +165,7 @@ Polygon2 shapeOutline(const Shape& s) {
     }
     case ShapeType::Polyline:
         if (s.spline) return splinePoints(s.pts, shapeClosed(s));
-        if (hasArcs(s)) return expandBulges(s.pts, s.bulges, shapeClosed(s));
+        if (hasArcs(s)) return expandBulges(s.pts, s.bulges, shapeClosed(s), s.link.empty() ? std::vector<int>{} : s.arcPieces);
         if (shapeClosed(s)) return roundCorners(s.pts, s.radius);
         return s.pts;
     }

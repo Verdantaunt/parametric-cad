@@ -24,8 +24,8 @@ Polygon2 roundCorners(const Polygon2& poly, float r);
 // Arcs in a polyline are stored as a "bulge" per segment: tan(sweep / 4).
 // 0 = straight, 1 = half circle, positive = counter-clockwise from start to end.
 bool circleThrough3(Vector2 a, Vector2 b, Vector2 c, Vector2& centre, float& radius);  // false if the points are in a line
-Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge);  // points after a, up to and including b
-Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, bool closed);
+Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge, int pieces = 0);  // points after a, up to and including b (pieces: 0 = 5 degrees each)
+Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, bool closed, const std::vector<int>& pieces = {});
 Vector2  arcEndTangent(Vector2 a, Vector2 b, float bulge);       // direction of travel at b
 float    tangentBulge(Vector2 tangent, Vector2 a, Vector2 b);    // arc leaving a along tangent, ending at b
 // A smooth curve through the points (centripetal Catmull-Rom), as a dense polyline.

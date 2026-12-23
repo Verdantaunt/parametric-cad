@@ -1280,7 +1280,7 @@ void App::panelOperation(Feature* f) {
     bool others = false;  // is there another part it can join or cut?
     int last = 1;
     for (int i = 0; i < m_doc.indexOf(f->id); i++)
-        if (const Feature& o = m_doc.features[i]; o.type != FeatureType::Sketch && o.type != FeatureType::Construct) { others = true; last = std::max(1, o.body); }
+        if (const Feature& o = m_doc.features[i]; o.type != FeatureType::Sketch && o.type != FeatureType::Construct) { others = true; if (!m_hiddenBodies.count(std::max(1, o.body))) last = std::max(1, o.body); }
     const int op = f->cut ? 2 : !others || f->body > maxBody(f->id) ? 0 : 1;
     const int next = panelDrop("Operation", {"New body", "Join", "Cut"}, op);
     if (next != op) {

@@ -5,6 +5,7 @@
 #include "MeshImport.h"
 #include "Motion.h"
 #include "SheetMetal.h"
+#include "PartEdges.h"
 #include "SketchSolver.h"
 #include "raymath.h"
 
@@ -2375,31 +2376,64 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (s.link.empty()) continue;
             std::vector<EdgeRef> now(s.link.size());
             std::vector<std::pair<Vector3, Vector3>> curve;
+            std::vector<PartEdge> arcs(s.link.size());  // the round sides of an outline
+            const bool outline = s.type == ShapeType::Polyline && s.closed;
             bool found = true;
             for (size_t k = 0; k < s.link.size() && found; k++) {
                 found = track.findEdge(s.link[k], among, now[k], curve);
                 if (!found) { lost.push_back(s.link[k]); continue; }
                 s.link[k].a = now[k].a; s.link[k].b = now[k].b; s.link[k].n1 = now[k].n1; s.link[k].n2 = now[k].n2;
+                if (outline && k < s.bulges.size() && std::fabs(s.bulges[k]) > 1e-5f) {
+                    found = arcOf(curve, {now[k].a, now[k].b}, sk.plane.n, arcs[k]);
+                    if (!found) lost.push_back(s.link[k]);
+                }
             }
             if (!found) continue;
             if (s.type == ShapeType::Circle) {
-                con::Circle c;
-                if (!con::circleOf(curve, {now[0].a, now[0].b}, c)) { lost.push_back(s.link[0]); continue; }
+                struct { Vector3 centre; float radius; } c{};
+                if (!circleIn(curve, {now[0].a, now[0].b}, sk.plane.n, c.centre, c.radius)) { lost.push_back(s.link[0]); continue; }
                 to(s.pos, sk.plane.to2D(c.centre));
                 moved = moved || std::fabs(s.diameter - 2 * c.radius) > 1e-5f;
                 s.diameter = 2 * c.radius;
             } else if (s.type == ShapeType::Polyline && !s.closed && s.pts.size() == 2) {
+                PartEdge arc;
+                if (s.bulges.size() && std::fabs(s.bulges[0]) > 1e-5f) {
+                    if (!arcOf(curve, {now[0].a, now[0].b}, sk.plane.n, arc)) { lost.push_back(s.link[0]); continue; }
+                    to(s.pts[0], sk.plane.to2D(arc.from));
+                    to(s.pts[1], sk.plane.to2D(arc.to));
+                    const float bulge = std::tan(arc.turn / 4);
+                    moved = moved || std::fabs(bulge - s.bulges[0]) > 1e-6f;
+                    s.bulges[0] = bulge;
+                    s.arcPieces = {arc.pieces};
+                    continue;
+                }
                 to(s.pts[0], sk.plane.to2D(now[0].a));
                 to(s.pts[1], sk.plane.to2D(now[0].b));
             } else if (s.type == ShapeType::Polyline && s.closed && s.pts.size() == now.size()) {
                 for (size_t k = 0; k < now.size(); k++) {  // each corner is where two sides meet
-                    const EdgeRef &e = now[k], &o = now[(k + now.size() - 1) % now.size()];
+                    const size_t was = (k + now.size() - 1) % now.size();
+                    if (arcs[k].arc || arcs[was].arc) {  // an arc says where its own ends are
+                        const bool mine = arcs[k].arc;
+                        const PartEdge& c = arcs[mine ? k : was];
+                        const bool with = s.bulges[mine ? k : was] > 0;
+                        to(s.pts[k], sk.plane.to2D(mine == with ? c.from : c.to));
+                        continue;
+                    }
+                    const EdgeRef &e = now[k], &o = now[was];
                     Vector2 a = sk.plane.to2D(e.a), d = Vector2Subtract(sk.plane.to2D(e.b), a), b = sk.plane.to2D(o.a), c = Vector2Subtract(sk.plane.to2D(o.b), b);
                     float cross = d.x * c.y - d.y * c.x;
                     if (std::fabs(cross) < 1e-5f * Vector2Length(d) * Vector2Length(c)) continue;
                     float t = ((b.x - a.x) * c.y - (b.y - a.y) * c.x) / cross;
                     to(s.pts[k], Vector2Add(a, Vector2Scale(d, t)));
                 }
+                s.arcPieces.assign(now.size(), 0);
+                for (size_t k = 0; k < now.size(); k++)
+                    if (arcs[k].arc) {
+                        s.arcPieces[k] = arcs[k].pieces;
+                        const float bulge = std::tan(arcs[k].turn / 4) * (s.bulges[k] > 0 ? 1 : -1);
+                        moved = moved || std::fabs(bulge - s.bulges[k]) > 1e-6f;
+                        s.bulges[k] = bulge;
+                    }
             }
         }
         bool holds = true;

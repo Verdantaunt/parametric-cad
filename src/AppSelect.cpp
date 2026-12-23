@@ -393,7 +393,7 @@ void App::runContextPick(int id) {
         break;
     // the view
     case 5030: fitView(); break;
-    case 5031: setStandardView(0); break;
+    case 5031: setStandardView(0, true); break;
     case 5032: m_selBodies.clear(); for (int b : m_build.bodyIds) if (!m_hiddenBodies.count(b)) m_selBodies.insert(b); break;
     case 5035: m_section = !m_section; break;
     case 5036: m_xray = !m_xray; break;

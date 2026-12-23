@@ -144,6 +144,7 @@ struct Shape {
     // Tied to edges of the part (PartEdges.h): the shape lies where they are and can't be moved by hand. A line or circle
     // has one, a closed outline one for each side.
     std::vector<EdgeRef> link;
+    std::vector<int>     arcPieces;  // tied: how many flat pieces the part has in each arc (found again in every build, not saved)
     bool borrowed = false;  // made by snapping to the part: goes away when nothing in the sketch holds on to it
     // Numbers typed as formulas (key -> formula), like "w" -> "width * 2". Re-evaluated on every rebuild.
     std::map<std::string, std::string> exprs;

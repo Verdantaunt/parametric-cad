@@ -140,6 +140,8 @@ private:
     // While a feature's dialog is open the part is shown as it was at that feature, without what comes after it.
     int  buildLimit() const;            // features from this index on are left out (-1 = everything is built)
     int  m_builtUpTo = -1;              // the limit m_build was made with
+    void          tellLost();
+    bool          m_lostWaits = false;  // told when the number being typed is done
     std::set<int> m_lostSeen;           // features whose lost edge or face the user has been told about
     // Before an export: asks first when a step that took too long is missing from the part. Then `again` is called.
     bool missingSteps(std::function<void()> again);
@@ -195,7 +197,8 @@ private:
     struct ViewBack { bool on = false; Vector3 target{0, 0, 0}; float yaw = 0, pitch = 0, distance = 0; float inYaw = 0, inPitch = 0; } m_viewBack;
     void startFeature(FeatureType type);
     void startCopy(FeatureType type);  // pattern / mirror of the selected feature
-    void setStandardView(int which);   // 0 iso, 1 front, 2 top, 3 right
+    static bool copiesAlone(FeatureType t);  // can Pattern and Mirror copy just that step?
+    void setStandardView(int which, bool fit = false);   // 0 iso, 1 front, 2 top, 3 right
     void createFeature(int sketchId, int shapeId);
     void editFeature(int featureId);
     void beginEdit(bool isNew);
@@ -449,6 +452,7 @@ private:
     void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
     int     currentBody() const;
+    int     bodyUnder(const Feature& f) const;
     int     maxBody(int exceptId) const;
     void    panelBody(Feature& f, const char* label, int& value, bool allowAll, bool allowNew);
     bool    editingFaces() const;                // picking open faces for a shell
@@ -614,6 +618,7 @@ private:
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
     PickFilter           seenOnly() const;
+    bool                 edgeInSight(const BuildResult& r, int k, Vector2 mouse) const;
     const std::vector<BodyStats>& stats() const;  // size and weight of the bodies, worked out once per build
     mutable std::vector<BodyStats> m_stats;
     mutable int          m_statsFor = -1;

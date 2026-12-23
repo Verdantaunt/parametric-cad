@@ -72,13 +72,18 @@ Feature App::withPart(const Feature& sk, Vector2 at) const {
             if (s.type == ShapeType::Circle) there = o.type == s.type && same(o.pos, s.pos) && std::fabs(o.diameter - s.diameter) < 1e-3f;
             else for (int i = 0; o.type == s.type && i < segmentCount(o); i++) {
                 Vector2 a = o.pts[i], b = o.pts[(i + 1) % o.pts.size()];
+                const float bend = i < (int)o.bulges.size() ? std::fabs(o.bulges[i]) : 0, mine = s.bulges.empty() ? 0 : std::fabs(s.bulges[0]);
+                if (std::fabs(bend - mine) > 1e-3f) continue;
                 there = there || (same(a, s.pts[0]) && same(b, s.pts[1])) || (same(a, s.pts[1]) && same(b, s.pts[0]));
             }
         }
         if (there) continue;
         float d;
         if (s.type == ShapeType::Circle) d = std::min(Vector2Distance(at, s.pos), std::fabs(Vector2Distance(at, s.pos) - s.diameter / 2));
-        else {
+        else if (edges[k].arc) {
+            const Vector2 c = sk.plane.to2D(edges[k].centre);
+            d = std::min({std::fabs(Vector2Distance(at, c) - edges[k].radius), Vector2Distance(at, c), Vector2Distance(at, s.pts[0]), Vector2Distance(at, s.pts[1])});
+        } else {
             Vector2 ab = Vector2Subtract(s.pts[1], s.pts[0]);
             d = Vector2Distance(at, Vector2Add(s.pts[0], Vector2Scale(ab, Clamp(Vector2DotProduct(Vector2Subtract(at, s.pts[0]), ab) / Vector2DotProduct(ab, ab), 0, 1))));
         }

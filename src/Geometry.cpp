@@ -211,7 +211,7 @@ static Vector2 rotate2(Vector2 v, float ang) {
     return {v.x * c - v.y * s, v.x * s + v.y * c};
 }
 
-Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge) {
+Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge, int pieces) {
     if (std::fabs(bulge) < 1e-5f) return {b};
     float sweep = 4.0f * std::atan(bulge);
     Vector2 c = {b.x - a.x, b.y - a.y};
@@ -221,7 +221,7 @@ Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge) {
     Vector2 left = {-c.y / len, c.x / len};
     float d = (len / 2) / std::tan(sweep / 2);
     Vector2 center = {mid.x + left.x * d, mid.y + left.y * d};
-    int n = std::max(2, (int)std::ceil(std::fabs(sweep) / (2 * PI) * 72));
+    int n = pieces > 0 ? pieces : std::max(2, (int)std::ceil(std::fabs(sweep) / (2 * PI) * 72));
     Polygon2 out;
     Vector2 r0 = {a.x - center.x, a.y - center.y};
     for (int k = 1; k < n; k++) {
@@ -232,7 +232,7 @@ Polygon2 arcPoints(Vector2 a, Vector2 b, float bulge) {
     return out;
 }
 
-Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, bool closed) {
+Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, bool closed, const std::vector<int>& pieces) {
     if (pts.empty()) return pts;
     bool any = false;
     for (float b : bulges) if (std::fabs(b) > 1e-5f) any = true;
@@ -241,7 +241,7 @@ Polygon2 expandBulges(const Polygon2& pts, const std::vector<float>& bulges, boo
     size_t segs = closed ? pts.size() : pts.size() - 1;
     for (size_t i = 0; i < segs; i++) {
         float b = i < bulges.size() ? bulges[i] : 0.0f;
-        Polygon2 seg = arcPoints(pts[i], pts[(i + 1) % pts.size()], b);
+        Polygon2 seg = arcPoints(pts[i], pts[(i + 1) % pts.size()], b, i < pieces.size() ? pieces[i] : 0);
         out.insert(out.end(), seg.begin(), seg.end());
     }
     if (closed) out.pop_back();  // the last point is the first again
