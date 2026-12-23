@@ -4,7 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: Hole, Box and Move like in Fusion
+## v1.23.0
+
+Holes, boxes and moving parts now work like in Fusion, with arrows to drag and numbers to type right where you work. New construction
+planes, axes and points follow the part, and the program is the right size on screens where Windows is scaled up.
+Tested on Windows before it was published.
+
+### Hole, Box and Move like in Fusion
 
 - **Hole** (`H`): click the face, and the hole is there, in red, before you say OK. Click one or two edges to measure from and type the
   distances, or drag the white dot. Drag the arrow for the depth. The drawing in the window shows the hole cut in half, and you type
@@ -20,7 +26,7 @@ so **add a section here before releasing a new version**.
 - **`Tab` goes to the next number** in every tool's window, `Shift+Tab` to the one before.
 - **Undo while one of these windows is open** takes back the last step in it and leaves the window open. Cancel on a new box or other ready-made part removes it.
 
-## Unreleased: fixes from a test on Windows
+### Fixes from a test on Windows
 
 - **Quick clicks and key presses always count.** A tap on the touchpad, or a click while the program was busy drawing, could
   get lost. Now every one is handled, in the right order and where the mouse was.
@@ -35,7 +41,7 @@ so **add a section here before releasing a new version**.
 - **Edges of the part are smooth, even lines.** Round ones looked dashed.
 - The file type in the Open window is no longer cut off, and the home screen doesn't show the same models twice.
 
-## Unreleased: construction planes, axes and points
+### Construction planes, axes and points
 
 - **New CONSTRUCT group on the SOLID tab**, the same tools as in Fusion:
   - *Planes:* at a distance from a face or another plane, at an angle through an edge, touching a round face, halfway between
