@@ -6,5 +6,6 @@ out/
 CMakeSettings.json
 *.user
 build-win/
+build-github/
 # Python
 __pycache__/
