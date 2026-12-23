@@ -406,11 +406,13 @@ private:
     int            panelIcons(const char* label, int tipId, const std::vector<ui::Icon>& icons, const std::vector<std::pair<const char*, const char*>>& tips, int value);
     bool           panelCheck(const char* label, bool& value);
     void           startHole();
-    bool           holeSpot(const Feature& f, Vector3& at, Vector3& dir, SketchPlane& p, float* circle = nullptr) const;
+    bool           holeSpot(const Feature& f, Vector3& at, Vector3& dir, SketchPlane& p, float* circle = nullptr, int which = -1) const;  // -1: the one that is picked
     void           dropHoleSketch(Feature& f);         // f is not where it was afterwards: find it again
     void           holeOnFace(int tri, Vector3 point);
     void           holeOnCircle(int sketchId, int shapeId);
     void           holeTo(Vector2 to);
+    void           addHole(Vector2 at);
+    void           dropHole(int k);                    // one of several
     void           holeEdgePick(int seg);
     float          holeReach(const Feature& f, Vector3 at, Vector3 dir) const;
     const std::vector<PartMesh>& beforeParts() const;  // m_edgeBuild, ready to draw
@@ -431,6 +433,8 @@ private:
     int            m_toolSlot = -1;        // the selection that takes the clicks. Hole: 0 face, 1 and 2 edges. Shape: 0 its place. Move: 2 the pivot
     int            m_toolActive = 0;       // move: the number that is shown beside its arrow or ring
     bool           m_holeCircle = false;   // the hole goes at a circle in a sketch
+    bool           m_holeMany = false;     // a click on the face adds a hole
+    int            m_holeActive = 0;       // of several: the one the distances and the arrow belong to
     bool           m_moveCleared = false;  // no body is picked (the feature still has the ones from before)
     int            m_moveType = 0;         // 0 free, 1 shift, 2 turn, 3 point to point
     bool           m_moreOpen = false;     // the rest of a basic shape's dialog is folded out
@@ -438,7 +442,7 @@ private:
     std::vector<FacePoint> m_toolSpots;    // corners, middles and holes of the face under the mouse
     std::vector<int> m_toolSpotTris, m_toolFace, m_holeFace;
     int            m_toolSpot = -1, m_toolSpotBuild = -1, m_toolFaceOf = -1, m_toolFaceBuild = -1, m_holeFaceBuild = -1, m_holeReachBuild = -1;
-    float          m_holeReach = 0;
+    std::vector<float> m_holeReach;       // how far each hole goes, when it goes through
     std::vector<std::pair<int, Rectangle>> m_dimBoxes;  // the green numbers of a hole
     mutable std::vector<PartMesh> m_beforeParts;
     std::vector<std::pair<int, float*>> m_numbersShown;  // the numbers of the dialog in order, for Tab
