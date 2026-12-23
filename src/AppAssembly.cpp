@@ -172,7 +172,7 @@ void App::insertMenu() {
         if (m_menuItems.size() >= room) break;
         addAction(Icon::Component, fit(m.name, 230, 13), [this, p = m.path] { insertFromLibrary(p); }, true, m.project == project ? "" : fit(m.project, 110, 13));
     }
-    addAction(Icon::Open, "From a file...", [this] { insertComponent(""); });
+    addAction(Icon::Open, "From a file...", [this] { importFile(); });
     addAction(Icon::Data, "Show the data panel, to drag from", [this] { if (!m_dataOpen) toggleDataPanel(); }, !m_dataOpen, "", false, "It is showing already: drag a model from it into the view.");
     openActions(GetMousePosition().x - 20, (float)kToolbarH);
 }

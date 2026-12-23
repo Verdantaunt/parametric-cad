@@ -216,6 +216,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--variant") && i + 1 < argc) m_scriptVariant = std::atoi(argv[++i]) - 1;  // tests
         else if (!std::strcmp(argv[i], "--component") && i + 1 < argc) m_scriptComponent = argv[++i];  // tests: insert a design
+        else if (!std::strcmp(argv[i], "--import") && i + 1 < argc) m_scriptImport = argv[++i];
         else if (!std::strcmp(argv[i], "--svg") && i + 1 < argc) m_scriptSvg = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) m_scriptTrace = argv[++i];
         else if (!std::strcmp(argv[i], "--canvas") && i + 1 < argc) m_scriptCanvas = argv[++i];
@@ -396,6 +397,10 @@ void App::run() {
         if (!m_scriptMesh.empty() && m_frame == 1) {  // testing: import a mesh as a body
             startImport(m_scriptMesh);
             m_scriptMesh.clear();
+        }
+        if (!m_scriptImport.empty() && m_frame == 1) {  // testing: any file, as from the Import button
+            importFile(m_scriptImport);
+            m_scriptImport.clear();
         }
         if (!m_scriptSvg.empty() && m_frame == 1) {  // testing: import into a new sketch on the Top plane
             createSketch(topPlane(), "Top");
@@ -1472,6 +1477,7 @@ void App::exportPrintLayout(const std::string& given) {
 // ---------------------------------------------------------------------------
 void App::enterModel() {
     sketchCancel();
+    m_sketchImport.clear();
     m_mode = Mode::Model;
     m_sketchId = m_featureId = -1;
     m_selectedShape = -1;
@@ -1556,6 +1562,8 @@ void App::startSketch() {
 }
 
 void App::createSketch(const SketchPlane& plane, const std::string& planeName, int conId) {
+    const std::string drawing = std::move(m_sketchImport);  // (editSketch forgets it)
+    m_sketchImport.clear();
     beginChange();
     Feature f;
     f.id        = m_doc.nextId++;
@@ -1569,6 +1577,7 @@ void App::createSketch(const SketchPlane& plane, const std::string& planeName, i
     editSketch(f.id);
     lookAt(plane);
     m_tool = SketchTool::Rect;
+    if (!drawing.empty()) importSvg(drawing);
 }
 
 void App::editSketch(int id) {
@@ -2109,6 +2118,37 @@ void App::startSplitScale(FeatureType type) {
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     focusMainField(f);
+}
+
+static std::string endingOf(const std::string& path) {
+    size_t dot = path.find_last_of("./\\");
+    return dot == std::string::npos || path[dot] != '.' ? "" : lib::lower(path.substr(dot));
+}
+
+bool App::canImport(const std::string& path) {
+    const std::string e = endingOf(path);
+    for (const char* known : {".stl", ".obj", ".step", ".stp", ".svg", ".dxf", ".pcad"}) if (e == known) return true;
+    return false;
+}
+
+// The Import button (Ctrl+I), and files dropped on the open design: the kind of file decides what happens to it.
+void App::importFile(const std::string& given) {
+    std::string path = given.empty() ? openFileDialog("All files it can import", "stl;*.obj;*.step;*.stp;*.svg;*.dxf;*.pcad") : given;
+    if (path.empty()) return;
+    if (!canImport(path)) { message("Can't import " + lib::fileName(path) + ". It can be STL, OBJ, STEP, SVG, DXF or a design (.pcad)"); return; }
+    const std::string e = endingOf(path);
+    if (e == ".pcad") { insertComponent(path); return; }
+    if (e != ".svg" && e != ".dxf") { startImport(path); return; }  // (hands STEP files on)
+    if (m_mode == Mode::Sketch) { importSvg(path); return; }
+    // A drawing needs a sketch to lie in. Look at the file first, so a bad one doesn't leave an empty sketch behind.
+    std::string data, error;
+    if (!lib::readFile(path, data)) { message("Could not open " + path); return; }
+    std::vector<Shape> shapes;
+    std::vector<SvgLoop> loops;
+    if (!(e == ".dxf" ? readDxf(data, shapes, error) : readSvg(data, loops, error))) { message(error); return; }
+    startSketch();
+    if (m_mode == Mode::Sketch) importSvg(path);  // a construction plane was selected: the sketch is there already
+    else m_sketchImport = path;                   // the click on a plane or face makes it
 }
 
 // Insert an STL or OBJ mesh as a body (a new one when the part already has material).
@@ -4091,6 +4131,7 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_N)) newDocument();
         if (IsKeyPressed(KEY_P)) toggleDataPanel();
         if (IsKeyPressed(KEY_E)) openExportDialog(0);
+        if (IsKeyPressed(KEY_I) && !m_drawingWs && !m_renderWs) importFile();
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Model) runContextPick(5032);
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Sketch) runContextPick(5047);
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_C)) copyShape();

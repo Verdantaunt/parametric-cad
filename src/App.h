@@ -297,6 +297,8 @@ private:
     void    startBodyShell();
     void    startMove();
     void    startCombine();
+    void    importFile(const std::string& given = "");   // any kind of file the program can read, into the open design
+    static bool canImport(const std::string& path);
     void    startImport(const std::string& given = "");
     // STEP files (AppStep.cpp)
     void    startStep(const std::string& given = "");  // into the open design
@@ -476,6 +478,7 @@ private:
     std::string           m_scriptComponent;  // --component: insert this design at start
     int                   m_scriptVariant = -1;  // --variant N: switch to variant N at start (tests)
     int                   m_lastVariant = -1;    // the variant picked last (for "Update")
+    std::string           m_scriptImport;  // --import: any file, as from the Import button
     std::string           m_scriptSvg;  // --svg: import this into a new sketch at start
     std::string           m_scriptTrace;  // --trace: trace this picture into a new sketch at start
     std::string           m_scriptCanvas;  // --canvas: put this picture on a new sketch at start
@@ -552,6 +555,7 @@ private:
     SketchPlane m_hoverFacePlane;
     int         m_hoverFaceAttach = -1, m_hoverFaceCap = 1;
     Vector3     m_hoverFacePoint{0, 0, 0};
+    std::string m_sketchImport;          // PickPlane: this SVG or DXF goes into the new sketch
     int         m_replaceSketch = -1;    // PickPlane: this sketch gets a new plane or face (no new sketch)...
     int         m_replaceRollback = -1;  // ...with the timeline rolled back to it meanwhile; where the marker was
 
