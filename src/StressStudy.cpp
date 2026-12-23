@@ -96,6 +96,13 @@ Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, St
         for (StressFace& f : faces) {
             int seed = findFace(tris, first, end, f);
             list.push_back(seed < 0 ? std::vector<int>{} : fea::smoothFace(tris, first, end, seed));
+            if (seed >= 0 && f.spot > 0) {
+                if (out.all.empty()) out.all = tris;
+                std::vector<Triangle3> place = spotOn(tris, list.back(), f.p, f.n, f.spot);
+                list.back().clear();
+                for (const Triangle3& t : place) { list.back().push_back((int)out.all.size()); out.all.push_back(t); }
+                if (place.empty()) seed = -1;
+            }
             if (seed < 0 && !out.lost) { out.lost = true; out.firstLost = name; }
         }
         return list;
@@ -103,6 +110,46 @@ Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, St
     for (size_t i = 0; i < s.holds.size(); i++) out.holds.push_back(look(s.holds[i].faces, holdName(s, (int)i)));
     for (size_t i = 0; i < s.loads.size(); i++) out.loads.push_back(look(s.loads[i].faces, loadName(s, (int)i)));
     return out;
+}
+
+std::vector<Triangle3> spotOn(const std::vector<Triangle3>& tris, const std::vector<int>& face, Vector3 p, Vector3 n, float wide) {
+    std::vector<Triangle3> out;
+    const float r = wide / 2;
+    const int sides = 24;
+    const Vector3 u = Vector3Normalize(Vector3Perpendicular(n)), v = Vector3CrossProduct(n, u);
+    std::vector<Vector3> poly, next;
+    for (int k : face) {
+        const Triangle3& t = tris[k];
+        if (Vector3DotProduct(t.normal, n) < 0.2f || fea::pointTriangle(p, t) > r) continue;  // (round the back of a shaft)
+        poly = {t.a, t.b, t.c};
+        for (int s = 0; s < sides && poly.size() > 2; s++) {  // cut by each side of a 24-sided prism
+            const float a = 2 * PI * s / sides;
+            const Vector3 way = Vector3Add(Vector3Scale(u, std::cos(a)), Vector3Scale(v, std::sin(a)));
+            next.clear();
+            for (size_t i = 0; i < poly.size(); i++) {
+                const Vector3 q0 = poly[i], q1 = poly[(i + 1) % poly.size()];
+                const float d0 = Vector3DotProduct(Vector3Subtract(q0, p), way) - r, d1 = Vector3DotProduct(Vector3Subtract(q1, p), way) - r;
+                if (d0 <= 0) next.push_back(q0);
+                if ((d0 <= 0) != (d1 <= 0)) next.push_back(Vector3Lerp(q0, q1, d0 / (d0 - d1)));
+            }
+            poly.swap(next);
+        }
+        for (size_t i = 2; i < poly.size(); i++) out.push_back({poly[0], poly[i - 1], poly[i], t.normal});
+    }
+    return out;
+}
+
+bool putOnFace(const std::vector<Triangle3>& tris, size_t first, size_t end, StressFace& f, Vector3 to) {
+    StressFace old = f;
+    const int seed = findFace(tris, first, end, old);
+    if (seed < 0) return false;
+    float best = 1e30f;
+    for (int k : fea::smoothFace(tris, first, end, seed)) {
+        const Vector3 q = fea::closestOnTriangle(to, tris[k]);
+        const float d = Vector3Distance(q, to);
+        if (d < best) { best = d; f.p = q; f.n = tris[k].normal; }
+    }
+    return true;
 }
 
 std::vector<int> allTris(const std::vector<std::vector<int>>& faces) {
@@ -161,8 +208,10 @@ Vector3 layerDir(int layers) {
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end) {
     fea::Setup out;
     out.tris.assign(tris.begin() + first, tris.begin() + end);
+    const int whole = (int)tris.size();
+    if (!found.all.empty()) out.spots.assign(found.all.begin() + whole, found.all.end());
     auto local = [&](std::vector<int> list) {
-        for (int& k : list) k -= (int)first;
+        for (int& k : list) k = k < whole ? k - (int)first : k - whole + (int)(end - first);
         return list;
     };
     for (size_t i = 0; i < s.holds.size(); i++) out.supports.push_back({local(allTris(found.holds[i])), s.holds[i].kind == 1});
@@ -171,10 +220,15 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
         fea::Load l;
         std::vector<int> face = allTris(found.loads[i]);
         l.kind = s.loads[i].kind == 1 ? fea::LoadKind::Pressure : s.loads[i].kind == 2 ? fea::LoadKind::Twist : fea::LoadKind::Force;
-        l.dir = forceDir(tris, face, s.loads[i]);
+        l.dir = forceDir(found.from(tris), face, s.loads[i]);
         l.tris = local(face);
         l.amount = size[i];
         l.name = loadName(s, (int)i);
+        if (const auto& f = s.loads[i].faces; f.size() == 1 && f[0].spot > 0) {  // round a point: straight out of the part
+            l.ownAxis = true;
+            l.axisAt = f[0].p;
+            l.axisDir = f[0].n;
+        }
         out.loads.push_back(l);
     }
     if (s.weight) {
@@ -214,9 +268,17 @@ std::string factorText(float safety) {
     return b;
 }
 
-static std::string facesText(size_t n) { return std::to_string(n) + (n == 1 ? " face" : " faces"); }
+std::string facesText(const std::vector<StressFace>& faces) {
+    size_t points = 0;
+    for (const StressFace& f : faces) points += f.spot > 0;
+    const size_t n = faces.size() - points;
+    std::string out;
+    if (n || !points) out = std::to_string(n) + (n == 1 ? " face" : " faces");
+    if (points) out += (n ? " + " : "") + std::to_string(points) + (points == 1 ? " point" : " points");
+    return out;
+}
 std::string holdText(const StressStudy& s, int i) {
-    return holdName(s, i) + ": " + (s.holds[i].kind ? "slides along " : "fixed, ") + facesText(s.holds[i].faces.size());
+    return holdName(s, i) + ": " + (s.holds[i].kind ? "slides along " : "fixed, ") + facesText(s.holds[i].faces);
 }
 std::string loadText(const StressStudy& s, int i) {
     const StressLoad& l = s.loads[i];
@@ -224,7 +286,7 @@ std::string loadText(const StressStudy& s, int i) {
     std::snprintf(own, sizeof own, "along (%.3g, %.3g, %.3g)", l.way.x, l.way.y, l.way.z);
     std::string dir = l.kind == 0 && l.dir == 8 ? own : l.kind == 2 ? (l.dir ? "counter-clockwise" : "clockwise") : dirName(l.kind, l.dir);
     if (dir[0] >= 'A' && dir[0] <= 'Z') dir[0] = (char)(dir[0] - 'A' + 'a');
-    return loadName(s, i) + ": " + plain(l.amount) + " " + unitName(l.kind) + ", " + dir + ", " + facesText(l.faces.size());
+    return loadName(s, i) + ": " + plain(l.amount) + " " + unitName(l.kind) + ", " + dir + ", " + facesText(l.faces);
 }
 
 // ---------------------------------------------------------------------------
@@ -661,6 +723,11 @@ std::string reportPdf(const Report& r, const StressStudy& s, const fea::Result& 
         std::string say = h.byLayers ? "The layers let go first here. Print the part so that the pull runs along the layers, or make it thicker here."
                                      : "The plastic itself gives way first here. A rounded inside corner or more material here helps the most.";
         if (byHold) say += " It is right beside a held face, where the numbers are least certain.";
+        bool byPoint = false;
+        auto close = [&](const std::vector<StressFace>& faces) { for (const StressFace& f : faces) byPoint |= f.spot > 0 && Vector3Distance(f.p, h.at) < f.spot / 2 + res.h * 2; };
+        for (const StressHold& q : s.holds) close(q.faces);
+        for (const StressLoad& q : s.loads) close(q.faces);
+        if (byPoint) say += " It is right at a point you picked: the stress there depends a lot on how wide that point is.";
         b.words(say, R2, kHalf, kSmall, kGrey);
         b.y = std::max(b.y, top + tall) + 6;
     }

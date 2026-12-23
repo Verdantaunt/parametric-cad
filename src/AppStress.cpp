@@ -28,6 +28,7 @@ const Color kLoadTint  = {236, 140, 40, 160};
 const Color kForce     = {236, 120, 30, 255};
 constexpr int kMostHolds = 6, kMostLoads = 8;  // one number field per load: ids 971-978
 constexpr int kMostPoints = 8;
+bool onePoint(const std::vector<StressFace>& faces) { return faces.size() == 1 && faces[0].spot > 0; }
 
 void txt(const std::string& s, float x, float y, int size, Color c, Weight w = Weight::Regular) {
     ui::text(s, x, y + 1, size >= 16 ? size - 3 : size - 1, c, w);
@@ -95,7 +96,7 @@ void App::stressFindFaces() {
         auto add = [&](const std::vector<StressFace>& faces) {
             char b[96];
             for (const StressFace& f : faces) {
-                std::snprintf(b, sizeof b, ";%.4f,%.4f,%.4f,%.3f,%.3f,%.3f", f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z);
+                std::snprintf(b, sizeof b, ";%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%.3f", f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z, f.spot);
                 key += b;
             }
             key += "|";
@@ -158,15 +159,16 @@ void App::stressClick() {
         m_stressItem = 0;
         next.body = body;
     }
-    const bool hold = m_stressPick == 1;
+    const bool hold = m_stressPick == 1, point = m_stressSpot;
     int item = m_stressItem;
     const Triangle3& t = m_build.tris[tri];
     StressFace face = {Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3), t.normal};
+    if (point) { face.p = m_stressHoverAt; face.spot = m_stressSpotWide; }
 
     // takes the clicked face out of one item; true if it was there
     auto takeOut = [&](std::vector<StressFace>& faces, std::vector<std::vector<int>>& tris) {
         for (size_t i = 0; i < faces.size(); i++)
-            if (has(tris[i], tri)) { faces.erase(faces.begin() + i); tris.erase(tris.begin() + i); return true; }
+            if (point ? faces[i].spot > 0 && Vector2Distance(ui::toScreen(faces[i].p, m_orbit.camera()), GetMousePosition()) < 9 : has(tris[i], tri)) { faces.erase(faces.begin() + i); tris.erase(tris.begin() + i); return true; }
         return false;
     };
     // ... out of every item of a list but `keep`; items with nothing left go
@@ -195,11 +197,13 @@ void App::stressClick() {
     int none = -1;
     bool isNew;
     if (hold) {
-        takeOutAll(next.loads, found.loads, none);  // a face that is held can't be pushed
-        takeOutAll(next.holds, found.holds, item);
+        if (!point) {
+            takeOutAll(next.loads, found.loads, none);  // a face that is held can't be pushed
+            takeOutAll(next.holds, found.holds, item);
+        }
         isNew = add(next.holds, found.holds, StressHold{});
     } else {
-        takeOutAll(next.holds, found.holds, none);
+        if (!point) takeOutAll(next.holds, found.holds, none);
         StressLoad fresh;
         fresh.kind = m_stressNewKind;
         fresh.amount = study::startAmount(m_stressNewKind);
@@ -347,6 +351,24 @@ void App::drawStressPanel() {
         else if (!has(m_stressHoverFace, hover) && bodyRange(m_build, bodyOfTri(m_build, hover), f, e))
             m_stressHoverFace = fea::smoothFace(m_build.tris, f, e, hover);
     }
+    m_stressSnap = "";
+    if (hover >= 0 && (m_stressPick == 3 || m_stressSpot)) {  // points jump to corners and the middle of the face
+        const Vector2 mouse = GetMousePosition();
+        float close = 8;
+        auto to = [&](Vector3 p, const char* name) {
+            const float d = Vector2Distance(ui::toScreen(p, m_orbit.camera()), mouse);
+            if (d < close) { close = d; m_stressHoverAt = p; m_stressSnap = name; }
+        };
+        for (size_t v = 0; v < m_build.vertices.size(); v++) {
+            const Vector3 p = m_build.vertices[v];
+            if (Vector2Distance(ui::toScreen(p, m_orbit.camera()), mouse) >= close) continue;
+            for (int k : m_stressHoverFace)
+                if (fea::pointTriangle(p, m_build.tris[k]) < 1e-3f) { to(p, "corner"); break; }
+        }
+        const Vector3 middle = study::faceMiddle(m_build.tris, m_stressHoverFace);
+        for (int k : m_stressHoverFace)
+            if (fea::pointTriangle(middle, m_build.tris[k]) < 1e-3f) { to(middle, "middle"); break; }
+    }
 
     // ---- layout ----
     const float w = 400, rowH = 28;
@@ -354,7 +376,8 @@ void App::drawStressPanel() {
     const bool plastic = fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].layer > 0;
     const float rest = 38 + 30 + 30 + 32 + (plastic ? 32 : 0) + 34 + (solved ? 198 : 0);  // all but the rows of the lists
     int rows = (int)std::max<size_t>(1, st.holds.size()) + (int)std::max<size_t>(1, st.loads.size());
-    for (const StressLoad& l : st.loads) rows += l.kind == 0 && l.dir == 8;  // its direction has a row of its own
+    for (const StressLoad& l : st.loads) rows += (l.kind == 0 && l.dir == 8) + onePoint(l.faces);  // its direction and place have rows of their own
+    for (const StressHold& h : st.holds) rows += onePoint(h.faces);
     float x = floatRight() - w, y = cube.y + cube.height + 10;
     if (ui::screenH() - kStatusH - 8 - y < rest + std::min(rows, 4) * rowH + 18) {  // a low window: beside the view cube
         x = cube.x - w - 10;
@@ -393,16 +416,46 @@ void App::drawStressPanel() {
     auto visible = [&] { int n = at++; return n >= m_stressScroll && n < m_stressScroll + fit; };
 
     // one row: colour, name, faces button, what is special, x
-    auto itemRow = [&](int which, int i, const std::string& name, size_t faces, bool lost, Color tint) {
+    auto itemRow = [&](int which, int i, const std::string& name, const std::vector<StressFace>& places, bool lost, Color tint) {
+        const size_t faces = places.size();
         const bool picking = m_stressPick == which && m_stressItem == i;
         if (picking) DrawRectangleRec({x + 1, ly - 2, w - 2, rowH}, Fade(col::accent, 0.18f));
         DrawRectangle((int)lx, (int)ly + 7, 10, 10, Color{tint.r, tint.g, tint.b, 255});
         txt(name, lx + 16, ly + 3, 15, lost ? col::error : col::text);
-        std::string label = picking ? (faces ? "Done" : "Click...") : lost ? "Lost" : std::to_string(faces) + (faces == 1 ? " face" : " faces");
+        std::string label = picking ? (faces ? "Done" : "Click...") : lost ? "Lost" : study::facesText(places).size() > 9 ? std::to_string(faces) + " places" : study::facesText(places);
         Rectangle b = {lx + 92, ly, 62, 24};
         if (button(b, label.c_str(), picking, edit)) { if (picking) m_stressPick = 0; else stressPick(which, i); }
         tip(1901, b, lost ? "This face is gone" : "Faces", lost ? "The part changed and the face could not be found again.\nClick here, then click the face to use instead."
                                                                : "Click here, then click faces in the view to add them\nor take them away.");
+    };
+    // where a single point is, and how wide
+    auto pointRow = [&](std::vector<StressFace>& mine, std::vector<StressFace>& copy, int id) {
+        if (!onePoint(mine) || !visible()) return;
+        static const char* axis[] = {"X", "Y", "Z"};
+        txt("at", lx + 16, ly + 4, 14, col::subtle);
+        for (int k = 0; k < 4; k++) {
+            Rectangle f = {k < 3 ? lx + 50 + k * 78.0f : lx + 312, ly, k < 3 ? 56.0f : 40.0f, 24};
+            txt(k < 3 ? axis[k] : "Wide", f.x - (k < 3 ? 13 : 32), ly + 4, 14, col::subtle);
+            float v = k == 0 ? mine[0].p.x : k == 1 ? mine[0].p.y : k == 2 ? mine[0].p.z : mine[0].spot;
+            if (edit && !changed) {
+                if (numberField(id + k, f, v)) {
+                    if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                    m_dirty = true;
+                    if (k == 3) mine[0].spot = std::clamp(v, 0.1f, 1e4f);
+                    else {
+                        Vector3 to = mine[0].p;
+                        (k == 0 ? to.x : k == 1 ? to.y : to.z) = v;
+                        study::putOnFace(m_build.tris, first, end, mine[0], to);
+                    }
+                    copy = mine;
+                }
+                m_hasPendingExpr = false;
+            } else txt(study::num3(v), f.x + 7, ly + 4, 15, col::text);
+            tip(1930, f, k < 3 ? "Where the point is" : "How wide", k < 3 ? "In mm, Y is up. It stays on the face you clicked:\noutside it, the closest place on the face is used."
+                                                                    : "The point is a small round place, like a fingertip or a\nscrew head. A smaller one gives higher stress right there.");
+        }
+        txt("mm", lx + 356, ly + 4, 14, col::subtle);
+        ly += rowH;
     };
     auto removeButton = [&] { return button({x + w - 28, ly, 20, 24}, "x", false, edit); };
     auto header = [&](const char* name) { txt(name, lx, ly + 4, 14, col::subtle, Weight::Bold); };
@@ -417,15 +470,15 @@ void App::drawStressPanel() {
     header("HELD");
     Rectangle plus = {x + w - 70, ly, 62, 24};
     if (button(plus, "+ Held", m_stressPick == 1 && m_stressItem == (int)st.holds.size(), edit && (int)st.holds.size() < kMostHolds)) stressPick(1, (int)st.holds.size());
-    tip(1902, plus, "Held face", "Click a face that is bolted, glued or clamped.");
+    tip(1902, plus, "Held face", "Click a face or a point that is bolted, glued or clamped.");
     ly += 30;
-    if (st.holds.empty()) empty(1, m_stressPick == 1 ? "Click a face that is bolted or glued down" : "Nothing is held yet");
+    if (st.holds.empty()) empty(1, m_stressPick == 1 ? "Click where it is bolted or glued down" : "Nothing is held yet");
     for (int i = 0; i < (int)st.holds.size(); i++) {
         if (!visible()) continue;
         const StressHold& hd = st.holds[i];
         bool lost = false;
         for (const auto& f : m_stressFound.holds[i]) lost |= f.empty();
-        itemRow(1, i, study::holdName(st, i), hd.faces.size(), lost, hd.kind ? kSlideTint : kFixedTint);
+        itemRow(1, i, study::holdName(st, i), hd.faces, lost, hd.kind ? kSlideTint : kFixedTint);
         for (int k = 0; k < 2; k++) {
             Rectangle b = {lx + 160 + k * 60.0f, ly, 58, 24};
             if (button(b, k ? "Slides" : "Fixed", hd.kind == k, edit) && hd.kind != k) { next.holds[i].kind = k; changed = true; }
@@ -434,6 +487,7 @@ void App::drawStressPanel() {
         }
         if (removeButton()) { next.holds.erase(next.holds.begin() + i); changed = true; }
         ly += rowH;
+        if (!changed) pointRow(st.holds[i].faces, next.holds[i].faces, 2360 + i * 4);
     }
 
     header("LOADS");
@@ -453,13 +507,13 @@ void App::drawStressPanel() {
         tip(1906 + k, b, plusName[k] + 2, plusTip[k]);
     }
     ly += 30;
-    if (st.loads.empty()) empty(2, m_stressPick == 2 ? "Click the face it works on" : st.weight ? "Only its own weight" : "Nothing pushes yet");
+    if (st.loads.empty()) empty(2, m_stressPick == 2 ? "Click where it works" : st.weight ? "Only its own weight" : "Nothing pushes yet");
     for (int i = 0; i < (int)st.loads.size(); i++) {
         if (!visible()) continue;
         const StressLoad& ld = st.loads[i];
         bool lost = false;
         for (const auto& f : m_stressFound.loads[i]) lost |= f.empty();
-        itemRow(2, i, study::loadName(st, i), ld.faces.size(), lost, kLoadTint);
+        itemRow(2, i, study::loadName(st, i), ld.faces, lost, kLoadTint);
         Rectangle nf = {lx + 160, ly, 66, 24};
         if (edit) {
             float v = ld.amount;
@@ -485,6 +539,7 @@ void App::drawStressPanel() {
                                  : ld.kind == 1 ? "Pressing in or sucking out." : "Seen from outside the face.");
         if (removeButton()) { next.loads.erase(next.loads.begin() + i); changed = true; }
         ly += rowH;
+        if (!changed) pointRow(st.loads[i].faces, next.loads[i].faces, 2384 + i * 4);
         if (ld.kind != 0 || ld.dir != 8 || !visible()) continue;
         txt("points along", lx + 16, ly + 4, 14, col::subtle);
         float* part[3] = {&st.loads[i].way.x, &st.loads[i].way.y, &st.loads[i].way.z};
@@ -582,7 +637,23 @@ void App::drawStressPanel() {
 
     // status line: what to do now, how far it is, or which view
     if (m_stressPick) {
-        txt(m_stressPick == 3 ? "Click points on the part, or a point to remove it.  Esc: done" : m_stressPick == 1 ? "Click the faces that are held.  Esc: done" : "Click the faces it works on.  Esc: done", lx, ly + 4, 14, col::text);
+        if (m_stressPick == 3) txt("Click points on the part, or a point to remove it.  Esc: done", lx, ly + 4, 14, col::text);
+        else {  // the whole face, or a point on it
+            for (int k = 0; k < 2; k++) {
+                Rectangle b = {lx + (k ? 89.0f : 0.0f), ly, k ? 60.0f : 86.0f, 24};
+                if (button(b, k ? "Point" : "Whole face", m_stressSpot == (k == 1))) m_stressSpot = k == 1;
+                tip(1931 + k, b, k ? "Point" : "Whole face", k ? "Only a small round place where you click. It jumps to\ncorners and to the middle of a face."
+                                                             : "Everything up to the edges of the face.");
+            }
+            if (m_stressSpot) {
+                Rectangle f = {lx + 192, ly, 40, 24};
+                txt("Wide", lx + 160, ly + 4, 14, col::subtle);
+                if (numberField(2416, f, m_stressSpotWide)) m_stressSpotWide = std::clamp(m_stressSpotWide, 0.1f, 1e4f);
+                m_hasPendingExpr = false;
+                txt("mm", lx + 236, ly + 4, 14, col::subtle);
+            }
+            txt(m_stressPick == 1 ? "Click what is held" : "Click where it works", lx + 262 - (m_stressSpot ? 0 : 100), ly + 4, 14, col::text);
+        }
     } else if (m_stressJob) {
         float pr = std::clamp(m_stressJob->progress.load(), 0.0f, 1.0f);
         DrawRectangleRec({lx, ly + 2, w - 90, 8}, col::border);
@@ -641,11 +712,11 @@ void App::drawStressPanel() {
         }
         tip(1927, tb, "Cut open", "Look inside, through the weakest spot.\nMove the cut with the bar at the bottom.");
         tb = {lx + 249, ly, 128, 24};
-        if (button(tb, m_stressPick == 3 ? "Done" : "+ Point", m_stressPick == 3, edit)) {
+        if (button(tb, m_stressPick == 3 ? "Done" : "Read a point", m_stressPick == 3, edit)) {
             if (m_stressPick == 3) m_stressPick = 0;
             else { stressPick(3, 0); if (m_stressView == 0) m_stressView = 1; }
         }
-        tip(1928, tb, "Point", "Click places on the part to read the answer there.\nThe points are saved and come in the report.");
+        tip(1928, tb, "Read a point", "Click places on the part to read the answer there.\nThe points are saved and come in the report.");
         ly += 30;
         Color sfc = verdictColor(R.safety);
         txt("Safety factor", lx, ly + 3, 15, col::text);
@@ -721,6 +792,11 @@ void App::drawStressPanel() {
 // Names in the 3D view: the weakest spots on the colour map, or each load in the setup view.
 void App::drawStressLabels() {
     const StressStudy& st = m_doc.stress;
+    if (m_stressHover >= 0 && (m_stressPick == 3 || (m_stressPick && m_stressSpot))) {  // the point under the mouse
+        const Vector2 sp = ui::toScreen(m_stressHoverAt, m_orbit.camera());
+        DrawCircleLinesV(sp, m_stressSnap[0] ? 7.0f : 4.0f, m_stressSnap[0] ? col::accent : col::text);
+        if (m_stressSnap[0]) txt(m_stressSnap, sp.x + 11, sp.y - 20, 13, col::text, Weight::Bold);
+    }
     if (m_hiddenBodies.count(st.body) || m_mode != Mode::Model) return;
     const Vector4 plane = sectionPlane();
     auto label = [&](Vector2 sp, const std::string& a, Color edge, Vector2 off) {
@@ -838,32 +914,39 @@ void App::drawStressOverlay() const {
     } else if (m_stressFound.holds.size() == st.holds.size() && m_stressFound.loads.size() == st.loads.size()) {
         rlDrawRenderBatchActive();
         for (size_t i = 0; i < st.holds.size(); i++)
-            for (const auto& f : m_stressFound.holds[i]) tintTris(m_build.tris, f, st.holds[i].kind ? kSlideTint : kFixedTint, 0.03f, cut);
+            for (const auto& f : m_stressFound.holds[i]) tintTris(m_stressFound.from(m_build.tris), f, st.holds[i].kind ? kSlideTint : kFixedTint, 0.03f, cut);
         for (const auto& l : m_stressFound.loads)
-            for (const auto& f : l) tintTris(m_build.tris, f, kLoadTint, 0.03f, cut);
+            for (const auto& f : l) tintTris(m_stressFound.from(m_build.tris), f, kLoadTint, 0.03f, cut);
         if (!m_section) drawStressLoads();
     }
-    if (m_stressHover >= 0 && m_stressPick && m_stressPick < 3 && !m_stressPaper)  // the whole face that a click would pick
+    if (m_stressHover >= 0 && m_stressPick && m_stressPick < 3 && !m_stressPaper && m_stressSpot) {  // the place a click would pick
+        std::vector<Triangle3> place = study::spotOn(m_build.tris, m_stressHoverFace, m_stressHoverAt, m_build.tris[m_stressHover].normal, m_stressSpotWide);
+        std::vector<int> every(place.size());
+        for (size_t i = 0; i < every.size(); i++) every[i] = (int)i;
+        tintTris(place, every, m_stressPick == 1 ? Color{60, 120, 235, 220} : Color{236, 140, 40, 220}, 0.05f, cut);
+    } else if (m_stressHover >= 0 && m_stressPick && m_stressPick < 3 && !m_stressPaper)  // the whole face that a click would pick
         tintTris(m_build.tris, m_stressHoverFace, m_stressPick == 1 ? Color{60, 120, 235, 90} : Color{236, 140, 40, 90}, 0.04f, cut);
 }
 
 // Arrows: one per face for a force, many small ones for a pressure, one round the axis for a twist.
 void App::drawStressLoads() const {
     const StressStudy& st = m_doc.stress;
+    const std::vector<Triangle3>& tris = m_stressFound.from(m_build.tris);
     if (m_stressFound.loads.size() != st.loads.size()) return;
     const float size = Vector3Distance(m_build.boundsMin, m_build.boundsMax);
     const float len = std::max(2.0f, size * 0.18f);
     for (size_t i = 0; i < st.loads.size(); i++) {
         const StressLoad& l = st.loads[i];
         const std::vector<int> all = study::allTris(m_stressFound.loads[i]);
-        if (all.empty() || all.back() >= (int)m_build.tris.size()) continue;
+        if (all.empty() || all.back() >= (int)tris.size()) continue;
         if (l.kind == 2) {
             Vector3 c, axis;
             float rad;
-            if (!fea::faceAxis(m_build.tris, all, c, axis, rad)) continue;
+            if (l.faces.size() == 1 && l.faces[0].spot > 0) { c = l.faces[0].p; axis = l.faces[0].n; }
+            else if (!fea::faceAxis(tris, all, c, axis, rad)) continue;
             float lo = 1e30f, hi = -1e30f, reach = 0;
             for (int k : all)
-                for (Vector3 p : {m_build.tris[k].a, m_build.tris[k].b, m_build.tris[k].c}) {
+                for (Vector3 p : {tris[k].a, tris[k].b, tris[k].c}) {
                     Vector3 q = Vector3Subtract(p, c);
                     float s = Vector3DotProduct(q, axis);
                     lo = std::min(lo, s); hi = std::max(hi, s);
@@ -886,13 +969,13 @@ void App::drawStressLoads() const {
             const std::vector<int>& face = m_stressFound.loads[i][f];
             if (face.empty()) continue;
             if (l.kind == 0) {
-                Vector3 dir = study::forceDir(m_build.tris, all, l);
+                Vector3 dir = study::forceDir(tris, all, l);
                 if (Vector3Length(dir) < 0.5f) continue;
                 // from the middle of a flat face; the middle of a hole is empty, so from its wall there
-                Vector3 c = study::faceMiddle(m_build.tris, face), n = l.faces[f].n;
+                Vector3 c = study::faceMiddle(tris, face), n = l.faces[f].n;
                 float off = 1e30f;
-                for (int k : face) off = std::min(off, fea::pointTriangle(c, m_build.tris[k]));
-                if (off > size * 0.01f) c = l.faces[f].p;
+                for (int k : face) off = std::min(off, fea::pointTriangle(c, tris[k]));
+                if (off > size * 0.01f || l.faces[f].spot > 0) c = l.faces[f].p;
                 // the arrow ends at the face when it pushes in, starts there otherwise
                 Vector3 tip = Vector3DotProduct(dir, n) < 0 ? c : Vector3Add(c, Vector3Scale(dir, len));
                 arrow(Vector3Subtract(tip, Vector3Scale(dir, len)), tip, len * 0.035f);
@@ -902,14 +985,14 @@ void App::drawStressLoads() const {
             float area = 0;
             std::vector<float> upTo;
             for (int k : face) {
-                const Triangle3& t = m_build.tris[k];
+                const Triangle3& t = tris[k];
                 area += Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
                 upTo.push_back(area);
             }
-            const int count = 14;
+            const int count = l.faces[f].spot > 0 ? 4 : 14;
             for (int q = 0; q < count; q++) {
                 size_t k = std::lower_bound(upTo.begin(), upTo.end(), area * (q + 0.5f) / count) - upTo.begin();
-                const Triangle3& t = m_build.tris[face[std::min(k, face.size() - 1)]];
+                const Triangle3& t = tris[face[std::min(k, face.size() - 1)]];
                 float a = std::fmod(0.5f + q * 0.7549f, 1.0f), b = std::fmod(0.5f + q * 0.5698f, 1.0f);
                 if (a + b > 1) { a = 1 - a; b = 1 - b; }
                 Vector3 p = Vector3Add(t.a, Vector3Add(Vector3Scale(Vector3Subtract(t.b, t.a), a), Vector3Scale(Vector3Subtract(t.c, t.a), b)));

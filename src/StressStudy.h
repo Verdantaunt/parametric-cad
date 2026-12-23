@@ -26,11 +26,19 @@ struct Found {
     std::vector<std::vector<std::vector<int>>> holds, loads;  // [item][face] -> triangles
     bool lost = false;        // at least one face is gone
     std::string firstLost;    // ... in which item
+    // With points among the faces: all triangles and then the small round places. Triangle numbers go into this.
+    std::vector<Triangle3> all;
+    const std::vector<Triangle3>& from(const std::vector<Triangle3>& tris) const { return all.empty() ? tris : all; }
 };
 // Finds one face again after the part changed: looks along the face's own direction first, so a face
 // that moved in or out is followed. Moves the remembered point onto it. -1 = gone.
 int   findFace(const std::vector<Triangle3>& tris, size_t first, size_t end, StressFace& f);
 Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, StressStudy& s);
+
+// The round place `wide` mm across round p on a face, cut out of the face's triangles.
+std::vector<Triangle3> spotOn(const std::vector<Triangle3>& tris, const std::vector<int>& face, Vector3 p, Vector3 n, float wide);
+// Moves a point typed in as numbers to the closest place on the face it is on. False if that face is gone.
+bool putOnFace(const std::vector<Triangle3>& tris, size_t first, size_t end, StressFace& f, Vector3 to);
 
 // All triangles of one item's faces, each once.
 std::vector<int> allTris(const std::vector<std::vector<int>>& faces);
@@ -51,6 +59,7 @@ std::vector<float> amounts(const StressStudy& s);
 const char* verdict(float safety);
 std::string factorText(float safety);        // "1.9", rounded down so 1.96 never reads as a safe 2.0; "100+"
 // One line per support and load: "Force 1: 100 N, down, on 1 face"
+std::string facesText(const std::vector<StressFace>& faces);  // "2 faces", "1 point", "1 face + 2 points"
 std::string holdText(const StressStudy& s, int index);
 std::string loadText(const StressStudy& s, int index);
 // The name of load `index` as solved (the own weight comes after the others)

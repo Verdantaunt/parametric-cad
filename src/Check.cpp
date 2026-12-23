@@ -994,6 +994,37 @@ int checkStress() {
     std::snprintf(buf, sizeof buf, "from %.2f in the middle to %.2f MPa at the edge (want 0 to 3)", calm, edge);
     report(ok, "stress-cut-open", buf);
 
+    // --- a push on a point: a round place 4 mm wide at the free end, then in the middle of the span ---
+    {
+        std::vector<Triangle3> end = study::spotOn(beam.tris, right, study::faceMiddle(beam.tris, right), {1, 0, 0}, 4);
+        float area = 0;
+        for (const Triangle3& t : end) area += Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) / 2;
+        ok = about(area, PI * 4, 0.03);  // a 24-sided circle
+        s.spots = end;
+        const size_t atMiddle = end.size();
+        std::vector<Triangle3> mid = study::spotOn(beam.tris, top, half, {0, 1, 0}, 4);
+        s.spots.insert(s.spots.end(), mid.begin(), mid.end());
+        std::vector<int> first, second;
+        for (size_t k = 0; k < s.spots.size(); k++) (k < atMiddle ? first : second).push_back((int)(s.tris.size() + k));
+        s.supports = {{left, false}};
+        s.loads = {{LoadKind::Force, first, {0, -1, 0}, 10, "Force 1"}, {LoadKind::Force, second, {0, -1, 0}, 10, "Force 2"}};
+        r = fea::solve(s);
+        fea::combine(r, {10, 0});
+        const float tip = r.maxDisp;
+        fea::combine(r, {0, 10});
+        ok = ok && r.ok && about(tip, 1.143, 0.08) && about(r.maxDisp, 1.143 * 5 / 16, 0.1) && about(r.reactions[0].y, 10, 0.001);
+        std::snprintf(buf, sizeof buf, "area %.2f mm2 (want 12.6), tip %.3f mm (want 1.14), from the middle %.3f mm (want 0.357) %s", area, tip, r.maxDisp, r.error.c_str());
+        report(ok, "stress-at-a-point", buf);
+        // held at the same place only: a small hold still carries the lot
+        s.supports = {{first, false}};
+        s.loads = {{LoadKind::Force, left, {0, -1, 0}, 10, "Force 1"}};
+        r = fea::solve(s);
+        ok = r.ok && about(r.reactions[0].y, 10, 0.001) && r.maxStress > 6;
+        std::snprintf(buf, sizeof buf, "%.1f N held at a point, %.1f MPa there %s", r.ok ? r.reactions[0].y : 0.0f, r.maxStress, r.error.c_str());
+        report(ok, "stress-held-point", buf);
+        s.spots.clear();
+    }
+
     // --- layers: pulled along X with 10 MPa, the bond between layers stacked along X takes 0.7 x 45 ---
     s.material = fea::materials()[0];
     s.supports = {{left, true}, {faceTo(beam, {0, -1, 0}), true}, {faceTo(beam, {0, 0, -1}), true}};
@@ -1076,6 +1107,7 @@ int checkStress() {
         for (const Triangle3& t : beam.tris)
             if (Vector3DotProduct(t.normal, f->n) > 0.99f) { f->p = Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3); break; }
     st.loads.push_back({0, st.loads[0].faces, 5, 8, {1, -2, 0}});
+    st.loads[3].faces[0].spot = 5;
     st.probes = {st.loads[1].faces[0]};
     st.layers = 2;
     st.infill = 25;
@@ -1087,7 +1119,7 @@ int checkStress() {
     std::string err;
     ok = ok && loadDocument(saveDocument(doc), back, err);
     const StressStudy& bs = back.stress;
-    ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 4 && bs.loads[3].dir == 8 && bs.loads[3].way.y == -2 && bs.probes.size() == 1 && bs.layers == 2 && bs.infill == 25 && bs.walls == 0.8f && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
+    ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 4 && bs.loads[3].dir == 8 && bs.loads[3].way.y == -2 && bs.loads[3].faces[0].spot == 5 && bs.loads[0].faces[0].spot == 0 && bs.probes.size() == 1 && bs.layers == 2 && bs.infill == 25 && bs.walls == 0.8f && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
          bs.loads[1].amount == 0.02f && bs.loads[2].dir == 1 && bs.weight && bs.material == 3 && bs.detail == 0 &&
          Vector3Distance(bs.loads[0].faces[0].p, st.loads[0].faces[0].p) < 1e-4f && saveDocument(back) == saveDocument(doc);
     report(ok, "stress-saved", ok ? "2 held faces, 4 loads, a point, print settings, weight, material and detail come back" : "the setup changed on the way " + err);
