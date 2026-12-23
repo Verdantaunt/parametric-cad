@@ -142,7 +142,7 @@ void fillComponent(Document& doc, Feature& f, const ComponentData& data, bool is
     std::vector<LinkPart> old = std::move(f.parts);
     f.parts.clear();
     bool any = false;
-    for (const Feature& o : doc.features) any = any || o.type != FeatureType::Sketch;
+    for (const Feature& o : doc.features) any = any || (o.type != FeatureType::Sketch && o.type != FeatureType::Construct);
     int next = any ? doc.maxBody() : 0;
     for (const LinkPart& p : old) next = std::max(next, p.body);
     for (size_t k = 0; k < data.parts.size(); k++) {
@@ -203,10 +203,11 @@ std::vector<int> joinedBodies(const Document& doc, const BuildResult& r, int bod
 }
 
 static bool touches(const Feature& f, const std::set<int>& bodies) {
-    if (f.type == FeatureType::Sketch) return false;
+    if (f.type == FeatureType::Sketch || f.type == FeatureType::Construct) return false;
     if (f.body == 0) return true;  // a cut through everything
     for (const LinkPart& p : f.parts) if (bodies.count(p.body)) return true;
     for (int b : f.moveBodies) if (bodies.count(b)) return true;
+    for (int b : f.copyBodies) if (bodies.count(b)) return true;
     if (!f.parts.empty() || !f.moveBodies.empty()) return false;
     if (bodies.count(std::max(1, f.body)) || (f.type == FeatureType::Move && bodies.count(f.copyBody))) return true;
     return (f.type == FeatureType::Joint || f.type == FeatureType::Combine || f.type == FeatureType::Split) && bodies.count(f.sourceId);
@@ -245,7 +246,7 @@ int placeBodies(Document& doc, const std::vector<int>& bodies, Vector3 by, int e
     for (int i = n - 1; i >= 0; i--) {
         Feature& f = doc.features[i];
         if (f.suppressed || !touches(f, all)) continue;
-        if (f.type == FeatureType::Move && !f.copyBody && std::set<int>(f.moveBodies.begin(), f.moveBodies.end()) == all) return shift(f);
+        if (f.type == FeatureType::Move && !f.copyBody && f.copyBodies.empty() && std::set<int>(f.moveBodies.begin(), f.moveBodies.end()) == all) return shift(f);
         break;
     }
     Feature f;

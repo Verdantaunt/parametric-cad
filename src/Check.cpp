@@ -399,10 +399,18 @@ int checkStep() {
         bool ok = !text.empty() && step::read(text, back, rr, err) && back.size() == parts.size() && wr.planes == w.flat && wr.round == w.round && !wr.facets && !wr.roughBodies;
         double a = size(parts), b = size(back);
         ok = ok && std::fabs(a - b) < 0.012 * a;  // the flat strips of a cylinder hold a little less than the real one
-        for (size_t k = 0; ok && k < back.size(); k++) ok = back[k].name == parts[k].name;
+        for (size_t k = 0; ok && k < back.size(); k++) ok = back[k].name == parts[k].name && back[k].color.a == parts[k].color.a && back[k].color.r == parts[k].color.r && back[k].color.b == parts[k].color.b;
         char line[200];
         std::snprintf(line, sizeof line, "demo %d: %d flat, %d round, %d facets, %.0f mm3 back (the part: %.0f) %s", w.demo, wr.planes, wr.round, wr.facets, b, a, err.c_str());
         report(ok, "step-round-trip", line);
+    }
+    {   // Fusion calls the only body of every component Body1: the component's name is used, and no two get the same
+        auto one = [](const char* name, const char* product) { step::Solid s; s.name = name; s.product = product; return s; };
+        std::vector<step::Solid> v = {one("Body1", "Bracket"), one("Body1", "Bolt"), one("Body1", "Bolt"), one("Body1", "Box"), one("Lid", "Box"), one("Arm", "Robot"), one("", "")};
+        step::nameApart(v, {"Bracket"});
+        std::string got;
+        for (const step::Solid& s : v) got += (got.empty() ? "" : ", ") + s.name;
+        report(got == "Bracket 2, Bolt, Bolt 2, Box Body1, Lid, Arm, ", "step-names", got);
     }
     {   // a cylinder of 20 mm across and 30 high, opened, scaled to twice the size, with a hole across it, saved again
         Document d;
@@ -1988,7 +1996,7 @@ int checkUpdater() {
     std::string json = R"({"tag_name":"v1.15.0","body":"## Hi\n- **Motion** study\n  - nested\n- Logo",
         "assets":[{"name":"notes.txt","url":"x","size":3},{"name":"ParametricCAD.exe","url":"https://api.github.com/repos/a/b/releases/assets/7","size":1234}]})";
     want(upd::parseRelease(json, r, err) && r.tag == "v1.15.0" && r.size == 1234 && r.assetUrl.find("/assets/7") != std::string::npos, "parse release");
-    want(upd::shortNotes(r.notes, 5) == "Hi\n- Motion study\n- Logo\n", "short notes");
+    want(upd::plainNotes(r.notes + "\n  that goes on\n\n### More\nText") == "Hi\n- Motion study\n- nested\n- Logo that goes on\n\nMore\nText\n", "release notes as plain text");
     want(!upd::parseRelease(R"({"message":"Not Found"})", r, err) && err.find("Not Found") != std::string::npos, "404 answer");
     want(!upd::parseRelease(R"({"tag_name":"v1","assets":[]})", r, err), "release without exe");
     want(!upd::parseRelease("<html>", r, err), "not json");
@@ -3169,6 +3177,8 @@ int runCheck(int argc, char** argv) {
     failures += checkSheetMetal();
     failures += checkSpeed();
     failures += checkAssembly();
+    failures += checkConstruct();
+    failures += checkTools();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

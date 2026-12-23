@@ -1,6 +1,7 @@
 #pragma once
 // Rebuilds the solid part from the document's features, in order.
 
+#include "Construct.h"
 #include "Document.h"
 #include <array>
 #include "StepFile.h"
@@ -36,6 +37,9 @@ struct BuildResult {
     // Picked faces and edges (FaceRefs.h), by feature id
     std::map<int, std::vector<EdgeRef>>        picks;      // to keep in the document: with names, joints and sketches moved along
     std::map<int, std::vector<EdgeRef>>        foundEdges; // fillets and shells: where their edges / faces are now
+    std::map<int, ConGeom>                     construct;  // construction planes, axes and points: where they are
+    std::map<int, Vector3>                     movePivot;  // moves that turn around the middle of what they move: that point
+    std::map<int, Vector2>                     holeAt;     // holes placed from edges: their middle, in their sketch
     std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;
@@ -56,6 +60,8 @@ void rememberPicks(Document& doc, const BuildResult& r);
 std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which = {});
 // The other way: a body from a STEP file as an Import feature (id, name and body are for the caller to fill in).
 Feature stepFeature(const step::Solid& s, const std::string& file);
+// The line of an edge on the plane of a hole that is measured from it: a point on it, and the way into the face.
+bool holeEdge(const EdgeRef& e, const SketchPlane& p, Vector2& on, Vector2& in);
 // How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
 int edgeCount(const std::vector<EdgeRef>& edges);
 // Size and weight of each body, for the Properties panel.

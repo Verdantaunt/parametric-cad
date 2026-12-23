@@ -74,33 +74,28 @@ bool parseRelease(const std::string& text, Release& out, std::string& error) {
     return true;
 }
 
-std::string shortNotes(const std::string& md, int maxLines) {
+std::string plainNotes(const std::string& md) {
     std::string out;
-    int lines = 0;
+    bool open = false;  // the last line can go on: the text is broken off at a fixed width in the file
     size_t pos = 0;
-    while (pos < md.size() && lines < maxLines) {
+    while (pos < md.size()) {
         size_t end = md.find('\n', pos);
         if (end == std::string::npos) end = md.size();
-        std::string line = md.substr(pos, end - pos);
+        std::string line = md.substr(pos, end - pos), clean;
         pos = end + 1;
-        std::string clean;
-        for (size_t i = 0; i < line.size(); i++) {
-            char c = line[i];
-            if (c == '\r' || c == '*' || c == '`' || c == '_') continue;
-            clean += c;
-        }
-        size_t s = clean.find_first_not_of(" \t#");
+        for (char c : line)
+            if (c != '\r' && c != '*' && c != '`') clean += c;
+        size_t s = clean.find_first_not_of(" \t");
+        if (s == std::string::npos) { open = false; continue; }
+        const bool heading = clean[s] == '#', bullet = clean[s] == '-' && s + 1 < clean.size() && clean[s + 1] == ' ';
+        if (heading) s = clean.find_first_not_of("# ", s);
         if (s == std::string::npos) continue;
-        bool bullet = clean[s] == '-' && s + 1 < clean.size() && clean[s + 1] == ' ';
-        if (s > 0 && bullet) continue;  // only top-level points
         clean = clean.substr(s);
-        if (bullet) clean = "- " + clean.substr(2);
-        if (clean.size() > 110) {
-            size_t cut = clean.rfind(' ', 105);
-            clean = clean.substr(0, cut == std::string::npos ? 105 : cut) + " ...";
-        }
+        while (!clean.empty() && clean.back() == ' ') clean.pop_back();
+        if (open && !heading && !bullet) { out.back() = ' '; out += clean + "\n"; continue; }
+        if (heading && !out.empty()) out += "\n";
         out += clean + "\n";
-        lines++;
+        open = !heading;
     }
     return out;
 }
@@ -297,7 +292,7 @@ static bool httpGet(std::wstring url, const std::string& token, bool binary, std
                 answer.append(chunk.data(), got);
             }
             if (status == 401 || (status == 404 && refused)) error = "GitHub didn't accept the token (wrong, or expired?)";
-            else if (status == 404) error = "Not found: the repository is private (add a token below) or has no releases yet";
+            else if (status == 404) error = "Not found: the repository is private (add a token) or has no releases yet";
             else if (status == 403) error = "GitHub said no (403): too many checks this hour, or the token lacks access to Contents";
             else error = "GitHub answered " + std::to_string(status);
             WinHttpCloseHandle(req);

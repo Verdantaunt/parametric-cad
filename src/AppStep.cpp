@@ -42,6 +42,9 @@ bool App::insertStep(const std::string& path, bool ownTab) {
     enterModel();
     beginChange();
     int body = m_build.empty ? 1 : maxBody(-1) + 1, first = -1;
+    std::set<std::string> taken;
+    for (int id : m_build.bodyIds) taken.insert(m_doc.bodyName(id));
+    step::nameApart(solids, taken);
     for (const step::Solid& s : solids) {
         Feature f = stepFeature(s, file);
         f.id   = m_doc.nextId++;

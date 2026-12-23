@@ -232,6 +232,9 @@ std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
             if (!line) return "";
             o = line->pts[0];
             dir = Vector2Normalize(Vector2Subtract(line->pts[1], line->pts[0]));
+        } else if (f->axis == 3) {  // a construction axis
+            o = sk->plane.to2D(f->con.origin);
+            dir = Vector2Normalize({Vector3DotProduct(f->con.n, sk->plane.u), Vector3DotProduct(f->con.n, sk->plane.v)});
         }
         Vector2 perp = {dir.y, -dir.x};
         double along = (x - o.x) * dir.x + (y - o.y) * dir.y, across = (x - o.x) * perp.x + (y - o.y) * perp.y;
@@ -698,6 +701,53 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
     return out;
 }
 
+bool Tracker::findEdge(EdgeRef& pick, const Bodies& bodies, EdgeRef& now, std::vector<std::pair<Vector3, Vector3>>& curve) const {
+    curve.clear();
+    for (const auto& [id, solid] : bodies) {
+        if (!solid || solid->IsEmpty()) continue;
+        EdgeResult r = findEdges({pick}, id, *solid);
+        if (!r.lost.empty() || r.found.empty() || r.stored.empty()) continue;
+        Surface& sf = surface(id, *solid);
+        // the pieces of the part's edges on what was found, and the one that fits the pick best
+        std::vector<int> on;
+        float bestD = 1e30f;
+        const EdgeRef& kept = r.stored[0];
+        for (const EdgeRef& e : r.found) {
+            int one = -1;
+            for (int k = 0; k < (int)sf.segs.size(); k++) {
+                const Surface::Seg& s = sf.segs[k];
+                if (pointSegment(s.a, e.a, e.b) > 2 * kNear || pointSegment(s.b, e.a, e.b) > 2 * kNear) continue;
+                on.push_back(k);
+                if (one < 0 || Vector3Distance(s.a, s.b) > Vector3Distance(sf.segs[one].a, sf.segs[one].b)) one = k;
+            }
+            if (one < 0) continue;
+            Surface::Named n = sf.named(sf.segs[one], e.a, e.b);
+            Vector3 was = Vector3Subtract(kept.relB, kept.relA), is = Vector3Subtract(n.b, n.a);
+            float turned = 1 - std::fabs(Vector3DotProduct(Vector3Normalize(was), Vector3Normalize(is)));
+            float d = Vector3Distance(Vector3Scale(Vector3Add(kept.relA, kept.relB), 0.5f), Vector3Scale(Vector3Add(n.a, n.b), 0.5f)) + turned;
+            if (d >= bestD) continue;
+            bestD = d;
+            now = e;
+            if (Vector3DotProduct(was, is) < 0) std::swap(now.a, now.b);
+        }
+        if (on.empty() || bestD > 1e29f) continue;
+        pick = kept;
+        std::sort(on.begin(), on.end());
+        on.erase(std::unique(on.begin(), on.end()), on.end());
+        for (int k : sf.chain(on, nullptr)) curve.push_back({sf.segs[k].a, sf.segs[k].b});
+        return true;
+    }
+    return false;
+}
+
+std::vector<std::array<Vector3, 3>> Tracker::triangles(int body, const Bodies& bodies) const {
+    std::vector<std::array<Vector3, 3>> out;
+    for (const auto& [id, solid] : bodies)
+        if (id == body && solid)
+            for (const Surface::Tri& t : surface(id, *solid).tris) out.push_back({t.v[0], t.v[1], t.v[2]});
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Faces
 // ---------------------------------------------------------------------------
@@ -708,6 +758,7 @@ static FaceHit hitOf(const Surface& sf, const Surface::Face& f, int body) {
     h.normal = f.n;
     h.offset = f.offset;
     for (int t : f.tris) h.tris.push_back({sf.tris[t].v[0], sf.tris[t].v[1], sf.tris[t].v[2]});
+    h.tri = f.tris[0];
     return h;
 }
 

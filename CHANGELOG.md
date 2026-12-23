@@ -4,6 +4,52 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: Hole, Box and Move like in Fusion
+
+- **Hole** (`H`): click the face, and the hole is there, in red, before you say OK. Click one or two edges to measure from and type the
+  distances, or drag the white dot. Drag the arrow for the depth. The drawing in the window shows the hole cut in half, and you type
+  the sizes straight into it: diameter, depth, counterbore, countersink angle and drill point.
+  - It keeps its distance to those edges when the part gets another size.
+  - A hole with a depth has a pointed bottom like from a real drill (118°), or a flat one. Holes you made before stay as they are.
+  - *At a sketch circle* works as before. With a circle selected, `H` goes straight there.
+- **Box, Cylinder, Sphere, Torus and Tube** have their own window with the sizes that matter, and arrows on the part to drag. Put them on
+  the ground, a face or a construction plane. A box grows from its middle or from a corner. Taper, rounded edges and shell are under *More*.
+- **Move/Copy** (`M`): arrows shift, squares slide in a plane and rings turn, about all three axes at once. Click several bodies to
+  move them together. *Point to point* takes a corner to another corner. Turn around the middle of the body, the origin or a
+  point you click, and tick *Create copy* to leave the original where it is.
+- **`Tab` goes to the next number** in every tool's window, `Shift+Tab` to the one before.
+- **Undo while one of these windows is open** takes back the last step in it and leaves the window open. Cancel on a new box or other ready-made part removes it.
+
+## Unreleased: fixes from a test on Windows
+
+- **Quick clicks and key presses always count.** A tap on the touchpad, or a click while the program was busy drawing, could
+  get lost. Now every one is handled, in the right order and where the mouse was.
+- **The program follows the size you have set in Windows** (Settings > Display > Scale). At 150 % the text, icons and
+  panels, and the window it starts in, are now as big as in other programs. In a small window it shrinks a little so the whole ribbon fits.
+- **The title bar has the program's colours**, dark in the dark theme.
+- **STEP files:** a body is named after its component when it is only called "Body1", as in files from Fusion, and no two bodies
+  get the same name. Saved files hold the colour of each face as well as of the body, with a name, so more programs show it.
+- **Hover boxes on the ribbon** come after a second and under the ribbon, so they no longer hide the buttons beside the mouse.
+- **Settings > Updates** shows all of what is new, and the wheel scrolls it. The part about a token is gone unless it is needed.
+  A click on the version number at the top right goes there.
+- **Edges of the part are smooth, even lines.** Round ones looked dashed.
+- The file type in the Open window is no longer cut off, and the home screen doesn't show the same models twice.
+
+## Unreleased: construction planes, axes and points
+
+- **New CONSTRUCT group on the SOLID tab**, the same tools as in Fusion:
+  - *Planes:* at a distance from a face or another plane, at an angle through an edge, touching a round face, halfway between
+    two faces, and through three points.
+  - *Axes:* through a hole or post, through two points, and along an edge.
+  - *Points:* on a corner, and in the middle of a round edge.
+- **They follow the part.** Make the box taller and the plane on top of it goes along, with everything that is sketched on it.
+  They are steps in the timeline, so you can edit, move, switch off and rename them like any other.
+- **Use them where you need them:** sketch on a plane (select it and press `K`), mirror across it or split along it, and turn a
+  revolve or a pattern round an axis. In those dialogs you can pick one from the list or click it in the view.
+- They have a **Construction** folder in the browser, with an eye to hide each one. Right-click for the rest.
+- When what one was made from is gone, it says so and stays where it was until you pick something else.
+- Fixed: a sketch on a level plane could open with the view turned upside down.
+
 ## v1.22.0
 
 Assemblies are much easier to build, sketching works more like Fusion, and parts can move to and from other CAD programs as

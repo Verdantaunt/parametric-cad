@@ -2117,6 +2117,7 @@ void Reader::run() {
         if (dot(cross(at.x, at.y), at.z) < 0) for (size_t k = 0; k < s.tris.size(); k += 3) std::swap(s.tris[k + 1], s.tris[k + 2]);
         auto dull = [](const std::string& n) { return n.empty() || n == "NONE" || n == "None" || n == "' '"; };
         if (dull(s.name)) s.name = product;
+        if (!dull(product)) s.product = product;
         solids.push_back(std::move(s));
     };
     std::function<void(int, const Place&, int)> walk = [&](int node, const Place& at, int depth) {
@@ -2132,6 +2133,29 @@ void Reader::run() {
 }
 
 }  // namespace
+
+void nameApart(std::vector<Solid>& solids, std::set<std::string> taken) {
+    auto plain = [](const std::string& n) {  // "Body1", "Solid 2", "Body": says nothing
+        size_t end = n.find_last_not_of("0123456789 ");
+        std::string word = end == std::string::npos ? "" : n.substr(0, end + 1);
+        for (char& c : word) c = (char)std::tolower((unsigned char)c);
+        return word.empty() || word == "body" || word == "solid" || word == "brep" || word == "part";
+    };
+    std::map<std::string, std::set<std::string>> owners;                 // name -> the components that use it
+    std::map<std::string, std::set<std::string>> inside;                 // component -> the names in it
+    for (const Solid& s : solids) { owners[s.name].insert(s.product); inside[s.product].insert(s.name); }
+    for (Solid& s : solids) {
+        if (s.product.empty()) continue;
+        const bool alone = inside[s.product].size() == 1, shared = owners[s.name].size() > 1;
+        if (alone && (shared || plain(s.name))) s.name = s.product;
+        else if (!alone && shared) s.name = s.product + " " + s.name;
+    }
+    for (Solid& s : solids) {
+        if (s.name.empty()) continue;  // gets the program's own BodyN
+        const std::string first = s.name;
+        for (int n = 2; !taken.insert(s.name).second; n++) s.name = first + " " + std::to_string(n);
+    }
+}
 
 bool read(const std::string& text, std::vector<Solid>& out, ReadReport& report, std::string& error, bool quick) {
     out.clear();

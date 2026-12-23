@@ -24,7 +24,7 @@ float& App::arrowValue(Feature& f, const char*& key) {
 bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const {
     if (m_mode != Mode::EditFeature) return false;
     const Feature* f = m_doc.find(m_featureId);
-    if (!f) return false;
+    if (!f || toolKind(*f) != ToolKind::None) return false;  // (those have arrows of their own)
     Camera cam = m_orbit.camera();
     if (f->type == FeatureType::EdgeFillet) {  // from the middle of the edge picked last, towards where the rounding goes
         if (f->edges.empty()) return false;
@@ -52,6 +52,13 @@ bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm)
         Vector3 n = Vector3Normalize(f->edges[0].n1);
         a = Vector3Add(f->edges[0].a, Vector3Scale(n, f->distance));
         b = Vector3Add(a, n);
+        side = f->distance >= 0 ? 1.0f : -1.0f;
+    } else if (f->type == FeatureType::Construct && f->conKind == ConKind::OffsetPlane) {  // from the middle of the plane
+        const ConGeom* g = conGeom(f->id);
+        Vector3 c[4];
+        if (!g || !conPlaneRect(*g, c)) return false;
+        a = Vector3Scale(Vector3Add(c[0], c[2]), 0.5f);
+        b = Vector3Add(a, g->plane.n);
         side = f->distance >= 0 ? 1.0f : -1.0f;
     } else if (f->type == FeatureType::Extrude) {
         const Feature* sk = m_doc.find(f->sketchId);
@@ -237,7 +244,7 @@ void App::drawFeatureFaces() const {
     if (id < 0 && m_mode == Mode::Model && m_selBodies.empty()) id = m_selectedFeature;
     if (id < 0 || m_xray || m_stressOpen || m_thin || m_overhang) return;
     const Feature* f = m_doc.find(id);
-    if (!f || f->type == FeatureType::Sketch) return;
+    if (!f || f->type == FeatureType::Sketch || f->type == FeatureType::Construct) return;
     Vector4 pl = sectionPlane();
     Vector3 eye = m_orbit.camera().position;
     Color c = Fade(Color{40, 120, 235, 255}, id == m_stripHover ? 0.62f : 0.45f);
@@ -291,7 +298,7 @@ void App::toggleShown() {
         return;
     }
     Feature* f = m_doc.find(m_selectedFeature);
-    if (!f || f->type != FeatureType::Sketch) return;
+    if (!f || (f->type != FeatureType::Sketch && f->type != FeatureType::Construct)) return;
     f->hidden = !f->hidden;
     m_dirty = true;
     updateTitle();

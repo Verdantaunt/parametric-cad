@@ -1,6 +1,7 @@
 #pragma once
 // The application: modes, tools, input handling and the user interface.
 
+#include "Construct.h"
 #include "Document.h"
 #include "Drawing.h"
 #include "SheetMetal.h"
@@ -181,9 +182,9 @@ private:
     // ---- modes ----
     void enterModel();
     void startSketch();
-    void createSketch(const SketchPlane& plane, const std::string& planeName);
+    void createSketch(const SketchPlane& plane, const std::string& planeName, int conId = -1);
     void startReplaceSketch(int id);         // pick a new plane or face for a sketch that exists
-    void placeSketch(const SketchPlane& plane, const std::string& planeName);  // the plane is picked: new sketch, or that one
+    void placeSketch(const SketchPlane& plane, const std::string& planeName, int conId = -1);  // the plane is picked: new sketch, or that one
     void dropLostPicks(Feature& f);          // forget picked edges / faces that are gone from the part
     void panelLostPicks(Feature& f);
     void editSketch(int featureId);
@@ -260,6 +261,7 @@ private:
     void toggleShown();                 // V: hide or show what is selected
     int  m_stripHover = -1;             // the feature under the mouse in the timeline
     int  m_browserBody = -1;            // the body under the mouse in the browser
+    int  m_browserCon  = -1;            // ... or this construction plane, axis or point
     bool  m_arrowDrag = false;
     float m_arrowStartDist = 0;
     Vector2 m_arrowStartMouse{};
@@ -308,6 +310,131 @@ private:
     void    startPressPull();
     bool    editingPressPull() const;
     bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || editingPressPull(); }
+    // Construction planes, axes and points (AppConstruct.cpp)
+    void           startConstruct(ConKind k);
+    void           openConstruct(int id);
+    bool           editingConstruct() const;
+    const ConGeom* conGeom(int id) const;  // where it is now (nullptr: not built)
+    static ui::Icon conIcon(ConKind k);
+    std::string    sketchOn(const Feature& sk) const;
+    void           dropEmptyConstruct();
+    std::set<int>  m_conEmpty;  // new ones that were left before anything was picked
+    bool           conFilled(const Feature& f) const;
+    Avail          conAvail(ConKind k) const;
+    bool           conPlaneRect(const ConGeom& g, Vector3 corners[4]) const;
+    void           conAxisEnds(const ConGeom& g, Vector3& a, Vector3& b) const;
+    bool           conShown(const Feature& f) const;
+    int            pickConstruct(int types, bool onlyLines, float* distance = nullptr) const;
+    void           conUpdateHover();
+    void           conPick(const ConRef& ref, const EdgeRef& edge);
+    void           conClick();
+    int            conWanted() const;
+    void           conUse(int id);
+    bool           canSketchOn(int id) const;  // a construction plane, while a place for a sketch is picked
+    void           placeSketchOn(int id);
+    bool           panelCon(Feature& f, const char* label, std::vector<std::string> options, int& value, int& conId, ConGeom::Type type);
+    int            panelPick(const char* label, bool filled, bool active, bool lost, const char* shown = nullptr);  // 1: clicked, 2: its cross
+    std::string    conHint() const;
+    bool           drawConstructDialog(Feature* f);
+    std::string    conSummary(const Feature& f) const;
+    void           drawConGeom(const ConGeom& g, Color line, float fill, bool strong) const;
+    void           drawConstruct3D();
+    struct ConHover { ConRef ref; EdgeRef edge; std::string name; };
+    struct ConBody { size_t first = 0; std::vector<con::Tri> tris; std::vector<std::array<int, 3>> next; };  // a body of m_edgeBuild
+    struct ConMark { std::vector<Vector3> tris; std::vector<std::pair<Vector3, Vector3>> lines; std::vector<Vector3> points; };
+    const ConBody& conBody(int body);
+    bool           conRound(int tri, con::Round& out);
+    ConMark        conMark(const ConRef& ref, const EdgeRef& edge);
+    int            m_conSlot = 0;      // the selection that takes the clicks
+    int            m_hoverCon = -1;    // a construction plane or axis under the mouse
+    ConHover       m_conHover, m_conHoverMarkOf;
+    ConMark        m_conHoverMark;
+    int            m_conHoverMarkBuild = -1, m_conMarksOf = -1;  // the build they were worked out for
+    std::vector<ConMark>   m_conMarks;
+    std::map<int, ConBody> m_conBodies;
+    // Hole, the basic shapes and Move/Copy: their dialogs, and what is dragged in the view (AppTools.cpp)
+    enum class ToolKind { None, Hole, Shape, Move };
+    struct ToolHandle {
+        enum Kind { Arrow, Square, Ring, Dot } kind = Arrow;
+        int       field = -1;            // the number it changes, by its field in the dialog
+        int       axis = 0;              // move: 0 X, 1 Y, 2 Z
+        Vector3   at{0, 0, 0}, dir{0, 1, 0};
+        Vector2   a{}, tip{}, way{};     // on the screen: where it starts, its end or knob, and the way that grows the number
+        float     perMm = 1, gain = 1;   // pixels along `way` for one mm (ring: one degree); how fast the number grows
+        std::vector<Vector2> line;       // square: its corners. Ring: points along it
+        Rectangle box{};                 // where its number is shown
+        bool      boxed = false, angle = false;
+        Color     color{};
+    };
+    struct ToolDrag {
+        bool       live = false, moved = false;
+        int        id = -1;
+        ToolHandle h;
+        Vector2    mouse{}, last{1e9f, 1e9f};
+        Vector3    grab{0, 0, 0}, move{0, 0, 0}, turn{0, 0, 0};
+        float      start = 0, deg = 0;
+    };
+    ToolKind       toolKind(const Feature& f) const;
+    ToolKind       toolOpen() const;                   // of the open dialog
+    void           openTool(int id);
+    bool toolStays();
+    float*         toolNumber(int field);
+    void           toolChanged(int field, float was);
+    bool           toolField(int id, const char* label);
+    void           focusNumber(int id, float& value);
+    void           focusTool(int field = -1);          // -1: its main number
+    const char*    toolUnfinished(const Feature& f) const;
+    std::string    toolHint() const;
+    void           toolHover();
+    void           toolClick();
+    float          pixelAt(Vector3 p) const;
+    Rectangle      boxBeside(Vector2 at, Vector2 dir) const;
+    std::vector<ToolHandle> toolHandles() const;
+    float          handleGap(const ToolHandle& h, Vector2 mouse) const;
+    bool           updateToolDrag(bool inView);
+    void           dragTool();
+    void           drawTool3D();
+    void           drawToolOverlay();
+    bool           drawToolDialog(Feature* f);
+    int            panelIcons(const char* label, int tipId, const std::vector<ui::Icon>& icons, const std::vector<std::pair<const char*, const char*>>& tips, int value);
+    bool           panelCheck(const char* label, bool& value);
+    void           startHole();
+    bool           holeSpot(const Feature& f, Vector3& at, Vector3& dir, SketchPlane& p, float* circle = nullptr) const;
+    void           dropHoleSketch(Feature& f);         // f is not where it was afterwards: find it again
+    void           holeOnFace(int tri, Vector3 point);
+    void           holeOnCircle(int sketchId, int shapeId);
+    void           holeTo(Vector2 to);
+    void           holeEdgePick(int seg);
+    float          holeReach(const Feature& f, Vector3 at, Vector3 dir) const;
+    const std::vector<PartMesh>& beforeParts() const;  // m_edgeBuild, ready to draw
+    void           dropBefore();
+    void           drawHoleSection(Feature* f, float height);
+    bool           drawHoleDialog(Feature* f);
+    void           shapeOn(SketchPlane plane, const std::string& name, Vector3 at, int conId = -1);
+    bool           drawShapeDialog(Feature* f);
+    std::vector<int> movedBodies(const Feature& f) const;
+    std::vector<int> moveResult(const Feature& f) const;
+    void           setMoved(Feature& f, std::vector<int> bodies, bool copy);
+    void           moveClick(int body);
+    Vector3        movePivotNow(const Feature& f) const;
+    void           setPivot(int kind, Vector3 point);
+    void           findSpots(const BuildResult& b);
+    bool           drawMoveDialog(Feature* f);
+    ToolDrag       m_toolDrag;
+    int            m_toolSlot = -1;        // the selection that takes the clicks. Hole: 0 face, 1 and 2 edges. Shape: 0 its place. Move: 2 the pivot
+    int            m_toolActive = 0;       // move: the number that is shown beside its arrow or ring
+    bool           m_holeCircle = false;   // the hole goes at a circle in a sketch
+    bool           m_moveCleared = false;  // no body is picked (the feature still has the ones from before)
+    int            m_moveType = 0;         // 0 free, 1 shift, 2 turn, 3 point to point
+    bool           m_moreOpen = false;     // the rest of a basic shape's dialog is folded out
+    struct { bool set = false; Vector3 at{0, 0, 0}; } m_ptp[2];
+    std::vector<FacePoint> m_toolSpots;    // corners, middles and holes of the face under the mouse
+    std::vector<int> m_toolSpotTris, m_toolFace, m_holeFace;
+    int            m_toolSpot = -1, m_toolSpotBuild = -1, m_toolFaceOf = -1, m_toolFaceBuild = -1, m_holeFaceBuild = -1, m_holeReachBuild = -1;
+    float          m_holeReach = 0;
+    std::vector<std::pair<int, Rectangle>> m_dimBoxes;  // the green numbers of a hole
+    mutable std::vector<PartMesh> m_beforeParts;
+    std::vector<std::pair<int, float*>> m_numbersShown;  // the numbers of the dialog in order, for Tab
     void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
     int     currentBody() const;
@@ -318,6 +445,9 @@ private:
     void renameParameter(const std::string& from, const std::string& to);
     void beginPanel(float x, float y, float w, const char* title);
     bool panelNumber(int id, const char* label, float& value);
+    bool numberAt(int id, Rectangle r, float& value, const char* unit = "", const std::function<void(float was)>& then = {});
+    void panelExtrudeMore(Feature* f);
+    int  dropAt(const char* name, Rectangle r, const std::vector<std::string>& options, int value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
     bool panelButton(const char* label, const char* why = "");  // why: the reason it is grey
     const char* cantFinish() const;
@@ -586,7 +716,10 @@ private:
     bool            m_quitRequested = false;   // restarting into a new version
     void            updateUpdater();           // every frame: report what the updater found
     void            restartForUpdate();
-    void            drawUpdatesPage(float x, float cx, float cy, float cw, float rowH);
+    void            drawUpdatesPage(float x, float cx, float cy, float cw, float rowH, float bottom);
+    std::string     m_notesFor;               // the version these lines are about
+    std::vector<std::string> m_notesLines;    // its release notes, wrapped to the window
+    float           m_notesScroll = 0;
     void            drawSettingsPanel();
     void            loadSettings();
     void            saveSettings() const;

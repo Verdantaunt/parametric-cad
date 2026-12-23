@@ -111,6 +111,10 @@ void App::monkeyStep() {
         int key = keys[dice(14)];
         monkeyKey(key);
         did = "key " + std::to_string(key);
+    } else if (what >= 96) {  // these have a small button and a list: random clicks rarely get that far
+        int tool = 310 + dice(kConKinds);
+        m_monkeyTodo.push_back([this, tool] { m_menuPick = tool; });
+        did = "tool " + std::to_string(tool);
     } else {
         static const int keys[] = {KEY_Z, KEY_Z, KEY_Z, KEY_Y, KEY_C, KEY_V, KEY_D, KEY_A, KEY_S, KEY_T, KEY_K, KEY_N, KEY_W, KEY_E, KEY_TAB, KEY_H, KEY_X};
         bool ctrl = dice(2);
@@ -147,6 +151,9 @@ double App::monkeyCompare(const Document& doc, const BuildResult& quick) {
     std::vector<BodyStats> a = bodyStats(quick), b = bodyStats(full);
     bool same = quick.errors == full.errors && quick.bodyIds == full.bodyIds && quick.lostEdges.size() == full.lostEdges.size() && a.size() == b.size();
     for (size_t k = 0; same && k < a.size(); k++) same = std::fabs(a[k].volume - b[k].volume) <= 1e-3 * std::max(1.0, std::fabs((double)b[k].volume));
+    if (!same) for (size_t k = 0; k < std::min(quick.errors.size(), full.errors.size()); k++)
+        if (quick.errors[k] != full.errors[k]) std::fprintf(stderr, "  %s: '%s' / '%s'\n", doc.features[k].name.c_str(), quick.errors[k].c_str(), full.errors[k].c_str());
+    if (!same) for (size_t k = 0; k < std::min(a.size(), b.size()); k++) std::fprintf(stderr, "  body %zu: volume %g / %g\n", k + 1, a[k].volume, b[k].volume);
     if (!same) monkeyProblem("the quick rebuild differs: " + std::to_string(quick.bodyIds.size()) + " / " + std::to_string(full.bodyIds.size()) + " bodies, " +
                              std::to_string(quick.tris.size()) + " / " + std::to_string(full.tris.size()) + " triangles");
     return GetTime() - started;

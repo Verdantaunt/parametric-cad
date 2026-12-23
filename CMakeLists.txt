@@ -46,12 +46,17 @@ embed_file(${CMAKE_SOURCE_DIR}/assets/logo/logo-256.png        logo_png      ${C
 # --- Our program ------------------------------------------------------------
 add_executable(ParametricCAD
     src/main.cpp
+    src/Desktop.cpp
     src/App.cpp
+    src/AppConstruct.cpp
+    src/AppTools.cpp
     src/Demos.cpp
     src/Check.cpp
+    src/CheckConstruct.cpp
     src/CheckRefs.cpp
     src/CheckSpeed.cpp
     src/CheckAssembly.cpp
+    src/CheckTools.cpp
     src/MeshImport.cpp src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp
     src/SketchEdit.cpp
     src/SketchSolver.cpp
@@ -79,6 +84,7 @@ add_executable(ParametricCAD
     src/Shell.cpp
     src/TimeLimit.cpp
     src/Pick.cpp
+    src/Construct.cpp
     src/FaceRefs.cpp
     src/Motion.cpp
     src/Stress.cpp
@@ -110,12 +116,13 @@ add_executable(ParametricCAD
 )
 # photos in a project's documentation are usually .jpg (raylib leaves that out unless asked)
 target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
+target_include_directories(ParametricCAD SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src/external/glfw/include)  # Desktop.cpp talks to GLFW itself
 target_link_libraries(ParametricCAD PRIVATE raylib manifold::manifold nlohmann_json::nlohmann_json)
 # The release workflow passes the version (-DPCAD_VERSION=v1.2.3) so the updater knows what it is.
 set(PCAD_VERSION "dev" CACHE STRING "Version this build is released as")
 target_compile_definitions(ParametricCAD PRIVATE PCAD_VERSION="${PCAD_VERSION}")
 if(WIN32)
-    target_link_libraries(ParametricCAD PRIVATE comdlg32 winhttp shell32 ole32 uuid)  # open/save dialogs, update downloads, the Documents folder
+    target_link_libraries(ParametricCAD PRIVATE comdlg32 winhttp shell32 ole32 uuid dwmapi)  # open/save dialogs, update downloads, the Documents folder, the title bar
     enable_language(RC)
     target_sources(ParametricCAD PRIVATE src/app.rc)        # logo as the .exe icon in Explorer
     if(MSVC)
