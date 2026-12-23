@@ -382,6 +382,7 @@ Two examples are under **Examples** on the tab.
 - [x] v1.21: home screen, projects with documentation, data panel, saving with one key; several models in tabs; drawings of assemblies (parts list with balloons, section and detail views, tolerances and notes); stress study with several loads and a PDF report; features that follow the part; Fusion's look and shortcut keys
 - [x] v1.22: easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning; sketching like Fusion: snapping, rules and dimensions while you draw; STEP files, open and save, with real round surfaces; sorted tool lists; a time limit on heavy steps
 - [x] v1.23: Hole, Box and Move/Copy windows like in Fusion, with arrows on the part and a red preview of the hole; construction planes, axes and points that follow the part; follows the size set in Windows, and no lost clicks
+- [x] v1.24: stress study for 3D prints (layers, infill, more materials) with a report of several pages; new icons; one Import button for every file type; a view cube with clickable edges and corners; the program's own files in their own folder
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
