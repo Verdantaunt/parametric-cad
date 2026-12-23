@@ -143,7 +143,8 @@ void App::drawArrow() {
     bool focused = m_focusField == 1;  // field 1 is this number in the dialog too: what is typed shows in both
     std::string shown = focused ? m_fieldBuf : fmt(value);
     box.width = std::max(box.width, textWidth(shown, 14) + 46);
-    valueBox(box, shown, "mm", focused, m_fieldFresh);
+    const bool unit = std::none_of(shown.begin(), shown.end(), [](unsigned char c) { return std::isalpha(c) || c == '"'; });  // ("2 cm" says it itself)
+    valueBox(box, shown, unit ? "mm" : "", focused, m_fieldFresh);
 }
 
 // ---------------------------------------------------------------------------

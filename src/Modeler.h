@@ -101,6 +101,9 @@ struct Overlap {
     std::vector<Triangle3> tris;         // the shared lump, to show it
 };
 std::vector<Overlap> findOverlaps(const BuildResult& r);
+// How the body `tool` meets the others: the one it shares the most space with, or else one it touches (body 0 = none).
+struct Meeting { int body = 0; double shared = 0, own = 0; };  // mm^3: what they share, and the whole tool
+Meeting meets(const BuildResult& r, int tool, const std::set<int>& skip);
 // The bodies that `movers` would run into when they are all moved by `by`.
 std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers, Matrix by);
 // Places on a flat face where a joint can take hold (kinds as in JointSnap): the middles of holes and round edges,

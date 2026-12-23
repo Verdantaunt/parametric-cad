@@ -35,7 +35,41 @@ A design that uses these needs this version or newer to open correctly.
 
 Colours in saved STEP files read back correctly in OpenCASCADE, another CAD library. That Fusion shows them is not confirmed yet.
 
-## Unreleased: Delete works on bodies
+## Unreleased: less annoying every day
+
+Found by building small parts with the mouse and keyboard the way you do it in Fusion, and writing down every time the program was
+silent, did something else than expected, or needed one step too many.
+
+**It did the wrong thing**
+
+- **`2 cm` is 20 mm.** The box went red, but Enter used the 2 that was typed first, and the part became 2 mm. Now `cm`, `m`, `in` and
+  `3/4"` work in every number box, and text that can't be used is refused with the reason.
+- **Two blocks that don't touch are two bodies.** They became one body with a hole of air in between. A new extrude, revolve, loft,
+  sweep or ready-made shape now picks its own operation, like in Fusion: free is **New body**, touching is **Join**, into the part is
+  **Cut**. A circle on a face with -8 is a pocket straight away. Pick one yourself, and it stays.
+- **Tools work on the body you selected.** Split, Scale, Shell, Pattern, Mirror, Press pull and Best way up took the last one you had
+  worked on. Combine takes the two that are selected, and starts on **Join** instead of Cut.
+- **Click a face, then type.** In Press pull, the numbers you typed after the click went nowhere. A click beside the part no longer takes the
+  number box away in any tool.
+
+**It was silent**
+
+- **Ctrl+C, Ctrl+V and Ctrl+D on bodies** put a copy beside them, with arrows to move it. In a sketch they take all the shapes you
+  have selected, not just one.
+- **Undo and redo say what they did**, and **Delete** says what went along with it and which steps have a problem now. The sketch
+  of a deleted extrude shows again.
+- **Extrude tells you when the sketch isn't closed**, and how big the opening is.
+- **Fillet and chamfer say how much there is room for** when the number is too big.
+- **V with nothing selected** shows all hidden bodies again.
+
+**It took too many steps**
+
+- **Extrude takes a face of the part.** Press E, click the face, type.
+- **L, R and C** start a sketch with that tool, also when no sketch is open.
+- **Tab** goes to the next number box, Shift+Tab to the one before.
+- **F2** renames the body or step you have selected. **Backspace** deletes, like Del.
+- **Pattern** starts with room between the copies, instead of on top of each other.
+- **Esc** closes the colours.
 
 ## v1.25.1
 

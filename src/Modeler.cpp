@@ -2028,6 +2028,22 @@ std::vector<Overlap> findOverlaps(const BuildResult& r) {
     return out;
 }
 
+Meeting meets(const BuildResult& r, int tool, const std::set<int>& skip) {
+    Meeting out;
+    if (!r.solids) return out;
+    const auto& b = r.solids->bodies;
+    auto self = b.find(tool);
+    if (self == b.end() || self->second.IsEmpty()) return out;
+    out.own = self->second.Volume();
+    for (const auto& [id, solid] : b) {
+        if (id == tool || skip.count(id) || solid.IsEmpty() || !self->second.BoundingBox().DoesOverlap(solid.BoundingBox())) continue;
+        const double v = (self->second ^ solid).Volume();
+        if (v > kTouch && v > out.shared) { out.shared = v; out.body = id; }
+        else if (!out.body && self->second.MinGap(solid, 0.01) < 0.005) out.body = id;
+    }
+    return out;
+}
+
 std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers, Matrix by) {
     std::vector<int> out;
     if (!r.solids) return out;

@@ -38,7 +38,7 @@ void App::startFaceTool(FeatureType type, const EdgeRef* face) {
     f.id   = m_doc.nextId++;
     f.type = type;
     f.name = m_doc.newName(f.type);
-    f.body = currentBody();
+    f.body = workBody();
     if (type == FeatureType::PressPull) f.distance = 5;
     if (type == FeatureType::Draft) f.angle = 3;
     if (type == FeatureType::Thicken) {
@@ -284,6 +284,13 @@ void App::panelExtent(Feature* f) {
             m_edgeBuild  = buildModelBefore(m_doc, f->id, m_buildMemory.get());
             m_pickedOf   = nullptr;
         } else f->edges.clear();
+        if (f->extent == 1 && m_autoOp == f->id && !m_build.bodyIds.empty() && m_doc.indexOf(f->id) > 1) {  // through everything: a hole, until something else is picked
+            m_autoOp = -1;
+            if (f->body > maxBody(f->id)) f->body = std::min(maxBody(f->id), currentBody());
+            const Feature* sk = m_doc.find(f->sketchId);
+            if (maxBody(f->id) > 0) f->cut = true;
+            if (f->cut && sk && sk->planeName == "Face" && f->distance > 0 && !f->exprs.count("distance")) f->distance = -f->distance;
+        }
         m_dirty = true;
         rebuild();
         focusMainField(*f);

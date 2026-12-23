@@ -185,7 +185,7 @@ private:
 
     // ---- modes ----
     void enterModel();
-    void startSketch();
+    void startSketch(SketchTool first = SketchTool::Rect);  // first: the tool to draw with
     void createSketch(const SketchPlane& plane, const std::string& planeName, int conId = -1);
     void startReplaceSketch(int id);         // pick a new plane or face for a sketch that exists
     void placeSketch(const SketchPlane& plane, const std::string& planeName, int conId = -1);  // the plane is picked: new sketch, or that one
@@ -306,7 +306,7 @@ private:
     std::vector<EdgeRef> faceEdges(int tri) const;  // every edge around the flat face of triangle `tri` (fillet: click a face)
     bool    editingEdges() const;
     void    startBodyShell();
-    void    startMove();
+    void    startMove(const std::vector<int>& copyOf = {});  // copyOf: put copies of these beside them instead
     void    startCombine();
     void    importFile(const std::string& given = "");   // any kind of file the program can read, into the open design
     static bool canImport(const std::string& path);
@@ -478,6 +478,26 @@ private:
     void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
     int     currentBody() const;
+    int     workBody() const;   // for a tool that works on one body: the selected one, or else currentBody()
+    // ---- everyday help (AppEveryday.cpp) ----
+    void    chooseOperation();  // new extrude, revolve...: New body, Join or Cut, by how it meets the part
+    std::string operationName(const Feature& f) const;  // "new body", "join" or "cut"
+    void    copyBodies();
+    void    pasteBodies(const std::vector<int>& bodies);
+    void    renameSelected();
+    void    tellUndone(const char* what, const Document& older, const Document& newer);
+    void    tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name);
+    std::set<int> failedSteps() const;
+    std::string openingIn(const Feature& sketch) const;  // why a sketch has no closed area ("" = it has one)
+    bool    pickFaceToPull();   // extrude: a face of the part instead of a sketch
+    void    faceUnderExtrude(); // which one the mouse is on
+    float   edgeRoom(const Feature& f);  // the biggest fillet or chamfer there is room for (0 = not known)
+    int              m_autoOp = -1;          // the feature whose operation still follows the part (-1 = chosen by hand)
+    SketchTool       m_firstTool = SketchTool::Rect;
+    std::vector<int> m_bodyClip;             // bodies copied with Ctrl+C
+    int              m_pullBuild = -1;       // the build that m_edgeBuild was copied from, for faceUnderExtrude()
+    int              m_roomBuild = -1;       // the build that m_room belongs to
+    float            m_room = 0;
     int     bodyUnder(const Feature& f) const;
     int     maxBody(int exceptId) const;
     void    panelBody(Feature& f, const char* label, int& value, bool allowAll, bool allowNew);
@@ -601,6 +621,9 @@ private:
     // drawing in progress
     std::vector<Vector2> m_linePts;
     const float*         m_fieldTarget = nullptr;   // the document number the focused field edits
+    std::string          m_fieldBad;       // what is wrong with the text in the number box ("" = nothing)
+    std::vector<int>     m_fieldOrder, m_fieldOrderWas;  // number boxes as they are drawn, this frame and the last (for Tab)
+    int                  m_fieldNext = -1;  // Tab: the box to go to
     bool                 m_hasPendingExpr = false;  // the field's formula changed (empty = plain number)
     std::string          m_pendingExpr;
     std::string          m_paramError;
@@ -662,7 +685,7 @@ private:
     bool                 m_started = false;
     std::vector<Vector2> m_c3Pts;
     // Sketch clipboard: Ctrl+C a shape, Ctrl+V places a copy where you click (in any sketch)
-    Shape                m_clip;
+    std::vector<Shape>   m_clip;
     bool                 m_hasClip = false;
     Vector2              m_clipAnchor{};
     void                 copyShape();
