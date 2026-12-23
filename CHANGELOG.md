@@ -4,6 +4,22 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: vibration, buckling, heat and lighter shapes
+
+The stress study can now answer more of the questions that the big professional programs answer. Choose in the list at the top of
+the panel. All of it is checked against textbook answers.
+
+- **Vibration:** the six slowest speeds where the part shakes by itself, in Hz and rpm, and how it moves. For motors and fans.
+- **Buckling:** when thin parts that are pressed jump out to the side, which can happen long before the plastic breaks.
+- **Heat:** faces with a temperature or a heater, air and cooling. Shows how warm the part gets, warns when the plastic goes soft,
+  and counts the strain from the heat together with the loads.
+- **Lighter shape:** takes away the material that does no work, down to the share you want to keep. **Use this shape** puts it on
+  the part as a step in the timeline and tests it again.
+- **Lasts:** how many times a load can come and go before the part cracks.
+- **Trust it?** works the answer out again with smaller cubes and says if it changed.
+- **More exact answers.** Thin parts that bend came out too stiff before, so the numbers for an old design can change a little.
+- Not there yet: the PDF report is only for the ordinary stress study.
+
 ## Unreleased: stress on a point
 
 - **Loads and holds on a point.** Press **+ Force**, **+ Pressure**, **+ Twist** or **+ Held**, choose **Point** and click the exact

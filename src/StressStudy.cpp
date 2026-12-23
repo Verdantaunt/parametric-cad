@@ -29,7 +29,12 @@ std::string loadName(const StressStudy& s, int index) {
 }
 std::string solvedName(const StressStudy& s, int index) {
     if (index < 0) return "";
-    return index < (int)s.loads.size() ? loadName(s, index) : "its own weight";
+    return index < (int)s.loads.size() ? loadName(s, index) : s.weight && index == (int)s.loads.size() ? "its own weight" : "the heat";
+}
+std::string heatName(const StressStudy& s, int index) {
+    int n = 1;
+    for (int i = 0; i < index; i++) n += s.warm[i].fixed == s.warm[index].fixed;
+    return (s.warm[index].fixed ? "Temp " : "Heater ") + std::to_string(n);
 }
 std::string num3(float v) {
     float a = std::fabs(v);
@@ -109,6 +114,7 @@ Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, St
     };
     for (size_t i = 0; i < s.holds.size(); i++) out.holds.push_back(look(s.holds[i].faces, holdName(s, (int)i)));
     for (size_t i = 0; i < s.loads.size(); i++) out.loads.push_back(look(s.loads[i].faces, loadName(s, (int)i)));
+    for (size_t i = 0; i < s.warm.size(); i++) out.warm.push_back(look(s.warm[i].faces, heatName(s, (int)i)));
     return out;
 }
 
@@ -216,7 +222,8 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
     };
     for (size_t i = 0; i < s.holds.size(); i++) out.supports.push_back({local(allTris(found.holds[i])), s.holds[i].kind == 1});
     std::vector<float> size = amounts(s);
-    for (size_t i = 0; i < s.loads.size(); i++) {
+    out.noLoads = s.kind == 1 || s.kind == 3;
+    for (size_t i = 0; i < s.loads.size() && s.kind != 1; i++) {
         fea::Load l;
         std::vector<int> face = allTris(found.loads[i]);
         l.kind = s.loads[i].kind == 1 ? fea::LoadKind::Pressure : s.loads[i].kind == 2 ? fea::LoadKind::Twist : fea::LoadKind::Force;
@@ -231,7 +238,7 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
         }
         out.loads.push_back(l);
     }
-    if (s.weight) {
+    if (s.weight && s.kind != 1) {
         fea::Load l;
         l.kind = fea::LoadKind::Weight;
         l.name = "Own weight";
@@ -250,11 +257,45 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
 
 std::vector<float> amounts(const StressStudy& s) {
     std::vector<float> out;
+    if (s.kind == 1) return out;  // vibration: how it shakes does not depend on the loads
     for (const StressLoad& l : s.loads)
         // twist: Nm -> N mm, and clockwise seen from outside is against the right-hand rule
         out.push_back(l.kind == 2 ? l.amount * (l.dir ? 1000.0f : -1000.0f) : l.kind == 1 && l.dir ? -l.amount : l.amount);
     if (s.weight) out.push_back(1);
+    if (s.kind == 3) out.push_back(1);  // the heat
     return out;
+}
+
+fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end) {
+    fea::HeatSetup out;
+    out.air = s.air;
+    out.cooling = s.cooling;
+    out.material = fea::thermalOf(s.material);
+    const int whole = (int)tris.size();
+    for (size_t i = 0; i < s.warm.size(); i++) {
+        fea::HeatSource h{allTris(found.warm[i]), s.warm[i].fixed, s.warm[i].amount};
+        for (int& k : h.tris) k = k < whole ? k - (int)first : k - whole + (int)(end - first);
+        out.sources.push_back(h);
+    }
+    return out;
+}
+
+const char* swayText(const fea::Mode& m) {
+    const int most = m.share[0] > m.share[1] ? (m.share[0] > m.share[2] ? 0 : 2) : m.share[1] > m.share[2] ? 1 : 2;
+    if (m.share[most] < 0.03f) return "twists or ripples";
+    static const char* names[] = {"sways along X", "up and down", "sways along Z"};
+    return names[most];
+}
+
+std::string trustText(const fea::Trust& t, int& good) {
+    char b[128];
+    const float most = std::max(std::fabs(t.moveChange), std::fabs(t.stressChange)) * 100;
+    good = !t.ok ? 1 : t.sharp ? 0 : most < 5 ? 2 : 1;
+    if (!t.ok) return "Could not be checked with finer cubes";
+    if (t.sharp) std::snprintf(b, sizeof b, "Peak rises %.0f%%: sharp corner, round it", t.stressChange * 100);
+    else if (most < 5) std::snprintf(b, sizeof b, "Good: finer cubes change it %.0f%%", std::max(1.0f, most));
+    else std::snprintf(b, sizeof b, "Off by about %.0f%%: choose Fine cubes", most);
+    return b;
 }
 
 // ---------------------------------------------------------------------------

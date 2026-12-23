@@ -97,71 +97,6 @@ float triArea(const Triangle3& t) {
 }
 Vector3 triMiddle(const Triangle3& t) { return Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3); }
 
-// --- element stiffness of a unit brick (E = 1, size 1) ------------------------------------------
-// Corner a of the brick sits at (a&1, (a>>1)&1, (a>>2)&1).
-void shapeDerivs(float xi, float eta, float zeta, float h, float d[8][3]) {
-    for (int a = 0; a < 8; a++) {
-        float sa = (a & 1) ? 1.f : -1.f, ta = ((a >> 1) & 1) ? 1.f : -1.f, ua = ((a >> 2) & 1) ? 1.f : -1.f;
-        float s = 2.0f / h;  // d(xi)/dx
-        d[a][0] = 0.125f * sa * (1 + ta * eta) * (1 + ua * zeta) * s;
-        d[a][1] = 0.125f * ta * (1 + sa * xi) * (1 + ua * zeta) * s;
-        d[a][2] = 0.125f * ua * (1 + sa * xi) * (1 + ta * eta) * s;
-    }
-}
-
-void elasticity(float E, float nu, double D[6][6]) {
-    double lam = E * nu / ((1 + nu) * (1 - 2 * nu)), mu = E / (2 * (1 + nu));
-    for (int i = 0; i < 6; i++)
-        for (int j = 0; j < 6; j++) D[i][j] = 0;
-    for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) D[i][j] = lam;
-        D[i][i] = lam + 2 * mu;
-        D[i + 3][i + 3] = mu;
-    }
-}
-
-// B matrix (6 x 24): strains [exx eyy ezz gxy gyz gzx] from the 24 corner movements.
-void bMatrix(const float d[8][3], double B[6][24]) {
-    for (int i = 0; i < 6; i++)
-        for (int j = 0; j < 24; j++) B[i][j] = 0;
-    for (int a = 0; a < 8; a++) {
-        double bx = d[a][0], by = d[a][1], bz = d[a][2];
-        B[0][3 * a] = bx;
-        B[1][3 * a + 1] = by;
-        B[2][3 * a + 2] = bz;
-        B[3][3 * a] = by; B[3][3 * a + 1] = bx;
-        B[4][3 * a + 1] = bz; B[4][3 * a + 2] = by;
-        B[5][3 * a] = bz; B[5][3 * a + 2] = bx;
-    }
-}
-
-void unitStiffness(float nu, double K[24][24]) {
-    double D[6][6];
-    elasticity(1, nu, D);
-    for (int i = 0; i < 24; i++)
-        for (int j = 0; j < 24; j++) K[i][j] = 0;
-    const float g = 1.0f / std::sqrt(3.0f);
-    for (int gp = 0; gp < 8; gp++) {
-        float d[8][3];
-        shapeDerivs((gp & 1) ? g : -g, ((gp >> 1) & 1) ? g : -g, ((gp >> 2) & 1) ? g : -g, 1.0f, d);
-        double B[6][24], DB[6][24];
-        bMatrix(d, B);
-        for (int i = 0; i < 6; i++)
-            for (int j = 0; j < 24; j++) {
-                double s = 0;
-                for (int k = 0; k < 6; k++) s += D[i][k] * B[k][j];
-                DB[i][j] = s;
-            }
-        const double detJ = 0.125;  // (h/2)^3 with h = 1
-        for (int i = 0; i < 24; i++)
-            for (int j = 0; j < 24; j++) {
-                double s = 0;
-                for (int k = 0; k < 6; k++) s += B[k][i] * DB[k][j];
-                K[i][j] += s * detJ;
-            }
-    }
-}
-
 Vector3 closestOnTri(Vector3 p, const Triangle3& t) {
     // closest point on triangle (Ericson, Real-Time Collision Detection 5.1.5)
     Vector3 a = t.a, b = t.b, c = t.c;
@@ -330,12 +265,27 @@ static Skin cutSkin(const Result& R, const std::vector<Triangle3>& tris) {
     return k;
 }
 
+std::vector<FaceBit> faceBits(const Result& R, const std::vector<Triangle3>& tris, const std::vector<int>& face) {
+    std::vector<FaceBit> out;
+    std::vector<Triangle3> stack;
+    for (int ti : face) {
+        if (ti < 0 || ti >= (int)tris.size()) continue;
+        cutUp(tris[ti], R.h * 0.7f, stack, [&](const Triangle3& t) {
+            FaceBit b{-1, {}, triMiddle(t), t.normal, triArea(t)};
+            b.elem = elementAt(R, Vector3Subtract(b.at, Vector3Scale(b.n, R.h * 0.25f)), b.in);
+            if (b.elem >= 0) out.push_back(b);
+        });
+    }
+    return out;
+}
+
 static void shade(const Result& R, Skin& k) {
     const size_t corners = k.at.size();
     k.stress.assign(corners, 0);
     k.layer.assign(corners, 0);
     k.use.assign(corners, 0);
     k.disp.assign(corners, {0, 0, 0});
+    k.warmth.assign(R.nodeTemp.empty() ? 0 : corners, 0);
     for (size_t c = 0; c < corners; c++) {
         if (k.node[c * 8] < 0) continue;
         for (int a = 0; a < 8; a++) {
@@ -343,6 +293,7 @@ static void shade(const Result& R, Skin& k) {
             const size_t n = (size_t)k.node[c * 8 + a];
             k.stress[c] += w * R.nodeStress[n];
             k.layer[c] += w * R.nodeLayer[n];
+            if (!k.warmth.empty()) k.warmth[c] += w * R.nodeTemp[n];
             k.disp[c] = Vector3Add(k.disp[c], Vector3Scale(Vector3{R.nodeDisp[n * 3], R.nodeDisp[n * 3 + 1], R.nodeDisp[n * 3 + 2]}, w));
         }
         k.use[c] = k.stress[c] / R.yield;
@@ -356,7 +307,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     auto stop = [&] { return cancel && cancel->load(); };
     if (s.tris.empty()) { R.error = "Nothing to simulate"; return R; }
     if (s.supports.empty()) { R.error = "Pick a face that is held first"; return R; }
-    if (s.loads.empty()) { R.error = "Add a load first"; return R; }
+    if (s.loads.empty() && !s.noLoads) { R.error = "Add a load first"; return R; }
     auto loadName = [&](size_t l) { return s.loads[l].name.empty() ? "Load " + std::to_string(l + 1) : s.loads[l].name; };
     setP(0.01f);
 
@@ -464,7 +415,21 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         Vector3 ap, ad;
         float ar = 0;
         bool round = sup.slide && faceAxis(places, sup.tris, ap, ad, ar) && ar > 0;
+        // Only the outermost layer of corners: where one lies further out and at least as near, the one behind it is free
+        auto behind = [&](size_t n, float d, Vector3 out) {
+            const int i = (int)(n % NX), j = (int)((n / NX) % NY), k = (int)(n / ((size_t)NX * NY));
+            const float o[3] = {out.x, out.y, out.z};
+            for (int q = 0; q < 3; q++) {
+                if (std::fabs(o[q]) < 0.35f) continue;
+                const int s = o[q] > 0 ? 1 : -1, a = i + (q == 0) * s, b = j + (q == 1) * s, c = k + (q == 2) * s;
+                if (a < 0 || b < 0 || c < 0 || a >= NX || b >= NY || c >= NZ) continue;
+                auto it = close.find(nodeId(a, b, c));
+                if (it != close.end() && it->second.first <= d + h * 1e-3f) return true;
+            }
+            return false;
+        };
         for (const auto& [n, hit] : close) {
+            if (behind(n, hit.first, places[hit.second].normal)) continue;
             if (holdOf[n] < 0) { holdOf[n] = (int)holds.size(); holds.push_back({}); supportOf.push_back((int)si); }
             Hold& H = holds[holdOf[n]];
             if (!sup.slide) { H.n = 3; H.d[0] = {1, 0, 0}; H.d[1] = {0, 1, 0}; H.d[2] = {0, 0, 1}; continue; }
@@ -664,6 +629,13 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                 R.error = loadName(l) + ": a round face has no in or out, pick another direction";
                 return false;
             }
+            double onHeld = 0;  // area over corners that are held: a push there never reaches the part
+            for (const Bit& b : bits) {
+                int near = 0;
+                for (int a = 1; a < 8; a++) if (cornerWeight(a, b.in) > cornerWeight(near, b.in)) near = a;
+                if (R.nodeHeld[elemNodes[(size_t)b.elem * 8 + near]]) onHeld += b.area;
+            }
+            if (onHeld > landed * 0.98) { R.error = loadName(l) + " only pushes where the part is held"; return false; }
             float part = (float)(1 / landed);
             if (L.kind == LoadKind::Force)
                 for (const Bit& b : bits) push(b.elem, b.in, Vector3Scale(L.dir, b.area * part));
@@ -689,109 +661,40 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         return true;
     };
 
-    // --- solve K u = f: conjugate gradients, Jacobi preconditioner, element by element ----------------
-    double K0[24][24];
-    unitStiffness(s.material.nu, K0);
-    const double scale = (double)s.material.E * h;
-    std::vector<double> diag(N, 0.0);
-    for (int e = 0; e < R.elements; e++)
-        for (int a = 0; a < 8; a++)
-            for (int d = 0; d < 3; d++) diag[(size_t)elemNodes[(size_t)e * 8 + a] * 3 + d] += K0[3 * a + d][3 * a + d] * scale * stiff[e];
-    for (double& d : diag) if (d <= 0) d = 1;
-
-    unsigned nth = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
-    if (R.elements < 4000) nth = 1;
-    std::vector<std::vector<double>> part(nth, std::vector<double>(nth > 1 ? N : 0));
-    auto matvec = [&](const std::vector<double>& x, std::vector<double>& y, bool free = false) {
-        auto run = [&](unsigned t, std::vector<double>& out) {
-            int e0 = (int)((long long)R.elements * t / nth), e1 = (int)((long long)R.elements * (t + 1) / nth);
-            std::fill(out.begin(), out.end(), 0.0);
-            double xe[24], ye[24];
-            for (int e = e0; e < e1; e++) {
-                const int* en = &elemNodes[(size_t)e * 8];
-                for (int a = 0; a < 8; a++)
-                    for (int d = 0; d < 3; d++) xe[3 * a + d] = x[(size_t)en[a] * 3 + d];
-                for (int r = 0; r < 24; r++) {
-                    double sum = 0;
-                    for (int c = 0; c < 24; c++) sum += K0[r][c] * xe[c];
-                    ye[r] = sum;
-                }
-                for (int a = 0; a < 8; a++)
-                    for (int d = 0; d < 3; d++) out[(size_t)en[a] * 3 + d] += ye[3 * a + d] * scale * stiff[e];
-            }
-        };
-        if (nth == 1) { run(0, y); }
-        else {
-            std::vector<std::thread> pool;
-            for (unsigned t = 0; t < nth; t++) pool.emplace_back(run, t, std::ref(part[t]));
-            for (auto& th : pool) th.join();
-            for (size_t q = 0; q < N; q++) {
-                double sum = 0;
-                for (unsigned t = 0; t < nth; t++) sum += part[t][q];
-                y[q] = sum;
-            }
-        }
-        if (!free) project(y);
-    };
-
-    // stress at each corner of a brick from the movement of its 8 corners
-    double D[6][6];
-    elasticity(s.material.E, s.material.nu, D);
-    double Sc[8][6][24];
-    for (int a = 0; a < 8; a++) {
-        float dc[8][3];
-        double B[6][24];
-        shapeDerivs((a & 1) ? 1.f : -1.f, ((a >> 1) & 1) ? 1.f : -1.f, ((a >> 2) & 1) ? 1.f : -1.f, h, dc);
-        bMatrix(dc, B);
-        for (int i = 0; i < 6; i++)
-            for (int j = 0; j < 24; j++) {
-                Sc[a][i][j] = 0;
-                for (int k = 0; k < 6; k++) Sc[a][i][j] += D[i][k] * B[k][j];
-            }
+    R.volume = (float)vol;
+    R.density = s.material.density;
+    R.plastic = plastic;
+    auto grid = std::make_shared<Grid>();
+    grid->nx = nx; grid->ny = ny; grid->nz = nz;
+    grid->h = h; grid->E = s.material.E; grid->nu = s.material.nu;
+    grid->nodes = nn;
+    grid->elemCell = elemCell;
+    grid->elemNode = elemNodes;
+    grid->nodeLat.resize(nn);
+    for (size_t n = 0; n < nodeIdx.size(); n++) if (nodeIdx[n] >= 0) grid->nodeLat[nodeIdx[n]] = (int)n;
+    for (const auto& [n, H] : held) {
+        GridHold g;
+        g.node = n;
+        g.n = H.n;
+        for (int i = 0; i < H.n; i++) g.d[i] = H.d[i];
+        grid->holds.push_back(g);
     }
+    grid->stiff = stiff;
+    R.grid = grid;
+    R.yield = s.material.yield;
+
+    // --- solve K u = f for each load at size 1 (Grid.h) ------------------------------------------
+    const GridSolver solver(*grid);
+    const auto& Sc = solver.brick().corner;
     std::vector<int> nodeCnt(nn, 0);
     for (int n : elemNodes) nodeCnt[n]++;
-
-    std::vector<double> u(N), r(N), z(N), p(N), Ap(N);
+    std::vector<double> u(N), r(N), Ap(N);
     for (size_t l = 0; l < nl; l++) {
         if (!loadForces(l, r)) return R;
         std::fill(u.begin(), u.end(), 0.0);
-        double fnorm = 0;
-        for (double v : r) fnorm += v * v;
-        fnorm = std::sqrt(fnorm);
-        auto precondition = [&] {
-            for (size_t q = 0; q < N; q++) z[q] = r[q] / diag[q];
-            project(z);
-            double sum = 0;
-            for (size_t q = 0; q < N; q++) sum += r[q] * z[q];
-            return sum;
-        };
-        double rz = precondition();
-        p = z;
-        const double tol = 1e-6;
-        const int maxIt = 20000;
-        double rel = 1;
-        int it = 0;
-        while (it < maxIt) {
-            if (stop()) { R.error = "Stopped"; return R; }
-            matvec(p, Ap);
-            it++;
-            double pAp = 0;
-            for (size_t q = 0; q < N; q++) pAp += p[q] * Ap[q];
-            if (pAp <= 0) break;
-            double alpha = rz / pAp;
-            double rr = 0;
-            for (size_t q = 0; q < N; q++) { u[q] += alpha * p[q]; r[q] -= alpha * Ap[q]; rr += r[q] * r[q]; }
-            rel = std::sqrt(rr) / fnorm;
-            setP(0.05f + 0.93f * ((float)l + (float)std::clamp(std::log(rel) / std::log(tol), 0.0, 1.0)) / nl);
-            if (rel < tol) break;
-            double rzNew = precondition();
-            double beta = rzNew / rz;
-            rz = rzNew;
-            for (size_t q = 0; q < N; q++) p[q] = z[q] + beta * p[q];
-        }
-        R.iterations += it;
-        if (!(rel < 1e-3)) { R.error = "Could not work it out: hold the part better, or try Fine"; return R; }
+        const bool fine = solver.solve(r, u, 1e-6, R.iterations, cancel, [&](float v) { setP(0.05f + 0.93f * ((float)l + v) / nl); });
+        if (stop()) { R.error = "Stopped"; return R; }
+        if (!fine) { R.error = "Could not work it out: hold the part better, or try Fine"; return R; }
 
         // the stresses, averaged over the cubes that share each corner
         Result::Unit unit;
@@ -812,13 +715,15 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         unit.stress.resize(sum.size());
         for (size_t q = 0; q < sum.size(); q++) unit.stress[q] = (float)(sum[q] / nodeCnt[q / 6]);
         // what the supports push back with: whatever is left over at the held corners
-        matvec(u, Ap, true);
+        solver.apply(u, Ap, true);
         unit.react.assign(s.supports.size(), {0, 0, 0});
         for (size_t q = 0; q < held.size(); q++) {
             const size_t n = (size_t)held[q].first * 3;
             Vector3& v = unit.react[heldBy[q]];
             v = Vector3Add(v, {(float)(Ap[n] - given[n]), (float)(Ap[n + 1] - given[n + 1]), (float)(Ap[n + 2] - given[n + 2])});
         }
+        unit.force.assign(given.begin(), given.end());
+        unit.everywhere = s.loads[R.units.size()].kind == LoadKind::Weight;
         R.units.push_back(std::move(unit));
     }
 
@@ -839,7 +744,15 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                             slot++;
                         }
             }
-    R.yield = s.material.yield;
+    // Right beside a clamp the stress is as unreal as in it: those corners do not count for the weakest spot either
+    {
+        const std::vector<char> clamped = R.nodeHeld;
+        for (int n = 0; n < nn; n++)
+            for (int q = 0; q < 26 && !R.nodeHeld[n]; q++) {
+                const int o = R.nodeNext[(size_t)n * 26 + q];
+                if (o >= 0 && clamped[o]) R.nodeHeld[n] = 1;
+            }
+    }
     if (Vector3Length(s.layers) > 0.5f && s.material.layer > 0) {
         R.layers = Vector3Normalize(s.layers);
         R.layerYield = s.material.yield * s.material.layer;
@@ -851,6 +764,14 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     combine(R, amounts);
     setP(1.0f);
     return R;
+}
+
+void showShape(Result& R, const std::vector<float>& shape) {
+    if (!R.ok || shape.size() != R.nodeAt.size() * 3) return;
+    R.nodeDisp = shape;
+    R.maxDisp = 0;
+    for (size_t q = 0; q < shape.size(); q += 3) R.maxDisp = std::max(R.maxDisp, std::sqrt(shape[q] * shape[q] + shape[q + 1] * shape[q + 1] + shape[q + 2] * shape[q + 2]));
+    shade(R, R.skin);
 }
 
 void combine(Result& R, const std::vector<float>& amounts) {

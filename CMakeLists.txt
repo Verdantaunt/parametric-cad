@@ -88,6 +88,10 @@ add_executable(ParametricCAD
     src/FaceRefs.cpp
     src/Motion.cpp
     src/Stress.cpp
+    src/Grid.cpp
+    src/Studies.cpp
+    src/LighterShape.cpp
+    src/CheckStudies.cpp
     src/StressStudy.cpp
     src/AppStress.cpp
     src/OrbitCamera.cpp

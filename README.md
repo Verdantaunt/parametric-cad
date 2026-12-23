@@ -228,6 +228,10 @@ background, usually in a second or two.
 - Five views: **Setup**, **Stress** (blue relaxed, red working hardest), **Safety** (red breaks, yellow is 2 times stronger than
   needed), **Movement** and **Layers** (what pulls them apart). **Bent shape** and **Play** show how it bends, **Cut open** shows the
   inside, and **Read a point** reads the answer where you click.
+- **Lasts** says how many times the load can come and go, and **Trust it?** checks the answer with smaller cubes.
+- The list at the top changes to other studies of the same part: **Vibration** (which speeds make it shake), **Buckling** (thin parts
+  that jump out to the side), **Heat** (how warm it gets, and what that does to it) and **Lighter shape** (takes away the material
+  that does no work).
 - **Report...** writes a PDF of several pages: the answer first, then the loads, the part from all sides and cut open, the weakest
   spots close up, and how other print directions and materials would do.
 - Materials: **PLA, PETG, ABS, ASA, PC, nylon, PLA and nylon with carbon fibre, resin, steel and aluminium**. Change the size of a

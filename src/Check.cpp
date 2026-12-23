@@ -1115,14 +1115,21 @@ int checkStress() {
     st.weight = true;
     st.material = 3;
     st.detail = 0;
+    st.kind = 3;
+    st.bothWays = true;
+    st.warm = {{true, st.loads[0].faces, 60}, {false, st.loads[1].faces, 2.5f}};
+    st.air = 15;
+    st.cooling = 25;
+    st.keep = 35;
     Document back;
     std::string err;
     ok = ok && loadDocument(saveDocument(doc), back, err);
     const StressStudy& bs = back.stress;
     ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 4 && bs.loads[3].dir == 8 && bs.loads[3].way.y == -2 && bs.loads[3].faces[0].spot == 5 && bs.loads[0].faces[0].spot == 0 && bs.probes.size() == 1 && bs.layers == 2 && bs.infill == 25 && bs.walls == 0.8f && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
          bs.loads[1].amount == 0.02f && bs.loads[2].dir == 1 && bs.weight && bs.material == 3 && bs.detail == 0 &&
+         bs.kind == 3 && bs.bothWays && bs.warm.size() == 2 && bs.warm[0].fixed && bs.warm[0].amount == 60 && !bs.warm[1].fixed && bs.warm[1].amount == 2.5f && bs.warm[1].faces.size() == 1 && bs.air == 15 && bs.cooling == 25 && bs.keep == 35 &&
          Vector3Distance(bs.loads[0].faces[0].p, st.loads[0].faces[0].p) < 1e-4f && saveDocument(back) == saveDocument(doc);
-    report(ok, "stress-saved", ok ? "2 held faces, 4 loads, a point, print settings, weight, material and detail come back" : "the setup changed on the way " + err);
+    report(ok, "stress-saved", ok ? "2 held faces, 4 loads, a point, print settings, heat, kind of study, weight, material and detail come back" : "the setup changed on the way " + err);
 
     // --- the part grows: the faces are found where they are now ---
     BuildResult longer = buildModel(part(ShapeType::Rect, 140));
@@ -3337,6 +3344,7 @@ int runCheck(int argc, char** argv) {
     failures += checkAssembly();
     failures += checkConstruct();
     failures += checkTools();
+    failures += checkStudies();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

@@ -2,8 +2,8 @@
 //
 // The body is filled with little cubes (voxels). Each cube is an 8-corner "brick" element of a
 // linear elastic material. Corners near the held faces cannot move (or only along the face, for a
-// sliding support); each load is shared out over its faces by area. Solving K u = f (conjugate
-// gradients) gives how far every corner moves; from that the stress follows and is painted onto the
+// sliding support); each load is shared out over its faces by area. Solving K u = f (Grid.h)
+// gives how far every corner moves; from that the stress follows and is painted onto the
 // surface. Every load is solved on its own at size 1: because the material is linear, the answer for
 // any mix of sizes is just the sum (combine()), so changing a number needs no new solve.
 //
@@ -16,8 +16,10 @@
 #pragma once
 
 #include "Geometry.h"
+#include "Grid.h"
 
 #include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -63,6 +65,7 @@ struct Setup {
     std::vector<Load>      loads;
     Material               material = {"PLA", 3500, 0.36f, 45, 1.24f};
     int                    targetElements = 15000;
+    bool                   noLoads = false;   // fine without loads: only the grid is wanted (vibration, heat)
     Vector3                layers{0, 0, 0};   // which way the layers are stacked; zero = the same strength every way
     float                  infill = 1;        // share of plastic inside the walls, 0..1
     float                  walls = 1.2f;      // thickness of walls, floors and roofs, mm (only used with infill < 1)
@@ -87,6 +90,7 @@ struct Skin {
     std::vector<float>     layer;     // pull between the layers, MPa
     std::vector<float>     use;       // share of the strength used up: 1 / safety factor
     std::vector<Vector3>   disp;      // movement, mm
+    std::vector<float>     warmth;    // degrees C (heat study)
 };
 
 struct Result {
@@ -114,6 +118,8 @@ struct Result {
         std::vector<float> stress;    // 6 per node: xx yy zz xy yz zx
         std::vector<float> disp;      // 3 per node
         std::vector<Vector3> react;   // per support, N
+        std::vector<float> force;     // 3 per node: what the load pushes with
+        bool everywhere = false;      // the body's own weight: pulls in all of it, not on a face
     };
     std::vector<Unit>    units;
     std::vector<Vector3> nodeAt;
@@ -126,6 +132,12 @@ struct Result {
     Vector3              layers{0, 0, 0};
     float                layerYield = 0;  // what the bond between layers takes, MPa (0 = no layers)
     float                yield = 0;
+    // the cubes themselves, for the studies in Studies.h
+    std::shared_ptr<const Grid> grid;
+    std::vector<float>   nodeTemp;        // degrees C (heat study)
+    std::vector<float>   plastic;         // share of plastic in each cube
+    float                volume = 0;      // of the part, mm3
+    float                density = 1;     // g/cm3
 };
 
 // Runs the whole study. `progress` (0..1) and `cancel` may be watched/set from another thread.
@@ -133,6 +145,9 @@ Result solve(const Setup& s, std::atomic<float>* progress = nullptr, std::atomic
 
 // Works the answers out again for other load sizes (one per load of the setup). Quick: no new solve.
 void combine(Result& r, const std::vector<float>& amounts);
+
+// Shows another movement (3 per node) in place of the one from the loads: how the part shakes or buckles.
+void showShape(Result& r, const std::vector<float>& shape);
 
 // Paints the answer on other triangles of the same part, such as one that is cut open.
 Skin paint(const Result& r, const std::vector<Triangle3>& tris);
@@ -154,6 +169,10 @@ std::vector<float> useShares(const Result& r, const std::vector<float>& limits);
 // How big load l may get, the others as they are, before the safety factor drops to `target`.
 // -1 = the other loads alone are already too much; 1e9 = as good as no limit.
 float mostAmount(const Result& r, const std::vector<float>& amounts, int l, float target);
+
+// A face cut into bits no bigger than a cube, each with the cube behind it and where in that (0..1).
+struct FaceBit { int elem; Vector3 in, at, n; float area; };
+std::vector<FaceBit> faceBits(const Result& r, const std::vector<Triangle3>& tris, const std::vector<int>& face);
 
 // The axis a twist on these faces turns about: the middle of a round face (hole, shaft), or straight
 // out of the middle of a flat one. radius = 0 for flat faces. False if the faces are neither.

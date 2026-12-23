@@ -189,6 +189,10 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--rollback") && i + 1 < argc) m_rollback = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--stress")) { m_stressOpen = m_stressAutoPending = true; }  // screenshots: study the first body
+        else if (!std::strcmp(argv[i], "--stress-kind") && i + 1 < argc) {  // 0 stress, 1 vibration, 2 buckling, 3 heat, 4 lighter
+            m_stressOpen = m_stressAutoPending = true;
+            m_scriptKind = std::clamp(std::atoi(argv[++i]), 0, 4);
+        }
         else if (!std::strcmp(argv[i], "--stress-bent")) { m_stressOpen = m_stressAutoPending = m_stressDeform = true; }
         else if (!std::strcmp(argv[i], "--stress-view") && i + 1 < argc) m_stressView = std::atoi(argv[++i]);  // 0 setup, 1 stress, 2 safety
         else if (!std::strcmp(argv[i], "--stress-report") && i + 1 < argc) { m_stressOpen = m_stressAutoPending = true; m_scriptStress = argv[++i]; }
@@ -422,6 +426,7 @@ void App::run() {
         }
         if (m_monkeyCount > 0 && m_frame > 2) monkeyStep();
         if (m_monkeyCount > 0 && m_frame == 2) monkeyStart();
+        if (m_stressAutoPending) m_stressOpen = true;  // (opening a file closes the panel)
         frame();
         m_frame++;
         if (m_bench && m_frame == 3) { runBench(); break; }
