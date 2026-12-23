@@ -454,6 +454,8 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     };
     bool axisAligned = std::fabs(d.x) < 1e-5f || std::fabs(d.y) < 1e-5f;
     Shape m = s;
+    m.link.clear();  // a copy is not where the part's edge is
+    m.borrowed = false;
     m.exprs.clear();  // formulas described the original's position
     switch (s.type) {
     case ShapeType::Text:   error = "Text can't be mirrored (it would read backwards)"; return s;
@@ -502,6 +504,8 @@ Shape scaleShape(const Shape& s, Vector2 c, float k, std::string& error) {
     if (s.type == ShapeType::Offset) { error = "Scale the original shape: the offset follows it"; return s; }
     auto S = [&](Vector2 p) { return Vector2Add(c, Vector2Scale(Vector2Subtract(p, c), k)); };
     Shape m = s;
+    m.link.clear();  // a copy is not where the part's edge is
+    m.borrowed = false;
     m.exprs.clear();
     m.pos = S(s.pos);
     m.pos2 = S(s.pos2);
@@ -523,6 +527,8 @@ Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) 
         return Vector2{c.x + v.x * ca - v.y * sa, c.y + v.x * sa + v.y * ca};
     };
     Shape m = s;
+    m.link.clear();  // a copy is not where the part's edge is
+    m.borrowed = false;
     m.exprs.clear();
     float quarter = std::fmod(std::fabs(degrees), 90.0f);
     bool square = quarter < 1e-3f || quarter > 90 - 1e-3f;  // a quarter turn keeps lines flat or upright
@@ -1408,6 +1414,8 @@ std::string saveDocument(const Document& doc) {
                 js["closed"] = s.closed;
                 if (s.construction) js["construction"] = true;
                 if (s.centred) js["centred"] = true;
+                if (!s.link.empty()) js["link"] = edgesToJson(s.link);
+                if (s.borrowed) js["borrowed"] = true;
                 if (s.spline) js["spline"] = true;
                 json pts = json::array();
                 for (Vector2 p : s.pts) pts.push_back(vec2(p));
@@ -1538,6 +1546,7 @@ std::string saveDocument(const Document& doc) {
             if (f.count2 > 1) { jf["count2"] = f.count2; jf["spacing2"] = f.spacing2; jf["direction2"] = f.direction2; }
             jf["sketchId"]  = f.sketchId;
             jf["shapeId"]   = f.shapeId;
+            if (!f.moreShapes.empty()) jf["moreShapes"] = f.moreShapes;
             jf["distance"]  = f.distance;
             jf["cut"]       = f.cut;
             jf["symmetric"] = f.symmetric;
@@ -1929,6 +1938,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.closed = js.value("closed", false);
                     s.construction = js.value("construction", false);
                     s.centred = js.value("centred", false);
+                    if (js.contains("link")) s.link = edgesFromJson(js.at("link"));
+                    s.borrowed = js.value("borrowed", false);
                     s.spline = js.value("spline", false);
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
                     if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
@@ -2083,6 +2094,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.direction2 = jf.value("direction2", 2);
                 f.sketchId  = jf.value("sketchId", -1);
                 f.shapeId   = jf.value("shapeId", -1);
+                if (jf.contains("moreShapes")) f.moreShapes = jf.at("moreShapes").get<std::vector<int>>();
                 f.distance  = jf.value("distance", 10.0f);
                 f.cut       = jf.value("cut", false);
                 f.symmetric = jf.value("symmetric", false);

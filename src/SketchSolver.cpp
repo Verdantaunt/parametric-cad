@@ -122,6 +122,7 @@ double paramValue(const Shape& s, int i) {
 
 // Can the solver move this param at all? (Formulas win; a straight polyline segment stays straight.)
 bool paramMovable(const Shape& s, int i) {
+    if (!s.link.empty()) return false;  // it lies on the part
     std::string key;
     float* f = paramSlot(const_cast<Shape&>(s), i, key);
     if (!f) return false;

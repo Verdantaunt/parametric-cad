@@ -47,6 +47,9 @@ bool isCentre(const Shape& s, int i) {
     }
 }
 
+// It lies on an edge of the part. Something drawn in the same place wins over it.
+bool ofPart(const Shape& s) { return !s.link.empty(); }
+
 // Points other things can be in line with.
 std::vector<Vector2> linePoints(const Feature& sk, const SnapOptions& o) {
     std::vector<Vector2> out{{0, 0}};
@@ -84,7 +87,7 @@ SketchRule rule(RuleType t, std::vector<SketchRef> refs) {
 bool nearestPart(const Feature& sk, const std::vector<SketchEntity>& all, Vector2 p, float tol, SketchEntity& out, Vector2& on,
                  const std::function<bool(const Shape&)>& skip) {
     float best = tol;
-    bool found = false;
+    bool found = false, part = false;
     const Shape* s = nullptr;
     bool skipped = false;
     for (const SketchEntity& e : all) {
@@ -118,7 +121,7 @@ bool nearestPart(const Feature& sk, const std::vector<SketchEntity>& all, Vector
             }
         }
         float d = dist(p, q);
-        if (d < best) { best = d; out = e; on = q; found = true; }
+        if (d < best + (ofPart(*s) ? found && !part ? -2e-3f : 0 : part ? 2e-3f : 0)) { best = d; part = ofPart(*s); out = e; on = q; found = true; }
     }
     return found;
 }
@@ -126,9 +129,11 @@ bool nearestPart(const Feature& sk, const std::vector<SketchEntity>& all, Vector
 SnapHit snapToSketch(const Feature& sk, Vector2 p, float tol, const SnapOptions& o) {
     SnapHit hit;
     float best = tol;
-    auto take = [&](SnapHit::Kind k, Vector2 q) {
+    bool held = false;  // what is in `hit` lies on the part
+    auto take = [&](SnapHit::Kind k, Vector2 q, bool part = false) {
         float d = dist(p, q);
-        if (d >= best) return false;
+        if (hit.kind == SnapHit::None ? d >= best : d >= best + (part == held ? 0 : part ? -2e-3f : 2e-3f)) return false;
+        held = part;
         best = d;
         hit = SnapHit{};
         hit.kind = k;
@@ -139,13 +144,13 @@ SnapHit snapToSketch(const Feature& sk, Vector2 p, float tol, const SnapOptions&
         if (o.skip && o.skip(s)) continue;
         std::vector<Vector2> k = shapeKeyPoints(s);
         for (size_t i = 0; i < k.size(); i++)
-            if (take(isCentre(s, (int)i) ? SnapHit::Centre : SnapHit::Point, k[i])) {
+            if (take(isCentre(s, (int)i) ? SnapHit::Centre : SnapHit::Point, k[i], ofPart(s))) {
                 hit.ref = {s.id, RefKind::Point, (int)i};
                 hit.hasRef = true;
             }
     }
     if (take(SnapHit::Origin, {0, 0})) { hit.ref = {0, RefKind::Origin, 0}; hit.hasRef = true; }
-    for (Vector2 c : o.corners) take(SnapHit::Corner, c);
+    for (Vector2 c : o.corners) take(SnapHit::Corner, c, true);  // corners of the part: its edges, which give a rule, go first
     if (hit.kind != SnapHit::None) return hit;
 
     std::vector<SketchEntity> all = sketchEntities(sk);
@@ -164,7 +169,7 @@ SnapHit snapToSketch(const Feature& sk, Vector2 p, float tol, const SnapOptions&
             const Shape* s = e.ref.kind == RefKind::Line || e.ref.kind == RefKind::Circle ? shapeOf(sk, e.ref.shape) : nullptr;
             if (!s || (o.skip && o.skip(*s))) continue;
             if (e.ref.kind == RefKind::Line) {
-                if (take(SnapHit::Middle, mul(add(e.a, e.b), 0.5f))) { hit.ref = e.ref; hit.hasRef = true; }
+                if (take(SnapHit::Middle, mul(add(e.a, e.b), 0.5f), ofPart(*s))) { hit.ref = e.ref; hit.hasRef = true; }
             } else if (s->type == ShapeType::Circle) {
                 for (Vector2 d : {Vector2{e.r, 0}, Vector2{-e.r, 0}, Vector2{0, e.r}, Vector2{0, -e.r}})
                     if (take(SnapHit::Quarter, add(e.a, d))) { hit.ref = e.ref; hit.hasRef = true; }
@@ -192,8 +197,16 @@ SnapHit snapToSketch(const Feature& sk, Vector2 p, float tol, const SnapOptions&
 LineAim aimPoint(const Feature& sk, Vector2 raw, float tol, float step, const SnapOptions& o) {
     LineAim out;
     out.hit = snapToSketch(sk, raw, tol, o);
-    if (out.hit.kind != SnapHit::None) { out.to = out.hit.pos; return out; }
     auto tidy = [&](float v) { return step > 0 ? std::round(v / step) * step : v; };
+    if (out.hit.kind == SnapHit::Curve && out.hit.hasRef) {  // along a flat or upright line: by whole steps
+        Vector2 a, b, q = out.hit.pos;
+        if (refLine(sk, out.hit.ref, a, b)) {
+            if (std::fabs(a.x - b.x) < 1e-5f) q.y = std::clamp(tidy(q.y), std::min(a.y, b.y), std::max(a.y, b.y));
+            else if (std::fabs(a.y - b.y) < 1e-5f) q.x = std::clamp(tidy(q.x), std::min(a.x, b.x), std::max(a.x, b.x));
+            out.hit.pos = q;
+        }
+    }
+    if (out.hit.kind != SnapHit::None) { out.to = out.hit.pos; return out; }
     std::vector<Vector2> pts = linePoints(sk, o);
     Vector2 with, p = raw;
     bool x = inLine(pts, raw, tol * 0.5f, true, with);
@@ -419,6 +432,8 @@ int joinShape(Feature& sk, int id, const std::vector<SnapHit>& hits, std::vector
 void carryRules(const Feature& before, Feature& sk, int id, const std::vector<int>& now) {
     const Shape* old = shapeOf(before, id);
     if (!old) return;
+    for (Shape& s : sk.shapes)  // cut or bent: it is no longer the edge of the part it was tied to
+        if (std::find(now.begin(), now.end(), s.id) != now.end()) { s.link.clear(); s.borrowed = false; }
     std::vector<SketchEntity> was = sketchEntities(before), is;
     for (const SketchEntity& e : sketchEntities(sk))
         if (std::find(now.begin(), now.end(), e.ref.shape) != now.end()) is.push_back(e);

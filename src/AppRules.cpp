@@ -182,7 +182,7 @@ static std::string refWords(const Feature& sk, const SketchRef& r) {
         if (o.type == s->type) nth++;
         if (o.id == s->id) break;
     }
-    std::string name = std::string(s->type == ShapeType::Polyline ? "Line" : shapeTypeName(s->type)) + " " + std::to_string(nth);
+    std::string name = std::string(!s->link.empty() ? "Edge" : s->type == ShapeType::Polyline ? "Line" : shapeTypeName(s->type)) + " " + std::to_string(nth);
     if (r.kind == RefKind::Point) {
         if (s->type == ShapeType::Circle || s->type == ShapeType::Ellipse || s->type == ShapeType::Gear || (s->type == ShapeType::Polygon && r.index == (int)shapeKeyPoints(*s).size() - 1) ||
             (s->type == ShapeType::Rect && r.index == 4))
@@ -256,21 +256,26 @@ void App::updateRuleHover() {
     auto scr = [&](Vector2 p) { return ui::toScreen(sk->plane.to3D(p), cam); };
     float bestPt = 10.0f;
     SketchRef found{};
-    bool havePt = false, have = false;
+    bool havePt = false, have = false, held = false;
     if (m_hoverRule >= 0 || m_labelDrag >= 0) return;
-    std::vector<SketchEntity> ents = sketchEntities(*sk);
+    const Feature all = withPart(*sk, m_mouseRaw2D);
+    std::vector<SketchEntity> ents = sketchEntities(all);
     ents.push_back({{0, RefKind::Origin, 0}, {0, 0}, {0, 0}, 0});
+    std::set<int> part;  // what lies on the part's edges: something drawn in the same place wins over it
+    for (const Shape& s : all.shapes)
+        if (!s.link.empty()) part.insert(s.id);
     for (const SketchEntity& e : ents) {
         if (e.ref.kind == RefKind::Point || e.ref.kind == RefKind::Origin) {
             float d = Vector2Distance(scr(e.a), mouse);
-            if (d < bestPt) { bestPt = d; found = e.ref; havePt = true; }
+            const bool on = part.count(e.ref.shape) > 0;
+            if (!havePt ? d < bestPt : d < bestPt + (on == held ? 0 : on ? -0.2f : 0.2f)) { bestPt = d; held = on; found = e.ref; havePt = true; }
         }
     }
     if (!havePt) {
         SketchEntity e;
         Vector2 on;
         auto unseen = [this](const Shape& s) { return s.construction && !m_showConstruction; };
-        if (m_mouseOnPlane && nearestPart(*sk, ents, m_mouseRaw2D, pixelSize() * 8, e, on, unseen)) { found = e.ref; have = true; }
+        if (m_mouseOnPlane && nearestPart(all, ents, m_mouseRaw2D, pixelSize() * 8, e, on, unseen)) { found = e.ref; have = true; }
         if (!have && m_mouseOnPlane) {  // the axes, if nothing else is near
             float px = pixelSize();
             if (std::fabs(m_mouseRaw2D.y) < 6 * px) { found = {0, RefKind::AxisX, 0}; have = true; }
@@ -415,6 +420,12 @@ void App::deleteRule(int index) {
 void App::ruleClick(bool fromEnter) {
     Feature* sk = currentSketch();
     if (!sk) return;
+    if (!fromEnter && m_ruleHoverOk && m_ruleHover.shape >= kPartShape && m_ruleHover.shape < kPartShape + (int)m_partEdges.size()) {
+        beginChange();  // an edge of the part: from now on it is in the sketch
+        sk = currentSketch();
+        tie(*sk, m_ruleHover);
+        m_dirty = true;
+    }
     SketchRule r;
     if (m_ruleKind == RkDimension) {
         // Fusion's way: what to measure (one or two things), then where the number goes
@@ -569,7 +580,7 @@ void App::drawRuleOverlay(const Feature& sk) const {
     m_ruleRects.clear();
     const Camera cam = m_orbit.camera();
     auto scr = [&](Vector2 p) { return ui::toScreen(sk.plane.to3D(p), cam); };
-    std::vector<SketchEntity> ents = sketchEntities(sk);
+    std::vector<SketchEntity> ents = sketchEntities(m_ruleHoverOk && m_ruleHover.shape >= kPartShape ? withPart(sk, m_mouseRaw2D) : sk);
     // every rule: the sketch's, then the shapes' own
     std::vector<std::pair<int, SketchRule>> all;
     for (size_t i = 0; i < sk.rules.size(); i++) all.push_back({(int)i, sk.rules[i]});

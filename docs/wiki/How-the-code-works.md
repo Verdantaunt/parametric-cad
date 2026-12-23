@@ -36,6 +36,7 @@ This gives a lot for free. Undo is a copy of an older list. Saving is writing th
 | --- | --- | --- |
 | Sketch rules | `SketchSolver` | `AppRules` |
 | Snapping | `SketchSnap` | `AppSketch` |
+| Edges of the part in a sketch | `PartEdges` | `AppSketch` |
 | Motion | `Motion` | `AppAssembly`, `AppDraw` |
 | Stress | `Stress`, `StressStudy` | `AppStress` |
 | Sheet metal | `SheetMetal` | `AppSheet` |

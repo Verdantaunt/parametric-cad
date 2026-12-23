@@ -37,6 +37,12 @@ If a cut seems to do nothing, it is probably going the wrong way. Press **Flip d
 
 You can extrude an **open line** too. It becomes a thin wall.
 
+### More than one area
+
+Click more closed areas of the same sketch while the window is open, and they are made in one go. Click one again to take it out. Areas that touch become one piece. This is how you make a lid: draw the outside and the inside of the box, extrude both areas up as a **New body**, then extrude only the inner one a little down.
+
+Revolve can do the same.
+
 ## Ready-made shapes
 
 |  | Shape | What |

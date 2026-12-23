@@ -2,6 +2,9 @@
 // and compare with the same part made at the new size from the start.
 #include "Check.h"
 #include "Modeler.h"
+#include "PartEdges.h"
+#include "SketchSnap.h"
+#include "SketchSolver.h"
 #include "SketchEdit.h"
 #include "raymath.h"
 
@@ -357,6 +360,135 @@ int checkFaceRefs() {
         double want = volume(rim(40, 30, 25).build());
         bool ok = opened && std::fabs(v - v1) < 1e-3 && std::fabs(volume(r) - want) < 1e-3 * want && problems(o.doc, r).empty();
         report(ok, "refs-old-file", "same part when opened, and its fillet follows");
+    }
+    // Sketches drawn onto edges of the part follow them. A plate with a hole, and on top of it a wall along the back edge.
+    auto plate = [&](float w, float d, float h, float hole) {
+        Maker m;
+        int s = m.sketch("S", top, [&](Feature& f) { f.shapes.push_back(rect(f, 0, 0, w, d)); f.shapes.push_back(circle(f, 15, 12, hole)); });
+        m.extrude("Plate", s, h);
+        return m;
+    };
+    auto onTop = [&](Maker& m, const char* name, const std::function<void(Feature&, const std::vector<PartEdge>&)>& draw) {
+        BuildResult r = m.build();
+        Feature f;
+        f.plane = m["S"].plane;
+        f.plane.origin.y = m["Plate"].distance;
+        f.planeName = "Face"; f.hidden = true; f.attachFeature = m["Plate"].id; f.attachCap = 1;
+        draw(f, edgesIn(r, f.plane));
+        return m.add(f, FeatureType::Sketch, name);
+    };
+    auto wall = [&](float w, float d, float h, float hole) {
+        Maker m = plate(w, d, h, hole);
+        int s = onTop(m, "Wall S", [&](Feature& f, const std::vector<PartEdge>& edges) {
+            f.shapes.push_back(rect(f, 0, d - 4, w, 4));
+            std::vector<SnapHit> hits;
+            for (const PartEdge& e : edges) {  // the back edge, which its two back corners were drawn on
+                Shape t;
+                if (e.round || !tiedShape(e, f.plane, t) || !is(t.pts[0].y, d) || !is(t.pts[1].y, d)) continue;
+                t.id = f.nextShapeId++;
+                t.borrowed = true;
+                f.shapes.push_back(t);
+            }
+            joinShape(f, 1, hits, {});
+            SketchRule four;
+            four.type = RuleType::Distance; four.refs = {{1, RefKind::Line, 1}}; four.value = 4;
+            addSketchRule(f, four);
+        });
+        m.extrude("Wall", s, 30);
+        return m;
+    };
+    compare("tied-wall", [&] { return wall(80, 40, 5, 6); }, [](Maker& m) { m["S"].shapes[0].w = 100; m["S"].shapes[0].h = 60; m["Plate"].distance = 8; },
+            [&] { return wall(100, 60, 8, 6); });
+    // A pin in the hole: tied to the whole circle. And a lid: the outline of the plate.
+    auto pin = [&](float hole, Vector2 at) {
+        Maker m = plate(80, 40, 5, hole);
+        m["S"].shapes[1].pos = at;
+        int s = onTop(m, "Pin S", [&](Feature& f, const std::vector<PartEdge>& edges) {
+            for (const PartEdge& e : edges) {
+                Shape t;
+                if (!e.round || !tiedShape(e, f.plane, t)) continue;
+                t.id = f.nextShapeId++;
+                t.construction = false;
+                f.shapes.push_back(t);
+            }
+        });
+        m.extrude("Pin", s, 12);
+        return m;
+    };
+    compare("tied-circle", [&] { return pin(6, {15, 12}); }, [](Maker& m) { m["S"].shapes[1].diameter = 11; m["S"].shapes[1].pos = {30, 20}; },
+            [&] { return pin(11, {30, 20}); });
+    auto lid = [&](float w) {
+        Maker m = plate(w, 40, 5, 6);
+        int s = onTop(m, "Lid S", [&](Feature& f, const std::vector<PartEdge>& edges) {
+            Shape t;
+            if (tiedOutline({{0, 5, 0}, {w, 5, 0}, {w, 5, -40}, {0, 5, -40}}, edges, f.plane, t)) { t.id = f.nextShapeId++; f.shapes.push_back(t); }
+        });
+        m.extrude("Lid", s, 3);
+        return m;
+    };
+    compare("tied-outline", [&] { return lid(80); }, [](Maker& m) { m["S"].shapes[0].w = 55; }, [&] { return lid(55); });
+    {   // the quick rebuild after a change gives the same, and an edge that is gone is told on the sketch
+        Maker m = wall(80, 40, 5, 6);
+        auto memory = makeBuildMemory();
+        auto quick = [&] {
+            updateAttachedPlanes(m.doc);
+            BuildResult r = buildModel(m.doc, memory.get());
+            rememberPicks(m.doc, r);
+            return volume(r);
+        };
+        quick();
+        m["S"].shapes[0].h = 70;
+        const double q = quick(), full = volume(buildModel(m.doc)), want = volume(wall(80, 70, 5, 6).build());
+        m["Wall"].distance = 31;  // only the last step: the sketch comes out of the memory
+        const double q2 = quick();
+        m["S"].shapes[0].type = ShapeType::Circle;
+        m["S"].shapes[0].pos = {40, 20};
+        m["S"].shapes[0].diameter = 70;
+        BuildResult r = m.build();
+        const std::string told = r.errors[m.doc.indexOf(m["Wall S"].id)];
+        report(std::fabs(q - full) < 1e-3 && std::fabs(q - want) < 1e-2 && std::fabs(q2 - q - 320) < 0.01 && !told.empty(), "tied-rebuild", told);
+    }
+    // Several areas of one sketch in one extrude: a frame and what is inside it, side by side, overlapping, and one that is gone.
+    {
+        Maker m;
+        int s = m.sketch("S", top, [&](Feature& f) {
+            f.shapes.push_back(rect(f, 0, 0, 60, 40));
+            f.shapes.push_back(rect(f, 2, 2, 56, 36));
+            f.shapes.push_back(rect(f, 60, 0, 10, 40));
+            f.shapes.push_back(rect(f, 65, 10, 10, 10));
+            f.shapes.push_back(rect(f, 100, 0, 5, 5));
+        });
+        m.extrude("E", s, 3);
+        const double frame = volume(m.build());
+        m["E"].moreShapes = {2};
+        const double plain = volume(m.build());
+        const size_t tris = m.build().tris.size();
+        m["E"].moreShapes = {2, 3, 4, 5};
+        Document again;
+        std::string err;
+        loadDocument(saveDocument(m.doc), again, err);
+        BuildResult r = buildModel(again);
+        const double all = volume(r);
+        const float area = featureArea(again.features[1], again.features[0]);
+        m["E"].moreShapes = {2, 99};
+        const std::string gone = problems(m.doc, m.build());
+        report(std::fabs(frame - 1152) < 0.01 && std::fabs(plain - 7200) < 0.01 && tris == 12 && std::fabs(all - 8625) < 0.01 && std::fabs(area - 2875) < 0.01f && !gone.empty(),
+               "extrude-areas", std::to_string(frame) + ", " + std::to_string(plain) + ", " + std::to_string(all) + " mm3 (want 1152, 7200, 8625)");
+    }
+    // A rib fills the corner, also when the line runs close to the outside of the part.
+    {
+        Maker m;
+        int s = m.sketch("S", frontPlane(), [&](Feature& f) { f.shapes.push_back(lines(f, {{0, 0}, {40, 0}, {40, 4}, {4, 4}, {4, 40}, {0, 40}})); }, "Front");
+        m.extrude("L", s, 30);
+        const double plain = volume(m.build());
+        SketchPlane middle = frontPlane();
+        middle.origin = Vector3Add(middle.origin, Vector3Scale(middle.n, 15));
+        int l = m.sketch("Line", middle, [&](Feature& f) { Shape one = lines(f, {{4, 30}, {30, 4}}); one.closed = false; f.shapes.push_back(one); }, "Front");
+        Feature f;
+        f.sketchId = l; f.shapeId = 1; f.distance = 4;
+        m.add(f, FeatureType::Rib, "Rib");
+        const double rib = volume(m.build()) - plain;
+        report(std::fabs(rib - 26 * 26 * 2) < 0.5, "rib-near-edge", std::to_string(rib) + " mm3 (want 1352)");
     }
     return s_failures;
 }

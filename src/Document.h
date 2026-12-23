@@ -141,6 +141,10 @@ struct Shape {
     std::string font;  // text: a font kept in the document (Document::fonts), "" = built-in
     // Offset: an outline at distance `w` (positive = outward) around shape `sourceShape`
     int sourceShape = -1;
+    // Tied to edges of the part (PartEdges.h): the shape lies where they are and can't be moved by hand. A line or circle
+    // has one, a closed outline one for each side.
+    std::vector<EdgeRef> link;
+    bool borrowed = false;  // made by snapping to the part: goes away when nothing in the sketch holds on to it
     // Numbers typed as formulas (key -> formula), like "w" -> "width * 2". Re-evaluated on every rebuild.
     std::map<std::string, std::string> exprs;
 };
@@ -233,6 +237,7 @@ struct Feature {
     // Extrude / Revolve
     int   sketchId = -1;
     int   shapeId  = -1;
+    std::vector<int> moreShapes;  // extrude, revolve: more areas of the same sketch, made in one go with the first
     std::map<std::string, std::string> exprs;  // see Shape::exprs
     // Loft: the second profile. Sweep: the path.
     int   sketchId2 = -1;

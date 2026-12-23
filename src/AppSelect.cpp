@@ -337,7 +337,7 @@ void App::runContextPick(int id) {
     // a feature from the timeline or the browser
     case 5020:
         if (const Feature* f = m_doc.find(m_selectedFeature)) {
-            if (f->type == FeatureType::Sketch) editSketch(f->id);
+            if (f->type == FeatureType::Sketch) openSketch(f->id);
             else editFeature(f->id);
         }
         break;
@@ -360,7 +360,7 @@ void App::runContextPick(int id) {
         }
         break;
     case 5028:
-        if (const Feature* f = m_doc.find(m_selectedFeature)) editSketch(f->sketchId);
+        if (const Feature* f = m_doc.find(m_selectedFeature)) openSketch(f->sketchId);
         break;
     case 5029: {
         int to = m_doc.indexOf(m_selectedFeature) + 1;
@@ -428,6 +428,7 @@ void App::openExportDialog(int format) {
 void App::drawExportDialog() {
     if (!m_exportOpen) return;
     if (IsKeyPressed(KEY_ESCAPE)) { m_exportOpen = false; return; }
+    const bool enter = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
     const float rowH = 26;
     size_t n = m_build.bodyIds.size();
     float w = 400, listH = rowH * std::min<size_t>(n, 10);
@@ -500,7 +501,7 @@ void App::drawExportDialog() {
     }
     int count = (int)m_exportBodies.size();
     std::string go = count ? "Export " + std::to_string(count) + " bod" + (count == 1 ? "y..." : "ies...") : "Tick a body first";
-    if (button({x + w - 230, y + h - 38, 130, 28}, go.c_str(), false, count > 0)) { runExport(); return; }
+    if (button({x + w - 230, y + h - 38, 130, 28}, go.c_str(), false, count > 0) || (enter && count > 0)) { runExport(); return; }
     if (button({x + w - 92, y + h - 38, 80, 28}, "Cancel")) m_exportOpen = false;
 }
 

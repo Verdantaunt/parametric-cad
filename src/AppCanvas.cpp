@@ -344,9 +344,9 @@ std::string App::selectionInfo() const {
         Polygon2 outer;
         std::vector<Polygon2> holes;
         if (!sk || !featureRegion(*sk, *f, outer, holes) || outer.empty()) return "";
-        float area = std::fabs(signedArea(outer));
-        for (const Polygon2& h : holes) area -= std::fabs(signedArea(h));
-        return "1 profile  |  Area " + fmt(area) + " mm\xC2\xB2";
+        const float area = featureArea(*f, *sk);
+        const size_t n = 1 + f->moreShapes.size();
+        return std::to_string(n) + (n == 1 ? " profile" : " profiles") + "  |  Area " + fmt(area) + " mm\xC2\xB2";
     }
     if (m_mode != Mode::Model) return "";
     if (!m_selBodies.empty()) {

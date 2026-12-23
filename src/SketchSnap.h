@@ -13,6 +13,8 @@
 
 // The shape that is being drawn has no id yet. Rules made on the way use this one, and get the real id when it is done.
 constexpr int kNewShape = -1;
+// Edges of the part that aren't in the sketch (App::withPart) are shapes numbered from here.
+constexpr int kPartShape = 500000;
 
 struct SnapHit {
     enum Kind { None, Point, Centre, Origin, Middle, Quarter, Cross, Curve, Corner };  // Corner: of the part, not of a shape
