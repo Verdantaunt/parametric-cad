@@ -484,7 +484,10 @@ struct RenderScene {
 
 // Stress study (SIMULATE > Stress): what is held and what pushes. Saved in the design; the answer is
 // worked out again each time. A face is remembered as a point on it and which way it looks.
-struct StressFace { Vector3 p{0, 0, 0}, n{0, 1, 0}; };
+struct StressFace {
+    Vector3 p{0, 0, 0}, n{0, 1, 0};
+    float   spot = 0;               // 0: the whole face; else only a round place this wide (mm) round the point
+};
 struct StressHold {
     int kind = 0;                   // 0 fixed, 1 slides along the face (on a round hole: a pin)
     std::vector<StressFace> faces;

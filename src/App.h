@@ -848,6 +848,9 @@ private:
     bool            m_stressDeform = false;  // show the bent shape (exaggerated)
     bool            m_stressPlay = false;    // ... and bend it back and forth
     Vector3         m_stressHoverAt{0, 0, 0};  // where on the triangle the mouse is
+    const char*     m_stressSnap = "";       // ... and what it jumped to: "corner", "middle"
+    bool            m_stressSpot = false;    // picking a point, not a whole face
+    float           m_stressSpotWide = 5;    // ... this wide, mm
     int             m_stressMostOf = 0;      // "Can take": of which load, and the text worked out for it
     std::string     m_stressMost, m_stressMostKey;
     int             m_stressScroll = 0;      // first row of the list shown

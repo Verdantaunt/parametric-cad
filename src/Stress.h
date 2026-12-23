@@ -36,7 +36,7 @@ const std::vector<Material>& materials();  // printed plastics, then metals
 // Faces that are held. Fixed: cannot move at all. Slides: only held square to the face, free to slide
 // along it; on a round hole or shaft that is a pin or bearing (free to turn and slide lengthwise).
 struct Support {
-    std::vector<int> tris;       // indices into Setup::tris
+    std::vector<int> tris;       // indices into Setup::tris, and past its end into Setup::spots
     bool             slide = false;
 };
 
@@ -52,10 +52,13 @@ struct Load {
     Vector3          dir{0, -1, 0};
     float            amount = 1;
     std::string      name;       // for messages
+    bool             ownAxis = false;  // a twist about this line, not about the axis of its faces
+    Vector3          axisAt{0, 0, 0}, axisDir{0, 1, 0};
 };
 
 struct Setup {
     std::vector<Triangle3> tris;       // the body's surface (closed)
+    std::vector<Triangle3> spots;      // bits of faces: small places that are held or pushed on
     std::vector<Support>   supports;
     std::vector<Load>      loads;
     Material               material = {"PLA", 3500, 0.36f, 45, 1.24f};
@@ -163,6 +166,7 @@ std::vector<int> smoothFace(const std::vector<Triangle3>& tris, size_t first, si
 
 // How far a point is from a triangle, mm.
 float pointTriangle(Vector3 p, const Triangle3& t);
+Vector3 closestOnTriangle(Vector3 p, const Triangle3& t);
 
 // Colour for a stress value: blue (0) - cyan - green - yellow - red (at `top`).
 Color stressColor(float v, float top);

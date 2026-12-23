@@ -162,29 +162,31 @@ void unitStiffness(float nu, double K[24][24]) {
     }
 }
 
-float pointTriDist(Vector3 p, const Triangle3& t) {
+Vector3 closestOnTri(Vector3 p, const Triangle3& t) {
     // closest point on triangle (Ericson, Real-Time Collision Detection 5.1.5)
     Vector3 a = t.a, b = t.b, c = t.c;
     Vector3 ab = Vector3Subtract(b, a), ac = Vector3Subtract(c, a), ap = Vector3Subtract(p, a);
     float d1 = Vector3DotProduct(ab, ap), d2 = Vector3DotProduct(ac, ap);
-    if (d1 <= 0 && d2 <= 0) return Vector3Distance(p, a);
+    if (d1 <= 0 && d2 <= 0) return a;
     Vector3 bp = Vector3Subtract(p, b);
     float d3 = Vector3DotProduct(ab, bp), d4 = Vector3DotProduct(ac, bp);
-    if (d3 >= 0 && d4 <= d3) return Vector3Distance(p, b);
+    if (d3 >= 0 && d4 <= d3) return b;
     float vc = d1 * d4 - d3 * d2;
-    if (vc <= 0 && d1 >= 0 && d3 <= 0) return Vector3Distance(p, Vector3Add(a, Vector3Scale(ab, d1 / (d1 - d3))));
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return Vector3Add(a, Vector3Scale(ab, d1 / (d1 - d3)));
     Vector3 cp = Vector3Subtract(p, c);
     float d5 = Vector3DotProduct(ab, cp), d6 = Vector3DotProduct(ac, cp);
-    if (d6 >= 0 && d5 <= d6) return Vector3Distance(p, c);
+    if (d6 >= 0 && d5 <= d6) return c;
     float vb = d5 * d2 - d1 * d6;
-    if (vb <= 0 && d2 >= 0 && d6 <= 0) return Vector3Distance(p, Vector3Add(a, Vector3Scale(ac, d2 / (d2 - d6))));
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return Vector3Add(a, Vector3Scale(ac, d2 / (d2 - d6)));
     float va = d3 * d6 - d5 * d4;
     if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0)
-        return Vector3Distance(p, Vector3Add(b, Vector3Scale(Vector3Subtract(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)))));
+        return Vector3Add(b, Vector3Scale(Vector3Subtract(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
     float den = 1.0f / (va + vb + vc);
     float v = vb * den, w = vc * den;
-    return Vector3Distance(p, Vector3Add(a, Vector3Add(Vector3Scale(ab, v), Vector3Scale(ac, w))));
+    return Vector3Add(a, Vector3Add(Vector3Scale(ab, v), Vector3Scale(ac, w)));
 }
+
+float pointTriDist(Vector3 p, const Triangle3& t) { return Vector3Distance(p, closestOnTri(p, t)); }
 
 double meshVolume(const std::vector<Triangle3>& tris) {
     double v = 0;
@@ -195,6 +197,7 @@ double meshVolume(const std::vector<Triangle3>& tris) {
 }  // namespace
 
 float pointTriangle(Vector3 p, const Triangle3& t) { return pointTriDist(p, t); }
+Vector3 closestOnTriangle(Vector3 p, const Triangle3& t) { return closestOnTri(p, t); }
 
 // Cuts a triangle until no side is longer than `limit` and hands out the bits. A side is always cut in
 // the middle, and only if it is too long, so neighbouring triangles stay joined corner to corner.
@@ -357,6 +360,9 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     auto loadName = [&](size_t l) { return s.loads[l].name.empty() ? "Load " + std::to_string(l + 1) : s.loads[l].name; };
     setP(0.01f);
 
+    std::vector<Triangle3> places = s.tris;  // what supports and loads point into
+    places.insert(places.end(), s.spots.begin(), s.spots.end());
+
     // --- grid ---------------------------------------------------------------------------------
     Vector3 lo = s.tris[0].a, hi = lo;
     for (const Triangle3& t : s.tris)
@@ -438,8 +444,8 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         const float tol = h * 1.0f;
         std::unordered_map<size_t, std::pair<float, int>> close;  // corner -> distance to the face, triangle
         for (int ti : sup.tris) {
-            if (ti < 0 || ti >= (int)s.tris.size()) continue;
-            const Triangle3& t = s.tris[ti];
+            if (ti < 0 || ti >= (int)places.size()) continue;
+            const Triangle3& t = places[ti];
             Vector3 a = Vector3Min(t.a, Vector3Min(t.b, t.c)), b = Vector3Max(t.a, Vector3Max(t.b, t.c));
             int i0 = std::max(0, (int)std::floor((a.x - tol - org.x) / h)), i1 = std::min(nx, (int)std::ceil((b.x + tol - org.x) / h));
             int j0 = std::max(0, (int)std::floor((a.y - tol - org.y) / h)), j1 = std::min(ny, (int)std::ceil((b.y + tol - org.y) / h));
@@ -457,12 +463,12 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         }
         Vector3 ap, ad;
         float ar = 0;
-        bool round = sup.slide && faceAxis(s.tris, sup.tris, ap, ad, ar) && ar > 0;
+        bool round = sup.slide && faceAxis(places, sup.tris, ap, ad, ar) && ar > 0;
         for (const auto& [n, hit] : close) {
             if (holdOf[n] < 0) { holdOf[n] = (int)holds.size(); holds.push_back({}); supportOf.push_back((int)si); }
             Hold& H = holds[holdOf[n]];
             if (!sup.slide) { H.n = 3; H.d[0] = {1, 0, 0}; H.d[1] = {0, 1, 0}; H.d[2] = {0, 0, 1}; continue; }
-            Vector3 d = s.tris[hit.second].normal;
+            Vector3 d = places[hit.second].normal;
             if (round) {  // straight out from the axis, so the facets of the mesh do not stop it turning
                 Vector3 q = Vector3Subtract(nodePos((int)(n % NX), (int)((n / NX) % NY), (int)(n / ((size_t)NX * NY))), ap);
                 q = Vector3Subtract(q, Vector3Scale(ad, Vector3DotProduct(q, ad)));
@@ -643,8 +649,8 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
             double landed = 0, total = 0;
             std::vector<Triangle3> stack;
             for (int ti : L.tris) {
-                if (ti < 0 || ti >= (int)s.tris.size()) continue;
-                cutUp(s.tris[ti], h * 0.7f, stack, [&](const Triangle3& t) {
+                if (ti < 0 || ti >= (int)places.size()) continue;
+                cutUp(places[ti], h * 0.7f, stack, [&](const Triangle3& t) {
                     Bit b{-1, {}, triMiddle(t), t.normal, triArea(t)};
                     b.elem = locate(Vector3Subtract(b.at, Vector3Scale(b.n, h * 0.25f)), b.in);
                     total += b.area;
@@ -666,7 +672,8 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
             else {
                 Vector3 ap, ad;
                 float ar;
-                if (!faceAxis(s.tris, L.tris, ap, ad, ar)) { R.error = loadName(l) + ": a twist needs one flat or round face"; return false; }
+                if (L.ownAxis) { ap = L.axisAt; ad = L.axisDir; }
+                else if (!faceAxis(places, L.tris, ap, ad, ar)) { R.error = loadName(l) + ": a twist needs one flat or round face"; return false; }
                 double sum = 0;
                 for (const Bit& b : bits) sum += b.area * Vector3LengthSqr(Vector3CrossProduct(ad, Vector3Subtract(b.at, ap)));
                 if (sum <= 0) { R.error = loadName(l) + ": this face is too small to twist"; return false; }

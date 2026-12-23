@@ -1620,7 +1620,10 @@ std::string saveDocument(const Document& doc) {
         const StressStudy& st = doc.stress;
         auto faces = [](const std::vector<StressFace>& list) {
             json a = json::array();
-            for (const StressFace& f : list) a.push_back({f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z});
+            for (const StressFace& f : list) {
+                a.push_back({f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z});
+                if (f.spot > 0) a.back().push_back(f.spot);
+            }
             return a;
         };
         json js = {{"body", st.body}, {"weight", st.weight}, {"material", fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].name}, {"detail", st.detail},
@@ -1723,7 +1726,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (j.contains(name))
                     for (const json& f : j.at(name))
                         out.push_back({{f.at(0).get<float>(), f.at(1).get<float>(), f.at(2).get<float>()},
-                                       {f.at(3).get<float>(), f.at(4).get<float>(), f.at(5).get<float>()}});
+                                       {f.at(3).get<float>(), f.at(4).get<float>(), f.at(5).get<float>()},
+                                       f.size() > 6 ? std::clamp(f.at(6).get<float>(), 0.0f, 1e4f) : 0.0f});
                 return out;
             };
             st.body = js.value("body", -1);
