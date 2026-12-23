@@ -143,6 +143,11 @@ Sample sampleAt(const Result& r, Vector3 p, Vector3 n);
 float layerPull(const float* q, Vector3 d);
 // The safety factor if the layers were stacked along d and took layerYield.
 float safetyWithLayers(const Result& r, Vector3 d, float yield, float layerYield);
+// One load by itself: the highest stress and movement it makes.
+struct Alone { float stress = 0, disp = 0; };
+Alone loadAlone(const Result& r, int l, float amount);
+// How much of the part has a safety factor under each limit (rising), then over the last. Adds up to 1.
+std::vector<float> useShares(const Result& r, const std::vector<float>& limits);
 // How big load l may get, the others as they are, before the safety factor drops to `target`.
 // -1 = the other loads alone are already too much; 1e9 = as good as no limit.
 float mostAmount(const Result& r, const std::vector<float>& amounts, int l, float target);

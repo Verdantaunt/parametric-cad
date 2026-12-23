@@ -228,7 +228,7 @@ std::string loadText(const StressStudy& s, int i) {
 }
 
 // ---------------------------------------------------------------------------
-// The report (PDF, one A4 page)
+// The report (PDF, A4 pages)
 // ---------------------------------------------------------------------------
 namespace {
 
@@ -306,152 +306,431 @@ std::string shortened(std::string s, float h, float maxW) {
 
 }  // namespace
 
-std::string reportPdf(const Report& r, const StressStudy& s, const fea::Result& res, std::string& pdf) {
-    if (!res.ok) return "The study has no answer yet";
-    const fea::Material& mat = fea::materials()[std::clamp(s.material, 0, (int)fea::materials().size() - 1)];
-    const float L = 16, W = kPageW - 2 * L, half = (W - 6) / 2, R2 = L + half + 6;
-    Page p;
-    char buf[200];
+namespace {
 
-    // heading
-    p.text("Stress study", L, 24, 8, kInk, true);
-    p.text(r.date, L + W, 24, 3.6f, kGrey, false, 2);
-    p.text(shortened(r.part + (r.body.empty() ? "" : ", " + r.body), 4.6f, W), L, 31, 4.6f, kGrey);
-    p.line(L, 35, L + W, 35, kRule, 0.3f);
+Color safetyInk(float sf) { return sf >= 2 ? Color{40, 145, 70, 255} : sf >= 1 ? Color{205, 110, 20, 255} : Color{200, 45, 40, 255}; }
+constexpr float kLeft = 16, kWide = kPageW - 2 * kLeft, kGap = 6, kHalf = (kWide - kGap) / 2;
+constexpr float kText = 3.5f, kSmall = 3.1f, kRow = 5.6f, kBottom = kPageH - 18;
 
-    // the answer first
-    const float sf = res.safety;
-    Color sc = sf >= 2 ? Color{40, 145, 70, 255} : sf >= 1 ? Color{205, 110, 20, 255} : Color{200, 45, 40, 255};
-    p.rect(L, 40, 2, 17, sc);
-    std::string big = factorText(sf);
-    p.text("Safety factor", L + 6, 45, 3.6f, kGrey);
-    p.text(big, L + 6, 56, 10.5f, sc, true);
-    const float tx = L + 40;
-    std::string v = verdict(sf);
-    v[0] = (char)(v[0] - 'a' + 'A');
-    p.text(v, tx, 47.5f, 5.4f, sc, true);
-    if (sf >= 100) std::snprintf(buf, sizeof buf, "The part takes more than 100 times these loads before it gives way.");
-    else if (sf >= 1) std::snprintf(buf, sizeof buf, "The part takes about %s times these loads before it gives way at the weakest spot.", big.c_str());
-    else std::snprintf(buf, sizeof buf, "The weakest spot gives way at about %.0f%% of these loads.", sf * 100);
-    p.text(buf, tx, 54.5f, 3.6f);
+// The pages, the pictures on them, and the things every page has.
+struct Book {
+    std::vector<Page> pages;
+    std::vector<const Picture*> pics;
+    std::string part, date;
+    float y = 0;  // where the next thing goes
 
-    // pictures
-    const float py = 63, ph = half * 0.75f;
-    auto picture = [&](const Picture& pic, const char* name, float x, const std::string& caption) {
-        p.text(caption, x, py + 3, 3.4f, kGrey);
-        if (pic.w > 0) p.image(name, x, py + 5, half, ph);
-        p.line(x, py + 5, x + half, py + 5, kRule); p.line(x, py + 5 + ph, x + half, py + 5 + ph, kRule);
-        p.line(x, py + 5, x, py + 5 + ph, kRule); p.line(x + half, py + 5, x + half, py + 5 + ph, kRule);
+    Page& p() { return pages.back(); }
+    void page(const std::string& title, const std::string& under = "") {
+        pages.emplace_back();
+        p().text(title, kLeft, 24, 6.4f, kInk, true);
+        p().text(shortened(part, kText, 80), kLeft + kWide, 24, kText, kGrey, false, 2);
+        p().line(kLeft, 28, kLeft + kWide, 28, kRule, 0.3f);
+        y = 34;
+        if (!under.empty()) { words(under, kLeft, kWide, kText, kGrey); y += 2; }
+    }
+    // Text broken over lines at `wide` mm.
+    void words(const std::string& s, float x, float wide, float h, Color c = kInk) {
+        std::istringstream in(s);
+        std::string word, line;
+        auto flush = [&] { p().text(line, x, y, h, c); y += h * 1.42f; };
+        while (in >> word) {
+            std::string longer = line.empty() ? word : line + " " + word;
+            if (!line.empty() && Page::width(longer, h, false) > wide) { flush(); line = word; }
+            else line = longer;
+        }
+        if (!line.empty()) flush();
+    }
+    void heading(const std::string& t, float x, float wide) {
+        p().text(t, x, y, 4.2f, kInk, true);
+        p().line(x, y + 1.8f, x + wide, y + 1.8f, kRule);
+        y += 7;
+    }
+    // A picture in a thin frame, as wide as asked; the caption stands above it. Returns its height with the caption.
+    float picture(const Picture& pic, float x, float top, float w, const std::string& caption) {
+        const float h = pic.w > 0 ? w * pic.h / pic.w : w * 0.7f, py = top + 4.6f;
+        p().text(shortened(caption, 3.4f, w), x, top + 3, 3.4f, kGrey);
+        if (pic.w > 0) {
+            pics.push_back(&pic);
+            p().image(("Im" + std::to_string(pics.size())).c_str(), x, py, w, h);
+        }
+        p().line(x, py, x + w, py, kRule); p().line(x, py + h, x + w, py + h, kRule);
+        p().line(x, py, x, py + h, kRule); p().line(x + w, py, x + w, py + h, kRule);
         for (size_t i = 0; i < pic.marks.size(); i++) {
             Vector2 m = pic.marks[i];
             if (m.x < 0 || m.x > 1 || m.y < 0 || m.y > 1) continue;
-            float mx = x + m.x * half, my = py + 5 + m.y * ph;
-            float bx = std::clamp(mx + 5, x + 1, x + half - 6), by = std::clamp(my - 9, py + 6, py + ph - 1);
-            p.line(mx, my, bx + 2.5f, by + 2.5f, kInk, 0.3f);
-            p.rect(bx, by, 5, 5, kInk);
-            p.text(std::to_string(i + 1), bx + 2.5f, by + 3.7f, 3.4f, WHITE, true, 1);
+            const float mx = x + m.x * w, my = py + m.y * h;
+            const float bx = std::clamp(mx + 5, x + 1, x + w - 6), by = std::clamp(my - 9, py + 1, py + h - 6);
+            p().line(mx, my, bx + 2.5f, by + 2.5f, kInk, 0.3f);
+            number((int)i + 1, bx, by);
         }
-    };
-    picture(r.setup, "Im1", L, "Setup (blue: held, orange: loads)");
-    picture(r.stress, "Im2", R2, "Stress (numbers: the weakest spots)");
-    // colour scale under the stress picture
-    float y = py + 5 + ph + 3;
-    for (int i = 0; i < 60; i++) p.rect(R2 + half * i / 60, y, half / 60 + 0.05f, 3, fea::stressColor((float)i, 59));
-    p.text("0", R2, y + 6.5f, 3, kGrey);
-    p.text(num3(res.maxStress) + " MPa", R2 + half, y + 6.5f, 3, kGrey, false, 2);
-
-    // left: the setup in words. right: the numbers
-    y += 14;
-    const float top = y, step = 5.2f, th = 3.5f;
-    auto heading = [&](const char* t, float x) { p.text(t, x, y, 4.2f, kInk, true); p.line(x, y + 1.8f, x + half, y + 1.8f, kRule); y += 7; };
-    heading("Setup", L);
-    std::vector<std::string> lines;
-    std::snprintf(buf, sizeof buf, "Material: %s (gives way at %.0f MPa)", mat.name, mat.yield);
-    lines.push_back(buf);
-    for (size_t i = 0; i < s.holds.size(); i++) lines.push_back(holdText(s, (int)i));
-    for (size_t i = 0; i < s.loads.size(); i++) lines.push_back(loadText(s, (int)i));
-    if (s.weight) lines.push_back("Own weight: pulls down");
-    const size_t most = 20;
-    if (lines.size() > most) {
-        size_t extra = lines.size() - most + 1;
-        lines.resize(most - 1);
-        lines.push_back("... and " + std::to_string(extra) + " more");
+        return h + 4.6f;
     }
-    for (const std::string& l : lines) { p.text(shortened(l, th, half), L, y, th); y += step; }
-    float bottom = y;
-
-    y = top;
-    heading("Results", R2);
-    auto row = [&](const char* name, const std::string& value) {
-        p.text(name, R2, y, th, kGrey);
-        p.text(value, R2 + half, y, th, kInk, false, 2);
-        y += step;
-    };
-    row("Highest stress", num3(res.maxStress) + " MPa");
-    row("Most movement", num3(res.maxDisp) + " mm");
-    row("Worked out with", std::to_string(res.elements) + " cubes of " + num3(res.h) + " mm");
-    y += 4;
-    heading("Weakest spots", R2);
-    for (size_t i = 0; i < res.spots.size(); i++) {
-        const fea::HotSpot& h = res.spots[i];
-        p.rect(R2, y - 3.6f, 4.6f, 4.6f, kInk);
-        p.text(std::to_string(i + 1), R2 + 2.3f, y - 0.1f, 3.2f, WHITE, true, 1);
-        std::snprintf(buf, sizeof buf, "%s MPa, safety factor %s", num3(h.stress).c_str(), factorText(mat.yield / h.stress).c_str());
-        p.text(buf, R2 + 7, y, th);
-        y += 4.6f;
-        std::snprintf(buf, sizeof buf, "at X %.1f, Y %.1f (up), Z %.1f mm", h.at.x, h.at.y, h.at.z);
-        std::string where = buf;
-        if (res.units.size() > 1 && h.load >= 0) where += ", mostly from " + solvedName(s, h.load);
-        p.text(shortened(where, 3.1f, half - 7), R2 + 7, y, 3.1f, kGrey);
-        y += 6.4f;
+    void number(int n, float x, float top) {
+        p().rect(x, top, 5, 5, kInk);
+        p().text(std::to_string(n), x + 2.5f, top + 3.7f, 3.4f, WHITE, true, 1);
     }
-    y = std::max(y, bottom) + 4;
-    p.line(L, y, L + W, y, kRule);
-    y += 5;
-    for (const char* t : {"This is an estimate for solid material that is not bent for good, not a certified analysis. 3D-printed parts are weaker across",
-                          "their layers and when they are not printed solid: aim for a safety factor of 2 or more and let the load run along the layers."}) {
-        p.text(t, L, y, 3.1f, kGrey);
-        y += 4.4f;
+    template <typename Fn>
+    void scale(float x, float top, float w, Fn&& colour, const std::string& from, const std::string& mid, const std::string& to) {
+        const int n = 72;
+        for (int i = 0; i < n; i++) p().rect(x + w * i / n, top, w / n + 0.05f, 2.6f, colour((float)i / (n - 1)));
+        p().text(from, x, top + 6, 3, kGrey);
+        if (!mid.empty()) p().text(mid, x + w / 2, top + 6, 3, kGrey, false, 1);
+        p().text(to, x + w, top + 6, 3, kGrey, false, 2);
     }
-    p.text("ParametricCAD", L + W, kPageH - 10, 3, kGrey, false, 2);
+    // A table: the first column left, the others right-aligned at the given right edges.
+    void row(const std::vector<std::string>& cells, const std::vector<float>& ends, float x, bool head = false, Color c = kInk, bool strong = false) {
+        const float h = head ? kSmall : kText;
+        for (size_t i = 0; i < cells.size(); i++) {
+            if (i == 0) p().text(shortened(cells[0], h, ends[0]), x, y, h, head ? kGrey : kInk, strong && !head);
+            else p().text(cells[i], x + ends[i], y, h, head ? kGrey : c, strong && !head, 2);
+        }
+        y += head ? 2 : kRow;
+        if (head) { p().line(x, y, x + ends.back(), y, kRule); y += 4.6f; }
+    }
+    void room(float need, const std::string& title) { if (y + need > kBottom) page(title); }
 
-    // the file
+    std::string file(const std::string& title);
+};
+
+std::string Book::file(const std::string& title) {
     std::ostringstream f;
-    f.setf(std::ios::fixed);
-    f.precision(2);
     std::vector<size_t> offs;
     f << "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
     auto obj = [&](const std::string& body) {
         offs.push_back((size_t)f.tellp());
         f << offs.size() << " 0 obj\n" << body << "\nendobj\n";
     };
-    auto image = [&](const Picture& pic) {
-        std::vector<unsigned char> white = {255, 255, 255};
-        bool has = pic.w > 0 && pic.h > 0 && pic.rgb.size() == (size_t)pic.w * pic.h * 3;
-        std::string data = deflated(has ? pic.rgb : white);
-        obj("<< /Type /XObject /Subtype /Image /Width " + std::to_string(has ? pic.w : 1) + " /Height " + std::to_string(has ? pic.h : 1) +
-            " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length " + std::to_string(data.size()) + " >>\nstream\n" + data + "\nendstream");
-    };
-    std::string content = p.out.str();
-    std::snprintf(buf, sizeof buf, "/MediaBox [0 0 %.2f %.2f]", Page::pt(kPageW), Page::pt(kPageH));
+    // 1 catalog, 2 pages, 3-4 fonts, 5 what the pages use, then the pictures, then page + content in turn
+    const size_t firstPage = 6 + pics.size();
+    std::string kids, images;
+    for (size_t i = 0; i < pages.size(); i++) kids += std::to_string(firstPage + i * 2) + " 0 R ";
+    for (size_t i = 0; i < pics.size(); i++) images += "/Im" + std::to_string(i + 1) + " " + std::to_string(6 + i) + " 0 R ";
     obj("<< /Type /Catalog /Pages 2 0 R >>");
-    obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-    obj(std::string("<< /Type /Page /Parent 2 0 R ") + buf +
-        " /Resources << /Font << /F1 4 0 R /F2 5 0 R >> /XObject << /Im1 6 0 R /Im2 7 0 R >> >> /Contents 8 0 R >>");
+    obj("<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pages.size()) + " >>");
     obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
     obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-    image(r.setup);
-    image(r.stress);
-    obj("<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "endstream");
-    obj("<< /Title (" + escaped("Stress study, " + r.part) + ") /Producer (ParametricCAD) >>");
-    size_t xref = (size_t)f.tellp();
-    f << "xref\n0 " << offs.size() + 1 << "\n0000000000 65535 f \n";
-    for (size_t o : offs) {
-        std::snprintf(buf, sizeof buf, "%010zu 00000 n \n", o);
-        f << buf;
+    obj("<< /Font << /F1 3 0 R /F2 4 0 R >> /XObject << " + images + ">> >>");
+    for (const Picture* pic : pics) {
+        std::string data = deflated(pic->rgb);
+        obj("<< /Type /XObject /Subtype /Image /Width " + std::to_string(pic->w) + " /Height " + std::to_string(pic->h) +
+            " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length " + std::to_string(data.size()) + " >>\nstream\n" + data + "\nendstream");
     }
-    f << "trailer\n<< /Size " << offs.size() + 1 << " /Root 1 0 R /Info 9 0 R >>\nstartxref\n" << xref << "\n%%EOF\n";
-    pdf = f.str();
+    char box[64];
+    std::snprintf(box, sizeof box, "/MediaBox [0 0 %.2f %.2f]", Page::pt(kPageW), Page::pt(kPageH));
+    for (size_t i = 0; i < pages.size(); i++) {
+        pages[i].text("ParametricCAD, " + date, kLeft, kPageH - 10, 3, kGrey);
+        pages[i].text("Page " + std::to_string(i + 1) + " of " + std::to_string(pages.size()), kLeft + kWide, kPageH - 10, 3, kGrey, false, 2);
+        const std::string content = pages[i].out.str();
+        obj(std::string("<< /Type /Page /Parent 2 0 R ") + box + " /Resources 5 0 R /Contents " + std::to_string(firstPage + i * 2 + 1) + " 0 R >>");
+        obj("<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "endstream");
+    }
+    obj("<< /Title (" + escaped(title) + ") /Producer (ParametricCAD) >>");
+    const size_t xref = (size_t)f.tellp();
+    f << "xref\n0 " << offs.size() + 1 << "\n0000000000 65535 f \n";
+    char line[32];
+    for (size_t o : offs) {
+        std::snprintf(line, sizeof line, "%010zu 00000 n \n", o);
+        f << line;
+    }
+    f << "trailer\n<< /Size " << offs.size() + 1 << " /Root 1 0 R /Info " << offs.size() << " 0 R >>\nstartxref\n" << xref << "\n%%EOF\n";
+    return f.str();
+}
+
+}  // namespace
+
+std::string mostText(const StressStudy& s, const fea::Result& r, int load, float target) {
+    float k = fea::mostAmount(r, amounts(s), load, target);
+    if (k < 0) return "nothing";
+    if (k >= 1e9f) return "no limit";
+    if (s.loads[load].kind == 2) k /= 1000;  // N mm -> Nm
+    return num3(k) + " " + unitName(s.loads[load].kind);
+}
+
+std::string layerText(int layers) {
+    return layers == 1 ? "standing as it is drawn (layers along Y)" : layers == 2 ? "on its side (layers along X)" : layers == 3 ? "on its side (layers along Z)" : "layers not counted";
+}
+
+std::string reportPdf(const Report& r, const StressStudy& s, const fea::Result& res, std::string& pdf) {
+    if (!res.ok) return "The study has no answer yet";
+    const fea::Material& mat = fea::materials()[std::clamp(s.material, 0, (int)fea::materials().size() - 1)];
+    const bool printed = mat.layer > 0, layered = res.layerYield > 0;
+    const std::vector<float> size = amounts(s);
+    const float R2 = kLeft + kHalf + kGap;
+    char buf[240];
+    Book b;
+    b.part = r.part + (r.body.empty() ? "" : ", " + r.body);
+    b.date = r.date;
+    auto stressScale = [&](float x, float y, float w) {
+        b.scale(x, y, w, [](float f) { return fea::stressColor(f, 1); }, "0", "Stress", num3(res.maxStress) + " MPa");
+    };
+
+    // ---- 1: the answer ----
+    b.pages.emplace_back();
+    b.p().text("Stress study", kLeft, 24, 8, kInk, true);
+    b.p().text(r.date, kLeft + kWide, 24, 3.6f, kGrey, false, 2);
+    b.p().text(shortened(b.part, 4.6f, kWide), kLeft, 31, 4.6f, kGrey);
+    b.p().line(kLeft, 35, kLeft + kWide, 35, kRule, 0.3f);
+    const float sf = res.safety;
+    const Color sc = safetyInk(sf);
+    const std::string big = factorText(sf);
+    b.p().rect(kLeft, 40, 2, 17, sc);
+    b.p().text("Safety factor", kLeft + 6, 45, 3.6f, kGrey);
+    b.p().text(big, kLeft + 6, 56, 10.5f, sc, true);
+    std::string v = verdict(sf);
+    v[0] = (char)(v[0] - 'a' + 'A');
+    b.p().text(v, kLeft + 40, 45.5f, 5.4f, sc, true);
+    if (sf >= 100) std::snprintf(buf, sizeof buf, "The part takes more than 100 times these loads before it gives way.");
+    else if (sf >= 1) std::snprintf(buf, sizeof buf, "The part takes about %s times these loads before it gives way at the weakest spot.", big.c_str());
+    else std::snprintf(buf, sizeof buf, "The weakest spot gives way at about %.0f%% of these loads.", sf * 100);
+    b.p().text(buf, kLeft + 40, 51.5f, 3.6f);
+    if (layered && !res.spots.empty())
+        b.p().text(res.spots[0].byLayers ? "The layers come apart there before the plastic itself gives way." : "There the plastic itself gives way, not the bond between the layers.", kLeft + 40, 56.5f, 3.6f);
+    b.y = 63;
+    b.y += b.picture(r.stress, kLeft, b.y, kWide, "Stress, seen from the weakest spot. The numbers are the weakest spots, orange is what pushes.") + 3;
+    stressScale(kLeft, b.y, kWide);
+    b.y += 13;
+    // the figures in a row
+    {
+        std::vector<std::pair<std::string, std::string>> cells = {{"Highest stress", num3(res.maxStress) + " MPa"}, {"Most movement", num3(res.maxDisp) + " mm"},
+                                                                  {"Weight of the part", num3(res.mass) + " g"}};
+        if (layered) cells.insert(cells.begin() + 1, {"Pull between layers", num3(res.maxLayer) + " MPa"});
+        const float w = kWide / cells.size();
+        for (size_t i = 0; i < cells.size(); i++) {
+            b.p().text(cells[i].first, kLeft + w * i, b.y, kSmall, kGrey);
+            b.p().text(cells[i].second, kLeft + w * i, b.y + 6, 5, kInk, true);
+        }
+        b.y += 15;
+    }
+    b.heading("In short", kLeft, kWide);
+    {
+        std::vector<std::string> points;
+        if (!res.spots.empty()) {
+            const fea::HotSpot& h = res.spots[0];
+            std::snprintf(buf, sizeof buf, "The weakest spot is at X %.1f, Y %.1f (up), Z %.1f mm", h.at.x, h.at.y, h.at.z);
+            points.push_back(std::string(buf) + (res.units.size() > 1 && h.load >= 0 ? ", mostly because of " + solvedName(s, h.load) + "." : "."));
+        }
+        if (s.loads.size() == 1) points.push_back("It takes " + mostText(s, res, 0, 2) + " with a safety factor of 2, and gives way at about " + mostText(s, res, 0, 1) + ".");
+        if (layered) {
+            int best = 1;
+            float bestSf = 0;
+            for (int k = 1; k <= 3; k++) {
+                float q = fea::safetyWithLayers(res, layerDir(k), mat.yield, res.layerYield);
+                if (q > bestSf * 1.03f) { bestSf = q; best = k; }
+            }
+            if (best != s.layers && bestSf > sf * 1.03f) points.push_back("Printed " + layerText(best) + " the safety factor would be " + factorText(bestSf) + " instead of " + big + ".");
+            else points.push_back("It is printed the way that makes it strongest.");
+        }
+        for (const std::string& t : points) { b.p().rect(kLeft, b.y - 1.9f, 1.2f, 1.2f, kInk); b.words(t, kLeft + 4, kWide - 4, kText); b.y += 1; }
+    }
+
+    // ---- 2: what holds and what pushes ----
+    b.page("What holds and what pushes");
+    b.picture(r.setupBack, R2, b.y, kHalf, "The same from behind");
+    b.y += b.picture(r.setup, kLeft, b.y, kHalf, "Blue: held still. Turquoise: slides. Orange: loads.") + 8;
+    b.heading("Held", kLeft, kWide);
+    {
+        const std::vector<float> ends = {80, 104, 128, 152, kWide};
+        b.row({"What", "Along X", "Up (Y)", "Along Z", "It holds back"}, ends, kLeft, true);
+        auto n = [](float f) { return num3(std::fabs(f) < 5e-4f ? 0.0f : f); };
+        for (size_t i = 0; i < s.holds.size() && i < res.reactions.size(); i++) {
+            const Vector3 q = res.reactions[i];
+            b.row({holdText(s, (int)i), n(q.x), n(q.y), n(q.z), num3(Vector3Length(q)) + " N"}, ends, kLeft);
+        }
+    }
+    b.y += 5;
+    b.heading("Loads", kLeft, kWide);
+    {
+        const std::vector<float> ends = {80, 104, 126, 152, kWide};
+        b.row({"What", "Stress alone", "Moves", "Safe up to (2)", "Gives way at (1)"}, ends, kLeft, true);
+        for (size_t i = 0; i < res.units.size(); i++) {
+            const fea::Alone one = fea::loadAlone(res, (int)i, size[i]);
+            const bool own = i >= s.loads.size();
+            b.row({own ? "Own weight: pulls down" : loadText(s, (int)i), num3(one.stress) + " MPa", num3(one.disp) + " mm", own ? "" : mostText(s, res, (int)i, 2), own ? "" : mostText(s, res, (int)i, 1)}, ends, kLeft);
+        }
+        b.y += 0.5f;
+        b.words("The last two columns: how big that load may get while the others stay as they are.", kLeft, kWide, kSmall, kGrey);
+    }
+    b.y += 5;
+    b.room(45, "Material");
+    b.heading("Material and print", kLeft, kWide);
+    {
+        auto pair = [&](const char* name, const std::string& value) { b.p().text(name, kLeft, b.y, kText, kGrey); b.p().text(value, kLeft + 48, b.y, kText); b.y += kRow; };
+        std::snprintf(buf, sizeof buf, "%s, gives way at %.0f MPa, stiffness %.0f MPa, %.2f g/cm3", mat.name, mat.yield, mat.E, mat.density);
+        pair("Material", buf);
+        if (layered) {
+            std::snprintf(buf, sizeof buf, "%s, the bond takes %.0f MPa (%.0f%%)", layerText(s.layers).c_str(), res.layerYield, mat.layer * 100);
+            pair("Layers", buf);
+        } else if (printed) pair("Layers", "not counted: as strong between the layers as along them");
+        if (printed) {
+            if (s.infill < 99.9f) std::snprintf(buf, sizeof buf, "%.0f%% infill inside %.2g mm walls", s.infill, s.walls);
+            else std::snprintf(buf, sizeof buf, "solid all through");
+            pair("Inside", buf);
+        }
+    }
+
+    // ---- 3: all round ----
+    b.page("Stress from all sides", "The same colours in all four pictures: blue is relaxed, red is the highest stress in the part.");
+    {
+        float h = 0;
+        for (size_t i = 0; i < r.sides.size(); i++) {
+            h = b.picture(r.sides[i].second, i % 2 ? R2 : kLeft, b.y, kHalf, r.sides[i].first);
+            if (i % 2 || i + 1 == r.sides.size()) b.y += h + 5;
+        }
+        stressScale(kLeft, b.y, kWide);
+        b.y += 14;
+        // how much of the part works how hard
+        b.heading("How much of the part works hard", kLeft, kWide);
+        const std::vector<float> share = fea::useShares(res, {1, 2, 4});
+        static const char* names[] = {"gives way (under 1)", "1 to 2", "2 to 4", "over 4"};
+        const Color tint[] = {fea::safetyColor(1), fea::safetyColor(1.5f), fea::safetyColor(2.6f), fea::safetyColor(8)};
+        float x = kLeft;
+        for (int i = 0; i < 4; i++) { b.p().rect(x, b.y - 2, kWide * share[i], 7, tint[i]); x += kWide * share[i]; }
+        b.y += 11;
+        for (int i = 0; i < 4; i++) {
+            const float cx = kLeft + kWide / 4 * i;
+            b.p().rect(cx, b.y - 2.6f, 3, 3, tint[i]);
+            std::snprintf(buf, sizeof buf, share[i] > 0 && share[i] < 0.001f ? "%s: under 0.1%%" : "%s: %.1f%%", names[i], share[i] * 100);
+            b.p().text(buf, cx + 4.5f, b.y, kSmall);
+        }
+        b.y += 6;
+        b.words("Shares of the material by safety factor. Where it is far over 4 there is plastic to save.", kLeft, kWide, kSmall, kGrey);
+    }
+
+    // ---- 4: safety and movement ----
+    b.page("Safety and movement");
+    {
+        float h = b.picture(r.safety, kLeft, b.y, kHalf, "Safety factor");
+        b.picture(r.layers.w > 0 ? r.layers : r.bent, R2, b.y, kHalf, r.layers.w > 0 ? "Pull between the layers" : "The bent shape");
+        b.y += h + 3;
+        b.scale(kLeft, b.y, kHalf, [](float f) { return fea::safetyColor(f * 8); }, "0: breaks", "4", "8 and up");
+        if (r.layers.w > 0) b.scale(R2, b.y, kHalf, [](float f) { return fea::stressColor(f, 1); }, "0", "", num3(res.maxLayer) + " MPa");
+        b.y += 13;
+        h = b.picture(r.move, kLeft, b.y, kHalf, "How far it moves");
+        std::snprintf(buf, sizeof buf, "The bent shape, drawn %s times bigger than it is", num3(r.bend).c_str());
+        if (r.layers.w > 0) b.picture(r.bent, R2, b.y, kHalf, buf);
+        b.y += h + 3;
+        b.scale(kLeft, b.y, kHalf, [](float f) { return fea::stressColor(f, 1); }, "0", "", num3(res.maxDisp) + " mm");
+        b.y += 14;
+        b.heading("Movement", kLeft, kWide);
+        Vector3 most = {0, 0, 0};
+        for (size_t n = 0; n * 3 + 2 < res.nodeDisp.size(); n++) {
+            const float* d = &res.nodeDisp[n * 3];
+            if (std::fabs(d[0]) > std::fabs(most.x)) most.x = d[0];
+            if (std::fabs(d[1]) > std::fabs(most.y)) most.y = d[1];
+            if (std::fabs(d[2]) > std::fabs(most.z)) most.z = d[2];
+        }
+        const std::vector<float> ends = {60, 90, 120, 150, kWide};
+        b.row({"", "Along X", "Up (Y)", "Along Z", "In all"}, ends, kLeft, true);
+        b.row({"The most anywhere, mm", num3(most.x), num3(most.y), num3(most.z), num3(res.maxDisp)}, ends, kLeft);
+    }
+
+    // ---- 5: inside ----
+    if (!r.cuts.empty()) {
+        b.page("Inside the part", "The part cut open through the weakest spot, in three directions. Same colours as before.");
+        float h = 0;
+        for (size_t i = 0; i < r.cuts.size(); i++) {
+            h = b.picture(r.cuts[i].second, i % 2 ? R2 : kLeft, b.y, kHalf, r.cuts[i].first);
+            if (i % 2 || i + 1 == r.cuts.size()) b.y += h + 5;
+        }
+        stressScale(kLeft, b.y, kWide);
+        b.y += 12;
+    }
+
+    // ---- 6: the weakest spots, close up ----
+    if (r.cuts.empty() || b.y + 75 > kBottom) b.page("The weakest spots");
+    else { b.y += 4; b.heading("The weakest spots", kLeft, kWide); }
+    for (size_t i = 0; i < res.spots.size(); i++) {
+        const fea::HotSpot& h = res.spots[i];
+        b.room(78, "The weakest spots");
+        const float top = b.y;
+        float tall = 45;
+        if (i < r.spots.size()) tall = b.picture(r.spots[i], kLeft, top, kHalf, "Spot " + std::to_string(i + 1) + ", close up");
+        b.y = top + 8;
+        b.number((int)i + 1, R2, b.y - 3.7f);
+        b.p().text("Safety factor " + factorText(h.safety), R2 + 7.5f, b.y, 4.6f, safetyInk(h.safety), true);
+        b.y += 8;
+        auto pair = [&](const char* name, const std::string& value) { b.p().text(name, R2, b.y, kText, kGrey); b.p().text(value, R2 + kHalf, b.y, kText, kInk, false, 2); b.y += kRow; };
+        pair("Stress", num3(h.stress) + " of " + num3(res.yield) + " MPa");
+        if (layered) pair("Pull between layers", num3(h.layer) + " of " + num3(res.layerYield) + " MPa");
+        std::snprintf(buf, sizeof buf, "X %.1f, Y %.1f, Z %.1f mm", h.at.x, h.at.y, h.at.z);
+        pair("Where", buf);
+        if (res.units.size() > 1 && h.load >= 0) pair("Mostly from", solvedName(s, h.load));
+        b.y += 1.5f;
+        bool byHold = false;
+        for (size_t n = 0; n < res.nodeAt.size() && !byHold; n++) byHold = res.nodeHeld[n] && Vector3Distance(res.nodeAt[n], h.at) < res.h * 2.6f;
+        std::string say = h.byLayers ? "The layers let go first here. Print the part so that the pull runs along the layers, or make it thicker here."
+                                     : "The plastic itself gives way first here. A rounded inside corner or more material here helps the most.";
+        if (byHold) say += " It is right beside a held face, where the numbers are least certain.";
+        b.words(say, R2, kHalf, kSmall, kGrey);
+        b.y = std::max(b.y, top + tall) + 6;
+    }
+
+    // ---- 7: other ways to make it ----
+    b.page("Other ways to make it", "The same shape and the same loads, worked out for other print directions and materials.");
+    auto bars = [&](float x, float factor) {  // a bar for a safety factor, 0 to 5
+        const float w = 50;
+        b.p().rect(x, b.y - 2.9f, w * std::min(factor, 5.0f) / 5, 3.4f, safetyInk(factor));
+        b.p().line(x + w * 2 / 5, b.y - 3.6f, x + w * 2 / 5, b.y + 1.2f, kGrey, 0.25f);
+    };
+    if (printed) {
+        const float bond = mat.yield * mat.layer;
+        b.heading("Print direction", kLeft, kWide);
+        const std::vector<float> ends = {84, 104};
+        b.row({"The part is printed", "Safety factor"}, ends, kLeft, true);
+        for (int k = 1; k <= 3; k++) {
+            const float q = fea::safetyWithLayers(res, layerDir(k), mat.yield, bond);
+            bars(kLeft + 112, q);
+            b.row({layerText(k) + (k == s.layers ? "  (now)" : ""), factorText(q)}, ends, kLeft, false, safetyInk(q), k == s.layers);
+        }
+        b.y += 5;
+    }
+    b.heading("Material", kLeft, kWide);
+    {
+        const std::vector<float> ends = {50, 72, 90, 104};
+        b.row({"", "Moves", "Weight", "Safety"}, ends, kLeft, true);
+        for (int metal = 0; metal < 2; metal++)
+            for (size_t m = 0; m < fea::materials().size(); m++) {
+                const fea::Material& o = fea::materials()[m];
+                if ((o.layer <= 0) != (metal == 1)) continue;
+                const float bond = o.layer > 0 && (layered || !printed) && s.layers ? o.yield * o.layer : 0;
+                const float q = fea::safetyWithLayers(res, layerDir(s.layers), o.yield, bond);
+                bars(kLeft + 112, q);
+                b.row({std::string(o.name) + ((int)m == s.material ? "  (now)" : ""), num3(res.maxDisp * mat.E / o.E) + " mm", num3(res.mass * o.density / mat.density) + " g", factorText(q)},
+                      ends, kLeft, false, kInk, (int)m == s.material);
+            }
+        b.y += 1;
+        b.words("Bars show the safety factor from 0 to 5, the thin line is at 2. The other materials are close estimates: the same stress held up against their strength.", kLeft, kWide, kSmall, kGrey);
+    }
+
+    // ---- points, and how it was done ----
+    if (!s.probes.empty()) {
+        b.y += 5;
+        b.room(20 + kRow * s.probes.size(), "Points");
+        b.heading("Points", kLeft, kWide);
+        const std::vector<float> ends = {70, 100, 130, kWide};
+        b.row({"Where", "Stress", "Movement", "Safety factor"}, ends, kLeft, true);
+        for (size_t i = 0; i < s.probes.size(); i++) {
+            const fea::Sample q = fea::sampleAt(res, s.probes[i].p, s.probes[i].n);
+            std::snprintf(buf, sizeof buf, "%c: X %.1f, Y %.1f, Z %.1f", (char)('A' + i), s.probes[i].p.x, s.probes[i].p.y, s.probes[i].p.z);
+            b.row({buf, num3(q.stress) + " MPa", num3(Vector3Length(q.disp)) + " mm", factorText(q.safety)}, ends, kLeft);
+        }
+    }
+    b.y += 5;
+    b.room(48, "How it was worked out");
+    b.heading("How it was worked out", kLeft, kWide);
+    std::snprintf(buf, sizeof buf, "The part was filled with %d cubes of %s mm, and the movement of every cube corner was solved from the loads.", res.elements, num3(res.h).c_str());
+    b.words(buf, kLeft, kWide, kText);
+    b.y += 1;
+    b.words("Counted: springy material that goes back when the load is gone, and small movements. Not counted: bending for good, wear, heat, shocks, "
+            "loads that come and go many times, and parts that buckle.", kLeft, kWide, kText);
+    b.y += 1;
+    if (printed) {
+        b.words("The strengths are typical numbers from makers of filament. Your own printer, temperature and settings can be well off them, so aim for a safety factor of 2 or more.", kLeft, kWide, kText);
+        b.y += 1;
+    }
+    b.words("This is an estimate and not a certified analysis. Do not use it where somebody can get hurt if the part breaks.", kLeft, kWide, kText);
+
+    pdf = b.file("Stress study, " + r.part);
     return "";
 }
 

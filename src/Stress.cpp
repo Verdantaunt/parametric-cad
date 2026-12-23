@@ -972,6 +972,37 @@ float safetyWithLayers(const Result& R, Vector3 d, float yield, float layerYield
     return use > 0 ? std::min(1 / use, 999.0f) : 999;
 }
 
+Alone loadAlone(const Result& R, int l, float amount) {
+    Alone out;
+    if (l < 0 || l >= (int)R.units.size()) return out;
+    const Result::Unit& u = R.units[l];
+    for (size_t n = 0; n < R.nodeAt.size(); n++) {
+        out.disp = std::max(out.disp, Vector3Length({u.disp[n * 3], u.disp[n * 3 + 1], u.disp[n * 3 + 2]}));
+        if (!R.nodeHeld[n]) out.stress = std::max(out.stress, vonMises(&u.stress[n * 6]));
+    }
+    out.disp *= std::fabs(amount);
+    out.stress *= std::fabs(amount);
+    return out;
+}
+
+std::vector<float> useShares(const Result& R, const std::vector<float>& limits) {
+    std::vector<float> out(limits.size() + 1, 0.0f);
+    if (R.elements <= 0) return out;
+    for (int e = 0; e < R.elements; e++) {
+        float stress = 0, layer = 0;
+        for (int a = 0; a < 8; a++) {
+            const size_t n = (size_t)R.elemNode[(size_t)e * 8 + a];
+            stress += R.nodeStress[n] / 8;
+            layer += R.nodeLayer[n] / 8;
+        }
+        const float use = std::max(stress / R.yield, R.layerYield > 0 ? layer / R.layerYield : 0.0f);
+        size_t k = 0;
+        while (k < limits.size() && use * limits[k] <= 1) k++;
+        out[k] += 1.0f / R.elements;
+    }
+    return out;
+}
+
 float mostAmount(const Result& R, const std::vector<float>& amounts, int l, float target) {
     if (!R.ok || l < 0 || l >= (int)R.units.size() || amounts.size() != R.units.size() || target <= 0) return -1;
     const std::vector<float>& one = R.units[l].stress;

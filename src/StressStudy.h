@@ -63,9 +63,19 @@ struct Picture {
 };
 struct Report {
     std::string part, body, date;
-    Picture setup, stress;
+    Picture setup, setupBack, stress;                            // the first is seen from the weakest spot
+    std::vector<std::pair<std::string, Picture>> sides;   // the stress from all round, with captions
+    std::vector<std::pair<std::string, Picture>> cuts;    // ... and cut open
+    Picture safety, layers, move, bent;                   // `layers` only when they count
+    float   bend = 1;                                     // how much bigger the bent shape is drawn
+    std::vector<Picture> spots;                           // close up, one per weakest spot
 };
-// One A4 page: verdict, pictures, what holds and pushes, the results and the weakest spots.
+// How big a load may get before the safety factor is `target`: "96 N", "no limit", "nothing"
+std::string mostText(const StressStudy& s, const fea::Result& r, int load, float target);
+std::string layerText(int layers);  // "on its side (layers along X)"
+
+// A4 pages: the answer first, then what holds and pushes, the part from all sides, cut open, the weakest
+// spots close up, and how other materials and print directions would do. Pictures that are missing are left empty.
 // Returns "" when fine, or what went wrong.
 std::string reportPdf(const Report& r, const StressStudy& s, const fea::Result& res, std::string& pdf);
 
