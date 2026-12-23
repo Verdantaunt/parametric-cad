@@ -3406,55 +3406,92 @@ void App::drawNavBar() {
 }
 
 // ---------------------------------------------------------------------------
-// View cube (top right): click a face to look from that side
+// View cube (top right): click a side, an edge or a corner to look from there, drag it to turn the view
 // ---------------------------------------------------------------------------
-void App::drawViewCube() {
-    int W = ui::screenWi();
-    (void)W;
-    Rectangle area = cubeRect();
-    Camera3D main = m_orbit.camera();
-    Vector3 dir = Vector3Normalize(Vector3Subtract(main.position, main.target));
-    Camera3D cam{};
-    cam.position = Vector3Scale(dir, 7.8f);
-    cam.target = {0, 0, 0};
-    cam.up = {0, 1, 0};
-    cam.fovy = 30;
-    cam.projection = CAMERA_PERSPECTIVE;
+namespace {
+struct CubeFace { Vector3 n; const char* label; };
+const CubeFace kCubeFaces[6] = {{{0, 1, 0}, "TOP"}, {{0, -1, 0}, "BOTTOM"}, {{0, 0, 1}, "FRONT"},
+                                {{0, 0, -1}, "BACK"}, {{1, 0, 0}, "RIGHT"}, {{-1, 0, 0}, "LEFT"}};
+constexpr float kCubeRim = 0.68f;  // from here to 1 belongs to the edge
+}  // namespace
 
-    struct Face { Vector3 n; const char* label; };
-    static const Face faces[6] = {{{0, 1, 0}, "TOP"}, {{0, -1, 0}, "BOTTOM"}, {{0, 0, 1}, "FRONT"},
-                                  {{0, 0, -1}, "BACK"}, {{1, 0, 0}, "RIGHT"}, {{-1, 0, 0}, "LEFT"}};
+void App::updateViewCube(const Camera3D& cam, Rectangle area) {
+    const Vector2 mouse = GetMousePosition();
+    const float degrees = 0.8f * m_orbit.orbitSpeed;  // per pixel: about as if the cube itself was under the finger
 
-    // Which face is under the mouse?
-    m_cubeHover = -1;
-    Vector2 m = GetMousePosition();
-    if (CheckCollisionPointRec(m, area)) {
-        Vector2 local = {(m.x - area.x) * 2, (m.y - area.y) * 2};
-        Ray ray = GetScreenToWorldRayEx(local, cam, kCubeSize * 2, kCubeSize * 2);
-        float best = 1e30f;
-        for (int i = 0; i < 6; i++) {
-            Vector3 n = faces[i].n;
-            float denom = Vector3DotProduct(ray.direction, n);
-            if (denom >= 0) continue;
-            float t = (1.0f - Vector3DotProduct(ray.position, n)) / denom;
-            Vector3 p = Vector3Add(ray.position, Vector3Scale(ray.direction, t));
-            if (std::fabs(p.x) <= 1.001f && std::fabs(p.y) <= 1.001f && std::fabs(p.z) <= 1.001f && t < best) {
-                best = t;
-                m_cubeHover = i;
-            }
-        }
-        if (m_cubeHover >= 0) setTip(500 + m_cubeHover, area, faces[m_cubeHover].label, "Click to look from this side");
-        if (m_cubeHover >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            Vector3 n = faces[m_cubeHover].n;
-            float yaw = std::atan2(n.x, n.z) * RAD2DEG;
-            if (std::fabs(n.y) > 0.5f) {  // keep the current heading when looking from top/bottom
-                Vector3 d = Vector3Normalize(Vector3Subtract(main.position, main.target));
-                yaw = std::atan2(d.x, d.z) * RAD2DEG;
-            }
-            m_orbit.setView(main.target, yaw, std::asin(n.y) * RAD2DEG, m_orbit.distance());
-            m_mouseUsed = true;
+    if (m_cubeTurn.start >= 0) {
+        CubeTurn& t = m_cubeTurn;
+        const bool moved = std::fabs(m_orbit.yaw() - t.yaw) > 0.01f || std::fabs(m_orbit.pitch() - t.pitch) > 0.1f;  // something else turned the view
+        if (moved || m_cubeHeld) t.start = -1;
+        else {
+            float k = std::min(1.0f, (float)(GetTime() - t.start) / 0.25f);
+            if (k >= 1) t.start = -1;
+            k = k * k * (3 - 2 * k);
+            t.yaw = t.yaw0 + (t.yaw1 - t.yaw0) * k;
+            t.pitch = t.pitch0 + (t.pitch1 - t.pitch0) * k;
+            m_orbit.setView(m_orbit.target(), t.yaw, t.pitch, m_orbit.distance());
         }
     }
+
+    m_cubeHover = {};
+    const bool covered = m_modal != Modal::None || m_menuOpen >= 0 || m_cmdOpen || m_exportOpen ||
+                         (m_settingsOpen && CheckCollisionPointRec(mouse, m_settingsRect)) || (m_historyOpen && CheckCollisionPointRec(mouse, m_historyRect));
+    if (covered) { m_cubeHeld = false; return; }
+    if (CheckCollisionPointRec(mouse, area) && !m_cubeDragged) {
+        const Ray ray = GetScreenToWorldRayEx({(mouse.x - area.x) * 2, (mouse.y - area.y) * 2}, cam, kCubeSize * 2, kCubeSize * 2);
+        for (const CubeFace& f : kCubeFaces) {
+            const float along = Vector3DotProduct(ray.direction, f.n);
+            if (along >= 0) continue;  // seen from behind
+            const Vector3 p = Vector3Add(ray.position, Vector3Scale(ray.direction, (1.0f - Vector3DotProduct(ray.position, f.n)) / along));
+            if (std::fabs(p.x) > 1.001f || std::fabs(p.y) > 1.001f || std::fabs(p.z) > 1.001f) continue;
+            auto side = [](float v) { return v > kCubeRim ? 1.0f : v < -kCubeRim ? -1.0f : 0.0f; };
+            m_cubeHover = {side(p.x), side(p.y), side(p.z)};
+        }
+    }
+    const Vector3 at = m_cubeHover;
+    const bool any = at.x != 0 || at.y != 0 || at.z != 0;
+    if (any && !m_cubeHeld) {
+        std::string name;
+        for (const CubeFace& f : kCubeFaces)
+            if (Vector3DotProduct(f.n, at) > 0) name += (name.empty() ? "" : " / ") + std::string(f.label);
+        setTip(500 + (int)(at.x + 1) * 9 + (int)(at.y + 1) * 3 + (int)(at.z + 1), area, name.c_str(), "Click to look from here, drag to turn the view");
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
+            m_cubeHeld = true;
+            m_cubeDragged = false;
+            m_cubeFrom = mouse;
+        }
+    }
+    if (!m_cubeHeld) return;
+    m_mouseUsed = true;
+    if (!m_cubeDragged && Vector2Distance(mouse, m_cubeFrom) > 4) m_cubeDragged = true;
+    if (m_cubeDragged) {
+        m_orbit.setView(m_orbit.target(), m_orbit.yaw() - (mouse.x - m_cubeFrom.x) * degrees, m_orbit.pitch() + (mouse.y - m_cubeFrom.y) * degrees, m_orbit.distance());
+        m_cubeFrom = mouse;
+    }
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) return;
+    if (!m_cubeDragged && any) {
+        // from the top and the bottom the part lies square on the screen, turned as little as possible
+        float yaw = at.x == 0 && at.z == 0 ? std::round(m_orbit.yaw() / 90) * 90 : std::atan2(at.x, at.z) * RAD2DEG;
+        yaw = m_orbit.yaw() + std::remainder(yaw - m_orbit.yaw(), 360.0f);  // the short way round
+        const float pitch = std::atan2(at.y, std::hypot(at.x, at.z)) * RAD2DEG;
+        m_cubeTurn = {GetTime(), m_orbit.yaw(), m_orbit.pitch(), yaw, pitch, m_orbit.yaw(), m_orbit.pitch()};
+    }
+    m_cubeHeld = m_cubeDragged = false;
+}
+
+void App::drawViewCube() {
+    auto cubeCamera = [&] {
+        const Camera3D& main = m_orbit.camera();
+        Camera3D cam{};
+        cam.position = Vector3Scale(Vector3Normalize(Vector3Subtract(main.position, main.target)), 7.8f);
+        cam.up = {0, 1, 0};
+        cam.fovy = 30;
+        cam.projection = CAMERA_PERSPECTIVE;
+        return cam;
+    };
+    updateViewCube(cubeCamera(), cubeRect());
+    const Camera3D cam = cubeCamera();
+    const Vector3 dir = Vector3Normalize(cam.position);
 
     BeginTextureMode(m_cube);
     ClearBackground(BLANK);
@@ -3465,7 +3502,7 @@ void App::drawViewCube() {
     DrawCylinderEx(corner, {-1.1f, 1.45f, 1.1f}, 0.035f, 0.035f, 6, {110, 200, 90, 255});
     DrawCylinderEx({-1.1f, -1.1f, -1.0f}, {-1.1f, -1.1f, 1.75f}, 0.035f, 0.035f, 6, {80, 140, 240, 255});
     for (int i = 0; i < 6; i++) {
-        Vector3 n = faces[i].n;
+        Vector3 n = kCubeFaces[i].n;
         Vector3 u = std::fabs(n.y) > 0.5f ? Vector3{1, 0, 0} : Vector3{0, 1, 0};
         Vector3 v = Vector3CrossProduct(n, u);
         Vector3 c = n;
@@ -3474,27 +3511,46 @@ void App::drawViewCube() {
         Vector3 cc = Vector3Add(c, Vector3Add(Vector3Scale(u, 1), Vector3Scale(v, 1)));
         Vector3 d = Vector3Add(c, Vector3Add(Vector3Scale(u, -1), Vector3Scale(v, 1)));
         float shade = 0.80f + 0.20f * std::max(0.0f, Vector3DotProduct(n, dir));
-        Color fc = i == m_cubeHover ? col::cubeHover
-                                    : Color{(unsigned char)(col::cubeFace.r * shade), (unsigned char)(col::cubeFace.g * shade),
-                                            (unsigned char)(col::cubeFace.b * shade), 255};
+        Color fc = {(unsigned char)(col::cubeFace.r * shade), (unsigned char)(col::cubeFace.g * shade), (unsigned char)(col::cubeFace.b * shade), 255};
         rlDisableBackfaceCulling();
         DrawTriangle3D(a, b, cc, fc);
         DrawTriangle3D(a, cc, d, fc);
+        if (Vector3DotProduct(n, m_cubeHover) > 0) {  // the part of this side that a click is about
+            auto from = [&](Vector3 axis) { const float on = Vector3DotProduct(axis, m_cubeHover); return on > 0 ? kCubeRim : on < 0 ? -1.0f : -kCubeRim; };
+            auto to = [&](Vector3 axis) { const float on = Vector3DotProduct(axis, m_cubeHover); return on > 0 ? 1.0f : on < 0 ? -kCubeRim : kCubeRim; };
+            auto at = [&](float x, float y) { return Vector3Add(Vector3Scale(n, 1.002f), Vector3Add(Vector3Scale(u, x), Vector3Scale(v, y))); };
+            const Vector3 p = at(from(u), from(v)), q = at(to(u), from(v)), r = at(to(u), to(v)), w = at(from(u), to(v));
+            DrawTriangle3D(p, q, r, col::cubeHover);
+            DrawTriangle3D(p, r, w, col::cubeHover);
+        }
         rlDrawRenderBatchActive();
         rlEnableBackfaceCulling();
         Color ec = col::cubeEdge;
         DrawLine3D(a, b, ec); DrawLine3D(b, cc, ec); DrawLine3D(cc, d, ec); DrawLine3D(d, a, ec);
     }
-    EndMode3D();
-    // Labels on faces that point at us
-    for (int i = 0; i < 6; i++) {
-        float facing = Vector3DotProduct(faces[i].n, dir);
-        if (facing < 0.25f) continue;
-        Vector2 s = GetWorldToScreenEx(faces[i].n, cam, kCubeSize * 2, kCubeSize * 2);
-        int size = 22;
-        float tw = textWidth(faces[i].label, size, Weight::Bold);
-        text(faces[i].label, s.x - tw / 2, s.y - size / 2.0f, size, Fade(col::cubeText, std::min(1.0f, (facing - 0.25f) * 2.5f)), Weight::Bold);
+    // The names are painted on the sides, so they turn and lean with the cube
+    const int size = 22;
+    const float scale = 1.6f / textWidth("BOTTOM", size, Weight::Bold);  // the longest one nearly fills its side
+    rlDisableBackfaceCulling();
+    for (const CubeFace& f : kCubeFaces) {
+        const float facing = Vector3DotProduct(f.n, Vector3Subtract(cam.position, f.n));
+        if (facing <= 0) continue;  // on the far side
+        const Vector3 up = f.n.y > 0.5f ? Vector3{0, 0, -1} : f.n.y < -0.5f ? Vector3{0, 0, 1} : Vector3{0, 1, 0};
+        const Vector3 right = Vector3CrossProduct(up, f.n), at = Vector3Scale(f.n, 1.004f);  // just off the side, so the side doesn't cover it
+        const Matrix onSide = {right.x, -up.x, f.n.x, at.x,
+                               right.y, -up.y, f.n.y, at.y,
+                               right.z, -up.z, f.n.z, at.z,
+                               0,       0,     0,     1};
+        rlPushMatrix();
+        rlMultMatrixf(MatrixToFloat(onSide));
+        rlScalef(scale, scale, 0);  // 0: raylib gives flat drawing a depth of its own
+        const Vector2 half = {textWidth(f.label, size, Weight::Bold) / 2, size / 2.0f};
+        DrawTextEx(ui::font(size, Weight::Bold), f.label, {-half.x, -half.y}, (float)size, 0, col::cubeText);
+        rlPopMatrix();
     }
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    EndMode3D();
     EndTextureMode();
 }
 

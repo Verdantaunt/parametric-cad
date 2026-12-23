@@ -274,6 +274,7 @@ private:
     void drawStatus();
     void drawMeasure();
     void drawViewCube();
+    void updateViewCube(const Camera3D& cam, Rectangle area);  // hover, click and drag
     void drawTooltip();
     bool iconButton(int id, Rectangle r, int icon, const char* label, const char* tip, bool active = false,
                     const Avail& on = {});
@@ -694,7 +695,10 @@ private:
     float           m_dialogH = 200;
     RenderTexture2D m_cube{};
     Texture2D m_logo{};  // the logo, drawn at the left of the app bar
-    int             m_cubeHover = -1;
+    Vector3         m_cubeHover{};             // the part of the cube under the mouse: (0,1,0) = top, (1,1,0) = that edge, (1,1,1) = that corner
+    bool            m_cubeHeld = false, m_cubeDragged = false;  // the left button went down on the cube / and then the mouse moved
+    Vector2         m_cubeFrom{};              // where that was
+    struct CubeTurn { double start = -1; float yaw0 = 0, pitch0 = 0, yaw1 = 0, pitch1 = 0, yaw = 0, pitch = 0; } m_cubeTurn;  // a click turns the view softly
     int             m_tipId = -1, m_tipIdLast = -1;
     double          m_tipStart = 0;
     Rectangle       m_tipRect{};

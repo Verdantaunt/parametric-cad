@@ -108,7 +108,7 @@ Blue lines can still move, white (dark in the light theme) ones are fully decide
 | Construction planes, axes, points | ribbon, CONSTRUCT | Click what the plane or axis should come from (a face, an edge, a hole, corners), type a distance or angle, OK. It follows the part when that changes. Sketch on a plane, mirror or split the part there, or turn a revolve or pattern round an axis. |
 | Parameters | ribbon, MODIFY | Make named numbers (like `wall = 2`). Type a name or a formula (`wall * 2`, `40/2 + 3`) in any number box; a small **fx** shows it comes from a formula. Change the parameter and everything follows. |
 
-**3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click the view cube faces (top right) to look from that side. Sketches drawn on a face move along when that face moves.
+**3. Change things:** double-click anything in the timeline (bottom) to edit it. The browser (left) lists planes, sketches and bodies; click a plane to sketch on it, click the eye to hide things. Click a side, an edge or a corner of the view cube (top right) to look from there, or drag the cube to turn the view. Sketches drawn on a face move along when that face moves.
 
 | Other | Key |
 | --- | --- |

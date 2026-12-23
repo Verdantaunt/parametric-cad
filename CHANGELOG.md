@@ -26,6 +26,13 @@ no black edges.
 - The old entries for mesh, STEP and SVG files at the bottom of CREATE and on the MAKE tab are gone. *Insert one of my designs*,
   *Lithophane*, *Canvas* and *Trace a picture* moved to the INSERT list.
 
+## Unreleased: view cube
+
+- **The names on the view cube are painted on its sides**, so TOP, FRONT and the others turn and lean with the cube.
+- **Click its edges and corners** as well as its sides to look from there, or **drag the cube** to turn the view. The view now turns
+  softly to the new side instead of jumping.
+- **TOP and BOTTOM show the part square on the screen.** It used to stay at the angle you had.
+
 ## v1.23.0
 
 Holes, boxes and moving parts now work like in Fusion, with arrows to drag and numbers to type right where you work. New construction
