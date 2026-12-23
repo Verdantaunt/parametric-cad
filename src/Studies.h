@@ -92,4 +92,18 @@ Lighter lighter(const Result& r, const std::vector<float>& amounts, float share,
 // What is left as a closed solid (LighterShape.cpp); part = the triangles that were solved.
 std::vector<Triangle3> lighterShape(const Result& r, const Lighter& l, const std::vector<Triangle3>& part);
 
+// --- Where a little more material helps the most (Stronger.cpp) ---
+struct Stronger {
+    bool ok = false;
+    std::string error;
+    float added = 0;                  // new plastic as a share of the part
+    float stiffer = 1;                // how many times less it gives way
+    float before = 0, after = 0;      // lowest safety factor, both worked out the same way
+    int   rounds = 0;
+    std::vector<Triangle3> shape;     // the new plastic: a closed solid that reaches a little into the part
+};
+// add: how much new plastic at most, as a share of the part. reach: how far out from the part it may grow, mm.
+// It never grows through a held face, over a face that is pushed on, or into holes and pockets.
+Stronger stronger(const Setup& s, const Result& r, const std::vector<float>& amounts, float add, float reach, Progress p = nullptr, Cancel c = nullptr);
+
 }  // namespace fea

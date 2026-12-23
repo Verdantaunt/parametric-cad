@@ -884,6 +884,7 @@ private:
     fea::Buckles    m_buckles;
     fea::Heat       m_heat;
     fea::Lighter    m_lighter;
+    fea::Stronger   m_stronger;
     std::vector<Triangle3> m_lighterTris;
     int             m_stressKind = -1;       // the kind of study shown last
     int             m_stressShape = 0;       // which way of shaking or buckling is shown

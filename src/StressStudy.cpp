@@ -247,6 +247,7 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
     out.material = fea::materials()[std::clamp(s.material, 0, (int)fea::materials().size() - 1)];
     static const int cubes[] = {5000, 15000, 40000};
     out.targetElements = cubes[std::clamp(s.detail, 0, 2)];
+    if (s.kind == 5) out.targetElements = out.targetElements * 2 / 5;  // the room to grow into is cubes too
     if (out.material.layer > 0) {  // metals are not printed
         out.layers = layerDir(s.layers);
         out.infill = s.infill / 100;

@@ -1,5 +1,6 @@
 // Vibration, buckling, repeated loads, heat, trust and lighter shapes (see Studies.h).
 #include "Studies.h"
+#include "Carve.h"
 
 #include <raymath.h>
 
@@ -367,9 +368,111 @@ Trust trust(const Setup& s, const Result& r, Progress p, Cancel c) {
 }
 
 // ---------------------------------------------------------------------------
-// Lighter: every cube may be anything from air to solid, and in-between is made to pay badly (stiffness
-// goes with the cube of the amount), so the answer ends up as either (SIMP, with the usual filter).
+// Every cube may be anything from air to solid, and in-between is made to pay badly (stiffness goes with the
+// cube of the amount), so the answer ends up as either (SIMP, with the usual filter).
 // ---------------------------------------------------------------------------
+bool carve(GridSolver& solver, const std::vector<float>& full, const std::vector<int>& cellElem, const Vec& f, const std::vector<char>& stays, double want,
+           std::vector<float>& x, Vec& u, int& rounds, std::string& error, Progress p, Cancel c) {
+    const Grid& whole = solver.grid();
+    const int n = whole.elements();
+    int steps = 0;
+    std::vector<float> stiff(n), before(n);
+    // neighbours within 1.8 cubes, nearer counts more: without it the answer is a chessboard
+    struct Near { int di, dj, dk; float w; };
+    std::vector<Near> near;
+    for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) near.push_back({i, j, k, 1.8f - std::sqrt((float)(i * i + j * j + k * k))});
+    auto neighbour = [&](int e, const Near& q) {
+        const int cell = whole.elemCell[e], i = cell % whole.nx + q.di, j = cell / whole.nx % whole.ny + q.dj, k = cell / (whole.nx * whole.ny) + q.dk;
+        if (i < 0 || j < 0 || k < 0 || i >= whole.nx || j >= whole.ny || k >= whole.nz) return -1;
+        return cellElem[(size_t)i + (size_t)whole.nx * ((size_t)j + (size_t)whole.ny * k)];
+    };
+    auto energy = [&](const Vec& v, std::vector<double>& per) {  // u K u of each cube at full stiffness
+        per.assign(n, 0.0);
+        for (int e = 0; e < n; e++) {
+            double ue[24];
+            for (int i = 0; i < 24; i++) ue[i] = v[(size_t)whole.elemNode[(size_t)e * 8 + i / 3] * 3 + i % 3];
+            for (int i = 0; i < 24; i++) for (int j = 0; j < 24; j++) per[e] += ue[i] * solver.brick().K[i][j] * ue[j];
+        }
+    };
+    std::vector<double> per, gain(n);
+    const int most = 45;
+    for (int it = 0; it < most; it++) {
+        const double power = std::min(3.0, 1 + it * 0.25);  // gently harder
+        for (int e = 0; e < n; e++) stiff[e] = full[e] * (float)(1e-3 + (1 - 1e-3) * std::pow(x[e], power));
+        solver.setStiff(stiff);
+        if (!solver.solve(f, u, 2e-3, steps, c)) { error = stopped(c) ? "Stopped" : "Could not work it out"; return false; }
+        energy(u, per);
+        for (int e = 0; e < n; e++) {
+            double sum = 0, weight = 0;
+            for (const Near& q : near) {
+                const int o = neighbour(e, q);
+                if (o < 0) continue;
+                sum += q.w * x[o] * power * std::pow(x[o], power - 1) * full[o] * per[o];
+                weight += q.w;
+            }
+            gain[e] = sum / (weight * std::max(1e-3f, x[e]));
+        }
+        before = x;
+        double lo = 0, hi = 0;
+        for (double v : gain) hi = std::max(hi, v);
+        hi *= 100;
+        lo = hi * 1e-14;
+        for (int tries = 0; tries < 80 && hi / lo > 1.0001; tries++) {
+            const double mid = std::sqrt(lo * hi);
+            double sum = 0;
+            for (int e = 0; e < n; e++) {
+                if (!stays[e]) x[e] = (float)std::clamp(before[e] * std::sqrt(gain[e] / mid), std::max(0.001, before[e] - 0.2), std::min(1.0, before[e] + 0.2));
+                sum += x[e];
+            }
+            (sum > want ? lo : hi) = mid;
+        }
+        rounds = it + 1;
+        set(p, 0.95f * (it + 1) / most);
+        float change = 0;
+        for (int e = 0; e < n; e++) change = std::max(change, std::fabs(x[e] - before[e]));
+        if (it > 12 && change < 0.02f) break;
+    }
+    return true;
+}
+
+std::vector<char> bestCubes(const std::vector<float>& x, const std::vector<char>& stays, size_t count, std::vector<float>& keep) {
+    const size_t n = x.size();
+    std::vector<float> order;
+    for (size_t e = 0; e < n; e++) if (!stays[e]) order.push_back(x[e]);
+    std::vector<char> on(n, 1);
+    keep.assign(n, 1);
+    if (order.empty()) return on;
+    count = std::min(order.size() - 1, count);
+    std::nth_element(order.begin(), order.begin() + count, order.end(), std::greater<float>());
+    const float edge = std::max(order[count], 0.01f);
+    for (size_t e = 0; e < n; e++) {
+        if (stays[e]) continue;
+        on[e] = x[e] > edge;
+        keep[e] = std::clamp(0.5f + 0.5f * (x[e] - edge) / (x[e] > edge ? std::max(1e-3f, 1 - edge) : edge), 0.0f, 1.0f);
+    }
+    return on;
+}
+
+float cubeSafety(const Result& R, const GridSolver& solver, const Vec& u, const std::vector<char>& on, const std::vector<char>& skip) {
+    const Grid& g = solver.grid();
+    double worst = 0;
+    for (int e = 0; e < g.elements(); e++) {
+        if (!on[e]) continue;
+        bool held = false;
+        for (int a = 0; a < 8; a++) held |= skip[g.elemNode[(size_t)e * 8 + a]] != 0;
+        if (held) continue;
+        float q[6] = {};  // in the middle of the cube: the steps would give false peaks at the corners
+        for (int k = 0; k < 8; k++)
+            for (int i = 0; i < 6; i++)
+                for (int j = 0; j < 24; j++) q[i] += (float)(solver.brick().gauss[k][i][j] * u[(size_t)g.elemNode[(size_t)e * 8 + j / 3] * 3 + j % 3] / 8);
+        const double a = q[0] - q[1], b = q[1] - q[2], d = q[2] - q[0];
+        double use = std::sqrt(0.5 * (a * a + b * b + d * d) + 3.0 * (q[3] * q[3] + q[4] * q[4] + q[5] * q[5])) / R.yield;
+        if (R.layerYield > 0) use = std::max(use, (double)(layerPull(q, R.layers) / R.layerYield));
+        worst = std::max(worst, use);
+    }
+    return worst > 0 ? (float)std::min(1 / worst, 999.0) : 999;
+}
+
 Lighter lighter(const Result& R, const std::vector<float>& amounts, float share, Progress p, Cancel c) {
     Lighter out;
     if (!R.ok || !R.grid || amounts.size() != R.units.size() || amounts.empty()) { out.error = "Needs a load first"; return out; }
@@ -399,106 +502,24 @@ Lighter lighter(const Result& R, const std::vector<float>& amounts, float share,
     share = std::clamp(share, 0.1f, 0.95f);
     if (kept > share * n) { out.error = "The faces that are held and pushed take more than that: keep more"; return out; }
 
-    // neighbours within 1.8 cubes, nearer counts more: without it the answer is a chessboard
-    struct Near { int di, dj, dk; float w; };
-    std::vector<Near> near;
-    for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) near.push_back({i, j, k, 1.8f - std::sqrt((float)(i * i + j * j + k * k))});
-    auto neighbour = [&](int e, const Near& q) {
-        const int cell = whole.elemCell[e], i = cell % whole.nx + q.di, j = cell / whole.nx % whole.ny + q.dj, k = cell / (whole.nx * whole.ny) + q.dk;
-        if (i < 0 || j < 0 || k < 0 || i >= whole.nx || j >= whole.ny || k >= whole.nz) return -1;
-        return R.cellElem[(size_t)i + (size_t)whole.nx * ((size_t)j + (size_t)whole.ny * k)];
-    };
-    auto energy = [&](const Vec& v, std::vector<double>& per) {  // u K u of each cube at full stiffness
-        per.assign(n, 0.0);
-        for (int e = 0; e < n; e++) {
-            double ue[24];
-            for (int i = 0; i < 24; i++) ue[i] = v[(size_t)whole.elemNode[(size_t)e * 8 + i / 3] * 3 + i % 3];
-            for (int i = 0; i < 24; i++) for (int j = 0; j < 24; j++) per[e] += ue[i] * solver.brick().K[i][j] * ue[j];
-        }
-    };
     int steps = 0;
     auto work = [&](const Vec& v) { double w = 0; for (size_t q = 0; q < v.size(); q++) w += f[q] * v[q]; return w; };
     if (!solver.solve(f, u0, 1e-5, steps, c)) { out.error = stopped(c) ? "Stopped" : "Could not work it out"; return out; }
     const double full = work(u0);
     u = u0;
-    std::vector<float> x(n), stiff(n), before(n);
+    std::vector<float> x(n), stiff(n);
     const float start = (share * n - kept) / std::max(1, n - kept);
     for (int e = 0; e < n; e++) x[e] = stays[e] ? 1 : start;
-    std::vector<double> per, gain(n);
-    const int rounds = 45;
-    for (int it = 0; it < rounds; it++) {
-        const double power = std::min(3.0, 1 + it * 0.25);  // gently harder
-        for (int e = 0; e < n; e++) stiff[e] = whole.stiff[e] * (float)(1e-3 + (1 - 1e-3) * std::pow(x[e], power));
-        solver.setStiff(stiff);
-        if (!solver.solve(f, u, 2e-3, steps, c)) { out.error = stopped(c) ? "Stopped" : "Could not work it out"; return out; }
-        energy(u, per);
-        for (int e = 0; e < n; e++) {
-            double sum = 0, weight = 0;
-            for (const Near& q : near) {
-                const int o = neighbour(e, q);
-                if (o < 0) continue;
-                sum += q.w * x[o] * power * std::pow(x[o], power - 1) * whole.stiff[o] * per[o];
-                weight += q.w;
-            }
-            gain[e] = sum / (weight * std::max(1e-3f, x[e]));
-        }
-        before = x;
-        double lo = 0, hi = 0;
-        for (double v : gain) hi = std::max(hi, v);
-        hi *= 100;
-        lo = hi * 1e-14;
-        for (int tries = 0; tries < 80 && hi / lo > 1.0001; tries++) {
-            const double mid = std::sqrt(lo * hi);
-            double sum = 0;
-            for (int e = 0; e < n; e++) {
-                if (!stays[e]) x[e] = (float)std::clamp(before[e] * std::sqrt(gain[e] / mid), std::max(0.001, before[e] - 0.2), std::min(1.0, before[e] + 0.2));
-                sum += x[e];
-            }
-            (sum > share * n ? lo : hi) = mid;
-        }
-        out.rounds = it + 1;
-        set(p, 0.95f * (it + 1) / rounds);
-        float change = 0;
-        for (int e = 0; e < n; e++) change = std::max(change, std::fabs(x[e] - before[e]));
-        if (it > 12 && change < 0.02f) break;
-    }
+    if (!carve(solver, whole.stiff, R.cellElem, f, stays, share * n, x, u, out.rounds, out.error, p, c)) return out;
     // cut it clean: the best cubes up to the share asked for, and see how that part does
-    out.keep = x;
-    std::vector<float> order;
-    for (int e = 0; e < n; e++) if (!stays[e]) order.push_back(x[e]);
-    const size_t want = std::min(order.size() - 1, (size_t)std::max(0.0f, share * n - kept));
-    std::nth_element(order.begin(), order.begin() + want, order.end(), std::greater<float>());
-    const float edge = std::max(order[want], 0.01f);
+    const std::vector<char> on = bestCubes(x, stays, (size_t)std::max(0.0f, share * n - kept), out.keep);
     int left = 0;
-    std::vector<char> on(n);
-    for (int e = 0; e < n; e++) {
-        on[e] = stays[e] || x[e] > edge;
-        left += on[e];
-        stiff[e] = whole.stiff[e] * (on[e] ? 1.0f : 1e-4f);
-        out.keep[e] = stays[e] ? 1.0f : std::clamp(0.5f + 0.5f * (x[e] - edge) / (x[e] > edge ? std::max(1e-3f, 1 - edge) : edge), 0.0f, 1.0f);
-    }
+    for (int e = 0; e < n; e++) { left += on[e]; stiff[e] = whole.stiff[e] * (on[e] ? 1.0f : 1e-4f); }
     out.share = (float)left / n;
     solver.setStiff(stiff);
     if (!solver.solve(f, u, 1e-4, steps, c)) { out.error = stopped(c) ? "Stopped" : "Could not work it out"; return out; }
     out.softer = (float)(work(u) / full);
-    // stress in the middle of the cubes that are left (their steps would give false peaks at the corners)
-    double worst = 0;
-    std::vector<float> disp(u.begin(), u.end());
-    for (int e = 0; e < n; e++) {
-        if (!on[e]) continue;
-        bool held = false;
-        for (int a = 0; a < 8; a++) held |= R.nodeHeld[whole.elemNode[(size_t)e * 8 + a]] != 0;
-        if (held) continue;
-        float q[6] = {};
-        for (int g = 0; g < 8; g++)
-            for (int i = 0; i < 6; i++)
-                for (int j = 0; j < 24; j++) q[i] += (float)(solver.brick().gauss[g][i][j] * disp[(size_t)whole.elemNode[(size_t)e * 8 + j / 3] * 3 + j % 3] / 8);
-        const double a = q[0] - q[1], b = q[1] - q[2], d = q[2] - q[0];
-        double use = std::sqrt(0.5 * (a * a + b * b + d * d) + 3.0 * (q[3] * q[3] + q[4] * q[4] + q[5] * q[5])) / R.yield;
-        if (R.layerYield > 0) use = std::max(use, (double)(layerPull(q, R.layers) / R.layerYield));
-        worst = std::max(worst, use);
-    }
-    out.safety = worst > 0 ? (float)std::min(1 / worst, 999.0) : 999;
+    out.safety = cubeSafety(R, solver, u, on, R.nodeHeld);
     out.ok = true;
     set(p, 1);
     return out;

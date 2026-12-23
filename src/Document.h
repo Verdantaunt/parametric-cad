@@ -507,7 +507,7 @@ struct StressHeat {
     float amount = 60;
 };
 struct StressStudy {
-    int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape
+    int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape, 5 a stronger shape
     int  body = -1;                 // the body studied (from the first face picked)
     std::vector<StressHold> holds;
     std::vector<StressLoad> loads;
@@ -522,7 +522,8 @@ struct StressStudy {
     std::vector<StressHeat> warm;   // heat study
     float air = 20, cooling = 10;   // degrees C round the part, W/m2K it takes away
     float keep = 50;                // lighter shape: % of the material to keep
-    bool used() const { return kind || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
+    float add = 20, reach = 8;      // stronger shape: % new material at most, and how far out it may grow, mm
+    bool used() const { return kind || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || add != 20 || reach != 8 || !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.

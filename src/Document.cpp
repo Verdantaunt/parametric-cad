@@ -1638,6 +1638,8 @@ std::string saveDocument(const Document& doc) {
         if (st.kind) js["kind"] = st.kind;
         if (st.bothWays) js["bothWays"] = true;
         if (st.keep != 50) js["keep"] = st.keep;
+        if (st.add != 20) js["add"] = st.add;
+        if (st.reach != 8) js["reach"] = st.reach;
         if (!st.warm.empty() || st.air != 20 || st.cooling != 10) {
             json warm = json::array();
             for (const StressHeat& w : st.warm) warm.push_back({{"fixed", w.fixed}, {"amount", w.amount}, {"faces", faces(w.faces)}});
@@ -1748,9 +1750,11 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             st.walls = std::clamp(js.value("walls", 1.2f), 0.0f, 1000.0f);
             st.probes = faces(js, "probes");
             if (st.probes.size() > 8) st.probes.resize(8);
-            st.kind = std::clamp(js.value("kind", 0), 0, 4);
+            st.kind = std::clamp(js.value("kind", 0), 0, 5);
             st.bothWays = js.value("bothWays", false);
             st.keep = std::clamp(js.value("keep", 50.0f), 10.0f, 95.0f);
+            st.add = std::clamp(js.value("add", 20.0f), 2.0f, 200.0f);
+            st.reach = std::clamp(js.value("reach", 8.0f), 0.5f, 200.0f);
             st.air = std::clamp(js.value("air", 20.0f), -273.0f, 5000.0f);
             st.cooling = std::clamp(js.value("cooling", 10.0f), 0.0f, 1e5f);
             if (js.contains("warm"))
