@@ -41,6 +41,17 @@ The bracket in the picture gets 0.4, so it would snap. A thicker rib or a bigger
 
 You can have as many as you like.
 
+### A whole face or a point
+
+When you add a hold or a load, choose **Whole face** or **Point** at the bottom of the panel before you click.
+
+- **Point** puts it on a small round place where you click. **Wide** is how big the place is, 5 mm to begin with.
+- The point catches corners and the middle of a face when the mouse is close.
+- Afterwards you can type X, Y and Z to move it exactly.
+- To add more places to the same load, press the button that says *1 point*. Click a point again to take it away. **Done** ends it.
+
+A very small place gives very high stress right under it. Make it about as wide as the thing that really pushes.
+
 ## Printed parts are special
 
 A print comes apart between the layers before the plastic itself breaks. It isn't solid either. So the study asks:
@@ -61,7 +72,7 @@ A print comes apart between the layers before the plastic itself breaks. It isn'
 | Movement | How far each place moves |
 | Layers | What pulls the layers apart |
 
-**Bent shape** shows the bend, much bigger than it is. **Play** moves it. **Cut open** shows the inside. **+ Point** reads the answer where you click.
+**Bent shape** shows the bend, much bigger than it is. **Play** moves it. **Cut open** shows the inside. **Read a point** reads the answer where you click.
 
 ## The report
 
