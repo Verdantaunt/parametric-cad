@@ -1,0 +1,29 @@
+# Copies docs/wiki to the Wiki tab when something in it changes on main.
+# By hand: Actions tab -> Wiki -> Run workflow.
+# GitHub makes the wiki's repository when its first page is saved on the website, so that has to be done once.
+name: Wiki
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/wiki/**", "scripts/publish-wiki.sh", ".github/workflows/wiki.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: wiki
+
+permissions:
+  contents: write   # the wiki counts as contents of the repo
+
+jobs:
+  publish:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy docs/wiki to the wiki
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: scripts/publish-wiki.sh "https://x-access-token:${TOKEN}@github.com/${REPO}.wiki.git" "https://raw.githubusercontent.com/wiki/${REPO}"

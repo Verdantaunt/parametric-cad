@@ -1,0 +1,1 @@
+[Download](https://github.com/Verdantaunt/parametric-cad/releases/latest) · [What's new](https://github.com/Verdantaunt/parametric-cad/blob/main/CHANGELOG.md) · [Report a problem](https://github.com/Verdantaunt/parametric-cad/issues) · These pages live in [docs/wiki](https://github.com/Verdantaunt/parametric-cad/tree/main/docs/wiki) in the repository. Change them there, not here.
