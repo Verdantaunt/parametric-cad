@@ -50,6 +50,8 @@
 
 **The program crashed.** Start it again. If autosave is on, it brings back what you hadn't saved.
 
+**`Del` does nothing.** Select something first: click a body, or a step in the timeline. In a sketch, press `Esc` to put the tool away, then click the line. While a tool window is open, finish it with OK or Cancel first.
+
 **I deleted a model.** Look under *Deleted* on the home screen.
 
 **I saved over something good.** `Ctrl+H`, find the version, *Open this version*.

@@ -1754,7 +1754,7 @@ void App::startFeature(FeatureType type) {
 bool App::copiesAlone(FeatureType t) {
     switch (t) {
     case FeatureType::Sketch: case FeatureType::EdgeFillet: case FeatureType::BodyShell: case FeatureType::Move: case FeatureType::Thread:
-    case FeatureType::Combine: case FeatureType::Joint: case FeatureType::Construct: return false;
+    case FeatureType::Combine: case FeatureType::Joint: case FeatureType::Construct: case FeatureType::Remove: return false;
     default: return true;
     }
 }
@@ -2081,9 +2081,15 @@ void App::startMove() {
 // The body new features go into: the one the last feature worked on.
 int App::currentBody() const {
     int last = 0;
+    std::set<int> removed;
     for (auto it = m_doc.features.rbegin(); it != m_doc.features.rend(); ++it) {
         if (it->type == FeatureType::Sketch || it->type == FeatureType::Construct) continue;
+        if (it->type == FeatureType::Remove) {
+            if (!it->suppressed) removed.insert(it->moveBodies.begin(), it->moveBodies.end());
+            continue;
+        }
         const int body = std::max(1, it->body);
+        if (removed.count(body)) continue;
         if (!m_hiddenBodies.count(body)) return body;  // not one that nobody can see
         if (!last) last = body;
     }
@@ -2516,6 +2522,13 @@ void App::editFeature(int id) {
         rebuild();
     }
     if (f->type == FeatureType::Sketch) { openSketch(id); return; }
+    if (f->type == FeatureType::Remove) {  // nothing to set
+        if (m_mode == Mode::Sketch) finishSketch();
+        if (m_mode != Mode::Model) enterModel();
+        m_selectedFeature = id;
+        message(f->name + " takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.");
+        return;
+    }
     if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
     if (f->type == FeatureType::Construct) openConstruct(id);
     enterModel();
@@ -2566,7 +2579,7 @@ void App::finishFeature(bool keep) {
 
 void App::duplicateFeature(int id) {
     int idx = m_doc.indexOf(id);
-    if (idx < 0) return;
+    if (idx < 0 || m_doc.features[idx].type == FeatureType::Remove) return;  // (gone is gone, twice is no more)
     if (const Component* c = m_doc.component(id); c && c->inserted) { insertAgain(id); return; }  // (a copy needs bodies of its own)
     beginChange();
     Feature f = m_doc.features[idx];
@@ -2621,6 +2634,41 @@ void App::deleteFeature(int id) {
     m_selectedFeature = -1;
     enterModel();
     rebuild();
+}
+
+// Delete on bodies: a step in the timeline that takes them away. What they were made from stays, so other bodies
+// that were cut or copied from them don't change, and deleting the step brings them back.
+void App::removeBodies() {
+    std::vector<int> bodies;
+    for (int b : m_selBodies)
+        if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) != m_build.bodyIds.end()) bodies.push_back(b);
+    if (bodies.empty()) return;
+    beginChange();
+    Feature f;
+    f.id = m_doc.nextId++;
+    f.type = FeatureType::Remove;
+    f.name = m_doc.newName(f.type);
+    f.body = bodies[0];
+    f.moveBodies = bodies;
+    addFeature(f);
+    m_selBodies.clear();
+    m_bodyPanel = false;
+    m_dirty = true;
+    enterModel();
+    rebuild();
+    updateTitle();
+    message("Deleted " + bodyNames(bodies) + ". Ctrl+Z brings " + (bodies.size() > 1 ? "them" : "it") + " back, or delete " + f.name + " in the timeline.");
+}
+
+std::string App::bodyNames(const std::vector<int>& bodies) const {
+    return bodies.size() == 1 ? m_doc.bodyName(bodies[0]) : std::to_string(bodies.size()) + " bodies";
+}
+
+void App::deleteSelected() {
+    if (m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+    else if (selectedComponent() >= 0) removeComponent(selectedComponent());
+    else if (!m_selBodies.empty()) removeBodies();
+    else message("Nothing is selected. Click a body, or a step in the timeline, then press Del.");
 }
 
 // ---------------------------------------------------------------------------
@@ -3815,7 +3863,12 @@ void App::deleteSelectedShape() {
     Feature* sk = currentSketch();
     std::set<int> gone = m_selShapes;
     if (m_selectedShape >= 0) gone.insert(m_selectedShape);
-    if (!sk || gone.empty()) return;
+    if (!sk) return;
+    if (gone.empty()) {
+        message(m_tool == SketchTool::Select ? "Nothing is selected. Click a line or a dimension, then press Del."
+                                             : "Nothing is selected. Press Esc to put the tool away, click a line or a dimension, then press Del.");
+        return;
+    }
     beginChange();
     sk = currentSketch();
     for (size_t i = 0; i < sk->shapes.size();)
@@ -4480,8 +4533,7 @@ void App::handleShortcuts() {
         else if (enter && m_tool == SketchTool::Honeycomb) applyHoneycomb();
         else if (enter) finishSketch();
     } else {
-        if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
-        else if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model && selectedComponent() >= 0) removeComponent(selectedComponent());
+        if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model) deleteSelected();
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
     }
     if (key(KEY_S)) { openCommandSearch(true, true); return; }

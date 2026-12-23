@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: Delete works on bodies
+
+- **Del deletes the body you clicked.** Nothing happened before, and the right-click menu had no **Delete** for an ordinary body. It
+  becomes a step in the timeline (*Remove1*), so what was made from the body stays as it is. Ctrl+Z brings the body back, and so does
+  deleting that step.
+- **Del says so when nothing is selected**, and what to click.
+- **Del works in number and text boxes**, like Backspace.
+
+A design with a deleted body needs this version or newer to open correctly.
+
 ## v1.25.0
 
 Sketches hold on to the part when it changes size, the Hole window makes real threads and several holes at once, and the stress study

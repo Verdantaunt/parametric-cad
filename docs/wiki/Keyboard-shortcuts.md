@@ -23,7 +23,7 @@
 | `Ctrl+D` | Duplicate the selected step |
 | `Enter` | Edit the selected step, or OK |
 | `Esc` | Cancel |
-| `Del` | Delete |
+| `Del` | Delete the selected step, component or bodies |
 
 ## Sketch
 

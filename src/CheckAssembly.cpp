@@ -281,6 +281,27 @@ int checkAssembly() {
         ok = ok && b.bodyIds == std::vector<int>{3} && d.features.size() == 1;
         report(ok, "assembly-delete", ok ? "a component goes with its joints, nothing else does" : std::to_string(b.bodyIds.size()) + " bodies left " + errorsOf(b));
     }
+    {
+        // Delete on a body: a step that takes it away, and gives it back when the step goes
+        Document d;
+        addBlock(d, 1, {0, 0, 20, 20}, 0, 10);
+        addBlock(d, 2, {50, 0, 20, 20}, 0, 10);
+        Feature f;
+        f.id = d.nextId++; f.type = FeatureType::Remove; f.name = d.newName(f.type); f.body = 1; f.moveBodies = {1};
+        d.features.push_back(f);
+        BuildResult b = build(d);
+        bool ok = b.bodyIds == std::vector<int>{2} && errorsOf(b).empty() && f.name == "Remove1";
+        Document back;
+        std::string err;
+        ok = ok && loadDocument(saveDocument(d), back, err) && back.find(f.id) && back.find(f.id)->type == FeatureType::Remove && build(back).bodyIds == b.bodyIds;
+        addBlock(back, 1, {0, 0, 10, 10}, 0, 5);  // the number can be used again after it
+        ok = ok && build(back).bodyIds == std::vector<int>{1, 2};
+        d.find(f.id)->moveBodies = {1, 2};
+        ok = ok && build(d).empty;
+        d.features.pop_back();
+        ok = ok && build(d).bodyIds == std::vector<int>{1, 2};
+        report(ok, "body-delete", ok ? "gone from that step on, saved, and back without the step" : std::to_string(b.bodyIds.size()) + " bodies left " + errorsOf(b) + err);
+    }
     fs::remove_all(dir, ec);
     return s_failures;
 }

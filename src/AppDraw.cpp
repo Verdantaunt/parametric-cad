@@ -106,7 +106,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
                 if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
                 m_fieldBuf += (char)ch;
             }
-        if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE))) {
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE)) {
             if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
             else if (!m_fieldBuf.empty()) m_fieldBuf.pop_back();
         }
@@ -184,7 +184,7 @@ bool App::textField(int id, Rectangle r, std::string& value, float indent) {
             const char* utf8 = CodepointToUTF8(ch, &len);
             m_fieldBuf.append(utf8, len);
         }
-        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) {
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE)) {
             if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
             else {
                 while (!m_fieldBuf.empty() && (m_fieldBuf.back() & 0xC0) == 0x80) m_fieldBuf.pop_back();
@@ -3239,7 +3239,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : f.type == FeatureType::Remove ? Icon::Bin : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
         if (err && m_build.lostEdges.count(f.id)) {  // it lost a face or edge it was made on: a warning sign on the icon
             float wx = r.x + r.width - 7, wy = r.y + 1;
@@ -3254,9 +3254,10 @@ void App::drawTimelineStrip() {
             if (f.type == FeatureType::Revolve) tipBody = fmt(f.angle) + " deg";
             if (f.type == FeatureType::Pattern) tipBody = std::to_string(f.count) + " copies";
             if (f.type == FeatureType::Construct) tipBody = con::toolName(f.conKind);
+            if (f.type == FeatureType::Remove) tipBody = "Takes " + bodyNames(f.moveBodies) + " away. Delete this step to get it back";
             if (err) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Problem: ") + m_build.errors[i];
             if (f.suppressed) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Suppressed: switched off, the part is built without it");
-            tipBody += (tipBody.empty() ? "" : "\n") + std::string("Double-click to edit, right-click for a menu (edit, switch off, delete...)");
+            tipBody += (tipBody.empty() ? "" : "\n") + std::string(f.type == FeatureType::Remove ? "Right-click for a menu (switch off, delete...)" : "Double-click to edit, right-click for a menu (edit, switch off, delete...)");
             setTip(1000 + f.id, r, f.name.c_str(), tipBody.c_str(), (int)i >= marker ? "Not built now: it comes after the timeline marker. Drag the marker past it."
                                                                     : (int)i >= built ? "Not shown while you edit an earlier step. It comes back when you press OK." : "");
         }
@@ -4892,6 +4893,8 @@ void App::drawPropertiesBody(float x) {
                             (f->motion == 1 ? ", turns " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + "\xC2\xB0"
                              : f->motion == 2 ? ", slides " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + " mm" : std::string());
             panelText(t.c_str(), kSubtle);
+        } else if (f->type == FeatureType::Remove) {
+            panelText(("Takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.").c_str(), kSubtle);
         } else if (f->type == FeatureType::Combine) {
             const char* ops[4] = {"Join", "Cut", "Intersect", "Hull round"};
             std::string t = std::string(ops[std::clamp(f->combineOp, 0, 3)]) + " " + m_doc.bodyName(f->sourceId) + (f->combineOp == 3 ? " and " : " into ") + m_doc.bodyName(f->body);
@@ -4913,7 +4916,7 @@ void App::drawPropertiesBody(float x) {
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
             panelText(m_build.errors[idx].c_str(), kError);
         if (m_build.timedOut.count(f->id) && panelButton("Let it run to the end...")) { runToEnd(f->id); return; }
-        if (panelButton(f->type == FeatureType::Sketch ? "Edit sketch" : "Edit")) { editFeature(f->id); return; }
+        if (f->type != FeatureType::Remove && panelButton(f->type == FeatureType::Sketch ? "Edit sketch" : "Edit")) { editFeature(f->id); return; }
         {
             std::string name = f->name;
             if (panelTextField(95, "Name", name) && !name.empty()) f->name = name;
@@ -4930,7 +4933,7 @@ void App::drawPropertiesBody(float x) {
         if (f->type == FeatureType::Sketch || f->type == FeatureType::Construct) {
             if (panelButton(f->hidden ? "Show" : "Hide")) { f->hidden = !f->hidden; m_dirty = true; updateTitle(); }
         }
-        if (panelButton("Duplicate  (Ctrl+D)")) { duplicateFeature(f->id); return; }
+        if (f->type != FeatureType::Remove && panelButton("Duplicate  (Ctrl+D)")) { duplicateFeature(f->id); return; }
         if (panelButton("Delete")) { deleteFeature(f->id); return; }
         panelText("Tip: double-click a timeline item to edit it.", kSubtle);
         break;

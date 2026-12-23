@@ -195,7 +195,8 @@ struct JointSnap {
 
 enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import, Split, Scale, LayFlat, PressPull, Coil, Rib,
                          SheetMetal, Flange, Bend,  // sheet metal (src/SheetMetal.cpp)
-                         Construct };               // a construction plane, axis or point (src/Construct.cpp)
+                         Construct,                 // a construction plane, axis or point (src/Construct.cpp)
+                         Remove };                  // takes bodies away from here on (Delete on a body)
 
 // The construction tools. The numbers are saved in files: new ones go at the end of their own kind's numbers.
 enum class ConKind { OffsetPlane, AnglePlane, TangentPlane, MidPlane, PointsPlane, CylinderAxis, PointsAxis, EdgeAxis, VertexPoint, CentrePoint };
@@ -340,7 +341,7 @@ struct Feature {
     // An inserted design with several bodies keeps them apart: one entry each. (Empty: everything goes into `body`,
     // as in older files.) An Import is put in its place by `move`, `moveAxis` and `angle`, like a Move.
     std::vector<LinkPart> parts;
-    // Move: these bodies move together (empty = just `body`)
+    // Move: these bodies move together (empty = just `body`). Remove: the bodies it takes away.
     std::vector<int>      moveBodies;
     // ... and with these filled in (as many as moveBodies) the originals stay and moved copies become these bodies
     std::vector<int>      copyBodies;

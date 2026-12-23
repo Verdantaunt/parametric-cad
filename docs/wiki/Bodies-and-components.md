@@ -44,4 +44,5 @@ Pushes the bodies apart so that you see how they fit. Nothing in the design move
 
 - Rename bodies and components in the browser. The names go into 3MF and STEP files and into the parts list on a drawing.
 - `A` sets a colour, per body.
+- `Del` deletes the selected bodies. It becomes a *Remove* step in the timeline: delete that step to get them back.
 - Right-click a body and choose **Show only** to work in peace.

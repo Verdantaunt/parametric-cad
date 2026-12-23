@@ -2593,6 +2593,20 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (!f.keepTool) { made.erase(s->first); track.drop(s->first); bodies.erase(s); }
             continue;
         }
+        if (f.type == FeatureType::Remove) {
+            bool any = false;
+            for (int k : f.moveBodies) {
+                auto b = bodies.find(k);
+                if (b == bodies.end()) continue;
+                any = any || !b->second.IsEmpty();
+                made.erase(k);
+                track.drop(k);
+                jointParent.erase(k);
+                bodies.erase(b);
+            }
+            if (!any) r.errors[i] = "What it removes is gone already";
+            continue;
+        }
         if (f.type == FeatureType::Joint) {
             if (f.edges.size() < 2) { r.errors[i] = "Click a face of the body to move, then the face it goes onto"; continue; }
             auto b = bodies.find(std::max(1, f.body));

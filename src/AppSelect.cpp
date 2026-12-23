@@ -226,17 +226,17 @@ void App::openContextMenu() {
         item(5010, Icon::Move, "Slider joint", "", two);
         if (comp) {
             item(5054, Icon::Body, comp->inserted ? "Unlink and make loose bodies" : "Make loose bodies");
-            item(5055, Icon::Bin, "Delete", "Del");
         }
+        item(5055, Icon::Bin, "Delete", "Del");
         item(5013, Icon::Select, "Clear selection", "Esc");
     } else if (m_mode == Mode::Model && m_selectedFeature >= 0) {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
-        item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : f->type == FeatureType::Construct ? conIcon(f->conKind) : Icon::Extrude, f->name, "", Avail(false, ""));
+        item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : f->type == FeatureType::Construct ? conIcon(f->conKind) : f->type == FeatureType::Remove ? Icon::Bin : Icon::Extrude, f->name, "", Avail(false, ""));
         bool lost = m_build.lostEdges.count(f->id) > 0;
         if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::Construct ? "Pick again what it is made from" : f->type == FeatureType::EdgeFillet ? "Pick its edges again" : "Pick its face again");
         if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
-        item(5020, Icon::Params, f->type == FeatureType::Sketch ? "Edit sketch" : "Edit", "Enter");
+        if (f->type != FeatureType::Remove) item(5020, Icon::Params, f->type == FeatureType::Sketch ? "Edit sketch" : "Edit", "Enter");
         if (f->type == FeatureType::Sketch && !lost) item(5027, Icon::Select, "Place on another face");
         if (f->type == FeatureType::Joint && f->motion) {
             item(5024, Icon::Motion, m_motionPlaying && m_motionOnly == f->id ? "Stop playing" : "Play this joint");
@@ -261,7 +261,7 @@ void App::openContextMenu() {
         if (m_build.timedOut.count(f->id)) item(5059, Icon::Play, "Let it run to the end...");
         else if (f->runToEnd) item(5059, Icon::Play, "Stop it after 30 s again");
         item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
-        item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
+        if (f->type != FeatureType::Remove) item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
     } else if (m_mode == Mode::Model) {
         item(5032, Icon::Select, "Select all bodies", "Ctrl+A", needPart());
@@ -331,7 +331,10 @@ void App::runContextPick(int id) {
         break;
     case 5053: renameComponent(selectedComponent()); break;
     case 5054: takeApart(selectedComponent()); break;
-    case 5055: removeComponent(selectedComponent()); break;
+    case 5055:
+        if (selectedComponent() >= 0) removeComponent(selectedComponent());
+        else removeBodies();
+        break;
     case 5057: makeComponent(); break;
     case 5058: editFeature(selectedComponent()); break;
     // a feature from the timeline or the browser
