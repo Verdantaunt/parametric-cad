@@ -364,9 +364,9 @@ Two examples are under **Examples** on the tab.
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [x] v1.21: home screen, projects with documentation, data panel, saving with one key; several models in tabs; drawings of assemblies (parts list with balloons, section and detail views, tolerances and notes); stress study with several loads and a PDF report; features that follow the part; Fusion's look and shortcut keys
-- [x] Easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning
-- [x] STEP files, open and save, with real round surfaces
+- [x] v1.22: easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning; sketching like Fusion: snapping, rules and dimensions while you draw; STEP files, open and save, with real round surfaces; sorted tool lists; a time limit on heavy steps
 - [x] Construction planes, axes and points that follow the part
+- [x] Hole, Box and Move/Copy windows with arrows on the part, like in Fusion
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
