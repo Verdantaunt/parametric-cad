@@ -4,6 +4,10 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: view cube
+
+- **The names on the view cube are painted on its sides**, so TOP, FRONT and the others turn and lean with the cube.
+
 ## Unreleased: Hole, Box and Move like in Fusion
 
 - **Hole** (`H`): click the face, and the hole is there, in red, before you say OK. Click one or two edges to measure from and type the

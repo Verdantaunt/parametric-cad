@@ -3492,16 +3492,29 @@ void App::drawViewCube() {
         Color ec = col::cubeEdge;
         DrawLine3D(a, b, ec); DrawLine3D(b, cc, ec); DrawLine3D(cc, d, ec); DrawLine3D(d, a, ec);
     }
-    EndMode3D();
-    // Labels on faces that point at us
-    for (int i = 0; i < 6; i++) {
-        float facing = Vector3DotProduct(faces[i].n, dir);
-        if (facing < 0.25f) continue;
-        Vector2 s = GetWorldToScreenEx(faces[i].n, cam, kCubeSize * 2, kCubeSize * 2);
-        int size = 22;
-        float tw = textWidth(faces[i].label, size, Weight::Bold);
-        text(faces[i].label, s.x - tw / 2, s.y - size / 2.0f, size, Fade(col::cubeText, std::min(1.0f, (facing - 0.25f) * 2.5f)), Weight::Bold);
+    // The names are painted on the sides, so they turn and lean with the cube
+    const int size = 22;
+    const float scale = 1.6f / textWidth("BOTTOM", size, Weight::Bold);  // the longest one nearly fills its side
+    rlDisableBackfaceCulling();
+    for (const Face& f : faces) {
+        const float facing = Vector3DotProduct(f.n, Vector3Subtract(cam.position, f.n));
+        if (facing <= 0) continue;  // on the far side
+        const Vector3 up = f.n.y > 0.5f ? Vector3{0, 0, -1} : f.n.y < -0.5f ? Vector3{0, 0, 1} : Vector3{0, 1, 0};
+        const Vector3 right = Vector3CrossProduct(up, f.n), at = Vector3Scale(f.n, 1.004f);  // just off the side, so the side doesn't cover it
+        const Matrix onSide = {right.x, -up.x, f.n.x, at.x,
+                               right.y, -up.y, f.n.y, at.y,
+                               right.z, -up.z, f.n.z, at.z,
+                               0,       0,     0,     1};
+        rlPushMatrix();
+        rlMultMatrixf(MatrixToFloat(onSide));
+        rlScalef(scale, scale, 0);  // 0: raylib gives flat drawing a depth of its own
+        const Vector2 half = {textWidth(f.label, size, Weight::Bold) / 2, size / 2.0f};
+        DrawTextEx(ui::font(size, Weight::Bold), f.label, {-half.x, -half.y}, (float)size, 0, col::cubeText);
+        rlPopMatrix();
     }
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    EndMode3D();
     EndTextureMode();
 }
 
