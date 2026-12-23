@@ -1431,6 +1431,99 @@ static std::vector<EdgeRef> edgesFromJson(const json& es) {
     return out;
 }
 
+// ---- sheets of the drawing ----
+void Document::openSheet(int i) {
+    if (i < 0 || i >= sheetCount() || i == sheetAt) return;
+    std::map<int, std::string> materials = drawing.partMaterials;  // these are the same on every sheet
+    otherSheets.insert(otherSheets.begin() + sheetAt, std::move(drawing));
+    drawing = std::move(otherSheets[i]);
+    otherSheets.erase(otherSheets.begin() + i);
+    drawing.partMaterials = std::move(materials);
+    sheetAt = i;
+}
+
+int Document::addSheet() {
+    DrawingSheet n;
+    const DrawingSheet& o = drawing;
+    n.paper = o.paper; n.portrait = o.portrait; n.zones = o.zones; n.projection = o.projection; n.generalTol = o.generalTol;
+    n.title = o.title; n.partNo = o.partNo; n.material = o.material; n.drawnBy = o.drawnBy; n.date = o.date;
+    n.hidden = o.hidden; n.centreLines = o.centreLines;
+    n.made = true;
+    n.iso = n.autoDims = false;  // blank: the views are put on it by hand
+    n.off[0] = n.off[1] = n.off[2] = true;
+    otherSheets.push_back(n);
+    openSheet(sheetCount() - 1);
+    return sheetAt;
+}
+
+void Document::removeSheet(int i) {
+    if (i < 0 || i >= sheetCount() || sheetCount() < 2) return;
+    if (i == sheetAt) openSheet(i ? i - 1 : 1);
+    otherSheets.erase(otherSheets.begin() + (i < sheetAt ? i : i - 1));
+    if (i < sheetAt) sheetAt--;
+}
+
+static json sheetToJson(const DrawingSheet& dw) {
+    json jd = {{"paper", dw.paper}, {"projection", dw.projection}, {"scale", dw.scaleIndex}, {"hidden", dw.hidden},
+               {"iso", dw.iso}, {"autoDims", dw.autoDims}, {"centreLines", dw.centreLines},
+               {"title", dw.title}, {"partNo", dw.partNo}, {"material", dw.material}, {"drawnBy", dw.drawnBy}, {"date", dw.date}};
+    json mv = json::array();
+    for (Vector2 m : dw.move) mv.push_back(vec2(m));
+    jd["move"] = mv;
+    json dims = json::array();
+    auto dimJson = [&](const DrawingDim& d) {
+        json j = {{"view", d.view}, {"kind", d.kind}, {"a", vec2(d.a)}, {"b", vec2(d.b)}, {"offset", d.offset},
+                  {"prefix", d.prefix}, {"suffix", d.suffix}};
+        if (d.c.x != 0 || d.c.y != 0) j["c"] = vec2(d.c);
+        if (d.tol) { j["tol"] = d.tol; j["tolUp"] = d.tolUp; j["tolLo"] = d.tolLo; }
+        if (!d.note.empty()) j["note"] = d.note;
+        if (!d.key.empty()) j["key"] = d.key;
+        if (d.moved) j["moved"] = true;
+        if (d.hide) j["hide"] = true;
+        return j;
+    };
+    for (const DrawingDim& d : dw.dims) dims.push_back(dimJson(d));
+    jd["dims"] = dims;
+    for (const DrawingDim& d : dw.autoEdits) jd["autoEdits"].push_back(dimJson(d));
+    for (const DrawingView& v : dw.views) {
+        json j = {{"kind", v.kind}, {"parent", v.parent}, {"a", vec2(v.a)}, {"b", vec2(v.b)}, {"flip", v.flip},
+                  {"scale", v.scale}, {"pos", vec2(v.pos)}, {"letter", v.letter}};
+        if (v.kind == 2) j["orient"] = v.orient;
+        if (v.turn != 0) j["turn"] = v.turn;
+        if (v.style >= 0) j["style"] = v.style;
+        jd["views"].push_back(j);
+    }
+    for (const DrawingBalloon& b : dw.balloons)
+        jd["balloons"].push_back({{"body", b.body}, {"view", b.view}, {"at", vec2(b.at)}, {"pos", vec2(b.pos)}, {"hide", b.hide}});
+    for (const DrawingNote& n : dw.notes)
+        jd["notes"].push_back({{"text", n.text}, {"view", n.view}, {"at", vec2(n.at)}, {"pos", vec2(n.pos)}});
+    if (dw.partsList) { jd["partsList"] = true; jd["partsMove"] = vec2(dw.partsMove); }
+    if (dw.autoBalloons) jd["autoBalloons"] = true;
+    if (dw.exploded) jd["exploded"] = true;
+    if (dw.generalTol) jd["generalTol"] = dw.generalTol;
+    for (const auto& [b, m] : dw.partMaterials) jd["partMaterials"][std::to_string(b)] = m;
+    if (dw.made) jd["made"] = true;
+    if (dw.portrait) jd["portrait"] = true;
+    if (!dw.zones) jd["zones"] = false;
+    if (!dw.name.empty()) jd["name"] = dw.name;
+    if (dw.off[0] || dw.off[1] || dw.off[2] || dw.off[3]) jd["off"] = {dw.off[0], dw.off[1], dw.off[2], dw.off[3]};
+    if (dw.style[0] >= 0 || dw.style[1] >= 0 || dw.style[2] >= 0 || dw.style[3] >= 0) jd["style"] = {dw.style[0], dw.style[1], dw.style[2], dw.style[3]};
+    for (const DrawingMark& m : dw.marks)
+        jd["marks"].push_back({{"kind", m.kind}, {"view", m.view}, {"a", vec2(m.a)}, {"b", vec2(m.b)}, {"c", vec2(m.c)}});
+    for (const DrawingSymbol& y : dw.symbols)
+        jd["symbols"].push_back({{"kind", y.kind}, {"view", y.view}, {"at", vec2(y.at)}, {"pos", vec2(y.pos)}, {"type", y.type}, {"text", y.text},
+                                 {"dia", y.dia}, {"material", y.material}, {"datums", y.datums}});
+    for (const DrawingRevision& v : dw.revisions)
+        jd["revisions"].push_back({{"rev", v.rev}, {"text", v.text}, {"date", v.date}, {"by", v.by}});
+    if (dw.holeView >= 0) { jd["holeView"] = dw.holeView; jd["holeMove"] = vec2(dw.holeMove); }
+    for (const auto& [slot, f] : dw.follow) {
+        json round = json::array();
+        for (Vector3 c : f.round) round.push_back({c.x, c.y, c.z});
+        jd["follow"][std::to_string(slot)] = {{"x", f.x}, {"y", f.y}, {"round", round}};
+    }
+    return jd;
+}
+
 std::string saveDocument(const Document& doc) {
     json root;
     root["app"]     = "ParametricCAD";
@@ -1646,42 +1739,10 @@ std::string saveDocument(const Document& doc) {
         root["components"].push_back(jc);
     }
     for (const auto& [a, b] : doc.okTouch) root["okTouch"].push_back({a, b});
-    if (doc.drawing.used()) {
-        const DrawingSheet& dw = doc.drawing;
-        json jd = {{"paper", dw.paper}, {"projection", dw.projection}, {"scale", dw.scaleIndex}, {"hidden", dw.hidden},
-                   {"iso", dw.iso}, {"autoDims", dw.autoDims}, {"centreLines", dw.centreLines},
-                   {"title", dw.title}, {"partNo", dw.partNo}, {"material", dw.material}, {"drawnBy", dw.drawnBy}, {"date", dw.date}};
-        json mv = json::array();
-        for (Vector2 m : dw.move) mv.push_back(vec2(m));
-        jd["move"] = mv;
-        json dims = json::array();
-        auto dimJson = [&](const DrawingDim& d) {
-            json j = {{"view", d.view}, {"kind", d.kind}, {"a", vec2(d.a)}, {"b", vec2(d.b)}, {"offset", d.offset},
-                      {"prefix", d.prefix}, {"suffix", d.suffix}};
-            if (d.tol) { j["tol"] = d.tol; j["tolUp"] = d.tolUp; j["tolLo"] = d.tolLo; }
-            if (!d.note.empty()) j["note"] = d.note;
-            if (!d.key.empty()) j["key"] = d.key;
-            if (d.moved) j["moved"] = true;
-            if (d.hide) j["hide"] = true;
-            return j;
-        };
-        for (const DrawingDim& d : dw.dims) dims.push_back(dimJson(d));
-        jd["dims"] = dims;
-        for (const DrawingDim& d : dw.autoEdits) jd["autoEdits"].push_back(dimJson(d));
-        for (const DrawingView& v : dw.views)
-            jd["views"].push_back({{"kind", v.kind}, {"parent", v.parent}, {"a", vec2(v.a)}, {"b", vec2(v.b)}, {"flip", v.flip},
-                                   {"scale", v.scale}, {"pos", vec2(v.pos)}, {"letter", v.letter}});
-        for (const DrawingBalloon& b : dw.balloons)
-            jd["balloons"].push_back({{"body", b.body}, {"view", b.view}, {"at", vec2(b.at)}, {"pos", vec2(b.pos)}, {"hide", b.hide}});
-        for (const DrawingNote& n : dw.notes)
-            jd["notes"].push_back({{"text", n.text}, {"view", n.view}, {"at", vec2(n.at)}, {"pos", vec2(n.pos)}});
-        if (dw.partsList) { jd["partsList"] = true; jd["partsMove"] = vec2(dw.partsMove); }
-        if (dw.autoBalloons) jd["autoBalloons"] = true;
-        if (dw.exploded) jd["exploded"] = true;
-        if (dw.generalTol) jd["generalTol"] = dw.generalTol;
-        for (const auto& [b, m] : dw.partMaterials) jd["partMaterials"][std::to_string(b)] = m;
-        if (dw.made) jd["made"] = true;
-        root["drawing"] = jd;
+    if (doc.hasDrawing()) {
+        root["drawing"] = sheetToJson(doc.drawing);
+        for (const DrawingSheet& o : doc.otherSheets) root["otherSheets"].push_back(sheetToJson(o));
+        if (doc.sheetAt) root["sheetAt"] = doc.sheetAt;
     }
     if (doc.render.used()) {
         const RenderScene& rs = doc.render;
@@ -1764,6 +1825,104 @@ static void dropNulls(json& j) {
             if (e.is_null()) e = 0;
             else dropNulls(e);
         }
+}
+
+static DrawingSheet sheetFromJson(const json& jd) {
+    DrawingSheet dw;
+    dw.paper = std::clamp(jd.value("paper", 0), 0, 4);
+    dw.projection = jd.value("projection", 0);
+    dw.scaleIndex = jd.value("scale", -1);
+    dw.hidden = jd.value("hidden", true);
+    dw.iso = jd.value("iso", true);
+    dw.autoDims = jd.value("autoDims", true);
+    dw.centreLines = jd.value("centreLines", true);
+    dw.title = jd.value("title", "");
+    dw.partNo = jd.value("partNo", "");
+    dw.material = jd.value("material", "");
+    dw.drawnBy = jd.value("drawnBy", "");
+    dw.date = jd.value("date", "");
+    dw.made = jd.value("made", false);
+    if (jd.contains("move"))
+        for (size_t i = 0; i < 4 && i < jd.at("move").size(); i++) dw.move[i] = toVec2(jd.at("move")[i]);
+    auto readDims = [&](const char* name, std::vector<DrawingDim>& to) {
+        if (!jd.contains(name)) return;
+        for (const json& j : jd.at(name)) {
+            DrawingDim dd;
+            dd.view = j.value("view", 0);
+            dd.kind = j.value("kind", 0);
+            dd.a = toVec2(j.at("a"));
+            dd.b = toVec2(j.at("b"));
+            if (j.contains("c")) dd.c = toVec2(j.at("c"));
+            dd.offset = j.value("offset", 10.0f);
+            dd.prefix = j.value("prefix", "");
+            dd.suffix = j.value("suffix", "");
+            dd.tol = j.value("tol", 0);
+            dd.tolUp = j.value("tolUp", 0.1f);
+            dd.tolLo = j.value("tolLo", -0.1f);
+            dd.note = j.value("note", "");
+            dd.key = j.value("key", "");
+            dd.moved = j.value("moved", false);
+            dd.hide = j.value("hide", false);
+            to.push_back(dd);
+        }
+    };
+    readDims("dims", dw.dims);
+    readDims("autoEdits", dw.autoEdits);
+    if (jd.contains("views"))
+        for (const json& j : jd.at("views")) {
+            DrawingView v;
+            v.kind = std::clamp(j.value("kind", 0), 0, 3);
+            v.parent = v.kind == 2 ? -1 : std::clamp(j.value("parent", 0), 0, 3 + (int)dw.views.size());  // only views before it
+            v.orient = std::clamp(j.value("orient", 0), 0, 9);
+            v.turn = j.value("turn", 0.0f);
+            v.style = std::clamp(j.value("style", -1), -1, 3);
+            v.a = toVec2(j.at("a"));
+            v.b = toVec2(j.at("b"));
+            v.flip = j.value("flip", false);
+            v.scale = j.value("scale", 0.0f);
+            v.pos = toVec2(j.at("pos"));
+            v.letter = j.value("letter", "");
+            dw.views.push_back(v);
+        }
+    if (jd.contains("balloons"))
+        for (const json& j : jd.at("balloons"))
+            dw.balloons.push_back({j.value("body", 1), j.value("view", 3), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("hide", false)});
+    if (jd.contains("notes"))
+        for (const json& j : jd.at("notes"))
+            dw.notes.push_back({j.value("text", ""), j.value("view", -1), toVec2(j.at("at")), toVec2(j.at("pos"))});
+    dw.partsList = jd.value("partsList", false);
+    if (jd.contains("partsMove")) dw.partsMove = toVec2(jd.at("partsMove"));
+    dw.autoBalloons = jd.value("autoBalloons", false);
+    dw.exploded = jd.value("exploded", false);
+    dw.generalTol = jd.value("generalTol", 0);
+    if (jd.contains("partMaterials"))
+        for (const auto& [k, m] : jd.at("partMaterials").items()) dw.partMaterials[std::stoi(k)] = m.get<std::string>();
+    dw.portrait = jd.value("portrait", false);
+    dw.zones = jd.value("zones", true);
+    dw.name = jd.value("name", "");
+    for (size_t i = 0; i < 4; i++) {
+        if (jd.contains("off") && i < jd.at("off").size()) dw.off[i] = jd.at("off")[i].get<bool>();
+        if (jd.contains("style") && i < jd.at("style").size()) dw.style[i] = std::clamp(jd.at("style")[i].get<int>(), -1, 3);
+    }
+    if (jd.contains("marks"))
+        for (const json& j : jd.at("marks"))
+            dw.marks.push_back({std::clamp(j.value("kind", 0), 0, 3), j.value("view", 0), toVec2(j.at("a")), toVec2(j.at("b")), toVec2(j.at("c"))});
+    if (jd.contains("symbols"))
+        for (const json& j : jd.at("symbols"))
+            dw.symbols.push_back({std::clamp(j.value("kind", 0), 0, 2), j.value("view", 0), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("type", 0), j.value("text", ""),
+                                  j.value("dia", false), std::clamp(j.value("material", 0), 0, 2), j.value("datums", "")});
+    if (jd.contains("revisions"))
+        for (const json& j : jd.at("revisions")) dw.revisions.push_back({j.value("rev", ""), j.value("text", ""), j.value("date", ""), j.value("by", "")});
+    dw.holeView = jd.value("holeView", -1);
+    if (jd.contains("holeMove")) dw.holeMove = toVec2(jd.at("holeMove"));
+    if (jd.contains("follow"))
+        for (const auto& [k, j] : jd.at("follow").items()) {
+            DrawingFollow& f = dw.follow[std::stoi(k)];
+            f.x = j.at("x").get<std::vector<float>>();
+            f.y = j.at("y").get<std::vector<float>>();
+            for (const json& c : j.at("round")) f.round.push_back({c.at(0).get<float>(), c.at(1).get<float>(), c.at(2).get<float>()});
+        }
+    return dw;
 }
 
 bool loadDocument(const std::string& text, Document& doc, std::string& error) {
@@ -1867,74 +2026,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     if (!l.faces.empty()) st.loads.push_back(l);
                 }
         }
-        if (root.contains("drawing")) {
-            const json& jd = root.at("drawing");
-            DrawingSheet& dw = d.drawing;
-            dw.paper = jd.value("paper", 0);
-            dw.projection = jd.value("projection", 0);
-            dw.scaleIndex = jd.value("scale", -1);
-            dw.hidden = jd.value("hidden", true);
-            dw.iso = jd.value("iso", true);
-            dw.autoDims = jd.value("autoDims", true);
-            dw.centreLines = jd.value("centreLines", true);
-            dw.title = jd.value("title", "");
-            dw.partNo = jd.value("partNo", "");
-            dw.material = jd.value("material", "");
-            dw.drawnBy = jd.value("drawnBy", "");
-            dw.date = jd.value("date", "");
-            dw.made = jd.value("made", false);
-            if (jd.contains("move"))
-                for (size_t i = 0; i < 4 && i < jd.at("move").size(); i++) dw.move[i] = toVec2(jd.at("move")[i]);
-            auto readDims = [&](const char* name, std::vector<DrawingDim>& to) {
-                if (!jd.contains(name)) return;
-                for (const json& j : jd.at(name)) {
-                    DrawingDim dd;
-                    dd.view = j.value("view", 0);
-                    dd.kind = j.value("kind", 0);
-                    dd.a = toVec2(j.at("a"));
-                    dd.b = toVec2(j.at("b"));
-                    dd.offset = j.value("offset", 10.0f);
-                    dd.prefix = j.value("prefix", "");
-                    dd.suffix = j.value("suffix", "");
-                    dd.tol = j.value("tol", 0);
-                    dd.tolUp = j.value("tolUp", 0.1f);
-                    dd.tolLo = j.value("tolLo", -0.1f);
-                    dd.note = j.value("note", "");
-                    dd.key = j.value("key", "");
-                    dd.moved = j.value("moved", false);
-                    dd.hide = j.value("hide", false);
-                    to.push_back(dd);
-                }
-            };
-            readDims("dims", dw.dims);
-            readDims("autoEdits", dw.autoEdits);
-            if (jd.contains("views"))
-                for (const json& j : jd.at("views")) {
-                    DrawingView v;
-                    v.kind = j.value("kind", 0);
-                    v.parent = std::clamp(j.value("parent", 0), 0, 3 + (int)dw.views.size());  // only views before it
-                    v.a = toVec2(j.at("a"));
-                    v.b = toVec2(j.at("b"));
-                    v.flip = j.value("flip", false);
-                    v.scale = j.value("scale", 0.0f);
-                    v.pos = toVec2(j.at("pos"));
-                    v.letter = j.value("letter", "");
-                    dw.views.push_back(v);
-                }
-            if (jd.contains("balloons"))
-                for (const json& j : jd.at("balloons"))
-                    dw.balloons.push_back({j.value("body", 1), j.value("view", 3), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("hide", false)});
-            if (jd.contains("notes"))
-                for (const json& j : jd.at("notes"))
-                    dw.notes.push_back({j.value("text", ""), j.value("view", -1), toVec2(j.at("at")), toVec2(j.at("pos"))});
-            dw.partsList = jd.value("partsList", false);
-            if (jd.contains("partsMove")) dw.partsMove = toVec2(jd.at("partsMove"));
-            dw.autoBalloons = jd.value("autoBalloons", false);
-            dw.exploded = jd.value("exploded", false);
-            dw.generalTol = jd.value("generalTol", 0);
-            if (jd.contains("partMaterials"))
-                for (const auto& [k, m] : jd.at("partMaterials").items()) dw.partMaterials[std::stoi(k)] = m.get<std::string>();
-        }
+        if (root.contains("drawing")) d.drawing = sheetFromJson(root.at("drawing"));
+        if (root.contains("otherSheets"))
+            for (const json& j : root.at("otherSheets")) d.otherSheets.push_back(sheetFromJson(j));
+        d.sheetAt = std::clamp(root.value("sheetAt", 0), 0, (int)d.otherSheets.size());
         if (root.contains("bodyColors"))
             for (const auto& [k, c] : root.at("bodyColors").items())
                 d.bodyColors[std::stoi(k)] = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};

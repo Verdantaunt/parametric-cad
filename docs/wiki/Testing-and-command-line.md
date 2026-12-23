@@ -34,7 +34,7 @@ These were made for testing and for the pictures in this wiki. They can change f
 | --- | --- |
 | `--demo26` | Opens built-in example number 26 (1 to 39) |
 | `--export file` | Saves the part. The ending decides: `.stl`, `.3mf`, `.step`, `.pcad` |
-| `--drawing-export file` | Saves the drawing as `.pdf` or `.dxf` |
+| `--drawing-export file` | Saves the drawing as `.pdf` (every sheet) or `.dxf`, or its tables as `.csv` |
 | `--render-export file` | Saves a rendered PNG |
 | `--stress-report file` | Saves a stress report as PDF |
 | `--stress --stress-kind 1` | Opens the stress study: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 lighter shape |

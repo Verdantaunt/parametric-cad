@@ -672,6 +672,106 @@ def AddModel(i): between(i,'Body'); i.plus(25,25,4.6,3)
 @ico
 def AddDrawing(i): between(i,'Drawing'); i.plus(25,25,4.6,3)
 
+# ---- drawing sheets ------------------------------------------------------------------------------
+def dash(i,p,q,k='or',w=1.5,on=4,off=1.8,dot=1.4):       # a chain line: long, dot, long
+    L=math.hypot(q[0]-p[0],q[1]-p[1]); u=((q[0]-p[0])/L,(q[1]-p[1])/L); t=0; n=0
+    while t<L-.3:
+        l=min(on if n%2==0 else dot,L-t); i.line([(p[0]+u[0]*t,p[1]+u[1]*t),(p[0]+u[0]*(t+l),p[1]+u[1]*(t+l))],k,w); t+=l+off; n+=1
+def ell_shape(x=3,y=9,s=1): return poly((x,y),(x+7*s,y),(x+7*s,y+9*s),(x+17*s,y+9*s),(x+17*s,y+17*s),(x,y+17*s))
+@ico
+def BaseView(i):
+    page(i,3,3,26,26,6); i.add(poly((8,11),(14,11),(14,16.5),(23.5,16.5),(23.5,24),(8,24)),'bF')
+@ico
+def ProjectedView(i):
+    i.add(poly((2.5,4),(8,4),(8,8.6),(14,8.6),(14,14.5),(2.5,14.5)),'gF'); i.add(poly((20.5,4),(29.5,4),(29.5,14.5),(20.5,14.5)),'bF'); i.add(rect(20.5,8.4,9,1.1),'bS')
+    i.add(rect(2.5,20.5,11.5,8.5),'bF'); i.add(rect(7.6,20.5,1.1,8.5),'bS'); i.arrow((14.8,9.2),(20.2,9.2),'or',1.4,3.4); i.arrow((8.2,15),(8.2,20.2),'or',1.4,3.4)
+@ico
+def TurnView(i):
+    i.add(affinity.rotate(poly((9,13),(14,13),(14,18.5),(23,18.5),(23,25),(9,25)),-20,origin=(16,19)),'bF'); i.curve(arc(16,18,14,-150,-42,24),'or',1.7,5)
+@ico
+def CentreLine(i):
+    i.line([(3,7),(29,7)],w=1.7); i.line([(3,25),(29,25)],w=1.7); dash(i,(2,16),(30,16),'or',1.8,7,2,1.8)
+@ico
+def CentreMark(i):
+    i.line(arc(16,16,9.5,0,360,60)[:-1],w=1.7,closed=True)
+    for a,b in(((16,2),(16,10.5)),((16,13.4),(16,18.6)),((16,21.5),(16,30)),((2,16),(10.5,16)),((13.4,16),(18.6,16)),((21.5,16),(30,16))): i.line([a,b],'or',1.6)
+@ico
+def MarkPattern(i):
+    for k in range(12): i.line(arc(16,16,10.5,k*30+4,k*30+20,5),'or',1.5)
+    for a in(-90,30,150):
+        x,y=16+10.5*math.cos(math.radians(a)),16+10.5*math.sin(math.radians(a)); i.cut(circ(x,y,4.6)); i.add(ring(x,y,3.7,2.2),'ln')
+    i.line([(13,16),(19,16)],'or',1.4); i.line([(16,13),(16,19)],'or',1.4)
+@ico
+def EdgeExtend(i):
+    i.line(arc(17,15,9,180,90,14),'gS',1.4); i.line([(8,3),(8,15)],w=1.8); i.line([(17,24),(29,24)],w=1.8)
+    i.line([(8,17),(8,24),(15,24)],'or',1.4); i.node(8,24,'or',2.1,.6)
+@ico
+def DimOrdinate(i):
+    i.add(rect(3,18,26,11),'gF'); i.dot(3.8,28.2,2.6,'or',.8)
+    for x,y in((9,11),(17,7),(26,3)): i.line([(x,17),(x,y)],'ac',1.5); i.node(x,18.4,'ln',1.3)
+    i.line([(3.8,17),(3.8,14)],'ac',1.5)
+@ico
+def DimLinear(i):
+    i.add(poly((3,29),(3,18),(29,24),(29,29)),'gF'); i.line([(3,16),(3,5)],w=1.4); i.line([(29,22),(29,5)],w=1.4); i.arrow((4,8.5),(28,8.5),'ac',1.5,4.4,both=True)
+@ico
+def DimAligned(i):
+    i.add(poly((3,29),(29,16),(29,29)),'gF'); i.line([(1.8,26.6),(-.6+.4,21.4)],w=1.4); i.line([(28,13.6),(24.4,5.6)],w=1.4); i.arrow((2.6,20.8),(24.4,9.9),'ac',1.5,4.4,both=True)
+@ico
+def DimAngle(i):
+    i.line([(27,3.5),(4,27),(30,27)],w=1.7); a=arc(4,27,17,-41,-4,20); i.line(a,'ac',1.6)
+    i.add(poly((21,27),(18.4,21.6),(23,21.8)),'ac'); i.add(poly((16.2,14.6),(17.4,20.2),(20.2,17)),'ac')
+@ico
+def DimRadius(i):
+    i.line([(5,29),(5,20)]+arc(20,20,15,180,270,20)+[(29,5)],w=1.7); i.arrow((21.5,21.5),(9.6,9.6),'ac',1.6,5); i.dot(21.5,21.5,1.9,'ac')
+@ico
+def DimDiameter(i):
+    i.line(arc(16,16,12,0,360,60)[:-1],w=1.7,closed=True); i.arrow((8,24),(24,8),'ac',1.6,5,both=True)
+@ico
+def DimBaseline(i):
+    i.line([(4,3),(4,29)],'or',1.7)
+    for x,y in((12,24.5),(20,16),(28.5,7.5)): i.line([(x,y-3.5),(x,29)],w=1.2); i.arrow((5,y),(x-.7,y),'ac',1.4,3.8)
+@ico
+def DimChain(i):
+    for x in(3.4,12,20,28.6): i.line([(x,8),(x,27)],w=1.3)
+    for a,b in((3.8,11.6),(12.4,19.6),(20.4,28.2)): i.arrow((a,14),(b,14),'ac',1.3,2.9,both=True)
+@ico
+def DimArrange(i):
+    i.add(rect(6,22,20,7),'gF')
+    for y,a,b in((4.5,3,29),(10.5,6.5,25.5),(16.5,10.5,21.5)): i.arrow((a,y),(b,y),'ac',1.4,3.8,both=True); i.line([(a-.6,y-2.4),(a-.6,y+2.4)],w=1.2); i.line([(b+.6,y-2.4),(b+.6,y+2.4)],w=1.2)
+@ico
+def SurfaceTexture(i):
+    i.line([(6,16),(12,26.5),(22.5,6),(30,6)],w=1.8); i.line([(6,16),(17.4,16)],w=1.6); i.line([(3,28.2),(29,28.2)],'ac',2)
+@ico
+def FeatureFrame(i):
+    i.add(rect(2,9,28,14),'gT'); i.add(rect(2,9,10,14),'bF'); i.add(rect(12,9,1.2,14),'gS'); i.add(rect(21.5,9,1.2,14),'gS')
+    i.line([(4,20),(10,20)],'dk',1.5); i.line([(7,20),(7,12)],'dk',1.5); i.add(rect(15,15.2,4.4,1.7),'dk'); i.line([(24,20),(26.3,12.4),(28.6,20)],'dk',1.3); i.line([(25,17.6),(27.6,17.6)],'dk',1.2)
+@ico
+def DatumSign(i):
+    i.add(rect(8,2.5,16,14),'bF'); i.line([(12.2,14),(16,5),(19.8,14)],'hl',1.8); i.line([(13.6,11),(18.4,11)],'hl',1.6); i.line([(16,17),(16,22)],w=1.6); i.add(poly((11,28),(21,28),(16,21)),'or'); i.line([(3,29),(29,29)],w=1.6)
+@ico
+def HoleTable(i):
+    i.add(rect(3,4.5,26,23),'gT'); i.add(rect(3,4.5,26,5.5),'bF')
+    for y in(15.2,21): i.add(rect(3,y,26,1),'gS')
+    i.add(rect(13,10,1,17.5),'gS')
+    for y in(12.6,18.6,24.4): i.add(ring(8,y,2.1,.9),'dk'); i.add(rect(16.4,y-.8,9.4,1.5),'dk')
+@ico
+def Revisions(i):
+    i.add(rect(3,4.5,26,18),'gT'); i.add(rect(3,4.5,26,5.5),'bF'); i.add(rect(3,15.6,26,1),'gS'); i.add(rect(10,10,1,12.5),'gS')
+    for y in(12.2,18.2): i.add(rect(5,y,3,1.5),'dk'); i.add(rect(13,y,12,1.5),'dk')
+    i.add(poly((23.5,16.5),(31,30),(16,30)),'or',1); i.add(rect(22.7,21.4,1.7,4.4),'hl'); i.add(rect(22.7,26.8,1.7,1.7),'hl')
+@ico
+def AlignBalloons(i):
+    dash(i,(23,1.5),(23,30.5),'or',1.3,4,1.6,1.2)
+    for y,x in((6,6),(16,3.5),(26,8)): i.line([(x,y+2.4),(18,y)],w=1.3); i.dot(x,y+2.4,1.6,'ln'); i.dot(23,y,4.2,'bF',1); i.dot(23,y,1.3,'hl')
+@ico
+def SheetSetup(i):
+    page(i,3,2.5,22,26,6); i.add(rect(6.5,20,15,5.5),'bF'); bars(i,6.5,(8,11.4,14.8),(8,14,11),'gS',1.5)
+    c=(24,23); t=unary_union([circ(*c,4.6)]+[affinity.rotate(rect(c[0]-1.4,c[1]-6.8,2.8,4),a,origin=c) for a in range(0,360,60)]); i.add(t.difference(circ(*c,1.9)),'or',1); i.cut(circ(*c,1.9))
+@ico
+def FileCsv(i):
+    page(i); i.add(rect(9,14,14,11.5),'gr')
+    for y in(17.4,21.2): i.add(rect(9,y,14,.9),'gT')
+    i.add(rect(14.6,14,.9,11.5),'gT')
 @ico
 def DeleteFace(i):
     i.solid(rect(3,8.5,20.5,20.5),5.5,'g',0); i.add(ell(13.2,18.8,5.6,5.6),'bF')

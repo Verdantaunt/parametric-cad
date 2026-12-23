@@ -1173,7 +1173,10 @@ private:
     float           m_dwgZoom = 0;          // pixels per sheet mm, 0 = fit at the next frame
     Vector2         m_dwgOrigin{};          // where the sheet's top-left corner is on screen
     bool            m_dwgPanning = false;
-    enum DwgTool { kDwgSelect, kDwgDim, kDwgSection, kDwgDetail, kDwgBalloon, kDwgNote };
+    enum DwgTool { kDwgSelect, kDwgDim, kDwgSection, kDwgDetail, kDwgBalloon, kDwgNote, kDwgText, kDwgBase, kDwgProjected,
+                   kDwgLinear, kDwgAligned, kDwgAngle, kDwgRadius, kDwgDiameter, kDwgOrdinate, kDwgBaseline, kDwgChain,  // (with kDwgDim: dwgMeasures)
+                   kDwgCentreLine, kDwgCentreMark, kDwgPattern, kDwgExtend, kDwgSurface, kDwgFrame, kDwgDatum };
+    bool            dwgMeasures() const { return m_dwgTool == kDwgDim || (m_dwgTool >= kDwgLinear && m_dwgTool <= kDwgChain); }
     int             m_dwgTool = kDwgSelect;
     dwg::Pick       m_dwgSel, m_dwgHover;
     dwg::Pick       m_dwgDrag;              // being dragged with the button down
@@ -1181,9 +1184,49 @@ private:
     Vector2         m_dwgDragStart{}, m_dwgDragFrom{}, m_dwgDragFrom2{};
     int             m_dwgStep = 0;          // tools: 0 first pick, 1 second point, 2 placing
     int             m_dwgDimView = 0, m_dwgSnapView = 0;
-    bool            m_dwgSnapOk = false, m_dwgCircleOk = false;
+    bool            m_dwgSnapOk = false, m_dwgCircleOk = false, m_dwgArcOk = false, m_dwgEdgeOk = false;  // what the tool would take now
     Vector2         m_dwgSnap{}, m_dwgP1{}, m_dwgP2{};
     dwg::Circle     m_dwgCircle;
+    dwg::Arc        m_dwgArc;
+    using DwgEdge = std::pair<Vector2, Vector2>;
+    DwgEdge         m_dwgEdge{}, m_dwgEdge1{};  // under the mouse, and picked first
+    bool            m_dwgHasEdge = false;       // the first pick was an edge
+    int             m_dwgMore = 0;              // baseline and chain: placed so far, the next point adds one; ordinate: the origin is picked
+    void            dwgAngleTo(const dwg::Layout& l, Vector2 ms);  // the angle between the two edges, on the side of the mouse
+    void            dwgMeasureClick(const dwg::Scene& sc);
+    void            dwgAddDim(const DrawingDim& d);
+    void            dwgMarkClick(const dwg::Scene& sc);
+    void            dwgAlignBalloons(const dwg::Scene& sc);
+    void            dwgHoleTable();
+    void            dwgAddRevision();
+    void            dwgTurn();
+    void            dwgOpenSheet(int i);
+    void            dwgContextMenu(const dwg::Scene& sc);
+    Avail           dwgNeedsTurnable() const;
+    int             m_dwgSheet = 0;             // the sheet m_dwgModel was worked out for
+    int             m_dwgProjection = 0;        // ...and its projection
+    bool            m_dwgCard = false;          // the card on the right is open: about what is picked...
+    bool            m_dwgSheetCard = false;         // ...or, when nothing is, the settings of the sheet
+    float           m_dwgCardH = 0;             // height of the card on the right, from the last frame
+    float           m_dwgTreeH = 0;
+    bool            m_dwgTreeOpen = true;
+    float           m_dwgSheetScroll = 0;
+    Vector2         m_dwgRightDown{};
+    dwg::Pick       m_dwgRightOn;             // what the right button went down on
+    Rectangle       dwgCardRect() const;        // empty when it is closed
+    Rectangle       dwgTreeRect() const;
+    Rectangle       dwgBarRect() const;         // the sheets at the bottom
+    std::vector<Texture2D> m_dwgThumbs;         // a small picture of every sheet
+    std::map<uint64_t, Texture2D> m_dwgPictures;  // shaded views on the graphics card
+    std::vector<Texture2D> m_dwgOldPictures;      // ...not used any more: freed before the next frame
+    size_t          m_dwgThumbUndo = 0;
+    void            drawDwgSheetSettings(const dwg::Layout& l);
+    int             m_dwgThumbAt = 0;           // the frame to redo the open one's
+    void            dwgUpdateThumbs();
+    void            dwgForgetThumbs();
+    void            drawDwgTree(const dwg::Scene& sc);
+    void            drawDwgSheets();
+    static Image    sheetPicture(const dwg::Scene& sc, int w);
     int             m_dwgHoverBody = 0;     // balloon tool: the body under the mouse
     DrawingDim      m_dwgPending;
     DrawingSheet    m_dwgBefore;            // the sheet before a view, balloon or note was added, for Esc
@@ -1200,7 +1243,8 @@ private:
     std::string     m_scriptDrawing;        // testing: --drawing-export f (.pdf / .dxf)
     void            enterDrawing(bool on);
     void            updateDrawingViews();
-    void            exportDrawing(bool pdf, const std::string& given = "");
+    enum DwgFile { kDwgPdf, kDwgDxf, kDwgCsv };
+    void            exportDrawing(DwgFile kind, const std::string& given = "");
     std::string     drawingFileTitle() const;
     std::string     drawingHint() const;
     Rectangle       drawingArea() const;

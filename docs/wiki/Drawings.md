@@ -4,42 +4,100 @@ A drawing on paper with sizes, the way a workshop wants it. Pick **Drawing** in 
 
 ![The gearbox as a drawing](images/drawing.png)
 
-You get front, top and side views and an isometric one, with the overall sizes and hole diameters filled in. The drawing is saved in the design and follows the part when it changes.
+You get front, top and side views and an isometric one, with the overall sizes and hole diameters filled in. Add views, dimensions, signs and tables from the ribbon. The drawing is saved in the design and follows the part when it changes.
 
 ![The DRAWING tab](images/ribbon-drawing.png)
 
-## Tools
+The rest of a group is in the list under it. Everything on the sheet can be clicked: its settings open in a card on the right. Drag to move it, right-click for more, `Del` to take it away. Click the title block for the sheet settings.
+
+## Views
 
 |  | Tool | Key | What it does |
 | --- | --- | --- | --- |
-| <img src="icons/Select.png" width="32" alt=""> | Select | `S` | Click anything to change it in the panel. Drag to move it. |
-| <img src="icons/Dimension.png" width="32" alt=""> | Dimension | `D` | Click two corners, then where the number goes. Or click a circle. |
-| <img src="icons/AutoDims.png" width="32" alt=""> | Auto dimensions | ribbon | The automatic ones, on or off |
-| <img src="icons/Leader.png" width="32" alt=""> | Note | `T` | Text with an arrow. A `|` in the text starts a new line. |
-| <img src="icons/Section.png" width="32" alt=""> | Section view | `C` | Click two points in a view, then where the section goes. |
+| <img src="icons/BaseView.png" width="32" alt=""> | Base view | `V` | Hangs a new view on the mouse. Pick what it looks at in the card (front, top, a corner ...), then click where it goes. |
+| <img src="icons/ProjectedView.png" width="32" alt=""> | Projected view | `J` | Click a view, then move to a side of it. Beside, above and below you get the next side of the part, in a corner a view at an angle. Click for as many as you like, `Enter` when done. |
+| <img src="icons/Section.png" width="32" alt=""> | Section view | `C` | Click two points in a flat view, then where the section goes. |
 | <img src="icons/DetailView.png" width="32" alt=""> | Detail view | `M` | A small area, drawn bigger |
-| <img src="icons/PartsList.png" width="32" alt=""> | Parts list | `P` | A table of the bodies, with a numbered balloon on each |
+| <img src="icons/TurnView.png" width="32" alt=""> | Rotate | `R` | Turns a view you added by a quarter |
+| <img src="icons/Explode.png" width="32" alt=""> | Pull the bodies apart | list | In the isometric view |
+
+**Style** in the card of a view: visible lines, visible and hidden lines, shaded, or shaded with hidden lines. Shaded views use the colours of the bodies.
+
+## Dimensions
+
+![The list of dimensions](images/drawing-menu.png)
+
+|  | Tool | Key | What it does |
+| --- | --- | --- | --- |
+| <img src="icons/Dimension.png" width="32" alt=""> | Dimension | `D` | Finds out what you mean: two corners give a length, a circle its diameter, a round corner its radius, two edges their angle. |
+| <img src="icons/DimOrdinate.png" width="32" alt=""> | Ordinate | `O` | Click a zero point, then the points to measure from it. The numbers line up. |
+| <img src="icons/DimLinear.png" width="32" alt=""> | Linear | list | Always straight across or straight up |
+| <img src="icons/DimAligned.png" width="32" alt=""> | Aligned | list | Along the slope between two points |
+| <img src="icons/DimAngle.png" width="32" alt=""> | Angular | list | Click two edges. The mouse decides which corner. |
+| <img src="icons/DimRadius.png" width="32" alt=""> | Radius | list | Of a round corner or a circle |
+| <img src="icons/DimDiameter.png" width="32" alt=""> | Diameter | list | Of a circle or a round corner |
+| <img src="icons/DimBaseline.png" width="32" alt=""> | Baseline | list | Several, all measured from the first point |
+| <img src="icons/DimChain.png" width="32" alt=""> | Chain | list | Several, each from where the last one ended |
+| <img src="icons/DimArrange.png" width="32" alt=""> | Arrange | ribbon | Puts the dimensions in tidy rows, short ones nearest the part |
+| <img src="icons/AutoDims.png" width="32" alt=""> | Automatic dimensions | list | The ones that come by themselves, on or off |
+
+Dimensions, signs and balloons hold on to the part. Make the plate wider and the number follows. When what a dimension measured is gone, it turns **red** on the screen: drag or delete it.
+
+### Tolerances
+
+Click a dimension, also an automatic one, and choose ±, upper and lower, or limits. *ISO 2768* in the sheet settings puts a general tolerance in the title block (f fine, m medium, c coarse, v very coarse) that counts for every size without one of its own.
+
+## Centre lines, text and signs
+
+|  | Tool | Key | What it does |
+| --- | --- | --- | --- |
+| <img src="icons/CentreLine.png" width="32" alt=""> | Centre line | ribbon | Click two edges for a line midway between them, or two points |
+| <img src="icons/CentreMark.png" width="32" alt=""> | Centre mark | ribbon | A cross in one circle. *Centre marks on every circle* is in the list. |
+| <img src="icons/MarkPattern.png" width="32" alt=""> | Centre mark pattern | list | Click a hole in a ring of holes: a circle goes through them all. |
+| <img src="icons/EdgeExtend.png" width="32" alt=""> | Edge extension | list | Click two edges that would meet, and measure from the corner the rounding took away. |
+| <img src="icons/Text.png" width="32" alt=""> | Text | ribbon | Text anywhere on the sheet |
+| <img src="icons/Leader.png" width="32" alt=""> | Leader | `T` | Text with an arrow. A `\|` in the text starts a new line. |
+| <img src="icons/SurfaceTexture.png" width="32" alt=""> | Surface texture | ribbon | How smooth a face must be, such as Ra 3.2 |
+| <img src="icons/FeatureFrame.png" width="32" alt=""> | Feature control frame | ribbon | Geometric tolerances: 14 kinds, with zone, condition and datums |
+| <img src="icons/DatumSign.png" width="32" alt=""> | Datum | ribbon | The letter the frames refer to |
+
+## Tables
+
+|  | Tool | Key | What it does |
+| --- | --- | --- | --- |
+| <img src="icons/PartsList.png" width="32" alt=""> | Parts list | `P` | The bodies, with a numbered balloon on each |
+| <img src="icons/HoleTable.png" width="32" alt=""> | Hole table | `H` | Click a flat view: every hole gets a name, a place and a diameter. Measured from the lower left corner of the view. |
+| <img src="icons/Revisions.png" width="32" alt=""> | Revision history | list | What changed, when and by whom |
 | <img src="icons/Balloon.png" width="32" alt=""> | Balloon | `B` | Puts a number where you want it |
-| <img src="icons/Explode.png" width="32" alt=""> | Exploded | ribbon | Pulls the bodies apart in the isometric view |
-| <img src="icons/Fit.png" width="32" alt=""> | Fit | `F` | The whole sheet |
+| <img src="icons/AutoBalloons.png" width="32" alt=""> | Balloons on every part | list | On or off |
+| <img src="icons/AlignBalloons.png" width="32" alt=""> | Align balloons | list | Puts them in straight rows |
 
-`Del` removes what is selected.
+Drag the hole table where you want it.
 
-## The sheet
+## Sheets
+
+![A second sheet with projected views, a hole table and signs](images/drawing-sheet.png)
+
+The sheets are along the bottom. **+** makes a new, blank one: press `V` to put a view on it. Right-click a sheet to delete it. They all become pages of the same PDF.
+
+**Sheet settings** is at the top of the browser, on the ribbon, and opens when you click the title block:
 
 | Setting | Choices |
 | --- | --- |
-| Paper | A4, A3 or A2 |
-| Scale | Automatic, or from 10:1 to 1:100 |
+| Paper | A4, A3, A2, A1 or A0, landscape or portrait |
+| Scale | Automatic, or from 10:1 to 1:100. A view can have its own. |
 | Projection | 1st angle (ISO, used in Europe) or 3rd angle (US) |
 | Hidden lines | Dashed, for edges behind the part |
+| Zones on the edge | The numbers and letters round the frame |
 
 1st and 3rd angle decide where the views stand. Get it wrong and somebody makes your part mirrored, so ask if you are sending the drawing to others.
 
-## Tolerances
-
-Click a dimension, also an automatic one, and choose ±, upper and lower, or limits. *ISO 2768* puts a general tolerance in the title block (f fine, m medium, c coarse, v very coarse) that counts for every size without one of its own.
-
 ## Export
 
-**PDF** prints at the right size. Choose *Actual size* in the print window, not *Fit to page*. **DXF** is in mm, with layers for visible, hidden and centre lines, dimensions and text.
+|  | Tool | Key | What it does |
+| --- | --- | --- | --- |
+| <img src="icons/FilePdf.png" width="32" alt=""> | Export PDF | ribbon | Every sheet, at the right size. Choose *Actual size* in the print window, not *Fit to page*. |
+| <img src="icons/FileDxf.png" width="32" alt=""> | Export DXF | ribbon | The sheet you see, in mm, with layers for visible, hidden and centre lines, dimensions and text. Shaded views are drawn with lines only. |
+| <img src="icons/FileCsv.png" width="32" alt=""> | Export CSV | list | The tables on the sheet, for a spreadsheet |
+
+`F` shows the whole sheet, `S` goes back to Select.

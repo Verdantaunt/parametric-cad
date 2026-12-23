@@ -71,6 +71,7 @@ void App::monkeyStep() {
         if (m_tabs.size() > 4) m_monkeyTodo.push_back([this] { for (DocTab& t : m_tabs) t.dirty = false; });
         return;
     }
+    if (m_monkeyDone % 150 == 50) enterDrawing(true);  // a while with the drawing, which a random click seldom opens
     auto [x, y] = place();
     m_monkeyTodo.push_back([=] { play(kMouse, x, y); });
     int what = dice(100);
