@@ -4,6 +4,26 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: drawings like in Fusion
+
+The DRAWING workspace is built up again to look and work like the one in Fusion, with a lot more to put on the sheet.
+
+- **The ribbon has the same groups as Fusion**: CREATE, MODIFY, GEOMETRY, DIMENSIONS, TEXT, SYMBOLS, TABLES, SHEET, EXPORT. The views are in a
+  browser on the left, the sheets along the bottom, and what you click opens in a card on the right.
+- **Base view** (V) puts any side of the part on the sheet, **Projected view** (J) makes the ones beside it, also at an angle. **Rotate** (R)
+  turns a view.
+- **Shaded views**, with or without hidden lines, in the colours of the bodies.
+- **Several sheets** in one drawing. The PDF gets a page for each.
+- **New dimensions:** ordinate (O), linear, aligned, angular, radius, baseline and chain. **Arrange** puts them in tidy rows.
+- **Dimensions follow the part.** Before, one you had placed stayed behind when the part got a new size. When what it measured is gone, it
+  turns red.
+- **Centre lines, centre marks, a circle through a ring of holes, and edge extensions.**
+- **Surface texture, feature control frames and datums.**
+- **Hole table** (H), **revision history**, and **Align balloons**. The tables can be saved as CSV.
+- **Paper up to A0**, landscape or portrait, with zone letters and numbers round the frame.
+
+Missing from Fusion's drawings: a broken view, sketching on the sheet, a gap in a dimension line, pictures on the sheet, inches and DWG files.
+
 ## Unreleased: Delete works on bodies
 
 - **Del deletes the body you clicked.** Nothing happened before, and the right-click menu had no **Delete** for an ordinary body. It

@@ -36,6 +36,7 @@ public:
             t = LoadTextureFromImage({(void*)s.rgba.data(), s.w, s.h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
             GenTextureMipmaps(&t);
             SetTextureFilter(t, TEXTURE_FILTER_TRILINEAR);
+            SetTextureWrap(t, TEXTURE_WRAP_CLAMP);  // or the far edge shows as a faint line
         }
         used.insert(s.id);
         Vector2 p = S({r.x, r.y});
@@ -1319,6 +1320,7 @@ void App::drawDrawingSheet() {
     char buf[64];
     std::snprintf(buf, sizeof buf, "%s  %s  |  zoom %d%%", dwg::paperName(m_doc.drawing.paper), dwg::scaleText(l.scale).c_str(),
                   (int)std::round(m_dwgZoom / (96 / 25.4f) * 100));
+    DrawRectangleRec({area.x + area.width - textWidth(buf, 13) - 20, area.y + area.height - 26, textWidth(buf, 13) + 12.0f, 20}, col::panel);  // the paper may lie under it
     text(buf, area.x + area.width - textWidth(buf, 13) - 14, area.y + area.height - 22, 13, col::subtle);
 }
 

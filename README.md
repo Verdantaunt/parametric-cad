@@ -161,14 +161,19 @@ It is all ordinary files in `Documents\ParametricCAD` (see [docs/library.md](doc
 
 ### Technical drawings
 
-Pick **DRAWING** in the workspace menu (top left). The part is laid out on a paper sheet (A4, A3 or A2) the way a
+Pick **DRAWING** in the workspace menu (top left). The part is laid out on a paper sheet (A4 to A0) the way a
 workshop drawing should be: front, top and side views lined up (1st angle ISO like in Europe, or 3rd angle US),
 an isometric view in the free corner, dashed **hidden lines**, centre marks on holes and a **title block**
 (title, part number, material, drawn by, date, scale). The scale is picked to fit (1:1, 1:2, 2:1 ...) or set by hand.
+The ribbon, the browser with the views, and the sheets along the bottom work like in Fusion.
 
+- **More views:** `V` puts a new view of any side on the sheet, `J` makes the views beside it, `R` turns it. A view can be **shaded**.
+- **Several sheets:** **+** at the bottom. They become pages of the same PDF.
 - **Automatic dimensions:** overall width, height and depth, and the diameter of every round hole (`4× Ø6`).
 - **Your own dimensions:** `D`, click two corners or line ends in a view, then where the line goes
   (move up/down for a horizontal one, sideways for a vertical one, to a corner for one along the slope). Click a circle for its diameter.
+  Click a round corner for its radius, two edges for their angle. There are also ordinate, baseline and chain dimensions, and
+  **Arrange** puts them in tidy rows. They follow the part, and turn red when what they measured is gone.
   Select one to add text before/after the number (`2×`, ` H7`, ` ±0.1`), drag it to move it, `Del` deletes it.
 - **Tolerances and text:** click any dimension, also an automatic one, and pick `±`, upper / lower or limits in the panel,
   or put a line of text under it. *ISO 2768* puts a general tolerance in the title block.
@@ -179,9 +184,10 @@ an isometric view in the free corner, dashed **hidden lines**, centre marks on h
   each. Equal bodies are counted on one line. Click a line to change the name or material. `B` places a balloon by hand,
   and *Exploded* pulls the bodies apart in the isometric view.
 - **Notes:** `T`, click what the arrow points at, then where the text goes. `|` starts a new line.
+- **Signs and tables:** centre lines, surface texture, feature control frames, datums, a hole table (`H`) and a revision history.
 - **Drag views** to tidy up; the top and side views stay lined up with the front view.
 - **Export PDF** (vector, ready to print at the paper size) or **DXF** (mm, layers for visible, hidden and centre lines,
-  dimensions and text) from the ribbon or the panel.
+  dimensions and text) from the ribbon, and the tables as **CSV**.
 
 The drawing is saved in the `.pcad` file and follows every change to the part.
 

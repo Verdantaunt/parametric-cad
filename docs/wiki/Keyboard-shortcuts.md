@@ -87,13 +87,19 @@
 | Key | |
 | --- | --- |
 | `S` | Select |
-| `D` | Dimension |
+| `V` | Base view |
+| `J` | Projected view. `Enter` when done. |
 | `C` | Section view |
 | `M` | Detail view |
+| `R` | Turn a view |
+| `D` | Dimension |
+| `O` | Ordinate dimension |
+| `T` | Leader: text with an arrow |
 | `P` | Parts list |
+| `H` | Hole table |
 | `B` | Balloon |
-| `T` | Note |
 | `F` | Fit the sheet |
+| `Del` | Delete what is picked |
 
 ## Render workspace
 
