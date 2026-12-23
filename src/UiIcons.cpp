@@ -592,6 +592,24 @@ bool filledIcon(Icon which, Rectangle r, Color ink) {
         return true; }
     case Icon::Collide:
         f.fill({{12, 1.5f}, {23.5f, 21.5f}, {0.5f, 21.5f}}, f.red()); f.stroke({{12, 8.5f}, {12, 15}}, f.tone(0xffffff), 2.4f); f.dot(12, 18.3f, 1.5f, f.tone(0xffffff)); return true;
+    // ---- the kinds of hole and move, in their dialogs: one colour ----
+    case Icon::HoleSimple: f.fill({{3, 4}, {9, 4}, {9, 20}, {3, 20}}, ink); f.fill({{15, 4}, {21, 4}, {21, 20}, {15, 20}}, ink); return true;
+    case Icon::HoleBore:
+        f.fill({{2, 4}, {6, 4}, {6, 20}, {2, 20}}, ink); f.fill({{5.5f, 11}, {10, 11}, {10, 20}, {5.5f, 20}}, ink);
+        f.fill({{18, 4}, {22, 4}, {22, 20}, {18, 20}}, ink); f.fill({{14, 11}, {18.5f, 11}, {18.5f, 20}, {14, 20}}, ink); return true;
+    case Icon::HoleSink:
+        f.fill({{3, 4}, {9.5f, 11.5f}, {9.5f, 20}, {3, 20}}, ink); f.fill({{21, 4}, {14.5f, 11.5f}, {14.5f, 20}, {21, 20}}, ink); return true;
+    case Icon::TipFlat: case Icon::TipAngled:
+        f.fill({{3, 4}, {8, 4}, {8, 21}, {3, 21}}, ink); f.fill({{16, 4}, {21, 4}, {21, 21}, {16, 21}}, ink);
+        if (which == Icon::TipFlat) f.fill({{7.5f, 14}, {16.5f, 14}, {16.5f, 21}, {7.5f, 21}}, ink);
+        else { f.fill({{7.5f, 11}, {12.1f, 16}, {12.1f, 21}, {7.5f, 21}}, ink); f.fill({{16.5f, 11}, {11.9f, 16}, {11.9f, 21}, {16.5f, 21}}, ink); }
+        return true;
+    case Icon::MoveAlong: f.arrow(1.5f, 12, 22.5f, 12, ink, 2.0f, 6); return true;
+    case Icon::MoveTurn: f.stroke(f.arcPts(12, 13, 8.5f, -75, 205), ink, 2.0f); f.arrow(4.6f, 8.6f, 9.6f, 3.4f, ink, 2.0f, 6); return true;
+    case Icon::MovePoints:
+        f.dot(4.5f, 19.5f, 3.2f, ink); f.dot(19.5f, 4.5f, 3.2f, ink);
+        for (int i = 0; i < 3; i++) { float t = 7.6f + i * 3.7f; f.stroke({{t, 24 - t}, {t + 1.9f, 22.1f - t}}, ink, 1.7f); }
+        return true;
     default: return false;
     }
 }

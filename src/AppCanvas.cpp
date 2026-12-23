@@ -24,7 +24,7 @@ float& App::arrowValue(Feature& f, const char*& key) {
 bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm) const {
     if (m_mode != Mode::EditFeature) return false;
     const Feature* f = m_doc.find(m_featureId);
-    if (!f) return false;
+    if (!f || toolKind(*f) != ToolKind::None) return false;  // (those have arrows of their own)
     Camera cam = m_orbit.camera();
     if (f->type == FeatureType::EdgeFillet) {  // from the middle of the edge picked last, towards where the rounding goes
         if (f->edges.empty()) return false;

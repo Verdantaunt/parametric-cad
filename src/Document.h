@@ -133,7 +133,7 @@ struct Shape {
     int     sides = 6;     // polygon
     float   starInner = 0; // polygon: > 0 makes a star, the inner points at this % of the outer size
     float   rotation = 0;  // polygon, degrees
-    bool    centred = false;  // rect: a new size grows from its middle instead of from its corner
+    bool    centred = false;  // rect: a new size grows from its middle instead of from its corner. Circle: its lowest point stays
     // Rounded corners (rect and closed polyline)
     float radius = 0;
     // Text: the letters (height in `h`, rotation in `rotation`, baseline start in `pos`)
@@ -278,6 +278,7 @@ struct Feature {
     // Hole placed from edges: `edges` holds up to two straight edges, and the middle lies this far from each of them,
     // into the face. (The circle in the sketch is moved there.) No edges: where the circle is.
     float holeOff1 = 10, holeOff2 = 10;
+    bool  holePlaced = false;   // clicked straight onto a face: the sketch it uses was made for it and goes with it
     // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
     float edgeSize = 2;         // radius (round) or distance (chamfer)
@@ -587,6 +588,16 @@ bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std
 std::string toBase64(const std::string& bytes);
 std::string fromBase64(const std::string& text);
 // Screw hole presets (sizes for 3D printing): set a Hole's size, type and depth for a screw.
+// The one shape of a basic shape made with the Box, Cylinder, Sphere, Torus or Tube tool. nullptr when its sketch or
+// feature was changed into something else: then it is an ordinary extrude or revolve.
+Shape* primitiveShape(Document& doc, const Feature& f);
+void   sizeSphere(Shape& s, float diameter);   // the half circle a sphere is spun from; it stays on its lowest point
+void   sizeChanged(Shape& s, float w, float h, float diameter);  // these were its sizes: keep what `centred` says
+// A vector turned like a Move does it (degrees about X, then Y, then Z), and such angles turned `deg` more about a world axis
+Vector3 turnedBy(Vector3 v, Vector3 turn);
+Vector3 turnMore(Vector3 turn, int axis, float deg);
+// Which sketch goes with this feature when it is deleted: made for it, hidden, and nothing else uses it (-1 = none).
+int ownSketch(const Document& doc, const Feature& f);
 constexpr int kScrewCount = 7;
 extern const char* const kScrewNames[kScrewCount];
 void applyHolePreset(Feature& f, int screw, int kind);

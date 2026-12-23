@@ -1178,6 +1178,83 @@ bool evalWithParams(const Document& doc, const std::string& text, double& out, s
     return evalExpr(text, lookup, out, error);
 }
 
+void sizeSphere(Shape& s, float diameter) {
+    const Vector2 p = s.pts[0];
+    s.diameter = diameter;
+    s.pts = {p, {p.x + diameter / 2, p.y + diameter / 2}, {p.x, p.y + diameter}};
+}
+
+static bool halfCircle(const Shape& s) {
+    if (s.type != ShapeType::Polyline || !s.closed || s.spline || s.pts.size() != 3 || s.bulges.size() < 2) return false;
+    const float q = std::tan(PI / 8), r = (s.pts[2].y - s.pts[0].y) / 2;
+    return std::fabs(s.bulges[0] - q) < 1e-4f && std::fabs(s.bulges[1] - q) < 1e-4f && (s.bulges.size() < 3 || s.bulges[2] == 0) &&
+           std::fabs(s.pts[2].x - s.pts[0].x) < 1e-4f && std::fabs(s.pts[1].x - s.pts[0].x - r) < 1e-3f && std::fabs(s.pts[1].y - s.pts[0].y - r) < 1e-3f;
+}
+
+void sizeChanged(Shape& s, float w, float h, float diameter) {
+    if (s.type == ShapeType::Polyline && s.diameter != diameter && halfCircle(s)) sizeSphere(s, s.diameter);
+    if (!s.centred) return;
+    if (s.type == ShapeType::Rect) {  // the middle stays where it is
+        if (!s.exprs.count("x")) s.pos.x -= (s.w - w) / 2;
+        if (!s.exprs.count("y")) s.pos.y -= (s.h - h) / 2;
+    }
+    if (s.type == ShapeType::Circle && !s.exprs.count("y")) s.pos.y += (s.diameter - diameter) / 2;
+}
+
+Shape* primitiveShape(Document& doc, const Feature& f) {
+    if (f.primitive < 1 || f.primitive > 5 || f.type != (f.primitive == 3 || f.primitive == 4 ? FeatureType::Revolve : FeatureType::Extrude)) return nullptr;
+    Feature* sk = doc.find(f.sketchId);
+    if (!sk || sk->type != FeatureType::Sketch || sk->shapes.size() != 1 || !sk->rules.empty() || !sk->dims.empty()) return nullptr;
+    Shape& s = sk->shapes[0];
+    if (s.id != f.shapeId || s.construction || f.thin > 0) return nullptr;
+    if (f.type == FeatureType::Revolve && (f.axis != 1 || f.conId >= 0)) return nullptr;
+    if (f.primitive == 1) return s.type == ShapeType::Rect ? &s : nullptr;
+    if (f.primitive == 3) return halfCircle(s) ? &s : nullptr;
+    return s.type == ShapeType::Circle && (f.primitive != 5 || f.shell) ? &s : nullptr;
+}
+
+// Row by row, the matrix of turning about X, then Y, then Z
+static void turnMatrix(Vector3 turn, double m[3][3]) {
+    const double a = turn.x * PI / 180, b = turn.y * PI / 180, c = turn.z * PI / 180;
+    const double sa = std::sin(a), ca = std::cos(a), sb = std::sin(b), cb = std::cos(b), sc = std::sin(c), cc = std::cos(c);
+    const double r[3][3] = {{cc * cb, cc * sb * sa - sc * ca, cc * sb * ca + sc * sa}, {sc * cb, sc * sb * sa + cc * ca, sc * sb * ca - cc * sa}, {-sb, cb * sa, cb * ca}};
+    for (int i = 0; i < 3; i++) for (int k = 0; k < 3; k++) m[i][k] = r[i][k];
+}
+
+Vector3 turnedBy(Vector3 v, Vector3 turn) {
+    double m[3][3];
+    turnMatrix(turn, m);
+    return {(float)(m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z), (float)(m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z), (float)(m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z)};
+}
+
+Vector3 turnMore(Vector3 turn, int axis, float deg) {
+    auto tidy = [](double d) { d = std::round(std::remainder(d, 360.0) * 1000) / 1000; return (float)(d == -180 ? 180 : d + 0.0); };
+    float* own = axis == 0 ? &turn.x : axis == 1 ? &turn.y : &turn.z;
+    // turning about Z comes last, and an axis that is the only one turned about stays the only one
+    if (axis == 2 || (turn.y == 0 && turn.z == 0 && axis == 0) || (turn.x == 0 && turn.z == 0 && axis == 1)) { *own = tidy((double)*own + deg); return turn; }
+    double now[3][3], more[3][3], m[3][3] = {};
+    turnMatrix(turn, now);
+    turnMatrix({axis == 0 ? deg : 0.0f, axis == 1 ? deg : 0.0f, 0.0f}, more);
+    for (int i = 0; i < 3; i++) for (int k = 0; k < 3; k++) for (int j = 0; j < 3; j++) m[i][k] += more[i][j] * now[j][k];
+    double b = std::asin(std::clamp(-m[2][0], -1.0, 1.0)), a, c;
+    if (std::fabs(m[2][0]) < 0.999999) { a = std::atan2(m[2][1], m[2][2]); c = std::atan2(m[1][0], m[0][0]); }
+    else { a = 0; c = std::atan2(-m[0][1], m[1][1]); }  // straight up or down: X and Z turn about the same line
+    return {tidy(a * 180 / PI), tidy(b * 180 / PI), tidy(c * 180 / PI)};
+}
+
+int ownSketch(const Document& doc, const Feature& f) {
+    if (!(f.type == FeatureType::Hole ? f.holePlaced : f.primitive > 0)) return -1;
+    const Feature* sk = doc.find(f.sketchId);
+    if (!sk || sk->type != FeatureType::Sketch || !sk->hidden) return -1;
+    for (const Feature& o : doc.features) {
+        if (o.id == f.id) continue;
+        if (o.sketchId == sk->id || o.sketchId2 == sk->id) return -1;
+        for (auto [s, shape] : o.loftMore) if (s == sk->id) return -1;
+        for (const ConRef& r : o.conRefs) if (!r.onPart() && r.kind != ConRef::None && r.id == sk->id) return -1;
+    }
+    return sk->id;
+}
+
 std::string applyParameters(Document& doc) {
     std::string first;
     // Params can use params listed above them.
@@ -1214,12 +1291,9 @@ std::string applyParameters(Document& doc) {
         }
         for (Shape& s : f.shapes) {
             if (!s.exprs.empty()) {
-                const float w = s.w, h = s.h;
+                const float w = s.w, h = s.h, d = s.diameter;
                 visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
-                if (s.centred && s.type == ShapeType::Rect) {  // the middle stays where it is
-                    if (!s.exprs.count("x")) s.pos.x -= (s.w - w) / 2;
-                    if (!s.exprs.count("y")) s.pos.y -= (s.h - h) / 2;
-                }
+                sizeChanged(s, w, h, d);
             }
             if (!s.cons.empty() && !solveConstraints(s) && first.empty())
                 first = f.name + ": its constraints can't all be met";
@@ -1396,6 +1470,7 @@ std::string saveDocument(const Document& doc) {
                 if (!f.edges.empty()) { jf["holeOff1"] = f.holeOff1; jf["holeOff2"] = f.holeOff2; }
             }
             if (f.primitive) jf["primitive"] = f.primitive;
+            if (f.holePlaced) jf["holePlaced"] = true;
             if (f.type == FeatureType::Split) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
             if (f.type == FeatureType::Scale) jf["scale"] = f.scale;
             if (f.body != 1) jf["body"] = f.body;
@@ -1859,6 +1934,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.holeOff1 = jf.value("holeOff1", 10.0f);
                 f.holeOff2 = jf.value("holeOff2", 10.0f);
                 f.primitive = jf.value("primitive", 0);
+                f.holePlaced = jf.value("holePlaced", false);
                 f.body = jf.value("body", 1);
                 f.combineOp = jf.value("combineOp", 0);
                 f.keepTool = jf.value("keepTool", false);
@@ -2243,7 +2319,7 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
     if (kind == 8) {  // a tube: a cylinder hollowed out with both ends open
         int id = addPrimitiveFeatures(doc, 1, body, insertAt);
         for (Feature& f : doc.features)
-            if (f.id == id) { f.shell = true; f.wall = 2; f.shellOpenEnd = true; f.shellOpenStart = true; f.name = "Tube" + std::to_string(id); }
+            if (f.id == id) { f.primitive = 5; f.shell = true; f.wall = 2; f.shellOpenEnd = true; f.shellOpenStart = true; f.name = "Tube" + std::to_string(id); }
         return id;
     }
     if (kind == 9) return addSnapHook(doc, body, insertAt);
@@ -2261,7 +2337,7 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
     sk.hidden = true;
     Shape s;
     s.id = sk.nextShapeId++;
-    if (kind == 0) { s.type = ShapeType::Rect; s.pos = {-10, -10}; s.w = 20; s.h = 20; }
+    if (kind == 0) { s.type = ShapeType::Rect; s.pos = {-10, -10}; s.w = 20; s.h = 20; s.centred = true; }
     else if (kind == 1) { s.type = ShapeType::Circle; s.pos = {0, 0}; s.diameter = 20; }
     else if (kind == 2) {  // half a circle, 20 across, resting on the ground
         s.type = ShapeType::Polyline;
@@ -2269,11 +2345,13 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
         s.pts = {{0, 0}, {10, 10}, {0, 20}};
         float q = std::tan(PI / 8);  // a quarter circle per segment
         s.bulges = {q, q, 0};
-    } else { s.type = ShapeType::Circle; s.pos = {15, 3}; s.diameter = 6; }  // tube 6 across, 15 from the middle
+        s.diameter = 20;
+    } else { s.type = ShapeType::Circle; s.pos = {15, 3}; s.diameter = 6; s.centred = true; }  // tube 6 across, 15 from the middle
     sk.shapes = {s};
     Feature f;
     f.id = doc.nextId++;
     f.type = kind <= 1 ? FeatureType::Extrude : FeatureType::Revolve;
+    f.primitive = kind + 1;
     f.name = std::string(names[kind]) + std::to_string(f.id);
     f.sketchId = sk.id;
     f.shapeId = s.id;

@@ -214,6 +214,70 @@ void centred() {
     report(ok, "box-grows-from-middle", "from " + std::to_string(r.boundsMin.x) + " to " + std::to_string(r.boundsMax.x) + " (want -15 to 15)");
 }
 
+// What the dialogs lean on: angles added about world axes, the basic shapes found again and resized, a hole's own sketch.
+void dialogs() {
+    bool turns = true;
+    for (int axis = 0; axis < 3; axis++) {
+        const Vector3 was = {25, -70, 130}, v = {1, 2, 3};
+        const Vector3 more = {axis == 0 ? 40.0f : 0, axis == 1 ? 40.0f : 0, axis == 2 ? 40.0f : 0};
+        const Vector3 want = turnedBy(turnedBy(v, was), more), got = turnedBy(v, turnMore(was, axis, 40));
+        turns = turns && Vector3Distance(want, got) < 1e-3f;
+    }
+    // straight up is where X and Z angles become the same thing
+    turns = turns && Vector3Distance(turnedBy(turnedBy({1, 2, 3}, {10, 90, 0}), {30, 0, 0}), turnedBy({1, 2, 3}, turnMore({10, 90, 0}, 0, 30))) < 1e-2f;
+    report(turns, "tool-turns", turns ? "a turn on top of a turn" : "angles do not add up");
+
+    std::string wrong;
+    for (int kind : {0, 1, 2, 3, 8}) {
+        Document doc;
+        const int id = addPrimitiveFeatures(doc, kind, 1);
+        Document back;
+        std::string err;
+        if (!loadDocument(saveDocument(doc), back, err)) { wrong += " file"; continue; }
+        Shape* s = primitiveShape(back, *back.find(id));
+        if (!s) { wrong += " shape" + std::to_string(kind); continue; }
+        const double before = volume(build(back));
+        const float bottom = build(back).boundsMin.y;
+        if (kind == 2) sizeSphere(*s, s->diameter * 2);
+        else if (s->type == ShapeType::Circle) { const float d = s->diameter; s->diameter *= 1.5f; sizeChanged(*s, s->w, s->h, d); }
+        else { const float w = s->w, h = s->h; s->w *= 1.5f; sizeChanged(*s, w, h, s->diameter); }
+        BuildResult r = build(back);
+        if (volume(r) <= before * 1.2) wrong += " size" + std::to_string(kind);
+        if (!is(r.boundsMin.y, bottom, 0.02)) wrong += " lifted" + std::to_string(kind);
+        if (kind == 0 && !is(r.boundsMin.x, -r.boundsMax.x)) wrong += " middle";
+    }
+    report(wrong.empty(), "tool-basic-shapes", wrong.empty() ? "five shapes found again and resized" : "wrong:" + wrong);
+
+    Document doc;
+    block(doc, {0, 0}, 40, 40, 10);
+    const int box = doc.features.back().id;
+    Feature sk;
+    sk.type = FeatureType::Sketch;
+    sk.id = doc.nextId++;
+    sk.hidden = true;
+    Shape c;
+    c.id = doc.nextId++;
+    c.type = ShapeType::Circle;
+    c.diameter = 6;
+    sk.shapes.push_back(c);
+    doc.features.push_back(sk);
+    Feature h;
+    h.type = FeatureType::Hole;
+    h.id = doc.nextId++;
+    h.sketchId = sk.id;
+    h.shapeId = c.id;
+    h.holePlaced = true;
+    doc.features.push_back(h);
+    Document back;
+    std::string err;
+    bool own = loadDocument(saveDocument(doc), back, err) && back.find(h.id)->holePlaced && ownSketch(back, *back.find(h.id)) == sk.id && ownSketch(back, *back.find(box)) == -1;
+    Feature second = h;  // two holes on the same sketch: it stays
+    second.id = back.nextId++;
+    back.features.push_back(second);
+    own = own && ownSketch(back, *back.find(h.id)) == -1;
+    report(own, "tool-hole-sketch", own ? "goes with its hole only" : "wrong sketch would go");
+}
+
 }  // namespace
 
 int checkTools() {
@@ -221,5 +285,6 @@ int checkTools() {
     holes();
     moves();
     centred();
+    dialogs();
     return s_failures;
 }

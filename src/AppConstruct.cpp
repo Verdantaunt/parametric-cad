@@ -94,13 +94,13 @@ bool App::conFilled(const Feature& f) const {
     return true;
 }
 
-// Takes away the planes and axes that were started and left empty (undo can bring one back).
+// Takes away the planes, axes and holes that were started and left empty (undo can bring one back).
 void App::dropEmptyConstruct() {
     for (int id : m_conEmpty) {
         const int at = m_doc.indexOf(id);
         if (at < 0 || (m_mode == Mode::EditFeature && m_featureId == id)) continue;
         const Feature& f = m_doc.features[at];
-        if (f.type != FeatureType::Construct || conFilled(f)) continue;
+        if (f.type == FeatureType::Hole ? f.sketchId >= 0 : f.type != FeatureType::Construct || conFilled(f)) continue;
         m_doc.features.erase(m_doc.features.begin() + at);
         if (m_rollback > at) m_rollback--;
         if (m_selectedFeature == id) m_selectedFeature = -1;
@@ -477,7 +477,7 @@ bool App::panelCon(Feature& f, const char* label, std::vector<std::string> optio
 // The dialog
 // ---------------------------------------------------------------------------
 // A selection: "Select", or how much is selected with a cross to let it go. The active one has a blue outline and takes the clicks.
-int App::panelPick(const char* label, bool filled, bool active, bool lost) {
+int App::panelPick(const char* label, bool filled, bool active, bool lost, const char* shown) {
     text(label, m_panelX, m_panelY + 5, 13, col::subtle);
     Rectangle r = {m_panelX + m_panelW - 140, m_panelY, 140, 24};
     m_panelY += 30;
@@ -487,7 +487,7 @@ int App::panelPick(const char* label, bool filled, bool active, bool lost) {
     DrawRectangleRec(r, active ? Fade(col::accent, 0.14f) : hover ? col::hover : col::field);
     DrawRectangleLinesEx(r, active ? 2.0f : 1.0f, lost ? col::error : active ? col::accent : col::border);
     icon(Icon::Select, {r.x + 6, r.y + 4, 16, 16}, col::text);
-    text(lost ? "Gone" : filled ? "1 selected" : "Select", r.x + 27, r.y + 5, 13, lost ? col::error : col::text);
+    text(lost ? "Gone" : filled ? shown ? ui::fit(shown, r.width - 54, 13).c_str() : "1 selected" : "Select", r.x + 27, r.y + 5, 13, lost ? col::error : col::text);
     if (filled) {
         if (onCross) DrawRectangleRec({cross.x + 2, cross.y + 2, cross.width - 4, cross.height - 4}, col::hover);
         text("x", cross.x + 9, cross.y + 4, 14, onCross ? col::text : col::subtle);

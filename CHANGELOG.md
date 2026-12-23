@@ -4,6 +4,22 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: Hole, Box and Move like in Fusion
+
+- **Hole** (`H`): click the face, and the hole is there, in red, before you say OK. Click one or two edges to measure from and type the
+  distances, or drag the white dot. Drag the arrow for the depth. The drawing in the window shows the hole cut in half, and you type
+  the sizes straight into it: diameter, depth, counterbore, countersink angle and drill point.
+  - It keeps its distance to those edges when the part gets another size.
+  - A hole with a depth has a pointed bottom like from a real drill (118°), or a flat one. Holes you made before stay as they are.
+  - *At a sketch circle* works as before. With a circle selected, `H` goes straight there.
+- **Box, Cylinder, Sphere, Torus and Tube** have their own window with the sizes that matter, and arrows on the part to drag. Put them on
+  the ground, a face or a construction plane. A box grows from its middle or from a corner. Taper, rounded edges and shell are under *More*.
+- **Move/Copy** (`M`): arrows shift, squares slide in a plane and rings turn, about all three axes at once. Click several bodies to
+  move them together. *Point to point* takes a corner to another corner. Turn around the middle of the body, the origin or a
+  point you click, and tick *Create copy* to leave the original where it is.
+- **`Tab` goes to the next number** in every tool's window, `Shift+Tab` to the one before.
+- **Undo while one of these windows is open** takes back the last step in it and leaves the window open. Cancel on a new box or other ready-made part removes it.
+
 ## Unreleased: fixes from a test on Windows
 
 - **Quick clicks and key presses always count.** A tap on the touchpad, or a click while the program was busy drawing, could

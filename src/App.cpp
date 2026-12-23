@@ -362,6 +362,7 @@ App::App(int argc, char** argv) {
 
 App::~App() {
     m_rgpu.reset();  // shaders and render targets go before the window does
+    dropBefore();
     for (PartMesh& p : m_parts)
         if (p.loaded) UnloadModel(p.model);
     for (DocTab& t : m_tabs)
@@ -1120,7 +1121,7 @@ void App::undo() {
     m_redo.push_back(m_doc);
     showVersion(m_undo.back());
     m_undo.pop_back();
-    if (m_mode == Mode::EditFeature || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
+    if ((m_mode == Mode::EditFeature && !toolStays()) || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
     m_selectedShape = -1;
     m_dirty = true;
     rebuild();
@@ -1133,7 +1134,7 @@ void App::redo() {
     m_undo.push_back(m_doc);
     showVersion(m_redo.back());
     m_redo.pop_back();
-    if (m_mode == Mode::EditFeature || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
+    if ((m_mode == Mode::EditFeature && !toolStays()) || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
     m_selectedShape = -1;
     m_dirty = true;
     rebuild();
@@ -1623,6 +1624,12 @@ void App::startFeature(FeatureType type) {
             if (closedCount == 1) sketchId = s->id;
         }
     }
+    if (type == FeatureType::Hole) {  // the circle that is picked, or else a place on the part
+        const Shape* circle = nullptr;
+        if (const Feature* s = m_doc.find(sketchId))
+            for (const Shape& sh : s->shapes) if (sh.id == shapeId && sh.type == ShapeType::Circle) circle = &sh;
+        if (!circle) { startHole(); return; }
+    }
     enterModel();
     m_newFeatureType = type;
     m_loftFirstSketch = m_loftFirstShape = -1;
@@ -1775,6 +1782,7 @@ void App::createFeature(int sketchId, int shapeId) {
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
     if (isSheetFeature(f.type)) setupSheetFeature(f);
     addFeature(f);
+    openTool(f.id);
     if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
     rebuild();
     beginEdit(true);
@@ -1785,6 +1793,7 @@ void App::createFeature(int sketchId, int shapeId) {
 }
 
 void App::focusMainField(const Feature& f) {
+    if (toolKind(f) != ToolKind::None) { focusTool(); return; }
     // Put the cursor in the main number so the user can just type.
     if (isSheetFeature(f.type)) { focusSheetField(f); return; }
     if (f.type == FeatureType::Move || (f.type == FeatureType::Import && !f.parts.empty())) {
@@ -1933,7 +1942,9 @@ void App::startMove() {
     f.angle = 0;
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = bodies.empty() ? currentBody() : bodies[0];
     if (bodies.size() > 1) f.moveBodies = bodies;
+    f.pivotKind = 1;  // turns around its own middle
     addFeature(f);
+    openTool(f.id);
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2322,6 +2333,7 @@ void App::editFeature(int id) {
     if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
     if (f->type == FeatureType::Construct) openConstruct(id);
     enterModel();
+    openTool(id);
     beginEdit(false);
     m_featureId       = id;
     m_selectedFeature = id;
@@ -2342,9 +2354,10 @@ void App::finishFeature(bool keep) {
     if (m_motionOnly >= 0) { m_motionPlaying = false; m_motionOnly = -1; m_jointValues.clear(); }  // the joint dialog's Play ends with the dialog
     bool known = m_mode == Mode::EditFeature && m_editBase >= 0 && m_editBase < (int)m_undo.size();
     bool unchanged = keep && known && !m_featureIsNew && sameDocument(m_doc, m_undo[m_editBase]);
-    // Nothing was picked for a new plane or axis: there is none to keep. Whoever closes the dialog may still use the feature list
+    // Nothing was picked for a new plane, axis or hole: there is none to keep. Whoever closes the dialog may still use the feature list
     // as it is, so it goes at the start of the next frame.
-    const bool nothing = keep && known && m_featureIsNew && editingConstruct() && !conFilled(*m_doc.find(m_featureId));
+    const Feature* open = m_doc.find(m_featureId);
+    const bool nothing = keep && known && m_featureIsNew && open && (editingConstruct() ? !conFilled(*open) : open->type == FeatureType::Hole && open->sketchId < 0);
     if (nothing) m_conEmpty.insert(m_featureId);
     if (known && (!keep || unchanged || nothing)) {  // as if the dialog was never opened
         if (!keep) showVersion(m_undo[m_editBase]);
@@ -2403,7 +2416,11 @@ void App::deleteFeature(int id) {
     if (const Component* c = next.component(id); c && c->inserted) {  // with its joints, names and colours
         deleteComponent(next, id);
         idx = -1;
-    } else next.features.erase(next.features.begin() + idx);
+    } else {
+        const int own = ownSketch(next, next.features[idx]);
+        next.features.erase(next.features.begin() + idx);
+        if (int at = next.indexOf(own); own >= 0 && at >= 0) next.features.erase(next.features.begin() + at);
+    }
     if (isSketch) {
         // Features built from this sketch can't exist without it.
         for (size_t i = 0; i < next.features.size();)
@@ -3504,6 +3521,8 @@ void App::addPrimitive(int kind) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     enterModel();
     beginChange();
+    const bool dirty = m_wasDirty;
+    std::vector<Document> redo = std::move(m_oldRedo);
     int at = (m_rollback >= 0 && m_rollback < (int)m_doc.features.size()) ? m_rollback : -1;
     size_t before = m_doc.features.size();
     int id = addPrimitiveFeatures(m_doc, kind, currentBody(), at);
@@ -3511,17 +3530,22 @@ void App::addPrimitive(int kind) {
     rebuild();
     if (!m_build.empty && (int)m_doc.features.size() <= 5) fitView();
     editFeature(id);
-    static const char* tips[] = {"Box added: set its height here. Width and depth: double-click its sketch in the timeline",
-                                 "Cylinder added: set its height here. Diameter: double-click its sketch in the timeline",
-                                 "Sphere added. Its size: double-click its sketch in the timeline",
-                                 "Torus added. Ring and tube size: double-click its sketch in the timeline",
+    if (m_mode == Mode::EditFeature) {  // adding it and its dialog are one step: Cancel takes it away again
+        m_undo.pop_back();
+        m_editBase--;
+        m_editDirty    = dirty;
+        m_editRedo     = std::move(redo);
+        m_featureIsNew = true;
+        m_dirty        = true;
+    }
+    static const char* tips[] = {"", "", "", "",  // their dialogs say it all
                                  "M5 x 16 bolt added, with a printable thread. Length: double-click Shaft in the timeline",
                                  "M5 nut added, with a printable thread (0.2 mm play, change it in the thread)",
                                  "Box with lid added. Change box_w, box_d, box_h, box_wall and box_play in Parameters to resize it",
                                  "Hinge added: print it flat in one go, then snap it loose. Change hinge_l, hinge_w and hinge_play in Parameters",
-                                 "Tube added: set its height and wall here. Diameter: double-click its sketch in the timeline",
+                                 "",
                                  "Snap-fit hook added. Change snap_l, snap_t, snap_catch and snap_w in Parameters; print it lying on its side for strength"};
-    message(tips[kind]);
+    if (tips[kind][0]) message(tips[kind]);
 }
 
 void App::transformSelected(bool scale) {
@@ -3648,6 +3672,7 @@ void App::updateHover() {
         m_hoverFace = -1;
         if (editingFlange()) { sheetHover(); break; }
         if (editingConstruct()) { conUpdateHover(); break; }
+        if (toolOpen() != ToolKind::None) { toolHover(); break; }
         if (int type = conWanted(); type >= 0) { m_hoverCon = pickConstruct(1 << type, false); break; }
         if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
         if (pickingFace()) {
@@ -3873,6 +3898,7 @@ void App::handleViewportClick() {
     case Mode::EditFeature: {
         if (editingFlange()) { sheetClick(); break; }
         if (editingConstruct()) { conClick(); break; }
+        if (toolOpen() != ToolKind::None) { toolClick(); break; }
         if (conWanted() >= 0) { if (m_hoverCon >= 0) conUse(m_hoverCon); break; }
         if (m_loftAdding) {
             Feature* f = m_doc.find(m_featureId);
@@ -4283,8 +4309,8 @@ void App::frame() {
     updateRuleHover();
     updateRuleEdit();
     // Dragging the extrude arrow
-    bool onArrow = false;
-    if (m_mode == Mode::EditFeature) {
+    bool onArrow = updateToolDrag(inView);
+    if (m_mode == Mode::EditFeature && toolOpen() == ToolKind::None) {
         Vector2 tip, handle, dir;
         float ppm;
         bool shown = dragArrow(tip, handle, dir, ppm);

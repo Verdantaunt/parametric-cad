@@ -66,7 +66,7 @@ Change any number later and everything after it rebuilds.
 | Sketch mirror | `Shift+I` (in a sketch) | Select a shape, press Shift+I, click a straight line or an axis: a mirrored copy appears on the other side. |
 | Sketch pattern | ribbon | Select a shape, press Pattern, set count and step (row) or count and angle (circle around the origin), then Apply. |
 | Dimension | `D` | Click a point, then a point on another shape: that shape stays at the typed X/Y distance from the first (or from the origin). |
-| Move | ribbon, MODIFY | Shift and turn the whole part. **Drop onto the ground** puts its lowest point at height 0 for printing. |
+| Move/Copy | `M` | Shift and turn bodies with arrows and rings, from one point to another, or as a copy. **Drop onto the ground** puts its lowest point at height 0 for printing. |
 | Colour | ribbon, INSPECT | Pick a colour for the part (saved in the file, and in 3MF exports). |
 | Bodies | panel: Body | An extrude, revolve, loft or sweep can start a **New body** instead of joining. Later features pick which body they change; cuts can hit **All bodies**. Hide bodies with the eye in the browser, click one to pick it for Colour. |
 | Combine | ribbon, MODIFY | Join, cut or intersect one body with another, and keep or use up the tool body. |
@@ -102,7 +102,7 @@ Blue lines can still move, white (dark in the light theme) ones are fully decide
 | Fillet / Chamfer / Shell | ribbon, MODIFY | With nothing selected, Fillet/Chamfer lets you click any straight edge of the part (inside or outside) and type a radius, and Shell hollows the whole part (click faces to leave them open). With an extrude selected, rounds or bevels its end/start edges, or hollows it out with a wall thickness (open or closed). The extrude dialog also has **Taper** (draft angle). |
 | Loft | ribbon, CREATE | Click one shape, then a shape in another sketch: makes a smooth skin between them (square base to round top, and so on). To get a sketch above another one, set **Plane offset** in the sketch dialog. |
 | Sweep | ribbon, CREATE | Click a closed shape, then a path (line, arcs, outline) in another sketch: the shape slides along it. Pipes, handles, rails. |
-| Hole | `H` | Sketch a circle where the hole goes, press `H`, click the circle. Through or to a depth; simple, counterbore or countersink. |
+| Hole | `H` | Click the face, then one or two edges to measure from, and type the distances. Or click a sketch circle. Through or to a depth; simple, counterbore or countersink; sizes for common screws. |
 | Pattern | `Shift+A` | Copies the whole part, or only the feature selected in the timeline, in a line (count + spacing) or in a circle around X/Y/Z. Works for cuts too: a ring of holes is one hole + a pattern. |
 | Mirror | `Shift+I` | Mirrors the whole part (or the feature selected in the timeline) across the Top, Front or Right plane, or across a construction plane. |
 | Construction planes, axes, points | ribbon, CONSTRUCT | Click what the plane or axis should come from (a face, an edge, a hole, corners), type a distance or angle, OK. It follows the part when that changes. Sketch on a plane, mirror or split the part there, or turn a revolve or pattern round an axis. |

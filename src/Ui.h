@@ -109,6 +109,7 @@ enum class Icon {
     Rect3, Circle2, ArcCentre, Collinear,
     InsertStep, ExportStep,
     ConOffset, ConAngle, ConTangent, ConMid, ConThree, ConCylinder, ConTwoPoints, ConEdge, ConVertex, ConCentre,
+    HoleSimple, HoleBore, HoleSink, TipFlat, TipAngled, MoveAlong, MoveTurn, MovePoints,
 };
 
 // Draw an icon inside r (square works best).

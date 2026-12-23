@@ -343,24 +343,28 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
 // ---------------------------------------------------------------------------
 // Hole: a drilled hole at a sketch circle, optionally with a counterbore or countersink.
 // ---------------------------------------------------------------------------
+// The line of an edge on the plane of a hole: a point on it, and the way into the face.
+bool holeEdge(const EdgeRef& e, const SketchPlane& p, Vector2& on, Vector2& in) {
+    on = p.to2D(e.a);
+    Vector2 d = Vector2Subtract(p.to2D(e.b), on);
+    if (Vector2Length(d) < 0.02f * Vector3Distance(e.a, e.b) || Vector2Length(d) < 1e-6f) return false;  // it stands straight up
+    d = Vector2Normalize(d);
+    // The face beside the hole's own one tells which side the material is on: it looks away from it, or (at the
+    // foot of a wall) along the free part of the face.
+    const bool first = Vector3DotProduct(e.n1, p.n) >= Vector3DotProduct(e.n2, p.n);
+    Vector3 beside = first ? e.n2 : e.n1;
+    Vector2 out = {Vector3DotProduct(beside, p.u), Vector3DotProduct(beside, p.v)};
+    in = {-d.y, d.x};
+    if ((Vector2DotProduct(in, out) > 0) != e.concave) in = Vector2Negate(in);
+    return true;
+}
+
 // Where the middle of a hole goes: `at`, moved so it lies off1 / off2 from the edges (one or two of them), into the face.
 static bool holeFromEdges(const std::vector<EdgeRef>& edges, const float off[2], const SketchPlane& p, Vector2& at, std::string& error) {
     struct Line { Vector2 on, in; } lines[2];
     const size_t count = std::min<size_t>(edges.size(), 2);
-    for (size_t k = 0; k < count; k++) {
-        const EdgeRef& e = edges[k];
-        Vector2 a = p.to2D(e.a), d = Vector2Subtract(p.to2D(e.b), a);
-        if (Vector2Length(d) < 0.02f * Vector3Distance(e.a, e.b)) { error = "Edge " + std::to_string(k + 1) + " stands straight up from the face: pick one that runs along it"; return false; }
-        d = Vector2Normalize(d);
-        // The face beside the hole's own one tells which side the material is on: it looks away from it, or (at the
-        // foot of a wall) along the free part of the face.
-        const bool first = Vector3DotProduct(e.n1, p.n) >= Vector3DotProduct(e.n2, p.n);
-        Vector3 beside = first ? e.n2 : e.n1;
-        Vector2 out = {Vector3DotProduct(beside, p.u), Vector3DotProduct(beside, p.v)};
-        Vector2 in = {-d.y, d.x};
-        if ((Vector2DotProduct(in, out) > 0) != e.concave) in = Vector2Negate(in);
-        lines[k] = {a, in};
-    }
+    for (size_t k = 0; k < count; k++)
+        if (!holeEdge(edges[k], p, lines[k].on, lines[k].in)) { error = "Edge " + std::to_string(k + 1) + " stands straight up from the face: pick one that runs along it"; return false; }
     auto miss = [&](int k) { return off[k] - Vector2DotProduct(Vector2Subtract(at, lines[k].on), lines[k].in); };
     if (count == 1) at = Vector2Add(at, Vector2Scale(lines[0].in, miss(0)));
     if (count == 2) {
