@@ -53,7 +53,6 @@ struct Theme {
     const char* name        = "Light";
     bool        dark        = false;
     bool        floatingBrowser = true;   // browser as a card over the 3D view instead of a docked column
-    bool        colorIcons  = true;       // two-tone icons with coloured fills
     bool        navBar      = true;       // floating view toolbar at the bottom of the 3D view
 };
 inline Theme theme;
@@ -87,9 +86,6 @@ void bevel(Rectangle r, bool sunken);
 // Flat title bar with a caption.
 void titleBar(Rectangle r, const std::string& title);
 
-// Fill colour for the coloured parts of an icon (by tool family).
-Color iconTint(int which);
-
 enum class Icon {
     New, Open, Save, Export, Undo, Redo,
     Sketch, Extrude, Revolve, Pattern, Mirror, Measure, Fit, Home,
@@ -101,21 +97,22 @@ enum class Icon {
     Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, XRay, Ortho, Settings, History,
     Drawing, Dimension, Hinge, Play,
     Sheet, Flange, Bend, Unfold,
-    Coincident, Tangent, Parallel, Perpendicular, HorizVert, Equal, Concentric, Midpoint, Symmetric, Fix, Search, Stress, Render, Material,
+    Coincident, Tangent, Parallel, Perpendicular, HorizVert, Equal, Concentric, Midpoint, Symmetric, Fix, Search, Stress, Render,
     Data, ProjectFolder, NewModel, NewProject, NewNote, Note, Clip, List, Sort, Star, Bin, Computer, Check, Bullets, Restore, Rename, Copy, Docs,
     AddPicture, AddModel, AddDrawing, OpenOutside,
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
     Component, MakeComponent, Lock, Unlock, Collide,
-    Rect3, Circle2, ArcCentre, Collinear,
+    Rect3, Circle2, ArcCentre, Collinear, SketchFillet,
     InsertStep, ExportStep,
     ConOffset, ConAngle, ConTangent, ConMid, ConThree, ConCylinder, ConTwoPoints, ConEdge, ConVertex, ConCentre,
     HoleSimple, HoleBore, HoleSink, TipFlat, TipAngled, MoveAlong, MoveTurn, MovePoints,
+    Import,
 };
 
-// Draw an icon inside r (square works best).
+// Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.
+// A new icon: a name here and a drawing in scripts/icons/draw.py, then run scripts/icons/build.py.
 void icon(Icon which, Rectangle r, Color c);
 void hoverOutline(Rectangle r, bool usable = true);  // round the icon button under the mouse: blue, or grey when it can't be used
-// The filled icons (UiIcons.cpp). Returns false for icons that only exist as line drawings.
-bool filledIcon(Icon which, Rectangle r, Color ink);
+void unloadIcons();                                  // frees the painted icons (they come back when needed)
 
 }  // namespace ui

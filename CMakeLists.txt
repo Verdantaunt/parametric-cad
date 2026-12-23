@@ -101,6 +101,7 @@ add_executable(ParametricCAD
     src/AppFiles.cpp
     src/Ui.cpp
     src/UiIcons.cpp
+    src/IconData.cpp
     src/TextOutline.cpp
     src/Expr.cpp
     src/VersionStore.cpp

@@ -4,6 +4,35 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: new icons
+
+Every icon in the program is drawn again, in one style: light grey parts, light blue where the tool does something, and
+no black edges.
+
+- **All of them look like they belong together.** Parts are seen from the same side with the same light. In sketches the
+  lines are thin and white with blue points, and the rules on CONSTRAIN are red, so you see at once what draws and what sets a rule.
+- **Sharp at every size.** Icons are painted at exactly the size they have on your screen, also at 150 % and in the small menus.
+- **The light theme has its own colours**, darker, so the icons don't fade into the background.
+- *Cut* and *Sketch fillet* have icons of their own that show what they do.
+
+## Unreleased: one Import button
+
+- **Import** (`Ctrl+I`) is one button for every file the program can read. It has its own **INSERT** group on the SOLID tab, and is there
+  while you sketch too. The kind of file decides what happens:
+  - **STL, OBJ and STEP** become bodies in the design.
+  - **SVG and DXF** become a sketch. You no longer have to open one first: click the plane or face the drawing should lie on.
+  - **A design (.pcad)** comes in as a linked component.
+- Dropping a file on the open design does the same.
+- The old entries for mesh, STEP and SVG files at the bottom of CREATE and on the MAKE tab are gone. *Insert one of my designs*,
+  *Lithophane*, *Canvas* and *Trace a picture* moved to the INSERT list.
+
+## Unreleased: view cube
+
+- **The names on the view cube are painted on its sides**, so TOP, FRONT and the others turn and lean with the cube.
+- **Click its edges and corners** as well as its sides to look from there, or **drag the cube** to turn the view. The view now turns
+  softly to the new side instead of jumping.
+- **TOP and BOTTOM show the part square on the screen.** It used to stay at the angle you had.
+
 ## Unreleased: the program's files in their own folder
 
 - **No more loose files next to the program.** Settings, theme, UI size, the recent list and autosave copies were put wherever the

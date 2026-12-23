@@ -1,6 +1,8 @@
 #include "OrbitCamera.h"
 #include "raymath.h"   // Vector3 maths helpers (add, scale, cross product...)
 
+const float kSteepest = 89.95f;  // straight down as far as the eye can tell, but "up" still has a direction
+
 OrbitCamera::OrbitCamera() {
     m_camera.up         = {0.0f, 1.0f, 0.0f};  // Y points up
     m_camera.fovy       = 45.0f;               // field of view in degrees
@@ -18,7 +20,7 @@ void OrbitCamera::update() {
         m_yaw   -= mouseDelta.x * sensitivity;
         m_pitch += mouseDelta.y * sensitivity;
         // Stop at straight up/down, otherwise the view flips over.
-        m_pitch = Clamp(m_pitch, -89.0f, 89.0f);
+        m_pitch = Clamp(m_pitch, -kSteepest, kSteepest);
     }
 
     // Pan: middle mouse button
@@ -72,7 +74,7 @@ void OrbitCamera::recalculatePosition() {
 void OrbitCamera::setView(Vector3 target, float yawDeg, float pitchDeg, float distance) {
     m_target   = target;
     m_yaw      = yawDeg;
-    m_pitch    = Clamp(pitchDeg, -89.0f, 89.0f);
+    m_pitch    = Clamp(pitchDeg, -kSteepest, kSteepest);
     m_distance = Clamp(distance, 5.0f, 5000.0f);
     recalculatePosition();
 }
