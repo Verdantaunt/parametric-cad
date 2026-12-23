@@ -6,8 +6,8 @@ so **add a section here before releasing a new version**.
 
 ## Unreleased: everyday parts without the annoyances
 
-Four ordinary parts were built from nothing to a finished STL with the mouse and keyboard, the way you do it in Fusion: a sign holder
-with screw holes, a box with a lid, a bracket with ribs, and all of them again with a size changed afterwards. What got in the way is fixed.
+Three ordinary parts were built from nothing to a finished STL with the mouse and keyboard, the way you do it in Fusion: a sign holder
+with screw holes, a box with a lid and a bracket with ribs. The first two also got a new size afterwards. What got in the way is fixed.
 
 - **Sketches hold on to the part.** Draw onto an edge or a corner of the part, and what you drew follows when the part changes size.
   Before, a wall drawn along the back of a plate was left behind when the plate got deeper. **Project** (P) now takes single edges as
