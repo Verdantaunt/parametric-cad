@@ -860,7 +860,7 @@ bool App::renderPng(const std::string& path, int W, int H, int samples) {
 void App::exportRender(const std::string& given) {
     if (given.empty() && missingSteps([this] { exportRender(""); })) return;
     if (m_build.empty) { message("Nothing to render yet"); return; }
-    std::string path = given.empty() ? saveFileDialog("PNG picture", "png", "render.png") : given;
+    std::string path = given.empty() ? askExportFile("PNG picture", "png", "render.png") : given;
     if (path.empty()) return;
     m_renderPending = path;
     m_renderPendingFrame = m_frame + 2;  // one frame shows "Rendering...", then the work

@@ -169,7 +169,7 @@ void App::exportFlatDxf(const std::string& given) {
     std::string err;
     if (!sheet::layout(m_doc, id, L, err)) { message(err); return; }
     const Feature* s = m_doc.find(id);
-    std::string path = given.empty() ? saveFileDialog("DXF drawing", "dxf", (s ? s->name : std::string("sheet")) + "_flat.dxf") : given;
+    std::string path = given.empty() ? askExportFile("DXF drawing", "dxf", (s ? s->name : std::string("sheet")) + "_flat.dxf") : given;
     if (path.empty()) return;
     std::ofstream out(path, std::ios::binary);
     if (!out) { message("Could not write " + path); return; }

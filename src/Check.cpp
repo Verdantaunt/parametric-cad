@@ -1,4 +1,6 @@
 #include "Check.h"
+#include "AppFiles.h"
+#include "FileDialog.h"
 #include "Components.h"
 #include "Library.h"
 #include "Note.h"
@@ -3012,6 +3014,65 @@ int checkSheetMetal() {
     return fails;
 }
 
+// The program's own files move out of the folder the exe is in (often Downloads), and nobody else's do.
+int checkOwnFiles() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    std::error_code ec;
+    fs::path dir = fs::temp_directory_path(ec) / fs::u8path("pcad-own-files \xC3\xA6\xC3\xB8");  // æø, as in a user name
+    fs::remove_all(dir, ec);
+    auto put = [&](const char* folder, const char* name, const std::string& text) { lib::writeFile((dir / folder / name).u8string(), text); };
+    auto get = [&](const char* folder, const char* name) {
+        std::string s;
+        return lib::readFile((dir / folder / name).u8string(), s) ? s : std::string("(none)");
+    };
+    std::string from = (dir / "old").u8string(), to = (dir / "new").u8string();
+    const std::string design = saveDocument(makeDemo(1)), dead = "C:/a/Box.pcad\n999999999 1\n";
+
+    // what an older version left behind
+    put("old", "settings.txt", "autosave 2\ngrid 1\norbit 1.5\n");
+    put("old", "theme.txt", "1\n");
+    put("old", "uisize.txt", "125\n");
+    put("old", "recent.txt", "C:/a/Box.pcad\nC:/b/Lid 2.PCAD\n");
+    put("old", "autosave.pcad", design);
+    put("old", "autosave-name.txt", dead);
+    put("old", "autosave-2.pcad", design + " ");
+    put("old", "autosave-2-name.txt", "\n" + runningMark() + "x\n");
+    put("old", "skiltgreie.stl", "solid");
+    put("new", "autosave.pcad", "unsaved work of this version");
+    files::moveOwnFiles(from, to);
+    want(get("new", "settings.txt") == "autosave 2\ngrid 1\norbit 1.5\n" && get("new", "theme.txt") == "1\n" && get("new", "uisize.txt") == "125\n", "settings moved");
+    want(get("new", "recent.txt").find("Lid 2") != std::string::npos, "recent list moved");
+    want(get("new", "autosave.pcad") == "unsaved work of this version", "an autosave there already is kept");
+    want(get("new", "autosave-2.pcad") == design && get("new", "autosave-2-name.txt") == dead, "autosave moved with its name");
+    want(get("new", "autosave-3.pcad") == design + " ", "second autosave moved");
+    int left = 0;
+    for (auto it = fs::directory_iterator(dir / "old", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) left++;
+    want(left == 1 && get("old", "skiltgreie.stl") == "solid", "only the export is left: " + std::to_string(left));
+
+    // other people's files with the same names stay, and settings here already win
+    put("old", "settings.txt", "volume=11\n");
+    put("old", "recent.txt", "milk\nbread\n");
+    put("old", "theme.txt", "dark\n");
+    put("old", "github-token.txt", "my notes\n");
+    put("old", "autosave.pcad", "something else");
+    put("old", "uisize.txt", "200\n");
+    files::moveOwnFiles(from, to);
+    want(get("old", "settings.txt") == "volume=11\n" && get("old", "recent.txt") == "milk\nbread\n" && get("old", "theme.txt") == "dark\n" &&
+         get("old", "github-token.txt") == "my notes\n" && get("old", "autosave.pcad") == "something else", "other files stay");
+    want(get("new", "uisize.txt") == "125\n" && get("old", "uisize.txt") == "(none)", "the newer setting wins");
+    want(files::moveOwnFiles(to, to) == 0 && get("new", "theme.txt") == "1\n", "same folder: nothing happens");
+
+    // suggested file names
+    std::string s = files::suggest(to, "Lid 1/2: a?.stl");
+    want(fs::u8path(s).filename().u8string() == "Lid 1_2_ a_.stl" && lib::samePath(fs::u8path(s).parent_path().u8string(), to), "suggested name " + s);
+    fs::remove_all(dir, ec);
+    std::printf("%s own-files\n", bad.empty() ? "ok  " : "FAIL");
+    for (const std::string& b : bad) std::printf("       - %s\n", b.c_str());
+    return bad.empty() ? 0 : 1;
+}
+
 int runCheck(int argc, char** argv) {
     bool check = false, update = false;
     std::string expectedPath = "tests/expected.txt";
@@ -3097,6 +3158,7 @@ int runCheck(int argc, char** argv) {
         out << newExpected.str();
         std::printf("wrote %s\n", expectedPath.c_str());
     }
+    failures += checkOwnFiles();
     failures += checkJointFollows();
     failures += checkFaceRefs();
     failures += checkStress();

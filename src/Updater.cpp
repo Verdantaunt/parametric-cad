@@ -1,4 +1,6 @@
 #include "Updater.h"
+#include "AppFiles.h"
+#include "Library.h"
 
 #include <nlohmann/json.hpp>
 
@@ -6,11 +8,9 @@
 #include <cctype>
 #include <cstdio>
 #include <fstream>
+#include <sstream>
 #include <thread>
 #include <vector>
-
-// raylib's, declared here because raylib.h and windows.h can't be included together
-extern "C" const char* GetApplicationDirectory(void);
 
 #ifndef PCAD_VERSION
 #define PCAD_VERSION "dev"
@@ -159,12 +159,12 @@ void Updater::fake(State s, const std::string& tag, const std::string& notes) {
     sh.state = (int)s;
 }
 
-static std::string tokenPath() { return std::string(GetApplicationDirectory()) + "github-token.txt"; }
+static std::string tokenPath() { return files::path("github-token.txt"); }
 
 void Updater::loadToken() {
-    std::ifstream in(tokenPath());
-    std::string t;
-    in >> t;
+    std::string all, t;
+    lib::readFile(tokenPath(), all);
+    std::istringstream(all) >> t;
     m_token = t;
 }
 
@@ -173,10 +173,7 @@ void Updater::setToken(const std::string& t) {
     for (char c : t) if (!std::isspace((unsigned char)c)) clean += c;
     m_token = clean;
     if (clean.empty()) std::remove(tokenPath().c_str());
-    else {
-        std::ofstream out(tokenPath());
-        out << clean << "\n";
-    }
+    else lib::writeFile(tokenPath(), clean + "\n");
 }
 
 }  // namespace upd

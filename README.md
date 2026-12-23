@@ -40,8 +40,18 @@ Keep `ParametricCAD.exe` in a folder you can write to (Documents, Desktop, your 
 5. **Generate token** and copy it (`github_pat_...`).
 6. In the program: Settings > Updates > **Paste token**.
 
-The token is saved in `github-token.txt` next to the exe and only sent to `api.github.com`. It can only read this
+The token is saved in `github-token.txt` in the program's own folder (see below) and only sent to `api.github.com`. It can only read this
 repository. **Remove token** deletes it; if the repo becomes public, no token is needed at all.
+
+### Where things are kept
+
+| What | Where |
+| --- | --- |
+| Your models and projects | `Documents\ParametricCAD` ([docs/library.md](docs/library.md)) |
+| STL, 3MF, STEP, PDF and pictures you export | You choose. It suggests the folder the model is in, and remembers it if you pick another. |
+| Settings, autosave copies, the recent list | `%LOCALAPPDATA%\ParametricCAD` (Settings > Files > **Open the folder**) |
+
+Up to v1.23.0 the last kind was next to the exe. A newer version moves those files the first time it starts.
 
 ## How to use it
 

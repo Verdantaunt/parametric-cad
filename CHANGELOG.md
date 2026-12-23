@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: the program's files in their own folder
+
+- **No more loose files next to the program.** Settings, theme, UI size, the recent list and autosave copies were put wherever the
+  exe was, often in Downloads. They are now in `%LOCALAPPDATA%\ParametricCAD`, and *Settings > Files > Open the folder* shows them.
+  Files from an older version are moved the first time you start this one: your settings stay, and so does unsaved work.
+- **Exports go with the model.** STL, 3MF, STEP, DXF, PDF, pictures and stress reports are suggested in the folder the model is in
+  (`Documents\ParametricCAD` if it isn't saved yet). Pick another folder and that is the suggestion from then on.
+
 ## v1.23.0
 
 Holes, boxes and moving parts now work like in Fusion, with arrows to drag and numbers to type right where you work. New construction
