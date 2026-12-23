@@ -102,6 +102,7 @@ struct FaceName {
     int         source = -1;   // the feature that shaped it: another one for the copies of a pattern or mirror
     std::string role;          // which of its faces: an end, or the sketch line the wall stands on
     bool operator==(const FaceName& o) const { return feature == o.feature && source == o.source && role == o.role; }
+    bool operator!=(const FaceName& o) const { return !(*this == o); }
     bool operator<(const FaceName& o) const { return feature != o.feature ? feature < o.feature : source != o.source ? source < o.source : role < o.role; }
 };
 
@@ -196,7 +197,8 @@ struct JointSnap {
 enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, Sweep, EdgeFillet, BodyShell, Move, Thread, Combine, Joint, Import, Split, Scale, LayFlat, PressPull, Coil, Rib,
                          SheetMetal, Flange, Bend,  // sheet metal (src/SheetMetal.cpp)
                          Construct,                 // a construction plane, axis or point (src/Construct.cpp)
-                         Remove };                  // takes bodies away from here on (Delete on a body)
+                         Remove,                    // takes bodies away from here on (Delete on a body)
+                         DeleteFace, Draft, Thicken };  // on picked faces, curved ones too (src/FaceEdit.cpp)
 
 // The construction tools. The numbers are saved in files: new ones go at the end of their own kind's numbers.
 enum class ConKind { OffsetPlane, AnglePlane, TangentPlane, MidPlane, PointsPlane, CylinderAxis, PointsAxis, EdgeAxis, VertexPoint, CentrePoint };
@@ -250,6 +252,14 @@ struct Feature {
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
+    // Extrude: how far. 0 `distance`, 1 through everything, 2 to the face in edges[0]. For 1 and 2 only the sign of
+    // `distance` counts: which way. twoSides: the other way too, `distance2` (or through everything).
+    int   extent     = 0;
+    bool  twoSides   = false;
+    float distance2  = 10.0f;
+    float startOffset = 0;    // starts this far from the sketch, along its normal
+    bool  spanSet = false;    // where it starts and ends, from the sketch, while building (not saved)
+    float spanStart = 0, spanEnd = 0;
     // Extrude finishing
     float taper     = 0.0f;   // draft angle in degrees (positive narrows toward the end)
     float twist     = 0.0f;   // extrude: turn the shape this many degrees from start to end, around its middle
@@ -400,6 +410,9 @@ struct Feature {
     int   conId = -1, conId2 = -1;
     SketchPlane con, con2;  // where those are, while building (not saved)
 };
+// Features that change picked faces of a body: edges[...] holds a point and the normal of each of them. (Draft: the
+// first one is the face that stays. Thicken: the faces are on body `sourceId`.)
+inline bool isFaceFeature(FeatureType t) { return t == FeatureType::PressPull || t == FeatureType::DeleteFace || t == FeatureType::Draft || t == FeatureType::Thicken; }
 inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal || t == FeatureType::Flange || t == FeatureType::Bend; }
 
 // A named number the user can use in any field, like "wall = 2" or "width = 40 + wall * 2".

@@ -48,7 +48,7 @@ bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm)
     }
     Vector3 a, b;
     float side = 1;
-    if (f->type == FeatureType::PressPull && !f->edges.empty()) {  // from the picked face
+    if ((f->type == FeatureType::PressPull || f->type == FeatureType::Thicken) && !f->edges.empty()) {  // from the picked face
         Vector3 n = Vector3Normalize(f->edges[0].n1);
         a = Vector3Add(f->edges[0].a, Vector3Scale(n, f->distance));
         b = Vector3Add(a, n);
@@ -60,7 +60,7 @@ bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm)
         a = Vector3Scale(Vector3Add(c[0], c[2]), 0.5f);
         b = Vector3Add(a, g->plane.n);
         side = f->distance >= 0 ? 1.0f : -1.0f;
-    } else if (f->type == FeatureType::Extrude) {
+    } else if (f->type == FeatureType::Extrude && !f->extent) {
         const Feature* sk = m_doc.find(f->sketchId);
         if (!sk) return false;
         Polygon2 outer;
@@ -71,8 +71,8 @@ bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm)
         c = Vector2Scale(c, 1.0f / outer.size());
         float d = f->symmetric ? std::fabs(f->distance) : f->distance;
         float grow = f->symmetric && f->distance < 0 ? -1.0f : 1.0f;
-        a = sk->plane.to3D(c, d);
-        b = sk->plane.to3D(c, d + grow);
+        a = sk->plane.to3D(c, f->startOffset + d);
+        b = sk->plane.to3D(c, f->startOffset + d + grow);
         side = d >= 0 ? 1.0f : -1.0f;  // the arrow points the way the extrude grows (towards the far end)
     } else {
         return false;
@@ -122,7 +122,7 @@ void App::drawArrow() {
         // a dimension line from where it starts to where it ends
         float d = f->symmetric ? std::fabs(value) : value;
         Vector2 from = Vector2Subtract(tip, Vector2Scale(dir, d * ppm));
-        if (f->type == FeatureType::PressPull) from = ui::toScreen(f->edges[0].a, cam);
+        if (isFaceFeature(f->type)) from = ui::toScreen(f->edges[0].a, cam);
         if (Vector2Distance(from, tip) > 4) {
             Vector2 n = {-dir.y, dir.x};
             DrawLineEx(from, tip, 1.0f, col::text);
@@ -143,7 +143,8 @@ void App::drawArrow() {
     bool focused = m_focusField == 1;  // field 1 is this number in the dialog too: what is typed shows in both
     std::string shown = focused ? m_fieldBuf : fmt(value);
     box.width = std::max(box.width, textWidth(shown, 14) + 46);
-    valueBox(box, shown, "mm", focused, m_fieldFresh);
+    const bool unit = std::none_of(shown.begin(), shown.end(), [](unsigned char c) { return std::isalpha(c) || c == '"'; });  // ("2 cm" says it itself)
+    valueBox(box, shown, unit ? "mm" : "", focused, m_fieldFresh);
 }
 
 // ---------------------------------------------------------------------------

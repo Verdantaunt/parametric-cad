@@ -7,7 +7,7 @@
 | File | Becomes |
 | --- | --- |
 | STL, OBJ | A body. It has to be closed (watertight). You can cut, join and fillet it. |
-| STEP | A body for each solid, with name, colour and place |
+| STEP | A body for each solid, with name, colour and place. A body has one colour in here, so it gets the one that covers most of it |
 | SVG, DXF | A sketch. Click where it should lie. |
 | .pcad | A linked [component](Bodies-and-components.md) |
 | PNG, JPG | Use **Canvas**, **Trace a picture** or **Lithophane** in the INSERT list |

@@ -21,13 +21,19 @@ Most of these have an **Operation**:
 - With several bodies, **Join** and **Cut** work on the one you drew on. A hidden body is never chosen for you.
 - **New body** starts a separate part. See [Bodies and components](Bodies-and-components.md).
 
-If a cut seems to do nothing, it is probably going the wrong way. Press **Flip direction**.
+The program picks one for you while you work: what stands free becomes a **New body**, what touches the part **joins** it, and what goes into the part **cuts**. So a circle on top of a box with `-8` as the distance is a pocket straight away. Choose another one, and it stays the way you said.
+
+You can also press `E` and click a **flat face** of the part instead of a sketch. That pulls the face out, the same as *Press pull*.
+
+If a cut seems to do nothing, press **Flip direction**.
 
 ## What an extrude can do
 
 | Setting | Does |
 | --- | --- |
-| Side | One way or both ways from the sketch |
+| Extent | How far: a distance, to a face you click, or through the whole part |
+| Direction | One side, two sides with a distance each, or the same both ways |
+| Start offset | Starts this far from the sketch |
 | Taper | Leans the sides, in degrees |
 | Twist | Turns the shape on its way up |
 | End size | Makes the far end bigger or smaller, in % |
@@ -37,6 +43,14 @@ If a cut seems to do nothing, it is probably going the wrong way. Press **Flip d
 | Shell | Hollow, with the wall you choose |
 
 You can extrude an **open line** too. It becomes a thin wall.
+
+### Up to a face, or through everything
+
+![A post that goes as high as the ring beside it](images/extrude-to-face.png)
+
+Set **Extent** to **To a face** and click where it should end. When that face moves later, the extrude follows. The face can lean, and when you join it can be curved too. A cut can only go to a flat face.
+
+**Through all** goes through the whole part, however thick it gets.
 
 ### More than one area
 

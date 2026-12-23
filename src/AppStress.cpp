@@ -2,7 +2,7 @@
 // twists work on, choose a material, and the part is coloured by how hard the material works (von
 // Mises stress), with the safety factor: how many times stronger the part is than it needs to be.
 // The setup lives in the design (Document::stress). The maths is in Stress.cpp, faces, words and the
-// report in StressStudy.cpp; this file is the panel, the face picking and the drawing.
+// report in StressReport.cpp; this file is the panel, the face picking and the drawing.
 
 #include "App.h"
 #include "FileDialog.h"
@@ -579,8 +579,14 @@ void App::drawStressPanel() {
     }
     if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) { openStress(false); return; }
     Rectangle rep = {x + w - 110, y + 6, 76, 24};
-    if (button(rep, "Report...", false, solved && kind == 0)) exportStressReport();
-    tip(1900, rep, "Stress report", kind ? "The report is about stress: choose Stress in the list first." : "A PDF with pictures from all sides and cut open, the\nweakest spots close up, what every load does, and how\nother materials and print directions would do.");
+    if (button(rep, "Report...", false, solved && kind != 4)) exportStressReport();
+    static const char* const about[] = {
+        "A PDF with pictures from all sides and cut open, the\nweakest spots close up, what every load does, and how\nother materials and print directions would do.",
+        "A PDF with pictures of every way it shakes, the speeds\nto stay away from, and other materials.",
+        "A PDF with pictures of how it gives way, how big the\nloads may get, and other materials.",
+        "A PDF with how warm it gets from all sides and inside,\nthe stress from it, and which materials stay hard.",
+        "Press Use this shape first: the report is about\nthe finished part."};
+    tip(1900, rep, "Report", about[kind]);
 
     const float lx = x + 10;
     float ly = y + 38;
@@ -1491,8 +1497,19 @@ study::Picture App::stressPicture(int w, int h, const StressShot& shot) {
                 Vector2 q = GetWorldToScreenEx(p, far, w, h);
                 reach = std::max(reach, std::max(std::fabs(q.x / w - 0.5f), std::fabs(q.y / h - 0.5f)) * 2);
             }
+        if (shot.bent) {  // the bent shape has to be in it too
+            const fea::Skin& skin = m_stressResult.skin;
+            const float bend = stressBend();
+            for (size_t t = 0; t < skin.tris.size() && t * 3 + 2 < skin.disp.size(); t++) {
+                const Vector3 corner[3] = {skin.tris[t].a, skin.tris[t].b, skin.tris[t].c};
+                for (int c = 0; c < 3; c++) {
+                    const Vector2 q = GetWorldToScreenEx(Vector3Add(corner[c], Vector3Scale(skin.disp[t * 3 + c], bend)), far, w, h);
+                    reach = std::max(reach, std::max(std::fabs(q.x / w - 0.5f), std::fabs(q.y / h - 0.5f)) * 2);
+                }
+            }
+        }
         // room for the arrows of the loads round it
-        if (reach > 0) m_orbit.setView(Vector3Scale(Vector3Add(lo, hi), 0.5f), shot.yaw, shot.pitch, m_orbit.distance() * std::min(1.0f, reach / 0.74f));
+        if (reach > 0) m_orbit.setView(Vector3Scale(Vector3Add(lo, hi), 0.5f), shot.yaw, shot.pitch, m_orbit.distance() * std::min(shot.bent ? 1.5f : 1.0f, reach / (shot.bent ? 0.78f : 0.74f)));
     }
 
     const Camera3D cam = m_orbit.camera();
@@ -1558,45 +1575,60 @@ std::string App::writeStressReport(const std::string& path) {
     m_orbit = orbit;
     m_stressView = view;
     m_stressDeform = bent;
+    const int w = 960, h = 760, kind = m_doc.stress.kind;
+    if (kind == 1 || kind == 2) {  // every way of shaking or buckling, seen from the side it moves across
+        const int shown = m_stressShape;
+        const size_t n = kind == 1 ? m_modes.modes.size() : m_buckles.modes.size();
+        for (size_t k = 0; k < n; k++) {
+            stressShowShape((int)k);
+            Vector3 way = {0, 0, 0};
+            for (size_t q = 0; q + 2 < R.nodeDisp.size(); q += 3) way = Vector3Add(way, {std::fabs(R.nodeDisp[q]), std::fabs(R.nodeDisp[q + 1]), std::fabs(R.nodeDisp[q + 2])});
+            StressShot swing;
+            swing.view = 3;
+            swing.bent = true;
+            swing.yaw = way.x > way.z ? 25.0f : 65.0f;
+            swing.pitch = 18;
+            r.shapes.push_back(k ? stressPicture(960, 560, swing) : stressPicture(1600, 933, swing));  // the first also fills the front page
+        }
+        stressShowShape(shown);
+    }
+    r.modes = &m_modes;
+    r.buckles = &m_buckles;
+    r.heat = &m_heat;
     StressShot main;
     main.view = 1;
     main.yaw = spotFrom.empty() ? orbit.yaw() : spotFrom[0].first;
     main.pitch = spotFrom.empty() ? orbit.pitch() : spotFrom[0].second;
     StressShot shot = main;
-    shot.marks = true;
-    r.stress = stressPicture(1600, 960, shot);
+    if (kind != 1) {
+        shot.marks = true;
+        r.stress = stressPicture(1600, 960, shot);
+    }
     shot = main;
     shot.view = 0;
-    const int w = 960, h = 760;
     r.setup = stressPicture(w, h, shot);
     shot.yaw += 180;
     r.setupBack = stressPicture(w, h, shot);
-    const struct { const char* name; float yaw, pitch; } sides[] = {
-        {"From the front, right", 40, 25}, {"From the back, right", 140, 25}, {"From the back, left", 220, 25}, {"From below, front left", 320, -30}};
-    for (const auto& q : sides) {
-        shot = main;
-        shot.yaw = q.yaw;
-        shot.pitch = q.pitch;
-        r.sides.push_back({q.name, stressPicture(w, h, shot)});
-    }
-    shot = main;
-    shot.view = 2;
-    r.safety = stressPicture(w, h, shot);
-    if (R.layerYield > 0) { shot.view = 4; r.layers = stressPicture(w, h, shot); }
-    shot.view = 3;
-    r.move = stressPicture(w, h, shot);
-    shot.view = 1;
-    shot.bent = true;
-    r.bent = stressPicture(w, h, shot);
-    r.bend = stressBend();
-    if (!R.spots.empty()) {
-        const Vector3 at = R.spots[0].at;
+    using Named = std::vector<std::pair<std::string, study::Picture>>;
+    auto allRound = [&](int look, Named& out) {
+        const struct { const char* name; float yaw, pitch; } sides[] = {
+            {"From the front, right", 40, 25}, {"From the back, right", 140, 25}, {"From the back, left", 220, 25}, {"From below, front left", 320, -30}};
+        for (const auto& q : sides) {
+            shot = main;
+            shot.view = look;
+            shot.yaw = q.yaw;
+            shot.pitch = q.pitch;
+            out.push_back({q.name, stressPicture(w, h, shot)});
+        }
+    };
+    auto cutOpen = [&](int look, Vector3 at, Named& out) {
         const float along[3] = {at.x, at.y, at.z};
         const char* names[3] = {"Cut across X at %.1f mm", "Cut level, at a height of %.1f mm", "Cut across Z at %.1f mm"};
         const Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
         const float from[3] = {lo.x, lo.y, lo.z}, to[3] = {hi.x, hi.y, hi.z};
         for (int k = 0; k < 3; k++) {
             shot = main;
+            shot.view = look;
             shot.cut = k;
             // just inside the surface when the spot is on it, or there would be nothing to see
             const float edge = std::min(R.h * 0.5f, (to[k] - from[k]) * 0.2f);
@@ -1605,16 +1637,56 @@ std::string App::writeStressReport(const std::string& path) {
             shot.pitch = k == 1 ? 50.0f : 20.0f;
             char name[64];
             std::snprintf(name, sizeof name, names[k], shot.cutAt);
-            r.cuts.push_back({name, stressPicture(w, 600, shot)});
+            out.push_back({name, stressPicture(w, 600, shot)});
+        }
+    };
+    shot = main;
+    shot.view = 2;
+    if (kind != 1) r.safety = stressPicture(w, h, shot);
+    if (kind == 0 || kind == 3) {
+        if (R.layerYield > 0) { shot.view = 4; r.layers = stressPicture(w, h, shot); }
+        shot.view = 3;
+        r.move = stressPicture(w, h, shot);
+        shot.view = 1;
+        shot.bent = true;
+        r.bent = stressPicture(w, h, shot);
+        r.bend = stressBend();
+        for (size_t k = 0; k < R.spots.size(); k++) {
+            shot = main;
+            shot.yaw = spotFrom[k].first;
+            shot.pitch = spotFrom[k].second;
+            shot.at = R.spots[k].at;
+            shot.close = 0.38f;
+            r.spots.push_back(stressPicture(w, h, shot));
         }
     }
-    for (size_t k = 0; k < R.spots.size(); k++) {
+    if (kind == 0) {
+        allRound(1, r.sides);
+        if (!R.spots.empty()) cutOpen(1, R.spots[0].at, r.cuts);
+    }
+    if (kind == 3) {
+        const size_t hot = std::max_element(m_heat.temp.begin(), m_heat.temp.end()) - m_heat.temp.begin();
         shot = main;
-        shot.yaw = spotFrom[k].first;
-        shot.pitch = spotFrom[k].second;
-        shot.at = R.spots[k].at;
-        shot.close = 0.38f;
-        r.spots.push_back(stressPicture(w, h, shot));
+        shot.view = 5;
+        shot.yaw = 40;
+        shot.pitch = 25;
+        r.warm = stressPicture(1600, 960, shot);
+        allRound(5, r.warmSides);
+        r.warmSides.erase(r.warmSides.begin() + 1);  // three from outside and three cuts fill one page
+        if (hot < R.nodeAt.size()) cutOpen(5, R.nodeAt[hot], r.warmSides);
+        size_t first, end;
+        if (stressBody(first, end)) {  // the same heat in the other materials
+            const fea::Setup s = study::makeSetup(m_doc.stress, m_stressFound, m_build.tris, first, end);
+            fea::HeatSetup warm = study::makeHeat(m_doc.stress, m_stressFound, m_build.tris, first, end);
+            std::vector<Triangle3> places = s.tris;
+            places.insert(places.end(), s.spots.begin(), s.spots.end());
+            for (size_t m = 0; m < fea::materials().size(); m++) {
+                warm.material = fea::thermalOf((int)m);
+                const fea::Heat q = fea::heat(R, places, warm);
+                if (!q.ok) { r.warmest.clear(); break; }
+                r.warmest.push_back(q.highest);
+            }
+        }
     }
     std::string pdf, err = study::reportPdf(r, m_doc.stress, m_stressResult, pdf);
     if (!err.empty()) return err;
@@ -1625,7 +1697,7 @@ std::string App::writeStressReport(const std::string& path) {
 void App::exportStressReport() {
     if (m_stressReportPending.empty()) {
         if (missingSteps([this] { exportStressReport(); })) return;
-        m_stressReportPending = askExportFile("PDF report", "pdf", designName() + " stress.pdf");
+        m_stressReportPending = askExportFile("PDF report", "pdf", designName() + " " + study::reportName(m_doc.stress.kind) + ".pdf");
         return;
     }
     std::string path = m_stressReportPending;

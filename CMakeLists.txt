@@ -50,10 +50,12 @@ add_executable(ParametricCAD
     src/App.cpp
     src/AppConstruct.cpp
     src/AppTools.cpp
+    src/AppFaces.cpp
     src/Demos.cpp
     src/Check.cpp
     src/CheckConstruct.cpp
     src/CheckRefs.cpp
+    src/CheckFaces.cpp
     src/CheckSpeed.cpp
     src/CheckAssembly.cpp
     src/CheckTools.cpp
@@ -66,6 +68,7 @@ add_executable(ParametricCAD
     src/AppDraw.cpp
     src/AppHistory.cpp
     src/AppSelect.cpp
+    src/AppEveryday.cpp
     src/AppRules.cpp
     src/AppCommands.cpp
     src/AppHome.cpp
@@ -87,6 +90,7 @@ add_executable(ParametricCAD
     src/PartEdges.cpp
     src/Construct.cpp
     src/FaceRefs.cpp
+    src/FaceEdit.cpp
     src/Motion.cpp
     src/Stress.cpp
     src/Grid.cpp
@@ -94,6 +98,7 @@ add_executable(ParametricCAD
     src/LighterShape.cpp
     src/CheckStudies.cpp
     src/StressStudy.cpp
+    src/StressReport.cpp
     src/AppStress.cpp
     src/OrbitCamera.cpp
     src/Geometry.cpp

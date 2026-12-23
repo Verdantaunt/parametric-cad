@@ -208,7 +208,7 @@ std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
     if (f->type == FeatureType::Hole) return nz > 0.999 ? "c+" : nz < -0.999 ? "c-" : "";
     if (f->type == FeatureType::Extrude) {
         if (f->wrapRadius > 1e-3f) return "";
-        double far = f->distance, start = f->symmetric ? -f->distance : 0;
+        double far = f->spanSet ? f->spanEnd : f->distance, start = f->spanSet ? f->spanStart : f->symmetric ? -f->distance : 0;
         if (std::fabs(nz) > 0.9999) {  // an end: the far one, the one at the sketch, or a floor inside a shell
             if (std::fabs(z - far) < 1e-2) return "cEnd";
             if (std::fabs(z - start) < 1e-2) return "cStart";
@@ -333,6 +333,7 @@ public:
     std::vector<Tri>  tris;
     std::vector<Face> faces;
     std::vector<Seg>  segs;
+    std::vector<std::array<int, 3>> beside;  // the triangle across each side
 
     Surface(const Tracker& t, int body, const Manifold& solid) : tracker(t) {
         MeshGL mesh = solid.GetMeshGL();
@@ -360,6 +361,12 @@ public:
                 if (!fresh) it->second.second = (int)i;
             }
         }
+        beside.resize(n);
+        for (size_t i = 0; i < n; i++)
+            for (int k = 0; k < 3; k++) {
+                auto [x, y] = sides[key(mesh.triVerts[3 * i + k], mesh.triVerts[3 * i + (k + 1) % 3])];
+                beside[i][k] = x == (int)i ? y : x;
+            }
         // flat faces: triangles side by side in one plane, starting from the big ones (slivers have no real normal)
         std::vector<int> order(n);
         for (size_t i = 0; i < n; i++) order[i] = (int)i;
@@ -429,6 +436,59 @@ public:
         Vector3 mid = Vector3Scale(Vector3Add(Vector3Add(b.v[0], b.v[1]), b.v[2]), 1.0f / 3);
         FaceName name{t.piece->feature, t.piece->source, tracker.role(*t.piece, toV(mid), toV(f.n))};
         return f.names.emplace(t.piece, name).first->second;
+    }
+
+    // Do two flat pieces beside each other belong to one curved face? They bend a little and have the same name.
+    bool sameCurve(int s, int t) {
+        const Tri &a = tris[s], &b = tris[t];
+        // the faces' own normals: a sliver's says nothing
+        if (!a.piece || a.piece != b.piece || Vector3DotProduct(faces[a.face].n, faces[b.face].n) < kTurn) return false;
+        const FaceName& name = nameOf(s);
+        if (name != nameOf(t) || name.role.rfind("c", 0) == 0) return false;
+        const Feature* f = tracker.m_doc.find(name.source);
+        if (f && (f->type == FeatureType::Import || f->type == FeatureType::BodyShell)) {
+            // these have no names to tell a flat side from the rounding that runs into it: the size does
+            const float x = faces[a.face].area, y = faces[b.face].area;
+            return std::max(x, y) < 6 * std::min(x, y);
+        }
+        return true;
+    }
+
+    std::vector<int> whole() {
+        std::vector<int> out(tris.size(), -1);
+        int count = 0;
+        for (size_t s = 0; s < tris.size(); s++) {
+            if (out[s] >= 0 || tris[s].face < 0) continue;
+            std::vector<int> todo = {(int)s};
+            out[s] = count;
+            while (!todo.empty()) {
+                const int t = todo.back();
+                todo.pop_back();
+                std::vector<int> next(beside[t].begin(), beside[t].end()), thin;
+                for (size_t k = 0; k < next.size(); k++) {
+                    const int o = next[k];
+                    if (o < 0 || out[o] >= 0) continue;
+                    if (tris[o].face < 0) {  // a sliver between two faces: what is on the other side of it?
+                        if (thin.size() > 20 || std::find(thin.begin(), thin.end(), o) != thin.end()) continue;
+                        thin.push_back(o);
+                        next.insert(next.end(), beside[o].begin(), beside[o].end());
+                        continue;
+                    }
+                    if (tris[o].face != tris[t].face && !sameCurve(t, o)) continue;
+                    out[o] = count;
+                    todo.push_back(o);
+                }
+            }
+            count++;
+        }
+        for (bool more = true; more;) {  // slivers go with what is beside them
+            more = false;
+            for (size_t t = 0; t < out.size(); t++)
+                if (out[t] < 0)
+                    for (int o : beside[t]) if (o >= 0 && out[o] >= 0) { out[t] = out[o]; more = true; break; }
+        }
+        for (int& f : out) if (f < 0) f = count++;
+        return out;
     }
 
     static Vector3 relative(const Piece& p, Vector3 at) {
@@ -751,6 +811,8 @@ std::vector<std::array<Vector3, 3>> Tracker::triangles(int body, const Bodies& b
 // ---------------------------------------------------------------------------
 // Faces
 // ---------------------------------------------------------------------------
+std::vector<int> Tracker::wholeFaces(int body, const Manifold& solid) const { return surface(body, solid).whole(); }
+
 static FaceHit hitOf(const Surface& sf, const Surface::Face& f, int body) {
     FaceHit h;
     h.body = body;

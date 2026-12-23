@@ -933,7 +933,11 @@ private:
     bool solid(int id, const Units& u, Solid& out);
     Units unitsOf(int rep);
     Color colourOf(int id, int depth);
-    std::map<int, Color> colours;
+    void  readColours(const std::map<int, int>& usage);
+    Color bodyColour(int id, int rep, const std::vector<int>& uses);
+    std::map<int, Color> colours;                       // solid, shell, face or representation -> its colour
+    std::map<std::pair<int, int>, Color> coloursAt;     // ... only where the part is used in this place of an assembly
+    std::map<int, double> faceArea;                     // of the solid worked out last
     std::vector<uint32_t> outT;
     std::vector<int>      outTag;
 };
@@ -1792,12 +1796,16 @@ void Reader::shell(int id, bool flip, std::vector<uint32_t>& tris, std::vector<i
         int face_ = f.ref;
         bool turn = flip;
         if (const std::vector<Val>* a = F.as(face_, "ORIENTED_FACE")) { if (!a->at(3).yes()) turn = !turn; face_ = a->at(2).ref; }
+        const size_t before = outT.size();
         try { face(face_, turn); }
         catch (const Trouble& t) {
             if (!collect) throw;
             if (rep.badFaces.empty()) firstTrouble = t.what();
             rep.badFaces.push_back({rep.faces - 1, {spot.x, spot.y, spot.z}});
         }
+        double area = 0;
+        for (size_t k = before; k + 2 < outT.size(); k += 3) area += length(cross(pts[outT[k + 1]] - pts[outT[k]], pts[outT[k + 2]] - pts[outT[k]])) / 2;
+        faceArea[f.ref] = area;
     }
     if (!rep.badFaces.empty() && collect) throw Trouble(firstTrouble);
     tris = outT;
@@ -1864,7 +1872,7 @@ bool Reader::solid(int id, const Units& u, Solid& out) {
     // coarse first; finer when the straight steps make edges of a narrow face cross
     int facesBefore = rep.faces, freeBefore = rep.freeform;
     for (double fine : quick ? std::vector<double>{1.0, 0.12} : std::vector<double>{1.0, 0.4, 0.12, 0.03}) {
-        pts.clear(); vertexAt.clear(); rows.clear(); surfaceAt.clear(); surfaceCache.clear();
+        pts.clear(); vertexAt.clear(); rows.clear(); surfaceAt.clear(); surfaceCache.clear(); faceArea.clear();
         body = {};
         body.name = name;
         collect = quick ? fine < 1 : fine < 0.05;
@@ -1962,17 +1970,78 @@ Color Reader::colourOf(int id, int depth) {
     return none;
 }
 
-void Reader::run() {
-    for (const char* t : {"STYLED_ITEM", "OVER_RIDING_STYLED_ITEM"})
-        for (int id : F.all(t)) {
-            std::vector<Val> a = *F.as(id, "STYLED_ITEM") ;
+// usage: relationship between two representations -> the place in the assembly it stands for
+void Reader::readColours(const std::map<int, int>& usage) {
+    // a colour for one place of a part names a representation that belongs to that place
+    std::set<int> places;
+    for (auto [link, use] : usage) places.insert(use);
+    std::map<int, int> placeOf;
+    for (int id : std::vector<int>(F.all("SHAPE_DEFINITION_REPRESENTATION"))) {
+        std::vector<Val> a = args(id, "SHAPE_DEFINITION_REPRESENTATION", 2);
+        const std::vector<Val>* d = F.has(a[0].ref) ? F.as(a[0].ref, "PRODUCT_DEFINITION_SHAPE") : nullptr;
+        if (d && d->size() >= 3 && places.count((*d)[2].ref)) placeOf[a[1].ref] = (*d)[2].ref;
+    }
+    std::set<int> done;
+    // the overriding ones come last, so that they win
+    for (const char* t : {"STYLED_ITEM", "OVER_RIDING_STYLED_ITEM", "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM"})
+        for (int id : std::vector<int>(F.all(t))) {
+            // name, styles, item: under its own name, or (in the complex form) spread over the names it is made of
+            std::vector<Val> a;
+            const std::vector<Val>* own = F.as(id, t);
+            if (own && own->size() >= 3) a = *own;
+            else if (const std::vector<Val>* s = F.as(id, "STYLED_ITEM"); s && s->size() >= 2) { a = *s; if (a.size() == 2) a.insert(a.begin(), Val()); }
             if (a.size() < 3) continue;
-            for (const Val& s : a[1].list) if (Color c = colourOf(s.ref, 0); c.a) { colours[a[2].ref] = c; break; }
+            for (const Val& s : a[1].list) {
+                const Color c = colourOf(s.ref, 0);
+                if (!c.a) continue;
+                const std::vector<Val>* by = F.as(s.ref, "PRESENTATION_STYLE_BY_CONTEXT");
+                auto at = by && by->size() >= 2 ? placeOf.find(by->back().ref) : placeOf.end();
+                if (at != placeOf.end()) coloursAt[{a[2].ref, at->second}] = c;
+                else colours[a[2].ref] = c;
+                break;
+            }
         }
+}
+
+// The colour a solid shows most of. A body has one colour here; in the file each face may have its own.
+// uses: the places in the assembly it is in, outermost first.
+Color Reader::bodyColour(int id, int rep, const std::vector<int>& uses) {
+    auto known = [&](int item) { auto c = colours.find(item); return c == colours.end() ? Color{0, 0, 0, 0} : c->second; };
+    for (int use : uses)
+        for (int item : {id, rep}) if (auto c = coloursAt.find({item, use}); c != coloursAt.end()) return c->second;
+    std::map<std::array<int, 3>, double> area;
+    Color whole = known(id);
+    if (!whole.a) whole = known(rep);
+    std::vector<int> shells;
+    for (const Part& p : F.get(id)) for (const Val& v : p.args) {
+        if (v.kind == Val::Ref) shells.push_back(v.ref);
+        for (const Val& w : v.list) if (w.kind == Val::Ref) shells.push_back(w.ref);
+    }
+    for (int s : shells) {
+        const int first = s;
+        if (F.has(s)) if (const std::vector<Val>* o = F.as(s, "ORIENTED_CLOSED_SHELL")) s = o->at(2).ref;
+        if (!F.has(s)) continue;
+        Color shell = known(first);
+        if (!shell.a) shell = known(s);
+        if (!shell.a) shell = whole;
+        for (const char* t : {"CLOSED_SHELL", "OPEN_SHELL", "CONNECTED_FACE_SET"}) if (const std::vector<Val>* a = F.as(s, t))
+            for (const Val& f : std::vector<Val>(a->at(1).list)) {
+                Color c = known(f.ref);
+                if (!c.a && F.has(f.ref)) if (const std::vector<Val>* o = F.as(f.ref, "ORIENTED_FACE")) c = known(o->at(2).ref);
+                if (!c.a) c = shell;
+                if (c.a) area[{c.r, c.g, c.b}] += faceArea.count(f.ref) ? faceArea[f.ref] : 0;
+            }
+    }
+    double most = -1;
+    for (auto& [c, size] : area) if (size > most) { most = size; whole = {(unsigned char)c[0], (unsigned char)c[1], (unsigned char)c[2], 255}; }
+    return whole;
+}
+
+void Reader::run() {
     // Representations hold solids and copies of other representations. Two that are only linked are one node.
     std::map<int, int> up;
     std::function<int(int)> top = [&](int r) { auto it = up.find(r); return it == up.end() || it->second == r ? r : it->second = top(it->second); };
-    struct Child { int rep; Place place; };
+    struct Child { int rep; Place place; int use; };  // use: the place in the assembly, 0 = not said
     std::map<int, std::vector<Child>> kids;
     std::set<int> inner;
     std::map<int, std::string> names;       // representation -> product
@@ -1997,6 +2066,7 @@ void Reader::run() {
         std::vector<Val> a = args(id, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 2);
         if (F.has(a[1].ref)) usage[a[0].ref] = definition(a[1].ref);
     }
+    readColours(usage);
     auto spot = [&](int id, double mm) {
         Place p;
         Units keep = unit_;
@@ -2017,7 +2087,7 @@ void Reader::run() {
         unit_ = keep;
         return p;
     };
-    struct Link { int child, parent; Place place; };
+    struct Link { int child, parent; Place place; int use; };
     std::vector<Link> links;
     std::set<int> done;
     for (const char* t : {"SHAPE_REPRESENTATION_RELATIONSHIP", "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION", "REPRESENTATION_RELATIONSHIP"})
@@ -2044,10 +2114,11 @@ void Reader::run() {
                 int pd1 = n->at(3).ref, pd2 = n->at(4).ref;  // the assembly, the part in it
                 if (repOf.count(pd1) && repOf.count(pd2) && repOf[pd1] == r1 && repOf[pd2] == r2) { child = r2; parent = r1; p = inverse(p); }
             }
-            links.push_back({child, parent, p});
+            links.push_back({child, parent, p, u == usage.end() ? 0 : u->second});
         }
     std::map<int, std::vector<int>> items;  // node -> solids in it
     std::map<int, Units> unitAt;
+    std::map<int, int> repAt;               // solid -> the representation that lists it
     std::set<int> reps;
     for (const char* t : {"SHAPE_REPRESENTATION", "ADVANCED_BREP_SHAPE_REPRESENTATION", "FACETED_BREP_SHAPE_REPRESENTATION", "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
                           "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION", "GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION", "REPRESENTATION"})
@@ -2062,19 +2133,19 @@ void Reader::run() {
             const std::string type = F.type(v.ref);
             bool brep = false;
             for (const char* t : {"MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "FACETED_BREP", "SHELL_BASED_SURFACE_MODEL"}) brep = brep || F.as(v.ref, t);
-            if (brep) { items[node].push_back(v.ref); unitAt[v.ref] = unitsOf(id); placed.insert(v.ref); }
+            if (brep) { items[node].push_back(v.ref); unitAt[v.ref] = unitsOf(id); repAt[v.ref] = id; placed.insert(v.ref); }
             if (F.as(v.ref, "MAPPED_ITEM")) {
                 std::vector<Val> m = args(v.ref, "MAPPED_ITEM", 3), map = args(m[1].ref, "REPRESENTATION_MAP", 2);
                 int from = map[1].ref;
                 if (!F.has(from)) continue;
-                links.push_back({from, id, spot(m[2].ref, unitsOf(id).mm).after(inverse(spot(map[0].ref, unitsOf(from).mm)))});
+                links.push_back({from, id, spot(m[2].ref, unitsOf(id).mm).after(inverse(spot(map[0].ref, unitsOf(from).mm))), 0});
             }
         }
     }
     for (const Link& l : links) {
         int c = top(l.child), p = top(l.parent);
         if (c == p) continue;
-        kids[p].push_back({c, l.place});
+        kids[p].push_back({c, l.place, l.use});
         inner.insert(c);
     }
     std::map<int, std::string> nodeName;
@@ -2083,8 +2154,9 @@ void Reader::run() {
     for (int id : reps) nodes.insert(top(id));
     std::map<int, Solid> made;
     std::map<int, bool>  failed;
+    std::map<int, std::map<int, double>> areas;  // of the faces, for the colour
     std::string why;
-    auto emit = [&](int id, const Units& u, const Place& at, const std::string& product) {
+    auto emit = [&](int id, const Units& u, const Place& at, const std::string& product, int home, const std::vector<int>& uses) {
         if (failed[id]) return;
         auto it = made.find(id);
         if (it == made.end()) {
@@ -2092,16 +2164,12 @@ void Reader::run() {
             try {
                 if (!solid(id, u, s)) { failed[id] = true; return; }
             } catch (const Trouble& t) { why = t.what(); rep.badSolids++; failed[id] = true; return; }
-            if (auto c = colours.find(id); c != colours.end()) s.color = c->second;
-            else {  // the first face with a colour
-                std::vector<int> look;
-                for (const Part& p : F.get(id)) for (const Val& v : p.args) if (v.kind == Val::Ref) look.push_back(v.ref);
-                for (int sh : look) if (F.has(sh)) for (const char* t : {"CLOSED_SHELL", "OPEN_SHELL"}) if (const std::vector<Val>* a = F.as(sh, t))
-                    for (const Val& f : a->at(1).list) if (auto c2 = colours.find(f.ref); c2 != colours.end() && !s.color.a) s.color = c2->second;
-            }
+            areas[id] = faceArea;
             it = made.emplace(id, std::move(s)).first;
         }
         Solid s = it->second;
+        faceArea = areas[id];
+        s.color = bodyColour(id, home, uses);
         for (size_t k = 0; k < s.verts.size(); k += 3) {
             V3 p = at.to({s.verts[k], s.verts[k + 1], s.verts[k + 2]});
             s.verts[k] = p.x; s.verts[k + 1] = p.y; s.verts[k + 2] = p.z;
@@ -2120,15 +2188,20 @@ void Reader::run() {
         if (!dull(product)) s.product = product;
         solids.push_back(std::move(s));
     };
+    std::vector<int> uses;
     std::function<void(int, const Place&, int)> walk = [&](int node, const Place& at, int depth) {
         if (depth > 30 || solids.size() > 5000) return;
-        for (int id : items[node]) emit(id, unitAt[id], at, nodeName[node]);
-        for (const Child& c : std::vector<Child>(kids[node])) walk(c.rep, at.after(c.place), depth + 1);
+        for (int id : items[node]) emit(id, unitAt[id], at, nodeName[node], repAt[id], uses);
+        for (const Child& c : std::vector<Child>(kids[node])) {
+            if (c.use) uses.push_back(c.use);
+            walk(c.rep, at.after(c.place), depth + 1);
+            if (c.use) uses.pop_back();
+        }
     };
     for (int n : nodes) if (!inner.count(n)) walk(n, Place(), 0);
     if (solids.empty() && rep.badSolids == 0)  // solids that no representation mentions
         for (const char* t : {"MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "FACETED_BREP"})
-            for (int id : std::vector<int>(F.all(t))) if (!placed.count(id)) emit(id, Units(), Place(), "");
+            for (int id : std::vector<int>(F.all(t))) if (!placed.count(id)) emit(id, Units(), Place(), "", 0, uses);
     if (solids.empty() && !why.empty()) throw Trouble(why);
 }
 

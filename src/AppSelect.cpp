@@ -212,6 +212,11 @@ void App::openContextMenu() {
         }
         bool shown = false;
         for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
+        if (m_ctxOnFace && !comp) {
+            item(5070, Icon::PressPull, "Press pull this face", "Q");
+            item(5071, Icon::DeleteFace, "Delete this face");
+            item(5072, Icon::Thicken, "Thicken this face");
+        }
         item(5001, shown ? Icon::EyeOff : Icon::Eye, shown ? "Hide" : "Show", "V");
         item(5002, Icon::Eye, "Show only " + std::string(n == 1 ? "this" : "these"));
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
@@ -234,7 +239,7 @@ void App::openContextMenu() {
         if (!f) return;
         item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : f->type == FeatureType::Construct ? conIcon(f->conKind) : f->type == FeatureType::Remove ? Icon::Bin : Icon::Extrude, f->name, "", Avail(false, ""));
         bool lost = m_build.lostEdges.count(f->id) > 0;
-        if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::Construct ? "Pick again what it is made from" : f->type == FeatureType::EdgeFillet ? "Pick its edges again" : "Pick its face again");
+        if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::Construct ? "Pick again what it is made from" : f->type == FeatureType::EdgeFillet ? "Pick its edges again" : f->edges.size() > 1 ? "Pick its faces again" : "Pick its face again");
         if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
         if (f->type != FeatureType::Remove) item(5020, Icon::Params, f->type == FeatureType::Sketch ? "Edit sketch" : "Edit", "Enter");
         if (f->type == FeatureType::Sketch && !lost) item(5027, Icon::Select, "Place on another face");
@@ -277,6 +282,7 @@ void App::openContextMenu() {
     }
     m_menuOpen = 93;
     m_ctxPos = GetMousePosition();
+    m_ctxOnFace = false;
     m_menuRect.x = m_ctxPos.x;
 }
 
@@ -380,6 +386,9 @@ void App::runContextPick(int id) {
         if (const ConGeom* g = conGeom(m_selectedFeature)) startCopy(g->type == ConGeom::Plane ? FeatureType::Mirror : FeatureType::Pattern);
         break;
     case 5068: startSplitScale(FeatureType::Split); break;
+    case 5070: startFaceTool(FeatureType::PressPull, &m_ctxFace); break;
+    case 5071: startFaceTool(FeatureType::DeleteFace, &m_ctxFace); break;
+    case 5072: startFaceTool(FeatureType::Thicken, &m_ctxFace); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {

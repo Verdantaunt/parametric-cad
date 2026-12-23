@@ -107,6 +107,7 @@ enum class Icon {
     ConOffset, ConAngle, ConTangent, ConMid, ConThree, ConCylinder, ConTwoPoints, ConEdge, ConVertex, ConCentre,
     HoleSimple, HoleBore, HoleSink, TipFlat, TipAngled, MoveAlong, MoveTurn, MovePoints,
     Import,
+    DeleteFace, Draft, Thicken,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.

@@ -853,7 +853,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -872,12 +872,18 @@ std::string Document::newName(ConKind k) const {
 static void capRange(const Feature& f, float& lo, float& hi) {
     float d = f.distance;
     if (f.symmetric) { lo = -std::fabs(d); hi = std::fabs(d); }
-    else { lo = std::min(0.0f, d); hi = std::max(0.0f, d); }
+    else {
+        const float other = f.twoSides ? (d < 0 ? f.distance2 : -f.distance2) : 0.0f;
+        lo = std::min(other, d);
+        hi = std::max(other, d);
+    }
+    lo += f.startOffset;
+    hi += f.startOffset;
 }
 
 int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, int owner) {
     for (const Feature& f : doc.features) {
-        if (f.type != FeatureType::Extrude || f.suppressed || (owner >= 0 && f.id != owner)) continue;
+        if (f.type != FeatureType::Extrude || f.extent || f.suppressed || (owner >= 0 && f.id != owner)) continue;
         const Feature* sk = doc.find(f.sketchId);
         if (!sk) continue;
         if (std::fabs(Vector3DotProduct(Vector3Normalize(normal), sk->plane.n)) < 0.999f) continue;
@@ -894,7 +900,7 @@ void updateAttachedPlanes(Document& doc) {
     for (Feature& s : doc.features) {
         if (s.type != FeatureType::Sketch || s.attachFeature < 0 || s.planeTilt != 0) continue;
         const Feature* f = doc.find(s.attachFeature);
-        if (!f || f->type != FeatureType::Extrude) continue;
+        if (!f || f->type != FeatureType::Extrude || f->extent) continue;  // (one without a fixed length: buildModel finds its end)
         const Feature* base = doc.find(f->sketchId);
         if (!base) continue;
         float lo, hi;
@@ -1512,7 +1518,7 @@ std::string saveDocument(const Document& doc) {
             if (f.conId >= 0) jf["conId"] = f.conId;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : "mirror";
             if (f.type == FeatureType::Remove) jf["bodies"] = f.moveBodies;
             if (f.type == FeatureType::Construct) {
                 jf["conKind"] = (int)f.conKind;
@@ -1609,6 +1615,9 @@ std::string saveDocument(const Document& doc) {
             jf["distance"]  = f.distance;
             jf["cut"]       = f.cut;
             jf["symmetric"] = f.symmetric;
+            if (f.extent) jf["extent"] = f.extent;
+            if (f.twoSides) { jf["twoSides"] = true; jf["distance2"] = f.distance2; }
+            if (f.startOffset != 0) jf["startOffset"] = f.startOffset;
             jf["axis"]      = f.axis;
             jf["angle"]     = f.angle;
         }
@@ -2010,7 +2019,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : FeatureType::Extrude;
                 if (f.type == FeatureType::Construct) {
                     f.conKind = (ConKind)std::clamp(jf.value("conKind", 0), 0, kConKinds - 1);
                     if (jf.contains("conRefs"))
@@ -2160,6 +2169,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.distance  = jf.value("distance", 10.0f);
                 f.cut       = jf.value("cut", false);
                 f.symmetric = jf.value("symmetric", false);
+                f.extent = std::clamp(jf.value("extent", 0), 0, 2);
+                f.twoSides = jf.value("twoSides", false);
+                f.distance2 = jf.value("distance2", 10.0f);
+                f.startOffset = jf.value("startOffset", 0.0f);
                 f.axis      = jf.value("axis", 1);
                 f.angle     = jf.value("angle", 360.0f);
             }

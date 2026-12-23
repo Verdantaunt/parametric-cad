@@ -122,7 +122,16 @@ Places where something pushes are kept. Holes for screws in other places are not
 
 ## The report
 
-**Report...** writes a PDF with the answer first, then the loads, pictures from all sides, the weakest spots close up, and how other materials and print directions would do. It is only for the **Stress** study so far.
+**Report...** writes a PDF about the study that is open, with the answer first.
+
+| Study | In the report |
+| --- | --- |
+| Stress | The loads, pictures from all sides and cut open, the weakest spots close up, and how other materials and print directions would do |
+| Vibration | The speeds to stay away from, a picture of every way it shakes, and the slowest vibration in other materials |
+| Buckling | How it gives way, how big the loads may get, and whether it buckles before the material breaks, also in other materials |
+| Heat | How warm it gets outside and inside, the stress from the heat, and which materials stay hard |
+
+**Lighter shape** has no report. Press **Use this shape** first, then make a report about the finished part.
 
 ## Materials
 

@@ -1,0 +1,456 @@
+// Checks for the tools that work on picked faces (FaceEdit.cpp), and for how far an extrude goes: the volume is
+// compared with what it should be, also after a size earlier in the timeline has changed.
+#include "Check.h"
+#include "Demos.h"
+#include "MeshImport.h"
+#include "Modeler.h"
+#include "StlExport.h"
+#include "raymath.h"
+
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <string>
+
+namespace {
+
+int s_failures = 0;
+
+void report(bool ok, const std::string& name, const std::string& what) {
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", name.c_str(), what.c_str());
+    if (!ok) s_failures++;
+}
+
+double volume(const BuildResult& r, int body = 0) {
+    double v = 0;
+    for (const BodyStats& b : bodyStats(r)) if (!body || b.body == body) v += b.volume;
+    return v;
+}
+
+struct Maker {
+    Document doc;
+    std::shared_ptr<BuildMemory> memory = makeBuildMemory();
+
+    BuildResult build() {
+        applyParameters(doc);
+        updateAttachedPlanes(doc);
+        BuildResult r = buildModel(doc, memory.get());
+        rememberPicks(doc, r);
+        return r;
+    }
+    Feature& at(int id) { return *doc.find(id); }
+    int add(Feature f, FeatureType t) {
+        f.id = doc.nextId++; f.type = t; f.name = doc.newName(t);
+        doc.features.push_back(f);
+        return f.id;
+    }
+    // A sketch on the plane this high, with rectangles (w, h) and circles (h = 0: diameter w) by their middle
+    struct Drawn { float x, y, w, h; };
+    int sketch(float high, std::vector<Drawn> list, SketchPlane plane = topPlane()) {
+        Feature f;
+        f.plane = plane; f.planeName = "Top"; f.hidden = true;
+        f.plane.origin = Vector3Add(f.plane.origin, Vector3Scale(f.plane.n, high));
+        f.planeOffset = high;
+        for (Drawn d : list) {
+            Shape s;
+            s.id = f.nextShapeId++;
+            if (d.h == 0) { s.type = ShapeType::Circle; s.pos = {d.x, d.y}; s.diameter = d.w; }
+            else { s.type = ShapeType::Rect; s.pos = {d.x - d.w / 2, d.y - d.h / 2}; s.w = d.w; s.h = d.h; }
+            f.shapes.push_back(s);
+        }
+        return add(f, FeatureType::Sketch);
+    }
+    int extrude(int sketchId, float d, bool cut = false, int body = 1) {
+        Feature f;
+        f.sketchId = sketchId; f.shapeId = 1; f.distance = d; f.cut = cut; f.body = body;
+        return add(f, FeatureType::Extrude);
+    }
+    // Pick the face nearest to a point that faces about this way.
+    EdgeRef face(Vector3 p, Vector3 n) {
+        const BuildResult r = build();
+        float best = 1e30f;
+        EdgeRef e;
+        for (const Triangle3& t : r.tris) {
+            if (Vector3DotProduct(t.normal, n) < 0.9f) continue;
+            const Vector3 mid = Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), 1.0f / 3);
+            const float d = Vector3Distance(mid, p);
+            if (d < best) { best = d; e.a = e.b = mid; e.n1 = t.normal; }
+        }
+        return e;
+    }
+    int onFaces(FeatureType t, std::vector<EdgeRef> faces, float number = 0) {
+        Feature f;
+        f.edges = std::move(faces);
+        f.distance = f.angle = number;
+        if (t == FeatureType::Thicken) { f.sourceId = 1; f.body = 2; }
+        return add(f, t);
+    }
+    int fillet(float size, const std::function<bool(Vector3)>& on) {
+        const BuildResult r = build();
+        Feature f;
+        f.edgeSize = size;
+        for (size_t k = 0; k < r.edges.size(); k++)
+            if (on(r.edges[k].first) && on(r.edges[k].second))
+                f.edges.push_back({r.edges[k].first, r.edges[k].second, r.edgeNormals[k].first, r.edgeNormals[k].second, !r.edgeConvex[k]});
+        return add(f, FeatureType::EdgeFillet);
+    }
+    int box(float w, float d, float h) { return extrude(sketch(0, {{0, 0, w, d}}), h); }
+};
+
+bool is(float a, float b) { return std::fabs(a - b) < 2e-3f; }
+
+// How closed the surface is: edges that don't have two sides
+int openEdges(const Document& doc) {
+    const BuildResult r = buildModel(doc);
+    std::map<std::tuple<float, float, float, float, float, float>, int> sides;
+    for (const Triangle3& t : r.tris)
+        for (auto [a, b] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}}) {
+            sides[{a.x, a.y, a.z, b.x, b.y, b.z}]++;
+            sides[{b.x, b.y, b.z, a.x, a.y, a.z}]--;
+        }
+    int open = 0;
+    for (const auto& [side, n] : sides) if (n) open++;
+    return open / 2;
+}
+
+void expect(const std::string& name, Maker& m, double want, double slack = 1e-3, int body = 0) {
+    const BuildResult r = m.build();
+    std::string bad;
+    for (size_t i = 0; i < r.errors.size(); i++) if (!r.errors[i].empty()) bad += " " + m.doc.features[i].name + ": " + r.errors[i];
+    const double got = volume(r, body), again = volume(m.build(), body);
+    // the same from a file, without anything remembered
+    Document back;
+    std::string err;
+    double opened = -1;
+    if (loadDocument(saveDocument(m.doc), back, err)) { updateAttachedPlanes(back); opened = volume(buildModel(back), body); }
+    const int open = openEdges(m.doc);
+    char buf[160];
+    std::snprintf(buf, sizeof buf, "%.2f mm3 (want %.2f, from a file %.2f, %d open edges)", got, want, opened, open);
+    report(bad.empty() && open == 0 && std::fabs(got - want) <= slack * std::max(1.0, want) && std::fabs(again - got) < 1e-2 && std::fabs(opened - got) < 1e-2, name, buf + bad);
+}
+
+void refuses(const std::string& name, Maker& m, int id, const std::string& part) {
+    const BuildResult r = m.build();
+    const std::string said = r.errors[m.doc.indexOf(id)];
+    report(said.find(part) != std::string::npos, name, said.empty() ? "no message" : said);
+}
+
+const Vector3 kUp{0, 1, 0}, kDown{0, -1, 0}, kX{1, 0, 0};
+
+// The area of the many-sided outline the program makes for a circle
+double round(double d) {
+    Shape s;
+    s.type = ShapeType::Circle; s.diameter = (float)d;
+    return std::fabs(signedArea(shapeOutline(s)));
+}
+
+// Parts from a file have no hole or fillet steps: their faces are only known by their shape.
+void checkImported() {
+    Maker drawn;
+    drawn.box(40, 30, 10);
+    drawn.fillet(3, [](Vector3 p) { return is(p.x, 20) && is(p.y, 10); });
+    drawn.extrude(drawn.sketch(10, {{-5, 0, 8, 0}}), -20, true);
+    const BuildResult r = drawn.build();
+    const double full = 12000;
+    for (const bool stp : {false, true}) {
+        const std::string kind = stp ? "step" : "stl";
+        Maker m;
+        Feature f;
+        std::string err;
+        bool ok = false;
+        if (stp) {
+            std::vector<step::Solid> back;
+            step::WriteReport wr;
+            step::ReadReport rr;
+            ok = step::read(step::write(stepBodies(drawn.doc, r), "check", wr, err), back, rr, err) && back.size() == 1;
+            if (ok) f = stepFeature(back[0], "check.step");
+        } else {
+            const std::string path = "check-faces.stl";
+            ImportedMesh mesh;
+            ok = writeStl(path, r.tris) && readMeshFile(path, mesh, err);
+            std::remove(path.c_str());
+            f.meshVerts = mesh.verts; f.meshTris = mesh.tris; f.meshFile = "check.stl"; f.meshPlace = false;
+        }
+        if (!ok) { report(false, "faces-from-" + kind, err); continue; }
+        m.add(f, FeatureType::Import);
+        const EdgeRef hole = m.face({-1, 5, 0}, {-1, 0, 0}), rounding = m.face({19.1f, 9.1f, 0}, Vector3Normalize({1, 1, 0}));
+        m.onFaces(FeatureType::PressPull, {hole}, -1);
+        expect("pull-hole-" + kind, m, full - (36 - std::fabs(round(6) * 1)) / 4 * 30 - round(10) * 10);
+        m.doc.features.pop_back();
+        m.onFaces(FeatureType::DeleteFace, {hole, rounding});
+        expect("delete-from-" + kind, m, full);
+    }
+}
+
+void checkDelete() {
+    {
+        Maker m;
+        const int s = m.sketch(0, {{0, 0, 40, 30}});
+        m.extrude(s, 10);
+        m.extrude(m.sketch(10, {{5, 3, 8, 0}}), -20, true);
+        m.onFaces(FeatureType::DeleteFace, {m.face({9, 5, -3}, {-1, 0, 0})});
+        expect("delete-hole", m, 40 * 30 * 10);
+        m.at(s).shapes[0].w = 60;
+        expect("delete-hole-resized", m, 60 * 30 * 10);
+    }
+    {
+        Maker m;  // a stepped hole that stops halfway: both walls picked, the floor and the step go too
+        m.box(40, 30, 10);
+        m.extrude(m.sketch(10, {{0, 0, 12, 0}}), -4, true);
+        m.extrude(m.sketch(10, {{0, 0, 6, 0}}), -8, true);
+        const int id = m.onFaces(FeatureType::DeleteFace, {m.face({3, 4, 0}, {-1, 0, 0})});
+        expect("delete-inner-hole", m, 12000 - round(12) * 4);
+        m.at(id).edges = {m.at(id).edges[0], EdgeRef{}};
+        const Document keep = m.doc;
+        m.doc.features.pop_back();
+        const EdgeRef outer = m.face({6, 8, 0}, {-1, 0, 0}), inner = m.face({3, 4, 0}, {-1, 0, 0});
+        m.onFaces(FeatureType::DeleteFace, {outer, inner});
+        expect("delete-stepped-hole", m, 12000);
+    }
+    {
+        Maker m;
+        const int s = m.sketch(0, {{0, 0, 40, 30}});
+        m.extrude(s, 10);
+        m.extrude(m.sketch(10, {{0, 0, 10, 8}}), 6);
+        m.onFaces(FeatureType::DeleteFace, {m.face({5, 13, 0}, kX), m.face({-5, 13, 0}, {-1, 0, 0}), m.face({0, 13, 4}, {0, 0, 1}), m.face({0, 13, -4}, {0, 0, -1}), m.face({0, 16, 0}, kUp)});
+        expect("delete-boss", m, 12000);
+    }
+    {
+        Maker m;  // one rounded edge of a box, with sharp ends
+        const int s = m.sketch(0, {{0, 0, 40, 30}});
+        m.extrude(s, 10);
+        m.fillet(3, [](Vector3 p) { return is(p.x, 20) && is(p.y, 10); });
+        m.onFaces(FeatureType::DeleteFace, {m.face({19.1f, 9.1f, 0}, Vector3Normalize({1, 1, 0}))});
+        expect("delete-fillet", m, 12000);
+        m.at(s).shapes[0].h = 50;
+        expect("delete-fillet-resized", m, 20000);
+    }
+    {
+        Maker m;  // the same on a part with more going on: sharp again, and nothing else changed
+        m.doc = makeDemo(6);
+        const double was = volume(m.build());
+        m.onFaces(FeatureType::DeleteFace, {m.face({0, 9, 29}, Vector3Normalize({0, 1, 1}))});
+        const double corner = (4 * 9 - std::fabs(round(6))) / 4 * 60;
+        expect("delete-fillet-demo", m, was + corner);
+        // and the counterbored hole in the same go: its two walls and the step between them
+        m.doc.features.pop_back();
+        const EdgeRef fillet = m.face({0, 9, 29}, Vector3Normalize({0, 1, 1}));
+        const EdgeRef wide = m.face({23.5f, 8, -18}, {-1, 0, 0}), step = m.face({22, 6, -18}, kUp), narrow = m.face({21, 3, -18}, {-1, 0, 0});
+        m.onFaces(FeatureType::DeleteFace, {wide, step, narrow, fillet});
+        expect("delete-fillet-and-hole", m, was + corner + round(11) * 4 + round(6) * 6);
+        m.doc.features.pop_back();
+        m.onFaces(FeatureType::DeleteFace, {wide, step, fillet});
+        const BuildResult r = m.build();
+        float top = 0;
+        for (const Triangle3& t : r.tris) if (Vector3DotProduct(t.normal, kUp) > 0.9f) for (Vector3 v : {t.a, t.b, t.c}) if (v.z > 25) top = std::max(top, v.y);
+        int seams = 0;  // the new corner runs on from the old faces without a line
+        for (auto [a, b] : r.edges) if (std::fabs(a.z - 28.4f) < 1.5f && std::fabs(b.z - 28.4f) < 1.5f) seams++;
+        report(seams == 0, "delete-fillet-seams", std::to_string(seams) + " lines left where the rounding was");
+        report(is(top, 10), "delete-fillet-with-step", std::to_string(top) + " mm high at the edge (want 10)");
+    }
+    {
+        Maker m;  // all four edges of the top
+        m.box(40, 30, 10);
+        m.fillet(2, [](Vector3 p) { return is(p.y, 10); });
+        std::vector<EdgeRef> all;
+        const float k = 0.6f;
+        all.push_back(m.face({20 - k, 10 - k, 0}, Vector3Normalize({1, 1, 0})));
+        all.push_back(m.face({-20 + k, 10 - k, 0}, Vector3Normalize({-1, 1, 0})));
+        all.push_back(m.face({0, 10 - k, 15 - k}, Vector3Normalize({0, 1, 1})));
+        all.push_back(m.face({0, 10 - k, -15 + k}, Vector3Normalize({0, 1, -1})));
+        m.onFaces(FeatureType::DeleteFace, all);
+        expect("delete-fillet-loop", m, 12000);
+    }
+    {
+        Maker m;  // the rounding in the inside corner of an L
+        m.box(40, 30, 10);
+        m.extrude(m.sketch(10, {{-15, 0, 10, 30}}), 20);
+        m.fillet(4, [](Vector3 p) { return is(p.x, -10) && is(p.y, 10); });
+        m.onFaces(FeatureType::DeleteFace, {m.face({-8.8f, 11.2f, 0}, Vector3Normalize({1, 1, 0}))});
+        expect("delete-inside-fillet", m, 12000 + 6000);
+    }
+    {
+        Maker m;  // a hole through the wall of a tube: the faces around it are both curved
+        Feature tube;
+        const int s = m.sketch(0, {{0, 0, 40, 0}, {0, 0, 30, 0}});
+        m.extrude(s, 30);
+        SketchPlane side = rightPlane();
+        const double want = volume(m.build());
+        m.extrude(m.sketch(0, {{0, 15, 8, 0}}, side), 40, true);
+        m.onFaces(FeatureType::DeleteFace, {m.face({17, 15, 4}, {0, 0, -1})});
+        expect("delete-hole-in-tube", m, want);
+    }
+    {
+        Maker m;
+        m.box(40, 30, 10);
+        refuses("delete-no-way", m, m.onFaces(FeatureType::DeleteFace, {m.face({0, 10, 0}, kUp)}), "don't meet");
+    }
+}
+
+void checkOffset() {
+    {
+        Maker m;
+        const int s = m.sketch(0, {{0, 0, 40, 30}});
+        m.extrude(s, 10);
+        const int hole = m.sketch(10, {{5, 3, 8, 0}});
+        m.extrude(hole, -20, true);
+        const int id = m.onFaces(FeatureType::PressPull, {m.face({9, 5, -3}, {-1, 0, 0})}, -1);
+        expect("pull-hole-bigger", m, 12000 - round(10) * 10, 2e-4);
+        m.at(id).distance = 1.5f;
+        expect("pull-hole-smaller", m, 12000 - round(5) * 10, 2e-4);
+        m.at(hole).shapes[0].diameter = 12;
+        expect("pull-hole-resized", m, 12000 - round(9) * 10, 2e-4);
+        m.at(id).distance = 7;
+        refuses("pull-hole-too-far", m, id, "fold");
+    }
+    {
+        Maker m;  // two sides that meet, in one go: the corner between them is filled
+        m.box(40, 30, 10);
+        m.onFaces(FeatureType::PressPull, {m.face({20, 5, 0}, kX), m.face({0, 5, 15}, {0, 0, 1})}, 2);
+        expect("pull-two-faces", m, 42 * 32 * 10);
+    }
+    {
+        Maker m;  // opposite sides pushed in
+        m.box(40, 30, 10);
+        m.onFaces(FeatureType::PressPull, {m.face({20, 5, 0}, kX), m.face({-20, 5, 0}, {-1, 0, 0})}, -2);
+        expect("push-opposite-faces", m, 36 * 30 * 10);
+    }
+}
+
+void checkDraft() {
+    const double t = std::tan(5 * DEG2RAD);
+    auto frustum = [](double w, double d, double h, double k) {  // sides leaning in by k per mm
+        const double a = w * d, b = (w - 2 * k * h) * (d - 2 * k * h), mid = (w - k * h) * (d - k * h);
+        return h * (a + 4 * mid + b) / 6;
+    };
+    {
+        Maker m;
+        const int s = m.sketch(0, {{0, 0, 40, 30}});
+        m.extrude(s, 10);
+        const int id = m.onFaces(FeatureType::Draft, {m.face({0, 0, 0}, kDown), m.face({20, 5, 0}, kX), m.face({-20, 5, 0}, {-1, 0, 0}), m.face({0, 5, 15}, {0, 0, 1}), m.face({0, 5, -15}, {0, 0, -1})}, 5);
+        expect("draft-box", m, frustum(40, 30, 10, t));
+        m.at(id).angle = -5;
+        expect("draft-outwards", m, frustum(40, 30, 10, -t));
+        m.at(s).shapes[0].w = 50;
+        expect("draft-resized", m, frustum(50, 30, 10, -t));
+    }
+    {
+        Maker m;  // the wall of a hole, from the top down
+        m.box(40, 30, 10);
+        m.extrude(m.sketch(10, {{0, 0, 10, 0}}), -20, true);
+        m.onFaces(FeatureType::Draft, {m.face({15, 10, 10}, kUp), m.face({5, 5, 0}, {-1, 0, 0})}, 5);
+        const double k = round(10) / 100, d2 = 10 + 2 * 10 * t, cone = k * 10 * (100 + 10 * d2 + d2 * d2) / 3;
+        expect("draft-hole", m, 12000 - cone, 3e-4);
+    }
+    {
+        Maker m;  // the face that stays is halfway up: the side leans both ways from there
+        m.box(40, 30, 10);
+        m.extrude(m.sketch(5, {{-15, 0, 10, 30}}), 5, true);
+        m.onFaces(FeatureType::Draft, {m.face({-15, 5, 0}, kUp), m.face({20, 5, 0}, kX)}, 5);
+        expect("draft-both-ways", m, 12000 - 10 * 30 * 5);
+        const BuildResult r = m.build();
+        report(std::fabs(r.boundsMax.x - (20 + 5 * t)) < 1e-3, "draft-hinge", std::to_string(r.boundsMax.x) + " mm at the widest");
+    }
+    {
+        Maker m;
+        m.box(40, 30, 10);
+        refuses("draft-flat-face", m, m.onFaces(FeatureType::Draft, {m.face({0, 0, 0}, kDown), m.face({0, 10, 0}, kUp)}, 5), "flat on");
+    }
+}
+
+void checkThicken() {
+    {
+        Maker m;
+        m.box(40, 30, 10);
+        const int id = m.onFaces(FeatureType::Thicken, {m.face({0, 10, 0}, kUp)}, 2);
+        expect("thicken-flat", m, 40 * 30 * 2, 1e-3, 2);
+        m.at(id).body = 1;
+        expect("thicken-join", m, 12000 + 2400);
+    }
+    {
+        Maker m;  // a sleeve round a rod
+        const int s = m.sketch(0, {{0, 0, 20, 0}});
+        m.extrude(s, 30);
+        m.onFaces(FeatureType::Thicken, {m.face({10, 15, 0}, kX)}, 2);
+        expect("thicken-round", m, (round(24) - round(20)) * 30, 2e-3, 2);
+        m.at(s).shapes[0].diameter = 30;
+        expect("thicken-resized", m, (round(34) - round(30)) * 30, 2e-3, 2);
+    }
+}
+
+void checkExtent() {
+    {
+        Maker m;
+        const int s = m.sketch(0, {{0, 0, 40, 30}});
+        const int box = m.extrude(s, 10);
+        const int cut = m.extrude(m.sketch(10, {{5, 3, 8, 6}}), -1, true);
+        m.at(cut).extent = 1;
+        expect("extrude-all", m, 12000 - 480);
+        m.at(box).distance = -25;  // the other way, and deeper
+        expect("extrude-all-resized", m, 40 * 30 * 25 - 48 * 25);
+        m.at(cut).distance = 1;
+        refuses("extrude-all-wrong-way", m, cut, "Flip");
+        m.at(cut).symmetric = true;
+        m.doc.find(m.at(cut).sketchId)->plane.origin = {0, -8, 0};
+        expect("extrude-all-both-ways", m, 40 * 30 * 25 - 48 * 25);
+    }
+    {
+        Maker m;  // from a sketch 30 up, down to the top of a box
+        m.box(40, 30, 10);
+        const int id = m.extrude(m.sketch(30, {{0, 0, 10, 10}}), 5);
+        m.at(id).extent = 2;
+        m.at(id).edges = {m.face({0, 10, 0}, kUp)};
+        expect("extrude-to-face", m, 12000 + 2000);
+        m.doc.features[1].distance = 15;
+        expect("extrude-to-resized", m, 18000 + 1500);
+        m.at(id).startOffset = 2;
+        expect("extrude-to-from-offset", m, 18000 + 1700);
+    }
+    {
+        Maker m;  // to a face that leans
+        const int wedge = m.box(40, 30, 10);
+        const int lean = m.onFaces(FeatureType::Draft, {m.face({20, 5, 0}, kX), m.face({0, 10, 0}, kUp)}, 10);
+        const int id = m.extrude(m.sketch(30, {{0, 0, 10, 10}}), 5);
+        m.at(id).extent = 2;
+        m.at(id).edges = {m.face({0, 6, 0}, kUp)};
+        const double t = std::tan(10 * DEG2RAD);
+        expect("extrude-to-leaning", m, 40 * 30 * 10 - 40 * 40 * t / 2 * 30 + 100 * (20 + 20 * t), 3e-3);
+        (void)wedge; (void)lean;
+    }
+    {
+        Maker m;  // down onto a rod that lies on its side
+        const SketchPlane end = rightPlane();
+        m.extrude(m.sketch(-30, {{0, 0, 20, 0}}, end), 60);
+        const int id = m.extrude(m.sketch(30, {{0, 0, 10, 10}}), 5);
+        m.at(id).extent = 2;
+        m.at(id).edges = {m.face({0, 10, 0}, kUp)};
+        const double r = 10, under = 5 * std::sqrt(r * r - 25) + r * r * std::asin(0.5);  // half the area under the arc, both sides
+        expect("extrude-to-curved", m, round(20) * 60 + 10 * (300 - under), 2e-3);
+    }
+    {
+        Maker m;
+        const int id = m.extrude(m.sketch(0, {{0, 0, 10, 10}}), 5);
+        m.at(id).twoSides = true;
+        m.at(id).distance2 = 3;
+        expect("extrude-two-sides", m, 800);
+        const BuildResult r = m.build();
+        report(is(r.boundsMin.y, -3) && is(r.boundsMax.y, 5), "extrude-two-sides-place", std::to_string(r.boundsMin.y) + " to " + std::to_string(r.boundsMax.y));
+        m.at(id).twoSides = false;
+        m.at(id).startOffset = 7;
+        const BuildResult o = m.build();
+        report(is(o.boundsMin.y, 7) && is(o.boundsMax.y, 12), "extrude-start-offset", std::to_string(o.boundsMin.y) + " to " + std::to_string(o.boundsMax.y));
+    }
+}
+
+}  // namespace
+
+int checkFaces() {
+    s_failures = 0;
+    checkDelete();
+    checkImported();
+    checkOffset();
+    checkDraft();
+    checkThicken();
+    checkExtent();
+    return s_failures;
+}
