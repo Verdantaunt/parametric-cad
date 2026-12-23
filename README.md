@@ -15,6 +15,8 @@ Every part below was made in the program. The bigger ones (gearbox, rocket, bolt
 | **Exploded view** of a part made of several bodies | **Spinning GIF** saved straight from the app |
 | ![Exploded view of the gearbox](docs/exploded.png) | ![The gearbox turning round](docs/gearbox-spin.gif) |
 
+**[Read the wiki](https://github.com/Verdantaunt/parametric-cad/wiki)** for tutorials and a page about each part of the program.
+
 ## Download
 
 Grab `ParametricCAD.exe` from the [latest release](https://github.com/Verdantaunt/parametric-cad/releases/latest) and double-click it.
@@ -390,6 +392,8 @@ Two examples are under **Examples** on the tab.
 
 1. Add a `## vX.Y.Z` section to [CHANGELOG.md](CHANGELOG.md) saying what changed. It becomes the text of the release page, and the release stops if it's missing.
 2. **Actions** tab → **Release** → **Run workflow** → type the version. GitHub builds the exe and publishes it.
+
+The [wiki](https://github.com/Verdantaunt/parametric-cad/wiki) is written in `docs/wiki`. The **Wiki** workflow copies it over when it changes on main.
 
 To fix the text of releases already out: edit CHANGELOG.md, then run the workflow with **notes_only** ticked.
 

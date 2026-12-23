@@ -1,0 +1,63 @@
+# Troubleshooting
+
+## Starting and updating
+
+**Windows says it protected my PC.** Click *More info*, then *Run anyway*. The file isn't signed. See [Installing and updating](Installing-and-updating.md).
+
+**The update can't be put in place.** The exe is probably in `C:\Program Files`. Move it to a folder you can write to.
+
+**Everything is too small or too big.** `Ctrl +` and `Ctrl -`, or `Ctrl 0` for automatic.
+
+## Tools
+
+**A button is grey.** Point at it. It says why, and what to do.
+
+**I can't find a tool.** Press `S` and type part of its name.
+
+**OK is grey.** Point at it. Usually the size is 0 or nothing is picked.
+
+## Sketches
+
+**I can't extrude my shape.** Only closed areas count, and those are blue. Look for ends that don't meet, and check that the lines aren't dashed (construction).
+
+**My lines jump to places I don't want.** Hold `Ctrl` while you draw.
+
+**A dimension is refused.** Something else in the sketch holds that size already. Remove a rule or a dimension that is in the way. See [Dimensions and rules](Dimensions-and-rules.md).
+
+**I click a face and get the wrong plane.** One of the coloured planes was in front of it. Undo, turn the view, or press `2` to look from above, and try again.
+
+**`Esc` doesn't close the sketch.** It isn't meant to. Press `Enter` or the green tick.
+
+## Solids
+
+**The cut does nothing.** It goes the wrong way. Press *Flip direction*, or put a minus in front of the distance. Also check which body it cuts.
+
+**A fillet fails.** Try a smaller radius, or take fewer edges at a time.
+
+**A red sign in the timeline.** Something the step was built on is gone. Point at it to read what, then right-click and pick again. See [The timeline](The-timeline.md).
+
+**A step was stopped after 30 seconds.** Right-click it and choose *Let it run to the end*. If it is a pattern or shell of a part with threads or lots of small detail, put those details after it instead.
+
+## Assemblies
+
+**The part flew off when I made a joint.** *Placing* is on *Snap faces*. Choose *As built* if it is in the right place already.
+
+**The wrong part moves.** Click the part that should move first. Or lock the one that should stand still.
+
+**Nothing moves in the motion study.** A plain *Joint* is fixed. Set its *Motion* to turn, slide or hinge.
+
+## Files
+
+**The program crashed.** Start it again. If autosave is on, it brings back what you hadn't saved.
+
+**I deleted a model.** Look under *Deleted* on the home screen.
+
+**I saved over something good.** `Ctrl+H`, find the version, *Open this version*.
+
+**An STL has the wrong size.** It has no units. Set the file units when you import it.
+
+**Printed holes are too tight.** They nearly always are. Use the [screw sizes](Holes-and-threads.md), or add 0.2 mm.
+
+## Still stuck?
+
+[Open an issue](https://github.com/Verdantaunt/parametric-cad/issues). Write what you did, what happened, what you expected, and the version number at the top right. A picture helps a lot, and so does the `.pcad` file. Remember that everyone can see what you post there.

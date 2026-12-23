@@ -1,0 +1,66 @@
+# Creating solids
+
+## From a sketch
+
+|  | Tool | Key | How |
+| --- | --- | --- | --- |
+| <img src="icons/Extrude.png" width="32" alt=""> | Extrude | `E` | Pulls a closed shape straight up. Or down with a minus. |
+| <img src="icons/Revolve.png" width="32" alt=""> | Revolve | `Shift+V` | Spins a shape round an axis: wheels, knobs, bottles. |
+| <img src="icons/Loft.png" width="32" alt=""> | Loft | ribbon | A smooth skin between shapes on different planes, such as from square to round. It can go through as many shapes as you like. |
+| <img src="icons/Sweep.png" width="32" alt=""> | Sweep | ribbon | Pushes a shape along a path. Click the shape, then the path in another sketch. |
+| <img src="icons/Pipe.png" width="32" alt=""> | Pipe | list | A round pipe along a path, without drawing the circle. Wall 0 makes a solid rod. |
+| <img src="icons/Rib.png" width="32" alt=""> | Rib | list | Fills in between an open line and the part, to stiffen a corner. |
+| <img src="icons/Coil.png" width="32" alt=""> | Coil / spring | list | Winds round a sketch circle. |
+
+## Join, Cut or New body
+
+Most of these have an **Operation**:
+
+- **Join** adds to a body.
+- **Cut** takes away. This is how you engrave text and make odd-shaped pockets.
+- **New body** starts a separate part. See [Bodies and components](Bodies-and-components.md).
+
+If a cut seems to do nothing, it is probably going the wrong way. Press **Flip direction**.
+
+## What an extrude can do
+
+| Setting | Does |
+| --- | --- |
+| Side | One way or both ways from the sketch |
+| Taper | Leans the sides, in degrees |
+| Twist | Turns the shape on its way up |
+| End size | Makes the far end bigger or smaller, in % |
+| Wrap round radius | Bends it round a cylinder. Good for text on a cup. |
+| Grip pattern | Presses diamonds or ribs into a round part |
+| End edges, start edges | Round or bevel the ends |
+| Shell | Hollow, with the wall you choose |
+
+You can extrude an **open line** too. It becomes a thin wall.
+
+## Ready-made shapes
+
+|  | Shape | What |
+| --- | --- | --- |
+| <img src="icons/Box.png" width="32" alt=""> | Box | Middle or corner, with taper, rounded edges and shell under *More* |
+| <img src="icons/Cylinder.png" width="32" alt=""> | Cylinder | Diameter and height |
+| <img src="icons/Tube.png" width="32" alt=""> | Tube | Diameter, wall and height |
+| <img src="icons/Sphere.png" width="32" alt=""> | Sphere | Diameter |
+| <img src="icons/Torus.png" width="32" alt=""> | Torus | A ring |
+| <img src="icons/Thread.png" width="32" alt=""> | Bolt (M5) | A bolt with a real thread |
+| <img src="icons/Nut.png" width="32" alt=""> | Nut (M5) | The nut that fits it |
+| <img src="icons/LidBox.png" width="32" alt=""> | Box with lid | Sized by [parameters](Tutorial-box-that-changes-size.md) |
+| <img src="icons/PrintedHinge.png" width="32" alt=""> | Hinge | Prints as one piece and turns straight off the printer |
+| <img src="icons/Hook.png" width="32" alt=""> | Snap-fit hook | A springy hook that clicks into a slot |
+
+They stand on the ground, on a face or on a construction plane. Drag the arrows or type.
+
+![The box tool](images/box-tool.png)
+
+## Copies
+
+|  | Tool | Key | How |
+| --- | --- | --- | --- |
+| <img src="icons/Pattern.png" width="32" alt=""> | Pattern | `Shift+A` | In a line, in rows, in a circle or along a curve. |
+| <img src="icons/Mirror.png" width="32" alt=""> | Mirror | `Shift+I` | Across an origin plane or a construction plane. |
+
+Select a step in the timeline first to copy only that one. With nothing selected, the whole part is copied. Cuts can be copied too: a ring of holes is one hole and a circular pattern.

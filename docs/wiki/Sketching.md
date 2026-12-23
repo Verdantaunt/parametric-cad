@@ -1,0 +1,78 @@
+# Sketching
+
+A sketch is a flat drawing. Solids are made from it.
+
+Press `K` and click where it should lie: one of the three coloured planes, a flat face of the part, or a [construction plane](Construction-planes.md). `Enter` or the green tick finishes it. `Esc` only steps back.
+
+If a coloured plane is in front of the face you want, turn the view first, or press `2` to look from above.
+
+![The SKETCH tab](images/ribbon-sketch.png)
+
+## Lines and curves
+
+|  | Tool | Key | How |
+| --- | --- | --- | --- |
+| <img src="icons/Line.png" width="32" alt=""> | Line | `L` | Click point after point, or type the length, `Tab`, the angle, `Enter`. Click the first point to close the shape. |
+| <img src="icons/Arc.png" width="32" alt=""> | Arc | `A` | While drawing lines, the next piece bends on smoothly. On its own: start, end, then a point it goes through. You can also press on the last point of a line and pull. |
+| <img src="icons/ArcCentre.png" width="32" alt=""> | Arc round a centre | list | Click the centre, the start and the end. |
+| <img src="icons/Spline.png" width="32" alt=""> | Spline | `W` | A smooth curve through the points you click. Click the first point to close it, or `Enter` to leave it open. |
+
+## Shapes
+
+|  | Tool | Key | How |
+| --- | --- | --- | --- |
+| <img src="icons/Rect.png" width="32" alt=""> | Rectangle | `R` | Two corners, or type width, `Tab`, height. |
+| <img src="icons/CenterRect.png" width="32" alt=""> | Centre rectangle | list | From the middle and out. |
+| <img src="icons/Rect3.png" width="32" alt=""> | 3-point rectangle | list | One that lies at an angle. |
+| <img src="icons/Circle.png" width="32" alt=""> | Circle | `C` | Centre and size, or type the diameter. |
+| <img src="icons/Circle2.png" width="32" alt=""> | 2-point circle | list | Two points across from each other. |
+| <img src="icons/Circle3.png" width="32" alt=""> | 3-point circle | list | Through three points. |
+| <img src="icons/Ellipse.png" width="32" alt=""> | Ellipse | list | Centre, then size. |
+| <img src="icons/Slot.png" width="32" alt=""> | Slot | `Shift+O` | The two ends, then length, `Tab`, width. |
+| <img src="icons/Polygon.png" width="32" alt=""> | Polygon | `Shift+P` | Centre and size. Set the number of sides in the panel, or make it a star. |
+| <img src="icons/Gear.png" width="32" alt=""> | Gear | list | A real gear: teeth, module, bore and play. Two gears fit when they have the same module. |
+| <img src="icons/Text.png" width="32" alt=""> | Text | `Shift+T` | Click where it starts, then type. Any font file works, and text can follow a curve. |
+
+*list* means the tool is in the list you get by clicking the group's name.
+
+**How far apart do two gears go?** `(teeth 1 + teeth 2) x module / 2`, measured between the centres. A module of 1 mm or more prints well.
+
+## Changing a sketch
+
+|  | Tool | Key | How |
+| --- | --- | --- | --- |
+| <img src="icons/Select.png" width="32" alt=""> | Select | `Esc` | Drag a point, a line or the edge of a circle. What is joined to it follows. |
+| <img src="icons/SketchFillet.png" width="32" alt=""> | Fillet or chamfer | `F` | Click corners to round them or cut them off. |
+| <img src="icons/Offset.png" width="32" alt=""> | Offset | `O` | An outline at a distance from the shape. On an open line it makes a wall. |
+| <img src="icons/Trim.png" width="32" alt=""> | Trim | `T` | Click a piece to cut it back to where it crosses something. |
+| <img src="icons/Extend.png" width="32" alt=""> | Extend | `U` | Click near the end of a line to make it reach the next shape. |
+| <img src="icons/Mirror.png" width="32" alt=""> | Mirror | `Shift+I` | Select a shape, then click a straight line or an axis. |
+| <img src="icons/Pattern.png" width="32" alt=""> | Pattern | ribbon | Copies in a row or in a circle round the origin. |
+| <img src="icons/Honeycomb.png" width="32" alt=""> | Honeycomb fill | list | Fills a closed shape with hexagons or Voronoi cells. |
+| <img src="icons/Project.png" width="32" alt=""> | Project | `P` | Copies the outline of a face into the sketch. |
+
+`Ctrl+C`, `Ctrl+V` and `Ctrl+D` copy, paste and duplicate shapes.
+
+## Snapping
+
+While you draw, the mouse holds on to ends, middles, centres, quarter points, crossings, and anywhere along a line or circle. Dashed lines show when you are level with another point. A small yellow mark shows which [rule](Dimensions-and-rules.md) the line will get.
+
+Hold `Ctrl` to draw freely.
+
+## Helper lines
+
+Press `X` with a shape selected and it becomes a dashed **construction** line. It is there to measure and mirror from, and never turns into solid.
+
+## What can be extruded?
+
+Closed areas. They are blue. A shape inside another one becomes a hole. Separate lines count too, as long as together they close an area.
+
+Not blue? Then there is a gap somewhere. Look for two ends that don't meet.
+
+## Drawing over a picture
+
+**Canvas**, in the list under INSERT, puts a picture on the sketch plane. Set its width in mm and draw on top. **Trace a picture** makes outlines from a picture for you, and works best on simple pictures with strong contrast.
+
+## The sketch panel
+
+Switches for the grid, snapping, points, dimensions and rules. **Slice** cuts the part open at the sketch so that you can see inside. **Plane offset** lifts the sketch off its plane, and **Plane tilt** leans it.
