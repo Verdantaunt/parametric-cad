@@ -348,11 +348,18 @@ void App::lighterToBody() {
     f.body = maxBody(-1) + 1;
     const int from = m_doc.stress.body;
     addFeature(f);
-    m_doc.bodyNames[f.body] = m_doc.bodyName(from) + " lighter";
+    // the part keeps only what is inside it: taking this step off the timeline gives the whole part back
+    Feature cut;
+    cut.id = m_doc.nextId++;
+    cut.type = FeatureType::Combine;
+    cut.name = m_doc.newName(cut.type);
+    cut.combineOp = 2;
+    cut.body = from;
+    cut.sourceId = f.body;
+    addFeature(cut);
+    m_doc.stress.kind = 0;  // straight on to the ordinary study, which now tests the real new part
     rebuild();
-    openStress(false);
-    m_hiddenBodies.insert(from);
-    message("Made a new body of the lighter shape and hid the old one");
+    message("The part has its lighter shape. Suppress the last step in the timeline to get the whole part back");
 }
 
 void App::stressAuto() {
@@ -371,7 +378,7 @@ void App::stressAuto() {
     st.body = m_build.bodyIds[0];
     st.kind = m_scriptKind;
     startView(st.kind);
-    size_t first, end;
+    size_t first = 0, end = 0;
     stressBody(first, end);
     Vector3 lo = {1e30f, 1e30f, 1e30f}, hi = Vector3Negate(lo);
     for (size_t k = first; k < end; k++)
@@ -413,6 +420,16 @@ void App::drawStressPanel() {
     const bool pushed = !st.loads.empty() || st.weight;
     const bool picked = !st.holds.empty() && (kind == 1 || (kind == 3 ? !st.warm.empty() : pushed));
     const bool ready = picked && there && !m_stressFound.lost;
+
+    if (m_stressKind != kind) {  // another study, chosen in the list or by undo: start with its own picture
+        static const int startView[] = {1, 3, 3, 5, 6};
+        if (m_stressKind >= 0) {
+            m_stressView = startView[kind];
+            m_stressDeform = m_stressPlay = kind == 1 || kind == 2;
+        }
+        m_stressKind = kind;
+        m_stressShape = 0;
+    }
 
     // anything that changes the answer (apart from the sizes of the loads) starts a new solve
     std::string key;
@@ -556,11 +573,7 @@ void App::drawStressPanel() {
             beginChange();
             st.kind = k;
             m_stressPick = 0;
-            m_stressShape = 0;
             m_section = false;
-            static const int startView[] = {1, 3, 3, 5, 6};
-            m_stressView = startView[k];
-            m_stressDeform = m_stressPlay = k == 1 || k == 2;
             return;
         }
     }
@@ -653,77 +666,77 @@ void App::drawStressPanel() {
     }
 
     if (kind != 1) {
-    header("LOADS");
-    float bx = x + w - 8;
-    const bool loadRoom = edit && (int)st.loads.size() < kMostLoads;
-    Rectangle wb = {bx -= 62, ly, 62, 24};
-    if (button(wb, "Weight", st.weight, edit)) { next.weight = !st.weight; changed = true; }
-    tip(1905, wb, "Own weight", "The part's own weight pulls it down too. On / off.");
-    static const char* plusName[] = {"+ Force", "+ Pressure", "+ Twist"};
-    static const char* plusTip[] = {"Newtons spread over a face, in any direction.\n10 N is about the weight of 1 kg.",
-                                    "The same push on every bit of the face, square to it.\n1 MPa = 10 bar = 1 N on every square mm.",
-                                    "Turns a round or flat face about its middle,\nlike a key on a nut."};
-    for (int k = 2; k >= 0; k--) {
-        float bw = k == 1 ? 78.0f : 60.0f;
-        Rectangle b = {bx -= bw + 4, ly, bw, 24};
-        if (button(b, plusName[k], m_stressPick == 2 && m_stressItem == (int)st.loads.size() && m_stressNewKind == k, loadRoom)) stressPick(2, (int)st.loads.size(), k);
-        tip(1906 + k, b, plusName[k] + 2, plusTip[k]);
-    }
-    ly += 30;
-    if (st.loads.empty()) empty(2, m_stressPick == 2 ? "Click where it works" : st.weight ? "Only its own weight" : "Nothing pushes yet");
-    for (int i = 0; i < (int)st.loads.size(); i++) {
-        if (!visible()) continue;
-        const StressLoad& ld = st.loads[i];
-        bool lost = false;
-        for (const auto& f : m_stressFound.loads[i]) lost |= f.empty();
-        itemRow(2, i, study::loadName(st, i), ld.faces, lost, kLoadTint);
-        Rectangle nf = {lx + 160, ly, 66, 24};
-        if (edit) {
-            float v = ld.amount;
-            if (numberField(971 + i, nf, v)) {
-                if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
-                m_dirty = true;
-                st.loads[i].amount = next.loads[i].amount = std::clamp(v, 0.0f, 1e7f);
-            }
-            m_hasPendingExpr = false;  // a formula is worked out once and kept as a number
-            if (ld.kind == 0) tip(1909, nf, "Newtons", "10 N is about the weight of 1 kg.");
-        } else {
-            txt(study::num3(ld.amount), nf.x + 7, ly + 4, 15, col::text);
+        header("LOADS");
+        float bx = x + w - 8;
+        const bool loadRoom = edit && (int)st.loads.size() < kMostLoads;
+        Rectangle wb = {bx -= 62, ly, 62, 24};
+        if (button(wb, "Weight", st.weight, edit)) { next.weight = !st.weight; changed = true; }
+        tip(1905, wb, "Own weight", "The part's own weight pulls it down too. On / off.");
+        static const char* plusName[] = {"+ Force", "+ Pressure", "+ Twist"};
+        static const char* plusTip[] = {"Newtons spread over a face, in any direction.\n10 N is about the weight of 1 kg.",
+                                        "The same push on every bit of the face, square to it.\n1 MPa = 10 bar = 1 N on every square mm.",
+                                        "Turns a round or flat face about its middle,\nlike a key on a nut."};
+        for (int k = 2; k >= 0; k--) {
+            float bw = k == 1 ? 78.0f : 60.0f;
+            Rectangle b = {bx -= bw + 4, ly, bw, 24};
+            if (button(b, plusName[k], m_stressPick == 2 && m_stressItem == (int)st.loads.size() && m_stressNewKind == k, loadRoom)) stressPick(2, (int)st.loads.size(), k);
+            tip(1906 + k, b, plusName[k] + 2, plusTip[k]);
         }
-        txt(study::unitName(ld.kind), lx + 230, ly + 4, 14, col::subtle);
-        Rectangle db = {x + w - 126, ly, 94, 24};
-        std::vector<std::string> ways;
-        for (int k = 0; k < study::dirCount(ld.kind); k++) ways.push_back(study::dirName(ld.kind, k));
-        if (edit) {
-            int dir = dropAt(("stress way " + std::to_string(i)).c_str(), db, ways, ld.dir);
-            if (dir != ld.dir) { next.loads[i].dir = dir; changed = true; }
-        } else txt(ways[ld.dir], db.x + 8, ly + 4, 14, col::text);
-        tip(1910, db, "Direction", ld.kind == 0 ? "Into the face, out of it, along X, Y or Z, or your own way."
-                                 : ld.kind == 1 ? "Pressing in or sucking out." : "Seen from outside the face.");
-        if (removeButton()) { next.loads.erase(next.loads.begin() + i); changed = true; }
-        ly += rowH;
-        if (!changed) pointRow(st.loads[i].faces, next.loads[i].faces, 2384 + i * 4);
-        if (ld.kind != 0 || ld.dir != 8 || !visible()) continue;
-        txt("points along", lx + 16, ly + 4, 14, col::subtle);
-        float* part[3] = {&st.loads[i].way.x, &st.loads[i].way.y, &st.loads[i].way.z};
-        float* same[3] = {&next.loads[i].way.x, &next.loads[i].way.y, &next.loads[i].way.z};
-        for (int k = 0; k < 3 && !changed; k++) {
-            static const char* axis[] = {"X", "Y", "Z"};
-            Rectangle f = {lx + 122 + k * 88.0f, ly, 62, 24};
-            txt(axis[k], f.x - 14, ly + 4, 14, col::subtle);
+        ly += 30;
+        if (st.loads.empty()) empty(2, m_stressPick == 2 ? "Click where it works" : st.weight ? "Only its own weight" : "Nothing pushes yet");
+        for (int i = 0; i < (int)st.loads.size(); i++) {
+            if (!visible()) continue;
+            const StressLoad& ld = st.loads[i];
+            bool lost = false;
+            for (const auto& f : m_stressFound.loads[i]) lost |= f.empty();
+            itemRow(2, i, study::loadName(st, i), ld.faces, lost, kLoadTint);
+            Rectangle nf = {lx + 160, ly, 66, 24};
             if (edit) {
-                float v = *part[k];
-                if (numberField(2330 + i * 3 + k, f, v)) {
+                float v = ld.amount;
+                if (numberField(971 + i, nf, v)) {
                     if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
                     m_dirty = true;
-                    *part[k] = *same[k] = std::clamp(v, -1e6f, 1e6f);
+                    st.loads[i].amount = next.loads[i].amount = std::clamp(v, 0.0f, 1e7f);
                 }
-                m_hasPendingExpr = false;
-            } else txt(study::num3(*part[k]), f.x + 7, ly + 4, 15, col::text);
-            tip(1919, f, "Own way", "Only how the three compare counts: 1, -1, 0 is\nhalfway between along +X and straight down.");
+                m_hasPendingExpr = false;  // a formula is worked out once and kept as a number
+                if (ld.kind == 0) tip(1909, nf, "Newtons", "10 N is about the weight of 1 kg.");
+            } else {
+                txt(study::num3(ld.amount), nf.x + 7, ly + 4, 15, col::text);
+            }
+            txt(study::unitName(ld.kind), lx + 230, ly + 4, 14, col::subtle);
+            Rectangle db = {x + w - 126, ly, 94, 24};
+            std::vector<std::string> ways;
+            for (int k = 0; k < study::dirCount(ld.kind); k++) ways.push_back(study::dirName(ld.kind, k));
+            if (edit) {
+                int dir = dropAt(("stress way " + std::to_string(i)).c_str(), db, ways, ld.dir);
+                if (dir != ld.dir) { next.loads[i].dir = dir; changed = true; }
+            } else txt(ways[ld.dir], db.x + 8, ly + 4, 14, col::text);
+            tip(1910, db, "Direction", ld.kind == 0 ? "Into the face, out of it, along X, Y or Z, or your own way."
+                                     : ld.kind == 1 ? "Pressing in or sucking out." : "Seen from outside the face.");
+            if (removeButton()) { next.loads.erase(next.loads.begin() + i); changed = true; }
+            ly += rowH;
+            if (!changed) pointRow(st.loads[i].faces, next.loads[i].faces, 2384 + i * 4);
+            if (ld.kind != 0 || ld.dir != 8 || !visible()) continue;
+            txt("points along", lx + 16, ly + 4, 14, col::subtle);
+            float* part[3] = {&st.loads[i].way.x, &st.loads[i].way.y, &st.loads[i].way.z};
+            float* same[3] = {&next.loads[i].way.x, &next.loads[i].way.y, &next.loads[i].way.z};
+            for (int k = 0; k < 3 && !changed; k++) {
+                static const char* axis[] = {"X", "Y", "Z"};
+                Rectangle f = {lx + 122 + k * 88.0f, ly, 62, 24};
+                txt(axis[k], f.x - 14, ly + 4, 14, col::subtle);
+                if (edit) {
+                    float v = *part[k];
+                    if (numberField(2330 + i * 3 + k, f, v)) {
+                        if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                        m_dirty = true;
+                        *part[k] = *same[k] = std::clamp(v, -1e6f, 1e6f);
+                    }
+                    m_hasPendingExpr = false;
+                } else txt(study::num3(*part[k]), f.x + 7, ly + 4, 15, col::text);
+                tip(1919, f, "Own way", "Only how the three compare counts: 1, -1, 0 is\nhalfway between along +X and straight down.");
+            }
+            ly += rowH;
         }
-        ly += rowH;
-    }
     }
     if (kind == 3) {
         header("HEAT");
@@ -1154,9 +1167,9 @@ void App::drawStudyAnswer(float x, float ly, float w) {
         std::snprintf(b, sizeof b, "%.1f times as much as the whole part", m_lighter.softer);
         row("Gives way", b);
         Rectangle nb = {lx, ly, 130, 24};
-        if (button(nb, "Make it a body", false, !m_lighterTris.empty())) { lighterToBody(); return; }
-        if (CheckCollisionPointRec(mp, nb)) setTip(1948, nb, "Make it a body", "Adds this shape as a new body, to print or to draw from.\nThe old body is only hidden.");
-        txt(cubes, lx, ly + 32, 13, col::subtle);
+        if (button(nb, "Use this shape", false, !m_lighterTris.empty())) { lighterToBody(); return; }
+        if (CheckCollisionPointRec(mp, nb)) setTip(1948, nb, "Use this shape", "The part gets this shape, and is tested again.\nIt becomes a step in the timeline, so you can go back.");
+        txt("A first guess. Use this shape tests the finished one.", lx, ly + 32, 13, col::subtle);
     }
 }
 

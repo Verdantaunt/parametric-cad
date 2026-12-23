@@ -723,6 +723,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
             v = Vector3Add(v, {(float)(Ap[n] - given[n]), (float)(Ap[n + 1] - given[n + 1]), (float)(Ap[n + 2] - given[n + 2])});
         }
         unit.force.assign(given.begin(), given.end());
+        unit.everywhere = s.loads[R.units.size()].kind == LoadKind::Weight;
         R.units.push_back(std::move(unit));
     }
 

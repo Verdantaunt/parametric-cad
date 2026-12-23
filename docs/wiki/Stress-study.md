@@ -12,6 +12,8 @@ Will the part hold? You say what is held and what pushes, and the program works 
 4. Choose the material, and which way the layers go.
 5. Read the answer.
 
+The list at the top of the panel chooses **what** is worked out. It starts at **Stress**, which this page is mostly about. The others are under [More than stress](#more-than-stress).
+
 It is worked out in the background, usually in a second or two. Change the size of a load and the numbers follow at once.
 
 ## The answer
@@ -22,6 +24,8 @@ It is worked out in the background, usually in a second or two. Change the size 
 | **Weakest spot** | Where it gives way first. The buttons 1, 2 and 3 turn the view there. |
 | **Movement** | How far it bends |
 | **Can take** | How big the load can get before the safety factor is down to 2, and when it gives way |
+| **Lasts** | How many times the load can come and go before the part cracks. Press **On and off** to change to **Both ways**, for a load that also pulls just as hard the other way. That wears much more. |
+| **Trust it?** | Press **Check**, and it is worked out once more with smaller cubes. If the answer hardly changes, the cubes were small enough. If it does, you are told to choose finer ones, or that a sharp corner is to blame. |
 
 The bracket in the picture gets 0.4, so it would snap. A thicker rib or a bigger fillet in the corner helps, and you see the difference as soon as you have changed it.
 
@@ -74,9 +78,51 @@ A print comes apart between the layers before the plastic itself breaks. It isn'
 
 **Bent shape** shows the bend, much bigger than it is. **Play** moves it. **Cut open** shows the inside. **Read a point** reads the answer where you click.
 
+## More than stress
+
+Choose in the list at the top of the panel. What is held and what pushes stays the same when you change.
+
+### Vibration
+
+![The ways a thin leg shakes](images/stress-vibration.png)
+
+Everything has some speeds where it starts to shake by itself, like a glass that sings. The list shows the six slowest, as Hz and as turns per minute (rpm). Click one to see how the part moves.
+
+Keep motors and fans at least 20% away from these speeds. Only what is held counts here, not the loads, and not the weight of things that are screwed on. Those make the real speeds lower.
+
+### Buckling
+
+![A thin leg that gives way sideways](images/stress-buckling.png)
+
+A thin leg or plate that is pressed together can jump out to the side long before the plastic breaks. Press a ruler between your hands and you see it.
+
+**Buckles at 3 x** means that it takes three times the load. Below 1 it buckles now. Aim for 3 or more, because real parts are never quite straight. The leg in the picture could take 74 times the load if you only looked at the stress, but it buckles at 0.6.
+
+### Heat
+
+![A bracket with one warm end](images/stress-heat.png)
+
+- **+ Temperature** keeps a face at a number of degrees, like the plate under a hot end.
+- **+ Heater** puts a number of watts into a face, like a chip or a lamp.
+- **Air** is how warm it is around the part. **Cooling** is how well the air takes the heat away: about 10 in still air, 25 to 50 with a fan.
+
+You see how warm each place gets, and get a warning if the plastic goes soft. Things that get warm grow, and if something holds them back they are strained. That is counted together with the loads.
+
+It shows how it ends up after a long time, not how fast it gets there.
+
+### Lighter shape
+
+![A plate where the material that does no work is gone](images/stress-lighter.png)
+
+Type how much to **Keep**, and the program takes away the material that does the least work. What is left often looks like bone or a bridge. It takes from a few seconds to about half a minute.
+
+**Use this shape** gives the part that shape and tests it again as an ordinary study. Look at that answer: the first numbers are only a guess, and the finished part is usually a bit weaker. The shape is a step in the timeline, so undo or suppress it to get the whole part back. If you change the size of the part later, delete the step and make a new one.
+
+Places where something pushes are kept. Holes for screws in other places are not known to the program, so add a hold or a load there.
+
 ## The report
 
-**Report...** writes a PDF with the answer first, then the loads, pictures from all sides, the weakest spots close up, and how other materials and print directions would do.
+**Report...** writes a PDF with the answer first, then the loads, pictures from all sides, the weakest spots close up, and how other materials and print directions would do. It is only for the **Stress** study so far.
 
 ## Materials
 
@@ -104,6 +150,8 @@ TPU and other rubber are left out on purpose. They bend far more than this way o
 - Sharp inside corners show very high stress in a tiny spot. A fillet there helps both in the program and in real life.
 - Round parts that are twisted can show too much stress, about 25% in our tests. The part is built from small cubes, and a circle made of cubes has steps.
 - Finer cubes are more exact but slower.
-- It doesn't look at things that wear out over time, heat, knocks, or thin parts that buckle.
+- How many times it lasts is the roughest number of all. Read it as thousands or millions, not as a count.
+- Buckling, vibration and heat are not looked at in the ordinary stress study. Choose them in the list.
+- It doesn't look at knocks and drops, at plastic that slowly sags under a load for months, or at several parts pressed together.
 
 **Don't use it for anything that can hurt somebody if it breaks.**

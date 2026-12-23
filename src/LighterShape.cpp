@@ -75,6 +75,31 @@ std::vector<Triangle3> lighterShape(const Result& R, const Lighter& l, const std
     mesh.Merge();
     const manifold::Manifold whole(mesh);
     manifold::Manifold left = manifold::Manifold::LevelSet(amount, box, h);
+    // the cut surface follows the grid in small steps: they are rubbed out without the shape shrinking
+    // (Taubin: a round that smooths, then one that pushes back out a little more)
+    {
+        manifold::MeshGL g = left.GetMeshGL();
+        const size_t n = g.vertProperties.size() / g.numProp;
+        for (int round = 0; round < 24; round++) {
+            const float step = round % 2 ? -0.53f : 0.5f;
+            std::vector<Vector3> sum(n);
+            std::vector<int> count(n);
+            auto pos = [&](size_t i) { const float* q = &g.vertProperties[i * g.numProp]; return Vector3{q[0], q[1], q[2]}; };
+            for (size_t t = 0; t < g.triVerts.size(); t++) {
+                const size_t a = g.triVerts[t], b = g.triVerts[t % 3 == 2 ? t - 2 : t + 1];  // each edge once from each side
+                sum[a] = Vector3Add(sum[a], pos(b));
+                count[a]++;
+            }
+            for (size_t i = 0; i < n; i++) {
+                if (!count[i]) continue;
+                const Vector3 now = pos(i), to = Vector3Lerp(now, Vector3Scale(sum[i], 1.0f / count[i]), step);
+                float* q = &g.vertProperties[i * g.numProp];
+                q[0] = to.x; q[1] = to.y; q[2] = to.z;
+            }
+        }
+        const manifold::Manifold smooth(g);
+        if (smooth.Status() == manifold::Manifold::Error::NoError && !smooth.IsEmpty()) left = smooth;
+    }
     if (whole.Status() == manifold::Manifold::Error::NoError && !whole.IsEmpty()) left = left ^ whole;
     // crumbs that hang on to nothing go
     double most = 0;

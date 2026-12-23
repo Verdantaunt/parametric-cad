@@ -376,16 +376,21 @@ Lighter lighter(const Result& R, const std::vector<float>& amounts, float share,
     const Grid& whole = *R.grid;
     const int n = whole.elements();
     GridSolver solver(whole);
-    Vec f(solver.size(), 0.0), u, u0;
+    Vec f(solver.size(), 0.0), onFaces(solver.size(), 0.0), u, u0;
     for (size_t l = 0; l < amounts.size(); l++)
-        for (size_t q = 0; q < f.size(); q++) f[q] += (double)amounts[l] * R.units[l].force[q];
+        for (size_t q = 0; q < f.size(); q++) {
+            const double v = (double)amounts[l] * R.units[l].force[q];
+            f[q] += v;
+            if (!R.units[l].everywhere) onFaces[q] += v;
+        }
     solver.project(f);
+    solver.project(onFaces);
     // cubes that touch a held corner or a push stay
     std::vector<char> stays(n, 0), corner(whole.nodes, 0);
     for (const GridHold& h : whole.holds) corner[h.node] = 1;
     double strongest = 0;
-    for (double v : f) strongest = std::max(strongest, std::fabs(v));
-    for (size_t q = 0; q < f.size(); q++) if (std::fabs(f[q]) > strongest * 0.02) corner[q / 3] = 1;
+    for (double v : onFaces) strongest = std::max(strongest, std::fabs(v));
+    for (size_t q = 0; q < f.size(); q++) if (std::fabs(onFaces[q]) > strongest * 0.02) corner[q / 3] = 1;
     int kept = 0;
     for (int e = 0; e < n; e++) {
         for (int a = 0; a < 8; a++) stays[e] |= corner[whole.elemNode[(size_t)e * 8 + a]];

@@ -119,6 +119,7 @@ struct Result {
         std::vector<float> disp;      // 3 per node
         std::vector<Vector3> react;   // per support, N
         std::vector<float> force;     // 3 per node: what the load pushes with
+        bool everywhere = false;      // the body's own weight: pulls in all of it, not on a face
     };
     std::vector<Unit>    units;
     std::vector<Vector3> nodeAt;

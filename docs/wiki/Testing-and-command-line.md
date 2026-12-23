@@ -37,6 +37,7 @@ These were made for testing and for the pictures in this wiki. They can change f
 | `--drawing-export file` | Saves the drawing as `.pdf` or `.dxf` |
 | `--render-export file` | Saves a rendered PNG |
 | `--stress-report file` | Saves a stress report as PDF |
+| `--stress --stress-kind 1` | Opens the stress study: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 lighter shape |
 | `--gif file` | Saves a spinning GIF |
 | `--import file` | Imports a file |
 | `--screenshot file` | Takes a picture of the window and closes |

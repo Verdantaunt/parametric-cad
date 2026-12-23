@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
+#include <tuple>
 
 namespace {
 
@@ -160,5 +162,35 @@ int checkStudies() {
     ok = li.ok && about(li.share, 0.5, 0.03) && li.softer > 1 && li.softer < 1.7f && li.safety > 0 && li.safety < r.safety * 1.5f;
     std::snprintf(buf, sizeof buf, "%.0f%% left, gives way %.2f times as much (half as wide: 2), safety %.1f, was %.1f, %d rounds %s", li.share * 100, li.softer, li.safety, r.safety, li.rounds, li.error.c_str());
     report(ok, "study-lighter", buf);
+
+    // the solid made of it: closed, inside the old part, and as heavy as promised
+    const std::vector<Triangle3> solid = fea::lighterShape(r, li, ls.tris);
+    std::map<std::pair<std::tuple<float, float, float>, std::tuple<float, float, float>>, int> edges;
+    double volume = 0;
+    Vector3 low{1e9f, 1e9f, 1e9f}, top{-1e9f, -1e9f, -1e9f}, oldLow = low, oldTop = top;
+    for (const Triangle3& q : solid) {
+        const Vector3 at[3] = {q.a, q.b, q.c};
+        volume += Vector3DotProduct(q.a, Vector3CrossProduct(q.b, q.c)) / 6.0;
+        for (int k = 0; k < 3; k++) {
+            const Vector3 u = at[k], w = at[(k + 1) % 3];
+            edges[{{u.x, u.y, u.z}, {w.x, w.y, w.z}}]++;
+            edges[{{w.x, w.y, w.z}, {u.x, u.y, u.z}}]--;
+            low = Vector3Min(low, u); top = Vector3Max(top, u);
+        }
+    }
+    for (const Triangle3& q : ls.tris) for (Vector3 p : {q.a, q.b, q.c}) { oldLow = Vector3Min(oldLow, p); oldTop = Vector3Max(oldTop, p); }
+    int open = 0;
+    for (const auto& e : edges) open += e.second != 0;
+    ok = !solid.empty() && !open && about(volume, 60 * 20 * 6 * 0.5, 0.08) && Vector3Distance(low, oldLow) < 0.01f && Vector3Distance(top, oldTop) < 0.01f;
+    std::snprintf(buf, sizeof buf, "%zu triangles, %d open edges, %.0f mm3 (want about 3600), same length and height as before", solid.size(), open, volume);
+    report(ok, "study-lighter-solid", buf);
+
+    // its own weight pulls everywhere, and must not make every cube one that has to stay
+    ls.loads = {{LoadKind::Weight, {}, {0, -1, 0}, 1, "Weight"}};
+    r = fea::solve(ls);
+    li = fea::lighter(r, {1}, 0.5f);
+    ok = li.ok && about(li.share, 0.5, 0.03);
+    std::snprintf(buf, sizeof buf, "%.0f%% left when only its own weight pulls %s", li.share * 100, li.error.c_str());
+    report(ok, "study-lighter-weight", buf);
     return s_failures;
 }
