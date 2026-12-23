@@ -34,6 +34,8 @@ struct BuildResult {
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
+    std::vector<int>                           triFace;     // which face each triangle is on, curved ones too (only from buildModelBefore)
+    std::map<int, std::pair<float, float>>     spans;       // extrudes with more than a distance: where they start and end, from their sketch
     // Picked faces and edges (FaceRefs.h), by feature id
     std::map<int, std::vector<EdgeRef>>        picks;      // to keep in the document: with names, joints and sketches moved along
     struct Drawn { std::vector<Shape> shapes; std::vector<SketchRule> rules; };
@@ -151,5 +153,5 @@ std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int bo
 bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
-// The part as it was just before feature `beforeId` (for picking its edges).
+// The part as it was just before feature `beforeId` (for picking its edges and faces).
 BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* memory = nullptr);
