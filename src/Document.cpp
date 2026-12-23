@@ -951,26 +951,80 @@ std::string fromBase64(const std::string& in) {
     return out;
 }
 
-// Screw holes sized for 3D printing (a little looser than machining tables): M2 .. M8.
-const char* const kScrewNames[kScrewCount] = {"M2", "M2.5", "M3", "M4", "M5", "M6", "M8"};
-static const float kFree[kScrewCount]      = {2.4f, 2.9f, 3.4f, 4.5f, 5.5f, 6.6f, 9.0f};    // clearance
-static const float kBoreD[kScrewCount]     = {4.4f, 5.1f, 6.2f, 7.8f, 9.4f, 11.0f, 14.0f};  // socket head + room
-static const float kBoreH[kScrewCount]     = {2.3f, 2.8f, 3.3f, 4.3f, 5.3f, 6.3f, 8.3f};
-static const float kSinkD[kScrewCount]     = {4.7f, 5.8f, 7.0f, 9.3f, 11.5f, 13.7f, 18.2f}; // flat head, 90 degrees
-static const float kInsertD[kScrewCount]   = {3.2f, 3.6f, 4.0f, 5.6f, 6.4f, 8.0f, 9.7f};    // heat-set inserts
+// Screw holes sized for 3D printing (a little looser than machining tables): M2 .. M20.
+const char* const kScrewNames[kScrewCount] = {"M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M16", "M20"};
+static const float kScrewD[kScrewCount]    = {2, 2.5f, 3, 4, 5, 6, 8, 10, 12, 16, 20};
+static const float kScrewP[kScrewCount]    = {0.4f, 0.45f, 0.5f, 0.7f, 0.8f, 1, 1.25f, 1.5f, 1.75f, 2, 2.5f};  // ISO coarse pitch
+static const float kFree[kScrewCount]      = {2.4f, 2.9f, 3.4f, 4.5f, 5.5f, 6.6f, 9.0f, 11.0f, 13.5f, 17.5f, 22.0f};      // clearance
+static const float kBoreD[kScrewCount]     = {4.4f, 5.1f, 6.2f, 7.8f, 9.4f, 11.0f, 14.0f, 17.0f, 19.0f, 25.0f, 31.0f};    // socket head + room
+static const float kBoreH[kScrewCount]     = {2.3f, 2.8f, 3.3f, 4.3f, 5.3f, 6.3f, 8.3f, 10.4f, 12.4f, 16.4f, 20.5f};
+static const float kSinkD[kScrewCount]     = {4.7f, 5.8f, 7.0f, 9.3f, 11.5f, 13.7f, 18.2f, 22.8f, 27.3f, 34.1f, 40.9f};   // flat head, 90 degrees
+static const float kInsertD[kScrewCount]   = {3.2f, 3.6f, 4.0f, 5.6f, 6.4f, 8.0f, 9.7f};    // heat-set inserts, up to M8
 static const float kInsertH[kScrewCount]   = {4.5f, 5.1f, 6.2f, 8.6f, 10.0f, 13.2f, 13.2f};
-static const float kTap[kScrewCount]       = {1.7f, 2.1f, 2.5f, 3.3f, 4.2f, 5.0f, 6.8f};    // screw cuts its own thread
+static const float kTap[kScrewCount]       = {1.7f, 2.1f, 2.5f, 3.3f, 4.2f, 5.0f, 6.8f, 8.5f, 10.2f, 14.0f, 17.5f};       // screw cuts its own thread
+
+bool   screwHasInsert(int screw) { return screw >= 0 && screw < kScrewCount && kInsertD[screw] > 0; }
+double threadDepth(double pitch) { return 0.5413 * pitch; }  // 5/8 of the sharp-V height: 60 degree flanks
+
+void applyHoleHead(Feature& f, int type) {
+    f.holeType = type;
+    if (type == 0 || f.holeScrew < 0 || f.holeScrew >= kScrewCount) return;
+    f.holeD2 = type == 1 ? kBoreD[f.holeScrew] : kSinkD[f.holeScrew];
+    f.exprs.erase("holeD2");
+    if (type != 1) return;
+    f.holeDepth2 = kBoreH[f.holeScrew];
+    f.exprs.erase("holeDepth2");
+}
 
 void applyHolePreset(Feature& f, int screw, int kind) {
     if (screw < 0 || screw >= kScrewCount) return;
+    if (kind == 3 && !screwHasInsert(screw)) kind = 0;
     f.holeScrew = screw;
     f.holeKind  = kind;
     f.holeType  = kind == 1 ? 1 : kind == 2 ? 2 : 0;
-    f.holeDia   = kind == 3 ? kInsertD[screw] : kind == 4 ? kTap[screw] : kFree[screw];
+    f.holeDia   = kind == 3 ? kInsertD[screw] : kind == 4 ? kTap[screw] : kind == kHoleThread ? kScrewD[screw] : kFree[screw];
     f.holeD2    = kind == 1 ? kBoreD[screw] : kind == 2 ? kSinkD[screw] : f.holeD2;
     f.holeDepth2 = kind == 1 ? kBoreH[screw] : f.holeDepth2;
     if (kind == 3) { f.holeThrough = false; f.distance = kInsertH[screw]; }
+    if (kind == kHoleThread) {
+        f.pitch     = kScrewP[screw];
+        f.clearance = std::clamp(std::round(f.pitch * 4) / 20, 0.1f, 0.3f);  // a fifth of the pitch: a fine thread has less to give away
+        f.exprs.erase("pitch");
+        f.exprs.erase("clearance");
+    }
     for (const char* k : {"holeDia", "holeD2", "holeDepth2", "distance"}) f.exprs.erase(k);
+}
+
+float& holeOff(Feature& f, int k, int edge) {
+    if (k > 0 && k <= (int)f.holeMore.size()) return edge ? f.holeMore[k - 1].off2 : f.holeMore[k - 1].off1;
+    return edge ? f.holeOff2 : f.holeOff1;
+}
+
+std::string holeOffKey(const Feature& f, int k, int edge) {
+    const std::string key = edge ? "holeOff2" : "holeOff1";
+    return k > 0 && k <= (int)f.holeMore.size() ? key + "@" + std::to_string(f.holeMore[k - 1].shapeId) : key;
+}
+
+void removeHole(Document& doc, Feature& f, int k) {
+    if (f.holeMore.empty() || k < 0 || k >= holeCount(f)) return;
+    const int own = ownSketch(doc, f), shape = holeShape(f, k);
+    for (int e = 0; e < 2; e++) {
+        f.exprs.erase(holeOffKey(f, k, e));
+        if (k > 0) continue;
+        if (auto it = f.exprs.find(holeOffKey(f, 1, e)); it != f.exprs.end()) {  // the next one becomes the first
+            const std::string formula = it->second;
+            f.exprs.erase(it);
+            f.exprs[holeOffKey(f, 0, e)] = formula;
+        }
+    }
+    if (k == 0) {
+        f.shapeId  = f.holeMore[0].shapeId;
+        f.holeOff1 = f.holeMore[0].off1;
+        f.holeOff2 = f.holeMore[0].off2;
+    }
+    f.holeMore.erase(f.holeMore.begin() + std::max(0, k - 1));
+    if (Feature* sk = own >= 0 ? doc.find(own) : nullptr)
+        sk->shapes.erase(std::remove_if(sk->shapes.begin(), sk->shapes.end(), [&](const Shape& s) { return s.id == shape; }), sk->shapes.end());
 }
 
 size_t shapesPrint(const Feature& sketch) {
@@ -1149,6 +1203,8 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize);
+    for (int k = 1; k < holeCount(f); k++)
+        for (int e = 0; e < 2; e++) fn(holeOffKey(f, k, e), holeOff(f, k, e));
     fn("offX", f.offX); fn("offY", f.offY);
     fn("moveX", f.move.x); fn("moveY", f.move.y); fn("moveZ", f.move.z);
     fn("turnX", f.turn.x); fn("turnY", f.turn.y); fn("turnZ", f.turn.z);
@@ -1468,6 +1524,8 @@ std::string saveDocument(const Document& doc) {
                 if (f.holeTip != 0) jf["holeTip"] = f.holeTip;
                 if (f.holeSink != 90) jf["holeSink"] = f.holeSink;
                 if (!f.edges.empty()) { jf["holeOff1"] = f.holeOff1; jf["holeOff2"] = f.holeOff2; }
+                if (holeThreaded(f)) { jf["pitch"] = f.pitch; jf["clearance"] = f.clearance; }
+                for (const Feature::HoleSpot& h : f.holeMore) jf["holeMore"].push_back({{"shape", h.shapeId}, {"off1", h.off1}, {"off2", h.off2}});
             }
             if (f.primitive) jf["primitive"] = f.primitive;
             if (f.holePlaced) jf["holePlaced"] = true;
@@ -1515,7 +1573,7 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Coil) { jf["pitch"] = f.pitch; jf["coilTurns"] = f.coilTurns; jf["coilWire"] = f.coilWire; jf["coilSquare"] = f.coilSquare; }
             if (f.type == FeatureType::SheetMetal) { jf["sheetThickness"] = f.sheetThickness; jf["bendRadius"] = f.bendRadius; jf["kFactor"] = f.kFactor; if (f.sheetFlat) jf["sheetFlat"] = true; }
             if (f.type == FeatureType::Flange) { jf["edgeOwner"] = f.edgeOwner; jf["edgeSeg"] = f.edgeSeg; }
-            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
+            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
             if (f.pipeD > 0) { jf["pipeD"] = f.pipeD; jf["pipeWall"] = f.pipeWall; }
@@ -1969,6 +2027,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.holeOff2 = jf.value("holeOff2", 10.0f);
                 f.primitive = jf.value("primitive", 0);
                 f.holePlaced = jf.value("holePlaced", false);
+                if (jf.contains("holeMore"))
+                    for (const json& h : jf.at("holeMore")) f.holeMore.push_back({h.value("shape", -1), h.value("off1", 10.0f), h.value("off2", 10.0f)});
                 f.body = jf.value("body", 1);
                 f.combineOp = jf.value("combineOp", 0);
                 f.keepTool = jf.value("keepTool", false);
@@ -2036,6 +2096,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     }
                 if (jf.contains("bodies")) f.moveBodies = jf["bodies"].get<std::vector<int>>();
                 f.pitch = jf.value("pitch", 1.25f);
+                f.threadRight = jf.value("threadRight", false);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);
                 f.coilTurns = jf.value("coilTurns", 5.0f);

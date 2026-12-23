@@ -11,7 +11,15 @@
 
 The hole keeps its distance to those edges when the part changes size.
 
-To put a hole where you have drawn a circle, set **Placement** to **At a sketch circle**.
+### Several holes in one go
+
+Set **Placement** to **Several holes** and click the face once for each hole. They all get the same size and type.
+
+- Click a white dot to pick that hole. Its distances from the edges show in green, and you can type over them.
+- Drag a dot to move the hole. The **x** beside **Hole 2 of 4** takes the picked one away.
+- All of them sit on the same face. Make a new hole for another face.
+
+To put holes where you have drawn circles, set **Placement** to **At sketch circles** and click the circles. Click one again to take it out. **Add the other ... of the same size** takes the rest. They have to be in the same sketch.
 
 | Type | For |
 | --- | --- |
@@ -36,10 +44,25 @@ Pick a screw and the sizes are filled in. They are a little looser than in a mac
 | M5 | 5.5 | 4.2 | 9.4 x 5.3 | 11.5 | 6.4 x 10 |
 | M6 | 6.6 | 5 | 11 x 6.3 | 13.7 | 8 x 13.2 |
 | M8 | 9 | 6.8 | 14 x 8.3 | 18.2 | 9.7 x 13.2 |
+| M10 | 11 | 8.5 | 17 x 10.4 | 22.8 | |
+| M12 | 13.5 | 10.2 | 19 x 12.4 | 27.3 | |
+| M16 | 17.5 | 14 | 25 x 16.4 | 34.1 | |
+| M20 | 22 | 17.5 | 31 x 20.5 | 40.9 | |
 
 - **Free fit:** the screw slides through.
 - **Tap:** the screw cuts its own thread in the plastic.
 - **Heat insert:** for brass inserts you melt in with a soldering iron. Check against the ones you have, since brands differ.
+- **Threaded:** the hole has a real thread, see below.
+
+### Threaded holes
+
+Pick a screw and choose **Threaded**. The thread is cut into the part, so a metal screw or a printed bolt turns straight in.
+
+- **Pitch** is how far the screw goes in one turn. It is filled in with the normal one for that size.
+- **Room** is how much wider the thread is all round, because printed holes come out small. Too tight? Add 0.05. Too loose? Take some away.
+- The mouth of the hole is opened a little so the screw finds its way in.
+
+M5 and up print well standing up. M3 and smaller seldom do: use a heat insert.
 
 ## Thread
 

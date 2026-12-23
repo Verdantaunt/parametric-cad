@@ -87,7 +87,7 @@ Feature& drill(Document& doc, int onId, float height, std::vector<EdgeRef> edges
 Vector3 holeMiddle(const Document& doc, const BuildResult& r, int id) {
     auto at = r.holeAt.find(id);
     const Feature* h = doc.find(id);
-    return at == r.holeAt.end() ? Vector3{1e9f, 0, 0} : doc.find(h->sketchId)->plane.to3D(at->second);
+    return at == r.holeAt.end() ? Vector3{1e9f, 0, 0} : doc.find(h->sketchId)->plane.to3D(at->second[0]);
 }
 
 const double kRound = 64 / (2 * PI) * std::sin(2 * PI / 64);  // a 64-sided circle's area, as a part of a real one
@@ -278,11 +278,173 @@ void dialogs() {
     report(own, "tool-hole-sketch", own ? "goes with its hole only" : "wrong sketch would go");
 }
 
+// Which way a thread round the y axis at (x, z) winds: 1 right (like a normal screw), -1 left, 0 not a thread.
+// Going round once along the crest of a right-hand thread climbs one pitch along +y.
+double winding(const BuildResult& r, Vector2 xz, double crest, double pitch, double lo, double hi) {
+    double sum[2][2] = {}, n = 0;
+    for (const Triangle3& t : r.tris)
+        for (Vector3 p : {t.a, t.b, t.c}) {
+            const double z = p.z - xz.y, x = p.x - xz.x;
+            if (std::fabs(std::hypot(x, z) - crest) > 2e-3 || p.y < lo || p.y > hi) continue;
+            const double turn = std::atan2(x, z), up = 2 * PI * p.y / pitch;
+            for (int k : {0, 1}) { sum[k][0] += std::cos(up - (k ? -turn : turn)); sum[k][1] += std::sin(up - (k ? -turn : turn)); }
+            n++;
+        }
+    if (n < 100) return 0;
+    const double right = std::hypot(sum[0][0], sum[0][1]) / n, left = std::hypot(sum[1][0], sum[1][1]) / n;
+    return right > 0.8 && left < 0.3 ? 1 : left > 0.8 && right < 0.3 ? -1 : 0;
+}
+
+// Threads and several holes in one step
+void threads() {
+    Document doc;
+    const int plate = block(doc, {-30, -20}, 60, 40, 16);
+    BuildResult r = build(doc);
+    auto right = edgesOf(r, [](Vector3 p) { return is(p.x, 30) && is(p.y, 16); });
+    auto near = edgesOf(r, [](Vector3 p) { return is(p.z, 20) && is(p.y, 16); });
+    if (right.size() != 1 || near.size() != 1) { report(false, "hole-several", "could not find the edges"); return; }
+    const int id = drill(doc, plate, 16, {right[0], near[0]}, 10, 10).id;
+    Feature* h = doc.find(id);
+    h->holePlaced = true;
+    Feature* sk = doc.find(h->sketchId);
+    for (Vector2 off : {Vector2{50, 10}, Vector2{10, 30}, Vector2{50, 30}}) {
+        Shape c = sk->shapes[0];
+        c.id = sk->nextShapeId++;
+        sk->shapes.push_back(c);
+        h->holeMore.push_back({c.id, off.x, off.y});
+    }
+    h->exprs[holeOffKey(*h, 3, 1)] = "far";
+    doc.params.push_back({"far", "30", 0, ""});
+
+    // four holes in the corners: they follow the edges, one by a formula, and survive saving
+    auto memory = makeBuildMemory();
+    Document back;
+    std::string err;
+    bool opened = loadDocument(saveDocument(doc), back, err) && back.find(id)->holeMore.size() == 3 && sameDocument(doc, back);
+    r = build(back, memory.get());
+    const double bore = PI * 9 * kRound;
+    const double four = 60 * 40 * 16 - volume(r);
+    back.features[0].shapes[0].w = 80;
+    back.params[0].expr = "25";
+    r = build(back, memory.get());
+    auto spots = r.holeAt.find(id);
+    const SketchPlane& on = back.find(back.find(id)->sketchId)->plane;
+    bool moved = problems(r).empty() && spots != r.holeAt.end() && spots->second.size() == 4;
+    if (moved) {
+        const Vector2 want[4] = {{40, 10}, {0, 10}, {40, -10}, {0, -5}};
+        for (int k = 0; k < 4; k++) { const Vector3 p = on.to3D(spots->second[k]); moved = moved && is(p.x, want[k].x) && is(p.z, want[k].y); }
+    }
+    const bool same = is(volume(r), volume(buildModel(back)), 1e-2);
+    report(opened && is(four, 4 * bore * 16, 1) && moved && same, "hole-several", std::to_string(four) + " mm3 for four (want " + std::to_string(4 * bore * 16) + ")" + (moved ? "" : ", they did not follow the edges") + problems(r) + err);
+
+    // taking the first one away: the next takes its place, with its formula and distances, and the circle goes too
+    Document less = doc;
+    removeHole(less, *less.find(id), 3);
+    less.find(id)->exprs[holeOffKey(*less.find(id), 1, 0)] = "far * 2 - 10";
+    removeHole(less, *less.find(id), 0);
+    r = build(less);
+    const Feature& l = *less.find(id);
+    report(problems(r).empty() && holeCount(l) == 2 && l.exprs.size() == 1 && l.exprs.count("holeOff1") && is(l.holeOff1, 50) && less.find(l.sketchId)->shapes.size() == 2 && is(60 * 40 * 16 - volume(r), 2 * bore * 16, 1),
+           "hole-take-one-away", std::to_string(holeCount(l)) + " left, the first " + std::to_string(l.holeOff1) + " from its edge (want 2, 50)");
+
+    // an M6 thread to a depth: the hole's volume by hand, and it winds like a real screw's
+    auto threadVolume = [&](double r1, double pitch, double length) {  // crest 1/8, root 1/4, the rest between them
+        const double r0 = r1 - threadDepth(pitch);
+        return PI * kRound * length * (r1 * r1 / 8 + r0 * r0 / 4 + 5.0 / 8 * (r1 * r1 + r1 * r0 + r0 * r0) / 3);
+    };
+    Document one = doc;
+    Feature* t = one.find(id);
+    t->holeMore.clear();
+    t->exprs.clear();
+    applyHolePreset(*t, 5, kHoleThread);
+    t->holeThrough = false; t->distance = 12; t->holeTip = 0;
+    r = build(one);
+    const double crest = 3 + t->clearance, root = crest - threadDepth(1);
+    double got = 60 * 40 * 16 - volume(r), want = threadVolume(crest, 1, 12);
+    const double turns = winding(r, {20, 10}, crest, 1, 6, 14.5);
+    bool ok = problems(r).empty() && is(t->pitch, 1) && is(t->clearance, 0.2) && got > want && got < want + PI * (crest * crest - root * root) && turns == 1;
+    report(ok, "hole-thread", std::to_string(got) + " mm3 (a little over " + std::to_string(want) + "), winds " + (turns == 1 ? "right" : turns == -1 ? "LEFT" : "no way"));
+
+    // right through, in all four at once, from a sketch that faces the other way too
+    Document deep = doc;
+    t = deep.find(id);
+    applyHolePreset(*t, 6, kHoleThread);
+    t->holeThrough = true;
+    r = build(deep);
+    const double c8 = 4 + t->clearance;
+    got = 60 * 40 * 16 - volume(r);
+    want = 4 * threadVolume(c8, 1.25, 16);
+    bool all = problems(r).empty() && got > want && got < want * 1.05;
+    for (Vector2 p : {Vector2{20, 10}, Vector2{-20, 10}, Vector2{20, -10}, Vector2{-20, -10}}) all = all && winding(r, p, c8, 1.25, 1, 14) == 1;
+    Document other;
+    block(other, {-30, -20}, 60, 40, 16);
+    Feature flat = *doc.find(h->sketchId);
+    flat.id = other.nextId++; flat.plane = topPlane(); flat.attachFeature = -1; flat.planeName = "Top"; flat.shapes.resize(1);
+    other.features.push_back(flat);
+    Feature up = *t;
+    up.id = other.nextId++; up.sketchId = flat.id; up.edges.clear(); up.exprs.clear(); up.holeMore.clear(); up.holeFlip = true; up.holePlaced = false;
+    other.features.push_back(up);
+    r = build(other);
+    Vector2 c = flat.shapes[0].pos;
+    const Vector3 mid = flat.plane.to3D(c);
+    all = all && problems(r).empty() && winding(r, {mid.x, mid.z}, c8, 1.25, 1.5, 14) == 1;
+    report(all, "hole-thread-through", std::to_string(got) + " mm3 (a little over " + std::to_string(want) + ") " + problems(r));
+
+    // the Thread tool: winds right into a face and out of it, and a file from before that was so keeps its left one
+    std::string hands;
+    for (int way = 0; way < 3; way++) {
+        Document d;
+        block(d, {-30, -20}, 60, 40, 16);
+        Feature base = *doc.find(h->sketchId);
+        base.id = d.nextId++; base.attachFeature = -1; base.shapes.resize(1); base.shapes[0].pos = {10, 5}; base.shapes[0].exprs.clear();
+        if (way == 1) { base.plane = topPlane(); base.planeName = "Top"; }
+        d.features.push_back(base);
+        Feature nut;
+        nut.id = d.nextId++; nut.type = FeatureType::Thread; nut.name = "Thread1"; nut.sketchId = base.id; nut.shapeId = base.shapes[0].id;
+        nut.distance = 14; nut.pitch = 1; nut.threadInside = true; nut.cut = true; nut.holeFlip = way == 1;
+        d.features.push_back(nut);
+        std::string text = saveDocument(d);
+        if (way == 2)
+            for (std::string now : {"\"threadRight\": true", "\"threadRight\":true"})
+                if (size_t k = text.find(now); k != std::string::npos) text.replace(k, now.size(), "\"notKnownThen\": 1");
+        Document opened2;
+        if (!loadDocument(text, opened2, err)) { hands += " " + err; continue; }
+        r = build(opened2);
+        const Vector3 m = base.plane.to3D(base.shapes[0].pos);
+        const double got2 = winding(r, {m.x, m.z}, 3.2, 1, 3, 13);
+        if (!problems(r).empty() || got2 != (way == 2 ? -1 : 1)) hands += " " + std::to_string(way) + ":" + std::to_string(got2) + problems(r);
+    }
+    report(hands.empty(), "thread-winds-right", hands.empty() ? "into a face and out of it; an old file keeps its own" : "wrong:" + hands);
+
+    // every size, with room for the head of the screw, and what can't be made
+    std::string wrong;
+    for (int size = 0; size < kScrewCount; size++)
+        for (int type = 0; type < 3; type++) {
+            Document d = one;
+            Feature& f = *d.find(id);
+            applyHolePreset(f, size, kHoleThread);
+            applyHoleHead(f, type);
+            f.holeTip = 118;
+            f.distance = 15;
+            if (type == 1 && f.holeDepth2 > 12) f.distance = f.holeDepth2 + 2 * f.pitch;
+            f.holeOff1 = 20; f.holeOff2 = 20;
+            r = build(d);
+            if (!problems(r).empty() || volume(r) > 60 * 40 * 16 - 20 || volume(r) < 1000) wrong += std::string(" ") + kScrewNames[size] + "/" + std::to_string(type) + problems(r);
+        }
+    auto fails = [&](auto change) { Document d = one; change(*d.find(id)); return !problems(build(d)).empty(); };
+    if (!fails([](Feature& f) { f.pitch = 5; })) wrong += " pitch";
+    if (!fails([](Feature& f) { f.pitch = 0; })) wrong += " pitch 0";
+    if (!fails([](Feature& f) { f.clearance = 1; })) wrong += " room";
+    if (!fails([](Feature& f) { f.distance = 0.5f; })) wrong += " shallow";
+    report(wrong.empty(), "hole-thread-sizes", wrong.empty() ? "M2 to M20, plain, counterbored and countersunk" : "wrong:" + wrong);
+}
+
 }  // namespace
 
 int checkTools() {
     s_failures = 0;
     holes();
+    threads();
     moves();
     centred();
     dialogs();

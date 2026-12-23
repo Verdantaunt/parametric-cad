@@ -39,7 +39,7 @@ struct BuildResult {
     std::map<int, std::vector<EdgeRef>>        foundEdges; // fillets and shells: where their edges / faces are now
     std::map<int, ConGeom>                     construct;  // construction planes, axes and points: where they are
     std::map<int, Vector3>                     movePivot;  // moves that turn around the middle of what they move: that point
-    std::map<int, Vector2>                     holeAt;     // holes placed from edges: their middle, in their sketch
+    std::map<int, std::vector<Vector2>>        holeAt;     // holes placed from edges: the middle of each, in their sketch
     std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;

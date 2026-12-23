@@ -376,24 +376,80 @@ static bool holeFromEdges(const std::vector<EdgeRef>& edges, const float off[2],
     return true;
 }
 
-static Manifold makeHole(const Feature& f, const Feature& sk, const Vector2* placed, std::string& error) {
-    const Shape* c = nullptr;
-    for (const Shape& s : sk.shapes)
-        if (s.id == f.shapeId) c = &s;
-    if (!c) { error = "Its circle is gone"; return Manifold(); }
-    if (c->type != ShapeType::Circle) { error = "A hole needs a circle"; return Manifold(); }
-    double r = (f.holeDia > 0 ? f.holeDia : c->diameter) / 2;
+// What a thread is cut out of a hole with: a bolt that turns right as it goes along +z, from z = 0 to `length`. Only
+// the corners of the profile are points, so it has far fewer triangles than threadRod.
+static Manifold threadCutter(double rMajor, double rMinor, double pitch, double length) {
+    const int seg = 64;
+    const int turns = (int)std::ceil(length / pitch) + 3;
+    // Rows wind round the axis, four for each turn: root, crest, crest, root. The last point of a row meets the
+    // first one of the row a turn higher up. The first and the last turn are plain, and are cut off afterwards.
+    const double along[4] = {-3.0 / 8, -1.0 / 16, 1.0 / 16, 3.0 / 8};
+    const int rows = 4 * turns;
+    manifold::MeshGL mesh;
+    mesh.numProp = 3;
+    auto point = [&](double x, double y, double z) {
+        mesh.vertProperties.insert(mesh.vertProperties.end(), {(float)x, (float)y, (float)z});
+        return (uint32_t)(mesh.vertProperties.size() / 3 - 1);
+    };
+    std::vector<std::vector<uint32_t>> at(seg + 1);
+    for (int i = 0; i < seg; i++)
+        for (int k = 0; k < (i ? rows : rows + 4); k++) {
+            const int t = k / 4, j = k % 4;
+            const double r = (j == 1 || j == 2) && t >= 1 && t < turns ? rMajor : rMinor, a = 2 * PI * i / seg;
+            at[i].push_back(point(r * std::cos(a), r * std::sin(a), pitch * (t + along[j] + (double)i / seg - 2)));
+        }
+    at[seg].assign(at[0].begin() + 4, at[0].end());
+    const uint32_t low = point(0, 0, -3 * pitch), high = point(0, 0, pitch * turns);
+    auto tri = [&](uint32_t a, uint32_t b, uint32_t c) { mesh.triVerts.insert(mesh.triVerts.end(), {a, b, c}); };
+    for (int i = 0; i < seg; i++) {
+        for (int k = 0; k + 1 < rows; k++) {
+            tri(at[i][k], at[i + 1][k], at[i + 1][k + 1]);
+            tri(at[i][k], at[i + 1][k + 1], at[i][k + 1]);
+        }
+        tri(low, at[i + 1][0], at[i][0]);
+        tri(high, at[i][rows - 1], at[i + 1][rows - 1]);
+    }
+    for (int k = 0; k < 4; k++) {  // the step where a turn ends
+        tri(low, at[0][k], at[0][k + 1]);
+        tri(high, at[0][rows + k], at[0][rows + k - 1]);
+    }
+    return Manifold(mesh).TrimByPlane({0, 0, 1}, 0).TrimByPlane({0, 0, -1}, -length);
+}
+
+// One hole, drilled along +z from the face at z = 0. reach: how far a through hole has to go at most.
+static Manifold drillShape(const Feature& f, double diameter, double reach, std::string& error) {
+    double r = diameter / 2;
     if (r <= 0.01) { error = "The circle is too small"; return Manifold(); }
     double depth = f.holeThrough ? 20000.0 : std::fabs(f.distance);
     if (depth < 1e-3) { error = "Depth is zero"; return Manifold(); }
     const int seg = 64;
     const double lift = 0.05;  // start just above the face so it cuts cleanly
-    // Built along +z (the drilling direction), from z = -lift.
-    Manifold m = Manifold::Cylinder(depth + lift, r, r, seg).Translate({0, 0, -lift});
+    const bool thread = holeThreaded(f);
+    Manifold m;
+    double bore = r, start = 0;  // the hole inside the thread, and where the thread starts
+    if (thread) {
+        const double pitch = f.pitch, room = f.clearance, deep = threadDepth(pitch);
+        if (pitch < 0.2) { error = "Pitch must be at least 0.2 mm"; return Manifold(); }
+        if (deep > r * 0.8) { error = "The pitch is too big for this screw"; return Manifold(); }
+        if (room < 0 || room > deep * 0.8) { error = "The room must be from 0 to " + std::string(TextFormat("%.2f", deep * 0.8)) + " mm, or the screw falls through"; return Manifold(); }
+        r += room;
+        bore = r - deep;
+        if (f.holeThrough) depth = std::max(reach, 0.0) + 1;
+        if (f.holeType == 1) start = std::max(0.0, (double)f.holeDepth2);
+        if (depth - start < pitch) { error = "The hole is too shallow for a thread: make it deeper"; return Manifold(); }
+        if ((depth - start) / pitch > 500) { error = "That is over 500 turns of thread: use a depth, or a bigger pitch"; return Manifold(); }
+        // 45 degrees at the mouth: the screw finds its way in, and the first turn has no thin edge that prints badly
+        const double lead = deep + 0.05 * pitch;
+        m = threadCutter(r, bore, pitch, depth - start + lift).Translate({0, 0, start - lift}) +
+            Manifold::Cylinder(lead + lift, bore + lead + lift, bore, seg).Translate({0, 0, start - lift});
+    } else {
+        // Built along +z (the drilling direction), from z = -lift.
+        m = Manifold::Cylinder(depth + lift, r, r, seg).Translate({0, 0, -lift});
+    }
     if (!f.holeThrough && f.holeTip > 0) {  // the cone the drill's point leaves
         if (f.holeTip < 10 || f.holeTip > 179) { error = "The drill point must be between 10 and 179 degrees"; return Manifold(); }
-        double h = r / std::tan(f.holeTip * DEG2RAD / 2);
-        m = m + Manifold::Cylinder(h, r, 0, seg).Translate({0, 0, depth});
+        double h = bore / std::tan(f.holeTip * DEG2RAD / 2);
+        m = m + Manifold::Cylinder(h, bore, 0, seg).Translate({0, 0, depth});
     }
     double r2 = std::max((double)f.holeD2 / 2, r);
     if (f.holeType == 1 && f.holeDepth2 > 0) {
@@ -402,14 +458,37 @@ static Manifold makeHole(const Feature& f, const Feature& sk, const Vector2* pla
     } else if (f.holeType == 2 && r2 > r) {
         if (f.holeSink < 10 || f.holeSink > 170) { error = "The countersink must be between 10 and 170 degrees"; return Manifold(); }
         double slope = std::tan(f.holeSink * DEG2RAD / 2);
-        double h = (r2 - r) / slope;
-        m = m + Manifold::Cylinder(h + lift, r2 + lift * slope, r, seg).Translate({0, 0, -lift});
+        double h = (r2 - bore) / slope;
+        m = m + Manifold::Cylinder(h + lift, r2 + lift * slope, bore, seg).Translate({0, 0, -lift});
     }
-    Vector2 at = placed ? *placed : c->pos;
-    m = m.Translate({at.x, at.y, 0});
-    // Drill against the sketch normal (into the face it sits on), unless flipped.
-    if (!f.holeFlip) m = m.Mirror({0, 0, 1});
+    return m;
+}
+
+// All the holes of a Hole step. placed: where their middles are, when they are measured from edges.
+static Manifold makeHole(const Feature& f, const Feature& sk, const std::vector<Vector2>* placed, double reach, std::string& error) {
+    std::map<float, Manifold> sizes;  // circles of one size share the same shape
+    std::vector<Manifold> all;
+    for (int k = 0; k < holeCount(f); k++) {
+        const Shape* c = nullptr;
+        for (const Shape& s : sk.shapes)
+            if (s.id == holeShape(f, k)) c = &s;
+        if (!c) { error = holeCount(f) > 1 ? "The circle of hole " + std::to_string(k + 1) + " is gone" : "Its circle is gone"; return Manifold(); }
+        if (c->type != ShapeType::Circle) { error = "A hole needs a circle"; return Manifold(); }
+        const float dia = f.holeDia > 0 ? f.holeDia : c->diameter;
+        auto it = sizes.find(dia);
+        if (it == sizes.end()) it = sizes.emplace(dia, drillShape(f, dia, reach, error)).first;
+        if (!error.empty()) return Manifold();
+        Vector2 at = placed && k < (int)placed->size() ? (*placed)[k] : c->pos;
+        // Drill against the sketch normal (into the face it sits on), unless flipped. A thread is turned over instead
+        // of mirrored, or it would wind the wrong way.
+        if (!holeThreaded(f) || f.holeFlip) {
+            Manifold m = it->second.Translate({at.x, at.y, 0});
+            all.push_back(f.holeFlip ? m : m.Mirror({0, 0, 1}));
+        } else
+            all.push_back(it->second.Rotate(180, 0, 0).Translate({at.x, at.y, 0}));
+    }
     const SketchPlane& p = sk.plane;
+    Manifold m = all.size() == 1 ? all[0] : Manifold::BatchBoolean(all, manifold::OpType::Add);
     return m.Transform(frame(p.u, p.v, p.n, p.origin));
 }
 
@@ -479,8 +558,9 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
         clearOut = Manifold::Cylinder(len, r + 0.01, r + 0.01, 96);  // the plain rod it replaces
     }
     auto place = [&](Manifold m) {
+        // Into the face: turned over. Older files have it mirrored, which makes it wind left, and keep that.
+        if (!f.holeFlip) m = f.threadRight ? m.Rotate(180, 0, 0) : m.Mirror({0, 0, 1});
         m = m.Translate({c->pos.x, c->pos.y, 0});
-        if (!f.holeFlip) m = m.Mirror({0, 0, 1});
         const SketchPlane& p = sk.plane;
         return m.Transform(frame(p.u, p.v, p.n, p.origin));
     };
@@ -1638,12 +1718,13 @@ void rememberPicks(Document& doc, const BuildResult& r) {
         if (Feature* s = doc.find(id)) s->plane = plane;
     for (auto& [id, picks] : r.picks)
         if (Feature* f = doc.find(id)) f->edges = picks;
-    for (auto& [id, at] : r.holeAt) {  // the circle of a hole that is placed from edges
+    for (auto& [id, at] : r.holeAt) {  // the circles of holes that are placed from edges
         const Feature* f = doc.find(id);
         Feature* sk = f ? doc.find(f->sketchId) : nullptr;
         if (!sk) continue;
         for (Shape& s : sk->shapes)
-            if (s.id == f->shapeId && !s.exprs.count("x") && !s.exprs.count("y")) s.pos = at;
+            for (int k = 0; k < holeCount(*f) && k < (int)at.size(); k++)
+                if (s.id == holeShape(*f, k) && !s.exprs.count("x") && !s.exprs.count("y")) s.pos = at[k];
     }
     for (int k = 0; k < 2; k++)
         for (auto& [id, off] : r.snapNow[k])
@@ -2900,10 +2981,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             } else if (f.type == FeatureType::Rib) {
                 solid = makeRib(f, doc.features[si], part, error);
             } else {
-                Vector2 at{};
+                std::vector<Vector2> at;
                 const bool placed = f.type == FeatureType::Hole && !f.edges.empty();
                 if (placed) {
-                    for (const Shape& s : doc.features[si].shapes) if (s.id == f.shapeId) at = s.pos;
                     std::vector<EdgeRef> stored, now, lost;
                     for (size_t k = 0; k < f.edges.size() && k < 2; k++) {
                         refs::EdgeResult hit;
@@ -2923,11 +3003,28 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         r.errors[i] = "An edge it is measured from is gone (" + track.reason(lost[0]) + "). Edit it and pick another edge";
                         continue;
                     }
-                    const float off[2] = {f.holeOff1, f.holeOff2};
-                    if (!holeFromEdges(now, off, doc.features[si].plane, at, error)) { r.errors[i] = error; continue; }
+                    for (int k = 0; k < holeCount(f) && error.empty(); k++) {
+                        const float off[2] = {k ? f.holeMore[k - 1].off1 : f.holeOff1, k ? f.holeMore[k - 1].off2 : f.holeOff2};
+                        Vector2 spot{};
+                        for (const Shape& s : doc.features[si].shapes) if (s.id == holeShape(f, k)) spot = s.pos;
+                        holeFromEdges(now, off, doc.features[si].plane, spot, error);
+                        at.push_back(spot);
+                    }
+                    if (!error.empty()) { r.errors[i] = error; continue; }
                     r.holeAt[f.id] = at;
                 }
-                solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], placed ? &at : nullptr, error)
+                double reach = 0;  // a thread right through is made as long as the part is deep there
+                if (holeThreaded(f) && f.holeThrough) {
+                    const SketchPlane& p = doc.features[si].plane;
+                    const Vector3 dir = f.holeFlip ? p.n : Vector3Negate(p.n);
+                    for (auto& [id, b] : bodies) {
+                        if ((f.body != 0 && id != partId) || blank(id)) continue;
+                        const manifold::Box box = b.BoundingBox();
+                        const auto far = [](double n, double lo, double hi) { return n > 0 ? n * hi : n * lo; };
+                        reach = std::max(reach, far(dir.x, box.min.x, box.max.x) + far(dir.y, box.min.y, box.max.y) + far(dir.z, box.min.z, box.max.z) - Vector3DotProduct(p.origin, dir));
+                    }
+                }
+                solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], placed ? &at : nullptr, reach, error)
                       : f.type == FeatureType::Coil ? makeCoil(f, doc.features[si], error)
                                                     : makeSolid(f, doc.features[si], error);
             }
