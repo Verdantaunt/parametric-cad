@@ -47,8 +47,8 @@ void updateScale() {
     float s = g_scaleSetting > 0 ? g_scaleSetting / 100.0f : autoScale();
     // Never so big that the UI no longer fits in the window (about 1000 x 620 UI pixels at least)
     float fit = std::min(GetScreenWidth() / 1000.0f, GetScreenHeight() / 620.0f);
-    // ... and automatic also leaves room for the widest ribbon (SKETCH, about 1240)
-    if (g_scaleSetting == 0) fit = std::min(fit, GetScreenWidth() / 1240.0f);
+    // ... and automatic also leaves room for the widest ribbon (SOLID, about 1320)
+    if (g_scaleSetting == 0) fit = std::min(fit, GetScreenWidth() / 1320.0f);
     if (fit > 0) s = std::min(s, std::max(fit, 0.75f));
     s = std::clamp(s, 0.75f, 3.0f);
     g_scale = s;
