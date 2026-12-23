@@ -1,0 +1,109 @@
+# ONE-TIME JOB, never meant to reach main. Deletes old branches that are already fully merged into main.
+# It lives only in a draft pull request and starts when that draft is marked "Ready for review".
+# A branch is deleted only if it still points at the commit listed here, that commit is in main,
+# and no open pull request uses the branch. Afterwards the job deletes its own branch, which closes the pull request.
+name: Delete merged branches (one time)
+
+on:
+  pull_request:
+    types: [ready_for_review]
+
+permissions:
+  contents: write        # deletes the branches
+  pull-requests: read    # sees which branches open pull requests use
+
+jobs:
+  delete:
+    if: ${{ github.event.pull_request.head.ref == 'claude/project-thread-y4mggx' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Delete the listed branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWN_BRANCH: ${{ github.event.pull_request.head.ref }}
+          OWN_COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          in_use=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | .head.ref, .base.ref')
+          deleted=0; skipped=0; failed=0
+          skip() { echo "SKIPPED $1: $2"; skipped=$((skipped + 1)); }
+
+          while read -r commit branch; do
+            [ -n "$branch" ] || continue
+            now=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+            if [ -z "$now" ]; then skip "$branch" "already gone"
+            elif [ "$now" != "$commit" ]; then skip "$branch" "has moved to $now"
+            elif ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then skip "$branch" "not merged into main"
+            elif grep -Fxq -- "$branch" <<< "$in_use"; then skip "$branch" "used by an open pull request"
+            # the lease makes GitHub itself refuse if the branch moves at the last moment
+            elif git push --quiet --force-with-lease="refs/heads/$branch:$commit" origin ":refs/heads/$branch"; then
+              echo "deleted $branch ($commit)"; deleted=$((deleted + 1))
+            else echo "FAILED  $branch"; failed=$((failed + 1))
+            fi
+          done <<'LIST'
+          091bcd798eb7b9165593a41c703c359ed8b6d640 ci/windows-check
+          367d3e30292b3349f0de6983c3a2021058abbcde claude/project-thread-13wwkr
+          b0e69ebd3bd26e565b0c578c859a2c32fa4041f1 claude/project-thread-2u2s4d
+          03c04e4cba67b84d0da072c0620d5683a6532911 claude/project-thread-64ajqh
+          38010f01e180dfb2b3e69dbebc61737fb3cadb13 claude/project-thread-6eglwn
+          7d1192c73f68211f895bca69373640179cd69065 claude/project-thread-9hzwf7
+          cf2c55d97de385afcbed27be8b853e648112ecf1 claude/project-thread-9lcwuf
+          1b616bcb4a87bf0381afaa03c1e8f1266bd8ae75 claude/project-thread-a8j1v1
+          e9d5934d927de5ea4c73236bf997a48f2cff051f claude/project-thread-ae3pk8
+          0d1a4f938060cf2b538fa59814becc02eb2102d0 claude/project-thread-az34zk
+          834412c41fed10161804ecfda9abfc2305afb651 claude/project-thread-c6eib5
+          fba7102f90dc8802feccedfa9781af5799bae08e claude/project-thread-d4ok0k
+          c33849e0a4e5e1b99f9bb5d85e36b3974ffa132c claude/project-thread-dugb93
+          faca624e3e30bf3b789c0ef74b40bb92a88afe9c claude/project-thread-ensb3w
+          dcae0cce84c6ac7f6094b5fb836f747eeac31767 claude/project-thread-h6dtbs
+          091c1f17372e41b4cac2f6d1a7d2f800fc42a5df claude/project-thread-h7zr65
+          9ce75ffe159c9f215c936ece4b28aefd6d258f9e claude/project-thread-lpxx82
+          e0a5e5371878e4122f23ed7ea3dc49d9ba6b5037 claude/project-thread-n8prxj
+          ffb10db3bd64976d0c8386d0db92bdaf30eaa621 claude/project-thread-nhiril
+          8affa56c21727f8b45b0f6a12e7eb159594c5bcf claude/project-thread-nmcfrq
+          af6889452dfe7c669233832fb45ef4a85746ed4f claude/project-thread-owb01o
+          c9a1125b3d1db9db02219ee56b5f38a39ecaa860 claude/project-thread-psn3bo
+          77854f084f3a32dcbe59f7c1bacf78abd8b868e2 claude/project-thread-qq2lqu
+          c08180208db6cbe53bd6e4eff2c106a576fd7ff6 claude/project-thread-qysdts
+          6d572a08b5ed21a8b03b359d6cb25dabb12533f9 claude/project-thread-r94hh9
+          a58b0073a491552a5a3bd5664eb2548b3bcf5ea3 claude/project-thread-rece81
+          d082bcc05d29498e6a85c7471b7ba4d90b8a6549 claude/project-thread-rylalz
+          64b6c6ccbeb0326cf7875d74ebdf5e6a103fc03c claude/project-thread-sckbnc
+          78387ac06d0eef2765bbc9ed379b39c348de32b6 claude/project-thread-ufp1cs
+          8607d3201918f61e62d189018c8ae1551bdd8d86 claude/project-thread-uhz31f
+          77ddfb2ccdd6d4cacb5bd647a8a3adf9509739ca claude/project-thread-ygqs7o
+          d1ef9133b661909c8dee52e3b1ea3d8e966a2873 claude/project-thread-zeljw7
+          7959820e49847ed7d413a6bbcab9ef593adf4b17 docs/readme-showcase
+          529e1d56ef7fdbd32227f04b4b92e8572f5801e3 feature/auto-update
+          d103dd99d6ad39b8f746059f1b2a4776e54a72f2 feature/command-search
+          703d2a5eed6fbbc5940031c7bcb57d5929ccf32c feature/components
+          c22b5c5995b538325b21121106b2c7453123fd41 feature/design-variants
+          fa5a6f2f6f1517df909154a1a090df439cbf9279 feature/flat-fusion-ui
+          0ac2307a88e6e39e1a42e53f7760683271a01e86 feature/joints-ui-and-selection
+          70962c7cf95da2adf38f42bbf49b6708221aaf10 feature/logo
+          3c5e28aa509d984fc8eeb52faf9b68a8172b1382 feature/motion-simulation
+          2f4efdc0447eace3d9b849a0bd26576e46e3bf2a feature/render-workspace
+          81c29c403e6ee93be9f9c254853dfb0c1a9a98d9 feature/sheet-metal
+          3e1fda9ada25df3655e69ec518098d9d7e5f1ee5 feature/sketch-solver
+          a8b1705ca5b2d88515b132c4018b011cd1808193 feature/stress-simulation
+          dce0200bb22cd13187847fe733a699854a53fc8c feature/technical-drawings
+          eeded77e3514ed8afe722f4dbc7b72a423748ea6 feature/version-history
+          744a83d89fbab86de0c71c026bd9fc8cab635e86 fix/slider-starts-box-select
+          4af7dd8ad19c86a20eb91f0840e84e99160c339a fix/windows-test-findings
+          8e6590693ec7e6a540d682518436c7d285645ffb release-v0.26
+          3ee2913959ef3d4683e3c08c5491203a2b7dfca1 release-v0.34
+          cf9d88c28e6403bab9c80003771c246ffb6787c1 release-v0.36
+          c3264942fe1db5cd60163b01ed5a08412d46b6e0 release-v0.40
+          a0718f98e681c7fae2ee1e20fa2a5aebe3f2f2bf release/v1.16.0
+          a34af9c84e55993c760892f7bf617fb8e5bdbf8e release/v1.20.0
+          LIST
+
+          echo "Deleted $deleted, skipped $skipped, failed $failed." | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$failed" -eq 0 ]
+          git push --quiet --force-with-lease="refs/heads/$OWN_BRANCH:$OWN_COMMIT" origin ":refs/heads/$OWN_BRANCH"
