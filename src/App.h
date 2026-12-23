@@ -166,6 +166,7 @@ private:
     void exportStlPerBody(const std::string& path = "");
     void exportVariants(const std::string& path = "");   // one STL per design-table variant
     void switchVariant(int index);
+    std::string askExportFile(const char* description, const char* extension, const std::string& name);
     void export3mf();
     void exportPicture();                          // asks for a file, the picture is made at the next frame
     bool renderPicture(const std::string& path);   // the part as it is in view, without the panels, as PNG

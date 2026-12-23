@@ -6,7 +6,7 @@
 //
 // The repository may be private: then GitHub only answers with a token (a
 // fine-grained "personal access token" with read-only access to Contents).
-// The token is kept in github-token.txt next to the program.
+// The token is kept in github-token.txt in the program's own folder (AppFiles.h).
 #include <string>
 #include <vector>
 
@@ -48,7 +48,7 @@ public:
     Release release() const;
     float progress() const;  // 0..1 while downloading
 
-    // Token for a private repository ("" = none). Saved next to the program.
+    // Token for a private repository ("" = none). Saved with the settings.
     std::string token() const { return m_token; }
     void setToken(const std::string& t);
     void loadToken();

@@ -1121,7 +1121,7 @@ std::string App::writeStressReport(const std::string& path) {
 void App::exportStressReport() {
     if (m_stressReportPending.empty()) {
         if (missingSteps([this] { exportStressReport(); })) return;
-        m_stressReportPending = saveFileDialog("PDF report", "pdf", designName() + " stress.pdf");
+        m_stressReportPending = askExportFile("PDF report", "pdf", designName() + " stress.pdf");
         return;
     }
     std::string path = m_stressReportPending;

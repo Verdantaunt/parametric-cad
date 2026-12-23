@@ -120,12 +120,23 @@ bool askRecover() {
     return ask("ParametricCAD was closed without saving last time.\n\nBring back the unsaved work?") == IDYES;
 }
 
-std::string documentsFolder() {
+static std::string knownFolder(REFKNOWNFOLDERID id) {
     PWSTR w = nullptr;
     std::string s;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &w)) && w) s = utf8(w);
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &w)) && w) s = utf8(w);
     CoTaskMemFree(w);
     return s;
+}
+
+std::string documentsFolder() { return knownFolder(FOLDERID_Documents); }
+std::string localDataFolder() { return knownFolder(FOLDERID_LocalAppData); }
+
+std::string programFolder() {
+    std::vector<wchar_t> file(32768, L'\0');
+    if (!GetModuleFileNameW(nullptr, file.data(), (DWORD)file.size())) return "";
+    std::wstring w = file.data();
+    size_t slash = w.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? "" : utf8(w.substr(0, slash + 1).c_str());
 }
 
 void openInSystem(const std::string& path) {
@@ -161,6 +172,17 @@ bool askRecover() { return true; }
 std::string documentsFolder() {
     const char* home = std::getenv("HOME");
     return std::string(home && *home ? home : ".") + "/Documents";
+}
+std::string localDataFolder() {
+    const char *data = std::getenv("XDG_DATA_HOME"), *home = std::getenv("HOME");
+    if (data && *data) return data;
+    return home && *home ? std::string(home) + "/.local/share" : "";
+}
+std::string programFolder() {
+    char file[4096];
+    ssize_t n = readlink("/proc/self/exe", file, sizeof file);
+    std::string s(file, n > 0 ? (size_t)n : 0);
+    return s.substr(0, s.find_last_of('/') + 1);
 }
 void openInSystem(const std::string&) {}
 

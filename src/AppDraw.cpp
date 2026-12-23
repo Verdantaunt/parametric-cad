@@ -5,6 +5,7 @@
 #include "Render.h"
 #include "GifWriter.h"
 #include "Demos.h"
+#include "AppFiles.h"
 #include "FileDialog.h"
 #include "SketchEdit.h"
 #include "Ui.h"
@@ -1150,6 +1151,10 @@ void App::drawSettingsPanel() {
         cy += rowH;
         uiDrawText("Autosave keeps a copy of unsaved work and offers it back after a crash.", (int)cx, (int)cy + 4, 13, kSubtle);
         uiDrawText("Versions: see them all with the clock button (Ctrl+H).", (int)cx, (int)cy + 22, 13, kSubtle);
+        cy += 46;
+        label("Program files");
+        if (button({cx, cy, 224, 24}, "Open the folder")) openInSystem(files::folder());
+        uiDrawText("Settings and autosave copies", (int)cx + 234, (int)cy + 5, 13, kSubtle);
     } else if (m_settingsTab == 4) {
         drawUpdatesPage(x, cx, cy, cw, rowH, y + h - 54);
     } else {
@@ -5129,7 +5134,7 @@ bool App::renderTurntable(const std::string& path) {
 void App::exportTurntable() {
     if (missingSteps([this] { exportTurntable(); })) return;
     if (m_build.tris.empty()) { message("Nothing to film yet"); return; }
-    std::string path = saveFileDialog("Animated GIF", "gif", "part-spin.gif");
+    std::string path = askExportFile("Animated GIF", "gif", "part-spin.gif");
     if (!path.empty()) m_turntablePending = path;
 }
 

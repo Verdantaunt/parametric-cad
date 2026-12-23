@@ -11,6 +11,7 @@
 #include "SvgImport.h"
 #include "DxfIO.h"
 #include "TextOutline.h"
+#include "AppFiles.h"
 #include "FileDialog.h"
 #include "StlExport.h"
 #include "ThreeMfExport.h"
@@ -26,6 +27,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
@@ -137,9 +139,10 @@ void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shade
 // ---------------------------------------------------------------------------
 // Setup
 // ---------------------------------------------------------------------------
-static std::string recentPath() { return std::string(GetApplicationDirectory()) + "recent.txt"; }
+static std::string recentPath() { return files::path("recent.txt"); }
 
 App::App(int argc, char** argv) {
+    files::moveFromProgramFolder();  // from v1.23 and older
     loadSettings();  // the command line below can still override these
     int demoNo = 0;  // --demo, --demo2, --demo3 ...: open a built-in example part
     int uiScaleArg = -1, sizeW = 0, sizeH = 0;
@@ -284,7 +287,7 @@ App::App(int argc, char** argv) {
 
     if (demoNo) { m_doc = makeDemo(demoNo); m_suggestName = demoName(demoNo); m_dirty = false; }
     {
-        std::ifstream rin(recentPath(), std::ios::binary);
+        std::ifstream rin(std::filesystem::u8path(recentPath()), std::ios::binary);
         std::string line;
         while (std::getline(rin, line))
             if (!line.empty() && m_recent.size() < 8) m_recent.push_back(line);
@@ -613,22 +616,22 @@ void App::message(const std::string& text) {
 }
 
 // ---------------------------------------------------------------------------
-// Theme: remembered in a small text file next to the program
+// Theme: remembered in a small text file in the program's own folder (AppFiles.h)
 // ---------------------------------------------------------------------------
-static std::string themeSettingPath() { return std::string(GetApplicationDirectory()) + "theme.txt"; }
+static std::string themeSettingPath() { return files::path("theme.txt"); }
 
 int loadThemeSetting() {
-    std::ifstream in(themeSettingPath());
+    std::ifstream in(std::filesystem::u8path(themeSettingPath()));
     int t = 0;
     if (in >> t) return t;
     return 0;
 }
 
-// UI size: 0 = automatic, otherwise percent. Kept in uisize.txt next to the program.
-static std::string uiScaleSettingPath() { return std::string(GetApplicationDirectory()) + "uisize.txt"; }
+// UI size: 0 = automatic, otherwise percent. Kept in uisize.txt in the same folder.
+static std::string uiScaleSettingPath() { return files::path("uisize.txt"); }
 
 int loadUiScaleSetting() {
-    std::ifstream in(uiScaleSettingPath());
+    std::ifstream in(std::filesystem::u8path(uiScaleSettingPath()));
     int p = 0;
     if (in >> p) return p;
     return 0;
@@ -636,7 +639,7 @@ int loadUiScaleSetting() {
 
 void App::setUiScale(int percent) {
     ui::setScaleSetting(percent);
-    std::ofstream out(uiScaleSettingPath());
+    std::ofstream out(std::filesystem::u8path(uiScaleSettingPath()));
     if (out) out << ui::scaleSetting() << "\n";
     ui::updateScale();
     int now = (int)std::lround(ui::scale() * 100);
@@ -676,19 +679,19 @@ void App::cycleTheme() { pickTheme((ui::currentTheme() + 1) % ui::themeCount());
 
 void App::pickTheme(int index) {
     setTheme(index);
-    std::ofstream out(themeSettingPath());
+    std::ofstream out(std::filesystem::u8path(themeSettingPath()));
     if (out) out << ui::currentTheme() << "\n";
     message(std::string("Theme: ") + ui::themeName(ui::currentTheme()));
 }
 
 // ---------------------------------------------------------------------------
-// Settings: everything else the Settings window changes, in settings.txt next to
-// the program ("name value" on each line). Theme and UI size keep their own files.
+// Settings: everything else the Settings window changes, in settings.txt in
+// the same folder ("name value" on each line). Theme and UI size keep their own files.
 // ---------------------------------------------------------------------------
-static std::string settingsPath() { return std::string(GetApplicationDirectory()) + "settings.txt"; }
+static std::string settingsPath() { return files::path("settings.txt"); }
 
 void App::loadSettings() {
-    std::ifstream in(settingsPath());
+    std::ifstream in(std::filesystem::u8path(settingsPath()));
     std::string key;
     float v;
     while (in >> key >> v) {
@@ -717,7 +720,7 @@ void App::loadSettings() {
 }
 
 void App::saveSettings() const {
-    std::ofstream out(settingsPath());
+    std::ofstream out(std::filesystem::u8path(settingsPath()));
     if (!out) return;  // a read-only folder: settings just last until the program closes
     out << "autosave " << m_autosaveMinutes << "\n"
         << "grid " << (m_showGrid ? 1 : 0) << "\n"
@@ -1161,13 +1164,13 @@ void App::rememberRecent(const std::string& path) {
     m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), path), m_recent.end());
     m_recent.insert(m_recent.begin(), path);
     if (m_recent.size() > 8) m_recent.resize(8);
-    std::ofstream out(recentPath(), std::ios::binary);
+    std::ofstream out(std::filesystem::u8path(recentPath()), std::ios::binary);
     for (const std::string& p : m_recent) out << p << "\n";
 }
 
 void App::clearRecent() {
     m_recent.clear();
-    std::ofstream out(recentPath(), std::ios::binary);
+    std::ofstream out(std::filesystem::u8path(recentPath()), std::ios::binary);
     message("Recent files list cleared");
 }
 
@@ -1257,10 +1260,10 @@ bool App::saveTo(const std::string& path) {
 // Each design with unsaved work has its own copy: autosave.pcad, autosave-2.pcad, ... and beside it a small file with
 // the path the design was opened from.
 static std::string autosavePath(int no) {
-    return std::string(GetApplicationDirectory()) + "autosave" + (no > 1 ? "-" + std::to_string(no) : "") + ".pcad";
+    return files::path("autosave" + (no > 1 ? "-" + std::to_string(no) : "") + ".pcad");
 }
 static std::string autosaveNamePath(int no) {
-    return std::string(GetApplicationDirectory()) + "autosave" + (no > 1 ? "-" + std::to_string(no) : "") + "-name.txt";
+    return files::path("autosave" + (no > 1 ? "-" + std::to_string(no) : "") + "-name.txt");
 }
 constexpr int kMaxAutosaves = 99;
 
@@ -1272,7 +1275,7 @@ void App::autosave() {
         if (t.autosaveNo && kept == t.autosaveText) return;
         int no = t.autosaveNo;
         for (int k = 1; !no && k <= kMaxAutosaves; k++)
-            if (!FileExists(autosavePath(k).c_str())) no = k;  // (a file nobody here made is from a crash: leave it)
+            if (!lib::exists(autosavePath(k))) no = k;  // (a file nobody here made is from a crash: leave it)
         if (!no) return;
         // the name file first: it says that this copy belongs to a program that is running
         if (!lib::writeFile(autosaveNamePath(no), path + "\n" + runningMark() + "\n")) return;  // a read-only folder: just no autosave
@@ -1293,8 +1296,9 @@ void App::dropAutosave(DocTab& t) {
     t.autosaveDue = false;
     t.autosaveText.clear();
     if (!t.autosaveNo) return;
-    std::remove(autosavePath(t.autosaveNo).c_str());
-    std::remove(autosaveNamePath(t.autosaveNo).c_str());
+    std::error_code ec;
+    std::filesystem::remove(std::filesystem::u8path(autosavePath(t.autosaveNo)), ec);
+    std::filesystem::remove(std::filesystem::u8path(autosaveNamePath(t.autosaveNo)), ec);
     t.autosaveNo = 0;
 }
 
@@ -1332,6 +1336,26 @@ bool App::recoverAutosave() {
     return true;
 }
 
+// Asks where to save something made from the design (STL, PDF, pictures...). Suggests the folder of the design, or the
+// library when it isn't saved there, and never the folder Windows happens to stand in, which is often Downloads.
+// Picking another folder makes that the suggestion from then on; picking the usual one goes back to the usual.
+std::string App::askExportFile(const char* description, const char* extension, const std::string& name) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    std::string usual = m_lib.root(), chosen;
+    if (m_lib.contains(m_path)) usual = fs::u8path(m_path).parent_path().u8string();
+    else if (!usual.empty()) fs::create_directories(fs::u8path(usual), ec);  // (nothing saved yet)
+    std::string keep = files::path("export-folder.txt");
+    lib::readFile(keep, chosen);
+    if (chosen.empty() || !fs::is_directory(fs::u8path(chosen), ec)) chosen = usual;
+    std::string path = saveFileDialog(description, extension, files::suggest(chosen, name));
+    std::string where = fs::u8path(path).parent_path().u8string();
+    if (where.empty() || lib::samePath(where, chosen)) return path;  // cancelled, or as suggested
+    if (lib::samePath(where, usual)) fs::remove(fs::u8path(keep), ec);
+    else lib::writeFile(keep, where);
+    return path;
+}
+
 std::vector<MfBody> App::mfBodies() const {
     std::vector<MfBody> out;
     for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
@@ -1354,7 +1378,7 @@ void App::export3mf() {
         size_t dot = name.find_last_of('.');
         def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".3mf";
     }
-    std::string path = saveFileDialog("3MF file", "3mf", def);
+    std::string path = askExportFile("3MF file", "3mf", def);
     if (path.empty()) return;
     if (write3mf(path, mfBodies())) message("Exported " + path);
     else message("Could not write " + path);
@@ -1370,7 +1394,7 @@ void App::exportPicture() {
         size_t dot = name.find_last_of('.');
         def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".png";
     }
-    std::string path = saveFileDialog("PNG picture", "png", def);
+    std::string path = askExportFile("PNG picture", "png", def);
     if (!path.empty()) m_picturePending = path;
 }
 
@@ -1384,7 +1408,7 @@ void App::exportStl() {
         size_t dot = name.find_last_of('.');
         def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".stl";
     }
-    std::string path = saveFileDialog("STL file", "stl", def);
+    std::string path = askExportFile("STL file", "stl", def);
     if (path.empty()) return;
     if (writeStl(path, m_build.tris)) message("Exported " + path);
     else message("Could not write " + path);
@@ -1402,7 +1426,7 @@ void App::exportStlPerBody(const std::string& given) {
         size_t dot = name.find_last_of('.');
         def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".stl";
     }
-    std::string path = given.empty() ? saveFileDialog("STL files (one per body)", "stl", def) : given;
+    std::string path = given.empty() ? askExportFile("STL files (one per body)", "stl", def) : given;
     if (path.empty()) return;
     if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
     int written = 0;
@@ -1437,7 +1461,7 @@ void App::exportVariants(const std::string& given) {
         size_t dot = name.find_last_of('.');
         def = (dot == std::string::npos ? name : name.substr(0, dot)) + ".stl";
     }
-    std::string path = given.empty() ? saveFileDialog("STL files (one per variant)", "stl", def) : given;
+    std::string path = given.empty() ? askExportFile("STL files (one per variant)", "stl", def) : given;
     if (path.empty()) return;
     if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
     int written = 0;
@@ -1466,7 +1490,7 @@ void App::exportPrintLayout(const std::string& given) {
     if (given.empty() && missingSteps([this] { exportPrintLayout(""); })) return;
     needWholePart();
     if (m_build.tris.empty()) { message("Nothing to export yet: extrude something first"); return; }
-    std::string path = given.empty() ? saveFileDialog("STL file (laid out for printing)", "stl", "plate.stl") : given;
+    std::string path = given.empty() ? askExportFile("STL file (laid out for printing)", "stl", "plate.stl") : given;
     if (path.empty()) return;
     std::vector<Triangle3> tris = layoutForPrint(m_build);
     if (writeStl(path, tris)) message("Exported " + std::to_string(m_build.bodyIds.size()) + " bodies side by side to " + path);
@@ -3462,7 +3486,7 @@ void App::chooseFont(int shapeId, const std::string& given) {
 void App::exportDxf(const std::string& given) {
     const Feature* sk = currentSketch();
     if (!sk) { message("Open a sketch first, then export it as DXF"); return; }
-    std::string path = given.empty() ? saveFileDialog("DXF drawing", "dxf", sk->name + ".dxf") : given;
+    std::string path = given.empty() ? askExportFile("DXF drawing", "dxf", sk->name + ".dxf") : given;
     if (path.empty()) return;
     std::ofstream out(path, std::ios::binary);
     if (!out) { message("Could not write " + path); return; }
@@ -3477,7 +3501,7 @@ void App::exportSectionDxf(const std::string& given) {
     if (loops.empty()) { message("The section plane doesn't cut the part here: move it with - / +"); return; }
     const char* axes[3] = {"X", "Y", "Z"};
     std::string name = std::string("section_") + axes[m_sectionAxis] + ".dxf";
-    std::string path = given.empty() ? saveFileDialog("DXF drawing", "dxf", name) : given;
+    std::string path = given.empty() ? askExportFile("DXF drawing", "dxf", name) : given;
     if (path.empty()) return;
     Feature sk;
     sk.type = FeatureType::Sketch;
