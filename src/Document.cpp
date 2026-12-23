@@ -1635,6 +1635,16 @@ std::string saveDocument(const Document& doc) {
             if (l.kind == 0 && l.dir == 8) loads.back()["way"] = {l.way.x, l.way.y, l.way.z};
         }
         if (!st.probes.empty()) js["probes"] = faces(st.probes);
+        if (st.kind) js["kind"] = st.kind;
+        if (st.bothWays) js["bothWays"] = true;
+        if (st.keep != 50) js["keep"] = st.keep;
+        if (!st.warm.empty() || st.air != 20 || st.cooling != 10) {
+            json warm = json::array();
+            for (const StressHeat& w : st.warm) warm.push_back({{"fixed", w.fixed}, {"amount", w.amount}, {"faces", faces(w.faces)}});
+            js["warm"] = warm;
+            js["air"] = st.air;
+            js["cooling"] = st.cooling;
+        }
         js["holds"] = holds;
         js["loads"] = loads;
         root["stress"] = js;
@@ -1738,6 +1748,16 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             st.walls = std::clamp(js.value("walls", 1.2f), 0.0f, 1000.0f);
             st.probes = faces(js, "probes");
             if (st.probes.size() > 8) st.probes.resize(8);
+            st.kind = std::clamp(js.value("kind", 0), 0, 4);
+            st.bothWays = js.value("bothWays", false);
+            st.keep = std::clamp(js.value("keep", 50.0f), 10.0f, 95.0f);
+            st.air = std::clamp(js.value("air", 20.0f), -273.0f, 5000.0f);
+            st.cooling = std::clamp(js.value("cooling", 10.0f), 0.0f, 1e5f);
+            if (js.contains("warm"))
+                for (const json& j : js.at("warm")) {
+                    StressHeat w{j.value("fixed", true), faces(j), std::clamp(j.value("amount", 60.0f), -1e5f, 1e5f)};
+                    if (!w.faces.empty()) st.warm.push_back(w);
+                }
             std::string mat = js.value("material", "");
             for (size_t m = 0; m < fea::materials().size(); m++)
                 if (mat == fea::materials()[m].name) st.material = (int)m;

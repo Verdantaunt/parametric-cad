@@ -5,6 +5,7 @@
 
 #include "Document.h"
 #include "Stress.h"
+#include "Studies.h"
 
 #include <string>
 #include <vector>
@@ -19,11 +20,12 @@ int         dirCount(int kind);
 const char* dirName(int kind, int dir);      // "Push in", "Down", "Clockwise"
 std::string holdName(const StressStudy& s, int index);  // "Held 1"
 std::string loadName(const StressStudy& s, int index);  // "Force 1", "Pressure 1", "Force 2"
+std::string heatName(const StressStudy& s, int index);  // "Temperature 1", "Heater 1"
 std::string num3(float v);                   // about 3 digits: "0.0123", "4.56", "245"
 
 // The triangles of tris[first, end) that belong to each picked face; empty = the face is gone.
 struct Found {
-    std::vector<std::vector<std::vector<int>>> holds, loads;  // [item][face] -> triangles
+    std::vector<std::vector<std::vector<int>>> holds, loads, warm;  // [item][face] -> triangles
     bool lost = false;        // at least one face is gone
     std::string firstLost;    // ... in which item
     // With points among the faces: all triangles and then the small round places. Triangle numbers go into this.
@@ -52,6 +54,11 @@ Vector3 layerDir(int layers);
 
 // The whole study as something fea::solve can run (triangle numbers count from `first`).
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);
+// Everything a heat study needs beside that; the same triangles.
+fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);
+const char* swayText(const fea::Mode& m);   // "up and down", "twists"
+// How the answer stood up to smaller cubes, in one line. good: 2 yes, 1 so-so, 0 a sharp corner
+std::string trustText(const fea::Trust& t, int& good);
 // The load sizes in the units makeSetup uses, for fea::combine.
 std::vector<float> amounts(const StressStudy& s);
 

@@ -90,6 +90,7 @@ struct Skin {
     std::vector<float>     layer;     // pull between the layers, MPa
     std::vector<float>     use;       // share of the strength used up: 1 / safety factor
     std::vector<Vector3>   disp;      // movement, mm
+    std::vector<float>     warmth;    // degrees C (heat study)
 };
 
 struct Result {
@@ -132,6 +133,7 @@ struct Result {
     float                yield = 0;
     // the cubes themselves, for the studies in Studies.h
     std::shared_ptr<const Grid> grid;
+    std::vector<float>   nodeTemp;        // degrees C (heat study)
     std::vector<float>   plastic;         // share of plastic in each cube
     float                volume = 0;      // of the part, mm3
     float                density = 1;     // g/cm3
@@ -142,6 +144,9 @@ Result solve(const Setup& s, std::atomic<float>* progress = nullptr, std::atomic
 
 // Works the answers out again for other load sizes (one per load of the setup). Quick: no new solve.
 void combine(Result& r, const std::vector<float>& amounts);
+
+// Shows another movement (3 per node) in place of the one from the loads: how the part shakes or buckles.
+void showShape(Result& r, const std::vector<float>& shape);
 
 // Paints the answer on other triangles of the same part, such as one that is cut open.
 Skin paint(const Result& r, const std::vector<Triangle3>& tris);

@@ -841,10 +841,10 @@ private:
     // What is held and what pushes is m_doc.stress; this is the panel and the answer.
     struct StressJob;                        // the solve running in the background
     bool            m_stressOpen = false;
-    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load, 3 a point to read
+    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load, 3 a point to read, 4 a warm face
     int             m_stressItem = 0;        // ... number this one; one past the end = a new one
     int             m_stressNewKind = 0;     // the kind of that new load
-    int             m_stressView = 1;        // 0 setup, 1 stress, 2 safety factor, 3 movement, 4 between the layers
+    int             m_stressView = 1;        // 0 setup, 1 stress, 2 safety factor, 3 movement, 4 between the layers, 5 temperature, 6 the lighter shape
     bool            m_stressDeform = false;  // show the bent shape (exaggerated)
     bool            m_stressPlay = false;    // ... and bend it back and forth
     Vector3         m_stressHoverAt{0, 0, 0};  // where on the triangle the mouse is
@@ -868,6 +868,7 @@ private:
     bool            m_stressAutoPending = false;
     bool            m_stressPaper = false;   // drawing a picture for the report
     std::string     m_stressReportPending;   // write the report here at the next frame
+    int             m_scriptKind = 0;        // testing: --stress-kind
     std::string     m_scriptStress;          // testing: --stress-report f
     void            openStress(bool open);
     void            stressClick();
@@ -875,13 +876,27 @@ private:
     bool            stressBody(size_t& first, size_t& end) const;
     void            stressFindFaces();
     void            runStress(bool wait = false);
+    struct StressTrustJob;                   // the same study with smaller cubes, in the background
+    std::shared_ptr<StressTrustJob> m_trustJob;
+    std::string     m_trustKey;              // the setup m_trust belongs to
+    fea::Trust      m_trust;
+    fea::Modes      m_modes;                 // the answers beside stress (StressStudy::kind 1 to 4)
+    fea::Buckles    m_buckles;
+    fea::Heat       m_heat;
+    fea::Lighter    m_lighter;
+    std::vector<Triangle3> m_lighterTris;
+    int             m_stressShape = 0;       // which way of shaking or buckling is shown
+    void            stressShowShape(int k);
+    void            stressCheckTrust(bool wait = false);
+    void            lighterToBody();
     bool            stressSolved() const { return m_stressResult.ok && !m_stressKey.empty() && m_stressResultKey == m_stressKey; }
     bool            stressShown() const { return m_stressOpen && stressSolved() && m_stressView > 0 && (!m_stressPick || m_stressPaper); }
-    bool            stressHidesBody(int id) const { return stressShown() && (m_stressDeform || m_section) && id == m_doc.stress.body; }
+    bool            stressHidesBody(int id) const { return stressShown() && (m_stressDeform || m_section || m_stressView == 6) && id == m_doc.stress.body; }
     float           stressBend() const;      // how many times bigger the movement is drawn
     bool            stressSees(Vector3 spot, Vector3 toCamera) const;
     void            stressShowSpot(int spot);
     void            drawStressPanel();
+    void            drawStudyAnswer(float x, float y, float w);
     void            drawStressLabels();
     mutable fea::Skin m_stressCut;           // the part cut open (section view), painted
     mutable std::string m_stressCutKey;

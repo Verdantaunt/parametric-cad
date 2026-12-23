@@ -285,6 +285,7 @@ static void shade(const Result& R, Skin& k) {
     k.layer.assign(corners, 0);
     k.use.assign(corners, 0);
     k.disp.assign(corners, {0, 0, 0});
+    k.warmth.assign(R.nodeTemp.empty() ? 0 : corners, 0);
     for (size_t c = 0; c < corners; c++) {
         if (k.node[c * 8] < 0) continue;
         for (int a = 0; a < 8; a++) {
@@ -292,6 +293,7 @@ static void shade(const Result& R, Skin& k) {
             const size_t n = (size_t)k.node[c * 8 + a];
             k.stress[c] += w * R.nodeStress[n];
             k.layer[c] += w * R.nodeLayer[n];
+            if (!k.warmth.empty()) k.warmth[c] += w * R.nodeTemp[n];
             k.disp[c] = Vector3Add(k.disp[c], Vector3Scale(Vector3{R.nodeDisp[n * 3], R.nodeDisp[n * 3 + 1], R.nodeDisp[n * 3 + 2]}, w));
         }
         k.use[c] = k.stress[c] / R.yield;
@@ -761,6 +763,14 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     combine(R, amounts);
     setP(1.0f);
     return R;
+}
+
+void showShape(Result& R, const std::vector<float>& shape) {
+    if (!R.ok || shape.size() != R.nodeAt.size() * 3) return;
+    R.nodeDisp = shape;
+    R.maxDisp = 0;
+    for (size_t q = 0; q < shape.size(); q += 3) R.maxDisp = std::max(R.maxDisp, std::sqrt(shape[q] * shape[q] + shape[q + 1] * shape[q + 1] + shape[q + 2] * shape[q + 2]));
+    shade(R, R.skin);
 }
 
 void combine(Result& R, const std::vector<float>& amounts) {

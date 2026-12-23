@@ -500,7 +500,14 @@ struct StressLoad {
                                     // pressure: 0 push, 1 suck. twist: 0 clockwise seen from outside, 1 the other way
     Vector3 way{0, -1, 0};          // force with dir 8: which way it points (any length)
 };
+// Heat study: a face kept at a temperature, or one that heat flows into.
+struct StressHeat {
+    bool  fixed = true;             // amount is degrees C; else W
+    std::vector<StressFace> faces;
+    float amount = 60;
+};
 struct StressStudy {
+    int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape
     int  body = -1;                 // the body studied (from the first face picked)
     std::vector<StressHold> holds;
     std::vector<StressLoad> loads;
@@ -511,7 +518,11 @@ struct StressStudy {
     float infill = 100;             // % plastic inside the walls
     float walls = 1.2f;             // thickness of walls, floors and roofs, mm
     std::vector<StressFace> probes; // points on the surface where the answer is written out
-    bool used() const { return !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
+    bool bothWays = false;          // repeated loads: pushed as hard the other way each time, not only on and off
+    std::vector<StressHeat> warm;   // heat study
+    float air = 20, cooling = 10;   // degrees C round the part, W/m2K it takes away
+    float keep = 50;                // lighter shape: % of the material to keep
+    bool used() const { return kind || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.

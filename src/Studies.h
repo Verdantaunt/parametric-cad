@@ -89,5 +89,7 @@ struct Lighter {
 };
 // share: how much to keep, 0.1..0.95. Cubes at held and loaded faces always stay.
 Lighter lighter(const Result& r, const std::vector<float>& amounts, float share, Progress p = nullptr, Cancel c = nullptr);
+// What is left as a closed solid (LighterShape.cpp); part = the triangles that were solved.
+std::vector<Triangle3> lighterShape(const Result& r, const Lighter& l, const std::vector<Triangle3>& part);
 
 }  // namespace fea
