@@ -12,6 +12,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 
+#include <set>
 #include <algorithm>
 #include <atomic>
 #include <cmath>

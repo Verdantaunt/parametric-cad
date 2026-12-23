@@ -13,6 +13,7 @@
 #include "StressStudy.h"
 #include "ThreeMfExport.h"
 #include "OrbitCamera.h"
+#include <algorithm>
 #include <optional>
 #include "raylib.h"
 #include "Ui.h"

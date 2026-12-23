@@ -1,6 +1,7 @@
 // The equations behind the stress study (see Grid.h).
 #include "Grid.h"
 
+#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <random>
