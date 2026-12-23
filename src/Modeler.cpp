@@ -5,6 +5,7 @@
 #include "MeshImport.h"
 #include "Motion.h"
 #include "SheetMetal.h"
+#include "SketchSolver.h"
 #include "raymath.h"
 
 #include <manifold/cross_section.h>
@@ -581,8 +582,8 @@ static Manifold makeRib(const Feature& f, const Feature& sk, const Manifold& par
     if (f.distance < 0.1f) { error = "The rib must be at least 0.1 mm thick"; return Manifold(); }
     Polygon2 pts = shapeOutline(*line);
     if (pts.size() < 2 || Vector2Distance(pts.front(), pts.back()) < 1e-3f) { error = "The line is too short"; return Manifold(); }
-    // Try both sides of the line. The rib belongs on the side where the part closes the space in (a
-    // corner), which adds less than the side that runs out to the part's outer hull. Flip swaps.
+    // Try both sides of the line. The rib belongs on the side where the part closes the space in (a corner):
+    // from the line it runs into the part everywhere, not out into the open. Flip swaps.
     auto box = part.BoundingBox();
     Vector2 chord = Vector2Subtract(pts.back(), pts.front());
     Vector2 nrm = Vector2Normalize({-chord.y, chord.x});
@@ -590,20 +591,29 @@ static Manifold makeRib(const Feature& f, const Feature& sk, const Manifold& par
     double t = f.distance;
     const SketchPlane& p = sk.plane;
     Manifold hull = part.Hull();
-    auto side = [&](Vector2 dir) {
+    auto slab = [&](Vector2 dir, float reach) {
         Polygon2 poly = pts;
-        for (auto it = pts.rbegin(); it != pts.rend(); ++it) poly.push_back(Vector2Add(*it, Vector2Scale(dir, far)));
+        for (auto it = pts.rbegin(); it != pts.rend(); ++it) poly.push_back(Vector2Add(*it, Vector2Scale(dir, reach)));
         if (signedArea(poly) < 0) std::reverse(poly.begin(), poly.end());
         manifold::SimplePolygon sp;
         for (Vector2 q : poly) sp.push_back({q.x, q.y});
         manifold::CrossSection cs(manifold::Polygons{sp}, manifold::CrossSection::FillRule::Positive);
         if (cs.IsEmpty()) return Manifold();
-        Manifold slab = Manifold::Extrude(cs.ToPolygons(), t).Translate({0, 0, -t / 2});
-        return slab.Transform(frame(p.u, p.v, p.n, p.origin)) ^ hull;
+        return Manifold::Extrude(cs.ToPolygons(), t).Translate({0, 0, -t / 2}).Transform(frame(p.u, p.v, p.n, p.origin));
     };
-    Manifold a = side(nrm), b = side(Vector2Negate(nrm));
+    auto open = [&](Vector2 dir) {  // how much of what starts at the line ends up outside the part's hull
+        const Manifold start = slab(dir, 0.05f);
+        double out = 0;
+        for (const Manifold& piece : (slab(dir, far) - part).Decompose())
+            if ((piece ^ start).Volume() > 1e-6) out += (piece - hull).Volume();
+        return out > 0.01;
+    };
+    const Vector2 back = Vector2Negate(nrm);
+    Manifold a = slab(nrm, far) ^ hull, b = slab(back, far) ^ hull;
     double va = a.IsEmpty() ? 0 : (a - part).Volume(), vb = b.IsEmpty() ? 0 : (b - part).Volume();
     bool pickA = va > 1e-6 && (vb <= 1e-6 || va <= vb);
+    if (va > 1e-6 && vb > 1e-6)
+        if (const bool oa = open(nrm), ob = open(back); oa != ob) pickA = ob;
     if (f.holeFlip) pickA = !pickA;
     Manifold rib = pickA ? a : b;
     if (rib.IsEmpty() || (pickA ? va : vb) <= 1e-6) { error = "The rib doesn't reach the part: draw the line inside the part's outline, or flip it"; return Manifold(); }
@@ -1045,13 +1055,60 @@ static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::stri
     return m.Transform(frame(x, y, Vector3Normalize(d), e.a));
 }
 
+static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 outer, std::vector<Polygon2> holes, std::string& error);
+
+// The areas of a feature, put together where they touch: areas side by side become one piece without a seam.
+static bool featureAreas(const Feature& f, const Feature& sketch, CrossSection& all) {
+    std::vector<int> ids = f.moreShapes;
+    ids.insert(ids.begin(), f.shapeId);
+    std::vector<CrossSection> areas;
+    for (int id : ids) {
+        Feature one = f;
+        one.shapeId = id;
+        Polygon2 outer;
+        std::vector<Polygon2> holes;
+        if (!featureRegion(sketch, one, outer, holes)) return false;
+        areas.push_back(CrossSection(toPolygons(outer, holes, false, false)));
+    }
+    all = areas.size() == 1 ? areas[0] : CrossSection::BatchBoolean(areas, manifold::OpType::Add);
+    return true;
+}
+
+float featureArea(const Feature& f, const Feature& sketch) {
+    CrossSection all;
+    return featureAreas(f, sketch, all) ? (float)all.Area() : 0.0f;
+}
+
 static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error) {
-    Polygon2 outer;
-    std::vector<Polygon2> holes;
-    if (!featureRegion(sketch, f, outer, holes)) {
+    if (f.moreShapes.empty()) {
+        Polygon2 outer;
+        std::vector<Polygon2> holes;
+        if (featureRegion(sketch, f, outer, holes)) return solidFrom(f, sketch, outer, holes, error);
         error = "The shape it uses is gone or not closed";
         return Manifold();
     }
+    CrossSection all;
+    if (!featureAreas(f, sketch, all)) {
+        error = "One of the shapes it uses is gone or not closed";
+        return Manifold();
+    }
+    std::vector<Manifold> pieces;
+    for (const CrossSection& piece : all.Decompose()) {
+        Polygon2 outer;
+        std::vector<Polygon2> holes;
+        for (const SimplePolygon& loop : piece.ToPolygons()) {
+            Polygon2 q;
+            for (auto v : loop) q.push_back({(float)v.x, (float)v.y});
+            if (signedArea(q) > 0) outer = q; else holes.push_back(q);
+        }
+        if (outer.size() < 3) continue;
+        pieces.push_back(solidFrom(f, sketch, outer, holes, error));
+        if (!error.empty()) return Manifold();
+    }
+    return Manifold::BatchBoolean(pieces, manifold::OpType::Add);
+}
+
+static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 outer, std::vector<Polygon2> holes, std::string& error) {
     const SketchPlane& p = sketch.plane;
 
     if (f.type == FeatureType::Extrude) {
@@ -1716,6 +1773,8 @@ Matrix jointMotion(const Feature& j, float value) {
 void rememberPicks(Document& doc, const BuildResult& r) {
     for (auto& [id, plane] : r.sketchPlanes)
         if (Feature* s = doc.find(id)) s->plane = plane;
+    for (auto& [id, drawn] : r.sketches)
+        if (Feature* s = doc.find(id)) { s->shapes = drawn.shapes; s->rules = drawn.rules; }
     for (auto& [id, picks] : r.picks)
         if (Feature* f = doc.find(id)) f->edges = picks;
     for (auto& [id, at] : r.holeAt) {  // the circles of holes that are placed from edges
@@ -2210,6 +2269,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     r.errors[i] = was.errors[i];
                     if (auto s = from->solids.find(id); s != from->solids.end()) solids.insert(*s);
                     if (auto s = was.sketchPlanes.find(id); s != was.sketchPlanes.end()) { r.sketchPlanes.insert(*s); doc.features[i].plane = s->second; }
+                    if (auto s = was.sketches.find(id); s != was.sketches.end()) { r.sketches.insert(*s); doc.features[i].shapes = s->second.shapes; doc.features[i].rules = s->second.rules; }
                     if (auto s = was.jointFaces.find(id); s != was.jointFaces.end()) r.jointFaces.insert(*s);
                     for (int k = 0; k < 2; k++)
                         if (auto s = was.snapNow[k].find(id); s != was.snapNow[k].end()) r.snapNow[k].insert(*s);
@@ -2302,6 +2362,60 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         for (auto& [b, swing] : swings)
             if (auto p = jointParent.find(b); all.count(b) && p != jointParent.end() && all.count(p->second)) swing = refs::compose(refs::compose(m, swing), refs::inverse(m));
     };
+    // The shapes of sketch `i` that are tied to edges of the part go to where those are now, and take along what is tied to them.
+    auto followEdges = [&](size_t i) {
+        Feature& sk = doc.features[i];
+        bool any = false, moved = false;
+        for (const Shape& s : sk.shapes) any = any || !s.link.empty();
+        if (!any) return;
+        const refs::Tracker::Bodies among = allBodies();
+        std::vector<EdgeRef> lost;
+        auto to = [&](Vector2& p, Vector2 q) { moved = moved || Vector2Distance(p, q) > 1e-5f; p = q; };
+        for (Shape& s : sk.shapes) {
+            if (s.link.empty()) continue;
+            std::vector<EdgeRef> now(s.link.size());
+            std::vector<std::pair<Vector3, Vector3>> curve;
+            bool found = true;
+            for (size_t k = 0; k < s.link.size() && found; k++) {
+                found = track.findEdge(s.link[k], among, now[k], curve);
+                if (!found) { lost.push_back(s.link[k]); continue; }
+                s.link[k].a = now[k].a; s.link[k].b = now[k].b; s.link[k].n1 = now[k].n1; s.link[k].n2 = now[k].n2;
+            }
+            if (!found) continue;
+            if (s.type == ShapeType::Circle) {
+                con::Circle c;
+                if (!con::circleOf(curve, {now[0].a, now[0].b}, c)) { lost.push_back(s.link[0]); continue; }
+                to(s.pos, sk.plane.to2D(c.centre));
+                moved = moved || std::fabs(s.diameter - 2 * c.radius) > 1e-5f;
+                s.diameter = 2 * c.radius;
+            } else if (s.type == ShapeType::Polyline && !s.closed && s.pts.size() == 2) {
+                to(s.pts[0], sk.plane.to2D(now[0].a));
+                to(s.pts[1], sk.plane.to2D(now[0].b));
+            } else if (s.type == ShapeType::Polyline && s.closed && s.pts.size() == now.size()) {
+                for (size_t k = 0; k < now.size(); k++) {  // each corner is where two sides meet
+                    const EdgeRef &e = now[k], &o = now[(k + now.size() - 1) % now.size()];
+                    Vector2 a = sk.plane.to2D(e.a), d = Vector2Subtract(sk.plane.to2D(e.b), a), b = sk.plane.to2D(o.a), c = Vector2Subtract(sk.plane.to2D(o.b), b);
+                    float cross = d.x * c.y - d.y * c.x;
+                    if (std::fabs(cross) < 1e-5f * Vector2Length(d) * Vector2Length(c)) continue;
+                    float t = ((b.x - a.x) * c.y - (b.y - a.y) * c.x) / cross;
+                    to(s.pts[k], Vector2Add(a, Vector2Scale(d, t)));
+                }
+            }
+        }
+        bool holds = true;
+        if (moved) {
+            if (!sk.dims.empty()) applySketchDims(sk);
+            holds = solveSketchRules(sk);
+            measureDriven(sk);
+        }
+        r.sketches[sk.id] = {sk.shapes, sk.rules};
+        if (!lost.empty()) {
+            if (r.errors[i].empty()) r.errors[i] = "An edge of the part it was drawn on is gone (" + track.reason(lost[0]) + "). What was tied to it stays where it was";
+            r.lostEdges[sk.id] = lost;
+        } else if (!holds && r.errors[i].empty()) {
+            r.errors[i] = "The part changed so much that the rules in this sketch can't all be met";
+        }
+    };
     auto keepStage = [&](size_t done) {
         stage.makers = track.state();
         run.stages[done] = stage;
@@ -2338,89 +2452,93 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         const std::string noCon = placeCon(i);
         if (!noCon.empty() && f.type != FeatureType::Sketch) { r.errors[i] = noCon; continue; }
-        if (f.type == FeatureType::Sketch && f.conId >= 0) {  // on a construction plane
-            if (!noCon.empty()) { r.errors[i] = noCon + ". The sketch stays where it was"; continue; }
-            Feature& sk = doc.features[i];
-            SketchPlane p = sk.con;
-            tiltPlane(p, sk.planeTilt);
-            p.origin = Vector3Add(p.origin, Vector3Scale(p.n, sk.planeOffset));
-            float off = Vector3Distance(p.origin, sk.plane.origin) + 100 * (Vector3Distance(p.u, sk.plane.u) + Vector3Distance(p.n, sk.plane.n));
-            if (off > 1e-5f) { sk.plane = p; r.sketchPlanes[sk.id] = p; }
-            continue;
-        }
         if (f.type == FeatureType::Sketch) {
-            // A sketch on a flat face that isn't an extrude end follows that face when it moves
-            // (for example a side face of a box that got wider): slide the sketch along its normal.
-            if (f.planeName != "Face" || f.planeTilt != 0) continue;  // a tilted sketch no longer lies on its face
-            if (f.attachFeature >= 0) {  // updateAttachedPlanes moves it, as long as that extrude is there
-                const Feature* on = doc.find(f.attachFeature);
-                if (on && !on->suppressed) continue;
-            }
-            Feature& sk = doc.features[i];
-            Vector3 n = Vector3Normalize(sk.plane.n);
-            Vector3 onFace = Vector3Subtract(sk.plane.origin, Vector3Scale(n, sk.planeOffset));
-            auto moved = [&] { r.sketchPlanes[sk.id] = sk.plane; };
-            EdgeRef pick = sk.edges.empty() ? EdgeRef{onFace, onFace, n, {}, false} : sk.edges[0];
-            refs::FaceHit hit;
-            if (!pick.names.empty()) {
-                if (!track.findFace(pick, allBodies(), hit)) {
-                    r.errors[i] = "The face it was drawn on is gone (" + track.reason(pick) + "). It stays where it was: right-click it and pick a new face";
-                    r.lostEdges[sk.id] = {pick};
-                    continue;
+            auto place = [&] {  // where it lies
+                if (f.conId >= 0) {  // on a construction plane
+                    if (!noCon.empty()) { r.errors[i] = noCon + ". The sketch stays where it was"; return; }
+                    Feature& sk = doc.features[i];
+                    SketchPlane p = sk.con;
+                    tiltPlane(p, sk.planeTilt);
+                    p.origin = Vector3Add(p.origin, Vector3Scale(p.n, sk.planeOffset));
+                    float off = Vector3Distance(p.origin, sk.plane.origin) + 100 * (Vector3Distance(p.u, sk.plane.u) + Vector3Distance(p.n, sk.plane.n));
+                    if (off > 1e-5f) { sk.plane = p; r.sketchPlanes[sk.id] = p; }
+                    return;
                 }
-                if (Vector3DotProduct(hit.normal, n) > 0.99999f) {
-                    float shift = hit.offset - Vector3DotProduct(onFace, n);
-                    if (std::fabs(shift) >= 1e-5f) { sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(n, shift)); moved(); }
-                } else {  // the face leans another way now: turn the sketch along with it
-                    Quaternion q = QuaternionFromVector3ToVector3(n, hit.normal);
-                    Vector3 origin = Vector3Add(hit.centre, Vector3RotateByQuaternion(Vector3Subtract(onFace, pick.a), q));
-                    sk.plane.n = hit.normal;
-                    sk.plane.u = Vector3Normalize(Vector3RotateByQuaternion(sk.plane.u, q));
-                    sk.plane.v = Vector3CrossProduct(sk.plane.n, sk.plane.u);
-                    origin = Vector3Add(origin, Vector3Scale(hit.normal, hit.offset - Vector3DotProduct(origin, hit.normal)));
-                    sk.plane.origin = Vector3Add(origin, Vector3Scale(hit.normal, sk.planeOffset));
-                    moved();
+                // A sketch on a flat face that isn't an extrude end follows that face when it moves
+                // (for example a side face of a box that got wider): slide the sketch along its normal.
+                if (f.planeName != "Face" || f.planeTilt != 0) return;  // a tilted sketch no longer lies on its face
+                if (f.attachFeature >= 0) {  // updateAttachedPlanes moves it, as long as that extrude is there
+                    const Feature* on = doc.find(f.attachFeature);
+                    if (on && !on->suppressed) return;
                 }
-                pick.a = pick.b = hit.centre;
-                pick.n1 = hit.normal;
-                r.picks[sk.id] = {pick};
-                continue;
-            }
-            // Not named yet: just drawn, or from an older file. It lies on its face now, or that face moved a little.
-            Vector3 over = onFace;  // where on the plane the drawing is
-            if (!sk.edges.empty()) over = pick.a;
-            else if (!sk.shapes.empty()) {
-                Vector2 lo = {1e30f, 1e30f}, hi = {-1e30f, -1e30f};
-                for (const Shape& s : sk.shapes)
-                    for (Vector2 p : shapeOutline(s)) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
-                if (lo.x <= hi.x) over = Vector3Subtract(sk.plane.to3D(Vector2Scale(Vector2Add(lo, hi), 0.5f)), Vector3Scale(n, sk.planeOffset));
-            }
-            float bestScore = 0, bestOffset = 0;
-            bool found = false;
-            if (!track.nameFace(pick, over, n, allBodies(), true)) {
-                for (auto& [id, body] : bodies) {
-                    if (body.IsEmpty()) continue;
-                    Vector3 q = onFace;
-                    float off = 0, score = 0;
-                    if (refindFace(body, q, n, &off, &score) && (!found || score < bestScore)) {
-                        found = true; bestScore = score; bestOffset = off;
+                Feature& sk = doc.features[i];
+                Vector3 n = Vector3Normalize(sk.plane.n);
+                Vector3 onFace = Vector3Subtract(sk.plane.origin, Vector3Scale(n, sk.planeOffset));
+                auto moved = [&] { r.sketchPlanes[sk.id] = sk.plane; };
+                EdgeRef pick = sk.edges.empty() ? EdgeRef{onFace, onFace, n, {}, false} : sk.edges[0];
+                refs::FaceHit hit;
+                if (!pick.names.empty()) {
+                    if (!track.findFace(pick, allBodies(), hit)) {
+                        r.errors[i] = "The face it was drawn on is gone (" + track.reason(pick) + "). It stays where it was: right-click it and pick a new face";
+                        r.lostEdges[sk.id] = {pick};
+                        return;
                     }
+                    if (Vector3DotProduct(hit.normal, n) > 0.99999f) {
+                        float shift = hit.offset - Vector3DotProduct(onFace, n);
+                        if (std::fabs(shift) >= 1e-5f) { sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(n, shift)); moved(); }
+                    } else {  // the face leans another way now: turn the sketch along with it
+                        Quaternion q = QuaternionFromVector3ToVector3(n, hit.normal);
+                        Vector3 origin = Vector3Add(hit.centre, Vector3RotateByQuaternion(Vector3Subtract(onFace, pick.a), q));
+                        sk.plane.n = hit.normal;
+                        sk.plane.u = Vector3Normalize(Vector3RotateByQuaternion(sk.plane.u, q));
+                        sk.plane.v = Vector3CrossProduct(sk.plane.n, sk.plane.u);
+                        origin = Vector3Add(origin, Vector3Scale(hit.normal, hit.offset - Vector3DotProduct(origin, hit.normal)));
+                        sk.plane.origin = Vector3Add(origin, Vector3Scale(hit.normal, sk.planeOffset));
+                        moved();
+                    }
+                    pick.a = pick.b = hit.centre;
+                    pick.n1 = hit.normal;
+                    r.picks[sk.id] = {pick};
+                    return;
                 }
-                if (!found || bestScore >= 1e6f) {  // the face isn't under the sketch any more: leave it
-                    if (f.attachFeature >= 0) r.errors[i] = "The face it was drawn on is gone. It stays where it was: right-click it and pick a new face";
-                    continue;
+                // Not named yet: just drawn, or from an older file. It lies on its face now, or that face moved a little.
+                Vector3 over = onFace;  // where on the plane the drawing is
+                if (!sk.edges.empty()) over = pick.a;
+                else if (!sk.shapes.empty()) {
+                    Vector2 lo = {1e30f, 1e30f}, hi = {-1e30f, -1e30f};
+                    for (const Shape& s : sk.shapes)
+                        for (Vector2 p : shapeOutline(s)) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
+                    if (lo.x <= hi.x) over = Vector3Subtract(sk.plane.to3D(Vector2Scale(Vector2Add(lo, hi), 0.5f)), Vector3Scale(n, sk.planeOffset));
                 }
-                float shift = bestOffset - Vector3DotProduct(onFace, n);
-                sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(n, shift));
-                moved();
-                Vector3 there = Vector3Add(onFace, Vector3Scale(n, shift));
-                if (!track.nameFace(pick, there, n, allBodies(), true)) continue;
-            }
-            if (track.findFace(pick, allBodies(), hit)) {
-                pick.a = pick.b = hit.centre;
-                pick.n1 = hit.normal;
-                r.picks[sk.id] = {pick};
-            }
+                float bestScore = 0, bestOffset = 0;
+                bool found = false;
+                if (!track.nameFace(pick, over, n, allBodies(), true)) {
+                    for (auto& [id, body] : bodies) {
+                        if (body.IsEmpty()) continue;
+                        Vector3 q = onFace;
+                        float off = 0, score = 0;
+                        if (refindFace(body, q, n, &off, &score) && (!found || score < bestScore)) {
+                            found = true; bestScore = score; bestOffset = off;
+                        }
+                    }
+                    if (!found || bestScore >= 1e6f) {  // the face isn't under the sketch any more: leave it
+                        if (f.attachFeature >= 0) r.errors[i] = "The face it was drawn on is gone. It stays where it was: right-click it and pick a new face";
+                        return;
+                    }
+                    float shift = bestOffset - Vector3DotProduct(onFace, n);
+                    sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(n, shift));
+                    moved();
+                    Vector3 there = Vector3Add(onFace, Vector3Scale(n, shift));
+                    if (!track.nameFace(pick, there, n, allBodies(), true)) return;
+                }
+                if (track.findFace(pick, allBodies(), hit)) {
+                    pick.a = pick.b = hit.centre;
+                    pick.n1 = hit.normal;
+                    r.picks[sk.id] = {pick};
+                }
+            };
+            place();
+            followEdges(i);  // and the shapes in it that are tied to the part
             continue;
         }
         if (f.type == FeatureType::Combine) {
@@ -3051,6 +3169,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         Document after = original;
         rememberPicks(after, r);
         for (auto& [id, plane] : r.sketchPlanes) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
+        for (auto& [id, drawn] : r.sketches) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         for (auto& [id, picks] : r.picks) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         for (auto& [id, at] : r.holeAt)
             if (const Feature* h = after.find(id)) if (int k = after.indexOf(h->sketchId); k >= 0) run.keys[k] = FeatureKey(after.features[k]);

@@ -4,6 +4,25 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: everyday parts without the annoyances
+
+Three ordinary parts were built from nothing to a finished STL with the mouse and keyboard, the way you do it in Fusion: a sign holder
+with screw holes, a box with a lid and a bracket with ribs. The first two also got a new size afterwards. What got in the way is fixed.
+
+- **Sketches hold on to the part.** Draw onto an edge or a corner of the part, and what you drew follows when the part changes size.
+  Before, a wall drawn along the back of a plate was left behind when the plate got deeper. **Project** (P) now takes single edges as
+  well as faces, and what it brings in follows the part too.
+- **Extrude and revolve take several areas.** Click more areas of the sketch while the window is open. Click one again to take it out.
+- **New body** is a choice under **Operation**, next to Join and Cut, in extrude, revolve, loft and sweep.
+- **The view turns for you.** Open a sketch, new or old, and you look straight at it. Finish it, and the view goes back to where it was.
+- **Clicking a face of the part gives you that face**, also when one of the coloured planes is in front of it.
+- **One area in the sketch? Then it is already picked** when you press E right after finishing the sketch. The same goes for the line of a rib.
+- **Ribs fill the corner.** A rib with its line near the outside of the part went on the wrong side of the line. If you had pressed
+  *Flip side* to put that right, press it once more.
+- **Enter** exports in the export window. **Ctrl+A, Ctrl+C and Ctrl+V** work in number boxes. Before, Ctrl+A picked every shape in
+  the sketch and threw away the number you were typing.
+- Not there yet: the edge of a rounded corner can't be drawn onto, only straight edges and whole circles.
+
 ## Unreleased: threads and several holes in the Hole window
 
 - **Real threads.** Pick a screw in the Hole window and choose **Threaded**: the hole gets a thread you can print and turn a real

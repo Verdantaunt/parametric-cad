@@ -468,7 +468,7 @@ void App::polylineConstraints(Shape& s) {
 // What stands in front of a choice in a drop-down list, where a picture helps.
 static Icon choiceIcon(const std::string& s, bool& has) {
     static const std::map<std::string, Icon> icons = {
-        {"Join", Icon::Combine}, {"Cut", Icon::Cut}, {"One", Icon::Extrude}, {"Both", Icon::Mirror}, {"Round", Icon::Fillet},
+        {"New body", Icon::Body}, {"Join", Icon::Combine}, {"Cut", Icon::Cut}, {"One", Icon::Extrude}, {"Both", Icon::Mirror}, {"Round", Icon::Fillet},
         {"Bevel", Icon::Chamfer}, {"Chamfer", Icon::Chamfer}, {"Hollow", Icon::Shell}, {"Solid", Icon::Body}, {"Hexagons", Icon::Honeycomb}};
     auto it = icons.find(s);
     has = it != icons.end();
@@ -1421,7 +1421,7 @@ void App::drawMotionStudyPanel() {
         bool two = m_build.bodyIds.size() > 1;
         const char* lines[] = {
             "Nothing moves yet. A simulation needs a moving joint:",
-            two ? "1. You have two or more bodies: good." : "1. Make two bodies (Extrude, Body: New body).",
+            two ? "1. You have two or more bodies: good." : "1. Make two bodies (Extrude, Operation: New body).",
             "2. Add a Hinge, Turn or Slider joint between them",
             "    (buttons below, or the JOINTS group on the toolbar).",
             "3. Come back here: drag the sliders, Play or Gravity.",
@@ -1821,7 +1821,7 @@ Avail App::needPart() const {
 }
 
 Avail App::needTwoBodies() const {
-    return {m_build.bodyIds.size() > 1, m_build.empty ? "Needs two bodies, and there is no part here yet." : "Needs two bodies. Extrude with Body set to New body to make another."};
+    return {m_build.bodyIds.size() > 1, m_build.empty ? "Needs two bodies, and there is no part here yet." : "Needs two bodies. Extrude with Operation set to New body to make another."};
 }
 
 bool App::iconButton(int id, Rectangle r, int iconId, const char* label, const char* tip, bool active, const Avail& on) {
@@ -2519,7 +2519,7 @@ void App::drawToolbar() {
             extOk ? modifyExtrude(2) : startBodyShell();
         if (tool(56, Icon::Move, "Move/Copy", "Move/Copy  (M)\nShift and turn bodies with arrows and rings,\nfrom one point to another, or make a copy.\nIt can also drop them onto the ground for printing.", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Move, part))
             startMove();
-        if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.\n(Make a second body with Body: New body.)", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Combine, two))
+        if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.\n(Make a second body with Operation: New body.)", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Combine, two))
             startCombine();
         auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
         if (listTool(64, Icon::Split, "Split body", editing(FeatureType::Split), part)) startSplitScale(FeatureType::Split);
@@ -2883,7 +2883,7 @@ void App::drawTimeline() {
                 bool dbl = (now - m_lastClickTime < 0.4 && m_lastClickFeature == f.id);
                 m_lastClickTime = now;
                 m_lastClickFeature = f.id;
-                if (dbl) { editSketch(f.id); return; }
+                if (dbl) { openSketch(f.id); return; }
                 if (m_mode == Mode::EditFeature) finishFeature(true);
                 if (m_mode == Mode::Sketch) finishSketch();
                 if (m_mode != Mode::Model) enterModel();
@@ -4248,15 +4248,16 @@ void App::drawPropertiesBody(float x) {
                 if (lines.empty()) panelText("Draw a line in the sketch first (a helper line, X, is best).", kSubtle);
             }
         }
-        int op = f->cut ? 1 : 0;
-        if (f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Thread && f->type != FeatureType::Split && f->type != FeatureType::Scale && f->type != FeatureType::Rib && panelToggle("Operation", "Join", "Cut", op)) {
-            f->cut = op == 1;
-            if (!f->cut && f->body == 0) f->body = 1;
-        }
-        {
-            bool cuts = f->cut || (f->type == FeatureType::Thread && f->threadInside);
-            bool adds = !cuts && (f->type == FeatureType::Extrude || f->type == FeatureType::Revolve || f->type == FeatureType::Loft || f->type == FeatureType::Sweep);
-            if ((cuts || adds || maxBody(f->id) > 1) && f->type != FeatureType::Split && f->type != FeatureType::Scale) panelBody(*f, "Body", f->body, cuts, adds);
+        if (f->type == FeatureType::Extrude || f->type == FeatureType::Revolve || f->type == FeatureType::Loft || f->type == FeatureType::Sweep) {
+            panelOperation(f);
+        } else {
+            int op = f->cut ? 1 : 0;
+            if (f->type != FeatureType::EdgeFillet && f->type != FeatureType::BodyShell && f->type != FeatureType::Thread && f->type != FeatureType::Split && f->type != FeatureType::Scale && f->type != FeatureType::Rib && panelToggle("Operation", "Join", "Cut", op)) {
+                f->cut = op == 1;
+                if (!f->cut && f->body == 0) f->body = 1;
+            }
+            const bool cuts = f->cut || (f->type == FeatureType::Thread && f->threadInside);
+            if ((cuts || maxBody(f->id) > 1) && f->type != FeatureType::Split && f->type != FeatureType::Scale) panelBody(*f, "Body", f->body, cuts, false);
         }
         if (f->type == FeatureType::Extrude) {
             DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
@@ -4941,7 +4942,7 @@ void App::drawStatus() {
         hint = "K sketch  E extrude  F fillet  Q press pull  M move  I measure  V hide/show  S search  F6 fit  0-3 views  F1 all keys  |  Right drag orbit, middle drag pan, wheel zoom";
         break;
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
-    case Mode::PickProfile: hint = "Click inside a closed shape. Esc: cancel."; break;
+    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
@@ -4954,6 +4955,7 @@ void App::drawStatus() {
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
              : editingFlange() ? "Click an edge of the sheet for the flange. Type its length. Enter: OK, Esc: cancel."
+             : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
         break;
     case Mode::Measure:     hint = "Click points: 2 for distance, 3 for angle. Hover a face for its area. Esc: done."; break;
@@ -5007,7 +5009,7 @@ void App::drawStatus() {
             hint = "Click where the text should start (bottom left).";
             break;
         case SketchTool::Project:
-            hint = "Click a flat face of the part: its outline (and holes) become shapes in this sketch.";
+            hint = "Click a flat face of the part, or an edge: it becomes lines in this sketch that follow the part.";
             break;
         case SketchTool::Extend:
             hint = "Click near the straight end of a line: it grows (shown in green) until it meets the next shape.";
@@ -5389,7 +5391,8 @@ void App::draw() {
         if (f.type != FeatureType::Sketch) continue;
         if (m_mode == Mode::EditFeature && m_builtUpTo >= 0 && (int)i >= m_builtUpTo) continue;  // comes later than what is edited
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
-        bool show = !f.hidden || isActive || m_mode == Mode::PickProfile || (m_holeCircle && toolOpen() == ToolKind::Hole) || f.id == m_selectedFeature;
+        bool show = !f.hidden || isActive || m_mode == Mode::PickProfile || (m_holeCircle && toolOpen() == ToolKind::Hole) || f.id == m_selectedFeature ||
+                    (pickingAreas() && m_doc.find(m_featureId)->sketchId == f.id);
         if (show && !isActive) { drawCanvas(f, false); drawSketch(f, false); }
     }
     // The sketch being edited is drawn on top of everything, so it never hides inside the part.
@@ -5407,8 +5410,13 @@ void App::draw() {
     }
     if (m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && m_loftFirstSketch >= 0)
         if (const Feature* f = m_doc.find(m_loftFirstSketch)) drawRegionFill(*f, m_loftFirstShape, {40, 120, 220, 110});
-    if ((m_mode == Mode::PickProfile || (m_mode == Mode::EditFeature && (m_loftAdding || toolOpen() == ToolKind::Hole))) && m_hoverSketch >= 0)
+    if ((m_mode == Mode::PickProfile || (m_mode == Mode::EditFeature && (m_loftAdding || pickingAreas() || toolOpen() == ToolKind::Hole))) && m_hoverSketch >= 0)
         if (const Feature* f = m_doc.find(m_hoverSketch)) {
+            if (pickingAreas() || m_mode == Mode::PickProfile) {  // the part made so far lies on top of the sketch
+                rlDrawRenderBatchActive();
+                rlDisableDepthTest();
+                drawSketch(*f, false);
+            }
             bool multi = false;
             for (const Shape& s : f->shapes)
                 if (s.id == m_hoverProfile && isMultiLoop(s)) multi = true;
@@ -5418,9 +5426,12 @@ void App::draw() {
                         for (const Polygon2& l : shapeLoops(s, f->shapes))
                             for (size_t i = 0; i < l.size(); i++)
                                 DrawLine3D(f->plane.to3D(l[i], 0.1f), f->plane.to3D(l[(i + 1) % l.size()], 0.1f), kHighlight);
-            } else {
+            } else if (const Feature* e = m_doc.find(m_featureId);  // an area that is in already shows as the part itself
+                       !pickingAreas() || (e->shapeId != m_hoverProfile && std::find(e->moreShapes.begin(), e->moreShapes.end(), m_hoverProfile) == e->moreShapes.end())) {
                 drawRegionFill(*f, m_hoverProfile, {235, 120, 20, 90});
             }
+            rlDrawRenderBatchActive();
+            rlEnableDepthTest();
         }
     if (m_mode == Mode::PickPlane) {
         drawOriginPlanes();

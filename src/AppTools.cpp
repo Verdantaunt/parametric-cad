@@ -1275,6 +1275,26 @@ bool App::panelCheck(const char* label, bool& value) {
     return true;
 }
 
+// New body, join or cut, and which body.
+void App::panelOperation(Feature* f) {
+    bool others = false;  // is there another part it can join or cut?
+    int last = 1;
+    for (int i = 0; i < m_doc.indexOf(f->id); i++)
+        if (const Feature& o = m_doc.features[i]; o.type != FeatureType::Sketch && o.type != FeatureType::Construct) { others = true; last = std::max(1, o.body); }
+    const int op = f->cut ? 2 : !others || f->body > maxBody(f->id) ? 0 : 1;
+    const int next = panelDrop("Operation", {"New body", "Join", "Cut"}, op);
+    if (next != op) {
+        if (next && !others) message(next == 1 ? "There is nothing to join it to yet" : "There is nothing to cut yet");
+        else {
+            f->cut  = next == 2;
+            f->body = next == 0 ? maxBody(f->id) + 1 : op == 0 ? last : std::max(1, f->body);
+            m_dirty = true;
+            rebuild();
+        }
+    }
+    if (op && maxBody(f->id) > 1) panelBody(*f, op == 2 ? "Cuts" : "Joins", f->body, op == 2, false);
+}
+
 // The hole cut through the middle, with its numbers typed right where they belong
 void App::drawHoleSection(Feature* f, float height) {
     const float cx = m_dialogRect.x + m_dialogRect.width / 2, y0 = m_panelY;
@@ -1599,22 +1619,7 @@ bool App::drawShapeDialog(Feature* f) {
     }
     if (f->primitive == 1)
         if (int from = panelDrop("Grows from", {"Middle", "Corner"}, s->centred ? 0 : 1); (from == 0) != s->centred) { s->centred = from == 0; m_dirty = true; rebuild(); }
-    bool others = false;  // is there another part it can join or cut?
-    int last = 1;
-    for (int i = 0; i < m_doc.indexOf(f->id); i++)
-        if (const Feature& o = m_doc.features[i]; o.type != FeatureType::Sketch && o.type != FeatureType::Construct) { others = true; last = std::max(1, o.body); }
-    const int op = f->cut ? 2 : !others || f->body > maxBody(f->id) ? 0 : 1;
-    const int next = panelDrop("Operation", {"New body", "Join", "Cut"}, op);
-    if (next != op) {
-        if (next && !others) message(next == 1 ? "There is nothing to join it to yet" : "There is nothing to cut yet");
-        else {
-            f->cut  = next == 2;
-            f->body = next == 0 ? maxBody(f->id) + 1 : op == 0 ? last : std::max(1, f->body);
-            m_dirty = true;
-            rebuild();
-        }
-    }
-    if (op && maxBody(f->id) > 1) panelBody(*f, op == 2 ? "Cuts" : "Joins", f->body, op == 2, false);
+    panelOperation(f);
     // the rest, folded away
     const Rectangle row = {m_dialogRect.x + 1, m_panelY - 3, m_dialogRect.width - 2, 28};
     const bool over = CheckCollisionPointRec(GetMousePosition(), row);

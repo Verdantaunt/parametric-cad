@@ -46,8 +46,74 @@ SnapOptions App::snapOptions(const Feature& sk, Vector2 raw, float tol) const {
     return o;
 }
 
+const std::vector<PartEdge>& App::sketchEdges(const Feature& sk) const {
+    size_t key = (size_t)m_buildCount * 1000003 + (size_t)sk.id * 131 + 1;
+    for (int b : m_hiddenBodies) key = key * 31 + (size_t)b;
+    if (key == m_partEdgesKey || (m_dragging && m_partEdgesKey)) return m_partEdges;
+    m_partEdgesKey = key;
+    // Only what is there before the sketch: it can't hang on something that is made from it.
+    bool later = false;
+    for (size_t i = m_doc.indexOf(sk.id) + 1; i < m_doc.features.size(); i++) later = later || !m_doc.features[i].suppressed;
+    m_partEdges = later ? edgesIn(buildModelBefore(m_doc, sk.id, m_buildMemory.get()), sk.plane, m_hiddenBodies) : edgesIn(m_build, sk.plane, m_hiddenBodies);
+    return m_partEdges;
+}
+
+Feature App::withPart(const Feature& sk, Vector2 at) const {
+    Feature out = sk;
+    const std::vector<PartEdge>& edges = sketchEdges(sk);
+    std::vector<std::pair<float, Shape>> near;
+    for (size_t k = 0; k < edges.size(); k++) {
+        Shape s;
+        if (!tiedShape(edges[k], sk.plane, s)) continue;
+        auto same = [](Vector2 a, Vector2 b) { return Vector2Distance(a, b) < 1e-3f; };
+        bool there = false;  // already in the sketch, by itself or as a side of an outline
+        for (const Shape& o : sk.shapes) {
+            if (o.link.empty() || there) continue;
+            if (s.type == ShapeType::Circle) there = o.type == s.type && same(o.pos, s.pos) && std::fabs(o.diameter - s.diameter) < 1e-3f;
+            else for (int i = 0; o.type == s.type && i < segmentCount(o); i++) {
+                Vector2 a = o.pts[i], b = o.pts[(i + 1) % o.pts.size()];
+                there = there || (same(a, s.pts[0]) && same(b, s.pts[1])) || (same(a, s.pts[1]) && same(b, s.pts[0]));
+            }
+        }
+        if (there) continue;
+        float d;
+        if (s.type == ShapeType::Circle) d = std::min(Vector2Distance(at, s.pos), std::fabs(Vector2Distance(at, s.pos) - s.diameter / 2));
+        else {
+            Vector2 ab = Vector2Subtract(s.pts[1], s.pts[0]);
+            d = Vector2Distance(at, Vector2Add(s.pts[0], Vector2Scale(ab, Clamp(Vector2DotProduct(Vector2Subtract(at, s.pts[0]), ab) / Vector2DotProduct(ab, ab), 0, 1))));
+        }
+        s.id = kPartShape + (int)k;
+        s.construction = false;  // (hiding the construction lines doesn't hide the part)
+        near.push_back({d, s});
+    }
+    const size_t most = std::min<size_t>(near.size(), 40);
+    std::partial_sort(near.begin(), near.begin() + most, near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (size_t k = 0; k < most; k++) out.shapes.push_back(near[k].second);
+    return out;
+}
+
+void App::tie(Feature& sk, SketchRef& ref) const {
+    if (ref.kind == RefKind::Origin || ref.kind == RefKind::AxisX || ref.kind == RefKind::AxisY) return;
+    const int k = ref.shape - kPartShape;
+    if (k < 0 || k >= (int)m_partEdges.size()) return;
+    Shape s;
+    if (!tiedShape(m_partEdges[k], sk.plane, s)) return;
+    const EdgeRef& want = m_partEdges[k].ref;
+    for (const Shape& o : sk.shapes)  // two points on the same edge
+        if (o.link.size() == 1 && Vector3Distance(o.link[0].a, want.a) < 1e-4f && Vector3Distance(o.link[0].b, want.b) < 1e-4f) { ref.shape = o.id; return; }
+    s.id = ref.shape = sk.nextShapeId++;
+    s.borrowed = true;
+    sk.shapes.push_back(s);
+}
+
+void App::tie(Feature& sk, SnapHit& hit) const {
+    if (hit.hasRef) tie(sk, hit.ref);
+    if (hit.hasRef2) tie(sk, hit.ref2);
+}
+
 // Where the next point goes, and what it is tied to there. Alt or Ctrl: nothing, just where the mouse is.
-void App::updateAim(const Feature& sk, Vector2 raw) {
+void App::updateAim(const Feature& drawn, Vector2 raw) {
+    const Feature sk = sketchDraws() ? withPart(drawn, raw) : Feature{};
     const float tol = pixelSize() * 10, step = gridStep();
     m_aim = LineAim{};
     m_aim.to = raw;
@@ -94,6 +160,9 @@ int App::addDrawn(Shape s) {
     Feature* sk = currentSketch();
     s.id = sk->nextShapeId++;
     if (m_newConstruction) s.construction = true;
+    for (SnapHit& h : m_snapHits) tie(*sk, h);
+    for (SketchRule& r : m_newRules)
+        for (SketchRef& f : r.refs) tie(*sk, f);
     sk->shapes.push_back(s);
     joinShape(*sk, s.id, m_snapHits, m_newRules);
     clearAids();
@@ -143,12 +212,14 @@ SketchPart App::pickSketchPart(const Feature& sk) const {
     const Camera cam = m_orbit.camera();
     Vector2 mouse = GetMousePosition();
     float best = 9;
+    bool held = false;
     for (const Shape& s : sk.shapes) {
+        const bool on = !s.link.empty();  // it lies on the part: something drawn in the same place wins over it
         if ((s.construction && !m_showConstruction) || s.type == ShapeType::Text || s.type == ShapeType::Offset) continue;
         std::vector<Vector2> k = shapeKeyPoints(s);
         for (size_t i = 0; i < k.size(); i++) {
             float d = Vector2Distance(ui::toScreen(sk.plane.to3D(k[i]), cam), mouse);
-            if (d < best) { best = d; out = {s.id, SketchPart::Point, {s.id, RefKind::Point, (int)i}}; }
+            if (out.shape < 0 ? d < best : d < best + (on == held ? 0 : on ? -0.2f : 0.2f)) { best = d; held = on; out = {s.id, SketchPart::Point, {s.id, RefKind::Point, (int)i}}; }
         }
     }
     if (out.shape >= 0) return out;
@@ -164,6 +235,8 @@ SketchPart App::pickSketchPart(const Feature& sk) const {
 }
 
 void App::beginSketchDrag(const Feature& sk, const SketchPart& part) {
+    for (const Shape& s : sk.shapes)
+        if (s.id == part.shape && !s.link.empty()) return;  // it lies on the part and moves with that
     m_dragPart = part;
     if (m_selShapes.count(part.shape)) m_dragPart.what = SketchPart::Whole;  // one of a group: all of it moves
     m_dragging = true;
@@ -206,7 +279,7 @@ void App::updateSketchDrag() {
     if (kind == SketchPart::Point && index < (int)key.size()) {
         if (!altDown()) {
             float tol = pixelSize() * 10;
-            m_aim = aimPoint(*sk, m_mouseRaw2D, tol, step, snapOptions(*sk, m_mouseRaw2D, tol));
+            m_aim = aimPoint(withPart(*sk, m_mouseRaw2D), m_mouseRaw2D, tol, step, snapOptions(*sk, m_mouseRaw2D, tol));
             to = m_aim.to;
             m_dragHit = m_aim.hit;
         }
@@ -300,7 +373,7 @@ void App::updateSketchDrag() {
     if (kind == SketchPart::Whole && (!ruled || simple)) {
         for (Shape& s : test.shapes)
             for (const Shape& o : m_dragWas)
-                if (o.id == s.id && moving.count(s.id)) {
+                if (o.id == s.id && moving.count(s.id) && s.link.empty()) {
                     std::map<std::string, std::string> exprs = s.exprs;
                     s = o;
                     s.exprs = exprs;
@@ -308,7 +381,7 @@ void App::updateSketchDrag() {
                 }
         for (const SketchPull& p : pulls)
             for (Shape& s : test.shapes)
-                if (s.id == p.ref.shape && !moving.count(s.id) && p.ref.index < (int)s.pts.size()) s.pts[p.ref.index] = p.to;
+                if (s.id == p.ref.shape && !moving.count(s.id) && s.link.empty() && p.ref.index < (int)s.pts.size()) s.pts[p.ref.index] = p.to;
     } else {
         if (!solveSketchRules(test, pulls)) return;  // it can't go there: it stays at the last place it could
         if (!ruled)
@@ -336,6 +409,7 @@ void App::endSketchDrag() {
     if (!m_dragMoved || !sk || m_mode != Mode::Sketch) return;
     if (m_dragPart.what != SketchPart::Point || !m_dragHit.hasRef) return;
     // let go on a point or a line: it stays there from now on
+    tie(*sk, m_dragHit);
     if (joinShape(*sk, m_dragPart.shape, {m_dragHit}, {}) > 0) {
         rebuild();
         message("Joined: they stay together from now on (Ctrl+Z takes the whole drag back)");
@@ -372,7 +446,8 @@ void App::ruleMark(RuleType t, Rectangle r, Color c) const {
 }
 
 // While drawing or dragging a point: where it lands, what it is on, what it lines up with.
-void App::drawAim(const Feature& sk, Vector2 at) const {
+void App::drawAim(const Feature& drawn, Vector2 at) const {
+    const Feature sk = withPart(drawn, m_mouseRaw2D);
     const Camera cam = m_orbit.camera();
     auto scr = [&](Vector2 p) { return ui::toScreen(sk.plane.to3D(p, 0.05f), cam); };
     Vector2 s = scr(at);

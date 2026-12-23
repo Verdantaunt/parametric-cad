@@ -172,7 +172,7 @@ void App::loadTab(int i) {
     m_overlaps.clear();
     m_gaps.clear();
     m_motionHits.clear();
-    m_projTri = m_measureFace = m_hoverEdge = m_hoverFace = m_hoverBody = -1;
+    m_projTri = m_projEdge = m_measureFace = m_hoverEdge = m_hoverFace = m_hoverBody = -1;
     m_projLoops.clear();
     m_measureFaceLoops.clear();
     m_measureHoverValid = false;

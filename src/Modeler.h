@@ -36,6 +36,8 @@ struct BuildResult {
     std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
     // Picked faces and edges (FaceRefs.h), by feature id
     std::map<int, std::vector<EdgeRef>>        picks;      // to keep in the document: with names, joints and sketches moved along
+    struct Drawn { std::vector<Shape> shapes; std::vector<SketchRule> rules; };
+    std::map<int, Drawn>                       sketches;   // sketches with shapes tied to the part: as they are now
     std::map<int, std::vector<EdgeRef>>        foundEdges; // fillets and shells: where their edges / faces are now
     std::map<int, ConGeom>                     construct;  // construction planes, axes and points: where they are
     std::map<int, Vector3>                     movePivot;  // moves that turn around the middle of what they move: that point
@@ -54,6 +56,9 @@ struct BuildResult {
 struct BuildMemory;
 std::shared_ptr<BuildMemory> makeBuildMemory();
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
+
+// Square millimetres of the areas a feature uses. What two areas share counts once.
+float featureArea(const Feature& f, const Feature& sketch);
 // After building: put what the build learned about picked faces and edges back into the document it was built from.
 void rememberPicks(Document& doc, const BuildResult& r);
 // The bodies as solids for a STEP file, with what is known about their surfaces. which: only these (empty = all).

@@ -49,7 +49,7 @@ If a coloured plane is in front of the face you want, turn the view first, or pr
 | <img src="icons/Mirror.png" width="32" alt=""> | Mirror | `Shift+I` | Select a shape, then click a straight line or an axis. |
 | <img src="icons/Pattern.png" width="32" alt=""> | Pattern | ribbon | Copies in a row or in a circle round the origin. |
 | <img src="icons/Honeycomb.png" width="32" alt=""> | Honeycomb fill | list | Fills a closed shape with hexagons or Voronoi cells. |
-| <img src="icons/Project.png" width="32" alt=""> | Project | `P` | Copies the outline of a face into the sketch. |
+| <img src="icons/Project.png" width="32" alt=""> | Project | `P` | Click a face or an edge of the part to put it in the sketch. It stays tied to the part. |
 
 `Ctrl+C`, `Ctrl+V` and `Ctrl+D` copy, paste and duplicate shapes.
 
@@ -58,6 +58,14 @@ If a coloured plane is in front of the face you want, turn the view first, or pr
 While you draw, the mouse holds on to ends, middles, centres, quarter points, crossings, and anywhere along a line or circle. Dashed lines show when you are level with another point. A small yellow mark shows which [rule](Dimensions-and-rules.md) the line will get.
 
 Hold `Ctrl` to draw freely.
+
+### Drawing on the part
+
+The mouse holds on to the edges and corners of the part too, when they lie in the sketch plane. What you draw onto them stays there: make the plate deeper, and the wall you drew along its back edge moves with it. In the list of rules they are called *Edge 1*, *Edge 2* and so on.
+
+- Give the other sizes a dimension (`D`). What is not held can stretch when the part changes.
+- Straight edges and whole circles work. The edge of a rounded corner doesn't.
+- Is the edge gone, because you took away the step that made it? The sketch gets a red sign, and what you drew stays where it was.
 
 ## Helper lines
 

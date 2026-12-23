@@ -24,7 +24,7 @@
 
 **A dimension is refused.** Something else in the sketch holds that size already. Remove a rule or a dimension that is in the way. See [Dimensions and rules](Dimensions-and-rules.md).
 
-**I click a face and get the wrong plane.** One of the coloured planes was in front of it. Undo, turn the view, or press `2` to look from above, and try again.
+**What I drew on the part didn't follow when I changed a size.** It was drawn beside the edge, not on it. Drag it onto the edge until the yellow mark shows, or add a [rule](Dimensions-and-rules.md) between the two.
 
 **`Esc` doesn't close the sketch.** It isn't meant to. Press `Enter` or the green tick.
 

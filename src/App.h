@@ -8,6 +8,7 @@
 #include "Expr.h"
 #include "Modeler.h"
 #include "Motion.h"
+#include "PartEdges.h"
 #include "Pick.h"
 #include "StressStudy.h"
 #include "ThreeMfExport.h"
@@ -190,6 +191,8 @@ private:
     void panelLostPicks(Feature& f);
     void editSketch(int featureId);
     void finishSketch();
+    void openSketch(int id);  // editSketch, seen straight on. The view goes back when the sketch is finished
+    struct ViewBack { bool on = false; Vector3 target{0, 0, 0}; float yaw = 0, pitch = 0, distance = 0; float inYaw = 0, inPitch = 0; } m_viewBack;
     void startFeature(FeatureType type);
     void startCopy(FeatureType type);  // pattern / mirror of the selected feature
     void setStandardView(int which);   // 0 iso, 1 front, 2 top, 3 right
@@ -598,6 +601,16 @@ private:
     int                  m_dimFirstShape = -1, m_dimFirstPt = 0;   // ...and the first point clicked
     std::vector<Shape>   sketchPatternCopies(std::string& error) const;
     void                 applySketchPattern();
+    // Edges of the part in the open sketch (PartEdges.h), and the sketch with those near `at` in it as shapes numbered from
+    // kPartShape: so snapping and the rule tools work on them like on anything drawn. tie(): one of them gets used, so it
+    // becomes a real shape of the sketch.
+    mutable std::vector<PartEdge> m_partEdges;
+    mutable size_t       m_partEdgesKey = 0;
+    const std::vector<PartEdge>& sketchEdges(const Feature& sk) const;
+    Feature              withPart(const Feature& sk, Vector2 at) const;
+    void                 tie(Feature& sk, SketchRef& ref) const;
+    void                 tie(Feature& sk, SnapHit& hit) const;
+    int                  m_projEdge = -1;                   // Project tool: the edge under the mouse
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
     PickFilter           seenOnly() const;
@@ -606,6 +619,9 @@ private:
     mutable int          m_statsFor = -1;
     std::vector<PartMesh> keepMeshes(const BuildResult& next);
     void                 projectFace();
+    bool                 pickingAreas() const;
+    void                 panelOperation(Feature* f);
+    int                  areaUnderMouse() const;
     void                 toggleConstruction();
     int                  m_hoverFace = -1;   // triangle of m_edgeBuild under the mouse
     int                  m_relShape = -1, m_relSeg = -1;     // equal/parallel: first line picked
