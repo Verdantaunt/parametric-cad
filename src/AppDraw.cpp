@@ -1855,10 +1855,7 @@ void App::drawToolbar() {
         bool over = CheckCollisionPointRec(mouse, r), hover = on.ok && over;
         if (hover) DrawRectangleRec(r, col::appBarHover);
         if (over) hoverOutline(r, on.ok);
-        bool keep = theme.colorIcons;
-        theme.colorIcons = false;
         icon(ic, {r.x + 5, r.y + 4, 18, 18}, on.ok ? col::appBarText : col::appBarFaint);
-        theme.colorIcons = keep;
         if (over) setTip(id, r, tip, nullptr, on.why);
         x += 30;
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_mouseUsed = true; return true; }
@@ -1918,10 +1915,7 @@ void App::drawToolbar() {
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover) DrawRectangleRec(r, col::appBarHover);
         if (hover) hoverOutline(r);
-        bool keep = theme.colorIcons;
-        theme.colorIcons = false;
         icon(Icon::Folder, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
-        theme.colorIcons = keep;
         if (hover) setTip(7, r, "Examples", "Open one of the built-in example parts\nto see how it's made (double-click features\nin the timeline).");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
@@ -2012,10 +2006,7 @@ void App::drawToolbar() {
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover || m_settingsOpen) DrawRectangleRec(r, col::appBarHover);
         if (hover) hoverOutline(r);
-        bool keep = theme.colorIcons;
-        theme.colorIcons = false;
         icon(Icon::Settings, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
-        theme.colorIcons = keep;
         if (hover) setTip(9, r, "Settings  (Ctrl+,)", "Theme, UI size, view, mouse, autosave\nand 3D printing defaults.");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
@@ -2053,10 +2044,7 @@ void App::drawToolbar() {
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover || m_historyOpen) DrawRectangleRec(r, col::appBarHover);
         if (hover) hoverOutline(r);
-        bool keep = theme.colorIcons;
-        theme.colorIcons = false;
         icon(Icon::History, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
-        theme.colorIcons = keep;
         if (hover) setTip(10, r, "Version history  (Ctrl+H)", "Every save is kept as a version.\nGo back to an old one, or try an idea\non a branch without losing the main line.");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
@@ -2109,10 +2097,7 @@ void App::drawToolbar() {
         bool hover = CheckCollisionPointRec(mouse, r);
         if (hover) DrawRectangleRec(r, col::appBarHover);
         if (hover) hoverOutline(r);
-        bool keep = theme.colorIcons;
-        theme.colorIcons = false;
         icon(Icon::Theme, {r.x + 5, r.y + 4, 18, 18}, col::appBarText);
-        theme.colorIcons = keep;
         static std::string s_tip;
         s_tip = std::string("Theme: ") + themeName(currentTheme());
         if (hover) setTip(7, r, s_tip.c_str(), "Click to switch between light and dark");
@@ -2384,7 +2369,7 @@ void App::drawToolbar() {
         if (listTool(78, Icon::Picture, "Canvas (picture to trace)", false)) setCanvas("");
         if (listTool(102, Icon::Trace, "Trace a picture into outlines", false)) tracePicture("");
         if (listTool(34, Icon::Project, "Project a face  (P)", m_tool == SketchTool::Project, part)) setSketchTool(SketchTool::Project);
-        if (tool(35, Icon::Fillet, "Fillet", "Sketch fillet / chamfer  (F)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
+        if (tool(35, Icon::SketchFillet, "Fillet", "Sketch fillet / chamfer  (F)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
             setSketchTool(SketchTool::Fillet);
         groupEnd(g, "CREATE", {{20, 39, 33, 282},                                  // lines
                                {21, 81, 280, 22, 80, 281, 82, 23, 24, 90, 31},   // shapes

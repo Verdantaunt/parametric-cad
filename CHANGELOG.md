@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: new icons
+
+Every icon in the program is drawn again, in one style: light grey parts, light blue where the tool does something, and
+no black edges.
+
+- **All of them look like they belong together.** Parts are seen from the same side with the same light. In sketches the
+  lines are thin and white with blue points, and the rules on CONSTRAIN are red, so you see at once what draws and what sets a rule.
+- **Sharp at every size.** Icons are painted at exactly the size they have on your screen, also at 150 % and in the small menus.
+- **The light theme has its own colours**, darker, so the icons don't fade into the background.
+- *Cut* and *Sketch fillet* have icons of their own that show what they do.
+
 ## v1.23.0
 
 Holes, boxes and moving parts now work like in Fusion, with arrows to drag and numbers to type right where you work. New construction
