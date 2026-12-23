@@ -205,6 +205,9 @@ private:
     void showVersion(Document next);
     void finishFeature(bool keep);
     void deleteFeature(int featureId);
+    void removeBodies();    // the selected ones, as a step in the timeline
+    void deleteSelected();  // the Del key in the model: a feature, a component or bodies
+    std::string bodyNames(const std::vector<int>& bodies) const;  // "Body1" or "3 bodies"
     void duplicateFeature(int featureId);  // a copy right after it (with its own copy of the sketch it uses)
     void moveFeature(int featureId, int dir);  // one step earlier (-1) or later (+1) in the timeline
     void setSketchTool(SketchTool t);
