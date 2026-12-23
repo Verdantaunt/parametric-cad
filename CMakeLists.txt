@@ -50,6 +50,7 @@ add_executable(ParametricCAD
     src/App.cpp
     src/AppConstruct.cpp
     src/AppTools.cpp
+    src/AppFaces.cpp
     src/Demos.cpp
     src/Check.cpp
     src/CheckConstruct.cpp

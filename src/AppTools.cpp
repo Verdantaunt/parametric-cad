@@ -1286,6 +1286,9 @@ void App::panelOperation(Feature* f) {
     if (next != op) {
         if (next && !others) message(next == 1 ? "There is nothing to join it to yet" : "There is nothing to cut yet");
         else {
+            // On a face of the part a cut goes in and a join goes out
+            if (const Feature* sk = m_doc.find(f->sketchId); f->type == FeatureType::Extrude && sk && sk->planeName == "Face" && !f->symmetric && !f->exprs.count("distance") &&
+                f->cut != (next == 2) && (f->distance > 0) == (next == 2)) f->distance = -f->distance;
             f->cut  = next == 2;
             f->body = next == 0 ? maxBody(f->id) + 1 : op == 0 ? last : std::max(1, f->body);
             m_dirty = true;

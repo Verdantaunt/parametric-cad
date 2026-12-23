@@ -4,6 +4,25 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: tools that work on faces
+
+Five things Fusion has for everyday parts that were missing here. All of them are steps in the timeline and follow when an earlier size changes.
+
+- **Delete face** takes holes, posts, pockets, roundings and bevels away and closes the part again. Click their faces, or right-click one
+  and choose **Delete this face**. It works on parts from STL and STEP files too.
+- **Press pull** (Q) takes curved faces and several faces at once. Pull the wall of a hole to change its size: the window shows the
+  diameter before and after. A click on another face now adds it. Before, it replaced the one you had.
+- **Draft** leans faces over by an angle, from a flat face where the part keeps its size.
+- **Thicken** puts a plate of even thickness on faces, curved ones too: a new body, joined or cut.
+- **Extrude** can go **to a face** you click, **through all**, or a different distance on each of **two sides**, and it can start at an
+  **offset** from the sketch.
+- **A cut from a sketch on a face goes into the part** by itself when you choose Cut. Before, it went out in the air until you flipped it.
+
+Delete face, Draft and Thicken are under MODIFY. Limits: all faces of one step are on one body, a cut can only go to a flat face, and
+faces that never meet when they are carried on can't be closed. The window says so.
+
+A design that uses these needs this version or newer to open correctly.
+
 ## Unreleased: Delete works on bodies
 
 - **Del deletes the body you clicked.** Nothing happened before, and the right-click menu had no **Delete** for an ordinary body. It

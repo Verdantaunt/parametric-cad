@@ -1754,7 +1754,8 @@ void App::startFeature(FeatureType type) {
 bool App::copiesAlone(FeatureType t) {
     switch (t) {
     case FeatureType::Sketch: case FeatureType::EdgeFillet: case FeatureType::BodyShell: case FeatureType::Move: case FeatureType::Thread:
-    case FeatureType::Combine: case FeatureType::Joint: case FeatureType::Construct: case FeatureType::Remove: return false;
+    case FeatureType::Combine: case FeatureType::Joint: case FeatureType::Construct: case FeatureType::Remove:
+    case FeatureType::DeleteFace: case FeatureType::Draft: return false;
     default: return true;
     }
 }
@@ -1962,7 +1963,7 @@ void App::focusMainField(const Feature& f) {
         m_focusFrame = m_frame;
         return;
     }
-    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft || f.type == FeatureType::Sweep || (f.type == FeatureType::Hole && f.holeThrough)) {
+    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft || f.type == FeatureType::Sweep || f.type == FeatureType::DeleteFace || (f.type == FeatureType::Extrude && f.extent) || (f.type == FeatureType::Hole && f.holeThrough)) {
         m_focusField = -1;
         return;
     }
@@ -1972,11 +1973,11 @@ void App::focusMainField(const Feature& f) {
     }
     const bool offset = f.type == FeatureType::Construct && f.conKind == ConKind::OffsetPlane;
     char buf[32];
-    float v = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Rib) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Thicken || f.type == FeatureType::Rib) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Rib) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Thicken || f.type == FeatureType::Rib) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;
@@ -1990,11 +1991,6 @@ bool App::editingEdges() const {
 bool App::editingFaces() const {
     const Feature* f = m_doc.find(m_featureId);
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::BodyShell;
-}
-
-bool App::editingPressPull() const {
-    const Feature* f = m_doc.find(m_featureId);
-    return m_mode == Mode::EditFeature && f && f->type == FeatureType::PressPull;
 }
 
 bool App::editingLayFlat() const {
@@ -2209,28 +2205,6 @@ void App::bestWayUp() {
     m_selectedFeature = f.id;
     message("Turned for printing: support " + std::to_string((int)std::lround(now)) + " -> " + std::to_string((int)std::lround(best)) +
             " mm\xC2\xB2. Undo or delete \"Best way up\" to turn it back.");
-}
-
-// Press pull: click a flat face, then type how far to pull it out (or push it in, below 0).
-void App::startPressPull() {
-    if (m_mode == Mode::EditFeature) finishFeature(true);
-    if (m_build.empty) { message("Make a solid first"); return; }
-    enterModel();
-    beginChange();
-    Feature f;
-    f.id       = m_doc.nextId++;
-    f.type     = FeatureType::PressPull;
-    f.name     = m_doc.newName(f.type);
-    f.body     = currentBody();
-    f.distance = 5;
-    addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
-    rebuild();
-    beginEdit(true);
-    m_featureId       = f.id;
-    m_selectedFeature = f.id;
-    m_fieldUndoTaken  = true;
-    focusMainField(f);
 }
 
 // Split a body in two with a plane, or scale it. Works on the current body.
@@ -2529,7 +2503,10 @@ void App::editFeature(int id) {
         message(f->name + " takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.");
         return;
     }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::PressPull) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || isFaceFeature(f->type) ||
+        (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
+    m_pickedOf = m_roundOf = nullptr;
+    m_pickOneFace = f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty();
     if (f->type == FeatureType::Construct) openConstruct(id);
     enterModel();
     openTool(id);
@@ -3946,7 +3923,7 @@ void App::updateHover() {
         if (toolOpen() != ToolKind::None) { toolHover(); break; }
         if (int type = conWanted(); type >= 0) { m_hoverCon = pickConstruct(1 << type, false); break; }
         if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
-        if (pickingAreas()) { m_hoverProfile = areaUnderMouse(); m_hoverSketch = m_hoverProfile >= 0 ? m_doc.find(m_featureId)->sketchId : -1; break; }
+        if (pickingAreas() && !pickingEnd()) { m_hoverProfile = areaUnderMouse(); m_hoverSketch = m_hoverProfile >= 0 ? m_doc.find(m_featureId)->sketchId : -1; break; }
         if (pickingFace()) {
             Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
             m_hoverFace = hitPart(m_edgeBuild, ray, seenOnly()).tri;
@@ -4211,6 +4188,7 @@ void App::handleViewportClick() {
             rebuild();
             break;
         }
+        if (pickingEnd()) { faceClick(); break; }
         if (pickingAreas()) {  // one more area of the sketch, or one less
             Feature* f = m_doc.find(m_featureId);
             if (m_hoverProfile < 0) { focusMainField(*f); break; }  // a click beside it: carry on typing
@@ -4227,16 +4205,7 @@ void App::handleViewportClick() {
             focusMainField(*m_doc.find(m_featureId));  // carry on typing
             break;
         }
-        if (editingPressPull()) {
-            if (m_hoverFace < 0) break;
-            Feature* f = m_doc.find(m_featureId);
-            const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
-            f->body  = bodyOfTri(m_edgeBuild, m_hoverFace);
-            f->edges = {{faceCentre(m_edgeBuild, m_hoverFace), {0, 0, 0}, t.normal, {0, 0, 0}}};
-            m_dirty = true;
-            rebuild();
-            break;
-        }
+        if (faceTool()) { faceClick(); break; }
         if (editingLayFlat()) {
             if (m_hoverFace < 0) break;
             Feature* f = m_doc.find(m_featureId);
@@ -4701,6 +4670,9 @@ void App::frame() {
                     int b = pickBody();
                     if (b >= 0 && !m_selBodies.count(b)) selectPart(b, false);
                     if (b >= 0) m_selectedFeature = -1;  // (on empty space the selection stays: the menu is for it)
+                    const TriangleHit hit = b >= 0 ? hitPart(m_build, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()) : TriangleHit{};
+                    m_ctxOnFace = b >= 0 && hit;
+                    if (m_ctxOnFace) m_ctxFace = {hit.point, hit.point, m_build.tris[hit.tri].normal, {0, 0, 0}, false};
                     if (int c = pickConstruct(7, b >= 0); c >= 0) { m_selectedFeature = c; m_selBodies.clear(); }
                 } else if (m_mode == Mode::Sketch && m_tool == SketchTool::Select && m_hoverPart.shape >= 0 && m_hoverRule < 0 &&
                            m_hoverPart.shape != m_selectedShape && !m_selShapes.count(m_hoverPart.shape)) {

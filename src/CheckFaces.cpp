@@ -1,7 +1,10 @@
 // Checks for the tools that work on picked faces (FaceEdit.cpp), and for how far an extrude goes: the volume is
 // compared with what it should be, also after a size earlier in the timeline has changed.
 #include "Check.h"
+#include "Demos.h"
+#include "MeshImport.h"
 #include "Modeler.h"
+#include "StlExport.h"
 #include "raymath.h"
 
 #include <cmath>
@@ -141,6 +144,44 @@ double round(double d) {
     return std::fabs(signedArea(shapeOutline(s)));
 }
 
+// Parts from a file have no hole or fillet steps: their faces are only known by their shape.
+void checkImported() {
+    Maker drawn;
+    drawn.box(40, 30, 10);
+    drawn.fillet(3, [](Vector3 p) { return is(p.x, 20) && is(p.y, 10); });
+    drawn.extrude(drawn.sketch(10, {{-5, 0, 8, 0}}), -20, true);
+    const BuildResult r = drawn.build();
+    const double full = 12000;
+    for (const bool stp : {false, true}) {
+        const std::string kind = stp ? "step" : "stl";
+        Maker m;
+        Feature f;
+        std::string err;
+        bool ok = false;
+        if (stp) {
+            std::vector<step::Solid> back;
+            step::WriteReport wr;
+            step::ReadReport rr;
+            ok = step::read(step::write(stepBodies(drawn.doc, r), "check", wr, err), back, rr, err) && back.size() == 1;
+            if (ok) f = stepFeature(back[0], "check.step");
+        } else {
+            const std::string path = "check-faces.stl";
+            ImportedMesh mesh;
+            ok = writeStl(path, r.tris) && readMeshFile(path, mesh, err);
+            std::remove(path.c_str());
+            f.meshVerts = mesh.verts; f.meshTris = mesh.tris; f.meshFile = "check.stl"; f.meshPlace = false;
+        }
+        if (!ok) { report(false, "faces-from-" + kind, err); continue; }
+        m.add(f, FeatureType::Import);
+        const EdgeRef hole = m.face({-1, 5, 0}, {-1, 0, 0}), rounding = m.face({19.1f, 9.1f, 0}, Vector3Normalize({1, 1, 0}));
+        m.onFaces(FeatureType::PressPull, {hole}, -1);
+        expect("pull-hole-" + kind, m, full - (36 - std::fabs(round(6) * 1)) / 4 * 30 - round(10) * 10);
+        m.doc.features.pop_back();
+        m.onFaces(FeatureType::DeleteFace, {hole, rounding});
+        expect("delete-from-" + kind, m, full);
+    }
+}
+
 void checkDelete() {
     {
         Maker m;
@@ -183,6 +224,29 @@ void checkDelete() {
         expect("delete-fillet", m, 12000);
         m.at(s).shapes[0].h = 50;
         expect("delete-fillet-resized", m, 20000);
+    }
+    {
+        Maker m;  // the same on a part with more going on: sharp again, and nothing else changed
+        m.doc = makeDemo(6);
+        const double was = volume(m.build());
+        m.onFaces(FeatureType::DeleteFace, {m.face({0, 9, 29}, Vector3Normalize({0, 1, 1}))});
+        const double corner = (4 * 9 - std::fabs(round(6))) / 4 * 60;
+        expect("delete-fillet-demo", m, was + corner);
+        // and the counterbored hole in the same go: its two walls and the step between them
+        m.doc.features.pop_back();
+        const EdgeRef fillet = m.face({0, 9, 29}, Vector3Normalize({0, 1, 1}));
+        const EdgeRef wide = m.face({23.5f, 8, -18}, {-1, 0, 0}), step = m.face({22, 6, -18}, kUp), narrow = m.face({21, 3, -18}, {-1, 0, 0});
+        m.onFaces(FeatureType::DeleteFace, {wide, step, narrow, fillet});
+        expect("delete-fillet-and-hole", m, was + corner + round(11) * 4 + round(6) * 6);
+        m.doc.features.pop_back();
+        m.onFaces(FeatureType::DeleteFace, {wide, step, fillet});
+        const BuildResult r = m.build();
+        float top = 0;
+        for (const Triangle3& t : r.tris) if (Vector3DotProduct(t.normal, kUp) > 0.9f) for (Vector3 v : {t.a, t.b, t.c}) if (v.z > 25) top = std::max(top, v.y);
+        int seams = 0;  // the new corner runs on from the old faces without a line
+        for (auto [a, b] : r.edges) if (std::fabs(a.z - 28.4f) < 1.5f && std::fabs(b.z - 28.4f) < 1.5f) seams++;
+        report(seams == 0, "delete-fillet-seams", std::to_string(seams) + " lines left where the rounding was");
+        report(is(top, 10), "delete-fillet-with-step", std::to_string(top) + " mm high at the edge (want 10)");
     }
     {
         Maker m;  // all four edges of the top
@@ -383,6 +447,7 @@ void checkExtent() {
 int checkFaces() {
     s_failures = 0;
     checkDelete();
+    checkImported();
     checkOffset();
     checkDraft();
     checkThicken();

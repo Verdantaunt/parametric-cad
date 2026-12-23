@@ -1,6 +1,7 @@
 #include "FaceEdit.h"
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <map>
 #include <numeric>
@@ -402,23 +403,30 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
     // Try one way for the faces around to meet: fill what is missing, or cut what is too much, or both.
     auto attempt = [&](const Manifold (&want)[3], Change& c) {
         // Which lumps belong to what goes. Two faces in one plane are never exactly in it, so the lumps would hang together by films
-        // of no thickness. The hair takes those away; what is used is then cut out of the real thing.
-        auto lumps = [&](const Manifold& apart, const Manifold& real, bool outside, Manifold& into) {
+        // of no thickness. The hair takes those away, and shows where to look in the real thing.
+        // `apart`: the lumps, `real`: the same without the hair, `solid`: all that is there, also where the part is already.
+        auto lumps = [&](const Manifold& apart, const Manifold& real, const std::function<Manifold(const Manifold&)>& solid, bool outside, Manifold& into) {
+            std::vector<manifold::Box> mine, others;
             for (const Manifold& lump : apart.Decompose()) {
-                if (lump.IsEmpty()) continue;
+                if (lump.IsEmpty() || lump.Volume() <= 0) continue;  // (a hollow in another lump comes as one of its own)
                 const Inside in(lump);
                 bool touches = false;
                 for (const Sample& s : skin) if (in(outside ? s.out : s.in)) { touches = true; break; }
-                if (!touches) continue;
                 const manifold::Box b = lump.BoundingBox();
-                for (int k = 0; k < 3; k++) if (b.min[k] < lo[k] + 0.1 * room || b.max[k] > hi[k] - 0.1 * room) return false;  // never closes
-                const vec3 more(10 * kHair), size = b.Size() + 2.0 * more;
-                into = into + (real ^ Manifold::Cube(size).Translate(b.min - more));
+                if (touches) for (int k = 0; k < 3; k++) if (b.min[k] < lo[k] + 0.1 * room || b.max[k] > hi[k] - 0.1 * room) return false;  // never closes
+                // (it runs thin where a rounding starts, and the hair cuts that off: look a little further)
+                (touches ? mine : others).push_back({b.min - vec3(0.05), b.max + vec3(0.05)});
+            }
+            for (const manifold::Box& b : mine) {
+                const Manifold here = Manifold::Cube(b.Size()).Translate(b.min);
+                const bool alone = std::none_of(others.begin(), others.end(), [&](const manifold::Box& o) { return o.DoesOverlap(b); });
+                into = into + (alone ? solid(here) : real ^ here);  // overlapping the part leaves no seam
             }
             return true;
         };
         Change both;
-        const bool fills = lumps(want[1] - part, want[0] - part, true, both.add), cuts = lumps(part - want[2], part - want[0], false, both.cut);
+        const bool fills = lumps(want[1] - part, want[0] - part, [&](const Manifold& here) { return want[0] ^ here; }, true, both.add);
+        const bool cuts  = lumps(part - want[2], part - want[0], [&](const Manifold& here) { return here - want[0]; }, false, both.cut);
         if (fills && works(c = Change{both.add, Manifold()})) return true;
         if (cuts && works(c = Change{Manifold(), both.cut})) return true;
         return fills && cuts && !both.add.IsEmpty() && !both.cut.IsEmpty() && works(c = both);
@@ -460,7 +468,7 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
                 }
                 Change c;
                 if (!attempt(want, c)) continue;
-                const double v = c.add.Volume() + c.cut.Volume();
+                const double v = (c.add - part).Volume() + (c.cut ^ part).Volume();
                 if (v < least) { least = v; best = c; }
             }
         }

@@ -3049,7 +3049,13 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 }
                 continue;
             }
-            const faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(Vector3Negate(stay.normal)), f.angle, error)
+            // Draft: narrower away from the face that stays, so towards the side of it where the leaning faces are
+            double side = 0;
+            if (first)
+                for (size_t t = 0; t < mesh.tris.size(); t++)
+                    if (picked[t]) side += mesh.areas[t] * linalg::dot((mesh.verts[mesh.tris[t][0]] + mesh.verts[mesh.tris[t][1]] + mesh.verts[mesh.tris[t][2]]) / 3.0 - manifold::vec3(v3(stay.centre)), manifold::vec3(v3(stay.normal)));
+            const Vector3 pull = side > 0 ? stay.normal : Vector3Negate(stay.normal);
+            const faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, error)
                                           : faces::remove(on, mesh, picked, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
             const Manifold after = c.on(on);

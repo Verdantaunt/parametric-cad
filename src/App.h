@@ -320,9 +320,32 @@ private:
     void    startSplitScale(FeatureType type);
     void    startLayFlat();
     bool    editingLayFlat() const;
-    void    startPressPull();
-    bool    editingPressPull() const;
-    bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || editingPressPull(); }
+    // Press pull, delete face, draft and thicken, and how far an extrude goes (AppFaces.cpp)
+    void           startPressPull();
+    void           startFaceTool(FeatureType type, const EdgeRef* face = nullptr);  // face: already picked
+    const Feature* faceTool() const;    // the one whose dialog is open
+    bool           pickingEnd() const;  // the face where an extrude ends
+    int            faceTri(const EdgeRef& e, int body) const;
+    int            wholeFace(int tri) const;  // its number in m_edgeBuild.triFace
+    bool           flatFace(int tri) const;
+    void           faceClick();
+    void           drawPickedFaces();
+    bool           drawFaceDialog(Feature* f);
+    bool           roundPick(const Feature& f, float& before, float& after);
+    void           panelExtent(Feature* f);
+    std::string    faceSummary(const Feature& f) const;
+    std::string    faceHint() const;
+    bool                 m_pickOneFace = false;  // the next click picks the face that stays (draft), or where the extrude ends
+    const Triangle3*     m_pickedOf = nullptr;   // what m_pickedFaces was worked out for
+    std::vector<EdgeRef> m_pickedKey;
+    std::set<int>        m_pickedFaces;
+    int                  m_pickedStay = -1;
+    const Triangle3*     m_roundOf = nullptr;
+    Vector3              m_roundAt{0, 0, 0};
+    float                m_roundDia = 0;
+    bool                 m_ctxOnFace = false;    // the right-click menu was opened on this face
+    EdgeRef              m_ctxFace;
+    bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || faceTool() || pickingEnd(); }
     // Construction planes, axes and points (AppConstruct.cpp)
     void           startConstruct(ConKind k);
     void           openConstruct(int id);
