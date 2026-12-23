@@ -528,12 +528,12 @@ void App::runExport() {
     if (m_exportBodies.size() == 1 && m_build.bodyIds.size() > 1) base += "_" + m_doc.bodyName(*m_exportBodies.begin());
     base = lib::cleanFileName(base);
     if (m_exportFormat == 2) {
-        std::string path = saveFileDialog("STEP file", "step", base + ".step");
+        std::string path = askExportFile("STEP file", "step", base + ".step");
         if (!path.empty()) exportStep(path, m_exportBodies);
         return;
     }
     if (m_exportFormat == 1) {
-        std::string path = saveFileDialog("3MF file", "3mf", base + ".3mf");
+        std::string path = askExportFile("3MF file", "3mf", base + ".3mf");
         if (path.empty()) return;
         std::vector<MfBody> all = mfBodies(), keep;
         for (size_t i = 0; i < all.size() && i < m_build.bodyIds.size(); i++)
@@ -543,7 +543,7 @@ void App::runExport() {
         return;
     }
     if (m_exportSplit == 1) {
-        std::string path = saveFileDialog("STL files (one per body)", "stl", base + ".stl");
+        std::string path = askExportFile("STL files (one per body)", "stl", base + ".stl");
         if (path.empty()) return;
         if (path.size() > 4 && (path.substr(path.size() - 4) == ".stl" || path.substr(path.size() - 4) == ".STL")) path = path.substr(0, path.size() - 4);
         int written = 0;
@@ -558,7 +558,7 @@ void App::runExport() {
         else message("Exported " + std::to_string(written) + " STL file(s) next to " + path);
         return;
     }
-    std::string path = saveFileDialog(m_exportSplit == 2 ? "STL file (laid out for printing)" : "STL file", "stl", base + (m_exportSplit == 2 ? "_plate.stl" : ".stl"));
+    std::string path = askExportFile(m_exportSplit == 2 ? "STL file (laid out for printing)" : "STL file", "stl", base + (m_exportSplit == 2 ? "_plate.stl" : ".stl"));
     if (path.empty()) return;
     std::vector<Triangle3> tris = m_exportSplit == 2 ? layoutForPrint(part) : part.tris;
     if (writeStl(path, tris)) message("Exported " + std::to_string(part.bodyIds.size()) + " body(s) to " + path);

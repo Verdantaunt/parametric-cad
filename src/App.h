@@ -166,6 +166,7 @@ private:
     void exportStlPerBody(const std::string& path = "");
     void exportVariants(const std::string& path = "");   // one STL per design-table variant
     void switchVariant(int index);
+    std::string askExportFile(const char* description, const char* extension, const std::string& name);
     void export3mf();
     void exportPicture();                          // asks for a file, the picture is made at the next frame
     bool renderPicture(const std::string& path);   // the part as it is in view, without the panels, as PNG
@@ -840,11 +841,15 @@ private:
     // What is held and what pushes is m_doc.stress; this is the panel and the answer.
     struct StressJob;                        // the solve running in the background
     bool            m_stressOpen = false;
-    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load
+    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load, 3 a point to read
     int             m_stressItem = 0;        // ... number this one; one past the end = a new one
     int             m_stressNewKind = 0;     // the kind of that new load
-    int             m_stressView = 1;        // 0 setup, 1 stress, 2 safety factor
+    int             m_stressView = 1;        // 0 setup, 1 stress, 2 safety factor, 3 movement, 4 between the layers
     bool            m_stressDeform = false;  // show the bent shape (exaggerated)
+    bool            m_stressPlay = false;    // ... and bend it back and forth
+    Vector3         m_stressHoverAt{0, 0, 0};  // where on the triangle the mouse is
+    int             m_stressMostOf = 0;      // "Can take": of which load, and the text worked out for it
+    std::string     m_stressMost, m_stressMostKey;
     int             m_stressScroll = 0;      // first row of the list shown
     Rectangle       m_stressRect{};          // the panel, kept out of the 3D view's clicks
     int             m_stressHover = -1;      // triangle of m_build under the mouse while picking
@@ -869,18 +874,31 @@ private:
     void            runStress(bool wait = false);
     bool            stressSolved() const { return m_stressResult.ok && !m_stressKey.empty() && m_stressResultKey == m_stressKey; }
     bool            stressShown() const { return m_stressOpen && stressSolved() && m_stressView > 0 && (!m_stressPick || m_stressPaper); }
-    bool            stressHidesBody(int id) const { return stressShown() && m_stressDeform && id == m_doc.stress.body; }
+    bool            stressHidesBody(int id) const { return stressShown() && (m_stressDeform || m_section) && id == m_doc.stress.body; }
     float           stressBend() const;      // how many times bigger the movement is drawn
     bool            stressSees(Vector3 spot, Vector3 toCamera) const;
     void            stressShowSpot(int spot);
     void            drawStressPanel();
     void            drawStressLabels();
+    mutable fea::Skin m_stressCut;           // the part cut open (section view), painted
+    mutable std::string m_stressCutKey;
+    const fea::Skin& stressCutSkin() const;
     void            drawStressOverlay() const;
     void            drawStressLoads() const;
     void            stressAuto();            // --stress: picks the two ends of the first body and solves (tests)
     void            exportStressReport();
     std::string     writeStressReport(const std::string& path);
-    study::Picture  stressPicture(int w, int h, int view);
+    struct StressShot {                      // a picture for the report
+        int     view = 1;                    // like m_stressView
+        float   yaw = 0, pitch = 0;
+        bool    bent = false, marks = false; // marks: number the weakest spots
+        int     cut = -1;                    // cut open across X, Y or Z ...
+        float   cutAt = 0;
+        bool    cutFlip = false;
+        float   close = 0;                   // above 0: this close to `at`, not the whole part
+        Vector3 at{0, 0, 0};
+    };
+    study::Picture  stressPicture(int w, int h, const StressShot& shot);
     // Selection in the 3D view: bodies picked by clicking or by dragging a box (Shift/Ctrl add)
     std::set<int>   m_selBodies;
     int             m_hoverBody = -1;

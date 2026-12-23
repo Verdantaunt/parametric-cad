@@ -5,6 +5,7 @@
 #include "Render.h"
 #include "GifWriter.h"
 #include "Demos.h"
+#include "AppFiles.h"
 #include "FileDialog.h"
 #include "SketchEdit.h"
 #include "Ui.h"
@@ -66,7 +67,8 @@ bool App::button(Rectangle r, const char* label, bool active, bool enabled) {
     DrawRectangleRec(r, active ? col::accentSoft : hover ? col::hover : col::panel);
     DrawRectangleLinesEx(r, 1.0f, active ? col::accentSoft : enabled ? col::subtle : col::faint);
     textCentered(label, r, 13, active ? col::onAccent : enabled ? kText : col::faint, Weight::Bold);
-    if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    // (a click on an open list is not for the button under it)
+    if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
         m_mouseUsed = true;
         return true;
     }
@@ -81,7 +83,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
     std::string key;
     std::map<std::string, std::string>* slot = exprSlot(m_doc, m_fieldTarget, key);
     std::string stored = (slot && slot->count(key)) ? (*slot)[key] : std::string();
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
         if (hover) {
             if (m_focusField != id) {
                 m_focusField = id;
@@ -160,7 +162,7 @@ bool App::textField(int id, Rectangle r, std::string& value, float indent) {
     Vector2 m = GetMousePosition();
     bool hover = CheckCollisionPointRec(m, r);
     bool changed = false;
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
         if (hover) {
             if (m_focusField != id) {
                 m_focusField = id;
@@ -494,7 +496,7 @@ int App::dropAt(const char* name, Rectangle r, const std::vector<std::string>& o
     text(options[value], r.x + (pic ? 27 : 8), r.y + 5, 13, col::text);
     float ax = r.x + r.width - 16, ay = r.y + 10;
     DrawTriangle({ax, ay}, {ax + 4, ay + 5}, {ax + 8, ay}, col::subtle);
-    if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
         m_mouseUsed = true;
         if (m_dropShut != key) {
             m_menuOpen = 98;
@@ -1150,6 +1152,10 @@ void App::drawSettingsPanel() {
         cy += rowH;
         uiDrawText("Autosave keeps a copy of unsaved work and offers it back after a crash.", (int)cx, (int)cy + 4, 13, kSubtle);
         uiDrawText("Versions: see them all with the clock button (Ctrl+H).", (int)cx, (int)cy + 22, 13, kSubtle);
+        cy += 46;
+        label("Program files");
+        if (button({cx, cy, 224, 24}, "Open the folder")) openInSystem(files::folder());
+        uiDrawText("Settings and autosave copies", (int)cx + 234, (int)cy + 5, 13, kSubtle);
     } else if (m_settingsTab == 4) {
         drawUpdatesPage(x, cx, cy, cw, rowH, y + h - 54);
     } else {
@@ -2642,7 +2648,7 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(160, Icon::Stress, "Stress", "Stress study\nHold some faces still, push, press or twist on others:\nthe part is coloured by how hard the material works,\nwith the safety factor and the weakest spot.\nThe setup is saved in the design.", m_stressOpen, orOn(m_stressOpen, part)))
             openStress(!m_stressOpen);
-        if (tool(161, Icon::FilePdf, "Stress report", "Stress report\nOne page as PDF: what is held and what pushes, the\nsafety factor, the weakest spots and pictures.", false, Avail(m_stressOpen && stressSolved(), m_stressOpen ? "No answer to report yet. Pick a held face and a load, and wait for the result." : "Open the stress study first.")))
+        if (tool(161, Icon::FilePdf, "Stress report", "Stress report\nA PDF with pictures from all sides and cut open, the weakest\nspots close up, and how other materials and print\ndirections would do.", false, Avail(m_stressOpen && stressSolved(), m_stressOpen ? "No answer to report yet. Pick a held face and a load, and wait for the result." : "Open the stress study first.")))
             exportStressReport();
         groupEnd(g, "STRESS");
         g = groupStart();
@@ -5129,7 +5135,7 @@ bool App::renderTurntable(const std::string& path) {
 void App::exportTurntable() {
     if (missingSteps([this] { exportTurntable(); })) return;
     if (m_build.tris.empty()) { message("Nothing to film yet"); return; }
-    std::string path = saveFileDialog("Animated GIF", "gif", "part-spin.gif");
+    std::string path = askExportFile("Animated GIF", "gif", "part-spin.gif");
     if (!path.empty()) m_turntablePending = path;
 }
 

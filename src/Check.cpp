@@ -1,4 +1,6 @@
 #include "Check.h"
+#include "AppFiles.h"
+#include "FileDialog.h"
 #include "Components.h"
 #include "Library.h"
 #include "Note.h"
@@ -961,6 +963,64 @@ int checkStress() {
     std::snprintf(buf, sizeof buf, "%.2f MPa (want 9), safety factor %.2f, mostly from load %d", r.maxStress, r.safety, r.spots.empty() ? -1 : r.spots[0].load + 1);
     report(ok, "stress-two-loads", buf);
 
+    // the wall pushes back, the most it can take, and the answer at a point: 50 mm out, on top, half the moment
+    alone({10, 0, 0});
+    ok = r.ok && r.reactions.size() == 1 && about(r.reactions[0].y, 10, 0.001) && std::fabs(r.reactions[0].x) < 0.01f && std::fabs(r.reactions[0].z) < 0.01f;
+    std::snprintf(buf, sizeof buf, "the wall holds %.3f N up (want 10)", r.reactions.empty() ? 0.0f : r.reactions[0].y);
+    report(ok, "stress-reaction", buf);
+    const float most = fea::mostAmount(r, {10, 0, 0}, 0, 2), before = r.maxStress;
+    alone({most, 0, 0});
+    ok = about(most, 10 * 45 / before / 2, 0.01) && about(r.safety, 2, 0.01);
+    std::snprintf(buf, sizeof buf, "%.1f N leaves safety factor %.3f (want 2)", most, r.safety);
+    report(ok, "stress-most-load", buf);
+    alone({10, 0, 0});
+    const Vector3 half = {(beam.boundsMin.x + beam.boundsMax.x) / 2, beam.boundsMax.y, (beam.boundsMin.z + beam.boundsMax.z) / 2};
+    fea::Sample sample = fea::sampleAt(r, half, {0, 1, 0});
+    ok = sample.ok && about(sample.stress, 3.0, 0.12) && about(-sample.disp.y, 1.143 * 5 / 16, 0.08);  // x2 (3L - x) / 2 L3
+    std::snprintf(buf, sizeof buf, "%.2f MPa (want 3), %.3f mm (want 0.357)", sample.stress, -sample.disp.y);
+    report(ok, "stress-at-point", buf);
+    // cut open in the middle: the cut face shows calm in its middle, 3 MPa at top and bottom
+    SectionCut cut = sectionCut(beam, {}, half, {0, 0, 1}, {0, 1, 0}, {-1, 0, 0});
+    fea::Skin inside = fea::paint(r, cut.tris);
+    float calm = 1e9f, edge = 0;
+    for (size_t k = 0; k < inside.at.size(); k++) {
+        const Triangle3& t = inside.tris[k / 3];
+        const Vector3 p = k % 3 == 0 ? t.a : k % 3 == 1 ? t.b : t.c;
+        if (std::fabs(p.x - half.x) > 0.01f || std::fabs(t.normal.x) < 0.9f) continue;
+        calm = std::min(calm, inside.stress[k]);
+        edge = std::max(edge, inside.stress[k]);
+    }
+    ok = calm < 0.4f && about(edge, 3.0, 0.15);
+    std::snprintf(buf, sizeof buf, "from %.2f in the middle to %.2f MPa at the edge (want 0 to 3)", calm, edge);
+    report(ok, "stress-cut-open", buf);
+
+    // --- layers: pulled along X with 10 MPa, the bond between layers stacked along X takes 0.7 x 45 ---
+    s.material = fea::materials()[0];
+    s.supports = {{left, true}, {faceTo(beam, {0, -1, 0}), true}, {faceTo(beam, {0, 0, -1}), true}};
+    s.loads = {{LoadKind::Force, right, {1, 0, 0}, 1000, "Force 1"}};
+    s.layers = {1, 0, 0};
+    r = fea::solve(s);
+    const float across = r.safety, asAsked = fea::safetyWithLayers(r, {0, 1, 0}, 45, 31.5f);
+    ok = r.ok && about(across, 31.5 / 10, 0.2) && !r.spots.empty() && r.spots[0].byLayers && about(asAsked, r.yield / r.maxStress, 0.001) && asAsked > across * 1.3f;
+    std::snprintf(buf, sizeof buf, "pulled apart: safety %.2f (want 3.15), layers the other way: %.2f (want 4.5)", across, asAsked);
+    report(ok, "stress-layers", buf);
+    const float pure[6] = {0, 0, 0, 10, 0, 0}, press[6] = {0, -10, 0, 0, 0, 0};
+    ok = about(fea::layerPull(pure, {0, 1, 0}), 17.32, 0.001) && fea::layerPull(press, {0, 1, 0}) == 0 && fea::layerPull(pure, {0, 0, 1}) == 0;
+    report(ok, "stress-layer-pull", ok ? "sliding counts, pressing together does not" : "wrong pull between layers");
+    s.layers = {0, 0, 0};
+
+    // --- infill: 2 mm walls round 20 %: a box beam, I = 833.3 - 108 (1 - 0.2^1.5) ---
+    s.supports = {{left, false}};
+    s.loads = {{LoadKind::Force, right, {0, -1, 0}, 10, "Force 1"}};
+    s.infill = 0.2f;
+    s.walls = 2;
+    r = fea::solve(s);
+    const double boxI = 833.33 - 108 * (1 - std::pow(0.2, 1.5)), boxMass = 12.4 * (1 - 0.8 * 96 * 36 / 10000.0);
+    ok = r.ok && about(r.maxDisp, 1e7 / 3 / 3500 / boxI, 0.08) && about(r.mass, boxMass, 0.03);
+    std::snprintf(buf, sizeof buf, "tip %.3f mm (want %.3f), %.2f g (want %.2f)", r.maxDisp, 1e7 / 3 / 3500 / boxI, r.mass, boxMass);
+    report(ok, "stress-infill", buf);
+    s.infill = 1;
+
     // --- sliding supports: a pull on a beam that may get thinner is the same stress everywhere ---
     s.supports = {{left, true}, {faceTo(beam, {0, -1, 0}), true}, {faceTo(beam, {0, 0, -1}), true}};
     s.loads = {{LoadKind::Force, right, {1, 0, 0}, 1000, "Force 1"}};
@@ -1015,6 +1075,11 @@ int checkStress() {
     for (auto* f : {&st.holds[0].faces[0], &st.holds[1].faces[0], &st.loads[0].faces[0], &st.loads[1].faces[0], &st.loads[2].faces[0]})
         for (const Triangle3& t : beam.tris)
             if (Vector3DotProduct(t.normal, f->n) > 0.99f) { f->p = Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3); break; }
+    st.loads.push_back({0, st.loads[0].faces, 5, 8, {1, -2, 0}});
+    st.probes = {st.loads[1].faces[0]};
+    st.layers = 2;
+    st.infill = 25;
+    st.walls = 0.8f;
     st.weight = true;
     st.material = 3;
     st.detail = 0;
@@ -1022,15 +1087,15 @@ int checkStress() {
     std::string err;
     ok = ok && loadDocument(saveDocument(doc), back, err);
     const StressStudy& bs = back.stress;
-    ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 3 && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
+    ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 4 && bs.loads[3].dir == 8 && bs.loads[3].way.y == -2 && bs.probes.size() == 1 && bs.layers == 2 && bs.infill == 25 && bs.walls == 0.8f && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
          bs.loads[1].amount == 0.02f && bs.loads[2].dir == 1 && bs.weight && bs.material == 3 && bs.detail == 0 &&
          Vector3Distance(bs.loads[0].faces[0].p, st.loads[0].faces[0].p) < 1e-4f && saveDocument(back) == saveDocument(doc);
-    report(ok, "stress-saved", ok ? "2 held faces, 3 loads, weight, material and detail come back" : "the setup changed on the way " + err);
+    report(ok, "stress-saved", ok ? "2 held faces, 4 loads, a point, print settings, weight, material and detail come back" : "the setup changed on the way " + err);
 
     // --- the part grows: the faces are found where they are now ---
     BuildResult longer = buildModel(part(ShapeType::Rect, 140));
     study::Found found = study::findFaces(longer.tris, 0, longer.tris.size(), back.stress);
-    ok = !found.lost && found.loads.size() == 3;
+    ok = !found.lost && found.loads.size() == 4;
     if (ok) {
         std::vector<int> end = faceTo(longer, {1, 0, 0}), got = study::allTris(found.loads[0]);
         std::sort(end.begin(), end.end());
@@ -1052,7 +1117,8 @@ int checkStress() {
     size_t xref = pdf.rfind("startxref\n");
     ok = err.empty() && res.ok && pdf.compare(0, 5, "%PDF-") == 0 && xref != std::string::npos &&
          pdf.compare((size_t)std::atol(pdf.c_str() + xref + 10), 4, "xref") == 0 && pdf.find("Force 1: 25 N, down, 1 face") != std::string::npos &&
-         pdf.find("Bj\xF8rn \\(1\\)") != std::string::npos && pdf.find("Weakest spots") != std::string::npos;
+         pdf.find("Bj\xF8rn \\(1\\)") != std::string::npos && pdf.find("The weakest spots") != std::string::npos &&
+         pdf.find("Force 2: 5 N, along \\(1, -2, 0\\)") != std::string::npos && pdf.find("Page 2 of") != std::string::npos;
     std::snprintf(buf, sizeof buf, "%zu bytes, safety factor %.1f %s%s", pdf.size(), res.safety, err.c_str(), res.error.c_str());
     report(ok, "stress-report", buf);
     return fails;
@@ -3012,6 +3078,65 @@ int checkSheetMetal() {
     return fails;
 }
 
+// The program's own files move out of the folder the exe is in (often Downloads), and nobody else's do.
+int checkOwnFiles() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    std::error_code ec;
+    fs::path dir = fs::temp_directory_path(ec) / fs::u8path("pcad-own-files \xC3\xA6\xC3\xB8");  // æø, as in a user name
+    fs::remove_all(dir, ec);
+    auto put = [&](const char* folder, const char* name, const std::string& text) { lib::writeFile((dir / folder / name).u8string(), text); };
+    auto get = [&](const char* folder, const char* name) {
+        std::string s;
+        return lib::readFile((dir / folder / name).u8string(), s) ? s : std::string("(none)");
+    };
+    std::string from = (dir / "old").u8string(), to = (dir / "new").u8string();
+    const std::string design = saveDocument(makeDemo(1)), dead = "C:/a/Box.pcad\n999999999 1\n";
+
+    // what an older version left behind
+    put("old", "settings.txt", "autosave 2\ngrid 1\norbit 1.5\n");
+    put("old", "theme.txt", "1\n");
+    put("old", "uisize.txt", "125\n");
+    put("old", "recent.txt", "C:/a/Box.pcad\nC:/b/Lid 2.PCAD\n");
+    put("old", "autosave.pcad", design);
+    put("old", "autosave-name.txt", dead);
+    put("old", "autosave-2.pcad", design + " ");
+    put("old", "autosave-2-name.txt", "\n" + runningMark() + "x\n");
+    put("old", "skiltgreie.stl", "solid");
+    put("new", "autosave.pcad", "unsaved work of this version");
+    files::moveOwnFiles(from, to);
+    want(get("new", "settings.txt") == "autosave 2\ngrid 1\norbit 1.5\n" && get("new", "theme.txt") == "1\n" && get("new", "uisize.txt") == "125\n", "settings moved");
+    want(get("new", "recent.txt").find("Lid 2") != std::string::npos, "recent list moved");
+    want(get("new", "autosave.pcad") == "unsaved work of this version", "an autosave there already is kept");
+    want(get("new", "autosave-2.pcad") == design && get("new", "autosave-2-name.txt") == dead, "autosave moved with its name");
+    want(get("new", "autosave-3.pcad") == design + " ", "second autosave moved");
+    int left = 0;
+    for (auto it = fs::directory_iterator(dir / "old", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) left++;
+    want(left == 1 && get("old", "skiltgreie.stl") == "solid", "only the export is left: " + std::to_string(left));
+
+    // other people's files with the same names stay, and settings here already win
+    put("old", "settings.txt", "volume=11\n");
+    put("old", "recent.txt", "milk\nbread\n");
+    put("old", "theme.txt", "dark\n");
+    put("old", "github-token.txt", "my notes\n");
+    put("old", "autosave.pcad", "something else");
+    put("old", "uisize.txt", "200\n");
+    files::moveOwnFiles(from, to);
+    want(get("old", "settings.txt") == "volume=11\n" && get("old", "recent.txt") == "milk\nbread\n" && get("old", "theme.txt") == "dark\n" &&
+         get("old", "github-token.txt") == "my notes\n" && get("old", "autosave.pcad") == "something else", "other files stay");
+    want(get("new", "uisize.txt") == "125\n" && get("old", "uisize.txt") == "(none)", "the newer setting wins");
+    want(files::moveOwnFiles(to, to) == 0 && get("new", "theme.txt") == "1\n", "same folder: nothing happens");
+
+    // suggested file names
+    std::string s = files::suggest(to, "Lid 1/2: a?.stl");
+    want(fs::u8path(s).filename().u8string() == "Lid 1_2_ a_.stl" && lib::samePath(fs::u8path(s).parent_path().u8string(), to), "suggested name " + s);
+    fs::remove_all(dir, ec);
+    std::printf("%s own-files\n", bad.empty() ? "ok  " : "FAIL");
+    for (const std::string& b : bad) std::printf("       - %s\n", b.c_str());
+    return bad.empty() ? 0 : 1;
+}
+
 int runCheck(int argc, char** argv) {
     bool check = false, update = false;
     std::string expectedPath = "tests/expected.txt";
@@ -3097,6 +3222,7 @@ int runCheck(int argc, char** argv) {
         out << newExpected.str();
         std::printf("wrote %s\n", expectedPath.c_str());
     }
+    failures += checkOwnFiles();
     failures += checkJointFollows();
     failures += checkFaceRefs();
     failures += checkStress();

@@ -7,6 +7,10 @@
 // surface. Every load is solved on its own at size 1: because the material is linear, the answer for
 // any mix of sizes is just the sum (combine()), so changing a number needs no new solve.
 //
+// A 3D print is weaker than its plastic in two ways, and both can be switched on: the layers hold
+// together less well than the plastic itself (Setup::layers), and the inside is mostly air
+// (Setup::infill, walls). The stress shown is the stress in the plastic, also in the infill.
+//
 // Units: millimetres, newtons, megapascals (N/mm^2). This is a quick estimate, not a certified
 // analysis: printed parts are weaker across their layers than the material numbers say.
 #pragma once
@@ -25,8 +29,9 @@ struct Material {
     float nu;       // Poisson's ratio
     float yield;    // stress where it starts to give way, MPa
     float density;  // g/cm^3
+    float layer = 0;  // printed: how strong the bond between layers is, as a share of `yield`. 0 = not printed
 };
-const std::vector<Material>& materials();  // PLA, PETG, ABS, Steel
+const std::vector<Material>& materials();  // printed plastics, then metals
 
 // Faces that are held. Fixed: cannot move at all. Slides: only held square to the face, free to slide
 // along it; on a round hole or shaft that is a pin or bearing (free to turn and slide lengthwise).
@@ -55,13 +60,30 @@ struct Setup {
     std::vector<Load>      loads;
     Material               material = {"PLA", 3500, 0.36f, 45, 1.24f};
     int                    targetElements = 15000;
+    Vector3                layers{0, 0, 0};   // which way the layers are stacked; zero = the same strength every way
+    float                  infill = 1;        // share of plastic inside the walls, 0..1
+    float                  walls = 1.2f;      // thickness of walls, floors and roofs, mm (only used with infill < 1)
 };
 
 // A place where the stress peaks.
 struct HotSpot {
     Vector3 at{0, 0, 0};
     float   stress = 0;     // MPa
+    float   layer = 0;      // pull between the layers, MPa (0 without layers)
+    float   safety = 0;     // the lower of the two safety factors here
+    bool    byLayers = false;  // ... and it is the layers that let go first
     int     load = -1;      // the load that causes most of it
+};
+
+// Triangles with the answer painted on their corners (3 per triangle).
+struct Skin {
+    std::vector<Triangle3> tris;
+    std::vector<int>       node;      // 8 nodes per corner (-1 = no element there)
+    std::vector<Vector3>   at;        // ... and where in that element, 0..1
+    std::vector<float>     stress;    // von Mises, MPa
+    std::vector<float>     layer;     // pull between the layers, MPa
+    std::vector<float>     use;       // share of the strength used up: 1 / safety factor
+    std::vector<Vector3>   disp;      // movement, mm
 };
 
 struct Result {
@@ -73,27 +95,33 @@ struct Result {
     Vector3 origin{0, 0, 0};
     int     elements = 0, iterations = 0;
     // answers for the load sizes last given to combine()
-    std::vector<float>   vertStress;  // von Mises per corner of `skin` (3 per triangle), MPa
-    std::vector<Vector3> vertDisp;    // movement of each corner of `skin`, mm
     float maxStress = 0;   // MPa
     float maxDisp   = 0;   // mm
-    float safety    = 0;   // yield / maxStress
+    float maxLayer  = 0;   // highest pull between the layers, MPa
+    float safety    = 0;   // the lowest safety factor anywhere, layers included
+    float mass      = 0;   // g, with the infill as it is
     Vector3 maxAt{0, 0, 0};           // where the highest stress is
     std::vector<HotSpot> spots;       // the highest peaks, worst first (at most 3, well apart)
 
-    std::vector<Triangle3> skin;      // the surface cut into small triangles, so peaks inside a big flat face show
+    Skin skin;             // the surface cut into small triangles, so peaks inside a big flat face show
+    std::vector<Vector3> reactions;   // what each support pushes back with, N
 
     // what combine() works from: the answer to each load on its own, at size 1
     struct Unit {
         std::vector<float> stress;    // 6 per node: xx yy zz xy yz zx
         std::vector<float> disp;      // 3 per node
+        std::vector<Vector3> react;   // per support, N
     };
     std::vector<Unit>    units;
     std::vector<Vector3> nodeAt;
     std::vector<char>    nodeHeld;
     std::vector<int>     nodeNext;    // 26 neighbours per node, -1 = none
-    std::vector<int>     surfNode;    // 8 nodes per corner of `skin` (-1 = no element there)
-    std::vector<Vector3> surfAt;      // ... and where in that element, 0..1
+    std::vector<int>     cellElem;    // element per grid cell, -1 = air
+    std::vector<int>     elemNode;    // 8 per element
+    std::vector<float>   tensor;      // 6 per node, all loads together
+    std::vector<float>   nodeStress, nodeDisp, nodeLayer;  // per node (movement: 3)
+    Vector3              layers{0, 0, 0};
+    float                layerYield = 0;  // what the bond between layers takes, MPa (0 = no layers)
     float                yield = 0;
 };
 
@@ -102,6 +130,27 @@ Result solve(const Setup& s, std::atomic<float>* progress = nullptr, std::atomic
 
 // Works the answers out again for other load sizes (one per load of the setup). Quick: no new solve.
 void combine(Result& r, const std::vector<float>& amounts);
+
+// Paints the answer on other triangles of the same part, such as one that is cut open.
+Skin paint(const Result& r, const std::vector<Triangle3>& tris);
+
+// The answer at one point of the surface (n = outward there). ok = false outside the part.
+struct Sample { bool ok = false; float stress = 0, layer = 0, safety = 0; Vector3 disp{0, 0, 0}; };
+Sample sampleAt(const Result& r, Vector3 p, Vector3 n);
+
+// The pull that works to separate layers stacked along d: straight pull and sliding, added up the way
+// von Mises does. Pressing the layers together does no harm. q = xx yy zz xy yz zx.
+float layerPull(const float* q, Vector3 d);
+// The safety factor if the layers were stacked along d and took layerYield.
+float safetyWithLayers(const Result& r, Vector3 d, float yield, float layerYield);
+// One load by itself: the highest stress and movement it makes.
+struct Alone { float stress = 0, disp = 0; };
+Alone loadAlone(const Result& r, int l, float amount);
+// How much of the part has a safety factor under each limit (rising), then over the last. Adds up to 1.
+std::vector<float> useShares(const Result& r, const std::vector<float>& limits);
+// How big load l may get, the others as they are, before the safety factor drops to `target`.
+// -1 = the other loads alone are already too much; 1e9 = as good as no limit.
+float mostAmount(const Result& r, const std::vector<float>& amounts, int l, float target);
 
 // The axis a twist on these faces turns about: the middle of a round face (hole, shaft), or straight
 // out of the middle of a flat one. radius = 0 for flat faces. False if the faces are neither.

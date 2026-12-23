@@ -8,6 +8,7 @@
 #include "App.h"
 #include "Desktop.h"
 #include "Demos.h"
+#include "AppFiles.h"
 #include "FileDialog.h"
 #include "Ui.h"
 #include "raymath.h"
@@ -107,7 +108,7 @@ void App::initLibrary(const std::string& given) {
     std::string root = given;
     if (root.empty()) {
         std::string docs = documentsFolder();
-        root = (docs.empty() ? std::string(GetApplicationDirectory()) : docs + "/") + "ParametricCAD";
+        root = docs.empty() ? files::path("Models") : docs + "/ParametricCAD";
     }
     std::filesystem::path p = std::filesystem::u8path(root);
     p.make_preferred();
@@ -1738,7 +1739,8 @@ void App::drawModal() {
     float by = r.y + r.height - 50;
     if (btn({r.x + 16, by, 134, 34}, "Other folder...", false))
         later([this] {
-            std::string path = saveFileDialog("ParametricCAD design", "pcad", m_saveName + ".pcad");
+            std::string path = saveFileDialog("ParametricCAD design", "pcad", files::suggest(
+                m_path.empty() ? m_lib.root() : std::filesystem::u8path(m_path).parent_path().u8string(), m_saveName + ".pcad"));
             if (path.empty()) return;
             if (!saveTo(path)) { m_modalError = m_message; return; }
             std::function<void()> then = m_afterSave;

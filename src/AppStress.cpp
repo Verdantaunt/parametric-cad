@@ -27,6 +27,7 @@ const Color kSlideTint = {40, 185, 200, 150};
 const Color kLoadTint  = {236, 140, 40, 160};
 const Color kForce     = {236, 120, 30, 255};
 constexpr int kMostHolds = 6, kMostLoads = 8;  // one number field per load: ids 971-978
+constexpr int kMostPoints = 8;
 
 void txt(const std::string& s, float x, float y, int size, Color c, Weight w = Weight::Regular) {
     ui::text(s, x, y + 1, size >= 16 ? size - 3 : size - 1, c, w);
@@ -41,12 +42,23 @@ Color verdictColor(float safety) {
 }
 bool has(const std::vector<int>& list, int v) { return std::find(list.begin(), list.end(), v) != list.end(); }
 
-void tintTris(const std::vector<Triangle3>& tris, const std::vector<int>& list, Color c, float up) {
+// `cut`: the section plane, when the part is cut open; what lies on its + side is left out.
+void tintTris(const std::vector<Triangle3>& tris, const std::vector<int>& list, Color c, float up, const Vector4* cut) {
     for (int k : list) {
         if (k < 0 || k >= (int)tris.size()) continue;
         const Triangle3& t = tris[k];
         auto lift = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(t.normal, up)); };
-        DrawTriangle3D(lift(t.a), lift(t.b), lift(t.c), c);
+        const Vector3 in[3] = {lift(t.a), lift(t.b), lift(t.c)};
+        if (!cut) { DrawTriangle3D(in[0], in[1], in[2], c); continue; }
+        Vector3 out[6];
+        int n = 0;
+        for (int i = 0; i < 3; i++) {
+            const Vector3 p = in[i], q = in[(i + 1) % 3];
+            const float dp = p.x * cut->x + p.y * cut->y + p.z * cut->z - cut->w, dq = q.x * cut->x + q.y * cut->y + q.z * cut->z - cut->w;
+            if (dp <= 0) out[n++] = p;
+            if ((dp <= 0) != (dq <= 0)) out[n++] = Vector3Lerp(p, q, dp / (dp - dq));
+        }
+        for (int i = 2; i < n; i++) DrawTriangle3D(out[0], out[i - 1], out[i], c);
     }
 }
 void arrow(Vector3 tail, Vector3 tip, float thick) {
@@ -124,6 +136,16 @@ void App::stressPick(int which, int item, int kind) {
 void App::stressClick() {
     if (m_stressHover < 0 || m_stressHover >= (int)m_build.tris.size()) return;
     const int tri = m_stressHover, body = bodyOfTri(m_build, tri);
+    if (m_stressPick == 3) {  // a point to read the answer at; a click on one that is there takes it away
+        auto& points = m_doc.stress.probes;
+        if (body != m_doc.stress.body) { message("The study looks at another body"); return; }
+        beginChange();
+        for (size_t i = 0; i < points.size(); i++)
+            if (Vector2Distance(ui::toScreen(points[i].p, m_orbit.camera()), GetMousePosition()) < 9) { points.erase(points.begin() + i); return; }
+        if ((int)points.size() >= kMostPoints) { message("8 points is the most: click one to take it away"); return; }
+        points.push_back({m_stressHoverAt, m_build.tris[tri].normal});
+        return;
+    }
     stressFindFaces();
     StressStudy next = m_doc.stress;
     study::Found found = m_stressFound;
@@ -131,6 +153,7 @@ void App::stressClick() {
         if (!next.holds.empty() || !next.loads.empty()) message("A stress study looks at one body: started over on this one (Ctrl+Z brings the old one back)");
         next.holds.clear();
         next.loads.clear();
+        next.probes.clear();
         found = {};
         m_stressItem = 0;
         next.body = body;
@@ -138,7 +161,7 @@ void App::stressClick() {
     const bool hold = m_stressPick == 1;
     int item = m_stressItem;
     const Triangle3& t = m_build.tris[tri];
-    const StressFace face = {Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3), t.normal};
+    StressFace face = {Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3), t.normal};
 
     // takes the clicked face out of one item; true if it was there
     auto takeOut = [&](std::vector<StressFace>& faces, std::vector<std::vector<int>>& tris) {
@@ -255,7 +278,7 @@ void App::drawStressPanel() {
 
     StressStudy& st = m_doc.stress;
     stressFindFaces();
-    if (m_stressPick && m_stressItem > (int)(m_stressPick == 1 ? st.holds.size() : st.loads.size())) m_stressPick = 0;  // undone meanwhile
+    if (m_stressPick && m_stressPick < 3 && m_stressItem > (int)(m_stressPick == 1 ? st.holds.size() : st.loads.size())) m_stressPick = 0;  // undone meanwhile
     size_t first, end;
     const bool there = stressBody(first, end);
     const bool picked = !st.holds.empty() && (!st.loads.empty() || st.weight);
@@ -265,8 +288,13 @@ void App::drawStressPanel() {
     std::string key;
     if (ready) {
         key = m_stressFoundKey + "/" + std::to_string(st.material) + "/" + std::to_string(st.detail) + (st.weight ? "w" : "");
+        char print[64];  // how it is printed
+        std::snprintf(print, sizeof print, "p%d/%.3f/%.3f", st.layers, st.infill, st.walls);
+        if (fea::materials()[st.material].layer > 0) key += print;
         for (const StressHold& h : st.holds) key += "h" + std::to_string(h.kind);
         for (const StressLoad& l : st.loads) key += "l" + std::to_string(l.kind) + (l.kind == 0 ? "d" + std::to_string(l.dir) : "");
+        for (const StressLoad& l : st.loads)
+            if (l.kind == 0 && l.dir == 8) { std::snprintf(print, sizeof print, "v%.4g,%.4g,%.4g", l.way.x, l.way.y, l.way.z); key += print; }
     }
     if (key != m_stressKey) {
         m_stressKey = key;
@@ -299,6 +327,7 @@ void App::drawStressPanel() {
     int hover = -1;
     if (m_stressPick && m_mode == Mode::Model && mouseInViewport()) {
         Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
+        const Vector4 plane = sectionPlane();
         float best = 1e30f;
         for (size_t b = 0; b < m_build.bodyIds.size() && b < m_build.bodyTris.size(); b++) {
             if (m_hiddenBodies.count(m_build.bodyIds[b])) continue;
@@ -306,7 +335,8 @@ void App::drawStressPanel() {
                 const Triangle3& t = m_build.tris[k];
                 RayCollision c = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
                 if (!c.hit) c = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
-                if (c.hit && c.distance < best) { best = c.distance; hover = (int)k; }
+                if (c.hit && m_section && c.point.x * plane.x + c.point.y * plane.y + c.point.z * plane.z > plane.w) continue;  // cut away
+                if (c.hit && c.distance < best) { best = c.distance; hover = (int)k; m_stressHoverAt = c.point; }
             }
         }
     }
@@ -321,9 +351,15 @@ void App::drawStressPanel() {
     // ---- layout ----
     const float w = 400, rowH = 28;
     const Rectangle cube = cubeRect();
-    const float x = floatRight() - w, y = cube.y + cube.height + 10;
-    const float rest = 38 + 30 + 30 + 34 + 30 + (solved ? 154 : 0);  // all but the rows of the lists
-    const int rows = (int)std::max<size_t>(1, st.holds.size()) + (int)std::max<size_t>(1, st.loads.size());
+    const bool plastic = fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].layer > 0;
+    const float rest = 38 + 30 + 30 + 32 + (plastic ? 32 : 0) + 34 + (solved ? 198 : 0);  // all but the rows of the lists
+    int rows = (int)std::max<size_t>(1, st.holds.size()) + (int)std::max<size_t>(1, st.loads.size());
+    for (const StressLoad& l : st.loads) rows += l.kind == 0 && l.dir == 8;  // its direction has a row of its own
+    float x = floatRight() - w, y = cube.y + cube.height + 10;
+    if (ui::screenH() - kStatusH - 8 - y < rest + std::min(rows, 4) * rowH + 18) {  // a low window: beside the view cube
+        x = cube.x - w - 10;
+        y = kToolbarH + 10;
+    }
     const float room = ui::screenH() - kStatusH - 8 - y;
     const int fit = std::clamp((int)((room - rest - (rows * rowH > room - rest ? 18 : 0)) / rowH), 2, rows);
     const Rectangle r = {x, y, w, rest + fit * rowH + (fit < rows ? 18 : 0)};
@@ -346,7 +382,7 @@ void App::drawStressPanel() {
     if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) { openStress(false); return; }
     Rectangle rep = {x + w - 110, y + 6, 76, 24};
     if (button(rep, "Report...", false, solved)) exportStressReport();
-    tip(1900, rep, "Stress report", "One page as PDF: what is held and what pushes,\nthe safety factor, the weakest spots and pictures.");
+    tip(1900, rep, "Stress report", "A PDF with pictures from all sides and cut open, the\nweakest spots close up, what every load does, and how\nother materials and print directions would do.");
 
     const float lx = x + 10;
     float ly = y + 38;
@@ -438,11 +474,36 @@ void App::drawStressPanel() {
             txt(study::num3(ld.amount), nf.x + 7, ly + 4, 15, col::text);
         }
         txt(study::unitName(ld.kind), lx + 230, ly + 4, 14, col::subtle);
-        Rectangle db = {x + w - 114, ly, 82, 24};
-        if (button(db, study::dirName(ld.kind, ld.dir), false, edit)) { next.loads[i].dir = (ld.dir + 1) % study::dirCount(ld.kind); changed = true; }
-        tip(1910, db, "Direction", ld.kind == 0 ? "Click for the next one: into the face, out of it,\ndown, up, or along X or Z."
-                                 : ld.kind == 1 ? "Click to switch: pressing in or sucking out." : "Click to switch. Seen from outside the face.");
+        Rectangle db = {x + w - 126, ly, 94, 24};
+        std::vector<std::string> ways;
+        for (int k = 0; k < study::dirCount(ld.kind); k++) ways.push_back(study::dirName(ld.kind, k));
+        if (edit) {
+            int dir = dropAt(("stress way " + std::to_string(i)).c_str(), db, ways, ld.dir);
+            if (dir != ld.dir) { next.loads[i].dir = dir; changed = true; }
+        } else txt(ways[ld.dir], db.x + 8, ly + 4, 14, col::text);
+        tip(1910, db, "Direction", ld.kind == 0 ? "Into the face, out of it, along X, Y or Z, or your own way."
+                                 : ld.kind == 1 ? "Pressing in or sucking out." : "Seen from outside the face.");
         if (removeButton()) { next.loads.erase(next.loads.begin() + i); changed = true; }
+        ly += rowH;
+        if (ld.kind != 0 || ld.dir != 8 || !visible()) continue;
+        txt("points along", lx + 16, ly + 4, 14, col::subtle);
+        float* part[3] = {&st.loads[i].way.x, &st.loads[i].way.y, &st.loads[i].way.z};
+        float* same[3] = {&next.loads[i].way.x, &next.loads[i].way.y, &next.loads[i].way.z};
+        for (int k = 0; k < 3 && !changed; k++) {
+            static const char* axis[] = {"X", "Y", "Z"};
+            Rectangle f = {lx + 122 + k * 88.0f, ly, 62, 24};
+            txt(axis[k], f.x - 14, ly + 4, 14, col::subtle);
+            if (edit) {
+                float v = *part[k];
+                if (numberField(2330 + i * 3 + k, f, v)) {
+                    if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                    m_dirty = true;
+                    *part[k] = *same[k] = std::clamp(v, -1e6f, 1e6f);
+                }
+                m_hasPendingExpr = false;
+            } else txt(study::num3(*part[k]), f.x + 7, ly + 4, 15, col::text);
+            tip(1919, f, "Own way", "Only how the three compare counts: 1, -1, 0 is\nhalfway between along +X and straight down.");
+        }
         ly += rowH;
     }
     if (fit < rows) {
@@ -453,13 +514,64 @@ void App::drawStressPanel() {
     // material and detail
     ly += 2;
     txt("Material", lx, ly + 3, 15, col::text);
-    for (int m = 0; m < (int)fea::materials().size(); m++)
-        if (button({lx + 66 + m * 52, ly, 50, 24}, fea::materials()[m].name, st.material == m, edit) && st.material != m) { next.material = m; changed = true; }
-    static const char* detail[] = {"Coarse", "Normal", "Fine"};
-    Rectangle dr = {x + w - 90, ly, 82, 24};
-    if (button(dr, detail[st.detail], false, edit)) { next.detail = (st.detail + 1) % 3; changed = true; }
-    tip(1911, dr, "Detail", "Smaller cubes are more exact but slower.\nClick for the next one: coarse, normal, fine.");
+    {
+        std::vector<int> order;  // printed plastics first, then metals
+        std::vector<std::string> names;
+        for (int metal = 0; metal < 2; metal++)
+            for (int m = 0; m < (int)fea::materials().size(); m++)
+                if ((fea::materials()[m].layer <= 0) == (metal == 1)) { order.push_back(m); names.push_back(fea::materials()[m].name); }
+        Rectangle mr = {lx + 66, ly, 130, 24};
+        const int now = (int)(std::find(order.begin(), order.end(), st.material) - order.begin());
+        if (edit) {
+            int m = order[dropAt("stress material", mr, names, now)];
+            if (m != st.material) { next.material = m; changed = true; }
+        } else txt(fea::materials()[st.material].name, mr.x + 8, ly + 3, 15, col::text);
+        const fea::Material& mt = fea::materials()[st.material];
+        char about[160];
+        std::snprintf(about, sizeof about, "Gives way at %.0f MPa, stiffness %.0f MPa.", mt.yield, mt.E);
+        std::string more = about;
+        if (mt.layer > 0) { std::snprintf(about, sizeof about, "\nThe bond between layers takes about %.0f%% of that.", mt.layer * 100); more += about; }
+        tip(1920, mr, mt.name, more.c_str());
+        Rectangle dr = {x + w - 138, ly, 130, 24};
+        if (edit) {
+            int d = dropAt("stress detail", dr, {"Coarse cubes", "Normal cubes", "Fine cubes"}, st.detail);
+            if (d != st.detail) { next.detail = d; changed = true; }
+        }
+        tip(1911, dr, "Detail", "Smaller cubes are more exact but slower.");
+    }
     ly += 32;
+    if (plastic) {  // how it is printed
+        txt("Print", lx, ly + 3, 15, col::text);
+        Rectangle lr = {lx + 66, ly, 130, 24};
+        if (edit) {
+            int l = dropAt("stress layers", lr, {"Layers: ignore", "Layers along Y", "Layers along X", "Layers along Z"}, st.layers);
+            if (l != st.layers) { next.layers = l; changed = true; }
+        }
+        tip(1921, lr, "Layers", "Which way the layers are stacked on the printer.\nParts come apart between the layers first.\nY is up in the design.");
+        auto field = [&](int id, float fx, float fw, float& mine, float& copy, float lo, float hi) {
+            Rectangle f = {fx, ly, fw, 24};
+            if (edit && !changed) {
+                float v = mine;
+                if (numberField(id, f, v)) {
+                    if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                    m_dirty = true;
+                    mine = copy = std::clamp(v, lo, hi);
+                }
+                m_hasPendingExpr = false;
+            } else txt(study::num3(mine), fx + 7, ly + 4, 15, col::text);
+            return f;
+        };
+        float fx = lx + 204;
+        txt("Infill", fx, ly + 4, 14, col::subtle);
+        Rectangle f1 = field(979, fx + 32, 40, st.infill, next.infill, 0, 100);
+        txt("%", fx + 75, ly + 4, 14, col::subtle);
+        tip(1922, f1, "Infill", "How much plastic there is inside, in %.\n100 is solid. The same number as in your slicer.");
+        txt("Wall", fx + 94, ly + 4, 14, col::subtle);
+        Rectangle f2 = field(980, fx + 120, 40, st.walls, next.walls, 0, 1000);
+        txt("mm", fx + 163, ly + 4, 14, col::subtle);
+        tip(1923, f2, "Wall thickness", "Walls, floors and roofs. 3 walls with a 0.4 mm\nnozzle are about 1.2 mm. Only counts under 100% infill.");
+        ly += 32;
+    }
 
     if (changed) {
         if (next.holds.size() < st.holds.size() || next.loads.size() < st.loads.size()) { m_stressPick = 0; m_focusField = -1; }
@@ -470,7 +582,7 @@ void App::drawStressPanel() {
 
     // status line: what to do now, how far it is, or which view
     if (m_stressPick) {
-        txt(m_stressPick == 1 ? "Click the faces that are held.  Esc: done" : "Click the faces it works on.  Esc: done", lx, ly + 4, 14, col::text);
+        txt(m_stressPick == 3 ? "Click points on the part, or a point to remove it.  Esc: done" : m_stressPick == 1 ? "Click the faces that are held.  Esc: done" : "Click the faces it works on.  Esc: done", lx, ly + 4, 14, col::text);
     } else if (m_stressJob) {
         float pr = std::clamp(m_stressJob->progress.load(), 0.0f, 1.0f);
         DrawRectangleRec({lx, ly + 2, w - 90, 8}, col::border);
@@ -486,18 +598,19 @@ void App::drawStressPanel() {
     } else if (!m_stressNote.empty()) {
         txt(m_stressNote, lx, ly + 4, 13, col::error);
     } else if (solved) {
-        static const char* views[] = {"Setup", "Stress", "Safety"};
+        static const char* views[] = {"Setup", "Stress", "Safety", "Movement", "Layers"};
         static const char* viewTip[] = {"What is held (blue) and what pushes (orange).", "Blue: relaxed. Red: the highest stress in the part.",
-                                        "Red: breaks. Yellow: 2 times stronger than needed.\nGreen and blue: plenty."};
-        for (int k = 0; k < 3; k++) {
-            Rectangle b = {lx + k * 66, ly, 64, 24};
-            if (button(b, views[k], m_stressView == k)) m_stressView = k;
-            tip(1912 + k, b, views[k], viewTip[k]);
+                                        "Red: breaks. Yellow: 2 times stronger than needed.\nGreen and blue: plenty. Counts the layers too.",
+                                        "How far each place moves.", "The pull that works to separate the layers."};
+        static const float wide[] = {68, 68, 68, 90, 74};
+        float vx = lx;
+        for (int k = 0; k < 5; k++) {
+            Rectangle b = {vx, ly, wide[k], 24};
+            if (button(b, views[k], m_stressView == k, k < 4 || R.layerYield > 0)) m_stressView = k;
+            tip(k < 3 ? 1912 + k : 1921 + k, b, views[k], k == 4 && R.layerYield <= 0 ? "The layers are not counted now: choose which way\nthey are stacked, beside Print." : viewTip[k]);
+            vx += wide[k] + 3;
         }
-        Rectangle b = {lx + 206, ly, 96, 24};
-        if (button(b, "Bent shape", m_stressDeform, m_stressView > 0)) m_stressDeform = !m_stressDeform;
-        tip(1915, b, "Bent shape", "How the part bends, exaggerated so you can see it.");
-        if (m_stressDeform && m_stressView > 0) txt(study::num3(stressBend()) + "x", lx + 308, ly + 4, 14, col::subtle);
+        if (m_stressView == 4 && R.layerYield <= 0) m_stressView = 1;
     }
     ly += 32;
 
@@ -505,15 +618,45 @@ void App::drawStressPanel() {
         const fea::Material& mat = fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)];
         const float cx = x + 116;
         DrawLine((int)x + 1, (int)ly - 2, (int)(x + w - 1), (int)ly - 2, col::ribbonLine);
-        ly += 4;
+        // how to look at it
+        ly += 6;
+        Rectangle tb = {lx, ly, 92, 24};
+        if (button(tb, "Bent shape", m_stressDeform, m_stressView > 0)) m_stressDeform = !m_stressDeform;
+        char bigger[96];
+        std::snprintf(bigger, sizeof bigger, "How the part bends, drawn %s times bigger than it is.", study::num3(stressBend()).c_str());
+        tip(1915, tb, "Bent shape", bigger);
+        tb = {lx + 95, ly, 64, 24};
+        if (button(tb, m_stressPlay ? "Stop" : "Play", m_stressPlay, m_stressView > 0)) {
+            m_stressPlay = !m_stressPlay;
+            if (m_stressPlay) m_stressDeform = true;
+        }
+        tip(1926, tb, "Play", "Bends the part back and forth, so you see what the loads do.");
+        tb = {lx + 162, ly, 84, 24};
+        if (button(tb, "Cut open", m_section, m_stressView > 0)) {
+            m_section = !m_section;
+            if (m_section && !R.spots.empty()) {  // through the weakest spot
+                const Vector3 at = R.spots[0].at;
+                m_sectionOffset = m_sectionAxis == 0 ? at.x : m_sectionAxis == 1 ? at.y : at.z;
+            }
+        }
+        tip(1927, tb, "Cut open", "Look inside, through the weakest spot.\nMove the cut with the bar at the bottom.");
+        tb = {lx + 249, ly, 128, 24};
+        if (button(tb, m_stressPick == 3 ? "Done" : "+ Point", m_stressPick == 3, edit)) {
+            if (m_stressPick == 3) m_stressPick = 0;
+            else { stressPick(3, 0); if (m_stressView == 0) m_stressView = 1; }
+        }
+        tip(1928, tb, "Point", "Click places on the part to read the answer there.\nThe points are saved and come in the report.");
+        ly += 30;
         Color sfc = verdictColor(R.safety);
         txt("Safety factor", lx, ly + 3, 15, col::text);
         ui::text(study::factorText(R.safety), cx, ly - 1, 22, sfc, Weight::Bold);
         txt(study::verdict(R.safety), cx + 62, ly + 3, 15, sfc, Weight::Bold);
+
         ly += 28;
         txt("Weakest spot", lx, ly + 3, 15, col::text);
         if (!R.spots.empty()) {
-            std::string where = study::num3(R.maxStress) + " MPa";
+            const fea::HotSpot& worst = R.spots[0];
+            std::string where = worst.byLayers ? study::num3(worst.layer) + " MPa on the layers" : study::num3(worst.stress) + " MPa";
             if (R.units.size() > 1) where += ", from " + study::solvedName(st, R.spots[0].load);
             txt(where, cx, ly + 3, 15, col::text);
             for (int k = 0; k < (int)R.spots.size(); k++) {
@@ -525,7 +668,25 @@ void App::drawStressPanel() {
         ly += 26;
         txt("Movement", lx, ly + 1, 15, col::text);
         txt(study::num3(R.maxDisp) + " mm at most", cx, ly + 1, 15, col::text);
+        std::string grams = study::num3(R.mass) + " g";
+        txt(grams, x + w - 8 - ui::textWidth(grams, 14), ly + 1, 15, col::subtle);
         ly += 24;
+        if (!st.loads.empty()) {  // worked out once per answer, not every frame
+            m_stressMostOf = std::clamp(m_stressMostOf, 0, (int)st.loads.size() - 1);
+            std::string k = m_stressResultKey + "/" + std::to_string(m_stressMostOf);
+            for (float v : m_stressAmounts) { k += "/"; k += std::to_string(v); }
+            if (k != m_stressMostKey) {
+                m_stressMostKey = k;
+                m_stressMost = study::mostText(st, R, m_stressMostOf, 2) + ", gives way at " + study::mostText(st, R, m_stressMostOf, 1);
+            }
+            txt("Can take", lx, ly + 1, 15, col::text);
+            Rectangle lb = {cx - 4, ly - 1, 84, 22};
+            if (st.loads.size() == 1) txt(study::loadName(st, 0), cx, ly + 1, 15, col::text);
+            else if (button(lb, study::loadName(st, m_stressMostOf).c_str(), false, true)) m_stressMostOf = (m_stressMostOf + 1) % (int)st.loads.size();
+            txt(m_stressMost, cx + 86, ly + 1, 15, col::text);
+            tip(1929, {lx, ly, w - 20, 22}, "Can take", "How big this load may get while the others stay:\nfirst with a safety factor of 2, then the most.\nClick the name for the next load.");
+        }
+        ly += 26;
         // colour scale
         Rectangle bar = {lx, ly, w - 20, 12};
         const bool factor = m_stressView == 2;
@@ -543,14 +704,16 @@ void App::drawStressPanel() {
             for (int v : {1, 2, 3, 5}) tick(v / topSf, std::to_string(v), 1);
             tick(1, "8 and up", 2);
         } else {
-            if (mat.yield < R.maxStress) DrawRectangle((int)(bar.x + bar.width * mat.yield / R.maxStress) - 1, (int)bar.y - 3, 2, (int)bar.height + 6, col::text);
+            if (m_stressView == 1 && mat.yield < R.maxStress) DrawRectangle((int)(bar.x + bar.width * mat.yield / R.maxStress) - 1, (int)bar.y - 3, 2, (int)bar.height + 6, col::text);
             tick(0, "0", 0);
-            std::string mid = std::string(mat.name) + " gives way at " + num(mat.yield, 0);
-            tick(0.5f, mid, 1);
-            tick(1, study::num3(R.maxStress) + " MPa", 2);
+            if (m_stressView == 3) tick(1, study::num3(R.maxDisp) + " mm", 2);
+            else {
+                tick(0.5f, m_stressView == 4 ? "The layers let go at " + num(R.layerYield, 0) : std::string(mat.name) + " gives way at " + num(mat.yield, 0), 1);
+                tick(1, study::num3(m_stressView == 4 ? R.maxLayer : R.maxStress) + " MPa", 2);
+            }
         }
         ly += 34;
-        txt("Estimate from " + std::to_string(R.elements) + " cubes of " + study::num3(R.h) + " mm. Prints are weaker across layers.", lx, ly, 13, col::subtle);
+        txt("Estimate from " + std::to_string(R.elements) + " cubes of " + study::num3(R.h) + " mm. Aim for a safety factor of 2 or more.", lx, ly, 13, col::subtle);
     }
     drawStressLabels();
 }
@@ -559,6 +722,7 @@ void App::drawStressPanel() {
 void App::drawStressLabels() {
     const StressStudy& st = m_doc.stress;
     if (m_hiddenBodies.count(st.body) || m_mode != Mode::Model) return;
+    const Vector4 plane = sectionPlane();
     auto label = [&](Vector2 sp, const std::string& a, Color edge, Vector2 off) {
         if (sp.x < kViewLeft || sp.y < kToolbarH || sp.x > ui::screenW() || sp.y > ui::screenH() - kStatusH) return;
         float tw = ui::textWidth(a, 12, Weight::Bold) + 12;
@@ -569,19 +733,31 @@ void App::drawStressLabels() {
         DrawRectangleLinesEx(lr, 1.0f, edge);
         txt(a, lr.x + 6, lr.y + 2, 13, col::text, Weight::Bold);
     };
+    if (stressSolved() && m_stressView > 0 && !m_stressDeform)
+        for (size_t i = 0; i < st.probes.size(); i++) {
+            const StressFace& f = st.probes[i];
+            const fea::Sample q = fea::sampleAt(m_stressResult, f.p, f.n);
+            const Vector2 sp = ui::toScreen(f.p, m_orbit.camera());
+            if (CheckCollisionPointRec(sp, m_stressRect) || (m_section && f.p.x * plane.x + f.p.y * plane.y + f.p.z * plane.z > plane.w + 0.01f)) continue;
+            if (!q.ok || !stressSees(f.p, Vector3Normalize(Vector3Subtract(m_orbit.camera().position, f.p)))) continue;
+            DrawCircleV(sp, 4, col::text);
+            const std::string what = m_stressView == 2 ? "safety " + study::factorText(q.safety) : m_stressView == 3 ? study::num3(Vector3Length(q.disp)) + " mm"
+                                   : study::num3(m_stressView == 4 ? q.layer : q.stress) + " MPa";
+            label(sp, std::string(1, (char)('A' + i)) + ":  " + what, col::border, {12, -28});
+        }
     if (stressShown()) {
         if (m_stressDeform) return;  // the spots move with the bent shape
         for (int k = (int)m_stressResult.spots.size() - 1; k >= 0; k--) {
             const fea::HotSpot& s = m_stressResult.spots[k];
             if (s.stress <= 0) continue;
-            float sf = m_stressResult.yield / s.stress;
+            float sf = s.safety;
             Vector2 sp = ui::toScreen(s.at, m_orbit.camera());
             // round the back of the part from here: say so, or the ring seems to mark what is in front of it
             const bool seen = stressSees(s.at, Vector3Normalize(Vector3Subtract(m_orbit.camera().position, s.at)));
             DrawCircleLinesV(sp, k ? 5.0f : 8.0f, seen ? WHITE : Fade(WHITE, 0.4f));
             if (seen) DrawCircleLinesV(sp, k ? 6.0f : 9.0f, BLACK);
             std::string t = k ? std::to_string(k + 1) + ":  " + study::num3(s.stress) + " MPa"
-                              : "Weakest spot:  " + study::num3(s.stress) + " MPa, safety " + study::factorText(sf);
+                              : "Weakest spot:  " + study::num3(s.byLayers ? s.layer : s.stress) + (s.byLayers ? " MPa on the layers, safety " : " MPa, safety ") + study::factorText(sf);
             if (!seen) t += k ? "  (behind)" : "  (behind, press 1 in the panel)";
             label(sp, t, k ? col::border : verdictColor(sf), {14, k ? 12.0f : -36.0f});
         }
@@ -606,46 +782,69 @@ float App::stressBend() const {
     return m_stressResult.maxDisp > 0 ? 0.08f * Vector3Distance(lo, hi) / m_stressResult.maxDisp : 1;
 }
 
+// The body cut open at the section plane, with the answer painted on the cut as well.
+const fea::Skin& App::stressCutSkin() const {
+    const Vector4 pl = sectionPlane();
+    char key[96];
+    std::snprintf(key, sizeof key, "%d/%.4f/%.3f,%.3f,%.3f", m_buildCount, pl.w, pl.x, pl.y, pl.z);
+    std::string now = key + m_stressResultKey;
+    for (float v : m_stressAmounts) { std::snprintf(key, sizeof key, "/%.6g", v); now += key; }
+    if (now == m_stressCutKey) return m_stressCut;
+    m_stressCutKey = now;
+    std::set<int> others;
+    for (int b : m_build.bodyIds) if (b != m_doc.stress.body) others.insert(b);
+    // keeps the side below the plane: "dir" points at what stays
+    const Vector3 dir = {-pl.x, -pl.y, -pl.z}, u = Vector3Normalize(Vector3Perpendicular(dir));
+    SectionCut cut = sectionCut(m_build, others, Vector3Scale(dir, -pl.w), u, Vector3CrossProduct(u, dir), dir);
+    m_stressCut = fea::paint(m_stressResult, cut.tris);
+    return m_stressCut;
+}
+
 void App::drawStressOverlay() const {
+    const Vector4 plane = sectionPlane();
+    const Vector4* cut = m_section ? &plane : nullptr;
     if (!m_stressOpen || m_build.empty || m_hiddenBodies.count(m_doc.stress.body)) return;
     const StressStudy& st = m_doc.stress;
     if (stressShown()) {
         const fea::Result& R = m_stressResult;
         const Vector3 cam = m_orbit.camera().position;
-        const float bend = m_stressDeform ? stressBend() : 0;
+        const float bend = !m_stressDeform ? 0 : stressBend() * (m_stressPlay && !m_stressPaper ? 0.5f - 0.5f * (float)std::cos(GetTime() * 2.4) : 1.0f);
         rlDrawRenderBatchActive();
         rlBegin(RL_TRIANGLES);
-        for (size_t t = 0; t < R.skin.size() && t * 3 + 2 < R.vertStress.size(); t++) {
-            const Triangle3& tr = R.skin[t];
+        const fea::Skin& skin = m_section ? stressCutSkin() : R.skin;
+        for (size_t t = 0; t < skin.tris.size() && t * 3 + 2 < skin.stress.size(); t++) {
+            const Triangle3& tr = skin.tris[t];
             Vector3 p[3] = {tr.a, tr.b, tr.c};
             Vector3 n = tr.normal;
             if (bend > 0) {
-                for (int c = 0; c < 3; c++) p[c] = Vector3Add(p[c], Vector3Scale(R.vertDisp[t * 3 + c], bend));
+                for (int c = 0; c < 3; c++) p[c] = Vector3Add(p[c], Vector3Scale(skin.disp[t * 3 + c], bend));
                 Vector3 nn = Vector3CrossProduct(Vector3Subtract(p[1], p[0]), Vector3Subtract(p[2], p[0]));
                 if (Vector3Length(nn) > 1e-12f) n = Vector3Normalize(nn);
             }
             Vector3 mid = Vector3Scale(Vector3Add(p[0], Vector3Add(p[1], p[2])), 1.0f / 3);
             float light = 0.55f + 0.45f * std::fabs(Vector3DotProduct(n, Vector3Normalize(Vector3Subtract(cam, mid))));
             for (int c = 0; c < 3; c++) {
-                float v = R.vertStress[t * 3 + c];
-                Color col = m_stressView == 2 ? fea::safetyColor(v > 0 ? R.yield / v : 999) : fea::stressColor(v, R.maxStress);
+                const size_t k = t * 3 + c;
+                Color col = m_stressView == 2 ? fea::safetyColor(skin.use[k] > 0 ? 1 / skin.use[k] : 999)
+                          : m_stressView == 3 ? fea::stressColor(Vector3Length(skin.disp[k]), R.maxDisp)
+                          : m_stressView == 4 ? fea::stressColor(skin.layer[k], R.maxLayer) : fea::stressColor(skin.stress[k], R.maxStress);
                 Vector3 q = bend > 0 ? p[c] : Vector3Add(p[c], Vector3Scale(tr.normal, 0.02f));
                 rlColor4ub((unsigned char)(col.r * light), (unsigned char)(col.g * light), (unsigned char)(col.b * light), 255);
                 rlVertex3f(q.x, q.y, q.z);
             }
         }
         rlEnd();
-        if (!m_stressDeform) drawStressLoads();
+        if (!m_stressDeform && !m_section) drawStressLoads();  // (cut open they could hang in the air)
     } else if (m_stressFound.holds.size() == st.holds.size() && m_stressFound.loads.size() == st.loads.size()) {
         rlDrawRenderBatchActive();
         for (size_t i = 0; i < st.holds.size(); i++)
-            for (const auto& f : m_stressFound.holds[i]) tintTris(m_build.tris, f, st.holds[i].kind ? kSlideTint : kFixedTint, 0.03f);
+            for (const auto& f : m_stressFound.holds[i]) tintTris(m_build.tris, f, st.holds[i].kind ? kSlideTint : kFixedTint, 0.03f, cut);
         for (const auto& l : m_stressFound.loads)
-            for (const auto& f : l) tintTris(m_build.tris, f, kLoadTint, 0.03f);
-        drawStressLoads();
+            for (const auto& f : l) tintTris(m_build.tris, f, kLoadTint, 0.03f, cut);
+        if (!m_section) drawStressLoads();
     }
-    if (m_stressHover >= 0 && m_stressPick && !m_stressPaper)  // the whole face that a click would pick
-        tintTris(m_build.tris, m_stressHoverFace, m_stressPick == 1 ? Color{60, 120, 235, 90} : Color{236, 140, 40, 90}, 0.04f);
+    if (m_stressHover >= 0 && m_stressPick && m_stressPick < 3 && !m_stressPaper)  // the whole face that a click would pick
+        tintTris(m_build.tris, m_stressHoverFace, m_stressPick == 1 ? Color{60, 120, 235, 90} : Color{236, 140, 40, 90}, 0.04f, cut);
 }
 
 // Arrows: one per face for a force, many small ones for a pressure, one round the axis for a twist.
@@ -687,7 +886,7 @@ void App::drawStressLoads() const {
             const std::vector<int>& face = m_stressFound.loads[i][f];
             if (face.empty()) continue;
             if (l.kind == 0) {
-                Vector3 dir = study::forceDir(m_build.tris, all, l.dir);
+                Vector3 dir = study::forceDir(m_build.tris, all, l);
                 if (Vector3Length(dir) < 0.5f) continue;
                 // from the middle of a flat face; the middle of a hole is empty, so from its wall there
                 Vector3 c = study::faceMiddle(m_build.tris, face), n = l.faces[f].n;
@@ -762,8 +961,8 @@ void App::stressShowSpot(int spot) {
 // ---------------------------------------------------------------------------
 // The report
 // ---------------------------------------------------------------------------
-// The studied body on white, whole and alone: 0 with its faces and loads, 1 the colour map.
-study::Picture App::stressPicture(int w, int h, int view) {
+// The studied body on white and alone, as asked for (StressShot).
+study::Picture App::stressPicture(int w, int h, const StressShot& shot) {
     study::Picture pic;
     size_t first, end;
     if (!stressBody(first, end)) return pic;
@@ -776,16 +975,39 @@ study::Picture App::stressPicture(int w, int h, int view) {
     const OrbitCamera orbit = m_orbit;
     const std::set<int> hidden = m_hiddenBodies, picked = m_selBodies;
     const int oldView = m_stressView, oldHover = m_hoverBody;
+    const int cutAxis = m_sectionAxis;
+    const bool cutFlip = m_sectionFlip;
+    const float cutAt = m_sectionOffset;
     bool* off[] = {&m_stressDeform, &m_section, &m_xray, &m_overhang, &m_thin, &m_interference, &m_explodeOn};
     std::vector<bool> was;
     for (bool* b : off) { was.push_back(*b); *b = false; }
-    m_stressView = view;
+    m_stressView = shot.view;
+    m_stressDeform = shot.bent;
+    if (shot.cut >= 0) {
+        m_section = true;
+        m_sectionAxis = shot.cut;
+        m_sectionFlip = shot.cutFlip;
+        m_sectionOffset = shot.cutAt;
+    }
     m_stressPaper = true;
     m_selBodies.clear();
     m_hoverBody = -1;
     m_hiddenBodies.clear();
     for (int b : m_build.bodyIds) if (b != m_doc.stress.body) m_hiddenBodies.insert(b);
-    m_orbit.setView(Vector3Scale(Vector3Add(lo, hi), 0.5f), orbit.yaw(), orbit.pitch(), Vector3Distance(lo, hi) * 0.52f / std::sin(22.5f * DEG2RAD));
+    // the ball round the part fits the picture; closer when it is the part itself that fits
+    m_orbit.setView(Vector3Scale(Vector3Add(lo, hi), 0.5f), shot.yaw, shot.pitch, Vector3Distance(lo, hi) * 0.52f / std::sin(22.5f * DEG2RAD));
+    if (shot.close > 0) m_orbit.setView(shot.at, shot.yaw, shot.pitch, m_orbit.distance() * shot.close);
+    else {
+        float reach = 0;
+        const Camera3D far = m_orbit.camera();
+        for (size_t k = first; k < end; k++)
+            for (Vector3 p : {m_build.tris[k].a, m_build.tris[k].b, m_build.tris[k].c}) {
+                Vector2 q = GetWorldToScreenEx(p, far, w, h);
+                reach = std::max(reach, std::max(std::fabs(q.x / w - 0.5f), std::fabs(q.y / h - 0.5f)) * 2);
+            }
+        // room for the arrows of the loads round it
+        if (reach > 0) m_orbit.setView(Vector3Scale(Vector3Add(lo, hi), 0.5f), shot.yaw, shot.pitch, m_orbit.distance() * std::min(1.0f, reach / 0.74f));
+    }
 
     const Camera3D cam = m_orbit.camera();
     BeginTextureMode(rt);
@@ -807,7 +1029,7 @@ study::Picture App::stressPicture(int w, int h, int view) {
         pic.rgb.assign(d, d + (size_t)w * h * 3);
         UnloadImage(img);
     }
-    if (view == 1)
+    if (shot.marks)
         for (const fea::HotSpot& s : m_stressResult.spots) {
             Vector2 p = GetWorldToScreenEx(s.at, cam, w, h);
             bool seen = stressSees(s.at, Vector3Normalize(Vector3Subtract(cam.position, s.at)));
@@ -815,6 +1037,9 @@ study::Picture App::stressPicture(int w, int h, int view) {
         }
 
     for (size_t i = 0; i < was.size(); i++) *off[i] = was[i];
+    m_sectionAxis = cutAxis;
+    m_sectionFlip = cutFlip;
+    m_sectionOffset = cutAt;
     m_orbit = orbit;
     m_hiddenBodies = hidden;
     m_selBodies = picked;
@@ -833,16 +1058,78 @@ std::string App::writeStressReport(const std::string& path) {
     char date[32] = "";
     if (std::tm* t = std::localtime(&now)) std::strftime(date, sizeof date, "%Y-%m-%d", t);
     r.date = date;
-    // turn to where the weakest spot shows, for both pictures
+    // turn to where each of the weakest spots shows
+    const fea::Result& R = m_stressResult;
     const OrbitCamera orbit = m_orbit;
     const int view = m_stressView;
     const bool bent = m_stressDeform;
-    stressShowSpot(0);
-    r.setup = stressPicture(1200, 900, 0);
-    r.stress = stressPicture(1200, 900, 1);
+    std::vector<std::pair<float, float>> spotFrom;
+    for (int k = 0; k < (int)R.spots.size(); k++) {
+        m_orbit = orbit;
+        stressShowSpot(k);
+        spotFrom.push_back({m_orbit.yaw(), m_orbit.pitch()});
+    }
     m_orbit = orbit;
     m_stressView = view;
     m_stressDeform = bent;
+    StressShot main;
+    main.view = 1;
+    main.yaw = spotFrom.empty() ? orbit.yaw() : spotFrom[0].first;
+    main.pitch = spotFrom.empty() ? orbit.pitch() : spotFrom[0].second;
+    StressShot shot = main;
+    shot.marks = true;
+    r.stress = stressPicture(1600, 960, shot);
+    shot = main;
+    shot.view = 0;
+    const int w = 960, h = 760;
+    r.setup = stressPicture(w, h, shot);
+    shot.yaw += 180;
+    r.setupBack = stressPicture(w, h, shot);
+    const struct { const char* name; float yaw, pitch; } sides[] = {
+        {"From the front, right", 40, 25}, {"From the back, right", 140, 25}, {"From the back, left", 220, 25}, {"From below, front left", 320, -30}};
+    for (const auto& q : sides) {
+        shot = main;
+        shot.yaw = q.yaw;
+        shot.pitch = q.pitch;
+        r.sides.push_back({q.name, stressPicture(w, h, shot)});
+    }
+    shot = main;
+    shot.view = 2;
+    r.safety = stressPicture(w, h, shot);
+    if (R.layerYield > 0) { shot.view = 4; r.layers = stressPicture(w, h, shot); }
+    shot.view = 3;
+    r.move = stressPicture(w, h, shot);
+    shot.view = 1;
+    shot.bent = true;
+    r.bent = stressPicture(w, h, shot);
+    r.bend = stressBend();
+    if (!R.spots.empty()) {
+        const Vector3 at = R.spots[0].at;
+        const float along[3] = {at.x, at.y, at.z};
+        const char* names[3] = {"Cut across X at %.1f mm", "Cut level, at a height of %.1f mm", "Cut across Z at %.1f mm"};
+        const Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
+        const float from[3] = {lo.x, lo.y, lo.z}, to[3] = {hi.x, hi.y, hi.z};
+        for (int k = 0; k < 3; k++) {
+            shot = main;
+            shot.cut = k;
+            // just inside the surface when the spot is on it, or there would be nothing to see
+            const float edge = std::min(R.h * 0.5f, (to[k] - from[k]) * 0.2f);
+            shot.cutAt = std::clamp(along[k], from[k] + edge, to[k] - edge);
+            shot.yaw = k == 0 ? 60.0f : 30.0f;  // looks at the cut
+            shot.pitch = k == 1 ? 50.0f : 20.0f;
+            char name[64];
+            std::snprintf(name, sizeof name, names[k], shot.cutAt);
+            r.cuts.push_back({name, stressPicture(w, 600, shot)});
+        }
+    }
+    for (size_t k = 0; k < R.spots.size(); k++) {
+        shot = main;
+        shot.yaw = spotFrom[k].first;
+        shot.pitch = spotFrom[k].second;
+        shot.at = R.spots[k].at;
+        shot.close = 0.38f;
+        r.spots.push_back(stressPicture(w, h, shot));
+    }
     std::string pdf, err = study::reportPdf(r, m_doc.stress, m_stressResult, pdf);
     if (!err.empty()) return err;
     return lib::writeFile(path, pdf) ? "" : "Could not write " + path;
@@ -852,7 +1139,7 @@ std::string App::writeStressReport(const std::string& path) {
 void App::exportStressReport() {
     if (m_stressReportPending.empty()) {
         if (missingSteps([this] { exportStressReport(); })) return;
-        m_stressReportPending = saveFileDialog("PDF report", "pdf", designName() + " stress.pdf");
+        m_stressReportPending = askExportFile("PDF report", "pdf", designName() + " stress.pdf");
         return;
     }
     std::string path = m_stressReportPending;

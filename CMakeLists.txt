@@ -98,6 +98,7 @@ add_executable(ParametricCAD
     src/ImageTrace.cpp
     src/GifWriter.cpp
     src/FileDialog.cpp
+    src/AppFiles.cpp
     src/Ui.cpp
     src/UiIcons.cpp
     src/IconData.cpp

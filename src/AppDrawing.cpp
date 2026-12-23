@@ -122,7 +122,7 @@ void App::exportDrawing(bool pdf, const std::string& given) {
     dwgCancel();
     updateDrawingViews();
     std::string name = drawingFileTitle() + (pdf ? ".pdf" : ".dxf");
-    std::string path = given.empty() ? saveFileDialog(pdf ? "PDF drawing" : "DXF drawing", pdf ? "pdf" : "dxf", name) : given;
+    std::string path = given.empty() ? askExportFile(pdf ? "PDF drawing" : "DXF drawing", pdf ? "pdf" : "dxf", name) : given;
     if (path.empty()) return;
     dwg::Scene sc = dwg::makeScene(m_doc, m_dwgModel, drawingFileTitle());
     std::string err = pdf ? dwg::writePdf(path, sc) : dwg::writeDxf(path, sc);
