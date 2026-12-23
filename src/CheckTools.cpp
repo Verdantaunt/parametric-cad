@@ -390,6 +390,32 @@ void threads() {
     all = all && problems(r).empty() && winding(r, {mid.x, mid.z}, c8, 1.25, 1.5, 14) == 1;
     report(all, "hole-thread-through", std::to_string(got) + " mm3 (a little over " + std::to_string(want) + ") " + problems(r));
 
+    // the Thread tool: winds right into a face and out of it, and a file from before that was so keeps its left one
+    std::string hands;
+    for (int way = 0; way < 3; way++) {
+        Document d;
+        block(d, {-30, -20}, 60, 40, 16);
+        Feature base = *doc.find(h->sketchId);
+        base.id = d.nextId++; base.attachFeature = -1; base.shapes.resize(1); base.shapes[0].pos = {10, 5}; base.shapes[0].exprs.clear();
+        if (way == 1) { base.plane = topPlane(); base.planeName = "Top"; }
+        d.features.push_back(base);
+        Feature nut;
+        nut.id = d.nextId++; nut.type = FeatureType::Thread; nut.name = "Thread1"; nut.sketchId = base.id; nut.shapeId = base.shapes[0].id;
+        nut.distance = 14; nut.pitch = 1; nut.threadInside = true; nut.cut = true; nut.holeFlip = way == 1;
+        d.features.push_back(nut);
+        std::string text = saveDocument(d);
+        if (way == 2)
+            for (std::string now : {"\"threadRight\": true", "\"threadRight\":true"})
+                if (size_t k = text.find(now); k != std::string::npos) text.replace(k, now.size(), "\"notKnownThen\": 1");
+        Document opened2;
+        if (!loadDocument(text, opened2, err)) { hands += " " + err; continue; }
+        r = build(opened2);
+        const Vector3 m = base.plane.to3D(base.shapes[0].pos);
+        const double got2 = winding(r, {m.x, m.z}, 3.2, 1, 3, 13);
+        if (!problems(r).empty() || got2 != (way == 2 ? -1 : 1)) hands += " " + std::to_string(way) + ":" + std::to_string(got2) + problems(r);
+    }
+    report(hands.empty(), "thread-winds-right", hands.empty() ? "into a face and out of it; an old file keeps its own" : "wrong:" + hands);
+
     // every size, with room for the head of the screw, and what can't be made
     std::string wrong;
     for (int size = 0; size < kScrewCount; size++)

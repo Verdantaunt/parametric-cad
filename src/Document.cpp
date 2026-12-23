@@ -1573,7 +1573,7 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Coil) { jf["pitch"] = f.pitch; jf["coilTurns"] = f.coilTurns; jf["coilWire"] = f.coilWire; jf["coilSquare"] = f.coilSquare; }
             if (f.type == FeatureType::SheetMetal) { jf["sheetThickness"] = f.sheetThickness; jf["bendRadius"] = f.bendRadius; jf["kFactor"] = f.kFactor; if (f.sheetFlat) jf["sheetFlat"] = true; }
             if (f.type == FeatureType::Flange) { jf["edgeOwner"] = f.edgeOwner; jf["edgeSeg"] = f.edgeSeg; }
-            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; }
+            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
             if (f.pipeD > 0) { jf["pipeD"] = f.pipeD; jf["pipeWall"] = f.pipeWall; }
@@ -2096,6 +2096,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     }
                 if (jf.contains("bodies")) f.moveBodies = jf["bodies"].get<std::vector<int>>();
                 f.pitch = jf.value("pitch", 1.25f);
+                f.threadRight = jf.value("threadRight", false);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);
                 f.coilTurns = jf.value("coilTurns", 5.0f);

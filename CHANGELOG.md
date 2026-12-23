@@ -14,6 +14,9 @@ so **add a section here before releasing a new version**.
   the same size.
 - New screw sizes: M10, M12, M16 and M20.
 - Holes in designs you have saved are not changed.
+- **Fixed: left-handed threads.** The **Thread** tool made threads that wind the wrong way when the circle was on a face, so normal
+  screws didn't fit. New threads always wind right. Threads in designs you have saved stay as they were: open one and press
+  **Make it wind right** to change it.
 
 ## Unreleased: vibration, buckling, heat and lighter shapes
 

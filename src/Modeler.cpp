@@ -558,8 +558,9 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
         clearOut = Manifold::Cylinder(len, r + 0.01, r + 0.01, 96);  // the plain rod it replaces
     }
     auto place = [&](Manifold m) {
+        // Into the face: turned over. Older files have it mirrored, which makes it wind left, and keep that.
+        if (!f.holeFlip) m = f.threadRight ? m.Rotate(180, 0, 0) : m.Mirror({0, 0, 1});
         m = m.Translate({c->pos.x, c->pos.y, 0});
-        if (!f.holeFlip) m = m.Mirror({0, 0, 1});
         const SketchPlane& p = sk.plane;
         return m.Transform(frame(p.u, p.v, p.n, p.origin));
     };

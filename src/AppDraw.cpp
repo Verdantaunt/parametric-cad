@@ -4129,6 +4129,10 @@ void App::drawPropertiesBody(float x) {
             panelNumber(2, "Pitch (mm)", f->pitch);
             if (f->threadInside) panelNumber(3, "Clearance (mm)", f->clearance);
             if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
+            if (!f->threadRight && !f->holeFlip) {
+                panelText("This thread is from an older version and winds left. Normal screws don't fit it.", kSubtle);
+                if (panelButton("Make it wind right")) { f->threadRight = true; m_dirty = true; rebuild(); }
+            }
             panelText(f->threadInside ? "The nut thread is cut a little larger (clearance) so a printed bolt fits. 0.2 mm suits most printers."
                                       : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
         } else if (f->type == FeatureType::Split) {

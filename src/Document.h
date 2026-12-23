@@ -298,6 +298,7 @@ struct Feature {
     float   pitch = 1.25f;
     bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
     float   clearance = 0.2f;      // extra room in nut threads so printed parts fit
+    bool    threadRight = true;    // false in files from before v1.25: a thread going into a face then winds left
     // Coil: a spring around a sketch circle (pitch in `pitch`, direction from holeFlip)
     float   coilTurns = 5;
     float   coilWire = 2;          // thickness of the wire
