@@ -1,0 +1,98 @@
+# Stress study
+
+Will the part hold? You say what is held and what pushes, and the program works out where the part is weakest and how much it can take.
+
+![Stress study of a bracket](images/stress.png)
+
+## How
+
+1. **SIMULATE > Stress**.
+2. **+ Held**, then click the faces that are screwed or glued down. They turn blue.
+3. **+ Force**, then click the face something pushes on, and type how many newtons. 10 N is about the weight of 1 kg.
+4. Choose the material, and which way the layers go.
+5. Read the answer.
+
+It is worked out in the background, usually in a second or two. Change the size of a load and the numbers follow at once.
+
+## The answer
+
+| Line | Means |
+| --- | --- |
+| **Safety factor** | How many times stronger the part is than it has to be. Green is above 2, orange is 1 to 2, and red is below 1, where it breaks. |
+| **Weakest spot** | Where it gives way first. The buttons 1, 2 and 3 turn the view there. |
+| **Movement** | How far it bends |
+| **Can take** | How big the load can get before the safety factor is down to 2, and when it gives way |
+
+The bracket in the picture gets 0.4, so it would snap. A thicker rib or a bigger fillet in the corner helps, and you see the difference as soon as you have changed it.
+
+## What can hold and push
+
+| Held | |
+| --- | --- |
+| Fixed | Can't move at all |
+| Slides | Held square to the face, but free along it. On a round hole that is a pin or a bearing. |
+
+| Load | |
+| --- | --- |
+| Force | Newtons, in any direction |
+| Pressure | MPa, square to the face. 1 MPa is 10 bar. |
+| Twist | Newton metres, like a key on a nut |
+| Weight | The part's own weight |
+
+You can have as many as you like.
+
+## Printed parts are special
+
+A print comes apart between the layers before the plastic itself breaks. It isn't solid either. So the study asks:
+
+- **Layers along X, Y or Z.** Y is up in the design. *Ignore* treats the part as one solid block.
+- **Infill** in %, the same number as in your slicer.
+- **Wall** thickness. Three walls with a 0.4 mm nozzle is about 1.2 mm.
+
+## Ways to look at it
+
+![The safety view, with the bent shape](images/stress-safety.png)
+
+| View | Shows |
+| --- | --- |
+| Setup | What is held and what pushes |
+| Stress | Blue is relaxed, red works hardest |
+| Safety | Red breaks, yellow is 2 times stronger than needed, green and blue have plenty |
+| Movement | How far each place moves |
+| Layers | What pulls the layers apart |
+
+**Bent shape** shows the bend, much bigger than it is. **Play** moves it. **Cut open** shows the inside. **+ Point** reads the answer where you click.
+
+## The report
+
+**Report...** writes a PDF with the answer first, then the loads, pictures from all sides, the weakest spots close up, and how other materials and print directions would do.
+
+## Materials
+
+| Material | Gives way at (MPa) | Stiffness (MPa) | Between the layers |
+| --- | --- | --- | --- |
+| PLA | 45 | 3500 | 70% |
+| PETG | 40 | 2100 | 60% |
+| ABS | 35 | 2000 | 45% |
+| ASA | 35 | 2200 | 60% |
+| PC | 55 | 2200 | 60% |
+| Nylon | 45 | 1800 | 45% |
+| PLA with carbon fibre | 36 | 3900 | 50% |
+| Nylon with carbon fibre | 75 | 3800 | 60% |
+| Resin | 45 | 2500 | 90% |
+| Steel | 235 | 210000 | not printed in layers |
+| Aluminium | 240 | 69000 | not printed in layers |
+
+TPU and other rubber are left out on purpose. They bend far more than this way of working it out can handle.
+
+## How much can you trust it?
+
+**It is an estimate.** The material numbers are typical ones, and your printer, filament and settings can be well off them.
+
+- Keep a safety factor of 2 or more.
+- Sharp inside corners show very high stress in a tiny spot. A fillet there helps both in the program and in real life.
+- Round parts that are twisted can show too much stress, about 25% in our tests. The part is built from small cubes, and a circle made of cubes has steps.
+- Finer cubes are more exact but slower.
+- It doesn't look at things that wear out over time, heat, knocks, or thin parts that buckle.
+
+**Don't use it for anything that can hurt somebody if it breaks.**
