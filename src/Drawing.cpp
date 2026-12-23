@@ -198,8 +198,28 @@ float segPointDist(Vector2 p, Vector2 a, Vector2 b) {
     return Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t)));
 }
 
+// Points that land in the same place get exactly the same place. The top and bottom rim of a hole never quite do, and by how
+// much depends on the machine; left alone the rim falls to pieces.
+struct Weld {
+    float tol;
+    std::map<std::pair<int64_t, int64_t>, std::vector<Vector2>> known;
+    Vector2 operator()(Vector2 p) {
+        const int64_t x = (int64_t)std::floor(p.x / tol), y = (int64_t)std::floor(p.y / tol);
+        for (int64_t i = x - 1; i <= x + 1; i++)
+            for (int64_t j = y - 1; j <= y + 1; j++) {
+                auto it = known.find({i, j});
+                if (it == known.end()) continue;
+                for (Vector2 q : it->second) if (Vector2Distance(p, q) < tol) return q;
+            }
+        known[{x, y}].push_back(p);
+        return p;
+    }
+};
+
 // Join segments that share ends into polylines.
-std::vector<std::vector<Vector2>> chain(const std::vector<std::pair<Vector2, Vector2>>& segs, float tol) {
+std::vector<std::vector<Vector2>> chain(std::vector<std::pair<Vector2, Vector2>> segs, float tol) {
+    Weld weld{tol, {}};
+    for (auto& s : segs) s = {weld(s.first), weld(s.second)};
     auto key = [&](Vector2 p) { return std::make_pair((int64_t)std::llround(p.x / tol), (int64_t)std::llround(p.y / tol)); };
     std::map<std::pair<int64_t, int64_t>, std::vector<int>> at;
     for (int i = 0; i < (int)segs.size(); i++) {
@@ -263,10 +283,21 @@ std::vector<std::pair<Vector2, Vector2>> mergeCollinear(const std::vector<std::p
         float L = Vector2Length(d);
         if (L < 1e-9f) continue;
         d = Vector2Scale(d, 1 / L);
-        if (d.x < -1e-7f || (std::fabs(d.x) <= 1e-7f && d.y < 0)) d = Vector2Negate(d);  // one way along each line
+        if (d.x < -1e-3f || (std::fabs(d.x) <= 1e-3f && d.y < 0)) d = Vector2Negate(d);  // one way along each line, also when an upright one leans by a hair
         float ang = std::atan2(d.y, d.x);
         float off = d.x * a.y - d.y * a.x;  // distance of the line from the origin
-        auto key = std::make_pair((int64_t)std::llround(ang / 2e-4f), (int64_t)std::llround(off / tol));
+        std::pair<int64_t, int64_t> key = std::make_pair((int64_t)std::llround(ang / 2e-4f), (int64_t)std::llround(off / tol));
+        if (!lines.count(key)) {  // a line known by a number just beside it is the same line
+            bool found = false;
+            for (int64_t i = -1; i <= 1 && !found; i++)
+                for (int64_t j = -1; j <= 1 && !found; j++) {
+                    auto it = lines.find({key.first + i, key.second + j});
+                    if (it == lines.end()) continue;
+                    const Item& l = it->second[0];
+                    auto away = [&](Vector2 p) { p = Vector2Subtract(p, l.base); return std::fabs(l.dir.x * p.y - l.dir.y * p.x); };
+                    if (away(a) < tol && away(b) < tol) { key = it->first; found = true; }
+                }
+        }
         // the line's own direction and base, so all pieces share one parameter
         auto& v = lines[key];
         Vector2 dir = v.empty() ? d : v[0].dir, base = v.empty() ? Vector2{-dir.y * off, dir.x * off} : v[0].base;
@@ -340,7 +371,9 @@ static void findArcs(ViewGeom& g, float diag) {
                 }
             }
             if (end - i >= 4 && std::fabs(sweep) > 0.3f) {
-                if (std::fabs(sweep) < 6.2f) {  // (a whole circle is in g.circles)
+                bool hole = std::fabs(sweep) >= 6.2f;  // a whole circle is in g.circles, and so is one of which only a part is seen
+                for (const Circle& ci : g.circles) hole |= Vector2Distance(ci.c, c) < r * 0.02f + 1e-3f && std::fabs(ci.r - r) < r * 0.02f + 1e-3f;
+                if (!hole) {
                     Vector2 a = Vector2Subtract(line[sweep > 0 ? i : end], c);
                     Arc arc{c, r, std::atan2(a.y, a.x), 0};
                     arc.a1 = arc.a0 + std::fabs(sweep);
@@ -508,11 +541,14 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
     std::vector<std::pair<Vector2, Vector2>> vis, hid;
     struct Proj { Vector2 a, b; float visibleFrac; };
     std::vector<Proj> projected;
+    const float joinTol = std::max(diag * 1e-5f, 1e-4f);
+    Weld weld{joinTol, {}};
     for (const Edge3& e : shown) {
         Vector2 a{Vector3DotProduct(e.a, u), Vector3DotProduct(e.a, v)};
         Vector2 b{Vector3DotProduct(e.b, u), Vector3DotProduct(e.b, v)};
+        const Vector2 wa = weld(a), wb = weld(b);
         float len = Vector2Distance(a, b);
-        if (len < tiny) continue;  // seen end-on
+        if (len < tiny || Vector2Equals(wa, wb)) continue;  // seen end-on
         float da = Vector3DotProduct(e.a, dir), db = Vector3DotProduct(e.b, dir);
         int n = std::clamp((int)std::ceil(len / step), 1, 64);
         int seen = 0;
@@ -528,13 +564,13 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
             }
             if (k == 0) { runVis = vk; continue; }
             if (k == n || vk != runVis) {
-                Vector2 p0 = Vector2Lerp(a, b, (float)runStart / n), p1 = Vector2Lerp(a, b, (float)k / n);
+                Vector2 p0 = Vector2Lerp(wa, wb, (float)runStart / n), p1 = Vector2Lerp(wa, wb, (float)k / n);
                 (runVis ? vis : hid).push_back({p0, p1});
                 runStart = k;
                 runVis = vk;
             }
         }
-        projected.push_back({a, b, (float)seen / n});
+        projected.push_back({wa, wb, (float)seen / n});
     }
 
     // A hidden line exactly behind a line you see is not drawn.
@@ -581,7 +617,6 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
         hid.swap(keep);
     }
 
-    float joinTol = std::max(diag * 1e-5f, 1e-4f);
     g.visible = chain(mergeCollinear(vis, joinTol * 10), joinTol);
     g.hidden = chain(mergeCollinear(hid, joinTol * 10), joinTol);
 
