@@ -2265,6 +2265,21 @@ int checkDrawingTools() {
     const dwg::ViewGeom top = m.views[dwg::Top];
     want(top.arcs.size() == 4 && !top.arcs.empty() && std::fabs(top.arcs[0].r - 8) < 0.02f, "four round corners R8, found " + std::to_string(top.arcs.size()));
     want(top.straight.size() == 4, "four straight edges, found " + std::to_string(top.straight.size()));
+    // The rims over each other are never quite in the same place, and how much depends on the machine and the compiler
+    for (int seed = 0; seed < 100; seed++) {
+        auto tris = b.tris;
+        auto off = [&](float x, float y, float z, int k) {
+            unsigned h = (unsigned)(std::lround(x * 50) * 73856093 ^ std::lround(y * 50) * 19349663 ^ std::lround(z * 50) * 83492791 ^ (seed * 4 + k + 1) * 2654435761u);
+            h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+            return ((h & 1023) / 1023.0f - 0.5f) * 4e-4f;
+        };
+        for (Triangle3& t : tris) for (Vector3* p : {&t.a, &t.b, &t.c}) { Vector3& v = *p; const Vector3 w = v; v.x += off(w.x, w.y, w.z, 0); v.z += off(w.x, w.y, w.z, 1); }
+        dwg::ViewGeom g = dwg::projectView(tris, dwg::Top);
+        if (g.arcs.size() == 4 && g.straight.size() == 4 && g.circles.size() == 4 && g.points.size() == top.points.size()) continue;
+        want(false, "the same view with a little noise (" + std::to_string(seed) + "): " + std::to_string(g.arcs.size()) + " arcs, " + std::to_string(g.straight.size()) + " straight, " +
+                    std::to_string(g.circles.size()) + " circles, " + std::to_string(g.points.size()) + " points");
+        break;
+    }
     // Hole table
     std::vector<dwg::HoleRow> holes = dwg::holeRows(top);
     want(holes.size() == 4 && holes[0].tag == "A1" && std::fabs(holes[0].d - 6) < 0.02f && std::fabs(holes[0].x - 35) < 0.02f && std::fabs(holes[0].y - 15) < 0.02f,
