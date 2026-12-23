@@ -7,6 +7,9 @@ so **add a section here before releasing a new version**.
 ## Unreleased: view cube
 
 - **The names on the view cube are painted on its sides**, so TOP, FRONT and the others turn and lean with the cube.
+- **Click its edges and corners** as well as its sides to look from there, or **drag the cube** to turn the view. The view now turns
+  softly to the new side instead of jumping.
+- **TOP and BOTTOM show the part square on the screen.** It used to stay at the angle you had.
 
 ## Unreleased: Hole, Box and Move like in Fusion
 

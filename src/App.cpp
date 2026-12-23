@@ -771,6 +771,7 @@ bool App::browserHit(Vector2 m) const {
 bool App::mouseInViewport() const {
     if (m_drawingWs || m_home || m_modal != Modal::None) return false;  // the sheet has its own mouse handling
     if (renderPanelHit()) return false;
+    if (m_cubeHeld) return false;  // turning the view with the cube
     Vector2 m = GetMousePosition();
     if (!(m.x > kViewLeft && m.x < ui::screenWi() && m.y > kToolbarH && m.y < ui::screenHi() - kStatusH)) return false;
     if (panelVisible() && CheckCollisionPointRec(m, m_dialogRect)) return false;
@@ -1684,7 +1685,7 @@ void App::setStandardView(int which) {
     float d = m_orbit.distance();
     if (which == 0) m_orbit.setView(t, 35, 30, d);
     if (which == 1) m_orbit.setView(t, 0, 0, d);
-    if (which == 2) m_orbit.setView(t, 0, 89, d);
+    if (which == 2) m_orbit.setView(t, 0, 90, d);
     if (which == 3) m_orbit.setView(t, 90, 0, d);
 }
 
