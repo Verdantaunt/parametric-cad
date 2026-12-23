@@ -2488,8 +2488,8 @@ void App::drawToolbar() {
         if (listTool(96, Icon::PrintedHinge, "Hinge (print in place)", false)) addPrimitive(7);
         if (listTool(100, Icon::Hook, "Snap-fit hook", false)) addPrimitive(9);
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nClick a face to drill in, and two edges to measure from.\nSimple, threaded, or with room for the head of a screw.\nOne or several in one go. Circles in a sketch work too.", holeOn, part)) startFeature(FeatureType::Hole);
-        if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Pattern);
-        if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or only the feature\nselected in the timeline.", false, part)) startCopy(FeatureType::Mirror);
+        if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or one step of it:\na hole, a rib, a cut.", false, part)) startCopy(FeatureType::Pattern);
+        if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or one step of it:\na hole, a rib, a cut.", false, part)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77},   // from a sketch
                                {54, 58, 73},               // holes and threads
                                {85, 86, 98, 87, 88},       // basic shapes
@@ -2562,7 +2562,7 @@ void App::drawToolbar() {
         insertGroup();
         g = groupStart();
         if (tool(66, Icon::Fit, "Fit", "Fit the part in view  (F6)", false)) fitView();
-        if (tool(67, Icon::Home, "Home", "Home view  (0)", false)) setStandardView(0);
+        if (tool(67, Icon::Home, "Home", "Home view  (0)", false)) setStandardView(0, true);
         groupEnd(g, "VIEW");
         g = groupStart();
         if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nFor your slicer. Pick which bodies go in first.", m_exportOpen && m_exportFormat == 0, part)) openExportDialog(0);
@@ -3399,7 +3399,7 @@ void App::drawNavBar() {
     if (btn(802, Icon::ZoomOut, "Zoom out  (wheel)", false)) m_orbit.zoom(1.25f);
     if (btn(803, Icon::Fit, "Fit  (F6)", false)) fitView();
     separator();
-    if (btn(804, Icon::Home, "Home view  (0)", false)) setStandardView(0);
+    if (btn(804, Icon::Home, "Home view  (0)", false)) setStandardView(0, true);
     if (sketching && btn(805, Icon::LookAt, "Look at the sketch", false))
         if (Feature* sk = currentSketch()) lookAt(sk->plane);
     separator();
@@ -3785,10 +3785,17 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (f->type == FeatureType::Pattern || f->type == FeatureType::Mirror) {
-            const Feature* src = m_doc.find(f->sourceId);
-            std::string t = f->sourceId == 0 ? std::string("Copies the whole part") : std::string("Copies ") + (src ? src->name : "?");
-            panelText(t.c_str(), kSubtle);
-            if (f->sourceId == 0) panelText("Tip: select a feature in the timeline first to copy only that one.", kSubtle);
+            // the whole part, or one of the steps before this one
+            std::vector<std::string> names = {"The whole part"};
+            std::vector<int> ids = {0};
+            for (int i = 0; i < m_doc.indexOf(f->id); i++)
+                if (const Feature& o = m_doc.features[i]; copiesAlone(o.type) || o.id == f->sourceId) { names.push_back(o.name); ids.push_back(o.id); }
+            const int now = (int)(std::find(ids.begin(), ids.end(), f->sourceId) - ids.begin());
+            if (const int pick = panelDrop(f->type == FeatureType::Mirror ? "Mirrors" : "Copies", names, now); pick != now && pick >= 0 && pick < (int)ids.size()) {
+                f->sourceId = ids[pick];
+                m_dirty = true;
+                rebuild();
+            }
             if (f->type == FeatureType::Pattern) {
                 float cnt = (float)f->count;
                 if (panelNumber(1, "Count", cnt)) { f->count = std::max(1, (int)std::lround(cnt)); rebuild(); }
@@ -5622,7 +5629,7 @@ void App::draw() {
         bool hh = CheckCollisionPointRec(GetMousePosition(), home);
         icon(Icon::Home, home, hh ? col::accent : col::subtle);
         if (hh) setTip(600, home, "Home view  (0)", nullptr);
-        if (hh && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { setStandardView(0); m_mouseUsed = true; }
+        if (hh && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { setStandardView(0, true); m_mouseUsed = true; }
     }
 
     drawNavBar();

@@ -979,7 +979,7 @@ void App::renderKeys() {
     if (IsKeyPressed(KEY_ESCAPE)) m_selBodies.clear();
     if (IsKeyPressed(KEY_F)) fitView();
     if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
-    if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0);
+    if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0, true);
     if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
     if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) setStandardView(2);
     if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) setStandardView(3);

@@ -64,7 +64,8 @@ Hold `Ctrl` to draw freely.
 The mouse holds on to the edges and corners of the part too, when they lie in the sketch plane. What you draw onto them stays there: make the plate deeper, and the wall you drew along its back edge moves with it. In the list of rules they are called *Edge 1*, *Edge 2* and so on.
 
 - Give the other sizes a dimension (`D`). What is not held can stretch when the part changes.
-- Straight edges and whole circles work. The edge of a rounded corner doesn't.
+- Straight edges, circles and rounded corners all work. A rounded corner also has a middle, so you can put a screw post right in it.
+- **Project** on the rim of a hollow box takes the outside and the inside in one click. Right on an edge you get only that edge.
 - Is the edge gone, because you took away the step that made it? The sketch gets a red sign, and what you drew stays where it was.
 
 ## Helper lines

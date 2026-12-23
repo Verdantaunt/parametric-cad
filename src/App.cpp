@@ -392,6 +392,7 @@ void App::run() {
             break;
         }
         updateUpdater();
+        if (m_lostWaits && m_focusField < 0) tellLost();
         if (m_autosaveOn && GetTime() - m_lastAutosave > 60.0 * std::max(1, m_autosaveMinutes)) autosave();
         if (m_scriptVariant >= 0 && m_frame == 1) {  // testing: switch to a variant
             switchVariant(m_scriptVariant);
@@ -879,6 +880,21 @@ PickFilter App::seenOnly() const {
     };
 }
 
+// Is this edge in front, where the mouse is on it? (See-through part: all of them are.)
+bool App::edgeInSight(const BuildResult& r, int k, Vector2 mouse) const {
+    if (m_xray) return true;
+    ui::ScreenView screen(m_orbit.camera());
+    auto [a, b] = r.edges[k];
+    for (int i = 0; i < 24; i++) {  // the spot of the edge nearest to the mouse on the screen: halve towards it
+        const Vector3 m = Vector3Scale(Vector3Add(a, b), 0.5f);
+        (Vector2Distance(screen(Vector3Lerp(a, b, 0.499f)), mouse) < Vector2Distance(screen(Vector3Lerp(a, b, 0.501f)), mouse) ? b : a) = m;
+    }
+    const Ray ray = ui::toWorldRay(screen(a), m_orbit.camera());
+    const TriangleHit hit = hitPart(r, ray, seenOnly());
+    const float far = Vector3DotProduct(Vector3Subtract(a, ray.position), ray.direction);
+    return !hit || hit.distance > far - std::max(0.05f, far * 2e-3f);
+}
+
 int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
     int   best = -1;
     float bestArea = 1e30f;
@@ -1072,15 +1088,12 @@ void App::rebuild() {
     m_limitsValid = false;  // the motion study works out where parts touch again
     m_gravityModel.clear();
     rememberPicks(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
-    for (auto& [id, list] : m_build.lostEdges)
-        if (const Feature* f = m_doc.find(id); f && !m_lostSeen.count(id))
-            message(f->name + " can't find " + (f->type == FeatureType::Construct ? "what it was made from" : f->type == FeatureType::EdgeFillet ? "its edge" : "its face") + " any more. Right-click it in the timeline to pick again");
     for (auto it = m_lostSeen.begin(); it != m_lostSeen.end();) {  // (features that aren't built now keep their place on the list)
         int at = m_doc.indexOf(*it);
         if (at < 0 || m_builtUpTo < 0 || at < m_builtUpTo) it = m_lostSeen.erase(it);
         else ++it;
     }
-    for (auto& [id, list] : m_build.lostEdges) m_lostSeen.insert(id);
+    tellLost();
     for (auto it = m_selBodies.begin(); it != m_selBodies.end();)  // what is gone can't stay selected
         if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), *it) == m_build.bodyIds.end()) it = m_selBodies.erase(it);
         else ++it;
@@ -1738,12 +1751,20 @@ void App::startFeature(FeatureType type) {
     m_mode = Mode::PickProfile;
 }
 
+bool App::copiesAlone(FeatureType t) {
+    switch (t) {
+    case FeatureType::Sketch: case FeatureType::EdgeFillet: case FeatureType::BodyShell: case FeatureType::Move: case FeatureType::Thread:
+    case FeatureType::Combine: case FeatureType::Joint: case FeatureType::Construct: return false;
+    default: return true;
+    }
+}
+
 void App::startCopy(FeatureType type) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_mode == Mode::Sketch) finishSketch();
     const Feature* src = m_doc.find(m_selectedFeature);
     int srcId = 0;  // 0 = the whole part
-    if (src && src->type != FeatureType::Sketch && src->type != FeatureType::EdgeFillet && src->type != FeatureType::BodyShell && src->type != FeatureType::Move && src->type != FeatureType::Thread && src->type != FeatureType::Combine && src->type != FeatureType::Joint && src->type != FeatureType::Construct) srcId = src->id;
+    if (src && copiesAlone(src->type)) srcId = src->id;
     else if (m_build.empty) {
         message("Make a solid first, then Pattern or Mirror copies it");
         return;
@@ -1773,13 +1794,23 @@ void App::startCopy(FeatureType type) {
     focusMainField(f);
 }
 
-void App::setStandardView(int which) {
+// Tells about each step that lost its face or edge, once. Not while a number is being typed: the 9 of 90 can lose what 90 has.
+void App::tellLost() {
+    m_lostWaits = m_focusField >= 0 && !m_build.lostEdges.empty();
+    if (m_lostWaits) return;
+    for (auto& [id, list] : m_build.lostEdges)
+        if (const Feature* f = m_doc.find(id); f && m_lostSeen.insert(id).second)
+            message(f->name + " can't find " + (f->type == FeatureType::Construct ? "what it was made from" : f->type == FeatureType::EdgeFillet ? "its edge" : f->type == FeatureType::Sketch ? "what it was drawn on" : "its face") + " any more. Right-click it in the timeline to pick again");
+}
+
+void App::setStandardView(int which, bool fit) {
     Vector3 t = m_build.empty ? Vector3{0, 0, 0} : Vector3Scale(Vector3Add(m_build.boundsMin, m_build.boundsMax), 0.5f);
     float d = m_orbit.distance();
     if (which == 0) m_orbit.setView(t, 35, 30, d);
     if (which == 1) m_orbit.setView(t, 0, 0, d);
     if (which == 2) m_orbit.setView(t, 0, 90, d);
     if (which == 3) m_orbit.setView(t, 90, 0, d);
+    if (fit) fitView();
 }
 
 void App::createFeature(int sketchId, int shapeId) {
@@ -1873,7 +1904,7 @@ void App::createFeature(int sketchId, int shapeId) {
             f.axis = (minX >= -1e-4f || maxX <= 1e-4f) ? 1 : 0;
         }
     }
-    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
+    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = bodyUnder(f);
     if (isSheetFeature(f.type)) setupSheetFeature(f);
     addFeature(f);
     openTool(f.id);
@@ -2049,9 +2080,39 @@ void App::startMove() {
 
 // The body new features go into: the one the last feature worked on.
 int App::currentBody() const {
-    for (auto it = m_doc.features.rbegin(); it != m_doc.features.rend(); ++it)
-        if (it->type != FeatureType::Sketch && it->type != FeatureType::Construct) return std::max(1, it->body);
-    return 1;
+    int last = 0;
+    for (auto it = m_doc.features.rbegin(); it != m_doc.features.rend(); ++it) {
+        if (it->type == FeatureType::Sketch || it->type == FeatureType::Construct) continue;
+        const int body = std::max(1, it->body);
+        if (!m_hiddenBodies.count(body)) return body;  // not one that nobody can see
+        if (!last) last = body;
+    }
+    return std::max(1, last);
+}
+
+// The body a feature made from a sketch works on: one that has a face under the drawing, the last one used when several have.
+int App::bodyUnder(const Feature& f) const {
+    const int last = currentBody();
+    const Feature* sk = m_doc.find(f.sketchId);
+    Polygon2 outer;
+    std::vector<Polygon2> holes;
+    if (!sk || m_build.bodyIds.size() < 2 || !regionFor(*sk, f.shapeId, outer, holes)) return last;
+    const std::vector<Vector2> fill = fillTriangles(outer, holes);
+    int found = 0;
+    for (size_t t = 0; t < m_build.tris.size(); t++) {
+        const Triangle3& q = m_build.tris[t];
+        if (std::fabs(Vector3DotProduct(q.normal, sk->plane.n)) < 0.999f || std::fabs(Vector3DotProduct(Vector3Subtract(q.a, sk->plane.origin), sk->plane.n)) > 0.01f) continue;
+        const int body = bodyOfTri(m_build, (int)t);
+        if (body == found || m_hiddenBodies.count(body)) continue;
+        const Vector2 a = sk->plane.to2D(q.a), b = sk->plane.to2D(q.b), c = sk->plane.to2D(q.c);
+        for (size_t k = 0; k + 2 < fill.size(); k += 3)
+            if (CheckCollisionPointTriangle(Vector2Scale(Vector2Add(fill[k], Vector2Add(fill[k + 1], fill[k + 2])), 1 / 3.0f), a, b, c)) {
+                if (body == last) return last;
+                found = body;
+                break;
+            }
+    }
+    return found ? found : last;
 }
 
 // The highest body number used by any feature except `exceptId`.
@@ -2794,7 +2855,7 @@ void App::projectFace() {
         if (tiedOutline(loop, edges, sk->plane, t)) {
             bool there = false;
             for (const Shape& o : sk->shapes)
-                there = there || (o.link.size() == t.link.size() && !o.borrowed && o.type == t.type && Vector2Distance(o.pos, t.pos) < 1e-3f && std::fabs(o.diameter - t.diameter) < 1e-3f &&
+                there = there || (o.link.size() == t.link.size() && !o.borrowed && o.type == t.type && o.bulges.size() == t.bulges.size() && Vector2Distance(o.pos, t.pos) < 1e-3f && std::fabs(o.diameter - t.diameter) < 1e-3f &&
                                   std::equal(o.pts.begin(), o.pts.end(), t.pts.begin(), t.pts.end(), [](Vector2 a, Vector2 b) { return Vector2Distance(a, b) < 1e-3f; }));
             if (there) { known++; continue; }
             t.construction = m_newConstruction;
@@ -3845,6 +3906,7 @@ void App::updateHover() {
             float best = 9.0f;
             ui::ScreenView screen(m_orbit.camera());
             PickFilter seen = seenOnly();
+            std::vector<std::pair<float, int>> near;
             for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
                 const auto& [ea, eb] = m_edgeBuild.edges[k];
                 if (seen) {
@@ -3855,8 +3917,11 @@ void App::updateHover() {
                 Vector2 ab = Vector2Subtract(b, a);
                 float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
                 float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
-                if (d < best) { best = d; m_hoverEdge = (int)k; }
+                if (d < best) near.push_back({d, (int)k});
             }
+            std::sort(near.begin(), near.end());
+            for (const auto& [d, k] : near)  // the nearest one that isn't behind the part
+                if (edgeInSight(m_edgeBuild, k, mouse)) { m_hoverEdge = k; break; }
             if (m_hoverEdge < 0 && editingEdges()) {  // over a face instead: clicking it picks all its edges
                 Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
                 m_hoverFace = hitPart(m_edgeBuild, ray, seenOnly()).tri;
@@ -3964,14 +4029,19 @@ void App::updateHover() {
         }
         if (m_tool == SketchTool::Project) {
             int best = hitPart(m_build, ray, seenOnly()).tri, edge = -1;
-            if (const Feature* sk = currentSketch(); sk && m_mouseOnPlane) {  // an edge, when the mouse is on one
+            if (const Feature* sk = currentSketch(); sk && m_mouseOnPlane) {  // an edge, when the mouse is right on one (a rim is narrow, and is a face)
                 const Feature all = withPart(*sk, m_mouseRaw2D);
                 SketchEntity e;
                 Vector2 on;
-                if (nearestPart(all, sketchEntities(all), m_mouseRaw2D, pixelSize() * 6, e, on, [](const Shape& s) { return s.id < kPartShape; })) edge = e.ref.shape - kPartShape;
+                if (nearestPart(all, sketchEntities(all), m_mouseRaw2D, pixelSize() * (best >= 0 ? 3 : 6), e, on, [](const Shape& s) { return s.id < kPartShape; })) edge = e.ref.shape - kPartShape;
                 if (edge >= 0 && edge != m_projEdge) {
                     const PartEdge& p = m_partEdges[edge];
                     m_projLoops = {{p.ref.a, p.ref.b}};
+                    if (p.arc) {
+                        m_projLoops[0].clear();
+                        Vector2 c = sk->plane.to2D(p.centre), f = Vector2Subtract(sk->plane.to2D(p.from), c);
+                        for (int k = -31; k <= 32; k++) m_projLoops[0].push_back(sk->plane.to3D(Vector2Add(c, Vector2Rotate(f, p.turn * std::abs(k) / 32))));  // there and back: a loop is closed
+                    }
                     if (p.round) {
                         m_projLoops[0].clear();
                         Vector2 c = sk->plane.to2D(p.centre);
@@ -4381,7 +4451,7 @@ void App::handleShortcuts() {
     auto shifted = [&](int k) { return shift && IsKeyPressed(k); };
     if (IsKeyPressed(KEY_F6)) fitView();
     if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
-    if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0);
+    if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0, true);
     if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
     if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) setStandardView(2);
     if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) setStandardView(3);

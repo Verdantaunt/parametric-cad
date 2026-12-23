@@ -21,7 +21,22 @@ with screw holes, a box with a lid and a bracket with ribs. The first two also g
   *Flip side* to put that right, press it once more.
 - **Enter** exports in the export window. **Ctrl+A, Ctrl+C and Ctrl+V** work in number boxes. Before, Ctrl+A picked every shape in
   the sketch and threw away the number you were typing.
-- Not there yet: the edge of a rounded corner can't be drawn onto, only straight edges and whole circles.
+
+Three more parts showed the next round of annoyances: a box with rounded corners and a lid that clicks on, a clip for a pipe, and a
+plate with threads and a cover that fits it. All three came out as closed STL files, and the box and the plate got new sizes afterwards.
+
+- **Rounded corners can be drawn onto.** The edge of a rounded corner snaps, follows the part, and has a middle to put a circle in.
+  **Project** on the rim of a box brings in the outside and the inside, so a lid drawn from it always fits. The opening of a threaded
+  hole counts as a circle too.
+- **Project takes a narrow face.** On a thin rim you always got one edge. Now you get the face, unless you are right on the edge.
+- **Fillet and chamfer leave hidden edges alone.** They used to pick edges on the back of the part, through it. X-ray still takes all.
+- **Extrude works on the part you drew on.** With several bodies it took the last one used, also when that one was hidden.
+- **Mirror and Pattern ask what to copy.** Pick the whole part or one step, like a hole, in the window. Before, you had to cancel and
+  select it in the timeline first.
+- **Cuts along a rounded corner are clean.** They left thin slivers behind.
+- **No false alarm while you type.** Typing 90 went by way of 9, and the program said that the part had lost its faces.
+- **Home view (0)** shows the whole part, also when you had zoomed in.
+- Sizes of circles inside each other no longer lie on top of each other.
 
 ## Unreleased: threads and several holes in the Hole window
 

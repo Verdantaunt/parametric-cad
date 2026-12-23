@@ -149,6 +149,10 @@ SnapHit snapToSketch(const Feature& sk, Vector2 p, float tol, const SnapOptions&
                 hit.hasRef = true;
             }
     }
+    for (const SketchEntity& e : sketchEntities(sk)) {  // the middle of an arc
+        const Shape* s = e.ref.kind == RefKind::Circle ? shapeOf(sk, e.ref.shape) : nullptr;
+        if (s && s->type == ShapeType::Polyline && !(o.skip && o.skip(*s)) && take(SnapHit::Centre, e.a, ofPart(*s))) { hit.ref = e.ref; hit.hasRef = true; }
+    }
     if (take(SnapHit::Origin, {0, 0})) { hit.ref = {0, RefKind::Origin, 0}; hit.hasRef = true; }
     for (Vector2 c : o.corners) take(SnapHit::Corner, c, true);  // corners of the part: its edges, which give a rule, go first
     if (hit.kind != SnapHit::None) return hit;
@@ -408,7 +412,9 @@ int joinShape(Feature& sk, int id, const std::vector<SnapHit>& hits, std::vector
             if (r.kind == RefKind::Line) want.push_back(rule(RuleType::PointOnLine, {mine, r}));
             if (r.kind == RefKind::Circle) want.push_back(rule(RuleType::PointOnCircle, {mine, r}));
         };
-        if (hit->kind == SnapHit::Middle && hit->hasRef && hit->ref.shape != id) want.push_back(rule(RuleType::Midpoint, {mine, hit->ref}));
+        if (hit->kind == SnapHit::Centre && hit->hasRef && hit->ref.kind == RefKind::Circle && s->type == ShapeType::Circle)
+            want.push_back(rule(RuleType::Concentric, {{id, RefKind::Circle, 0}, hit->ref}));
+        else if (hit->kind == SnapHit::Middle && hit->hasRef && hit->ref.shape != id) want.push_back(rule(RuleType::Midpoint, {mine, hit->ref}));
         else if (hit->kind == SnapHit::Curve || hit->kind == SnapHit::Quarter || hit->kind == SnapHit::Cross) {
             if (hit->hasRef) on(hit->ref);
             if (hit->hasRef2) on(hit->ref2);
@@ -638,7 +644,17 @@ DimensionPicture pictureOf(const Feature& sk, const SketchRule& r, float away) {
         float rad;
         if (r.refs.empty() || !refCircle(sk, r.refs[0], c, rad)) return out;
         out.anchor = c;
-        Vector2 dir = own ? Vector2Normalize(r.labelOffset) : Vector2{0.7071f, 0.7071f};
+        // circles round one middle: each number at its own angle, or they lie on top of each other
+        int before = 0;
+        for (const SketchRule& o : sk.rules) {
+            if (o.refs.empty()) continue;
+            if (o.refs[0] == r.refs[0]) break;
+            Vector2 oc;
+            float orad;
+            if ((o.type == RuleType::Diameter || o.type == RuleType::Radius) && o.labelOffset.x == 0 && o.labelOffset.y == 0 && refCircle(sk, o.refs[0], oc, orad) && dist(c, oc) < away) before++;
+        }
+        const float at = (45 - 33 * (float)(before % 10)) * DEG2RAD;
+        Vector2 dir = own ? Vector2Normalize(r.labelOffset) : Vector2{std::cos(at), std::sin(at)};
         if (Vector2Length(dir) < 0.5f) dir = {1, 0};
         out.label = own ? add(c, r.labelOffset) : add(c, mul(dir, rad + away));
         if (!own && r.refs[0].shape != 0)  // an arc: point at the piece that is drawn

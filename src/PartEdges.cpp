@@ -23,7 +23,220 @@ bool sameFaces(const EdgeRef& a, const EdgeRef& b) {
     return (is(a.n1, b.n1) && is(a.n2, b.n2)) || (is(a.n1, b.n2) && is(a.n2, b.n1));
 }
 
+// How far from its circle a corner of a curve can lie. The inside of a shelled part is not exact: it is made with a ball of
+// flat pieces.
+float roundTo(float radius) { return Clamp(0.03f * radius, 0.01f, 0.03f); }
+
+// How far round the arc p lies from its start, in radians; -1 when it isn't on it.
+float along(const PartEdge& e, Vector3 p) {
+    Vector3 d = Vector3Subtract(p, e.centre), s = Vector3Subtract(e.from, e.centre);
+    if (std::fabs(Vector3Length(d) - e.radius) > roundTo(e.radius) || std::fabs(Vector3DotProduct(d, e.n)) > 0.01f) return -1;
+    if (same(p, e.from)) return 0;
+    if (same(p, e.to)) return e.turn;
+    float a = std::atan2(Vector3DotProduct(Vector3CrossProduct(s, d), e.n), Vector3DotProduct(s, d));
+    if (a < 0) a += 2 * PI;
+    return a <= e.turn ? a : -1;
+}
+
+// The circle that lies closest to these points of a plane.
+bool circleThrough(const std::vector<Vector2>& pts, Vector2& centre, float& radius) {
+    if (pts.size() < 3) return false;
+    double mx = 0, my = 0;
+    for (Vector2 p : pts) { mx += p.x / (double)pts.size(); my += p.y / (double)pts.size(); }
+    double xx = 0, xy = 0, yy = 0, xz = 0, yz = 0, zz = 0;
+    for (Vector2 p : pts) {
+        double x = p.x - mx, y = p.y - my, z = x * x + y * y;
+        xx += x * x; xy += x * y; yy += y * y; xz += x * z; yz += y * z; zz += z;
+    }
+    double det = xx * yy - xy * xy;
+    if (det < 1e-9 * (xx + yy) * (xx + yy)) return false;  // in line
+    double cx = (xz * yy - yz * xy) / (2 * det), cy = (yz * xx - xz * xy) / (2 * det);
+    centre = {(float)(mx + cx), (float)(my + cy)};
+    radius = (float)std::sqrt(cx * cx + cy * cy + zz / (double)pts.size());
+    return true;
+}
+
+bool onCurve(const PartEdge& e, Vector3 p) {
+    return e.arc ? along(e, p) >= 0 : e.round && std::fabs(Vector3Distance(p, e.centre) - e.radius) < roundTo(e.radius);
+}
+
+enum class Curve { None, Arc, Circle };
+
+// The whole curve that `picked` is a piece of, when that is one arc from a corner or a straight side to the next, or a circle.
+// It looks at all its corners together, so it finds one that isn't exact too.
+Curve arcAlong(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair<Vector3, Vector3> picked, Vector3 n, PartEdge& out) {
+    SketchPlane flat;
+    flat.origin = picked.first;
+    flat.n = n;
+    flat.u = Vector3Normalize(Vector3Subtract(picked.second, picked.first));
+    flat.v = Vector3CrossProduct(n, flat.u);
+    std::vector<Vector3> ends[2] = {{picked.first}, {picked.second}};  // from the picked piece out, both ways
+    std::vector<Vector2> pts = {flat.to2D(picked.first), flat.to2D(picked.second)};
+    std::vector<char> used(pieces.size(), 0);
+    bool done[2] = {false, false};
+    Vector2 centre{0, 0};
+    float radius = 0;
+    auto fits = [&](const std::vector<Vector2>& p) {
+        if (!circleThrough(p, centre, radius)) return false;
+        for (Vector2 q : p)
+            if (std::fabs(Vector2Distance(q, centre) - radius) > roundTo(radius)) return false;
+        return true;
+    };
+    auto circle = [&] {
+        if (radius < 0.05f) return Curve::None;
+        float least = radius, most = radius;
+        for (Vector2 q : pts) { least = std::min(least, Vector2Distance(q, centre)); most = std::max(most, Vector2Distance(q, centre)); }
+        out.round = true;
+        out.n = n;
+        out.centre = flat.to3D(centre);
+        out.radius = most - least < 0.01f ? most : radius;  // (corners halfway along a flat piece lie a little inside)
+        return Curve::Circle;
+    };
+    auto smallGap = [&] { return std::min(0.2f, 0.06f * radius); };
+    while (!done[0] || !done[1]) {
+        // the shortest one first: by the time a straight side comes up, the circle is known
+        int next = -1, way = 0;
+        Vector3 to{0, 0, 0};
+        float shortest = 1e30f;
+        for (int side = 0; side < 2; side++) {
+            if (done[side]) continue;
+            bool more = false;
+            Vector3 at = ends[side].back(), before = ends[side].size() > 1 ? ends[side][ends[side].size() - 2] : ends[1 - side][0];
+            Vector3 dir = Vector3Normalize(Vector3Subtract(at, before));
+            for (size_t k = 0; k < pieces.size(); k++) {
+                if (used[k]) continue;
+                Vector3 far;
+                if (same(pieces[k].first, at)) far = pieces[k].second;
+                else if (same(pieces[k].second, at)) far = pieces[k].first;
+                else continue;
+                float len = Vector3Distance(at, far);
+                if (same(far, at) || same(far, before) || std::fabs(Vector3DotProduct(Vector3Subtract(far, at), n)) > 0.01f) continue;
+                if (Vector3DotProduct(dir, Vector3Scale(Vector3Subtract(far, at), 1 / len)) < 0.87f) continue;
+                more = true;
+                if (len < shortest) { shortest = len; next = (int)k; way = side; to = far; }
+            }
+            if (!more && pts.size() >= 6) {
+                // a tiny piece can be missing where something else touches the curve: go on after it
+                float best = smallGap();
+                for (size_t k = 0; k < pieces.size(); k++)
+                    for (int turned = 0; turned < 2 && !used[k]; turned++) {
+                        const Vector3 near = turned ? pieces[k].second : pieces[k].first, far = turned ? pieces[k].first : pieces[k].second;
+                        const float gap = Vector3Distance(at, near);
+                        if (gap >= best || Vector3DotProduct(dir, Vector3Normalize(Vector3Subtract(far, near))) < 0.8f || std::fabs(Vector3DotProduct(Vector3Subtract(far, at), n)) > 0.01f) continue;
+                        if (std::fabs(Vector2Distance(flat.to2D(near), centre) - radius) > 0.01f || std::fabs(Vector2Distance(flat.to2D(far), centre) - radius) > 0.01f) continue;
+                        best = gap;
+                        more = true;
+                        shortest = Vector3Distance(near, far); next = (int)k; way = side; to = far;
+                    }
+            }
+            if (!more) done[side] = true;
+        }
+        if (next < 0) break;
+        std::vector<Vector2> grown = pts;
+        grown.push_back(flat.to2D(to));
+        const Vector2 c = centre;
+        const float r = radius;
+        const bool known = pts.size() >= 4;
+        if (known && shortest > 0.6f * r) { done[way] = true; continue; }  // a straight side
+        if (!fits(grown)) {
+            if (known) return Curve::None;  // it bends another way there: not one arc
+            centre = c; radius = r;
+            if (pts.size() == 2) { done[way] = true; continue; }
+            return Curve::None;
+        }
+        if (same(to, ends[1 - way].back())) return pts.size() < 8 ? Curve::None : circle();  // all the way round
+        used[next] = 1;
+        ends[way].push_back(to);
+        pts = grown;
+    }
+    if (pts.size() < 4 || !fits(pts) || radius < 0.05f) return Curve::None;
+    if (pts.size() >= 12 && Vector3Distance(ends[0].back(), ends[1].back()) < smallGap()) return circle();
+    out.arc = true;
+    out.n = n;
+    out.from = ends[0].back();
+    out.to = ends[1].back();
+    Vector2 a = flat.to2D(out.from), b = flat.to2D(out.to);
+    Vector2 da = Vector2Subtract(flat.to2D(picked.first), centre), db = Vector2Subtract(flat.to2D(picked.second), centre);
+    if (da.x * db.y - da.y * db.x < 0) { std::swap(out.from, out.to); std::swap(a, b); }
+    da = Vector2Subtract(a, centre); db = Vector2Subtract(b, centre);
+    out.turn = std::atan2(da.x * db.y - da.y * db.x, da.x * db.x + da.y * db.y);
+    if (out.turn < 0) out.turn += 2 * PI;
+    float worst = 0;
+    for (Vector2 q : pts) worst = std::max(worst, std::fabs(Vector2Distance(q, centre) - radius));
+    out.pieces = worst < 0.002f ? (int)pts.size() - 1 : 0;
+    const float step = 2 * radius * std::sin(out.turn / (2 * (float)(pts.size() - 1)));
+    for (const auto& side : ends)
+        for (size_t k = 1; k < side.size(); k++)
+            if (std::fabs(Vector3Distance(side[k - 1], side[k]) - step) > 0.002f) out.pieces = 0;
+    if (worst > 0.002f && Vector2Distance(a, b) > 0.05f) {  // not exact: its ends are, and nearly always a whole number of degrees
+        float whole = std::round(out.turn * RAD2DEG) * DEG2RAD;
+        if (whole > 0 && std::fabs(whole - out.turn) < 0.006f) out.turn = whole;
+        Vector2 half = Vector2Scale(Vector2Subtract(b, a), 0.5f);
+        radius = Vector2Length(half) / std::sin(out.turn / 2);
+        float in = 1 / std::tan(out.turn / 2);
+        centre = Vector2Add(Vector2Add(a, half), {-half.y * in, half.x * in});
+    }
+    out.centre = flat.to3D(centre);
+    out.radius = radius;
+    return out.turn > 0.01f ? Curve::Arc : Curve::None;
+}
+
 }  // namespace
+
+bool arcOf(const std::vector<std::pair<Vector3, Vector3>>& all, std::pair<Vector3, Vector3> picked, Vector3 n, PartEdge& out) {
+    PartEdge whole = out;
+    if (const Curve c = arcAlong(all, picked, n, whole); c != Curve::None) {
+        if (c == Curve::Arc) out = whole;
+        return c == Curve::Arc;
+    }
+    // without the straight sides it runs into: with one of those, a very big circle would fit as well
+    std::vector<std::pair<Vector3, Vector3>> pieces;
+    for (const auto& [a, b] : all)
+        if (Vector3Distance(a, b) < 3 * Vector3Distance(picked.first, picked.second)) pieces.push_back({a, b});
+    con::Circle c;
+    if (!con::circleOf(pieces, picked, c) || c.radius < 0.05f || std::fabs(Vector3DotProduct(c.normal, n)) < 0.999f) return false;
+    // its pieces: both ends on the circle, and short (a flat side can go from one end of the arc to the other)
+    std::vector<std::pair<Vector3, Vector3>> on;
+    for (auto [a, b] : pieces) {
+        Vector3 da = Vector3Subtract(a, c.centre), db = Vector3Subtract(b, c.centre);
+        if (std::fabs(Vector3Length(da) - c.radius) > 0.01f || std::fabs(Vector3Length(db) - c.radius) > 0.01f) continue;
+        float side = Vector3DotProduct(Vector3CrossProduct(da, db), n);
+        if (Vector3DotProduct(da, db) < 0.8f * c.radius * c.radius) continue;
+        if (side < 0) std::swap(a, b);
+        on.push_back({a, b});
+    }
+    // from the picked piece as far as they go, both ways
+    Vector3 da = Vector3Subtract(picked.first, c.centre), db = Vector3Subtract(picked.second, c.centre);
+    if (Vector3DotProduct(Vector3CrossProduct(da, db), n) < 0) std::swap(picked.first, picked.second);
+    out.from = picked.first;
+    out.to = picked.second;
+    for (size_t k = 0; k <= on.size(); k++) {
+        bool grew = false;
+        for (const auto& [a, b] : on) {
+            if (same(a, out.to) && !same(b, out.to)) { out.to = b; grew = true; if (same(out.to, out.from)) return false; }
+            if (same(b, out.from) && !same(a, out.from)) { out.from = a; grew = true; if (same(out.to, out.from)) return false; }
+        }
+        if (!grew) break;
+    }
+    out.arc = true;
+    out.centre = c.centre;
+    out.radius = c.radius;
+    out.n = n;
+    Vector3 s = Vector3Subtract(out.from, c.centre), e = Vector3Subtract(out.to, c.centre);
+    out.turn = std::atan2(Vector3DotProduct(Vector3CrossProduct(s, e), n), Vector3DotProduct(s, e));
+    if (out.turn < 0) out.turn += 2 * PI;
+    return out.turn > 0.01f;
+}
+
+bool circleIn(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair<Vector3, Vector3> picked, Vector3 n, Vector3& centre, float& radius) {
+    PartEdge e;
+    if (arcAlong(pieces, picked, n, e) == Curve::Circle) { centre = e.centre; radius = e.radius; return true; }
+    con::Circle c;
+    if (!con::circleOf(pieces, picked, c)) return false;
+    centre = c.centre;
+    radius = c.radius;
+    return true;
+}
 
 std::vector<PartEdge> edgesIn(const BuildResult& r, const SketchPlane& plane, const std::set<int>& skip) {
     std::vector<PartEdge> out;
@@ -75,26 +288,44 @@ std::vector<PartEdge> edgesIn(const BuildResult& r, const SketchPlane& plane, co
                 float lp = Vector3Length(p), lq = Vector3Length(q);
                 if (c > 0.87f) { if (lp < 3 * lq) curved[i] = 1; if (lq < 3 * lp) curved[j] = 1; }
             }
-        std::vector<std::pair<Vector3, Vector3>> pieces;
+        std::vector<std::pair<Vector3, Vector3>> pieces, any;
+        for (const EdgeRef& e : whole) any.push_back({e.a, e.b});
         for (size_t i = 0; i < whole.size(); i++)
             if (curved[i]) pieces.push_back({whole[i].a, whole[i].b});
-        for (size_t i = 0; i < whole.size(); i++) {
-            if (!curved[i]) { out.push_back({whole[i]}); continue; }
+        auto addCurve = [&](size_t i, bool rest) {
+            if (!curved[i]) return;
             con::Circle c;
             bool known = false;
             for (const PartEdge& o : out)
-                known = known || (o.round && std::fabs(Vector3Distance(whole[i].a, o.centre) - o.radius) < 0.01f && std::fabs(Vector3Distance(whole[i].b, o.centre) - o.radius) < 0.01f);
-            if (known || !con::circleOf(pieces, {whole[i].a, whole[i].b}, c) || c.radius < 0.05f) continue;
+                known = known || (onCurve(o, whole[i].a) && onCurve(o, whole[i].b));
+            if (known) return;
+            PartEdge e{whole[i]};
+            if (arcAlong(any, {whole[i].a, whole[i].b}, plane.n, e) != Curve::None) { out.push_back(e); return; }
+            if (!rest) return;
+            if (!con::circleOf(pieces, {whole[i].a, whole[i].b}, c) || c.radius < 0.05f) return;
             float round = 0;  // is it there all the way round?
             for (const auto& [a, b] : pieces)
-                if (std::fabs(Vector3Distance(a, c.centre) - c.radius) < 0.01f && std::fabs(Vector3Distance(b, c.centre) - c.radius) < 0.01f)
+                if (std::fabs(Vector3Distance(a, c.centre) - c.radius) < roundTo(c.radius) && std::fabs(Vector3Distance(b, c.centre) - c.radius) < roundTo(c.radius))
                     round += 2 * std::asin(std::min(1.0f, Vector3Distance(a, b) / (2 * c.radius)));
-            if (std::fabs(round - 2 * PI) > 0.02f) continue;
-            PartEdge e{whole[i]};
+            if (std::fabs(round - 2 * PI) > 0.02f) {
+                if (arcOf(pieces, {whole[i].a, whole[i].b}, plane.n, e)) out.push_back(e);
+                return;
+            }
             e.round = true;
             e.centre = c.centre;
             e.radius = c.radius;
             out.push_back(e);
+        };
+        for (size_t i = 0; i < whole.size() * 2; i++) {  // whole curves first, then what is left of them
+            const bool rest = i >= whole.size();
+            addCurve(i % whole.size(), rest);
+        }
+        const size_t bends = out.size();
+        for (size_t i = 0; i < whole.size(); i++) {
+            if (curved[i]) continue;
+            bool known = false;  // a longer piece of an arc
+            for (size_t k = 0; k < bends; k++) known = known || (onCurve(out[k], whole[i].a) && onCurve(out[k], whole[i].b) && Vector3Distance(whole[i].a, whole[i].b) < 0.6f * out[k].radius);
+            if (!known) out.push_back({whole[i]});
         }
     }
     return out;
@@ -113,6 +344,12 @@ bool tiedShape(const PartEdge& e, const SketchPlane& plane, Shape& out) {
         return true;
     }
     out.type = ShapeType::Polyline;
+    if (e.arc) {
+        out.pts = {plane.to2D(e.from), plane.to2D(e.to)};
+        out.bulges = {std::tan(e.turn / 4) * (Vector3DotProduct(e.n, plane.n) < 0 ? -1 : 1)};
+        out.arcPieces = {e.pieces};
+        return Vector2Distance(out.pts[0], out.pts[1]) > 0.01f;
+    }
     out.pts = {plane.to2D(e.ref.a), plane.to2D(e.ref.b)};
     return Vector2Distance(out.pts[0], out.pts[1]) > 0.01f;
 }
@@ -121,36 +358,47 @@ bool tiedOutline(const std::vector<Vector3>& loop, const std::vector<PartEdge>& 
     for (const PartEdge& e : edges) {
         if (!e.round) continue;
         bool all = loop.size() >= 8;
-        for (Vector3 p : loop) all = all && std::fabs(Vector3Distance(p, e.centre) - e.radius) < 0.01f;
+        for (Vector3 p : loop) all = all && std::fabs(Vector3Distance(p, e.centre) - e.radius) < roundTo(e.radius);
         if (all && tiedShape(e, plane, out)) { out.construction = false; return true; }
     }
-    std::vector<int> made;  // which edge each stretch of the outline lies on
+    struct Side { int edge; Vector3 start; float way; };  // way: 1 along the arc, -1 against it, 0 straight
+    std::vector<Side> made;  // which edge each stretch of the outline lies on
+    bool curved = false;
     for (size_t i = 0; i < loop.size(); i++) {
         Vector3 a = loop[i], b = loop[(i + 1) % loop.size()];
         if (same(a, b)) continue;
-        int found = -1;
-        for (size_t k = 0; k < edges.size() && found < 0; k++) {
-            if (edges[k].round) continue;
-            const EdgeRef& e = edges[k].ref;
-            float len = Vector3Distance(e.a, e.b);
-            auto on = [&](Vector3 p) { return Vector3Distance(p, e.a) + Vector3Distance(p, e.b) < len + 1e-3f; };
-            if (on(a) && on(b)) found = (int)k;
+        Side found{-1, a, 0};
+        for (size_t k = 0; k < edges.size() && found.edge < 0; k++) {
+            const PartEdge& e = edges[k];
+            if (e.round) continue;
+            if (e.arc) {
+                float x = along(e, a), y = along(e, b);
+                if (x >= 0 && y >= 0 && std::fabs(x - y) < 0.7f) { found.edge = (int)k; found.way = y > x ? 1.0f : -1.0f; curved = true; }
+                continue;
+            }
+            float len = Vector3Distance(e.ref.a, e.ref.b);
+            auto on = [&](Vector3 p) { return Vector3Distance(p, e.ref.a) + Vector3Distance(p, e.ref.b) < len + 1e-3f; };
+            if (on(a) && on(b)) found.edge = (int)k;
         }
-        if (found < 0) return false;
-        if (made.empty() || made.back() != found) made.push_back(found);
+        if (found.edge < 0) return false;
+        if (made.empty() || made.back().edge != found.edge) made.push_back(found);
     }
-    if (made.size() > 1 && made.front() == made.back()) made.pop_back();
-    if (made.size() < 3 || made.size() > 60) return false;
+    if (made.size() > 1 && made.front().edge == made.back().edge) {  // the outline began in the middle of this one
+        made.front().start = made.back().start;
+        made.pop_back();
+    }
+    if (made.size() < (curved ? 2 : 3) || made.size() > 60) return false;
     out = Shape{};
     out.type = ShapeType::Polyline;
     out.closed = true;
-    for (int k : made) out.link.push_back(edges[k].ref);
-    // corner i is where edge i begins: the end it shares with the edge before
-    for (size_t i = 0; i < made.size(); i++) {
-        const EdgeRef &e = edges[made[i]].ref, &was = edges[made[(i + made.size() - 1) % made.size()]].ref;
-        bool atA = std::min(Vector3Distance(e.a, was.a), Vector3Distance(e.a, was.b)) < std::min(Vector3Distance(e.b, was.a), Vector3Distance(e.b, was.b));
-        out.pts.push_back(plane.to2D(atA ? e.a : e.b));
+    for (const Side& m : made) {
+        const PartEdge& e = edges[m.edge];
+        out.link.push_back(e.ref);
+        out.pts.push_back(plane.to2D(m.start));
+        if (curved) out.arcPieces.push_back(e.pieces);
+        if (curved) out.bulges.push_back(e.arc ? std::tan(e.turn / 4) * m.way * (Vector3DotProduct(e.n, plane.n) < 0 ? -1 : 1) : 0);
     }
+    if (curved) return true;
     return std::fabs(signedArea(out.pts)) > 1e-3f;
 }
 

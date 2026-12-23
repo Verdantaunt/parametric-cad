@@ -3,6 +3,7 @@
 #include "Check.h"
 #include "Modeler.h"
 #include "PartEdges.h"
+#include "Pick.h"
 #include "SketchSnap.h"
 #include "SketchSolver.h"
 #include "SketchEdit.h"
@@ -427,6 +428,78 @@ int checkFaceRefs() {
         return m;
     };
     compare("tied-outline", [&] { return lid(80); }, [](Maker& m) { m["S"].shapes[0].w = 55; }, [&] { return lid(55); });
+    // Rounded corners: the outline of a rounded plate (corners in the sketch, or a fillet on the upright edges), and a post
+    // round the middle of one of its corners.
+    auto cover = [&](float w, float d, float r, bool filleted) {
+        Maker m;
+        int s = m.sketch("S", top, [&](Feature& f) { f.shapes.push_back(rect(f, 0, 0, w, d, filleted ? 0 : r)); });
+        m.extrude("Plate", s, 5);
+        if (filleted) m.fillet("Fillet", r, [](Vector3) { return true; });
+        if (filleted) {  // only the upright ones
+            auto& e = m["Fillet"].edges;
+            std::vector<EdgeRef> up;
+            for (const EdgeRef& x : e) if (std::fabs(x.a.y - x.b.y) > 1) up.push_back(x);
+            e = up;
+        }
+        BuildResult r0 = m.build();
+        std::vector<std::vector<Vector3>> loops;
+        for (size_t t = 0; t < r0.tris.size() && loops.empty(); t++)
+            if (r0.tris[t].normal.y > 0.999f) loops = flatFaceLoops(r0, (int)t);
+        int c = onTop(m, "Cover S", [&](Feature& f, const std::vector<PartEdge>& edges) {
+            Shape t;
+            if (loops.size() == 1 && tiedOutline(loops[0], edges, f.plane, t)) { t.id = f.nextShapeId++; f.shapes.push_back(t); }
+            for (const PartEdge& e : edges) {  // the corner nearest to the origin
+                Shape a;
+                if (!e.arc || e.centre.x > w / 2 || e.centre.z < -d / 2 || !tiedShape(e, f.plane, a)) continue;
+                a.id = f.nextShapeId++;
+                f.shapes.push_back(a);
+                Shape post = circle(f, a.pts[0].x, a.pts[0].y, 3);
+                post.pos = f.plane.to2D(e.centre);
+                f.shapes.push_back(post);
+                SketchRule same;
+                same.type = RuleType::Concentric; same.refs = {{post.id, RefKind::Circle, 0}, {a.id, RefKind::Circle, 0}};
+                addSketchRule(f, same);
+            }
+        });
+        m.extrude("Cover", c, 3);  // the post is a hole in it
+        return m;
+    };
+    for (bool filleted : {false, true})
+        compare(filleted ? "tied-fillet" : "tied-rounded", [&] { return cover(60, 40, 6, filleted); },
+                [&](Maker& m) { m["S"].shapes[0].w = 85; m["S"].shapes[0].h = 50; if (filleted) m["Fillet"].edgeSize = 9; else m["S"].shapes[0].radius = 9; },
+                [&] { return cover(85, 50, 9, filleted); });
+    // A cover made from the whole outline of the top face: the rim of a hollow box, and a plate with a threaded hole.
+    auto topped = [&](float w, float r, bool box, float holeX) {
+        Maker m;
+        int s = m.sketch("S", top, [&](Feature& f) { f.shapes.push_back(rect(f, 0, 0, w, 40, box ? r : 0)); });
+        m.extrude("Plate", s, box ? 20.0f : 8.0f);
+        Feature f;
+        if (box) {
+            f.wall = 2;
+            f.edges.push_back({{w / 2, 20, -20}, {w / 2, 20, -20}, {0, 1, 0}, {0, 0, 0}, false});
+            m.add(f, FeatureType::BodyShell, "Shell");
+        } else {
+            f.sketchId = onTop(m, "Hole S", [&](Feature& h, const std::vector<PartEdge>&) { h.shapes.push_back(circle(h, holeX, 15, 5)); });
+            f.shapeId = 1; f.cut = true; f.holeThrough = true; f.holeKind = kHoleThread; f.pitch = 0.8f; f.clearance = 0.15f;
+            m.add(f, FeatureType::Hole, "Hole");
+        }
+        BuildResult r0 = m.build();
+        std::vector<std::vector<Vector3>> loops;
+        for (size_t t = 0; t < r0.tris.size() && loops.empty(); t++)
+            if (r0.tris[t].normal.y > 0.999f && r0.tris[t].a.y > m["Plate"].distance - 0.01f) loops = flatFaceLoops(r0, (int)t);
+        int c = onTop(m, "Cover S", [&](Feature& f, const std::vector<PartEdge>& edges) {
+            for (const auto& loop : loops) {
+                Shape t;
+                if (tiedOutline(loop, edges, f.plane, t)) { t.id = f.nextShapeId++; f.shapes.push_back(t); }
+            }
+        });
+        m.extrude("Cover", c, 3, false, 2);
+        if (loops.size() != 2 || m["Cover S"].shapes.size() != 2) report(false, box ? "tied-rim" : "tied-thread", "the outline isn't tied to the part");
+        return m;
+    };
+    compare("tied-rim", [&] { return topped(70, 8, true, 0); }, [](Maker& m) { m["S"].shapes[0].w = 90; m["S"].shapes[0].radius = 5; }, [&] { return topped(90, 5, true, 0); });
+    compare("tied-thread", [&] { return topped(60, 0, false, 10); }, [](Maker& m) { m["S"].shapes[0].w = 80; m["Hole S"].shapes[0].pos.x = 14; },
+            [&] { return topped(80, 0, false, 14); });
     {   // the quick rebuild after a change gives the same, and an edge that is gone is told on the sketch
         Maker m = wall(80, 40, 5, 6);
         auto memory = makeBuildMemory();

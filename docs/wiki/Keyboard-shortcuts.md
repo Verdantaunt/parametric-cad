@@ -68,7 +68,7 @@
 | `F1` | Show the shortcuts |
 | `F6` | Fit in the view |
 | `F11` | Fullscreen |
-| `0` `1` `2` `3` | Home, front, top, right |
+| `0` `1` `2` `3` | Home (shows the whole part), front, top, right |
 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | Bigger, smaller, automatic UI size |
 
 ## Mouse

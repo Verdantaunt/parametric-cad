@@ -590,8 +590,12 @@ void App::drawRuleOverlay(const Feature& sk) const {
     // only the shapes a rule is about: everything asked of the solver then stays quick in a big sketch
     auto about = [&](const SketchRule& r) {
         Feature f;
+        std::vector<SketchRef> refs = r.refs;
+        if (ruleIsRound(r.type))  // the other circles too: numbers round one middle keep out of each other's way
+            for (const SketchRule& o : sk.rules)
+                if (ruleIsRound(o.type)) { f.rules.push_back(o); refs.insert(refs.end(), o.refs.begin(), o.refs.end()); }
         for (const Shape& s : sk.shapes)
-            for (const SketchRef& ref : r.refs)
+            for (const SketchRef& ref : refs)
                 if (ref.shape == s.id && s.id > 0) { f.shapes.push_back(s); break; }
         return f;
     };

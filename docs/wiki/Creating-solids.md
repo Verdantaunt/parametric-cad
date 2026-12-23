@@ -18,6 +18,7 @@ Most of these have an **Operation**:
 
 - **Join** adds to a body.
 - **Cut** takes away. This is how you engrave text and make odd-shaped pockets.
+- With several bodies, **Join** and **Cut** work on the one you drew on. A hidden body is never chosen for you.
 - **New body** starts a separate part. See [Bodies and components](Bodies-and-components.md).
 
 If a cut seems to do nothing, it is probably going the wrong way. Press **Flip direction**.
@@ -69,4 +70,4 @@ They stand on the ground, on a face or on a construction plane. Drag the arrows 
 | <img src="icons/Pattern.png" width="32" alt=""> | Pattern | `Shift+A` | In a line, in rows, in a circle or along a curve. |
 | <img src="icons/Mirror.png" width="32" alt=""> | Mirror | `Shift+I` | Across an origin plane or a construction plane. |
 
-Select a step in the timeline first to copy only that one. With nothing selected, the whole part is copied. Cuts can be copied too: a ring of holes is one hole and a circular pattern.
+Choose at the top of the window what to copy: the whole part, or one step of it. A step that is selected in the timeline is filled in for you. Cuts can be copied too: a ring of holes is one hole and a circular pattern.
