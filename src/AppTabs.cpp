@@ -191,6 +191,9 @@ void App::loadTab(int i) {
     m_dwgTool = kDwgSelect;
     m_dwgZoom = 0;
     m_dwgHave = false;
+    m_dwgCard = false;
+    m_dwgMore = 0;
+    dwgForgetThumbs();
     m_dragging = m_dragMarker = m_arrowDrag = m_boxPending = m_boxSel = false;
     m_lastClickFeature = -1;
     m_bodyPanel = m_exportOpen = m_colorPicker = m_branchNaming = m_cmdOpen = false;

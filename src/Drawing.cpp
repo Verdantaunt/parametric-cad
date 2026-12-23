@@ -21,6 +21,19 @@ const int   kScaleCount = sizeof(kScales) / sizeof(kScales[0]);
 
 const char* const kGeneralTol[5] = {"", "ISO 2768-f", "ISO 2768-m", "ISO 2768-c", "ISO 2768-v"};
 
+const char* const kStyleNames[4] = {"Visible lines", "Visible and hidden", "Shaded", "Shaded and hidden"};
+const char* const kOrientNames[10] = {"Front", "Back", "Top", "Bottom", "Left", "Right", "Corner, front right", "Corner, front left", "Corner, back right", "Corner, back left"};
+
+std::string slotName(const DrawingSheet& sheet, int slot) {
+    if (slot < FirstExtra) return std::string(viewName(slot)) + " view";
+    if (slot - FirstExtra >= (int)sheet.views.size()) return "View";
+    const DrawingView& v = sheet.views[slot - FirstExtra];
+    if (v.kind == 0) return "Section " + v.letter + "-" + v.letter;
+    if (v.kind == 1) return "Detail " + v.letter;
+    if (v.kind == 2) return kOrientNames[std::clamp(v.orient, 0, 9)] + std::string(" view");
+    return std::string("Projected view, ") + (v.b.y > 0 ? "above" : v.b.y < 0 ? "below" : "") + (v.b.x && v.b.y ? " " : "") + (v.b.x > 0 ? "right" : v.b.x < 0 ? "left" : "");
+}
+
 const char* viewName(int view) {
     static const char* names[4] = {"Front", "Top", "Side", "Isometric"};
     return view >= 0 && view < 4 ? names[view] : "";
@@ -34,13 +47,20 @@ std::string scaleText(float s) {
 }
 
 const char* paperName(int paper) {
-    static const char* n[3] = {"A4", "A3", "A2"};
-    return n[std::clamp(paper, 0, 2)];
+    static const char* n[kPaperCount] = {"A4", "A3", "A2", "A1", "A0"};
+    return n[std::clamp(paper, 0, kPaperCount - 1)];
 }
 
-Vector2 paperSize(int paper) {
-    static const Vector2 s[3] = {{297, 210}, {420, 297}, {594, 420}};
-    return s[std::clamp(paper, 0, 2)];
+Vector2 paperSize(int paper, bool portrait) {
+    static const Vector2 s[kPaperCount] = {{297, 210}, {420, 297}, {594, 420}, {841, 594}, {1189, 841}};
+    Vector2 p = s[std::clamp(paper, 0, kPaperCount - 1)];
+    return portrait ? Vector2{p.y, p.x} : p;
+}
+
+float fitScale(float most) {
+    for (int i = 0; i < kScaleCount; i++)
+        if (kScales[i] <= most) return kScales[i];
+    return kScales[kScaleCount - 1];
 }
 
 void viewAxes(int view, Vector3& u, Vector3& v, Vector3& dir) {
@@ -50,13 +70,32 @@ void viewAxes(int view, Vector3& u, Vector3& v, Vector3& dir) {
     case Top:   u = {1, 0, 0};  v = {0, 0, -1}; dir = {0, -1, 0}; return;
     case Side:  u = {0, 0, -1}; v = {0, 1, 0};  dir = {-1, 0, 0}; return;
     default: {
-        // True isometric, seen from the front right, above
-        float yaw = 45 * DEG2RAD, pitch = std::asin(1 / std::sqrt(3.0f));
-        Vector3 pos = {std::cos(pitch) * std::sin(yaw), std::sin(pitch), std::cos(pitch) * std::cos(yaw)};
-        dir = Vector3Negate(pos);
-        u = Vector3Normalize(Vector3CrossProduct(dir, {0, 1, 0}));
-        v = Vector3CrossProduct(u, dir);
+        Axes a = orientAxes(kFlatOrients);  // from the front right, above
+        u = a.u;
+        v = a.v;
+        dir = a.dir;
         return;
+    }
+    }
+}
+
+Axes orientAxes(int orient) {
+    switch (orient) {
+    case 0: return {{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
+    case 1: return {{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    case 2: return {{1, 0, 0}, {0, 0, -1}, {0, -1, 0}};
+    case 3: return {{1, 0, 0}, {0, 0, 1}, {0, 1, 0}};
+    case 4: return {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}};
+    case 5: return {{0, 0, -1}, {0, 1, 0}, {-1, 0, 0}};
+    default: {
+        // True isometric, from one of the corners above
+        static const float yaws[4] = {45, -45, 135, -135};
+        float yaw = yaws[std::clamp(orient - kFlatOrients, 0, 3)] * DEG2RAD, pitch = std::asin(1 / std::sqrt(3.0f));
+        Axes a;
+        a.dir = {-std::cos(pitch) * std::sin(yaw), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw)};
+        a.u = Vector3Normalize(Vector3CrossProduct(a.dir, {0, 1, 0}));
+        a.v = Vector3CrossProduct(a.u, a.dir);
+        return a;
     }
     }
 }
@@ -110,6 +149,25 @@ struct Occluders {
             for (int y = cy0; y <= cy1; y++)
                 for (int x = cx0; x <= cx1; x++) cells[(size_t)y * nx + x].push_back(i);
         }
+    }
+
+    // How deep the part is at point p (very far = nothing there)
+    float nearest(Vector2 p) const {
+        int cx = (int)((p.x - lo.x) / cw), cy = (int)((p.y - lo.y) / ch);
+        float best = 1e30f;
+        if (p.x < lo.x || p.y < lo.y || cx >= nx || cy >= ny) return best;
+        for (int i : cells[(size_t)cy * nx + cx]) {
+            const Tri& t = tris[i];
+            Vector2 a = t.p[0], b = t.p[1], c = t.p[2];
+            float den = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+            if (std::fabs(den) < 1e-12f) continue;
+            float w0 = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / den;
+            float w1 = ((c.y - a.y) * (p.x - c.x) + (a.x - c.x) * (p.y - c.y)) / den;
+            float w2 = 1 - w0 - w1;
+            if (w0 < -1e-5f || w1 < -1e-5f || w2 < -1e-5f) continue;
+            best = std::min(best, w0 * t.d[0] + w1 * t.d[1] + w2 * t.d[2]);
+        }
+        return best;
     }
 
     // Is something nearer than `depth` at point p?
@@ -238,6 +296,71 @@ ViewGeom projectView(const std::vector<Triangle3>& tris, int view) {
     Axes a;
     viewAxes(view, a.u, a.v, a.dir);
     return projectMesh(m, a);
+}
+
+// The circle through three points. False when they are on a line.
+static bool circleThrough(Vector2 a, Vector2 b, Vector2 c, Vector2& m, float& r) {
+    Vector2 p = Vector2Subtract(b, a), q = Vector2Subtract(c, a);
+    float d = 2 * (p.x * q.y - p.y * q.x), pp = Vector2DotProduct(p, p), qq = Vector2DotProduct(q, q);
+    if (std::fabs(d) < 1e-9f * (pp + qq)) return false;
+    m = {(q.y * pp - p.y * qq) / d, (p.x * qq - q.x * pp) / d};
+    r = Vector2Length(m);
+    m = Vector2Add(m, a);
+    return true;
+}
+
+// Round pieces in the lines you see (a fillet from the side), and the straight pieces between them.
+static void findArcs(ViewGeom& g, float diag) {
+    for (std::vector<Vector2> line : g.visible) {
+        const int n = (int)line.size();
+        if (n > 3 && Vector2Distance(line.front(), line.back()) < diag * 1e-4f) {  // closed: start after its longest piece, never inside an arc
+            int from = 0;
+            for (int i = 1; i + 1 < n; i++) if (Vector2Distance(line[i], line[i + 1]) > Vector2Distance(line[from], line[from + 1]) * 1.001f) from = i;
+            line.pop_back();
+            std::rotate(line.begin(), line.begin() + (from + 1) % (n - 1), line.end());
+            line.push_back(line.front());
+        }
+        for (int i = 0; i + 1 < n;) {
+            int end = i;
+            Vector2 c{};
+            float r = 0, sweep = 0;
+            if (i + 4 < n && circleThrough(line[i], line[i + 2], line[i + 4], c, r) && r < diag * 2 && r > diag * 5e-4f) {
+                const float tol = r * 2e-3f + 1e-3f, step = Vector2Distance(line[i + 1], line[i + 2]);
+                int way = 0;
+                for (int k = i; k + 1 < n; k++) {
+                    float len = Vector2Distance(line[k], line[k + 1]);
+                    if (std::fabs(Vector2Distance(line[k], c) - r) > tol || std::fabs(Vector2Distance(line[k + 1], c) - r) > tol) break;
+                    if (len > step * 1.6f) break;  // a straight line that happens to end on the circle
+                    Vector2 a = Vector2Subtract(line[k], c), b = Vector2Subtract(line[k + 1], c);
+                    float turn = std::atan2(a.x * b.y - a.y * b.x, Vector2DotProduct(a, b));
+                    if (std::fabs(turn) > 0.55f || (way && (turn > 0) != (way > 0))) break;
+                    way = turn > 0 ? 1 : -1;
+                    sweep += turn;
+                    end = k + 1;
+                }
+            }
+            if (end - i >= 4 && std::fabs(sweep) > 0.3f) {
+                if (std::fabs(sweep) < 6.2f) {  // (a whole circle is in g.circles)
+                    Vector2 a = Vector2Subtract(line[sweep > 0 ? i : end], c);
+                    Arc arc{c, r, std::atan2(a.y, a.x), 0};
+                    arc.a1 = arc.a0 + std::fabs(sweep);
+                    g.arcs.push_back(arc);
+                    for (Vector2 p : {line[i], line[end]}) {  // where a round corner meets the straight line there is something to measure to
+                        bool known = false;
+                        for (Vector2 q : g.points) known |= Vector2Distance(p, q) < diag * 2e-4f;
+                        if (!known) g.points.push_back(p);
+                    }
+                }
+                i = end;
+                continue;
+            }
+            Vector2 mid = Vector2Scale(Vector2Add(line[i], line[i + 1]), 0.5f);
+            bool round = false;
+            for (const Circle& ci : g.circles) round |= std::fabs(Vector2Distance(line[i], ci.c) - ci.r) < ci.r * 0.01f && std::fabs(Vector2Distance(mid, ci.c) - ci.r) < ci.r * 0.03f;
+            if (!round && Vector2Distance(line[i], line[i + 1]) > diag * 2e-3f) g.straight.push_back({line[i], line[i + 1]});
+            i++;
+        }
+    }
 }
 
 ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const std::vector<CutFace>& cut, float cutAt) {
@@ -507,6 +630,13 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
                 if (it != fracOf.end()) seen += it->second;
             }
             ci.hidden = seen * 2 < n;
+            float rim = 1e30f, middle = 1e30f;  // how deep the part is just outside it and in the middle
+            for (int i = 0; i < 8; i++) {
+                Vector2 q = {c.x + r * 1.03f * std::cos(i * PI / 4 + 0.13f), c.y + r * 1.03f * std::sin(i * PI / 4 + 0.13f)};
+                rim = std::min(rim, occ.nearest(q));
+            }
+            middle = occ.nearest({c.x + r * 0.013f, c.y + r * 0.007f});
+            ci.hole = !ci.hidden && middle > rim + eps;
             bool dup = false;
             for (Circle& o : g.circles)
                 if (Vector2Distance(o.c, c) < r * 0.01f + 1e-3f && std::fabs(o.r - r) < r * 0.01f + 1e-3f) {
@@ -525,8 +655,10 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
         for (const auto* lines : {&g.visible, &g.hidden})
             for (const auto& l : *lines) {
                 if (l.empty()) continue;
-                add(l.front());
-                add(l.back());
+                const size_t e = l.size() - 1;
+                bool corner = e < 3 || Vector2Distance(l.front(), l.back()) > q;  // an end, or where a line that closes happens to start
+                if (!corner) corner = Vector2DotProduct(Vector2Normalize(Vector2Subtract(l[0], l[e - 1])), Vector2Normalize(Vector2Subtract(l[1], l[0]))) < 0.9f;
+                if (corner) { add(l.front()); add(l.back()); }
                 for (size_t i = 1; i + 1 < l.size(); i++) {
                     Vector2 d0 = Vector2Normalize(Vector2Subtract(l[i], l[i - 1])), d1 = Vector2Normalize(Vector2Subtract(l[i + 1], l[i]));
                     if (Vector2DotProduct(d0, d1) < 0.9f) add(l[i]);  // a corner, not a point along a curve
@@ -535,7 +667,66 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
         for (const Circle& c : g.circles) add(c.c);
         for (const auto& [k, p] : pts) g.points.push_back(p);
     }
+    findArcs(g, diag);
     return g;
+}
+
+// ---------------------------------------------------------------------------
+// Shaded views: the part painted into a picture with a depth for every pixel
+// ---------------------------------------------------------------------------
+std::shared_ptr<const Shade> shadeView(const ViewGeom& g, float px, const std::map<int, Color>& colours) {
+    if (!g.mesh || g.mesh->tris.empty() || g.hi.x <= g.lo.x || g.hi.y <= g.lo.y) return nullptr;
+    px = std::min(px, 2600 / std::max(g.hi.x - g.lo.x, g.hi.y - g.lo.y));
+    double key = px;
+    for (const auto& [b, c] : colours) key = key * 1.37 + b * 3.1 + c.r + c.g * 257.0 + c.b * 65537.0;
+    if (g.shade && g.shade->key == key) return g.shade;
+    static uint64_t made = 0;
+    auto s = std::make_shared<Shade>();
+    s->id = ++made;
+    s->key = key;
+    s->w = std::max(1, (int)std::ceil((g.hi.x - g.lo.x) * px));
+    s->h = std::max(1, (int)std::ceil((g.hi.y - g.lo.y) * px));
+    s->rgba.assign((size_t)s->w * s->h * 4, 0);
+    std::vector<float> depth((size_t)s->w * s->h, 1e30f);
+    const Vector3 light = Vector3Normalize({-0.35f, 0.55f, 0.76f});  // from the upper left, over your shoulder (view axes)
+    for (size_t i = 0; i < g.mesh->tris.size(); i++) {
+        const Triangle3& t = g.mesh->tris[i];
+        Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
+        Vector3 nv = {Vector3DotProduct(n, g.axes.u), Vector3DotProduct(n, g.axes.v), -Vector3DotProduct(n, g.axes.dir)};
+        if (nv.z < 1e-4f) continue;
+        const Vector3 p3[3] = {t.a, t.b, t.c};
+        Vector2 p[3];
+        float d[3];
+        for (int k = 0; k < 3; k++) {
+            p[k] = {(Vector3DotProduct(p3[k], g.axes.u) - g.lo.x) * px, (g.hi.y - Vector3DotProduct(p3[k], g.axes.v)) * px};
+            d[k] = Vector3DotProduct(p3[k], g.axes.dir);
+        }
+        float den = (p[1].y - p[2].y) * (p[0].x - p[2].x) + (p[2].x - p[1].x) * (p[0].y - p[2].y);
+        if (std::fabs(den) < 1e-9f) continue;
+        auto c = colours.find(g.mesh->body[i]);
+        Color base = c == colours.end() || !c->second.a ? Color{186, 194, 204, 255} : c->second;
+        float lit = 0.62f + 0.42f * std::max(Vector3DotProduct(nv, light), 0.0f);
+        unsigned char rgb[3] = {(unsigned char)std::min(base.r * lit, 255.0f), (unsigned char)std::min(base.g * lit, 255.0f), (unsigned char)std::min(base.b * lit, 255.0f)};
+        int x0 = std::max(0, (int)std::floor(std::min({p[0].x, p[1].x, p[2].x}))), x1 = std::min(s->w - 1, (int)std::ceil(std::max({p[0].x, p[1].x, p[2].x})));
+        int y0 = std::max(0, (int)std::floor(std::min({p[0].y, p[1].y, p[2].y}))), y1 = std::min(s->h - 1, (int)std::ceil(std::max({p[0].y, p[1].y, p[2].y})));
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) {
+                float qx = x + 0.5f, qy = y + 0.5f;
+                float w0 = ((p[1].y - p[2].y) * (qx - p[2].x) + (p[2].x - p[1].x) * (qy - p[2].y)) / den;
+                float w1 = ((p[2].y - p[0].y) * (qx - p[2].x) + (p[0].x - p[2].x) * (qy - p[2].y)) / den;
+                float w2 = 1 - w0 - w1;
+                if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+                float z = w0 * d[0] + w1 * d[1] + w2 * d[2];
+                size_t at = (size_t)y * s->w + x;
+                if (z >= depth[at]) continue;
+                if (g.clipped && Vector2Distance({g.lo.x + qx / px, g.hi.y - qy / px}, g.clipC) > g.clipR) continue;
+                depth[at] = z;
+                for (int k = 0; k < 3; k++) s->rgba[at * 4 + k] = rgb[k];
+                s->rgba[at * 4 + 3] = 255;
+            }
+    }
+    g.shade = s;
+    return s;
 }
 
 // ---------------------------------------------------------------------------
@@ -593,6 +784,14 @@ ViewGeom clipView(const ViewGeom& g, Vector2 c, float radius) {
     clip(g.hidden, out.hidden);
     for (const Circle& ci : g.circles)
         if (Vector2Distance(ci.c, c) + ci.r <= radius) out.circles.push_back(ci);
+    for (const Arc& a : g.arcs) {
+        float m = (a.a0 + a.a1) / 2;
+        if (Vector2Distance({a.c.x + a.r * std::cos(m), a.c.y + a.r * std::sin(m)}, c) <= radius) out.arcs.push_back(a);
+    }
+    for (const auto& [a, b] : g.straight) {
+        float t0, t1;
+        if (insideCircle(a, b, c, radius, t0, t1)) out.straight.push_back({Vector2Lerp(a, b, t0), Vector2Lerp(a, b, t1)});
+    }
     for (Vector2 p : g.points)
         if (Vector2Distance(p, c) <= radius) out.points.push_back(p);
     for (const auto& [b, p] : g.anchors)
@@ -682,37 +881,271 @@ void buildViews(Model& m, const BuildResult& b, const std::set<int>& hidden, boo
     }
 }
 
+Axes projectedAxes(const Axes& parent, Vector2 side, bool firstAngle) {
+    Vector2 look = firstAngle ? side : Vector2Negate(side);
+    if (look.x == 0 || look.y == 0) {
+        DrawingView v;  // the same as a section that looks this way
+        v.b = {-look.y, look.x};
+        return sectionAxes(parent, v);
+    }
+    Axes a;  // from the corner
+    a.dir = Vector3Normalize(Vector3Add(parent.dir, Vector3Add(Vector3Scale(parent.u, look.x), Vector3Scale(parent.v, look.y))));
+    a.u = Vector3Normalize(Vector3CrossProduct(a.dir, parent.v));
+    a.v = Vector3CrossProduct(a.u, a.dir);
+    return a;
+}
+
+// One of the views added by hand; the ones before it are ready.
+static ViewGeom buildExtra(const Model& m, const BuildResult& b, const std::set<int>& hidden, const DrawingSheet& sheet, const DrawingView& v) {
+    const ViewGeom from = v.parent >= 0 && v.parent < (int)m.views.size() ? m.views[v.parent] : ViewGeom{};
+    if (v.kind == 1) return clipView(from, v.a, std::max(v.b.x, 0.01f));
+    Axes a = v.kind == 2 ? orientAxes(v.orient) : v.kind == 3 ? projectedAxes(from.axes, v.b, sheet.projection == 0) : sectionAxes(from.axes, v);
+    if (v.turn != 0) {
+        float c = std::cos(v.turn * DEG2RAD), s = std::sin(v.turn * DEG2RAD);
+        Vector3 u = a.u;
+        a.u = Vector3Subtract(Vector3Scale(u, c), Vector3Scale(a.v, s));
+        a.v = Vector3Add(Vector3Scale(u, s), Vector3Scale(a.v, c));
+    }
+    if (v.kind >= 2) {
+        auto mesh = v.kind == 2 ? m.views[v.orient >= kFlatOrients ? Iso : Front].mesh : from.mesh;  // (corners show it pulled apart)
+        return mesh ? projectMesh(mesh, a) : ViewGeom{};
+    }
+    Vector3 at = Vector3Add(Vector3Scale(from.axes.u, v.a.x), Vector3Scale(from.axes.v, v.a.y));
+    SectionCut c = sectionCut(b, hidden, at, a.u, a.v, a.dir);
+    auto mesh = std::make_shared<Mesh>();
+    mesh->tris = std::move(c.tris);
+    mesh->body = std::move(c.triBody);
+    std::vector<CutFace> cut;
+    for (auto& [body, loops] : c.faces) {
+        int style = 0;
+        for (size_t i = 0; i < m.bodies.size(); i++)
+            if (m.bodies[i].body == body) style = (int)i;
+        cut.push_back({body, style, std::move(loops)});
+    }
+    ViewGeom g = projectMesh(mesh, a, cut, Vector3DotProduct(a.dir, at));
+    if (g.cut.empty()) { g = ViewGeom{}; g.axes = a; g.mesh = mesh; }  // the line misses the part: nothing to show
+    return g;
+}
+
 void buildExtraViews(Model& m, const BuildResult& b, const std::set<int>& hidden, const DrawingSheet& sheet) {
     m.views.resize(FirstExtra);
-    for (const DrawingView& v : sheet.views) {
-        const ViewGeom from = v.parent >= 0 && v.parent < (int)m.views.size() ? m.views[v.parent] : ViewGeom{};
-        if (v.kind == 1) {
-            m.views.push_back(clipView(from, v.a, std::max(v.b.x, 0.01f)));
-            continue;
-        }
-        Axes a = sectionAxes(from.axes, v);
-        Vector3 at = Vector3Add(Vector3Scale(from.axes.u, v.a.x), Vector3Scale(from.axes.v, v.a.y));
-        SectionCut c = sectionCut(b, hidden, at, a.u, a.v, a.dir);
-        auto mesh = std::make_shared<Mesh>();
-        mesh->tris = std::move(c.tris);
-        mesh->body = std::move(c.triBody);
-        std::vector<CutFace> cut;
-        for (auto& [body, loops] : c.faces) {
-            int style = 0;
-            for (size_t i = 0; i < m.bodies.size(); i++)
-                if (m.bodies[i].body == body) style = (int)i;
-            cut.push_back({body, style, std::move(loops)});
-        }
-        ViewGeom g = projectMesh(mesh, a, cut, Vector3DotProduct(a.dir, at));
-        if (g.cut.empty()) { g = ViewGeom{}; g.axes = a; g.mesh = mesh; }  // the line misses the part: nothing to show
-        m.views.push_back(std::move(g));
+    for (const DrawingView& v : sheet.views) m.views.push_back(buildExtra(m, b, hidden, sheet, v));
+}
+
+// ---------------------------------------------------------------------------
+// Things on a view follow the part
+// ---------------------------------------------------------------------------
+// The view a detail shows a piece of: positions are the same in both
+static int wholeView(const DrawingSheet& sheet, int slot) {
+    while (slot >= FirstExtra && slot - FirstExtra < (int)sheet.views.size() && sheet.views[slot - FirstExtra].kind == 1) slot = sheet.views[slot - FirstExtra].parent;
+    return slot;
+}
+
+// Every point (view mm) that sits on a view, and every circle (centre, radius)
+template <class Point, class Round>
+static void eachOn(DrawingSheet& sheet, int slot, const Point& point, const Round& round) {
+    auto on = [&](int view) { return wholeView(sheet, view) == slot; };
+    for (DrawingDim& d : sheet.dims) {
+        if (!on(d.view)) continue;
+        if (d.kind == 3 || d.kind == 4) { round(d.a, d.b.x); continue; }
+        point(d.a);
+        point(d.b);
+        if (d.kind == 5) point(d.c);
+    }
+    for (DrawingNote& n : sheet.notes) if (n.view >= 0 && on(n.view)) point(n.at);
+    for (DrawingBalloon& b : sheet.balloons) if (on(b.view)) point(b.at);
+    for (DrawingSymbol& y : sheet.symbols) if (on(y.view)) point(y.at);
+    for (DrawingMark& k : sheet.marks) {
+        if (!on(k.view)) continue;
+        if (k.kind == 1) { round(k.a, k.b.x); continue; }
+        if (k.kind == 2) { point(k.a); continue; }
+        point(k.a);
+        point(k.b);
+        if (k.kind == 3) point(k.c);
+    }
+    for (DrawingView& v : sheet.views) {
+        if ((v.kind != 0 && v.kind != 1) || !on(v.parent)) continue;
+        point(v.a);
+        if (v.kind == 0) point(v.b);
     }
 }
 
+static DrawingFollow placesOf(const ViewGeom& g) {
+    DrawingFollow f;
+    for (Vector2 p : g.points) { f.x.push_back(p.x); f.y.push_back(p.y); }
+    if (!g.empty) { f.x.insert(f.x.end(), {g.lo.x, g.hi.x}); f.y.insert(f.y.end(), {g.lo.y, g.hi.y}); }
+    for (std::vector<float>* v : {&f.x, &f.y}) {
+        std::sort(v->begin(), v->end());
+        std::vector<float> one;
+        for (float t : *v) if (one.empty() || t - one.back() > 2e-3f) one.push_back(t);
+        v->swap(one);
+    }
+    for (const Circle& c : g.circles) f.round.push_back({c.c.x, c.c.y, c.r});
+    for (const Arc& a : g.arcs) f.round.push_back({a.c.x, a.c.y, a.r});
+    std::sort(f.round.begin(), f.round.end(), [](Vector3 a, Vector3 b) { return a.z < b.z; });
+    return f;
+}
+
+static bool samePlaces(const DrawingFollow& a, const DrawingFollow& b) {
+    auto same = [](const std::vector<float>& p, const std::vector<float>& q) {
+        if (p.size() != q.size()) return false;
+        for (size_t i = 0; i < p.size(); i++) if (std::fabs(p[i] - q[i]) > 2e-3f) return false;
+        return true;
+    };
+    if (!same(a.x, b.x) || !same(a.y, b.y) || a.round.size() != b.round.size()) return false;
+    for (size_t i = 0; i < a.round.size(); i++) if (std::fabs(a.round[i].z - b.round[i].z) > 2e-3f) return false;
+    return true;
+}
+
+// Where a line across the view went. The part keeps its shape when only sizes change, so the corners keep their order:
+// the third one from the left is still the third. When there are more or fewer of them, only what stayed, and the outside, is sure.
+static float follows(float t, const std::vector<float>& was, const std::vector<float>& now) {
+    if (was.empty() || now.empty()) return t;
+    const float tol = 5e-3f;
+    if (was.size() == now.size()) {
+        size_t i = std::lower_bound(was.begin(), was.end(), t - tol) - was.begin();
+        if (i < was.size() && std::fabs(was[i] - t) <= tol) return now[i];
+        if (i == 0) return t + now.front() - was.front();
+        if (i == was.size()) return t + now.back() - was.back();
+        float k = (t - was[i - 1]) / (was[i] - was[i - 1]);  // between two: the same share of the way
+        return now[i - 1] + k * (now[i] - now[i - 1]);
+    }
+    for (float n : now) if (std::fabs(n - t) <= tol) return t;
+    if (std::fabs(t - was.front()) <= tol) return now.front();
+    if (std::fabs(t - was.back()) <= tol) return now.back();
+    return t;
+}
+
+static bool sitsOn(DrawingSheet& sheet, int slot) {
+    bool any = false;
+    eachOn(sheet, slot, [&](Vector2&) { any = true; }, [&](Vector2&, float&) { any = true; });
+    return any;
+}
+
+static void followSlot(DrawingSheet& sheet, const Model& m, int slot) {
+    auto old = sheet.follow.find(slot);
+    if (slot >= (int)m.views.size() || m.views[slot].empty) return;  // (nothing to see now: keep what is known for when it is back)
+    if (!sitsOn(sheet, slot)) { if (old != sheet.follow.end()) sheet.follow.erase(old); return; }
+    DrawingFollow now = placesOf(m.views[slot]);
+    if (old == sheet.follow.end()) { sheet.follow[slot] = std::move(now); return; }
+    const DrawingFollow was = old->second;
+    if (samePlaces(was, now)) return;
+    auto point = [&](Vector2& p) { p = {follows(p.x, was.x, now.x), follows(p.y, was.y, now.y)}; };
+    auto round = [&](Vector2& c, float& r) {
+        auto near = [](Vector3 q, Vector2 at) { return Vector2Distance({q.x, q.y}, at) < 0.02f; };
+        std::vector<float> before, after;  // the circles round this middle, small to big
+        for (Vector3 q : was.round) if (near(q, c)) before.push_back(q.z);
+        point(c);
+        for (Vector3 q : now.round) if (near(q, c)) after.push_back(q.z);
+        if (after.empty()) return;
+        size_t at = 0;
+        for (size_t i = 0; i < before.size(); i++) if (std::fabs(before[i] - r) < std::fabs(before[at] - r)) at = i;
+        if (before.size() == after.size()) r = after[at];
+        else r = *std::min_element(after.begin(), after.end(), [&](float p, float q) { return std::fabs(p - r) < std::fabs(q - r); });
+    };
+    eachOn(sheet, slot, point, round);
+    sheet.follow[slot] = std::move(now);
+}
+
+void remember(DrawingSheet& sheet, const Model& m) {
+    for (int slot = 0; slot < (int)m.views.size(); slot++)
+        if (!sheet.follow.count(slot) && !m.views[slot].empty && wholeView(sheet, slot) == slot && sitsOn(sheet, slot)) sheet.follow[slot] = placesOf(m.views[slot]);
+}
+
+void refresh(Model& m, const BuildResult& b, const std::set<int>& hidden, DrawingSheet& sheet, bool standard) {
+    if (standard) buildViews(m, b, hidden, sheet.exploded);
+    m.views.resize(FirstExtra);
+    for (int i = 0; i < FirstExtra; i++) followSlot(sheet, m, i);
+    for (int i = 0; i < (int)sheet.views.size(); i++) {
+        m.views.push_back(buildExtra(m, b, hidden, sheet, sheet.views[i]));
+        if (sheet.views[i].kind != 1) followSlot(sheet, m, FirstExtra + i);
+    }
+}
+
+void turnView(DrawingSheet& sheet, int slot) {
+    int i = slot - FirstExtra;
+    if (i < 0 || i >= (int)sheet.views.size() || sheet.views[i].kind == 1) return;
+    sheet.views[i].turn = std::fmod(sheet.views[i].turn + 90, 360.0f);
+    for (DrawingDim& d : sheet.dims) {
+        if (wholeView(sheet, d.view) != slot) continue;
+        if (d.kind == 0 || d.kind == 6) { d.kind++; d.offset = -d.offset; }  // what was level stands up
+        else if (d.kind == 1 || d.kind == 7) d.kind--;
+        else if (d.kind == 3 || d.kind == 4) { 
+            d.offset -= 90;
+            if (d.c.x != d.c.y) d.c = Vector2AddValue(d.c, 90);
+        }
+    }
+    auto point = [](Vector2& p) { p = {-p.y, p.x}; };
+    eachOn(sheet, slot, point, [&](Vector2& c, float&) { point(c); });
+    sheet.follow.erase(slot);
+}
+
+bool lineCross(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Vector2& at) {
+    Vector2 p = Vector2Subtract(b, a), q = Vector2Subtract(d, c);
+    float k = p.x * q.y - p.y * q.x;
+    if (std::fabs(k) < 1e-3f * Vector2Length(p) * Vector2Length(q)) return false;
+    float t = ((c.x - a.x) * q.y - (c.y - a.y) * q.x) / k;
+    at = Vector2Add(a, Vector2Scale(p, t));
+    return true;
+}
+
+std::vector<Vector2> snapPoints(const DrawingSheet& sheet, const ViewGeom& g, int slot) {
+    std::vector<Vector2> out = g.points;
+    for (const Arc& a : g.arcs) out.push_back(a.c);
+    for (const DrawingMark& m : sheet.marks) {
+        if (m.view != slot) continue;
+        if (m.kind == 3) out.push_back(m.c);
+        else if (m.kind == 2) out.push_back(m.a);
+        else if (m.kind == 0) { out.push_back(m.a); out.push_back(m.b); }
+    }
+    return out;
+}
+
+bool holeCircle(const ViewGeom& g, const Circle& hole, Vector2& middle, float& radius) {
+    std::vector<Vector2> others;
+    for (const Circle& c : g.circles)
+        if (c.hidden == hole.hidden && std::fabs(c.r - hole.r) < 5e-3f && Vector2Distance(c.c, hole.c) > 1e-3f) others.push_back(c.c);
+    if (others.size() > 80) others.resize(80);
+    int best = 0;
+    for (size_t i = 0; i < others.size(); i++)
+        for (size_t k = i + 1; k < others.size(); k++) {
+            Vector2 m;
+            float r;
+            if (!circleThrough(hole.c, others[i], others[k], m, r) || r > 20 * Vector2Distance(g.lo, g.hi)) continue;
+            int n = 0;
+            for (Vector2 o : others) n += std::fabs(Vector2Distance(o, m) - r) < r * 2e-3f + 2e-3f;
+            if (n > best || (n == best && r < radius - 1e-3f)) { best = n; middle = m; radius = r; }
+        }
+    return best >= 2;
+}
+
+bool canProject(const DrawingSheet& sheet, int slot) {
+    if (slot < FirstExtra) return slot >= 0 && slot != Iso;
+    return slot - FirstExtra < (int)sheet.views.size() && sheet.views[slot - FirstExtra].kind >= 2 && isFlat(sheet, slot);
+}
+
+static bool inSection(const DrawingSheet& sheet, int slot) {  // sections, and details of them, have hatching instead of hidden lines
+    slot = wholeView(sheet, slot);
+    return slot >= FirstExtra && sheet.views[slot - FirstExtra].kind == 0;
+}
+
+int styleOf(const DrawingSheet& sheet, int slot) {
+    int own = slot < FirstExtra ? sheet.style[slot] : sheet.views[slot - FirstExtra].style;
+    if (own < 0 && slot >= FirstExtra && sheet.views[slot - FirstExtra].kind == 1) return styleOf(sheet, sheet.views[slot - FirstExtra].parent);
+    if (own >= 0) return own;
+    return sheet.hidden && isFlat(sheet, slot) && !inSection(sheet, slot) ? WithHidden : Lines;
+}
+
 bool isFlat(const DrawingSheet& sheet, int slot) {
-    while (slot >= FirstExtra && slot - FirstExtra < (int)sheet.views.size() && sheet.views[slot - FirstExtra].kind == 1)
-        slot = sheet.views[slot - FirstExtra].parent;
-    return slot != Iso && slot >= 0 && slot < FirstExtra + (int)sheet.views.size();
+    if (slot < FirstExtra) return slot >= 0 && slot != Iso;
+    if (slot - FirstExtra >= (int)sheet.views.size()) return false;
+    const DrawingView& v = sheet.views[slot - FirstExtra];
+    switch (v.kind) {
+    case 1: return isFlat(sheet, v.parent);
+    case 2: return v.orient < kFlatOrients;
+    case 3: return (v.b.x == 0 || v.b.y == 0) && isFlat(sheet, v.parent);
+    default: return true;
+    }
 }
 
 void removeView(DrawingSheet& sheet, int slot) {
@@ -728,6 +1161,13 @@ void removeView(DrawingSheet& sheet, int slot) {
     tidy(sheet.dims);
     tidy(sheet.balloons);
     tidy(sheet.notes);
+    tidy(sheet.marks);
+    tidy(sheet.symbols);
+    if (sheet.holeView == slot) sheet.holeView = -1;
+    else if (sheet.holeView > slot) sheet.holeView--;
+    std::map<int, DrawingFollow> follow;
+    for (auto& [k, f] : sheet.follow) if (k != slot) follow[k > slot ? k - 1 : k] = std::move(f);
+    sheet.follow.swap(follow);
     for (DrawingView& v : sheet.views) if (v.parent > slot) v.parent--;
 }
 
@@ -877,6 +1317,8 @@ std::vector<PartItem> partItems(const Document& doc, const std::vector<BodyShape
 // ---------------------------------------------------------------------------
 static const float kPartsCol[4] = {12, 12, 52, 34};  // item, quantity, name, material
 static const float kPartsW = 110;
+static const float kHoleCol[4] = {16, 18, 18, 18}, kHoleW = 70;    // name, X, Y, diameter
+static const float kRevCol[4] = {12, 60, 24, 24}, kRevW = 120;     // number, what changed, date, by
 
 Rectangle Layout::partsRow(int i) const {
     int block = i < 0 ? 0 : i / std::max(partsRows, 1), line = i < 0 ? 0 : i % std::max(partsRows, 1) + 1;
@@ -891,7 +1333,7 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
     l.mid.assign(slots, {0, 0});
     l.box.assign(slots, Rectangle{});
     l.scales.assign(slots, 1.0f);
-    l.paper = paperSize(sheet.paper);
+    l.paper = paperSize(sheet.paper, sheet.portrait);
     l.frame = {20, 10, l.paper.x - 30, l.paper.y - 20};
     l.titleBlock = {l.frame.x + l.frame.width - 180, l.frame.y + l.frame.height - 32, 180, 32};
     if (sheet.partsList && items > 0) {
@@ -901,19 +1343,14 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
         float w = blocks * kPartsW, h = (l.partsRows + 1) * l.partsRowH;
         l.parts = {l.frame.x + l.frame.width - w + sheet.partsMove.x, l.titleBlock.y - h + sheet.partsMove.y, w, h};
     }
-    for (int i = 0; i < FirstExtra && i < (int)g.size(); i++) l.shown[i] = !g[i].empty && (i != Iso || sheet.iso);
-    if (!l.shown[Front]) return l;
+    for (int i = 0; i < FirstExtra && i < (int)g.size(); i++) l.shown[i] = !g[i].empty && (i != Iso || sheet.iso) && !sheet.off[i];
+    if (g.empty() || g[Front].empty) return l;
 
     auto sz = [&](int i) { return l.shown[i] ? Vector2Subtract(g[i].hi, g[i].lo) : Vector2{0, 0}; };
-    Vector2 f = sz(Front), t = sz(Top), s = sz(Side), iso = sz(Iso);
+    Vector2 f = Vector2Subtract(g[Front].hi, g[Front].lo), t = sz(Top), s = sz(Side), iso = sz(Iso);
     const float gap = 22;  // room for dimensions between views
     const float gapX = gap + (sheet.autoBalloons && l.shown[Iso] ? 24 : 0);  // ...and for balloons beside the isometric one
     Rectangle area = {l.frame.x + 6, l.frame.y + 6, l.frame.width - 12, l.frame.height - 12 - l.titleBlock.height};
-    auto pickScale = [&](float fit) {
-        for (int i = 0; i < kScaleCount; i++)
-            if (kScales[i] <= fit) return kScales[i];
-        return kScales[kScaleCount - 1];
-    };
     // The flat views decide the scale; the isometric view gets the corner that is left (smaller if it must).
     float colFT = std::max(f.x, t.x), rowFS = std::max(f.y, s.y);
     auto fitIn = [&](Rectangle a) {
@@ -927,7 +1364,7 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
         area.height = std::max(area.height, 3 * gap + 10);
         area.width = std::max(area.width, 3 * gap + 10);
     }
-    float scale = pickScale(std::max(fitIn(area), 1e-4f));
+    float scale = fitScale(std::max(fitIn(area), 1e-4f));
     if (sheet.scaleIndex >= 0 && sheet.scaleIndex < kScaleCount) scale = kScales[sheet.scaleIndex];
     l.scale = scale;
     float isoScale = scale;
@@ -935,7 +1372,7 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
         float cellW = area.width - 2 * gap - gapX - colFT * scale, cellH = area.height - 3 * gap - rowFS * scale;
         if (sheet.autoBalloons) cellW -= 6;  // balloons on the outside too
         float fitIso = std::min(cellW / std::max(iso.x, 1e-3f), cellH / std::max(iso.y, 1e-3f));
-        if (fitIso < scale) isoScale = pickScale(std::max(fitIso, 1e-4f));
+        if (fitIso < scale) isoScale = fitScale(std::max(fitIso, 1e-4f));
     }
     l.isoScale = isoScale;
     for (int i = 0; i < FirstExtra; i++) l.scales[i] = i == Iso ? isoScale : scale;
@@ -958,23 +1395,23 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
     l.centre[Iso]   = {colSIx + sheet.move[3].x, rowTIy + sheet.move[3].y};
     auto place = [&](int i) {
         l.mid[i] = Vector2Scale(Vector2Add(g[i].lo, g[i].hi), 0.5f);
-        Vector2 d = Vector2Scale(sz(i), l.scales[i]);
+        Vector2 d = Vector2Scale(Vector2Subtract(g[i].hi, g[i].lo), l.scales[i]);
         l.box[i] = {l.centre[i].x - d.x / 2, l.centre[i].y - d.y / 2, d.x, d.y};
     };
     for (int i = 0; i < FirstExtra; i++) place(i);
 
-    // Section and detail views: where they were put, from the middle of their parent
+    // Views added by hand: where they were put, from the middle of their parent (base views: on the sheet)
     for (int i = FirstExtra; i < (int)g.size() && i - FirstExtra < (int)sheet.views.size(); i++) {
         const DrawingView& v = sheet.views[i - FirstExtra];
-        l.shown[i] = !g[i].empty && l.shown[v.parent];
-        float ps = l.scales[v.parent];
+        l.shown[i] = !g[i].empty && (v.parent != Iso || sheet.iso);
+        float ps = v.parent < 0 ? l.scale : l.scales[v.parent];
         l.scales[i] = v.scale > 0 ? v.scale : ps;
         if (v.scale <= 0 && v.kind == 1) {
             l.scales[i] = std::ceil(ps * 2);
             for (int k = kScaleCount - 1; k >= 0; k--)
                 if (kScales[k] >= ps * 2 * 0.999f) { l.scales[i] = kScales[k]; break; }
         }
-        l.centre[i] = Vector2Add(l.centre[v.parent], v.pos);
+        l.centre[i] = v.parent < 0 ? v.pos : Vector2Add(l.centre[v.parent], v.pos);
         Vector2 d = Vector2Scale(sz(i), l.scales[i]);  // stay on the sheet, also when the paper gets smaller
         auto keep = [](float c, float size, float lo, float len) {
             return size + 4 >= len ? c : std::clamp(c, lo + size / 2 + 2, lo + len - size / 2 - 2);
@@ -986,18 +1423,136 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
     return l;
 }
 
-Scene makeScene(const Document& doc, const Model& m, const std::string& title) {
+Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const Model& m, const std::string& title) {
     Scene s;
-    s.sheet = &doc.drawing;
+    s.sheet = &sheet;
     s.model = &m;
     s.title = title;
     s.items = partItems(doc, m.bodies);
-    s.l = layoutSheet(doc.drawing, m.views, (int)s.items.size());
-    if (doc.drawing.autoDims && m.views.size() >= FirstExtra) s.dims = autoDimensions(doc.drawing, m.views);
+    s.l = layoutSheet(sheet, m.views, (int)s.items.size());
+    if (sheet.autoDims && m.views.size() >= FirstExtra) s.dims = autoDimensions(sheet, m.views);
     s.autoCount = (int)s.dims.size();
-    s.dims.insert(s.dims.end(), doc.drawing.dims.begin(), doc.drawing.dims.end());
-    s.balloons = placeBalloons(doc.drawing, s.l, m.views, s.items);
+    s.dims.insert(s.dims.end(), sheet.dims.begin(), sheet.dims.end());
+    s.balloons = placeBalloons(sheet, s.l, m.views, s.items);
+    s.sheetNo = index + 1;
+    s.sheetCount = doc.sheetCount();
+    for (const BodyShape& b : m.bodies) s.colours[b.body] = doc.bodyColor(b.body);
+    // Dimensions placed by hand that have nothing to measure any more
+    s.loose.assign(s.dims.size(), 0);
+    for (size_t i = s.autoCount; i < s.dims.size(); i++) {
+        const DrawingDim& d = s.dims[i];
+        if (d.view < 0 || d.view >= (int)m.views.size() || m.views[d.view].empty || d.kind == 5) continue;
+        const ViewGeom& g = m.views[d.view];
+        const float tol = std::max(Vector2Distance(g.lo, g.hi) * 1e-3f, 5e-3f);
+        if (d.kind == 3 || d.kind == 4) {
+            bool there = false;
+            for (const Circle& c : g.circles) there |= Vector2Distance(c.c, d.a) < tol && std::fabs(c.r - d.b.x) < tol;
+            for (const Arc& a : g.arcs) there |= Vector2Distance(a.c, d.a) < tol && std::fabs(a.r - d.b.x) < tol;
+            s.loose[i] = !there;
+            continue;
+        }
+        bool a = false, b = false;
+        for (Vector2 p : snapPoints(sheet, g, d.view)) { a |= Vector2Distance(p, d.a) < tol; b |= Vector2Distance(p, d.b) < tol; }
+        s.loose[i] = !(a && b);
+    }
+    const Rectangle fr = s.l.frame;
+    if (s.l.has(sheet.holeView)) {
+        s.holes = holeRows(m.views[sheet.holeView]);
+        Table& t = s.holeTable;
+        t.rows = std::min((int)s.holes.size(), (int)(fr.height / t.rowH) - 1);
+        t.box = {fr.x + sheet.holeMove.x, fr.y + sheet.holeMove.y, kHoleW, (t.rows + 1) * t.rowH};
+    }
+    if (!sheet.revisions.empty()) {
+        Table& t = s.revTable;
+        t.rows = std::min((int)sheet.revisions.size(), (int)(fr.height / t.rowH) - 1);
+        t.box = {fr.x + fr.width - kRevW, fr.y, kRevW, (t.rows + 1) * t.rowH};
+    }
     return s;
+}
+
+Scene makeScene(const Document& doc, const Model& m, const std::string& title) { return makeScene(doc, doc.drawing, doc.sheetAt, m, title); }
+
+std::unique_ptr<SheetWork> workOut(const Document& doc, int index, const BuildResult& b, const std::set<int>& hidden, const std::string& title, const Model* like) {
+    auto w = std::make_unique<SheetWork>();
+    w->sheet = doc.sheet(index);
+    if (like) {
+        w->model.bodies = like->bodies;
+        w->model.views.assign(like->views.begin(), like->views.begin() + std::min<size_t>(FirstExtra, like->views.size()));
+    }
+    refresh(w->model, b, hidden, w->sheet, !like);
+    w->scene = makeScene(doc, w->sheet, index, w->model, title);
+    return w;
+}
+
+std::vector<HoleRow> holeRows(const ViewGeom& g) {
+    std::vector<Circle> holes;
+    for (const Circle& c : g.circles) {
+        if (!c.hole) continue;
+        bool inside = false;  // a countersink or counterbore: the hole in the middle counts
+        for (Circle& o : holes)
+            if (Vector2Distance(o.c, c.c) < 0.02f) { inside = true; if (c.r < o.r) o = c; }
+        if (!inside) holes.push_back(c);
+    }
+    // by size, then from left to right and upwards
+    std::sort(holes.begin(), holes.end(), [](const Circle& a, const Circle& b) {
+        if (std::fabs(a.r - b.r) > 5e-3f) return a.r < b.r;
+        if (std::fabs(a.c.x - b.c.x) > 5e-3f) return a.c.x < b.c.x;
+        return a.c.y < b.c.y;
+    });
+    std::vector<HoleRow> out;
+    int size = -1, n = 0;
+    for (size_t i = 0; i < holes.size(); i++) {
+        if (!i || std::fabs(holes[i].r - holes[i - 1].r) > 5e-3f) { size++; n = 0; }
+        std::string letter(1, (char)('A' + size % 26));
+        if (size >= 26) letter = std::string(1, (char)('A' + size / 26 - 1)) + letter;
+        out.push_back({letter + std::to_string(++n), holes[i].c, holes[i].c.x - g.lo.x, holes[i].c.y - g.lo.y, holes[i].r * 2});
+    }
+    return out;
+}
+
+void arrangeDims(DrawingSheet& sheet, const Scene& s, int slot) {
+    struct Item { int at; float from, to; };
+    for (int view = 0; view < (int)s.model->views.size(); view++) {
+        if ((slot >= 0 && view != slot) || !s.l.has(view)) continue;
+        const Rectangle b = s.l.box[view];
+        for (int kind = 0; kind < 2; kind++)
+            for (int far = 0; far < 2; far++) {  // above / left of the view, then below / right
+                std::vector<Item> items;
+                for (int i = 0; i < (int)s.dims.size(); i++) {
+                    const DrawingDim& d = s.dims[i];
+                    if (d.view != view || d.kind != kind) continue;
+                    Vector2 p = s.l.toSheet(view, d.a), q = s.l.toSheet(view, d.b);
+                    float line = kind == 0 ? p.y + d.offset : p.x - d.offset;
+                    if ((line > (kind == 0 ? b.y + b.height / 2 : b.x + b.width / 2)) != (far == 1)) continue;
+                    float f = kind == 0 ? p.x : p.y, t = kind == 0 ? q.x : q.y;
+                    items.push_back({i, std::min(f, t), std::max(f, t)});
+                }
+                std::stable_sort(items.begin(), items.end(), [](const Item& x, const Item& y) { return x.to - x.from < y.to - y.from; });
+                std::vector<std::vector<Item>> rows;
+                size_t lowest = 0;
+                for (const Item& it : items) {
+                    size_t row = lowest;
+                    for (size_t k = 0; k < rows.size(); k++)
+                        for (const Item& o : rows[k])
+                            if (it.from < o.to - 0.05f && it.to > o.from + 0.05f) row = std::max(row, k + 1);
+                    if (rows.size() <= row) rows.resize(row + 1);
+                    rows[row].push_back(it);
+                }
+                for (size_t k = 0; k < rows.size(); k++)
+                    for (const Item& it : rows[k]) {
+                        const DrawingDim& d = s.dims[it.at];
+                        Vector2 p = s.l.toSheet(view, d.a);
+                        float out = 10 + 8.0f * k;
+                        float offset = kind == 0 ? (far ? b.y + b.height + out : b.y - out) - p.y : p.x - (far ? b.x + b.width + out : b.x - out);
+                        if (it.at >= s.autoCount) { sheet.dims[it.at - s.autoCount].offset = offset; continue; }
+                        DrawingDim* e = nullptr;
+                        for (DrawingDim& x : sheet.autoEdits) if (x.key == d.key) e = &x;
+                        if (!e) { DrawingDim n; n.key = d.key; sheet.autoEdits.push_back(n); e = &sheet.autoEdits.back(); }
+                        e->offset = offset;
+                        e->moved = true;
+                    }
+            }
+    }
 }
 // ---------------------------------------------------------------------------
 // Dimensions
@@ -1025,12 +1580,21 @@ static std::string fmtTol(float v, bool sign) {
 // The pieces of a dimension's text: the number, two small ones over each other, and what comes after.
 struct DimParts { std::string main, upper, lower, tail; };
 static DimParts dimParts(const DrawingDim& d) {
-    float value = d.kind == 0 ? std::fabs(d.b.x - d.a.x) : d.kind == 1 ? std::fabs(d.b.y - d.a.y) : d.kind == 3 ? d.b.x * 2 : Vector2Distance(d.a, d.b);
-    std::string before = d.prefix + (d.kind == 3 ? "\xC3\x98" : "");  // Ø
-    if (d.tol == 1) return {before + fmtMm(value) + d.suffix + " \xC2\xB1" + fmtTol(std::fabs(d.tolUp), false), "", "", ""};
-    if (d.tol == 2) return {before + fmtMm(value) + d.suffix, fmtTol(std::max(d.tolUp, d.tolLo), true), fmtTol(std::min(d.tolUp, d.tolLo), true), ""};
-    if (d.tol == 3) return {before, fmtTol(value + std::max(d.tolUp, d.tolLo), false), fmtTol(value + std::min(d.tolUp, d.tolLo), false), d.suffix};
-    return {before + fmtMm(value) + d.suffix, "", "", ""};
+    float value = 0;
+    switch (d.kind) {
+    case 0: case 6: value = std::fabs(d.b.x - d.a.x); break;
+    case 1: case 7: value = std::fabs(d.b.y - d.a.y); break;
+    case 3: value = d.b.x * 2; break;
+    case 4: value = d.b.x; break;
+    case 5: value = Vector2Angle(Vector2Subtract(d.b, d.a), Vector2Subtract(d.c, d.a)) * RAD2DEG; value = std::fabs(value); break;
+    default: value = Vector2Distance(d.a, d.b);
+    }
+    std::string before = d.prefix + (d.kind == 3 ? "\xC3\x98" : d.kind == 4 ? "R" : "");  // Ø
+    std::string unit = d.kind == 5 ? "\xC2\xB0" : "";                                      // °
+    if (d.tol == 1) return {before + fmtMm(value) + unit + d.suffix + " \xC2\xB1" + fmtTol(std::fabs(d.tolUp), false) + unit, "", "", ""};
+    if (d.tol == 2) return {before + fmtMm(value) + unit + d.suffix, fmtTol(std::max(d.tolUp, d.tolLo), true), fmtTol(std::min(d.tolUp, d.tolLo), true), ""};
+    if (d.tol == 3) return {before, fmtTol(value + std::max(d.tolUp, d.tolLo), false), fmtTol(value + std::min(d.tolUp, d.tolLo), false), unit + d.suffix};
+    return {before + fmtMm(value) + unit + d.suffix, "", "", ""};
 }
 
 std::string dimText(const DrawingDim& d) {
@@ -1166,7 +1730,58 @@ DimShape dimShape(const DrawingDim& d, const Layout& l, const Measure& width) {
         Vector2 back = Vector2Add(tip, Vector2Scale(dirIn, arrowL));
         s.arrows.push_back({tip, Vector2Add(back, Vector2Scale(n, arrowW)), Vector2Subtract(back, Vector2Scale(n, arrowW))});
     };
-    if (d.kind == 3) {
+    auto arc = [&](Vector2 c, float r, float from, float to) {  // sheet angles, radians
+        int n = std::max(2, (int)std::ceil(std::fabs(to - from) / 0.09f));
+        std::vector<Vector2> pts;
+        for (int i = 0; i <= n; i++) { float t = from + (to - from) * i / n; pts.push_back({c.x + r * std::cos(t), c.y + r * std::sin(t)}); }
+        s.curves.push_back(pts);
+    };
+    if (d.kind == 5) {
+        Vector2 v = l.toSheet(d.view, d.a), legs[2] = {l.toSheet(d.view, d.b), l.toSheet(d.view, d.c)};
+        const float r = std::max(std::fabs(d.offset), 4.0f);
+        float t[2];
+        for (int k = 0; k < 2; k++) {
+            Vector2 leg = Vector2Subtract(legs[k], v);
+            t[k] = std::atan2(leg.y, leg.x);
+            float len = Vector2Length(leg);
+            if (len > 1e-3f && r > len + 1) {  // the arc lies outside the edge: carry the edge on
+                Vector2 u = Vector2Scale(leg, 1 / len);
+                s.lines.push_back({Vector2Add(legs[k], u), Vector2Add(v, Vector2Scale(u, r + 2))});
+            }
+        }
+        float sweep = std::remainder(t[1] - t[0], 2 * PI);
+        const bool room = std::fabs(sweep) * r > 2 * arrowL + 1;
+        const float w = sweep < 0 ? -1.0f : 1.0f, more = room ? 0 : (arrowL + 2) / r;
+        arc(v, r, t[0] - w * more, t[1] + w * more);
+        for (int k = 0; k < 2; k++) {
+            Vector2 tip = {v.x + r * std::cos(t[k]), v.y + r * std::sin(t[k])};
+            float side = (k ? -w : w) * (room ? 1.0f : -1.0f);  // along the arc, away from the tip
+            float bent = t[k] + side * arrowL / 2 / r;          // the arrow follows the curve
+            arrow(tip, {-std::sin(bent) * side, std::cos(bent) * side});
+        }
+        float m = t[0] + sweep / 2;
+        Vector2 out = {std::cos(m), std::sin(m)};
+        // level text just outside the arc
+        Vector2 mid = Vector2Add(v, Vector2Scale(out, r + 1.5f + std::fabs(out.x) * textW / 2 + std::fabs(out.y) * big / 2));
+        write({mid.x - textW / 2, mid.y + big * 0.36f}, {1, 0}, 0);
+        if (!d.note.empty()) s.texts.push_back({d.note, {mid.x, mid.y + big + 1.5f}, tiny, 0, width(d.note, tiny), 1});
+        return s;
+    }
+    if (d.kind == 6 || d.kind == 7) {
+        Vector2 at = l.toSheet(d.view, d.a), o = l.toSheet(d.view, d.b);
+        Vector2 n = d.kind == 6 ? Vector2{0, 1} : Vector2{-1, 0};
+        float way = d.offset < 0 ? -1.0f : 1.0f;
+        Vector2 end = Vector2Add(at, Vector2Scale(n, d.offset));
+        if (std::fabs(d.offset) > 1.5f) s.lines.push_back({Vector2Add(at, Vector2Scale(n, way)), end});
+        arc(o, 1.3f, 0, 2 * PI);  // where it is measured from
+        Vector2 from = Vector2Add(end, Vector2Scale(n, way));
+        if (d.kind == 6) write({from.x + big * 0.36f, from.y + (way > 0 ? textW : 0)}, {0, -1}, -90);
+        else write({from.x - (way > 0 ? textW : 0), from.y + big * 0.36f}, {1, 0}, 0);
+        if (!d.note.empty()) s.texts.push_back({d.note, d.kind == 6 ? Vector2{from.x + big + 1.5f, from.y + (way > 0 ? textW : 0)} : Vector2{from.x - (way > 0 ? textW : 0), from.y + big + 1.5f},
+                                                tiny, d.kind == 6 ? -90.0f : 0.0f, width(d.note, tiny), 0});
+        return s;
+    }
+    if (d.kind == 3 || d.kind == 4) {
         Vector2 c = l.toSheet(d.view, d.a);
         float r = d.b.x * l.viewScale(d.view), len = std::max(d.b.y, 3.0f);
         float a = d.offset * DEG2RAD;
@@ -1184,6 +1799,10 @@ DimShape dimShape(const DrawingDim& d, const Layout& l, const Measure& width) {
         Vector2 knee = Vector2Add(c, Vector2Scale(dir, r + len));
         float side = dir.x >= 0 ? 1.0f : -1.0f;
         Vector2 end = {knee.x + side * (textW + 2), knee.y};
+        if (d.c.x != d.c.y) {  // on a round corner: where the leader misses it, the curve is carried on
+            float t = -d.offset, mid = (d.c.x + d.c.y) / 2, half = (d.c.y - d.c.x) / 2, off = std::remainder(t - mid, 360.0f);
+            if (std::fabs(off) > half) arc(c, r, -(mid + (off > 0 ? half : -half)) * DEG2RAD, -(mid + off + (off > 0 ? 1 : -1) * 90 / r) * DEG2RAD);
+        }
         s.lines.push_back({onCircle, knee});
         s.lines.push_back({knee, end});
         arrow(onCircle, dir);
@@ -1258,9 +1877,154 @@ DimShape noteShape(const DrawingNote& n, const Layout& l, const Measure& width) 
     return s;
 }
 
+DimShape markShape(const DrawingMark& m, const Layout& l, const ViewGeom& g) {
+    DimShape s;
+    if (!l.has(m.view)) return s;
+    const float k = l.viewScale(m.view);
+    Vector2 a = l.toSheet(m.view, m.a), b = l.toSheet(m.view, m.b);
+    auto past = [](Vector2 from, Vector2 to, float mm) {  // `to`, carried on
+        Vector2 d = Vector2Subtract(to, from);
+        float len = Vector2Length(d);
+        return len < 1e-4f ? to : Vector2Add(to, Vector2Scale(d, mm / len));
+    };
+    auto cross = [&](Vector2 c, float r) {
+        s.chain.push_back({{c.x - r, c.y}, {c.x + r, c.y}});
+        s.chain.push_back({{c.x, c.y - r}, {c.x, c.y + r}});
+    };
+    if (m.kind == 0) s.chain.push_back({past(b, a, 3), past(a, b, 3)});
+    if (m.kind == 1) cross(a, m.b.x * k + 2.5f);
+    if (m.kind == 2) {
+        const float r = m.b.x * k;
+        std::vector<Vector2> ring;
+        for (int i = 0; i <= 96; i++) ring.push_back({a.x + r * std::cos(i * PI / 48), a.y + r * std::sin(i * PI / 48)});
+        s.chain.push_back(ring);
+        for (const Circle& c : g.circles) {
+            if (std::fabs(c.r - m.b.y) > c.r * 0.02f + 5e-3f || std::fabs(Vector2Distance(c.c, m.a) - m.b.x) > m.b.x * 5e-3f + 5e-3f) continue;
+            Vector2 h = l.toSheet(m.view, c.c);
+            s.chain.push_back({past(h, past(a, h, -c.r * k), 2.5f), past(a, h, c.r * k + 2.5f)});
+        }
+        cross(a, 3);
+    }
+    if (m.kind == 3) {
+        Vector2 c = l.toSheet(m.view, m.c);
+        s.lines.push_back({past(c, a, -1), past(a, c, 1.5f)});
+        s.lines.push_back({past(c, b, -1), past(b, c, 1.5f)});
+    }
+    return s;
+}
+
+const char* const kGeoNames[14] = {"Straightness", "Flatness", "Circularity", "Cylindricity", "Profile of a line", "Profile of a surface", "Angularity",
+                                   "Perpendicularity", "Parallelism", "Position", "Concentricity", "Symmetry", "Circular runout", "Total runout"};
+
+// The sign for a kind of geometric tolerance (ISO 1101), about 4 mm big, drawn round c.
+static void geoSign(DimShape& s, int type, Vector2 c) {
+    auto line = [&](float x0, float y0, float x1, float y1) { s.lines.push_back({{c.x + x0, c.y + y0}, {c.x + x1, c.y + y1}}); };
+    auto arc = [&](float x, float y, float r, float from, float to) {
+        std::vector<Vector2> pts;
+        for (int i = 0; i <= 32; i++) { float t = (from + (to - from) * i / 32) * DEG2RAD; pts.push_back({c.x + x + r * std::cos(t), c.y + y + r * std::sin(t)}); }
+        s.curves.push_back(pts);
+    };
+    auto arrow = [&](float x0, float y0, float x1, float y1) {
+        line(x0, y0, x1, y1);
+        Vector2 u = Vector2Normalize({x1 - x0, y1 - y0}), tip = {c.x + x1, c.y + y1}, back = Vector2Subtract(tip, Vector2Scale(u, 1.5f)), n = {-u.y * 0.5f, u.x * 0.5f};
+        s.arrows.push_back({tip, Vector2Add(back, n), Vector2Subtract(back, n)});
+    };
+    switch (type) {
+    case 0: line(-2, 0, 2, 0); break;
+    case 1: line(-2.2f, 1.2f, 0.9f, 1.2f); line(0.9f, 1.2f, 2.2f, -1.2f); line(2.2f, -1.2f, -0.9f, -1.2f); line(-0.9f, -1.2f, -2.2f, 1.2f); break;
+    case 2: arc(0, 0, 1.8f, 0, 360); break;
+    case 3: arc(0, 0, 1.2f, 0, 360); line(-2.2f, 1.9f, -0.3f, -1.9f); line(0.3f, 1.9f, 2.2f, -1.9f); break;
+    case 4: arc(0, 1, 2, 180, 360); break;
+    case 5: arc(0, 1, 2, 180, 360); line(-2, 1, 2, 1); break;
+    case 6: line(2.1f, 1.5f, -2.1f, 1.5f); line(-2.1f, 1.5f, 1.5f, -1.5f); break;
+    case 7: line(-2, 1.7f, 2, 1.7f); line(0, 1.7f, 0, -1.8f); break;
+    case 8: line(-1.7f, 1.8f, 0.3f, -1.8f); line(-0.3f, 1.8f, 1.7f, -1.8f); break;
+    case 9: arc(0, 0, 1.3f, 0, 360); line(-2.2f, 0, 2.2f, 0); line(0, -2.2f, 0, 2.2f); break;
+    case 10: arc(0, 0, 1.9f, 0, 360); arc(0, 0, 1, 0, 360); break;
+    case 11: line(-2.2f, 0, 2.2f, 0); line(-1.3f, -1.1f, 1.3f, -1.1f); line(-1.3f, 1.1f, 1.3f, 1.1f); break;
+    case 12: arrow(-1.5f, 1.8f, 1.5f, -1.8f); break;
+    default: arrow(-2.2f, 1.6f, 0.3f, -1.8f); arrow(-0.3f, 1.6f, 2.2f, -1.8f); line(-2.2f, 1.6f, -0.3f, 1.6f); break;
+    }
+}
+
+DimShape symbolShape(const DrawingSymbol& y, const Layout& l, const Measure& width) {
+    DimShape s;
+    if (!l.has(y.view)) return s;
+    const float h = 3.5f;
+    const Vector2 at = l.toSheet(y.view, y.at), pos = Vector2Add(at, y.pos);
+    auto leader = [&](Vector2 to) {
+        Vector2 d = Vector2Subtract(to, at);
+        float len = Vector2Length(d);
+        if (len < 1) return;
+        s.lines.push_back({at, to});
+        Vector2 u = Vector2Scale(d, 1 / len), back = Vector2Add(at, Vector2Scale(u, std::min(3.0f, len))), n = {-u.y * 0.6f, u.x * 0.6f};
+        s.arrows.push_back({at, Vector2Add(back, n), Vector2Subtract(back, n)});
+    };
+    auto box = [&](Rectangle r) { s.curves.push_back({{r.x, r.y}, {r.x + r.width, r.y}, {r.x + r.width, r.y + r.height}, {r.x, r.y + r.height}, {r.x, r.y}}); };
+    if (y.kind == 0) {  // a tick standing on the surface, or at the end of a leader
+        const Vector2 v = Vector2Length(y.pos) > 3 ? pos : at;
+        const float up = 5, high = 10.5f, lean = 0.577f;
+        if (v.x != at.x || v.y != at.y) leader(v);
+        const Vector2 left = {v.x - up * lean, v.y - up}, right = {v.x + high * lean, v.y - high};
+        s.lines.push_back({left, v});
+        s.lines.push_back({v, right});
+        if (y.type == 1) s.lines.push_back({left, {v.x + up * lean, v.y - up}});
+        if (y.type == 2) {
+            std::vector<Vector2> ring;
+            const float r = up * lean * 0.577f;  // it touches both legs and the bar that isn't there
+            for (int i = 0; i <= 32; i++) ring.push_back({v.x + r * std::cos(i * PI / 16), v.y - up + r + r * std::sin(i * PI / 16)});
+            s.curves.push_back(ring);
+        }
+        float w = width(y.text, h);
+        s.lines.push_back({right, {right.x + w + 2, right.y}});
+        if (!y.text.empty()) s.texts.push_back({y.text, {right.x + 1, right.y + h + 0.6f}, h, 0, w, 0});
+        return s;
+    }
+    if (y.kind == 2) {  // a filled triangle on the surface, and the letter in a square
+        Vector2 u = Vector2Length(y.pos) > 1 ? Vector2Normalize(y.pos) : Vector2{0, 1}, n = {-u.y, u.x};
+        s.arrows.push_back({Vector2Add(at, Vector2Scale(n, 1.7f)), Vector2Subtract(at, Vector2Scale(n, 1.7f)), Vector2Add(at, Vector2Scale(u, 2.9f))});
+        const float half = 3.3f, reach = half / std::max(std::fabs(u.x), std::fabs(u.y)), len = std::max(Vector2Length(y.pos), 4 + reach);
+        Vector2 c = Vector2Add(at, Vector2Scale(u, len));
+        s.lines.push_back({Vector2Add(at, Vector2Scale(u, 2.9f)), Vector2Subtract(c, Vector2Scale(u, reach))});
+        box({c.x - half, c.y - half, 2 * half, 2 * half});
+        s.texts.push_back({y.text, {c.x, c.y + 1.4f}, 4, 0, width(y.text, 4), 1});
+        return s;
+    }
+    // Feature control frame: sign, tolerance, datums
+    const float H = 7;
+    float x = pos.x;
+    const float top = pos.y - H / 2;
+    auto cell = [&](float w) { box({x, top, w, H}); x += w; };
+    geoSign(s, std::clamp(y.type, 0, 13), {x + H / 2, pos.y});
+    cell(H);
+    std::string tol = (y.dia ? "\xC3\x98" : "") + y.text;
+    float w = width(tol, h);
+    s.texts.push_back({tol, {x + 1.5f, pos.y + 1.25f}, h, 0, w, 0});
+    if (y.material) {
+        Vector2 c = {x + w + 4.4f, pos.y};
+        std::vector<Vector2> ring;
+        for (int i = 0; i <= 32; i++) ring.push_back({c.x + 2.1f * std::cos(i * PI / 16), c.y + 2.1f * std::sin(i * PI / 16)});
+        s.curves.push_back(ring);
+        const char* sign = y.material == 1 ? "M" : "L";
+        s.texts.push_back({sign, {c.x, c.y + 1}, 2.8f, 0, width(sign, 2.8f), 1});
+    }
+    cell(w + 3 + (y.material ? 5.0f : 0));
+    std::istringstream in(y.datums);
+    for (std::string d; in >> d;) {
+        float dw = width(d, h);
+        s.texts.push_back({d, {x + std::max(H, dw + 3) / 2, pos.y + 1.25f}, h, 0, dw, 1});
+        cell(std::max(H, dw + 3));
+    }
+    bool left = at.x < (pos.x + x) / 2;
+    Vector2 end = {left ? pos.x : x, pos.y}, knee = {end.x + (left ? -4.0f : 4.0f), pos.y};
+    leader(knee);
+    s.lines.push_back({knee, end});
+    return s;
+}
+
 CutMark cutMark(const DrawingView& v, const Layout& l) {
     CutMark m;
-    if (!l.has(v.parent)) return m;
+    if (v.kind > 1 || !l.has(v.parent)) return m;
     Vector2 a = l.toSheet(v.parent, v.a);
     if (v.kind == 1) {
         float r = v.b.x * l.viewScale(v.parent);
@@ -1491,9 +2255,32 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
     };
     auto paintShape = [&](const DimShape& s, Color c) {
         for (const auto& [a, b] : s.lines) p.polyline({a, b}, kThin, 0, c);
+        for (const auto& line : s.curves) p.polyline(line, kThin, 0, c);
+        for (const auto& line : s.chain) p.polyline(line, 0.18f, 2, c);
         for (const auto& ar : s.arrows) p.fill(ar, c);
         for (const SheetText& t : s.texts) if (!t.s.empty()) p.text(t.s, t.at, t.h, t.angle, t.align, c);
     };
+    // A small table: header, then rows
+    auto table = [&](const Table& t, const float* col, int cols, const std::vector<std::vector<std::string>>& rows, Color c) {
+        for (int i = -1; i < t.rows; i++) {
+            Rectangle row = t.row(i);
+            const float h = i < 0 ? 2.5f : 3;
+            float x = row.x;
+            p.layer(4);
+            p.polyline({{row.x, row.y}, {row.x + row.width, row.y}, {row.x + row.width, row.y + row.height}, {row.x, row.y + row.height}, {row.x, row.y}}, i < 0 ? kThick : kThin, 0, kInk);
+            for (int k = 0; k < cols; k++) {
+                p.layer(5);
+                std::string cell = fitText(p, rows[i + 1][k], h, col[k] - 2.5f);
+                if (!cell.empty()) p.text(cell, {x + 1.5f, row.y + row.height / 2 + h * 0.36f}, h, 0, 0, c);
+                x += col[k];
+                p.layer(4);
+                if (k + 1 < cols) p.polyline({{x, row.y}, {x, row.y + row.height}}, kThin, 0, kInk);
+            }
+        }
+    };
+    float titleScale = l.scale;  // the scale of the sheet: of its standard views, or of the first view put on it by hand
+    if (!l.has(Front) && !l.has(Top) && !l.has(Side))
+        for (int i = (int)g.size() - 1; i >= FirstExtra; i--) if (l.has(i) && sheet.views[i - FirstExtra].kind == 2) titleScale = l.viewScale(i);
     // Frame and centring marks
     p.layer(4);
     Rectangle fr = l.frame;
@@ -1506,12 +2293,37 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
     bool besideParts = l.partsCount && CheckCollisionPointRec({fr.x + fr.width - 2, cy}, l.parts);
     p.polyline({{l.paper.x, cy}, {fr.x + fr.width - (besideParts ? 0 : 5), cy}}, 0.7f, 0, kInk);
 
+    if (sheet.zones) {  // fields of 50 mm counted from the middle (ISO 5457): "look at C4"
+        const float in = 5;
+        p.polyline({{fr.x - in, fr.y - in}, {fr.x + fr.width + in, fr.y - in}, {fr.x + fr.width + in, fr.y + fr.height + in}, {fr.x - in, fr.y + fr.height + in}, {fr.x - in, fr.y - in}}, kThin, 0, kInk);
+        for (int way = 0; way < 2; way++) {
+            const float from = way ? fr.y : fr.x, len = way ? fr.height : fr.width, mid = way ? cy : cx;
+            std::vector<float> cuts = {from - in};
+            for (int k = -20; k <= 20; k++) if (mid + k * 50 > from + 8 && mid + k * 50 < from + len - 8) cuts.push_back(mid + k * 50.0f);
+            cuts.push_back(from + len + in);
+            char letter = 'A';
+            for (size_t k = 0; k + 1 < cuts.size(); k++) {
+                std::string name = way ? std::string(1, letter) : std::to_string(k + 1);
+                if (way) { letter++; if (letter == 'I' || letter == 'O') letter++; }
+                float m = (std::max(cuts[k], from) + std::min(cuts[k + 1], from + len)) / 2;
+                for (float side : {(way ? fr.x : fr.y) - in, way ? fr.x + fr.width : fr.y + fr.height}) {
+                    if (k && std::fabs(cuts[k] - mid) > 0.1f) {  // (the middle has its own mark)
+                        if (way) p.polyline({{side, cuts[k]}, {side + in, cuts[k]}}, kThin, 0, kInk);
+                        else p.polyline({{cuts[k], side}, {cuts[k], side + in}}, kThin, 0, kInk);
+                    }
+                    Vector2 at = way ? Vector2{side + in / 2, m + 0.9f} : Vector2{m, side + in / 2 + 0.9f};
+                    p.text(name, at, 2.5f, 0, 1, kInk);
+                }
+            }
+        }
+    }
+
     // Views
     for (int i = 0; i < (int)g.size(); i++) {
         if (!l.has(i)) continue;
         const DrawingView* extra = i >= FirstExtra ? &sheet.views[i - FirstExtra] : nullptr;
-        bool section = false;  // sections, and details of them, have hatching instead of hidden lines
-        for (int v = i; v >= FirstExtra; v = sheet.views[v - FirstExtra].parent) section |= sheet.views[v - FirstExtra].kind == 0;
+        const bool section = inSection(sheet, i);
+        const int style = styleOf(sheet, i);
         bool flat = isFlat(sheet, i);
         Color c = kInk;
         float k = l.viewScale(i);
@@ -1521,11 +2333,13 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
             for (Vector2 q : line) s.push_back(l.toSheet(i, q));
             return s;
         };
+        if (style >= Shaded)
+            if (auto picture = shadeView(g[i], 8 * k, sc.colours)) p.image(*picture, l.box[i]);
         if (!g[i].cut.empty()) {
             p.layer(6);
             hatch(p, g[i], i, l, c);
         }
-        if (sheet.hidden && flat && !section) {
+        if (style == WithHidden || style == ShadedHidden) {
             p.layer(1);
             for (const auto& line : g[i].hidden) p.polyline(sheetLine(line), kThin, 1, c);
         }
@@ -1534,7 +2348,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         if (sheet.centreLines && flat) {
             p.layer(2);
             for (const Circle& ci : g[i].circles) {
-                if (ci.hidden && (!sheet.hidden || section)) continue;
+                if (ci.hidden && (section || (style != WithHidden && style != ShadedHidden))) continue;
                 Vector2 m = l.toSheet(i, ci.c);
                 float r = ci.r * k + 2.5f;
                 if (ci.r * k < 0.75f) continue;  // too small for a cross
@@ -1546,10 +2360,12 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         float middle = l.box[i].x + l.box[i].width / 2;
         if (i == Iso)
             p.text(l.isoScale != l.scale ? "ISOMETRIC  " + scaleText(l.isoScale) : std::string("ISOMETRIC"), {middle, l.box[i].y + l.box[i].height + 6}, 2.5f, 0, 1, kInk);
-        if (extra) {  // named above: A-A, or B with its scale
+        if (extra && extra->kind >= 2 && std::fabs(k - titleScale) > 1e-5f)
+            p.text("SCALE  " + scaleText(k), {middle, l.box[i].y + l.box[i].height + 6}, 2.5f, 0, 1, ink(Pick::View, i));
+        if (extra && extra->kind < 2) {  // named above: A-A, or B with its scale
             Color ec = ink(Pick::View, i);
             std::string name = extra->kind == 0 ? extra->letter + "-" + extra->letter : extra->letter;
-            if (extra->kind == 1 || k != l.scale) name += "  (" + scaleText(k) + ")";
+            if (extra->kind == 1 || k != titleScale) name += "  (" + scaleText(k) + ")";
             p.text(name, {middle, l.box[i].y - 4}, 5, 0, 1, ec);
             if (extra->kind == 1) {
                 p.layer(0);
@@ -1564,6 +2380,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         CutMark m = cutMark(v, l);
         Color c = ink(Pick::Cut, FirstExtra + i);
         p.layer(2);
+        if (v.kind > 1) continue;
         if (v.kind == 0 && !m.line.empty()) p.polyline(m.line, kThin, 2, c);
         p.layer(3);
         if (v.kind == 1 && !m.line.empty()) p.polyline(m.line, kThin, 0, c);
@@ -1578,8 +2395,14 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
     for (int k = 0; k < (int)sc.dims.size(); k++) {
         const DrawingDim& d = sc.dims[k];
         if (!l.has(d.view) || !isFlat(sheet, d.view)) continue;
-        paintShape(dimShape(d, l, width), k < sc.autoCount ? ink(Pick::AutoDim, k, d.key) : ink(Pick::Dim, k - sc.autoCount));
+        Color c = k < sc.autoCount ? ink(Pick::AutoDim, k, d.key) : ink(Pick::Dim, k - sc.autoCount);
+        if (hl.marksLoose && sc.loose[k] && c.r == kInk.r && c.g == kInk.g && c.b == kInk.b) c = Color{214, 40, 40, 255};
+        paintShape(dimShape(d, l, width), c);
     }
+    for (int k = 0; k < (int)sheet.symbols.size(); k++) paintShape(symbolShape(sheet.symbols[k], l, width), ink(Pick::Symbol, k));
+    p.layer(2);
+    for (int k = 0; k < (int)sheet.marks.size(); k++)
+        if (l.has(sheet.marks[k].view)) paintShape(markShape(sheet.marks[k], l, g[sheet.marks[k].view]), ink(Pick::Mark, k));
     p.layer(5);
     for (int k = 0; k < (int)sheet.notes.size(); k++) paintShape(noteShape(sheet.notes[k], l, width), ink(Pick::Note, k));
 
@@ -1631,12 +2454,35 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         }
     }
 
+    if (sc.holeTable.rows || !sc.holes.empty() || sheet.holeView >= 0) {
+        std::vector<std::vector<std::string>> rows = {{"Hole", "X", "Y", "\xC3\x98"}};
+        for (const HoleRow& h : sc.holes) rows.push_back({h.tag, fmtMm(h.x), fmtMm(h.y), fmtMm(h.d)});
+        Color c = ink(Pick::Holes, 0);
+        if (sc.holeTable.box.width > 0) table(sc.holeTable, kHoleCol, 4, rows, c);
+        p.layer(5);
+        for (const HoleRow& h : sc.holes) {  // the name, just outside the hole
+            Vector2 at = l.toSheet(sheet.holeView, h.at);
+            float r = h.d / 2 * l.viewScale(sheet.holeView) * 0.71f + 0.8f;
+            p.text(h.tag, {at.x + r, at.y - r}, 3, 0, 0, c);
+        }
+        if (sc.holeTable.box.width > 0) {  // where X and Y are measured from
+            Vector2 o = l.toSheet(sheet.holeView, g[sheet.holeView].lo);
+            circleLine(p, o, 1.3f, kThin, c);
+        }
+    }
+    if (sc.revTable.rows) {
+        std::vector<std::vector<std::string>> rows = {{"Rev", "What changed", "Date", "By"}};
+        for (const DrawingRevision& v : sheet.revisions) rows.push_back({v.rev, v.text, v.date, v.by});
+        table(sc.revTable, kRevCol, 4, rows, ink(Pick::Revs, 0));
+    }
+
     // Title block (after ISO 7200): 180 x 32 mm in the bottom right corner
     p.layer(4);
     Rectangle tb = l.titleBlock;
     auto box = [&](float x, float y, float w, float h) {
         p.polyline({{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}, {x, y}}, x == tb.x && y == tb.y && w == tb.width ? 0.7f : kThin, 0, kInk);
     };
+    const Color titleInk = ink(Pick::Title, 0);
     box(tb.x, tb.y, tb.width, tb.height);
     p.layer(5);
     auto cell = [&](float x, float y, float w, float h, const char* label, const std::string& value, float vh) {
@@ -1644,7 +2490,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         box(x, y, w, h);
         p.layer(5);
         p.text(label, {x + 1.2f, y + 2.6f}, 1.8f, 0, 0, Color{90, 90, 90, 255});
-        if (!value.empty()) p.text(value, {x + 1.5f, y + h - 1.6f}, vh, 0, 0, kInk);
+        if (!value.empty()) p.text(value, {x + 1.5f, y + h - 1.6f}, vh, 0, 0, titleInk);
     };
     float x = tb.x, y = tb.y;
     std::string title = sheet.title.empty() ? sc.title : sheet.title;
@@ -1662,14 +2508,14 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
     cell(x, y + 13, 60, 10, "Material", sheet.material, 3);
     cell(x + 60, y + 13, 45, 10, "Drawn by", sheet.drawnBy, 3);
     cell(x + 105, y + 13, 40, 10, "Date", date, 3);
-    cell(x + 145, y + 13, 35, 10, "Scale", scaleText(l.scale), 3);
+    cell(x + 145, y + 13, 35, 10, "Scale", scaleText(titleScale), 3);
     // row 3: projection, paper, sheet, made with
     cell(x, y + 23, 40, 9, "Projection", "", 3);
     projectionSymbol(p, {x + 17, y + 23 + 5.2f}, sheet.projection == 0);
     p.layer(5);
     p.text(sheet.projection == 0 ? "1st" : "3rd", {x + 32.5f, y + 23 + 7.4f}, 2, 0, 0, kInk);
     cell(x + 40, y + 23, 25, 9, "Size", paperName(sheet.paper), 3);
-    cell(x + 65, y + 23, 25, 9, "Sheet", "1 / 1", 3);
+    cell(x + 65, y + 23, 25, 9, "Sheet", std::to_string(sc.sheetNo) + " / " + std::to_string(sc.sheetCount), 3);
     cell(x + 90, y + 23, 90, 9, sheet.generalTol ? "Units: mm.  General tolerances" : "Units: mm", kGeneralTol[std::clamp(sheet.generalTol, 0, 4)], 3);
     p.text("ParametricCAD", {x + 178, y + 23 + 7.2f}, 2.5f, 0, 2 /*right*/, Color{90, 90, 90, 255});
 }
@@ -1702,6 +2548,19 @@ static std::string toLatin1(const std::string& s) {
         out.push_back((char)(cp < 256 ? cp : '?'));
         i += len;
     }
+    return out;
+}
+
+// zlib wrapping (header, check sum) round raylib's raw deflate: what PDF calls FlateDecode
+std::string deflated(const std::vector<unsigned char>& raw) {
+    int size = 0;
+    unsigned char* d = CompressData(raw.data(), (int)raw.size(), &size);
+    std::string out = "\x78\x01";
+    if (d) out.append((const char*)d, size);
+    MemFree(d);
+    unsigned a = 1, b = 0;
+    for (unsigned char c : raw) { a = (a + c) % 65521; b = (b + a) % 65521; }
+    for (unsigned v : {b >> 8, b, a >> 8, a}) out.push_back((char)(v & 255));
     return out;
 }
 
@@ -1760,6 +2619,18 @@ public:
             << X(o.x) << " " << Y(o.y) << " Tm (" << esc << ") Tj ET\n";
     }
     float textWidth(const std::string& s, float h) override { return helveticaWidth(s, h); }
+    void image(const Shade& s, Rectangle r) override {
+        out << "q " << pt(r.width) << " 0 0 " << pt(r.height) << " " << X(r.x) << " " << Y(r.y + r.height) << " cm /P" << pictures.size() << " Do Q\n";
+        std::vector<unsigned char> raw;
+        raw.reserve((size_t)s.w * s.h * 3);
+        for (size_t i = 0; i < s.rgba.size(); i += 4)
+            for (int k = 0; k < 3; k++) raw.push_back(s.rgba[i + 3] ? s.rgba[i + k] : 255);
+        pictures.push_back("<< /Type /XObject /Subtype /Image /Width " + std::to_string(s.w) + " /Height " + std::to_string(s.h) +
+                           " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ");
+        std::string data = deflated(raw);
+        pictures.back() += std::to_string(data.size()) + " >>\nstream\n" + data + "\nendstream";
+    }
+    std::vector<std::string> pictures;
 
 private:
     float m_h;
@@ -1773,54 +2644,100 @@ private:
 
 }  // namespace
 
-std::string writePdf(const std::string& path, const Scene& sc) {
-    const Layout& l = sc.l;
-    PdfPainter p(l.paper.y);
-    p.out.setf(std::ios::fixed);
-    p.out.precision(3);
-    p.out << "1 J 1 j\n";
-    paintSheet(p, sc);
-    std::string content = p.out.str();
-
-    std::ostringstream pdf;
-    pdf.setf(std::ios::fixed);
-    pdf.precision(2);
-    std::vector<size_t> offs;
-    pdf << "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
-    auto obj = [&](const std::string& body) {
-        offs.push_back((size_t)pdf.tellp());
-        pdf << offs.size() << " 0 obj\n" << body << "\nendobj\n";
-    };
-    float W = l.paper.x * 72 / 25.4f, H = l.paper.y * 72 / 25.4f;
-    std::ostringstream page;
-    page.setf(std::ios::fixed);
-    page.precision(2);
-    page << "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " << W << " " << H << "] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>";
-    std::string title = toLatin1(sc.sheet->title.empty() ? sc.title : sc.sheet->title), esc;
-    for (char ch : title) {
+static std::string pdfText(const std::string& s) {
+    std::string esc;
+    for (char ch : toLatin1(s)) {
         if (ch == '(' || ch == ')' || ch == '\\') esc.push_back('\\');
         esc.push_back(ch);
     }
+    return esc;
+}
+
+static std::string writeFile(const std::string& path, const std::string& data) {
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return "Could not write " + path;
+    f.write(data.data(), (std::streamsize)data.size());
+    return f ? "" : "Could not write " + path;
+}
+
+std::string writePdf(const std::string& path, const std::vector<Scene>& sheets) {
+    if (sheets.empty()) return "There is no sheet to write";
+    std::string pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+    std::vector<size_t> offs;
+    auto obj = [&](const std::string& body) {
+        offs.push_back(pdf.size());
+        pdf += std::to_string(offs.size()) + " 0 obj\n" + body + "\nendobj\n";
+        return (int)offs.size();
+    };
+    // Objects 1-4 are the same in every file; then come the pages, each with its pictures and lines before it.
+    struct Page { std::vector<std::string> pictures; std::string content; Vector2 size; int id = 0; };
+    std::vector<Page> pages;
+    int next = 5;
+    std::string kids;
+    for (const Scene& sc : sheets) {
+        PdfPainter p(sc.l.paper.y);
+        p.out.setf(std::ios::fixed);
+        p.out.precision(3);
+        p.out << "1 J 1 j\n";
+        paintSheet(p, sc);
+        Page g{std::move(p.pictures), p.out.str(), {sc.l.paper.x * 72 / 25.4f, sc.l.paper.y * 72 / 25.4f}, 0};
+        next += (int)g.pictures.size() + 1;
+        g.id = next++;
+        kids += (kids.empty() ? "" : " ") + std::to_string(g.id) + " 0 R";
+        pages.push_back(std::move(g));
+    }
+    const Scene& first = sheets[0];
     obj("<< /Type /Catalog /Pages 2 0 R >>");
-    obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-    obj(page.str());
+    obj("<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pages.size()) + " >>");
     obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-    obj("<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "endstream");
-    obj("<< /Title (" + esc + ") /Producer (ParametricCAD) >>");
-    size_t xref = (size_t)pdf.tellp();
-    pdf << "xref\n0 " << offs.size() + 1 << "\n0000000000 65535 f \n";
+    obj("<< /Title (" + pdfText(first.sheet->title.empty() ? first.title : first.sheet->title) + ") /Producer (ParametricCAD) >>");
+    for (const Page& g : pages) {
+        std::string pictures;
+        for (size_t i = 0; i < g.pictures.size(); i++) pictures += " /P" + std::to_string(i) + " " + std::to_string(obj(g.pictures[i])) + " 0 R";
+        int content = obj("<< /Length " + std::to_string(g.content.size()) + " >>\nstream\n" + g.content + "endstream");
+        char box[64];
+        std::snprintf(box, sizeof box, "[0 0 %.2f %.2f]", g.size.x, g.size.y);
+        obj("<< /Type /Page /Parent 2 0 R /MediaBox " + std::string(box) + " /Resources << /Font << /F1 3 0 R >>" +
+            (pictures.empty() ? "" : " /XObject <<" + pictures + " >>") + " >> /Contents " + std::to_string(content) + " 0 R >>");
+    }
+    size_t xref = pdf.size();
+    pdf += "xref\n0 " + std::to_string(offs.size() + 1) + "\n0000000000 65535 f \n";
     for (size_t o : offs) {
         char buf[24];
         std::snprintf(buf, sizeof buf, "%010zu 00000 n \n", o);
-        pdf << buf;
+        pdf += buf;
     }
-    pdf << "trailer\n<< /Size " << offs.size() + 1 << " /Root 1 0 R /Info 6 0 R >>\nstartxref\n" << xref << "\n%%EOF\n";
+    pdf += "trailer\n<< /Size " + std::to_string(offs.size() + 1) + " /Root 1 0 R /Info 4 0 R >>\nstartxref\n" + std::to_string(xref) + "\n%%EOF\n";
+    return writeFile(path, pdf);
+}
 
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return "Could not write " + path;
-    std::string data = pdf.str();
-    f.write(data.data(), (std::streamsize)data.size());
-    return f ? "" : "Could not write " + path;
+std::string writeCsv(const std::string& path, const Scene& sc) {
+    std::string out = "\xEF\xBB\xBF";  // so Excel reads letters outside a-z right
+    auto line = [&](const std::vector<std::string>& cells) {
+        for (size_t i = 0; i < cells.size(); i++) {
+            std::string c;
+            for (char ch : cells[i]) { if (ch == '"') c += '"'; c += ch; }
+            out += (i ? ",\"" : "\"") + c + "\"";
+        }
+        out += "\r\n";
+    };
+    auto gap = [&] { if (out.size() > 3) out += "\r\n"; };
+    if (sc.sheet->partsList) {
+        line({"Item", "Qty", "Part", "Material"});
+        for (const PartItem& it : sc.items) line({std::to_string(it.number), std::to_string(it.bodies.size()), it.name, it.material});
+    }
+    if (!sc.holes.empty()) {
+        gap();
+        line({"Hole", "X", "Y", "Diameter"});
+        for (const HoleRow& h : sc.holes) line({h.tag, fmtMm(h.x), fmtMm(h.y), fmtMm(h.d)});
+    }
+    if (!sc.sheet->revisions.empty()) {
+        gap();
+        line({"Rev", "What changed", "Date", "By"});
+        for (const DrawingRevision& v : sc.sheet->revisions) line({v.rev, v.text, v.date, v.by});
+    }
+    if (out.size() <= 3) return "There is no table on this sheet: add a parts list, a hole table or a revision table first";
+    return writeFile(path, out);
 }
 
 // ---------------------------------------------------------------------------
@@ -1937,11 +2854,7 @@ std::string writeDxf(const std::string& path, const Scene& sc) {
     gr(0, "ENDSEC");
     gr(0, "EOF");
 
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return "Could not write " + path;
-    std::string data = o.str();
-    f.write(data.data(), (std::streamsize)data.size());
-    return f ? "" : "Could not write " + path;
+    return writeFile(path, o.str());
 }
 
 }  // namespace dwg

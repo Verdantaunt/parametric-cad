@@ -414,9 +414,13 @@ struct Param {
 // Saved in the design. Views are worked out from the part each time; only choices and dimensions are kept.
 struct DrawingDim {
     int   view = 0;          // 0 front, 1 top, 2 side
-    int   kind = 0;          // 0 horizontal, 1 vertical, 2 aligned, 3 diameter
-    Vector2 a{0, 0}, b{0, 0};  // measured points in the view (mm, view axes). Diameter: a = centre, b.x = radius, b.y = leader length (sheet mm)
-    float offset = 10;       // sheet mm from point a to the dimension line (diameter: leader angle, degrees)
+    // 0 horizontal, 1 vertical, 2 aligned, 3 diameter, 4 radius, 5 angle, 6 / 7 ordinate: how far right of / above an origin
+    int   kind = 0;
+    // Measured points in the view (mm, view axes). Diameter and radius: a = centre, b.x = radius, b.y = leader length (sheet mm).
+    // Angle: a = the corner, b and c = a point on each leg. Ordinate: a = the point, b = the origin.
+    Vector2 a{0, 0}, b{0, 0}, c{0, 0};
+    // Sheet mm from point a to the dimension line. Diameter and radius: leader angle, degrees. Angle: radius of the arc.
+    float offset = 10;
     std::string prefix, suffix;  // around the number, e.g. "2x " or " H7"
     // Tolerance: 0 none, 1 plus/minus (tolUp), 2 deviations (tolUp over tolLo, signed), 3 limits (biggest over smallest size)
     int   tol = 0;
@@ -428,12 +432,17 @@ struct DrawingDim {
 };
 // A view added by hand. Slots number the views of a sheet: 0..3 front, top, side, isometric, then 4 + index in `views`.
 struct DrawingView {
-    int     kind = 0;        // 0 section, 1 detail
-    int     parent = 0;      // slot of the view it is taken from (always before this one)
-    Vector2 a{0, 0}, b{0, 0};  // section: two points on the cutting line. Detail: centre, and radius in b.x (view mm)
+    int     kind = 0;        // 0 section, 1 detail, 2 base view, 3 projected view
+    int     parent = 0;      // slot of the view it is taken from (always before this one), -1 for a base view
+    // Section: two points on the cutting line. Detail: centre, and radius in b.x (view mm).
+    // Projected: b = which side of the parent it was put on (-1, 0 or 1 to the right and up; both = seen from the corner)
+    Vector2 a{0, 0}, b{0, 0};
+    int     orient = 0;      // base view: dwg::kOrientNames
+    float   turn = 0;        // turned on the sheet, degrees counterclockwise (not details)
+    int     style = -1;      // dwg::Style, -1 = like the sheet
     bool    flip = false;    // section: look the other way
     float   scale = 0;       // 0 = automatic (section: like its parent, detail: at least twice its parent)
-    Vector2 pos{0, 0};       // sheet mm from the middle of the parent view to the middle of this one
+    Vector2 pos{0, 0};       // sheet mm from the middle of the parent view to the middle of this one (base view: from the sheet's corner)
     std::string letter;      // "A" gives A-A for a section, A for a detail
 };
 struct DrawingBalloon {      // an item number placed by hand (it replaces the automatic one of that part)
@@ -448,8 +457,35 @@ struct DrawingNote {
     Vector2 at{0, 0};        // where the leader points (view mm)
     Vector2 pos{0, 0};       // start of the text, sheet mm (from the middle of the view when it has one)
 };
+// Lines and signs drawn onto a view: they belong to its geometry.
+struct DrawingMark {
+    int     kind = 0;        // 0 centre line a-b, 1 centre mark on a circle, 2 centre marks on a circle of holes, 3 two edges carried on to where they meet
+    int     view = 0;
+    Vector2 a{0, 0}, b{0, 0};  // view mm. Mark: centre, radius in b.x. Pattern: middle, radius of the circle through the holes in b.x, of one hole in b.y
+    Vector2 c{0, 0};         // edge extension: the corner the lines from a and b run to
+};
+struct DrawingSymbol {
+    int     kind = 0;        // 0 surface texture, 1 feature control frame, 2 datum
+    int     view = 0;
+    Vector2 at{0, 0};        // what it points at (view mm)
+    Vector2 pos{0, 0};       // sheet mm from there to the symbol
+    int     type = 0;        // surface: 0 any way, 1 machined, 2 left as it is. Frame: dwg::kGeoNames
+    std::string text;        // surface: "Ra 3.2". Frame: the tolerance. Datum: its letter
+    bool    dia = false;     // frame: a round tolerance zone
+    int     material = 0;    // frame: 0 none, 1 maximum material (M), 2 least material (L)
+    std::string datums;      // frame: letters, "A B C"
+};
+struct DrawingRevision { std::string rev, text, date, by; };
+// The sizes a view had when things were last placed on it. When the part changes, dimensions move along with them.
+struct DrawingFollow {
+    std::vector<float>   x, y;    // every different place a corner is at, sorted
+    std::vector<Vector3> round;   // circles and arcs: centre, radius
+};
 struct DrawingSheet {
-    int   paper = 0;          // 0 A4, 1 A3, 2 A2 (landscape)
+    int   paper = 0;          // dwg::paperName
+    bool  portrait = false;   // upright
+    bool  zones = true;       // numbers and letters along the edge
+    std::string name;         // "" = Sheet1, Sheet2, ...
     int   projection = 0;     // 0 first angle (ISO, Europe), 1 third angle (US)
     int   scaleIndex = -1;    // into dwg::kScales, -1 = biggest that fits
     bool  hidden = true;      // dashed hidden lines
@@ -463,6 +499,14 @@ struct DrawingSheet {
     std::vector<DrawingView> views;     // section and detail views
     std::vector<DrawingBalloon> balloons;
     std::vector<DrawingNote> notes;
+    std::vector<DrawingMark> marks;
+    std::vector<DrawingSymbol> symbols;
+    std::vector<DrawingRevision> revisions;  // table in the top right corner
+    std::map<int, DrawingFollow> follow;     // by view slot
+    bool  off[4] = {false, false, false, false};  // standard views taken off the sheet
+    int   style[4] = {-1, -1, -1, -1};            // dwg::Style of the standard views, -1 = like the sheet
+    int   holeView = -1;        // the view the hole table counts, -1 = no table
+    Vector2 holeMove{0, 0};     // sheet mm it was dragged
     bool  partsList = false;    // table over the title block
     bool  autoBalloons = false; // a numbered balloon on every item
     bool  exploded = false;     // isometric view with the bodies pulled apart
@@ -470,7 +514,8 @@ struct DrawingSheet {
     int   generalTol = 0;       // 0 none, 1..4 = ISO 2768 f, m, c, v (title block)
     std::map<int, std::string> partMaterials;  // body -> material typed in the parts list
     bool  made = false;       // asked for from the project page: listed there even with nothing changed on it
-    bool used() const { return made || !dims.empty() || !title.empty() || !partNo.empty() || !material.empty() || !drawnBy.empty() ||
+    bool used() const { return made || portrait || !zones || !name.empty() || !marks.empty() || !symbols.empty() || !revisions.empty() || holeView >= 0 ||
+                               off[0] || off[1] || off[2] || off[3] || style[0] >= 0 || style[1] >= 0 || style[2] >= 0 || style[3] >= 0 || !dims.empty() || !title.empty() || !partNo.empty() || !material.empty() || !drawnBy.empty() ||
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y ||
                                !autoEdits.empty() || !views.empty() || !balloons.empty() || !notes.empty() || partsList || autoBalloons ||
@@ -567,7 +612,15 @@ struct Document {
         return it == bodyNames.end() || it->second.empty() ? "Body" + std::to_string(body) : it->second;
     }
     std::map<int, Color> bodyColors;         // colours of bodies 2, 3, ... (body 1 uses `color`)
-    DrawingSheet         drawing;            // the technical drawing (DRAWING workspace)
+    DrawingSheet         drawing;            // the technical drawing (DRAWING workspace): the sheet that is open
+    std::vector<DrawingSheet> otherSheets;   // the sheets that are not open, in order
+    int                  sheetAt = 0;        // where the open one comes among them
+    int  sheetCount() const { return (int)otherSheets.size() + 1; }
+    const DrawingSheet& sheet(int i) const { return i == sheetAt ? drawing : otherSheets[i < sheetAt ? i : i - 1]; }
+    void openSheet(int i);                   // put sheet i in `drawing`
+    int  addSheet();                         // a blank one after the last, with the same paper and title block; opens it
+    void removeSheet(int i);                 // not the only one
+    bool hasDrawing() const { return drawing.used() || !otherSheets.empty(); }
     RenderScene          render;             // materials and scene (RENDER workspace)
     StressStudy          stress;             // the stress study (SIMULATE tab)
     std::map<std::string, std::string> fonts;  // fonts used by text shapes: name -> font file, base64

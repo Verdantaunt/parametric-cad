@@ -2337,32 +2337,81 @@ void App::drawToolbar() {
         if (tool(210, Icon::Finish, "Back to design", "Back to the DESIGN workspace\nMaterials and the scene are kept in the design.", false)) enterRender(false);
         groupEnd(g, "FINISH");
     } else if (m_drawingWs) {
-        float g = groupStart();
+        // The groups and their order are Fusion's
         DrawingSheet& sh = m_doc.drawing;
-        if (tool(110, Icon::Select, "Select", "Select / move  (S)\nClick anything to change it in the panel, drag to\nmove it, Del deletes it. Side and top views stay\nlined up with the front view.", m_dwgTool == kDwgSelect)) setDwgTool(kDwgSelect);
-        if (tool(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick two corners or line ends in a view, then where\nthe dimension goes. Click a circle for its diameter.", m_dwgTool == kDwgDim, part)) setDwgTool(kDwgDim);
-        if (tool(112, Icon::AutoDims, "Auto dims", "Automatic dimensions\nOverall width, height and depth, and the diameter\nof every round hole. On / off.", sh.autoDims)) { beginChange(); sh.autoDims = !sh.autoDims; m_dirty = true; }
-        if (tool(255, Icon::Leader, "Note", "Note  (T)\nText with an arrow: click what it is about, then\nwhere the text goes. Click beside the views for\ntext without an arrow.", m_dwgTool == kDwgNote, part)) setDwgTool(kDwgNote);
-        groupEnd(g, "DIMENSIONS", {{110}, {111, 112, 255}});
+        const bool picked = m_dwgSel.kind != dwg::Pick::None && m_dwgSel.kind != dwg::Pick::Title;
+        auto pick = [&](int id, Icon ic, const char* label, const char* tip, int t) { if (tool(id, ic, label, tip, m_dwgTool == t, part)) setDwgTool(t); };
+        auto pickList = [&](int id, Icon ic, const char* label, int t) { if (listTool(id, ic, label, m_dwgTool == t, part)) setDwgTool(t); };
+        float g = groupStart();
+        pick(700, Icon::BaseView, "Base view", "Base view  (V)\nA new view of the part: click where it goes, then choose\nwhat it looks at, how it is drawn and its scale.", kDwgBase);
+        pick(701, Icon::ProjectedView, "Projected view", "Projected view  (J)\nClick a view, then beside it: the part as seen from\nthat side. A corner gives a view at an angle.", kDwgProjected);
+        pick(250, Icon::Section, "Section view", "Section view  (C)\nCut the part open along a line: click two points in a\nview, then where the section goes. The side you put\nit on decides which way it looks.", kDwgSection);
+        pick(251, Icon::DetailView, "Detail view", "Detail view  (M)\nA small area drawn bigger: click its middle, then\nhow big the circle is, then where the view goes.", kDwgDetail);
+        if (listTool(114, Icon::Body, "Isometric view", sh.iso)) { beginChange(); sh.iso = !sh.iso; m_dirty = true; }
+        if (listTool(256, Icon::Explode, "Pull the bodies apart in it", sh.exploded, two)) { beginChange(); sh.exploded = !sh.exploded; if (sh.exploded) sh.iso = true; }
+        groupEnd(g, "CREATE", {{700, 701, 250, 251}, {114, 256}});
         g = groupStart();
-        if (tool(250, Icon::Section, "Section view", "Section view  (C)\nCut the part open along a line: click two points in a\nview, then where the section goes. The side you put\nit on decides which way it looks.", m_dwgTool == kDwgSection, part)) setDwgTool(kDwgSection);
-        if (tool(251, Icon::DetailView, "Detail view", "Detail view  (M)\nA small area drawn bigger: click its middle, then\nhow big the circle is, then where the view goes.", m_dwgTool == kDwgDetail, part)) setDwgTool(kDwgDetail);
-        groupEnd(g, "VIEWS");
+        if (tool(110, Icon::Select, "Select", "Select / move  (S)\nClick anything to change it, drag to move it,\nDel deletes it. Projected views stay lined up\nwith the view they come from.", m_dwgTool == kDwgSelect)) setDwgTool(kDwgSelect);
+        if (tool(702, Icon::TurnView, "Rotate", "Rotate  (R)\nA quarter turn of the picked view,\nwith the dimensions on it.", false, dwgNeedsTurnable())) dwgTurn();
+        if (tool(703, Icon::Delete, "Delete", "Delete  (Del)\nTakes what is picked off the sheet.", false, Avail(picked, "Pick something on the sheet first."))) dwgDelete();
+        groupEnd(g, "MODIFY");
+        g = groupStart();
+        pick(704, Icon::CentreLine, "Centre line", "Centre line\nClick two edges for the line midway between them,\nor two points for a line through them.", kDwgCentreLine);
+        pick(705, Icon::CentreMark, "Centre mark", "Centre mark\nA cross on the circle you click.", kDwgCentreMark);
+        pickList(706, Icon::MarkPattern, "Centre mark pattern", kDwgPattern);
+        pickList(707, Icon::EdgeExtend, "Edge extension", kDwgExtend);
+        if (listTool(727, Icon::Circle, "Centre marks on every circle", sh.centreLines)) { beginChange(); sh.centreLines = !sh.centreLines; m_dirty = true; }
+        groupEnd(g, "GEOMETRY", {{704, 705, 706}, {707}, {727}});
+        g = groupStart();
+        pick(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick an edge, two points, a circle or a round corner,\nthen where the number goes. Two edges that are not\nparallel give the angle between them.", kDwgDim);
+        pick(708, Icon::DimOrdinate, "Ordinate", "Ordinate dimension  (O)\nClick the zero point first. Then every point you click\ngets its distance from it, sideways or upwards.", kDwgOrdinate);
+        pickList(709, Icon::DimLinear, "Linear", kDwgLinear);
+        pickList(710, Icon::DimAligned, "Aligned", kDwgAligned);
+        pickList(711, Icon::DimAngle, "Angular", kDwgAngle);
+        pickList(712, Icon::DimRadius, "Radius", kDwgRadius);
+        pickList(713, Icon::DimDiameter, "Diameter", kDwgDiameter);
+        pickList(714, Icon::DimBaseline, "Baseline", kDwgBaseline);
+        pickList(715, Icon::DimChain, "Chain", kDwgChain);
+        if (tool(716, Icon::DimArrange, "Arrange", "Arrange dimensions\nLines the sizes up in rows outside the view, the longest\nfurthest out. For the picked view, or all of them.", false, part)) {
+            beginChange();
+            dwg::arrangeDims(sh, dwg::makeScene(m_doc, m_dwgModel, ""), m_dwgSel.kind == dwg::Pick::View ? m_dwgSel.index : -1);
+            m_dirty = true;
+        }
+        if (listTool(112, Icon::AutoDims, "Automatic dimensions", sh.autoDims)) { beginChange(); sh.autoDims = !sh.autoDims; m_dirty = true; }
+        groupEnd(g, "DIMENSIONS", {{111}, {708, 709, 710, 711, 712, 713}, {714, 715}, {716, 112}});
+        g = groupStart();
+        pick(717, Icon::Text, "Text", "Text\nClick where it goes, then type.", kDwgText);
+        pick(255, Icon::Leader, "Leader", "Leader  (T)\nText with an arrow: click what it is about, then\nwhere the text goes.", kDwgNote);
+        groupEnd(g, "TEXT");
+        g = groupStart();
+        pick(718, Icon::SurfaceTexture, "Surface texture", "Surface texture\nHow smooth a face must be. Click its edge, then where the\nsign goes; close to the edge it stands right on it.", kDwgSurface);
+        pick(719, Icon::FeatureFrame, "Feature control frame", "Feature control frame\nHow flat, upright, round or well placed something must be.\nClick it, then where the frame goes.", kDwgFrame);
+        pick(720, Icon::DatumSign, "Datum", "Datum identifier\nNames an edge or a face A, B, C, for the feature\ncontrol frames to measure from.", kDwgDatum);
+        groupEnd(g, "SYMBOLS");
         g = groupStart();
         if (tool(252, Icon::PartsList, "Parts list", "Parts list  (P)\nA table of the bodies over the title block, with a\nnumbered balloon on each. Equal bodies share a line\nand are counted. On / off.", sh.partsList, part)) { beginChange(); sh.partsList = !sh.partsList; if (sh.partsList) sh.autoBalloons = true; }
-        if (tool(253, Icon::AutoBalloons, "Auto balloons", "Automatic balloons\nAn item number on every part. On / off.\nBalloons you placed yourself stay.", sh.autoBalloons, part)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }
-        if (tool(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", m_dwgTool == kDwgBalloon, part)) setDwgTool(kDwgBalloon);
-        if (tool(256, Icon::Explode, "Exploded", "Exploded isometric view\nPulls the bodies apart in the isometric view,\nso you can see them all. On / off.", sh.exploded, two)) { beginChange(); sh.exploded = !sh.exploded; if (sh.exploded) sh.iso = true; }
-        groupEnd(g, "PARTS", {{252, 253, 254}, {256}});
+        if (tool(721, Icon::HoleTable, "Hole table", "Hole table  (H)\nEvery hole in a view with its place and size. Uses the\npicked view, or the one with the most holes. On / off.", sh.holeView >= 0, part)) dwgHoleTable();
+        pick(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", kDwgBalloon);
+        if (listTool(722, Icon::Revisions, "Revision history", !sh.revisions.empty())) dwgAddRevision();
+        if (listTool(253, Icon::AutoBalloons, "Balloons on every part", sh.autoBalloons, part)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }
+        if (listTool(723, Icon::AlignBalloons, "Align balloons", false, part)) dwgAlignBalloons(dwg::makeScene(m_doc, m_dwgModel, ""));
+        groupEnd(g, "TABLES", {{252, 721, 722}, {254, 253, 723}});
         g = groupStart();
-        if (tool(113, sh.hidden ? Icon::Eye : Icon::EyeOff, "Hidden", "Hidden lines\nDashed lines for edges behind the part. On / off.", sh.hidden)) { beginChange(); sh.hidden = !sh.hidden; m_dirty = true; }
-        if (tool(114, Icon::Body, "Isometric", "Isometric view\nA 3D-looking view in the free corner. On / off.", sh.iso)) { beginChange(); sh.iso = !sh.iso; m_dirty = true; }
-        if (tool(115, sh.projection == 0 ? Icon::FirstAngle : Icon::ThirdAngle, sh.projection == 0 ? "1st angle" : "3rd angle", sh.projection == 0 ? "Projection: 1st angle\n1st angle (ISO, Europe): top view under the front,\nside view on the left. 3rd angle (US): top view above,\nside view on the right. Click to switch." : "Projection: 3rd angle\n1st angle (ISO, Europe): top view under the front,\nside view on the left. 3rd angle (US): top view above,\nside view on the right. Click to switch.", false)) { beginChange(); sh.projection = 1 - sh.projection; m_dirty = true; }
+        if (tool(725, Icon::SheetSetup, "Sheet settings", "Sheet settings\nPaper, scale, projection and the title block.\nClicking the title block opens them too.", m_dwgCard && m_dwgSel.kind == dwg::Pick::None)) {
+            const bool open = m_dwgCard && m_dwgSel.kind == dwg::Pick::None;
+            setDwgTool(kDwgSelect);
+            m_dwgSel = {};
+            m_dwgCard = !open;
+        }
+        if (listTool(726, Icon::New, "New sheet", false)) dwgOpenSheet(m_doc.sheetCount());
+        if (listTool(113, sh.hidden ? Icon::Eye : Icon::EyeOff, "Hidden lines", sh.hidden)) { beginChange(); sh.hidden = !sh.hidden; m_dirty = true; }
+        if (listTool(115, sh.projection == 0 ? Icon::FirstAngle : Icon::ThirdAngle, sh.projection == 0 ? "Projection: 1st angle (ISO)" : "Projection: 3rd angle (US)", false)) { beginChange(); sh.projection = 1 - sh.projection; m_dirty = true; }
         if (tool(116, Icon::Fit, "Fit", "Fit the sheet  (F)", false)) m_dwgZoom = 0;
-        groupEnd(g, "SHEET", {{113, 114, 115}, {116}});
+        groupEnd(g, "SHEET", {{725, 726}, {113, 115}, {116}});
         g = groupStart();
-        if (tool(117, Icon::FilePdf, "PDF", "Export PDF\nThe sheet as a PDF, ready to print (paper size, vector lines).", false, part)) exportDrawing(true);
-        if (tool(118, Icon::FileDxf, "DXF", "Export DXF\nThe sheet as a 2D DXF in mm, with layers for visible,\nhidden and centre lines, dimensions and text.", false, part)) exportDrawing(false);
+        if (tool(117, Icon::FilePdf, "PDF", "Export PDF\nEvery sheet as a page of one PDF, ready to print\n(paper size, sharp lines).", false, part)) exportDrawing(kDwgPdf);
+        if (tool(118, Icon::FileDxf, "DXF", "Export DXF\nThis sheet as a 2D DXF in mm, with layers for visible,\nhidden and centre lines, dimensions and text.", false, part)) exportDrawing(kDwgDxf);
+        if (listTool(724, Icon::FileCsv, "Tables as CSV (Excel)", false, part)) exportDrawing(kDwgCsv);
         groupEnd(g, "EXPORT");
         g = groupStart();
         if (tool(119, Icon::Finish, "Back to design", "Back to the DESIGN workspace\nThe drawing is kept in the design and follows\nevery change to the part.", false)) enterDrawing(false);
@@ -5207,7 +5256,7 @@ void App::draw() {
         ClearBackground(col::bgTop);
         drawDrawingSheet();
         if (underDrop) ui::hideMouse(true);
-        drawDrawingPanel();
+        drawDrawingPanel();  // the tree, the sheets and the card
         if (underDrop) ui::hideMouse(false);
         drawToolbar();
         drawStatus();

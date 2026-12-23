@@ -2166,7 +2166,7 @@ int checkDrawing() {
     dwg::Model model;
     dwg::buildViews(model, b, {}, false);
     dwg::Scene scene = dwg::makeScene(doc, model, "Bracket");
-    want(dwg::writePdf(pdf, scene).empty(), "write PDF");
+    want(dwg::writePdf(pdf, {scene}).empty(), "write PDF");
     want(dwg::writeDxf(dxf, scene).empty(), "write DXF");
     std::string pdfText, dxfText;
     want(readFile(pdf, pdfText) && pdfText.rfind("%PDF-1.4", 0) == 0 && pdfText.find("%%EOF") != std::string::npos &&
@@ -2175,6 +2175,172 @@ int checkDrawing() {
          dxfText.find("EOF") != std::string::npos, "DXF has hidden layer and diameters");
     bool ok = bad.empty();
     std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing", ok ? "views, hidden lines, holes, layout, PDF, DXF" : bad[0].c_str());
+    return ok ? 0 : 1;
+}
+
+// The rest of the DRAWING workspace: views added by hand, every kind of dimension, signs, tables, several sheets, and that
+// what is on a view follows the part
+int checkDrawingTools() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    // A plate 100 x 60 x 10 with round corners and a ring of four holes
+    auto plate = [](float w, float hole) {
+        Document d;
+        Feature sk;
+        sk.id = d.nextId++;
+        sk.type = FeatureType::Sketch;
+        sk.plane = topPlane();
+        Shape r;
+        r.id = 1; r.type = ShapeType::Polyline; r.closed = true;
+        const float x = w / 2, y = 30, c = 8;
+        const Vector2 mid[4] = {{x - c, y - c}, {-x + c, y - c}, {-x + c, -y + c}, {x - c, -y + c}};
+        for (int k = 0; k < 4; k++)
+            for (int i = 0; i <= 12; i++) { float a = (k * 90 + i * 7.5f) * DEG2RAD; r.pts.push_back({mid[k].x + c * std::cos(a), mid[k].y + c * std::sin(a)}); }
+        sk.shapes.push_back(r);
+        for (int k = 0; k < 4; k++) {
+            Shape h;
+            h.id = 2 + k; h.type = ShapeType::Circle; h.pos = {k & 1 ? 15.0f : -15.0f, k & 2 ? 15.0f : -15.0f}; h.diameter = hole;
+            sk.shapes.push_back(h);
+        }
+        sk.nextShapeId = 6;
+        d.features.push_back(sk);
+        Feature ex;
+        ex.id = d.nextId++;
+        ex.type = FeatureType::Extrude;
+        ex.sketchId = sk.id; ex.shapeId = 1; ex.distance = 10;
+        d.features.push_back(ex);
+        return d;
+    };
+    Document doc = plate(100, 6);
+    BuildResult b = buildModel(doc);
+    DrawingSheet& sh = doc.drawing;
+    dwg::Model m;
+    dwg::refresh(m, b, {}, sh, true);
+    const dwg::ViewGeom top = m.views[dwg::Top];
+    want(top.arcs.size() == 4 && !top.arcs.empty() && std::fabs(top.arcs[0].r - 8) < 0.02f, "four round corners R8, found " + std::to_string(top.arcs.size()));
+    want(top.straight.size() == 4, "four straight edges, found " + std::to_string(top.straight.size()));
+    // Hole table
+    std::vector<dwg::HoleRow> holes = dwg::holeRows(top);
+    want(holes.size() == 4 && holes[0].tag == "A1" && std::fabs(holes[0].d - 6) < 0.02f && std::fabs(holes[0].x - 35) < 0.02f && std::fabs(holes[0].y - 15) < 0.02f,
+         "hole table: " + std::to_string(holes.size()) + (holes.empty() ? "" : " " + holes[0].tag + " " + std::to_string(holes[0].x) + " " + std::to_string(holes[0].y)));
+    int bosses = 0;
+    for (const dwg::Circle& c : dwg::projectView(buildModel(makeDemo(1)).tris, dwg::Top).circles) bosses += !c.hidden && !c.hole;
+    want(bosses == 1, "a boss is not a hole, found " + std::to_string(bosses));
+    Vector2 ringMid{};
+    float ringR = 0;
+    want(!holes.empty() && dwg::holeCircle(top, top.circles[0], ringMid, ringR) && std::fabs(ringR - 15 * std::sqrt(2.0f)) < 0.02f && Vector2Length(ringMid) < 0.02f, "ring through the holes");
+    // Every way a base view can look: right-handed axes, and the sides show what they should
+    for (int o = 0; o < 10; o++) {
+        dwg::Axes a = dwg::orientAxes(o);
+        want(Vector3Distance(Vector3CrossProduct(a.dir, a.v), a.u) < 1e-4f && std::fabs(Vector3DotProduct(a.dir, a.v)) < 1e-4f, std::string("axes of ") + dwg::kOrientNames[o]);
+    }
+    dwg::Axes front = dwg::orientAxes(0), below = dwg::projectedAxes(front, {0, -1}, true), corner = dwg::projectedAxes(front, {1, 1}, false);
+    want(Vector3Distance(below.dir, {0, -1, 0}) < 1e-4f && Vector3Distance(below.v, {0, 0, -1}) < 1e-4f, "first angle: below the front view you see it from above");
+    want(Vector3Distance(dwg::projectedAxes(front, {1, 0}, false).dir, {-1, 0, 0}) < 1e-4f, "third angle: on the right you see it from the right");
+    want(Vector3Distance(corner.dir, dwg::orientAxes(6).dir) < 1e-4f && Vector3Distance(corner.u, dwg::orientAxes(6).u) < 1e-4f, "from the corner: the isometric view");
+    // Dimensions
+    auto dim = [](int kind, Vector2 a, Vector2 q, Vector2 c = {}) { DrawingDim d; d.view = dwg::Top; d.kind = kind; d.a = a; d.b = q; d.c = c; return d; };
+    want(dwg::dimText(dim(4, {}, {8, 5})) == "R8", "radius text");
+    want(dwg::dimText(dim(5, {}, {10, 0}, {0, 5})) == "90\xC2\xB0", "angle text: " + dwg::dimText(dim(5, {}, {10, 0}, {0, 5})));
+    want(dwg::dimText(dim(6, {-15, 15}, {-50, -30})) == "35" && dwg::dimText(dim(7, {-15, 15}, {-50, -30})) == "45", "ordinates");
+    // What is on a view follows the part: wider, and bigger holes
+    sh.dims = {dim(0, {-50, -22}, {50, -22}), dim(3, {-15, 15}, {3, 8}), dim(4, top.arcs.empty() ? Vector2{} : top.arcs[0].c, {8, 8}), dim(6, {15, 15}, {-50, -22})};
+    DrawingView cut;
+    cut.parent = dwg::Top; cut.a = {-15, -40}; cut.b = {-15, 40}; cut.letter = "A"; cut.pos = {90, 0};
+    sh.views.push_back(cut);
+    sh.holeView = dwg::Top;
+    dwg::remember(sh, m);
+    dwg::refresh(m, b, {}, sh, false);
+    dwg::Scene sc = dwg::makeScene(doc, m, "Plate");
+    want(std::count(sc.loose.begin(), sc.loose.end(), 1) == 0, "nothing is loose at first");
+    Document wide = plate(140, 9);
+    wide.drawing = sh;
+    BuildResult wb = buildModel(wide);
+    dwg::Model wm;
+    dwg::refresh(wm, wb, {}, wide.drawing, true);
+    std::string texts;
+    for (const DrawingDim& d : wide.drawing.dims) texts += dwg::dimText(d) + ";";
+    want(texts == "140;\xC3\x98" "9;R8;85;", "dimensions follow the part: " + texts);
+    want(std::fabs(wide.drawing.views[0].a.x + 15) < 0.02f, "the section still goes through the holes");
+    dwg::Scene ws = dwg::makeScene(wide, wm, "Plate");
+    want(std::count(ws.loose.begin(), ws.loose.end(), 1) == 0, "nothing loose after the change");
+    wide.drawing.dims[0].a.x += 3;
+    ws = dwg::makeScene(wide, wm, "Plate");
+    want(ws.loose[ws.autoCount] == 1, "a dimension beside the part is marked");
+    // Turning a view takes what is on it along
+    DrawingView base;
+    base.kind = 2; base.parent = -1; base.orient = 2; base.pos = {100, 100};
+    DrawingSheet turned;
+    turned.views.push_back(base);
+    DrawingDim on = dim(0, {-50, -22}, {50, -22});
+    on.view = dwg::FirstExtra;
+    turned.dims.push_back(on);
+    dwg::turnView(turned, dwg::FirstExtra);
+    dwg::Model tm;
+    dwg::refresh(tm, b, {}, turned, true);
+    Vector2 size = Vector2Subtract(tm.views[4].hi, tm.views[4].lo);
+    want(std::fabs(size.x - 60) < 0.02f && std::fabs(size.y - 100) < 0.02f, "a quarter turn");
+    Document td = doc;
+    td.drawing = turned;
+    dwg::Scene ts = dwg::makeScene(td, tm, "");
+    want(turned.dims[0].kind == 1 && dwg::dimText(turned.dims[0]) == "100" && !ts.loose.back(), "its dimension turned with it");
+    // Rows of dimensions: the longest furthest out, none on top of another
+    DrawingSheet rows;
+    rows.autoDims = false;
+    rows.dims = {dim(0, {-42, -30}, {42, -30}), dim(0, {-42, -30}, {-15, -15}), dim(0, {-15, -15}, {15, -15})};
+    for (DrawingDim& d : rows.dims) d.offset = 12;
+    td.drawing = rows;
+    dwg::arrangeDims(td.drawing, dwg::makeScene(td, m, ""), -1);
+    dwg::Scene rs = dwg::makeScene(td, m, "");
+    auto line = [&](int i) { const DrawingDim& d = td.drawing.dims[i]; return rs.l.toSheet(d.view, d.a).y + d.offset; };
+    want(std::fabs(line(1) - line(2)) < 0.01f && std::fabs(line(0) - line(1) - 8) < 0.01f, "arranged in two rows");
+    // A shaded view: something in the middle, nothing in the holes
+    auto shade = dwg::shadeView(top, 4, {});
+    auto alpha = [&](Vector2 p) { int x = (int)((p.x - top.lo.x) * 4), y = (int)((top.hi.y - p.y) * 4); return shade ? shade->rgba[((size_t)y * shade->w + x) * 4 + 3] : 0; };
+    want(shade && shade->w == 400 && alpha({0, 0}) == 255 && alpha({15, 15}) == 0, "shaded picture");
+    // Signs, marks, revisions and a second sheet: kept in the file, on paper and in the CSV
+    for (int k = 0; k < 14; k++) sh.symbols.push_back({1, dwg::Top, {0, 30}, {k * 5.0f, -10}, k, "0.1", k % 2 == 0, k % 3, "A B"});
+    sh.symbols.push_back({0, dwg::Top, {0, 30}, {}, 2, "Ra 1.6", false, 0, ""});
+    sh.symbols.push_back({2, dwg::Top, {0, -30}, {0, 12}, 0, "A", false, 0, ""});
+    for (int k = 0; k < 4; k++) sh.marks.push_back({k, dwg::Top, {-15, 15}, {k == 2 ? 21.2f : 15, 3}, {0, 0}});
+    sh.revisions.push_back({"A", "First \"real\" one", "2026-12-24", "LE"});
+    sh.style[dwg::Iso] = dwg::Shaded;
+    const int first = doc.sheetAt;
+    doc.addSheet();
+    want(doc.sheetCount() == 2 && doc.sheetAt == 1 && doc.drawing.off[0], "a second, blank sheet");
+    doc.drawing.views.push_back(base);
+    doc.drawing.portrait = true;
+    doc.drawing.paper = 1;
+    Document back;
+    std::string err;
+    want(loadDocument(saveDocument(doc), back, err) && saveDocument(back) == saveDocument(doc) && back.sheetCount() == 2 && back.sheet(0).symbols.size() == 16 &&
+         back.sheet(0).revisions.size() == 1 && back.drawing.views.size() == 1, "sheets kept in the file " + err);
+    doc.openSheet(first);
+    auto one = dwg::workOut(doc, 0, b, {}, "Plate"), two = dwg::workOut(doc, 1, b, {}, "Plate", &one->model);
+    want(two->scene.l.paper.x == 297 && two->scene.l.paper.y == 420 && two->scene.l.has(4) && !two->scene.l.has(0) && two->scene.sheetNo == 2, "second sheet worked out");
+    fs::path dir = fs::temp_directory_path();
+    std::string pdf = (dir / "pcad-check-sheets.pdf").string(), dxf = (dir / "pcad-check-sheets.dxf").string(), csv = (dir / "pcad-check-sheets.csv").string(), text;
+    want(dwg::writePdf(pdf, {one->scene, two->scene}).empty() && readFile(pdf, text) && text.find("/Count 2") != std::string::npos && text.find("/Subtype /Image") != std::string::npos, "PDF with two pages and a shaded view");
+    size_t xref = text.rfind("startxref\n");  // every object lies where the table says
+    want(xref != std::string::npos, "PDF table");
+    if (xref != std::string::npos) {
+        size_t at = std::stoul(text.substr(xref + 10));
+        int n = std::atoi(text.c_str() + at + 7);
+        const char* p = text.c_str() + text.find('\n', at + 5) + 21;
+        bool right = n > 6;
+        for (int i = 1; i < n; i++, p += 20) right &= text.compare(std::stoul(std::string(p, 10)), std::to_string(i).size() + 6, std::to_string(i) + " 0 obj") == 0;
+        want(right, "PDF objects are where the table says");
+    }
+    want(dwg::writeDxf(dxf, one->scene).empty(), "DXF");
+    want(dwg::writeCsv(csv, one->scene).empty() && readFile(csv, text) && text.find("\"A4\",\"65\",\"45\",\"6\"") != std::string::npos && text.find("\"First \"\"real\"\" one\"") != std::string::npos, "CSV: " + text);
+    want(!dwg::writeCsv(csv, two->scene).empty(), "no table, no CSV");
+    doc.removeSheet(0);
+    want(doc.sheetCount() == 1 && doc.sheetAt == 0 && doc.drawing.portrait, "sheet removed");
+    for (const std::string& f : {pdf, dxf, csv}) { std::error_code ec; fs::remove(f, ec); }
+    bool ok = bad.empty();
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing-tools", ok ? "views, dimensions, signs, tables, sheets; dimensions follow the part" : bad[0].c_str());
+    for (size_t i = 1; i < bad.size(); i++) std::printf("     also: %s\n", bad[i].c_str());
     return ok ? 0 : 1;
 }
 
@@ -2382,7 +2548,7 @@ int checkAssemblyDrawing() {
     want(back.drawing.views.size() == 1 && back.drawing.notes.size() == 1 && back.drawing.balloons.size() == 1 && back.drawing.partsList, "views, notes and balloons kept");
     as = dwg::makeScene(arm, am, "Robot arm");
     std::string pdf = (fs::temp_directory_path() / "pcad-check-assembly.pdf").string(), dxf = (fs::temp_directory_path() / "pcad-check-assembly.dxf").string(), pt, dt;
-    want(dwg::writePdf(pdf, as).empty() && dwg::writeDxf(dxf, as).empty() && readFile(pdf, pt) && readFile(dxf, dt), "write the files");
+    want(dwg::writePdf(pdf, {as}).empty() && dwg::writeDxf(dxf, as).empty() && readFile(pdf, pt) && readFile(dxf, dt), "write the files");
     for (const char* t : {"A-A", "Turntable", "PETG", "Print flat", "no support", "ISO 2768-m"})
         want(pt.find(t) != std::string::npos && dt.find(t) != std::string::npos, std::string(t) + " in PDF and DXF");
     want(dt.find("LINE\n8\nHATCH") != std::string::npos && dt.find("LINE\n8\nBALLOONS") != std::string::npos, "hatching and balloons on their own DXF layers");
@@ -3338,6 +3504,7 @@ int runCheck(int argc, char** argv) {
     failures += checkUpdater();
     failures += checkDrawing();
     failures += checkAssemblyDrawing();
+    failures += checkDrawingTools();
     failures += checkRender();
     failures += checkSheetMetal();
     failures += checkSpeed();
