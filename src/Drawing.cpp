@@ -1365,6 +1365,10 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
         area.width = std::max(area.width, 3 * gap + 10);
     }
     float scale = fitScale(std::max(fitIn(area), 1e-4f));
+    if (!l.shown[Front] && !l.shown[Top] && !l.shown[Side] && !sheet.views.empty()) {  // views put on by hand: about a third of the sheet each
+        Vector2 a = Vector2Subtract(g[Top].hi, g[Top].lo), b = Vector2Subtract(g[Side].hi, g[Side].lo);
+        scale = fitScale(std::max(std::min(l.paper.x * 0.36f / std::max({f.x, a.x, b.x, 1e-3f}), l.paper.y * 0.36f / std::max({f.y, a.y, b.y, 1e-3f})), 1e-4f));
+    }
     if (sheet.scaleIndex >= 0 && sheet.scaleIndex < kScaleCount) scale = kScales[sheet.scaleIndex];
     l.scale = scale;
     float isoScale = scale;
@@ -2278,9 +2282,6 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
             }
         }
     };
-    float titleScale = l.scale;  // the scale of the sheet: of its standard views, or of the first view put on it by hand
-    if (!l.has(Front) && !l.has(Top) && !l.has(Side))
-        for (int i = (int)g.size() - 1; i >= FirstExtra; i--) if (l.has(i) && sheet.views[i - FirstExtra].kind == 2) titleScale = l.viewScale(i);
     // Frame and centring marks
     p.layer(4);
     Rectangle fr = l.frame;
@@ -2360,12 +2361,12 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         float middle = l.box[i].x + l.box[i].width / 2;
         if (i == Iso)
             p.text(l.isoScale != l.scale ? "ISOMETRIC  " + scaleText(l.isoScale) : std::string("ISOMETRIC"), {middle, l.box[i].y + l.box[i].height + 6}, 2.5f, 0, 1, kInk);
-        if (extra && extra->kind >= 2 && std::fabs(k - titleScale) > 1e-5f)
+        if (extra && extra->kind >= 2 && std::fabs(k - l.scale) > 1e-5f)
             p.text("SCALE  " + scaleText(k), {middle, l.box[i].y + l.box[i].height + 6}, 2.5f, 0, 1, ink(Pick::View, i));
         if (extra && extra->kind < 2) {  // named above: A-A, or B with its scale
             Color ec = ink(Pick::View, i);
             std::string name = extra->kind == 0 ? extra->letter + "-" + extra->letter : extra->letter;
-            if (extra->kind == 1 || k != titleScale) name += "  (" + scaleText(k) + ")";
+            if (extra->kind == 1 || k != l.scale) name += "  (" + scaleText(k) + ")";
             p.text(name, {middle, l.box[i].y - 4}, 5, 0, 1, ec);
             if (extra->kind == 1) {
                 p.layer(0);
@@ -2508,7 +2509,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
     cell(x, y + 13, 60, 10, "Material", sheet.material, 3);
     cell(x + 60, y + 13, 45, 10, "Drawn by", sheet.drawnBy, 3);
     cell(x + 105, y + 13, 40, 10, "Date", date, 3);
-    cell(x + 145, y + 13, 35, 10, "Scale", scaleText(titleScale), 3);
+    cell(x + 145, y + 13, 35, 10, "Scale", scaleText(l.scale), 3);
     // row 3: projection, paper, sheet, made with
     cell(x, y + 23, 40, 9, "Projection", "", 3);
     projectionSymbol(p, {x + 17, y + 23 + 5.2f}, sheet.projection == 0);

@@ -2401,7 +2401,7 @@ void App::drawToolbar() {
             const bool open = m_dwgCard && m_dwgSel.kind == dwg::Pick::None;
             setDwgTool(kDwgSelect);
             m_dwgSel = {};
-            m_dwgCard = !open;
+            m_dwgCard = m_dwgSheetCard = !open;
         }
         if (listTool(726, Icon::New, "New sheet", false)) dwgOpenSheet(m_doc.sheetCount());
         if (listTool(113, sh.hidden ? Icon::Eye : Icon::EyeOff, "Hidden lines", sh.hidden)) { beginChange(); sh.hidden = !sh.hidden; m_dirty = true; }

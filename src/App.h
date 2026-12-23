@@ -1150,12 +1150,14 @@ private:
     Avail           dwgNeedsTurnable() const;
     int             m_dwgSheet = 0;             // the sheet m_dwgModel was worked out for
     int             m_dwgProjection = 0;        // ...and its projection
-    bool            m_dwgCard = false;          // sheet settings are open
+    bool            m_dwgCard = false;          // the card on the right is open: about what is picked...
+    bool            m_dwgSheetCard = false;         // ...or, when nothing is, the settings of the sheet
     float           m_dwgCardH = 0;             // height of the card on the right, from the last frame
     float           m_dwgTreeH = 0;
     bool            m_dwgTreeOpen = true;
     float           m_dwgSheetScroll = 0;
     Vector2         m_dwgRightDown{};
+    dwg::Pick       m_dwgRightOn;             // what the right button went down on
     Rectangle       dwgCardRect() const;        // empty when it is closed
     Rectangle       dwgTreeRect() const;
     Rectangle       dwgBarRect() const;         // the sheets at the bottom
