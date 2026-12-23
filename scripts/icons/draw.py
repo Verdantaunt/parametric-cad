@@ -671,3 +671,16 @@ def AddPicture(i): between(i,'Picture'); i.plus(25,25,4.6,3)
 def AddModel(i): between(i,'Body'); i.plus(25,25,4.6,3)
 @ico
 def AddDrawing(i): between(i,'Drawing'); i.plus(25,25,4.6,3)
+
+@ico
+def DeleteFace(i):
+    i.solid(rect(3,8.5,20.5,20.5),5.5,'g',0); i.add(ell(13.2,18.8,5.6,5.6),'bF')
+    i.line([(20.5,20.5),(30,30)],'rd',2.6,1.2); i.line([(30,20.5),(20.5,30)],'rd',2.6,1.2)
+@ico
+def Draft(i):
+    i.add(poly((3,28.5),(29,28.5),(29,25.2),(3,25.2)),'gF'); i.add(poly((5,25.2),(20.5,25.2),(20.5,5),(11,5)),'gT'); i.add(poly((20.5,25.2),(27,25.2),(20.5,5)),'bF')
+    i.line([(20.5,3),(20.5,25.2)],'or',1.3,.7)
+@ico
+def Thicken(i):
+    i.add(poly(*(arc(16,27,12.5,180,360,26)+[(24.8,27)]+arc(16,27,8.8,360,180,26)+[(7.2,27)])),'gF')
+    i.add(poly(*(arc(16,27,20,212,328,26)+arc(16,27,13.6,328,212,26))),'bF')

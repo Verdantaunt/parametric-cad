@@ -80,6 +80,9 @@ public:
     // pieces of the whole smooth curve it is part of. The pick gets a name if it has none. False when it is gone.
     bool findEdge(EdgeRef& pick, const Bodies& bodies, EdgeRef& now, std::vector<std::pair<Vector3, Vector3>>& curve) const;
     std::vector<std::array<Vector3, 3>> triangles(int body, const Bodies& bodies) const;
+    // Which face each triangle of the body is on (numbers from 0). A curved face, like the wall of a hole or a
+    // rounding, is one face here, where findFace only knows its flat pieces.
+    std::vector<int> wholeFaces(int body, const manifold::Manifold& solid) const;
 
     // Why a pick can't be found: "Extrude2 is switched off", "it was made by a feature that is deleted"...
     std::string reason(const EdgeRef& pick) const;

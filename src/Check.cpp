@@ -3223,16 +3223,26 @@ int checkOwnFiles() {
 
 int runCheck(int argc, char** argv) {
     bool check = false, update = false;
-    std::string expectedPath = "tests/expected.txt";
+    std::string expectedPath = "tests/expected.txt", only;
     std::vector<std::string> files;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--check")) check = true;
         else if (!std::strcmp(argv[i], "--update")) update = true;
         else if (!std::strcmp(argv[i], "--expected") && i + 1 < argc) expectedPath = argv[++i];
+        else if (!std::strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
         else if (argv[i][0] != '-') files.push_back(argv[i]);
     }
     if (!check) return -1;
     attachParentConsole();
+    if (!only.empty()) {  // one group of checks, while working on what it is about
+        const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"faces", checkFaces}, {"construct", checkConstruct}, {"tools", checkTools},
+                                                         {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed}};
+        auto it = groups.find(only);
+        if (it == groups.end()) { std::printf("--only: refs, faces, construct, tools, assembly, studies or speed\n"); return 1; }
+        const int failed = it->second();
+        std::printf("%d failed\n", failed);
+        return failed ? 1 : 0;
+    }
 
     // expected.txt: one "name volume" per line; '#' starts a comment
     std::map<std::string, double> expected;
@@ -3309,6 +3319,7 @@ int runCheck(int argc, char** argv) {
     failures += checkOwnFiles();
     failures += checkJointFollows();
     failures += checkFaceRefs();
+    failures += checkFaces();
     failures += checkStress();
     failures += checkSketchFollows();
     failures += checkJointMotion();

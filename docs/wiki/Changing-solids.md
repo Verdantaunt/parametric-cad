@@ -7,7 +7,10 @@
 | <img src="icons/Fillet.png" width="32" alt=""> | Fillet | `F` | Rounds edges. Click them, or click a flat face to take all the edges round it. |
 | <img src="icons/Chamfer.png" width="32" alt=""> | Chamfer | ribbon | The same, but cuts the edge off straight. |
 | <img src="icons/Shell.png" width="32" alt=""> | Shell | ribbon | Hollows the part. Click the faces that should be open. |
-| <img src="icons/PressPull.png" width="32" alt=""> | Press pull | `Q` | Pushes a face in or pulls it out. The quickest way to make something a bit longer. |
+| <img src="icons/PressPull.png" width="32" alt=""> | Press pull | `Q` | Pushes faces in or pulls them out, flat and curved ones. The quickest way to make a part longer or a hole wider. |
+| <img src="icons/DeleteFace.png" width="32" alt=""> | Delete face | list | Takes a hole, a post or a rounding away and closes the part. |
+| <img src="icons/Draft.png" width="32" alt=""> | Draft | list | Leans faces over by an angle. |
+| <img src="icons/Thicken.png" width="32" alt=""> | Thicken | list | Puts a plate of even thickness on faces. |
 | <img src="icons/Move.png" width="32" alt=""> | Move/Copy | `M` | Moves and turns bodies. See below. |
 | <img src="icons/Combine.png" width="32" alt=""> | Combine | ribbon | Joins, cuts or intersects one body with another, or wraps a tight skin round both (*Hull*). |
 | <img src="icons/Split.png" width="32" alt=""> | Split body | list | Cuts a body in two. Good for things that are too big for the printer. |
@@ -22,9 +25,39 @@
 - **An extrude is selected:** `F` rounds the ends of that extrude.
 - **Nothing is selected:** `F` lets you click any edge. Press `Esc` first if you want this.
 
-Drag the arrow or type the radius. If a fillet won't work, try a smaller radius. It can't be bigger than the material beside the edge has room for.
+Drag the arrow or type the radius. If a fillet won't work, try a smaller radius. It can't be bigger than the material beside the edge has room for. The panel says about how much that is when you go over.
 
 Put fillets late in the timeline. They are the steps that break most easily when you change what is underneath.
+
+## Working on faces
+
+Press pull, Delete face, Draft and Thicken work the same way: click faces, click one again to take it out, and type the number. A hole, a post or a rounding counts as one face. All the faces have to be on one body.
+
+You can also right-click a face of the part and choose **Press pull this face**, **Delete this face** or **Thicken this face**.
+
+### Press pull
+
+![Making a hole wider with press pull](images/press-pull.png)
+
+More than 0 adds material and less than 0 takes it away. So on a hole, -2 makes it 4 mm wider. The window shows the diameter before and after.
+
+### Delete face
+
+![Three holes taken away in one go](images/delete-face.png)
+
+The faces around are carried on until they meet, so a rounded edge gets sharp again and a hole is filled. For a post or a pocket, click the walls and the end. If it says that the faces around don't meet, click the ones beside as well.
+
+This also works on parts from an STL or STEP file, where there is no hole step to delete.
+
+### Draft
+
+![A post that gets wider towards its top](images/draft.png)
+
+Click the flat face where the part should keep its size first (green), then the faces that should lean. More than 0 makes the part narrower away from the green face, less than 0 wider.
+
+### Thicken
+
+The plate is a new body to begin with. Choose **Join** or **Cut** under **Operation** to put it on the part or take it away. Less than 0 goes into the part.
 
 ## Move/Copy
 

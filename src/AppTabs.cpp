@@ -103,6 +103,7 @@ void App::parkTab() {
     t.renderWs = m_renderWs;
     m_doc = Document{};
     m_undo.clear();
+    m_bodyClip.clear();
     m_redo.clear();
     m_build = BuildResult{};
     m_parts.clear();
@@ -123,6 +124,7 @@ void App::loadTab(int i) {
     t.shownAt = ++m_shownCount;
     m_doc = std::move(t.doc);
     m_undo = std::move(t.undo);
+    m_bodyClip.clear();  // (body numbers belong to one design)
     m_redo = std::move(t.redo);
     m_build = std::move(t.build);
     m_parts = std::move(t.parts);

@@ -2,6 +2,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace {
 
@@ -66,6 +67,18 @@ struct Parser {
                 i++;
             }
             v = std::atof(num.c_str());
+            // 3/4" is a part of an inch, not 3 shared by 4 inches
+            size_t k = i;
+            std::string under;
+            if (k < s.size() && s[k] == '/')
+                for (k++; k < s.size() && std::isdigit((unsigned char)s[k]); k++) under += s[k];
+            if (const double n = std::atof(under.c_str()); n > 0) {
+                const size_t back = i;
+                i = k;
+                if (lengthUnit() == 25.4) { v *= 25.4 / n; return true; }
+                i = back;
+            }
+            v *= lengthUnit();
             skipUnit();
             return true;
         }
@@ -93,6 +106,16 @@ struct Parser {
             return fail("Unknown name: " + name);
         }
         return fail(std::string("Unexpected '") + c + "'");
+    }
+    // "2 cm", "1.5in" or 3/4" behind a number: how many mm one is (1 = no such unit there)
+    double lengthUnit() {
+        size_t k = i;
+        while (k < s.size() && s[k] == ' ') k++;
+        for (auto [u, mm] : {std::pair<const char*, double>{"cm", 10}, {"m", 1000}, {"inch", 25.4}, {"in", 25.4}, {"\"", 25.4}}) {
+            size_t n = std::string(u).size();
+            if (s.compare(k, n, u) == 0 && (k + n >= s.size() || (!std::isalnum((unsigned char)s[k + n]) && s[k + n] != '_'))) { i = k + n; return mm; }
+        }
+        return 1;
     }
     void skipUnit() {
         // allow "10mm" or "30deg" or "30°"

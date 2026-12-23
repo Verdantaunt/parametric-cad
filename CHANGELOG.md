@@ -15,6 +15,25 @@ so **add a section here before releasing a new version**.
 
 Joined parts count as glued over the whole contact. Parts that only lean on or slide against each other are not worked out.
 
+## Unreleased: tools that work on faces
+
+Five things Fusion has for everyday parts that were missing here. All of them are steps in the timeline and follow when an earlier size changes.
+
+- **Delete face** takes holes, posts, pockets, roundings and bevels away and closes the part again. Click their faces, or right-click one
+  and choose **Delete this face**. It works on parts from STL and STEP files too.
+- **Press pull** (Q) takes curved faces and several faces at once. Pull the wall of a hole to change its size: the window shows the
+  diameter before and after. A click on another face now adds it. Before, it replaced the one you had.
+- **Draft** leans faces over by an angle, from a flat face where the part keeps its size.
+- **Thicken** puts a plate of even thickness on faces, curved ones too: a new body, joined or cut.
+- **Extrude** can go **to a face** you click, **through all**, or a different distance on each of **two sides**, and it can start at an
+  **offset** from the sketch.
+- **A cut from a sketch on a face goes into the part** by itself when you choose Cut. Before, it went out in the air until you flipped it.
+
+Delete face, Draft and Thicken are under MODIFY. Limits: all faces of one step are on one body, a cut can only go to a flat face, and
+faces that never meet when they are carried on can't be closed. The window says so.
+
+A design that uses these needs this version or newer to open correctly.
+
 ## Unreleased: reports for every study, and colours in STEP files
 
 - **Report** works for **Vibration**, **Buckling** and **Heat** too, not only Stress. Vibration shows the speeds to keep motors and fans
@@ -27,7 +46,46 @@ Joined parts count as glued over the whole contact. Parts that only lean on or s
 
 Colours in saved STEP files read back correctly in OpenCASCADE, another CAD library. That Fusion shows them is not confirmed yet.
 
-## Unreleased: Delete works on bodies
+## Unreleased: less annoying every day
+
+Found by building small parts with the mouse and keyboard the way you do it in Fusion, and writing down every time the program was
+silent, did something else than expected, or needed one step too many.
+
+**It did the wrong thing**
+
+- **`2 cm` is 20 mm.** The box went red, but Enter used the 2 that was typed first, and the part became 2 mm. Now `cm`, `m`, `in` and
+  `3/4"` work in every number box, and text that can't be used is refused with the reason.
+- **Two blocks that don't touch are two bodies.** They became one body with a hole of air in between. A new extrude, revolve, loft,
+  sweep or ready-made shape now picks its own operation, like in Fusion: free is **New body**, touching is **Join**, into the part is
+  **Cut**. A circle on a face with -8 is a pocket straight away. Pick one yourself, and it stays.
+- **Tools work on the body you selected.** Split, Scale, Shell, Pattern, Mirror, Press pull and Best way up took the last one you had
+  worked on. Combine takes the two that are selected, and starts on **Join** instead of Cut.
+- **Click a face, then type.** In Press pull, the numbers you typed after the click went nowhere. A click beside the part no longer takes the
+  number box away in any tool.
+
+**It was silent**
+
+- **Ctrl+C, Ctrl+V and Ctrl+D on bodies** put a copy beside them, with arrows to move it. In a sketch they take all the shapes you
+  have selected, not just one.
+- **Undo and redo say what they did**, and **Delete** says what went along with it and which steps have a problem now. The sketch
+  of a deleted extrude shows again.
+- **Extrude tells you when the sketch isn't closed**, and how big the opening is.
+- **Fillet and chamfer say how much there is room for** when the number is too big.
+- **V with nothing selected** shows all hidden bodies again.
+
+**It took too many steps**
+
+- **Extrude takes a face of the part.** Press E, click the face, type.
+- **L, R and C** start a sketch with that tool, also when no sketch is open.
+- **Tab** goes to the next number box, Shift+Tab to the one before.
+- **F2** renames the body or step you have selected. **Backspace** deletes, like Del.
+- **Pattern** starts with room between the copies, instead of on top of each other.
+- **Esc** closes the colours.
+
+## v1.25.1
+
+Delete works on whole bodies.
+Tested automatically on Windows before it was published. Not tried by hand on a real PC yet.
 
 - **Del deletes the body you clicked.** Nothing happened before, and the right-click menu had no **Delete** for an ordinary body. It
   becomes a step in the timeline (*Remove1*), so what was made from the body stays as it is. Ctrl+Z brings the body back, and so does
