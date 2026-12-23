@@ -574,7 +574,7 @@ void App::drawStressLabels() {
         for (int k = (int)m_stressResult.spots.size() - 1; k >= 0; k--) {
             const fea::HotSpot& s = m_stressResult.spots[k];
             if (s.stress <= 0) continue;
-            float sf = m_stressResult.yield / s.stress;
+            float sf = s.safety;
             Vector2 sp = ui::toScreen(s.at, m_orbit.camera());
             // round the back of the part from here: say so, or the ring seems to mark what is in front of it
             const bool seen = stressSees(s.at, Vector3Normalize(Vector3Subtract(m_orbit.camera().position, s.at)));
@@ -606,6 +606,24 @@ float App::stressBend() const {
     return m_stressResult.maxDisp > 0 ? 0.08f * Vector3Distance(lo, hi) / m_stressResult.maxDisp : 1;
 }
 
+// The body cut open at the section plane, with the answer painted on the cut as well.
+const fea::Skin& App::stressCutSkin() const {
+    const Vector4 pl = sectionPlane();
+    char key[96];
+    std::snprintf(key, sizeof key, "%d/%.4f/%.3f,%.3f,%.3f", m_buildCount, pl.w, pl.x, pl.y, pl.z);
+    std::string now = key + m_stressResultKey;
+    for (float v : m_stressAmounts) { std::snprintf(key, sizeof key, "/%.6g", v); now += key; }
+    if (now == m_stressCutKey) return m_stressCut;
+    m_stressCutKey = now;
+    std::set<int> others;
+    for (int b : m_build.bodyIds) if (b != m_doc.stress.body) others.insert(b);
+    // keeps the side below the plane: "dir" points at what stays
+    const Vector3 dir = {-pl.x, -pl.y, -pl.z}, u = Vector3Normalize(Vector3Perpendicular(dir));
+    SectionCut cut = sectionCut(m_build, others, Vector3Scale(dir, -pl.w), u, Vector3CrossProduct(u, dir), dir);
+    m_stressCut = fea::paint(m_stressResult, cut.tris);
+    return m_stressCut;
+}
+
 void App::drawStressOverlay() const {
     if (!m_stressOpen || m_build.empty || m_hiddenBodies.count(m_doc.stress.body)) return;
     const StressStudy& st = m_doc.stress;
@@ -615,20 +633,23 @@ void App::drawStressOverlay() const {
         const float bend = m_stressDeform ? stressBend() : 0;
         rlDrawRenderBatchActive();
         rlBegin(RL_TRIANGLES);
-        for (size_t t = 0; t < R.skin.size() && t * 3 + 2 < R.vertStress.size(); t++) {
-            const Triangle3& tr = R.skin[t];
+        const fea::Skin& skin = m_section ? stressCutSkin() : R.skin;
+        for (size_t t = 0; t < skin.tris.size() && t * 3 + 2 < skin.stress.size(); t++) {
+            const Triangle3& tr = skin.tris[t];
             Vector3 p[3] = {tr.a, tr.b, tr.c};
             Vector3 n = tr.normal;
             if (bend > 0) {
-                for (int c = 0; c < 3; c++) p[c] = Vector3Add(p[c], Vector3Scale(R.vertDisp[t * 3 + c], bend));
+                for (int c = 0; c < 3; c++) p[c] = Vector3Add(p[c], Vector3Scale(skin.disp[t * 3 + c], bend));
                 Vector3 nn = Vector3CrossProduct(Vector3Subtract(p[1], p[0]), Vector3Subtract(p[2], p[0]));
                 if (Vector3Length(nn) > 1e-12f) n = Vector3Normalize(nn);
             }
             Vector3 mid = Vector3Scale(Vector3Add(p[0], Vector3Add(p[1], p[2])), 1.0f / 3);
             float light = 0.55f + 0.45f * std::fabs(Vector3DotProduct(n, Vector3Normalize(Vector3Subtract(cam, mid))));
             for (int c = 0; c < 3; c++) {
-                float v = R.vertStress[t * 3 + c];
-                Color col = m_stressView == 2 ? fea::safetyColor(v > 0 ? R.yield / v : 999) : fea::stressColor(v, R.maxStress);
+                const size_t k = t * 3 + c;
+                Color col = m_stressView == 2 ? fea::safetyColor(skin.use[k] > 0 ? 1 / skin.use[k] : 999)
+                          : m_stressView == 3 ? fea::stressColor(Vector3Length(skin.disp[k]), R.maxDisp)
+                          : m_stressView == 4 ? fea::stressColor(skin.layer[k], R.maxLayer) : fea::stressColor(skin.stress[k], R.maxStress);
                 Vector3 q = bend > 0 ? p[c] : Vector3Add(p[c], Vector3Scale(tr.normal, 0.02f));
                 rlColor4ub((unsigned char)(col.r * light), (unsigned char)(col.g * light), (unsigned char)(col.b * light), 255);
                 rlVertex3f(q.x, q.y, q.z);
@@ -687,7 +708,7 @@ void App::drawStressLoads() const {
             const std::vector<int>& face = m_stressFound.loads[i][f];
             if (face.empty()) continue;
             if (l.kind == 0) {
-                Vector3 dir = study::forceDir(m_build.tris, all, l.dir);
+                Vector3 dir = study::forceDir(m_build.tris, all, l);
                 if (Vector3Length(dir) < 0.5f) continue;
                 // from the middle of a flat face; the middle of a hole is empty, so from its wall there
                 Vector3 c = study::faceMiddle(m_build.tris, face), n = l.faces[f].n;

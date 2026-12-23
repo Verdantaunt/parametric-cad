@@ -15,12 +15,20 @@
 namespace fea {
 
 const std::vector<Material>& materials() {
-    // Typical values for 3D-printed parts (along the layers) and for mild steel (S235).
+    // Typical values for 3D-printed parts along the layers; the last number is the bond between the
+    // layers from maker data sheets (upright against flat test bars), on the careful side. Then metals.
     static const std::vector<Material> m = {
-        {"PLA", 3500, 0.36f, 45, 1.24f},
-        {"PETG", 2100, 0.38f, 40, 1.27f},
-        {"ABS", 2000, 0.35f, 35, 1.04f},
+        {"PLA", 3500, 0.36f, 45, 1.24f, 0.7f},
+        {"PETG", 2100, 0.38f, 40, 1.27f, 0.6f},
+        {"ABS", 2000, 0.35f, 35, 1.04f, 0.45f},
         {"Steel", 210000, 0.30f, 235, 7.85f},
+        {"ASA", 2200, 0.36f, 35, 1.07f, 0.6f},
+        {"PC", 2200, 0.37f, 55, 1.19f, 0.6f},
+        {"Nylon", 1800, 0.39f, 45, 1.12f, 0.45f},
+        {"PLA-CF", 3900, 0.36f, 36, 1.22f, 0.5f},
+        {"Nylon-CF", 3800, 0.36f, 75, 1.06f, 0.6f},
+        {"Resin", 2500, 0.38f, 45, 1.18f, 0.9f},
+        {"Aluminium", 69000, 0.33f, 240, 2.70f},
     };
     return m;
 }
@@ -77,6 +85,11 @@ void eigenSym(double A[N][N], double w[N], double V[N][N]) {
     }
     for (int i = 0; i < N; i++)
         for (int k = 0; k < N; k++) V[k][i] = W[k][i];
+}
+
+float vonMises(const float* q) {
+    float a = q[0] - q[1], b = q[1] - q[2], c = q[2] - q[0];
+    return std::sqrt(0.5f * (a * a + b * b + c * c) + 3 * (q[3] * q[3] + q[4] * q[4] + q[5] * q[5]));
 }
 
 float triArea(const Triangle3& t) {
@@ -263,6 +276,77 @@ bool faceAxis(const std::vector<Triangle3>& tris, const std::vector<int>& face, 
     return radius > 1e-4f;
 }
 
+static float brickWeight(int a, Vector3 in) {
+    return ((a & 1) ? in.x : 1 - in.x) * (((a >> 1) & 1) ? in.y : 1 - in.y) * (((a >> 2) & 1) ? in.z : 1 - in.z);
+}
+
+// The cube at (or next to) a point just under the surface, and where in it (0..1).
+static int elementAt(const Result& R, Vector3 p, Vector3& in) {
+    const int nx = R.nx, ny = R.ny, nz = R.nz;
+    auto cell = [&](int i, int j, int k) { return R.cellElem[(size_t)i + (size_t)nx * ((size_t)j + (size_t)ny * k)]; };
+    const float fx = (p.x - R.origin.x) / R.h, fy = (p.y - R.origin.y) / R.h, fz = (p.z - R.origin.z) / R.h;
+    int ci = std::clamp((int)std::floor(fx), 0, nx - 1), cj = std::clamp((int)std::floor(fy), 0, ny - 1), ck = std::clamp((int)std::floor(fz), 0, nz - 1);
+    int best = cell(ci, cj, ck);
+    if (best < 0) {
+        float bd = 1e30f;
+        const int oi = ci, oj = cj, ok = ck;
+        for (int dk = -2; dk <= 2; dk++)
+            for (int dj = -2; dj <= 2; dj++)
+                for (int di = -2; di <= 2; di++) {
+                    int a = oi + di, b = oj + dj, e = ok + dk;
+                    if (a < 0 || b < 0 || e < 0 || a >= nx || b >= ny || e >= nz) continue;
+                    int el = cell(a, b, e);
+                    if (el < 0) continue;
+                    float dd = (a + 0.5f - fx) * (a + 0.5f - fx) + (b + 0.5f - fy) * (b + 0.5f - fy) + (e + 0.5f - fz) * (e + 0.5f - fz);
+                    if (dd < bd) { bd = dd; best = el; ci = a; cj = b; ck = e; }
+                }
+    }
+    in = {std::clamp(fx - ci, 0.0f, 1.0f), std::clamp(fy - cj, 0.0f, 1.0f), std::clamp(fz - ck, 0.0f, 1.0f)};
+    return best;
+}
+
+// Triangles in bits about the size of the cubes (at most some 20000), and each corner's nearest cube.
+static Skin cutSkin(const Result& R, const std::vector<Triangle3>& tris) {
+    Skin k;
+    double area = 0;
+    for (const Triangle3& t : tris) area += triArea(t);
+    const float bit = std::max(R.h * 1.6f, (float)std::sqrt(area / 6000));
+    std::vector<Triangle3> cutting;
+    for (const Triangle3& t : tris) cutUp(t, bit, cutting, [&](const Triangle3& q) { k.tris.push_back(q); });
+    k.node.assign(k.tris.size() * 24, -1);
+    k.at.assign(k.tris.size() * 3, {0, 0, 0});
+    for (size_t t = 0; t < k.tris.size(); t++) {
+        const Triangle3& tr = k.tris[t];
+        const Vector3 pts[3] = {tr.a, tr.b, tr.c};
+        for (int c = 0; c < 3; c++) {
+            int e = elementAt(R, Vector3Subtract(pts[c], Vector3Scale(tr.normal, R.h * 0.25f)), k.at[t * 3 + c]);
+            if (e < 0) continue;
+            for (int a = 0; a < 8; a++) k.node[(t * 3 + c) * 8 + a] = R.elemNode[(size_t)e * 8 + a];
+        }
+    }
+    return k;
+}
+
+static void shade(const Result& R, Skin& k) {
+    const size_t corners = k.at.size();
+    k.stress.assign(corners, 0);
+    k.layer.assign(corners, 0);
+    k.use.assign(corners, 0);
+    k.disp.assign(corners, {0, 0, 0});
+    for (size_t c = 0; c < corners; c++) {
+        if (k.node[c * 8] < 0) continue;
+        for (int a = 0; a < 8; a++) {
+            const float w = brickWeight(a, k.at[c]);
+            const size_t n = (size_t)k.node[c * 8 + a];
+            k.stress[c] += w * R.nodeStress[n];
+            k.layer[c] += w * R.nodeLayer[n];
+            k.disp[c] = Vector3Add(k.disp[c], Vector3Scale(Vector3{R.nodeDisp[n * 3], R.nodeDisp[n * 3 + 1], R.nodeDisp[n * 3 + 2]}, w));
+        }
+        k.use[c] = k.stress[c] / R.yield;
+        if (R.layerYield > 0) k.use[c] = std::max(k.use[c], k.layer[c] / R.layerYield);
+    }
+}
+
 Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* cancel) {
     Result R;
     auto setP = [&](float v) { if (progress) progress->store(v); };
@@ -344,11 +428,13 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     struct Hold { int n = 0; Vector3 d[3]; };
     std::vector<int> holdOf((size_t)NX * NY * NZ, -1);
     std::vector<Hold> holds;
+    std::vector<int> supportOf;  // per hold: the support that got there first
     auto addDir = [](Hold& H, Vector3 d) {
         for (int i = 0; i < H.n; i++) d = Vector3Subtract(d, Vector3Scale(H.d[i], Vector3DotProduct(d, H.d[i])));
         if (H.n < 3 && Vector3Length(d) > 0.05f) H.d[H.n++] = Vector3Normalize(d);
     };
-    for (const Support& sup : s.supports) {
+    for (size_t si = 0; si < s.supports.size(); si++) {
+        const Support& sup = s.supports[si];
         const float tol = h * 1.0f;
         std::unordered_map<size_t, std::pair<float, int>> close;  // corner -> distance to the face, triangle
         for (int ti : sup.tris) {
@@ -373,7 +459,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         float ar = 0;
         bool round = sup.slide && faceAxis(s.tris, sup.tris, ap, ad, ar) && ar > 0;
         for (const auto& [n, hit] : close) {
-            if (holdOf[n] < 0) { holdOf[n] = (int)holds.size(); holds.push_back({}); }
+            if (holdOf[n] < 0) { holdOf[n] = (int)holds.size(); holds.push_back({}); supportOf.push_back((int)si); }
             Hold& H = holds[holdOf[n]];
             if (!sup.slide) { H.n = 3; H.d[0] = {1, 0, 0}; H.d[1] = {0, 1, 0}; H.d[2] = {0, 0, 1}; continue; }
             Vector3 d = s.tris[hit.second].normal;
@@ -480,10 +566,11 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     R.nodeAt.resize(nn);
     R.nodeHeld.assign(nn, 0);
     std::vector<std::pair<int, Hold>> held;  // compact corner, how it is held
+    std::vector<int> heldBy;                 // ... and by which support
     for (size_t n = 0; n < nodeIdx.size(); n++) {
         if (nodeIdx[n] < 0) continue;
         R.nodeAt[nodeIdx[n]] = nodePos((int)(n % NX), (int)((n / NX) % NY), (int)(n / ((size_t)NX * NY)));
-        if (holdOf[n] >= 0) { held.push_back({nodeIdx[n], holds[holdOf[n]]}); R.nodeHeld[nodeIdx[n]] = 1; }
+        if (holdOf[n] >= 0) { held.push_back({nodeIdx[n], holds[holdOf[n]]}); heldBy.push_back(supportOf[holdOf[n]]); R.nodeHeld[nodeIdx[n]] = 1; }
     }
     // Takes away the part of a movement (or force) the supports stop.
     auto project = [&](std::vector<double>& v) {
@@ -496,32 +583,45 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
             }
         }
     };
-    // The cube at (or next to) a point just under the surface, and where in it (0..1).
-    auto locate = [&](Vector3 p, Vector3& in) {
-        float fx = (p.x - org.x) / h, fy = (p.y - org.y) / h, fz = (p.z - org.z) / h;
-        int ci = std::clamp((int)std::floor(fx), 0, nx - 1), cj = std::clamp((int)std::floor(fy), 0, ny - 1), ck = std::clamp((int)std::floor(fz), 0, nz - 1);
-        int best = cellElem[cellId(ci, cj, ck)];
-        if (best < 0) {
-            float bd = 1e30f;
-            int oi = ci, oj = cj, ok = ck;
-            for (int dk = -2; dk <= 2; dk++)
-                for (int dj = -2; dj <= 2; dj++)
-                    for (int di = -2; di <= 2; di++) {
-                        int a = oi + di, b = oj + dj, e = ok + dk;
-                        if (a < 0 || b < 0 || e < 0 || a >= nx || b >= ny || e >= nz) continue;
-                        int el = cellElem[cellId(a, b, e)];
-                        if (el < 0) continue;
-                        float dd = (a + 0.5f - fx) * (a + 0.5f - fx) + (b + 0.5f - fy) * (b + 0.5f - fy) + (e + 0.5f - fz) * (e + 0.5f - fz);
-                        if (dd < bd) { bd = dd; best = el; ci = a; cj = b; ck = e; }
-                    }
+    R.cellElem = cellElem;
+    R.elemNode = elemNodes;
+    auto locate = [&](Vector3 p, Vector3& in) { return elementAt(R, p, in); };
+
+    // --- the infill: how much of each cube is wall, by how deep under the surface it sits ---------------
+    // Inside the walls an open pattern is left, and that is softer than its share of plastic says: a
+    // lattice loses about the power 1.5. Its bars see the stress of solid plastic stretched just as much.
+    const float fill = std::clamp(s.infill, 0.0f, 1.0f);
+    std::vector<float> stiff(R.elements, 1.0f), plastic(R.elements, 1.0f);
+    if (fill < 0.999f) {
+        const float core = std::max(0.005f, std::pow(fill, 1.5f));
+        const int reach = std::min(40, (int)std::ceil(s.walls / h) + 1);
+        std::vector<int> depth(R.elements, 0);  // squared, in cells, to the nearest air
+        for (int e = 0; e < R.elements; e++) {
+            int c = elemCell[e], i = c % nx, j = (c / nx) % ny, k = c / (nx * ny), best = (reach + 1) * (reach + 1);
+            for (int q = 1; q * q < best; q++)  // shells round the cell, from the inside out
+                for (int dk = -q; dk <= q; dk++)
+                    for (int dj = -q; dj <= q; dj++)
+                        for (int di = -q; di <= q; di += (std::abs(dk) == q || std::abs(dj) == q) ? 1 : 2 * q) {
+                            int d2 = di * di + dj * dj + dk * dk;
+                            if (d2 >= best) continue;
+                            int a = i + di, b = j + dj, g = k + dk;
+                            if (a < 0 || b < 0 || g < 0 || a >= nx || b >= ny || g >= nz || cellElem[cellId(a, b, g)] < 0) best = d2;
+                        }
+            depth[e] = best;
         }
-        in = {std::clamp(fx - ci, 0.0f, 1.0f), std::clamp(fy - cj, 0.0f, 1.0f), std::clamp(fz - ck, 0.0f, 1.0f)};
-        return best;
-    };
-    auto cornerWeight = [](int a, Vector3 in) {
-        return ((a & 1) ? in.x : 1 - in.x) * (((a >> 1) & 1) ? in.y : 1 - in.y) * (((a >> 2) & 1) ? in.z : 1 - in.z);
-    };
+        for (int e = 0; e < R.elements; e++) {
+            float under = (std::sqrt((float)depth[e]) - 1) * h;  // from the surface to the cube's near side
+            float wall = std::clamp((s.walls - under) / h, 0.0f, 1.0f);
+            stiff[e] = wall + (1 - wall) * core;
+            plastic[e] = wall + (1 - wall) * fill;
+        }
+    }
+    double filled = 0;
+    for (float v : plastic) filled += v;
+    R.mass = (float)(vol * 1e-3 * s.material.density * filled / R.elements);
     // The force on every corner from load l at size 1. False (with R.error set) if it cannot work.
+    auto cornerWeight = [](int a, Vector3 in) { return brickWeight(a, in); };
+    std::vector<double> given(N);  // the forces before the supports take their part
     auto loadForces = [&](size_t l, std::vector<double>& f) {
         const Load& L = s.loads[l];
         std::fill(f.begin(), f.end(), 0.0);
@@ -535,7 +635,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         if (L.kind == LoadKind::Weight) {
             // the body's true weight (N), shared evenly by its cubes
             float each = (float)(vol * 1e-6 * s.material.density * 9.81 / R.elements);
-            for (int e = 0; e < R.elements; e++) push(e, {0.5f, 0.5f, 0.5f}, Vector3Scale(L.dir, each));
+            for (int e = 0; e < R.elements; e++) push(e, {0.5f, 0.5f, 0.5f}, Vector3Scale(L.dir, each * plastic[e]));
         } else {
             // cut the faces into bits no bigger than a cube; each bit pushes on the cube behind it
             struct Bit { int elem; Vector3 in, at, n; float area; };
@@ -575,6 +675,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         }
         double all = 0, left = 0;
         for (double v : f) all += v * v;
+        given = f;
         project(f);
         for (double v : f) left += v * v;
         if (left <= all * 1e-10) { R.error = loadName(l) + " only pushes where the part is held"; return false; }
@@ -588,13 +689,13 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     std::vector<double> diag(N, 0.0);
     for (int e = 0; e < R.elements; e++)
         for (int a = 0; a < 8; a++)
-            for (int d = 0; d < 3; d++) diag[(size_t)elemNodes[(size_t)e * 8 + a] * 3 + d] += K0[3 * a + d][3 * a + d] * scale;
+            for (int d = 0; d < 3; d++) diag[(size_t)elemNodes[(size_t)e * 8 + a] * 3 + d] += K0[3 * a + d][3 * a + d] * scale * stiff[e];
     for (double& d : diag) if (d <= 0) d = 1;
 
     unsigned nth = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
     if (R.elements < 4000) nth = 1;
     std::vector<std::vector<double>> part(nth, std::vector<double>(nth > 1 ? N : 0));
-    auto matvec = [&](const std::vector<double>& x, std::vector<double>& y) {
+    auto matvec = [&](const std::vector<double>& x, std::vector<double>& y, bool free = false) {
         auto run = [&](unsigned t, std::vector<double>& out) {
             int e0 = (int)((long long)R.elements * t / nth), e1 = (int)((long long)R.elements * (t + 1) / nth);
             std::fill(out.begin(), out.end(), 0.0);
@@ -609,7 +710,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                     ye[r] = sum;
                 }
                 for (int a = 0; a < 8; a++)
-                    for (int d = 0; d < 3; d++) out[(size_t)en[a] * 3 + d] += ye[3 * a + d] * scale;
+                    for (int d = 0; d < 3; d++) out[(size_t)en[a] * 3 + d] += ye[3 * a + d] * scale * stiff[e];
             }
         };
         if (nth == 1) { run(0, y); }
@@ -623,7 +724,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                 y[q] = sum;
             }
         }
-        project(y);
+        if (!free) project(y);
     };
 
     // stress at each corner of a brick from the movement of its 8 corners
@@ -703,6 +804,14 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         }
         unit.stress.resize(sum.size());
         for (size_t q = 0; q < sum.size(); q++) unit.stress[q] = (float)(sum[q] / nodeCnt[q / 6]);
+        // what the supports push back with: whatever is left over at the held corners
+        matvec(u, Ap, true);
+        unit.react.assign(s.supports.size(), {0, 0, 0});
+        for (size_t q = 0; q < held.size(); q++) {
+            const size_t n = (size_t)held[q].first * 3;
+            Vector3& v = unit.react[heldBy[q]];
+            v = Vector3Add(v, {(float)(Ap[n] - given[n]), (float)(Ap[n + 1] - given[n + 1]), (float)(Ap[n + 2] - given[n + 2])});
+        }
         R.units.push_back(std::move(unit));
     }
 
@@ -723,25 +832,13 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                             slot++;
                         }
             }
-    // the surface in bits about the size of the cubes (at most some 20000), and each corner's nearest cube
-    double skinArea = 0;
-    for (const Triangle3& t : s.tris) skinArea += triArea(t);
-    const float bit = std::max(h * 1.6f, (float)std::sqrt(skinArea / 6000));
-    std::vector<Triangle3> cutting;
-    for (const Triangle3& t : s.tris) cutUp(t, bit, cutting, [&](const Triangle3& q) { R.skin.push_back(q); });
-    R.surfNode.assign(R.skin.size() * 24, -1);
-    R.surfAt.assign(R.skin.size() * 3, {0, 0, 0});
-    for (size_t t = 0; t < R.skin.size(); t++) {
-        const Triangle3& tr = R.skin[t];
-        Vector3 pts[3] = {tr.a, tr.b, tr.c};
-        for (int c = 0; c < 3; c++) {
-            int e = locate(Vector3Subtract(pts[c], Vector3Scale(tr.normal, h * 0.25f)), R.surfAt[t * 3 + c]);
-            if (e < 0) continue;
-            for (int a = 0; a < 8; a++) R.surfNode[(t * 3 + c) * 8 + a] = elemNodes[(size_t)e * 8 + a];
-        }
-    }
     R.yield = s.material.yield;
+    if (Vector3Length(s.layers) > 0.5f && s.material.layer > 0) {
+        R.layers = Vector3Normalize(s.layers);
+        R.layerYield = s.material.yield * s.material.layer;
+    }
     R.ok = true;
+    R.skin = cutSkin(R, s.tris);
     std::vector<float> amounts;
     for (const Load& L : s.loads) amounts.push_back(L.amount);
     combine(R, amounts);
@@ -752,29 +849,42 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
 void combine(Result& R, const std::vector<float>& amounts) {
     if (!R.ok || amounts.size() != R.units.size()) return;
     const size_t nn = R.nodeAt.size();
-    auto vonMises = [](const float* q) {
-        float a = q[0] - q[1], b = q[1] - q[2], c = q[2] - q[0];
-        return std::sqrt(0.5f * (a * a + b * b + c * c) + 3 * (q[3] * q[3] + q[4] * q[4] + q[5] * q[5]));
-    };
-    std::vector<float> stress(nn), disp(nn * 3, 0.0f), sum(nn * 6, 0.0f);
+    const bool layered = R.layerYield > 0;
+    std::vector<float>& sum = R.tensor;
+    sum.assign(nn * 6, 0.0f);
+    R.nodeDisp.assign(nn * 3, 0.0f);
+    R.nodeStress.assign(nn, 0.0f);
+    R.nodeLayer.assign(nn, 0.0f);
+    R.reactions.assign(R.units.empty() ? 0 : R.units[0].react.size(), {0, 0, 0});
     for (size_t l = 0; l < R.units.size(); l++) {
         const float k = amounts[l];
         for (size_t q = 0; q < sum.size(); q++) sum[q] += k * R.units[l].stress[q];
-        for (size_t q = 0; q < disp.size(); q++) disp[q] += k * R.units[l].disp[q];
+        for (size_t q = 0; q < R.nodeDisp.size(); q++) R.nodeDisp[q] += k * R.units[l].disp[q];
+        for (size_t q = 0; q < R.reactions.size(); q++) R.reactions[q] = Vector3Add(R.reactions[q], Vector3Scale(R.units[l].react[q], k));
     }
-    R.maxDisp = R.maxStress = 0;
+    // share of the strength used up at a corner: by the plastic, or by the bond between the layers
+    auto useOf = [&](size_t n) {
+        float u = R.nodeStress[n] / R.yield;
+        return layered ? std::max(u, R.nodeLayer[n] / R.layerYield) : u;
+    };
+    R.maxDisp = R.maxStress = R.maxLayer = 0;
     int top = -1;
-    float anywhere = 0;
+    float anywhere = 0, topUse = 0;
     for (size_t n = 0; n < nn; n++) {
-        stress[n] = vonMises(&sum[n * 6]);
-        R.maxDisp = std::max(R.maxDisp, std::sqrt(disp[n * 3] * disp[n * 3] + disp[n * 3 + 1] * disp[n * 3 + 1] + disp[n * 3 + 2] * disp[n * 3 + 2]));
-        anywhere = std::max(anywhere, stress[n]);
+        R.nodeStress[n] = vonMises(&sum[n * 6]);
+        if (layered) R.nodeLayer[n] = layerPull(&sum[n * 6], R.layers);
+        const float* d = &R.nodeDisp[n * 3];
+        R.maxDisp = std::max(R.maxDisp, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+        anywhere = std::max(anywhere, R.nodeStress[n]);
         // the held faces themselves are an idealised, infinitely stiff clamp: skip their corners
-        if (!R.nodeHeld[n] && stress[n] > R.maxStress) { R.maxStress = stress[n]; top = (int)n; }
+        if (R.nodeHeld[n]) continue;
+        R.maxStress = std::max(R.maxStress, R.nodeStress[n]);
+        R.maxLayer = std::max(R.maxLayer, R.nodeLayer[n]);
+        if (useOf(n) > topUse) { topUse = useOf(n); top = (int)n; }
     }
-    if (top < 0) R.maxStress = anywhere;
+    if (top < 0) { R.maxStress = anywhere; topUse = anywhere / R.yield; }
 
-    // the peaks: higher than everything around them, and well apart
+    // the weakest spots: weaker than everything around them, and well apart
     R.spots.clear();
     if (top >= 0) {
         Vector3 lo = R.nodeAt[0], hi = lo;
@@ -782,22 +892,28 @@ void combine(Result& R, const std::vector<float>& amounts) {
         const float apart = std::max(3 * R.h, 0.15f * Vector3Distance(lo, hi));
         std::vector<int> peaks;
         for (size_t n = 0; n < nn; n++) {
-            if (R.nodeHeld[n] || stress[n] < 0.4f * R.maxStress || (int)n == top) continue;
+            const float mine = useOf(n);
+            if (R.nodeHeld[n] || mine < 0.4f * topUse || (int)n == top) continue;
             bool peak = true;
             for (int q = 0; q < 26 && peak; q++) {
                 int o = R.nodeNext[n * 26 + q];
-                if (o >= 0 && !R.nodeHeld[o] && stress[o] > stress[n]) peak = false;
+                if (o >= 0 && !R.nodeHeld[o] && useOf(o) > mine) peak = false;
             }
             if (peak) peaks.push_back((int)n);
         }
-        std::sort(peaks.begin(), peaks.end(), [&](int a, int b) { return stress[a] != stress[b] ? stress[a] > stress[b] : a < b; });
+        std::sort(peaks.begin(), peaks.end(), [&](int a, int b) { float x = useOf(a), y = useOf(b); return x != y ? x > y : a < b; });
         peaks.insert(peaks.begin(), top);
         for (int n : peaks) {
             if (R.spots.size() >= 3) break;
             bool clear = true;
             for (const HotSpot& s : R.spots) clear &= Vector3Distance(s.at, R.nodeAt[n]) >= apart;
             if (!clear) continue;
-            HotSpot s{R.nodeAt[n], stress[n], -1};
+            HotSpot s;
+            s.at = R.nodeAt[n];
+            s.stress = R.nodeStress[n];
+            s.layer = R.nodeLayer[n];
+            s.byLayers = layered && s.layer / R.layerYield > s.stress / R.yield;
+            s.safety = 1 / std::max(1e-9f, useOf(n));
             float most = 0;
             for (size_t l = 0; l < R.units.size(); l++) {
                 float v = std::fabs(amounts[l]) * vonMises(&R.units[l].stress[(size_t)n * 6]);
@@ -807,25 +923,76 @@ void combine(Result& R, const std::vector<float>& amounts) {
         }
         R.maxAt = R.nodeAt[top];
     }
+    R.safety = topUse > 0 ? std::min(1 / topUse, 999.0f) : 999;
+    shade(R, R.skin);
+}
 
-    // onto the surface
-    const size_t corners = R.surfAt.size();
-    R.vertStress.assign(corners, 0);
-    R.vertDisp.assign(corners, {0, 0, 0});
-    for (size_t c = 0; c < corners; c++) {
-        if (R.surfNode[c * 8] < 0) continue;
-        Vector3 in = R.surfAt[c], dv = {0, 0, 0};
-        float sv = 0;
-        for (int a = 0; a < 8; a++) {
-            float w = ((a & 1) ? in.x : 1 - in.x) * (((a >> 1) & 1) ? in.y : 1 - in.y) * (((a >> 2) & 1) ? in.z : 1 - in.z);
-            size_t n = (size_t)R.surfNode[c * 8 + a];
-            sv += w * stress[n];
-            dv = Vector3Add(dv, Vector3Scale(Vector3{disp[n * 3], disp[n * 3 + 1], disp[n * 3 + 2]}, w));
-        }
-        R.vertStress[c] = sv;
-        R.vertDisp[c] = dv;
+Skin paint(const Result& R, const std::vector<Triangle3>& tris) {
+    Skin k;
+    if (!R.ok) return k;
+    k = cutSkin(R, tris);
+    shade(R, k);
+    return k;
+}
+
+Sample sampleAt(const Result& R, Vector3 p, Vector3 n) {
+    Sample out;
+    if (!R.ok) return out;
+    Vector3 in;
+    int e = elementAt(R, Vector3Subtract(p, Vector3Scale(n, R.h * 0.25f)), in);
+    if (e < 0) return out;
+    float use = 0;
+    for (int a = 0; a < 8; a++) {
+        const float w = brickWeight(a, in);
+        const size_t q = (size_t)R.elemNode[(size_t)e * 8 + a];
+        out.stress += w * R.nodeStress[q];
+        out.layer += w * R.nodeLayer[q];
+        out.disp = Vector3Add(out.disp, Vector3Scale(Vector3{R.nodeDisp[q * 3], R.nodeDisp[q * 3 + 1], R.nodeDisp[q * 3 + 2]}, w));
     }
-    R.safety = R.maxStress > 0 ? R.yield / R.maxStress : 999;
+    use = out.stress / R.yield;
+    if (R.layerYield > 0) use = std::max(use, out.layer / R.layerYield);
+    out.safety = use > 0 ? std::min(1 / use, 999.0f) : 999;
+    out.ok = true;
+    return out;
+}
+
+float layerPull(const float* q, Vector3 d) {
+    const Vector3 t = {q[0] * d.x + q[3] * d.y + q[5] * d.z, q[3] * d.x + q[1] * d.y + q[4] * d.z, q[5] * d.x + q[4] * d.y + q[2] * d.z};
+    const float n = Vector3DotProduct(t, d), slide2 = std::max(0.0f, Vector3LengthSqr(t) - n * n), pull = std::max(0.0f, n);
+    return std::sqrt(pull * pull + 3 * slide2);
+}
+
+float safetyWithLayers(const Result& R, Vector3 d, float yield, float layerYield) {
+    float use = 0;
+    for (size_t n = 0; n < R.nodeAt.size(); n++) {
+        if (R.nodeHeld[n]) continue;
+        use = std::max(use, R.nodeStress[n] / yield);
+        if (layerYield > 0) use = std::max(use, layerPull(&R.tensor[n * 6], d) / layerYield);
+    }
+    return use > 0 ? std::min(1 / use, 999.0f) : 999;
+}
+
+float mostAmount(const Result& R, const std::vector<float>& amounts, int l, float target) {
+    if (!R.ok || l < 0 || l >= (int)R.units.size() || amounts.size() != R.units.size() || target <= 0) return -1;
+    const std::vector<float>& one = R.units[l].stress;
+    std::vector<float> rest = R.tensor;
+    for (size_t q = 0; q < rest.size(); q++) rest[q] -= amounts[l] * one[q];
+    const float way = amounts[l] < 0 ? -1.0f : 1.0f;
+    auto holds = [&](float k) {
+        float q[6];
+        for (size_t n = 0; n < R.nodeAt.size(); n++) {
+            if (R.nodeHeld[n]) continue;
+            for (int i = 0; i < 6; i++) q[i] = rest[n * 6 + i] + way * k * one[n * 6 + i];
+            if (vonMises(q) * target > R.yield) return false;
+            if (R.layerYield > 0 && layerPull(q, R.layers) * target > R.layerYield) return false;
+        }
+        return true;
+    };
+    if (!holds(0)) return -1;
+    float lo = 0, hi = std::max(1e-3f, std::fabs(amounts[l]));
+    while (holds(hi)) { lo = hi; hi *= 4; if (hi > 1e9f) return 1e9f; }
+    for (int i = 0; i < 24 && hi - lo > hi * 1e-3f; i++) (holds((lo + hi) / 2) ? lo : hi) = (lo + hi) / 2;
+    return lo;
 }
 
 // --- picking a whole face ---------------------------------------------------------------------------

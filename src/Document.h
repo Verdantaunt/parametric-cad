@@ -493,8 +493,9 @@ struct StressLoad {
     int   kind = 0;                 // 0 force (N), 1 pressure (MPa), 2 twist (N m)
     std::vector<StressFace> faces;
     float amount = 100;
-    int   dir = 0;                  // force: 0 push in, 1 pull out, 2 down, 3 up, 4 +X, 5 -X, 6 +Z, 7 -Z
+    int   dir = 0;                  // force: 0 push in, 1 pull out, 2 down, 3 up, 4 +X, 5 -X, 6 +Z, 7 -Z, 8 along `way`
                                     // pressure: 0 push, 1 suck. twist: 0 clockwise seen from outside, 1 the other way
+    Vector3 way{0, -1, 0};          // force with dir 8: which way it points (any length)
 };
 struct StressStudy {
     int  body = -1;                 // the body studied (from the first face picked)
@@ -503,7 +504,11 @@ struct StressStudy {
     bool weight = false;            // the body's own weight pulls too
     int  material = 0;              // index into fea::materials() (saved by name)
     int  detail = 1;                // 0 coarse, 1 normal, 2 fine
-    bool used() const { return !holds.empty() || !loads.empty() || weight || material || detail != 1; }
+    int  layers = 1;                // how it is printed: 0 don't count the layers, 1 stacked up along Y, 2 along X, 3 along Z
+    float infill = 100;             // % plastic inside the walls
+    float walls = 1.2f;             // thickness of walls, floors and roofs, mm
+    std::vector<StressFace> probes; // points on the surface where the answer is written out
+    bool used() const { return !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.

@@ -35,9 +35,12 @@ Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, St
 // All triangles of one item's faces, each once.
 std::vector<int> allTris(const std::vector<std::vector<int>>& faces);
 // Which way a force load points (unit length).
-Vector3 forceDir(const std::vector<Triangle3>& tris, const std::vector<int>& face, int dir);
+Vector3 forceDir(const std::vector<Triangle3>& tris, const std::vector<int>& face, const StressLoad& l);
 // The middle of a face (by area).
 Vector3 faceMiddle(const std::vector<Triangle3>& tris, const std::vector<int>& face);
+
+// The way the layers are stacked for StressStudy::layers (zero = not counted)
+Vector3 layerDir(int layers);
 
 // The whole study as something fea::solve can run (triangle numbers count from `first`).
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);

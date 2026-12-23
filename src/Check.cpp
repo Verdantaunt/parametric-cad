@@ -961,6 +961,64 @@ int checkStress() {
     std::snprintf(buf, sizeof buf, "%.2f MPa (want 9), safety factor %.2f, mostly from load %d", r.maxStress, r.safety, r.spots.empty() ? -1 : r.spots[0].load + 1);
     report(ok, "stress-two-loads", buf);
 
+    // the wall pushes back, the most it can take, and the answer at a point: 50 mm out, on top, half the moment
+    alone({10, 0, 0});
+    ok = r.ok && r.reactions.size() == 1 && about(r.reactions[0].y, 10, 0.001) && std::fabs(r.reactions[0].x) < 0.01f && std::fabs(r.reactions[0].z) < 0.01f;
+    std::snprintf(buf, sizeof buf, "the wall holds %.3f N up (want 10)", r.reactions.empty() ? 0.0f : r.reactions[0].y);
+    report(ok, "stress-reaction", buf);
+    const float most = fea::mostAmount(r, {10, 0, 0}, 0, 2), before = r.maxStress;
+    alone({most, 0, 0});
+    ok = about(most, 10 * 45 / before / 2, 0.01) && about(r.safety, 2, 0.01);
+    std::snprintf(buf, sizeof buf, "%.1f N leaves safety factor %.3f (want 2)", most, r.safety);
+    report(ok, "stress-most-load", buf);
+    alone({10, 0, 0});
+    const Vector3 half = {(beam.boundsMin.x + beam.boundsMax.x) / 2, beam.boundsMax.y, (beam.boundsMin.z + beam.boundsMax.z) / 2};
+    fea::Sample sample = fea::sampleAt(r, half, {0, 1, 0});
+    ok = sample.ok && about(sample.stress, 3.0, 0.12) && about(-sample.disp.y, 1.143 * 5 / 16, 0.08);  // x2 (3L - x) / 2 L3
+    std::snprintf(buf, sizeof buf, "%.2f MPa (want 3), %.3f mm (want 0.357)", sample.stress, -sample.disp.y);
+    report(ok, "stress-at-point", buf);
+    // cut open in the middle: the cut face shows calm in its middle, 3 MPa at top and bottom
+    SectionCut cut = sectionCut(beam, {}, half, {0, 0, 1}, {0, 1, 0}, {-1, 0, 0});
+    fea::Skin inside = fea::paint(r, cut.tris);
+    float calm = 1e9f, edge = 0;
+    for (size_t k = 0; k < inside.at.size(); k++) {
+        const Triangle3& t = inside.tris[k / 3];
+        const Vector3 p = k % 3 == 0 ? t.a : k % 3 == 1 ? t.b : t.c;
+        if (std::fabs(p.x - half.x) > 0.01f || std::fabs(t.normal.x) < 0.9f) continue;
+        calm = std::min(calm, inside.stress[k]);
+        edge = std::max(edge, inside.stress[k]);
+    }
+    ok = calm < 0.4f && about(edge, 3.0, 0.15);
+    std::snprintf(buf, sizeof buf, "from %.2f in the middle to %.2f MPa at the edge (want 0 to 3)", calm, edge);
+    report(ok, "stress-cut-open", buf);
+
+    // --- layers: pulled along X with 10 MPa, the bond between layers stacked along X takes 0.7 x 45 ---
+    s.material = fea::materials()[0];
+    s.supports = {{left, true}, {faceTo(beam, {0, -1, 0}), true}, {faceTo(beam, {0, 0, -1}), true}};
+    s.loads = {{LoadKind::Force, right, {1, 0, 0}, 1000, "Force 1"}};
+    s.layers = {1, 0, 0};
+    r = fea::solve(s);
+    const float across = r.safety, asAsked = fea::safetyWithLayers(r, {0, 1, 0}, 45, 31.5f);
+    ok = r.ok && about(across, 31.5 / 10, 0.2) && !r.spots.empty() && r.spots[0].byLayers && about(asAsked, r.yield / r.maxStress, 0.001) && asAsked > across * 1.3f;
+    std::snprintf(buf, sizeof buf, "pulled apart: safety %.2f (want 3.15), layers the other way: %.2f (want 4.5)", across, asAsked);
+    report(ok, "stress-layers", buf);
+    const float pure[6] = {0, 0, 0, 10, 0, 0}, press[6] = {0, -10, 0, 0, 0, 0};
+    ok = about(fea::layerPull(pure, {0, 1, 0}), 17.32, 0.001) && fea::layerPull(press, {0, 1, 0}) == 0 && fea::layerPull(pure, {0, 0, 1}) == 0;
+    report(ok, "stress-layer-pull", ok ? "sliding counts, pressing together does not" : "wrong pull between layers");
+    s.layers = {0, 0, 0};
+
+    // --- infill: 2 mm walls round 20 %: a box beam, I = 833.3 - 108 (1 - 0.2^1.5) ---
+    s.supports = {{left, false}};
+    s.loads = {{LoadKind::Force, right, {0, -1, 0}, 10, "Force 1"}};
+    s.infill = 0.2f;
+    s.walls = 2;
+    r = fea::solve(s);
+    const double boxI = 833.33 - 108 * (1 - std::pow(0.2, 1.5)), boxMass = 12.4 * (1 - 0.8 * 96 * 36 / 10000.0);
+    ok = r.ok && about(r.maxDisp, 1e7 / 3 / 3500 / boxI, 0.08) && about(r.mass, boxMass, 0.03);
+    std::snprintf(buf, sizeof buf, "tip %.3f mm (want %.3f), %.2f g (want %.2f)", r.maxDisp, 1e7 / 3 / 3500 / boxI, r.mass, boxMass);
+    report(ok, "stress-infill", buf);
+    s.infill = 1;
+
     // --- sliding supports: a pull on a beam that may get thinner is the same stress everywhere ---
     s.supports = {{left, true}, {faceTo(beam, {0, -1, 0}), true}, {faceTo(beam, {0, 0, -1}), true}};
     s.loads = {{LoadKind::Force, right, {1, 0, 0}, 1000, "Force 1"}};
@@ -1015,6 +1073,11 @@ int checkStress() {
     for (auto* f : {&st.holds[0].faces[0], &st.holds[1].faces[0], &st.loads[0].faces[0], &st.loads[1].faces[0], &st.loads[2].faces[0]})
         for (const Triangle3& t : beam.tris)
             if (Vector3DotProduct(t.normal, f->n) > 0.99f) { f->p = Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3); break; }
+    st.loads.push_back({0, st.loads[0].faces, 5, 8, {1, -2, 0}});
+    st.probes = {st.loads[1].faces[0]};
+    st.layers = 2;
+    st.infill = 25;
+    st.walls = 0.8f;
     st.weight = true;
     st.material = 3;
     st.detail = 0;
@@ -1022,15 +1085,15 @@ int checkStress() {
     std::string err;
     ok = ok && loadDocument(saveDocument(doc), back, err);
     const StressStudy& bs = back.stress;
-    ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 3 && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
+    ok = ok && bs.body == st.body && bs.holds.size() == 2 && bs.loads.size() == 4 && bs.loads[3].dir == 8 && bs.loads[3].way.y == -2 && bs.probes.size() == 1 && bs.layers == 2 && bs.infill == 25 && bs.walls == 0.8f && bs.holds[1].kind == 1 && bs.loads[1].kind == 1 &&
          bs.loads[1].amount == 0.02f && bs.loads[2].dir == 1 && bs.weight && bs.material == 3 && bs.detail == 0 &&
          Vector3Distance(bs.loads[0].faces[0].p, st.loads[0].faces[0].p) < 1e-4f && saveDocument(back) == saveDocument(doc);
-    report(ok, "stress-saved", ok ? "2 held faces, 3 loads, weight, material and detail come back" : "the setup changed on the way " + err);
+    report(ok, "stress-saved", ok ? "2 held faces, 4 loads, a point, print settings, weight, material and detail come back" : "the setup changed on the way " + err);
 
     // --- the part grows: the faces are found where they are now ---
     BuildResult longer = buildModel(part(ShapeType::Rect, 140));
     study::Found found = study::findFaces(longer.tris, 0, longer.tris.size(), back.stress);
-    ok = !found.lost && found.loads.size() == 3;
+    ok = !found.lost && found.loads.size() == 4;
     if (ok) {
         std::vector<int> end = faceTo(longer, {1, 0, 0}), got = study::allTris(found.loads[0]);
         std::sort(end.begin(), end.end());

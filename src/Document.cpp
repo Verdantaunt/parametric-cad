@@ -1623,11 +1623,15 @@ std::string saveDocument(const Document& doc) {
             for (const StressFace& f : list) a.push_back({f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z});
             return a;
         };
-        json js = {{"body", st.body}, {"weight", st.weight}, {"material", fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].name}, {"detail", st.detail}};
+        json js = {{"body", st.body}, {"weight", st.weight}, {"material", fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].name}, {"detail", st.detail},
+                   {"layers", st.layers}, {"infill", st.infill}, {"walls", st.walls}};
         json holds = json::array(), loads = json::array();
         for (const StressHold& h : st.holds) holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
-        for (const StressLoad& l : st.loads)
+        for (const StressLoad& l : st.loads) {
             loads.push_back({{"kind", l.kind}, {"amount", l.amount}, {"dir", l.dir}, {"faces", faces(l.faces)}});
+            if (l.kind == 0 && l.dir == 8) loads.back()["way"] = {l.way.x, l.way.y, l.way.z};
+        }
+        if (!st.probes.empty()) js["probes"] = faces(st.probes);
         js["holds"] = holds;
         js["loads"] = loads;
         root["stress"] = js;
@@ -1714,10 +1718,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         if (root.contains("stress")) {
             const json& js = root.at("stress");
             StressStudy& st = d.stress;
-            auto faces = [](const json& j) {
+            auto faces = [](const json& j, const char* name = "faces") {
                 std::vector<StressFace> out;
-                if (j.contains("faces"))
-                    for (const json& f : j.at("faces"))
+                if (j.contains(name))
+                    for (const json& f : j.at(name))
                         out.push_back({{f.at(0).get<float>(), f.at(1).get<float>(), f.at(2).get<float>()},
                                        {f.at(3).get<float>(), f.at(4).get<float>(), f.at(5).get<float>()}});
                 return out;
@@ -1725,6 +1729,11 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             st.body = js.value("body", -1);
             st.weight = js.value("weight", false);
             st.detail = std::clamp(js.value("detail", 1), 0, 2);
+            st.layers = std::clamp(js.value("layers", 0), 0, 3);  // studies from before v1.24 did not count the layers
+            st.infill = std::clamp(js.value("infill", 100.0f), 0.0f, 100.0f);
+            st.walls = std::clamp(js.value("walls", 1.2f), 0.0f, 1000.0f);
+            st.probes = faces(js, "probes");
+            if (st.probes.size() > 8) st.probes.resize(8);
             std::string mat = js.value("material", "");
             for (size_t m = 0; m < fea::materials().size(); m++)
                 if (mat == fea::materials()[m].name) st.material = (int)m;
@@ -1739,7 +1748,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     l.kind = std::clamp(j.value("kind", 0), 0, 2);
                     l.faces = faces(j);
                     l.amount = std::clamp(j.value("amount", 100.0f), 0.0f, 1e7f);
-                    l.dir = std::clamp(j.value("dir", 0), 0, l.kind == 0 ? 7 : 1);
+                    l.dir = std::clamp(j.value("dir", 0), 0, l.kind == 0 ? 8 : 1);
+                    if (j.contains("way")) l.way = {j.at("way").at(0).get<float>(), j.at("way").at(1).get<float>(), j.at("way").at(2).get<float>()};
                     if (!l.faces.empty()) st.loads.push_back(l);
                 }
         }

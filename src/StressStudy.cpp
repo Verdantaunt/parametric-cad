@@ -14,12 +14,12 @@ namespace study {
 const char* kindName(int kind) { return kind == 1 ? "Pressure" : kind == 2 ? "Twist" : "Force"; }
 const char* unitName(int kind) { return kind == 1 ? "MPa" : kind == 2 ? "Nm" : "N"; }
 float startAmount(int kind) { return kind == 1 ? 0.1f : kind == 2 ? 1.0f : 100.0f; }
-int dirCount(int kind) { return kind == 0 ? 8 : 2; }
+int dirCount(int kind) { return kind == 0 ? 9 : 2; }
 const char* dirName(int kind, int dir) {
-    static const char* force[] = {"Push in", "Pull out", "Down", "Up", "Along +X", "Along -X", "Along +Z", "Along -Z"};
+    static const char* force[] = {"Push in", "Pull out", "Down", "Up", "Along +X", "Along -X", "Along +Z", "Along -Z", "Own way"};
     if (kind == 1) return dir ? "Suck out" : "Push in";
     if (kind == 2) return dir ? "Counter" : "Clockwise";
-    return force[std::clamp(dir, 0, 7)];
+    return force[std::clamp(dir, 0, 8)];
 }
 std::string holdName(const StressStudy&, int index) { return "Held " + std::to_string(index + 1); }
 std::string loadName(const StressStudy& s, int index) {
@@ -117,7 +117,9 @@ static float doubleArea(const Triangle3& t) {
     return Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
 }
 
-Vector3 forceDir(const std::vector<Triangle3>& tris, const std::vector<int>& face, int dir) {
+Vector3 forceDir(const std::vector<Triangle3>& tris, const std::vector<int>& face, const StressLoad& l) {
+    const int dir = l.dir;
+    if (dir == 8) return Vector3Length(l.way) > 1e-6f ? Vector3Normalize(l.way) : Vector3{0, 0, 0};
     switch (dir) {
     case 2: return {0, -1, 0};
     case 3: return {0, 1, 0};
@@ -152,6 +154,10 @@ Vector3 faceMiddle(const std::vector<Triangle3>& tris, const std::vector<int>& f
     return area > 0 ? Vector3Scale(c, 1 / area) : c;
 }
 
+Vector3 layerDir(int layers) {
+    return layers == 1 ? Vector3{0, 1, 0} : layers == 2 ? Vector3{1, 0, 0} : layers == 3 ? Vector3{0, 0, 1} : Vector3{0, 0, 0};
+}
+
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end) {
     fea::Setup out;
     out.tris.assign(tris.begin() + first, tris.begin() + end);
@@ -165,7 +171,7 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
         fea::Load l;
         std::vector<int> face = allTris(found.loads[i]);
         l.kind = s.loads[i].kind == 1 ? fea::LoadKind::Pressure : s.loads[i].kind == 2 ? fea::LoadKind::Twist : fea::LoadKind::Force;
-        l.dir = forceDir(tris, face, s.loads[i].dir);
+        l.dir = forceDir(tris, face, s.loads[i]);
         l.tris = local(face);
         l.amount = size[i];
         l.name = loadName(s, (int)i);
@@ -180,6 +186,11 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
     out.material = fea::materials()[std::clamp(s.material, 0, (int)fea::materials().size() - 1)];
     static const int cubes[] = {5000, 15000, 40000};
     out.targetElements = cubes[std::clamp(s.detail, 0, 2)];
+    if (out.material.layer > 0) {  // metals are not printed
+        out.layers = layerDir(s.layers);
+        out.infill = s.infill / 100;
+        out.walls = s.walls;
+    }
     return out;
 }
 
@@ -209,7 +220,9 @@ std::string holdText(const StressStudy& s, int i) {
 }
 std::string loadText(const StressStudy& s, int i) {
     const StressLoad& l = s.loads[i];
-    std::string dir = l.kind == 2 ? (l.dir ? "counter-clockwise" : "clockwise") : dirName(l.kind, l.dir);
+    char own[64];
+    std::snprintf(own, sizeof own, "along (%.3g, %.3g, %.3g)", l.way.x, l.way.y, l.way.z);
+    std::string dir = l.kind == 0 && l.dir == 8 ? own : l.kind == 2 ? (l.dir ? "counter-clockwise" : "clockwise") : dirName(l.kind, l.dir);
     if (dir[0] >= 'A' && dir[0] <= 'Z') dir[0] = (char)(dir[0] - 'A' + 'a');
     return loadName(s, i) + ": " + plain(l.amount) + " " + unitName(l.kind) + ", " + dir + ", " + facesText(l.faces.size());
 }
