@@ -283,7 +283,7 @@ std::vector<std::pair<Vector2, Vector2>> mergeCollinear(const std::vector<std::p
         float L = Vector2Length(d);
         if (L < 1e-9f) continue;
         d = Vector2Scale(d, 1 / L);
-        if (d.x < -1e-7f || (std::fabs(d.x) <= 1e-7f && d.y < 0)) d = Vector2Negate(d);  // one way along each line
+        if (d.x < -1e-3f || (std::fabs(d.x) <= 1e-3f && d.y < 0)) d = Vector2Negate(d);  // one way along each line, also when an upright one leans by a hair
         float ang = std::atan2(d.y, d.x);
         float off = d.x * a.y - d.y * a.x;  // distance of the line from the origin
         std::pair<int64_t, int64_t> key = std::make_pair((int64_t)std::llround(ang / 2e-4f), (int64_t)std::llround(off / tol));
