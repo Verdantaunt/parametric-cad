@@ -4,7 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: everyday parts without the annoyances
+## v1.25.0
+
+Sketches hold on to the part when it changes size, the Hole window makes real threads and several holes at once, and the stress study
+can work out vibration, buckling, heat and lighter shapes.
+Tested automatically on Windows before it was published. Not tried by hand on a real PC yet.
+
+### Everyday parts without the annoyances
 
 Three ordinary parts were built from nothing to a finished STL with the mouse and keyboard, the way you do it in Fusion: a sign holder
 with screw holes, a box with a lid and a bracket with ribs. The first two also got a new size afterwards. What got in the way is fixed.
@@ -38,7 +44,7 @@ plate with threads and a cover that fits it. All three came out as closed STL fi
 - **Home view (0)** shows the whole part, also when you had zoomed in.
 - Sizes of circles inside each other no longer lie on top of each other.
 
-## Unreleased: threads and several holes in the Hole window
+### Threads and several holes in the Hole window
 
 - **Real threads.** Pick a screw in the Hole window and choose **Threaded**: the hole gets a thread you can print and turn a real
   screw into. Pitch and room for the screw are filled in, and you can change both. Works with counterbore and countersink too.
@@ -52,7 +58,7 @@ plate with threads and a cover that fits it. All three came out as closed STL fi
   screws didn't fit. New threads always wind right. Threads in designs you have saved stay as they were: open one and press
   **Make it wind right** to change it.
 
-## Unreleased: vibration, buckling, heat and lighter shapes
+### Vibration, buckling, heat and lighter shapes
 
 The stress study can now answer more of the questions that the big professional programs answer. Choose in the list at the top of
 the panel. All of it is checked against textbook answers.
@@ -68,7 +74,7 @@ the panel. All of it is checked against textbook answers.
 - **More exact answers.** Thin parts that bend came out too stiff before, so the numbers for an old design can change a little.
 - Not there yet: the PDF report is only for the ordinary stress study.
 
-## Unreleased: stress on a point
+### Stress on a point
 
 - **Loads and holds on a point.** Press **+ Force**, **+ Pressure**, **+ Twist** or **+ Held**, choose **Point** and click the exact
   place on the part. Before, a load always took the whole face.
