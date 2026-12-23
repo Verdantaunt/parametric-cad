@@ -2660,7 +2660,7 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(160, Icon::Stress, "Stress", "Stress study\nHold some faces still, push, press or twist on others:\nthe part is coloured by how hard the material works,\nwith the safety factor and the weakest spot.\nThe setup is saved in the design.", m_stressOpen, orOn(m_stressOpen, part)))
             openStress(!m_stressOpen);
-        if (tool(161, Icon::FilePdf, "Stress report", "Stress report\nA PDF with pictures from all sides and cut open, the weakest\nspots close up, and how other materials and print\ndirections would do.", false, Avail(m_stressOpen && stressSolved(), m_stressOpen ? "No answer to report yet. Pick a held face and a load, and wait for the result." : "Open the stress study first.")))
+        if (tool(161, Icon::FilePdf, "Stress report", "Report\nA PDF of the open study: the answer first, then pictures,\nwhat holds and pushes, and how other materials would do.", false, Avail(m_stressOpen && stressSolved() && m_doc.stress.kind != 4, m_stressOpen && m_doc.stress.kind == 4 ? "Press Use this shape first: the report is about the finished part." : m_stressOpen ? "No answer to report yet. Pick a held face and a load, and wait for the result." : "Open the stress study first.")))
             exportStressReport();
         groupEnd(g, "STRESS");
         g = groupStart();

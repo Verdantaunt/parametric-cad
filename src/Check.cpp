@@ -472,6 +472,50 @@ int checkStep() {
         std::snprintf(line, sizeof line, "inches: %.0f times the volume (want 16387), %d cut-off files taken for whole %s", grown, crashed, e2.c_str());
         report(ok, "step-units-damaged", line);
     }
+    {   // colours: on the body, on its faces, and on one of two copies in an assembly
+        Document d;
+        addPrimitiveFeatures(d, 0, 1);
+        d.color = {20, 160, 60, 255};
+        step::WriteReport wr;
+        step::ReadReport rr;
+        std::string err;
+        const std::string text = step::write(stepBodies(d, buildModel(d)), "check", wr, err);
+        auto number = [&](const std::string& what, size_t from) {  // of the statement that begins with `what`
+            const size_t at = text.find("=" + what + "(", from), line = at == std::string::npos ? at : text.rfind('#', at);
+            return line == std::string::npos ? std::string("#0") : text.substr(line, at - line);
+        };
+        auto with = [&](std::string file, const std::string& more) { return file.insert(file.rfind("ENDSEC;"), more); };
+        auto seen = [&](const std::string& file) {
+            std::vector<step::Solid> back;
+            std::string list;
+            if (!step::read(file, back, rr, err)) return "(" + err + ")";
+            for (const step::Solid& s : back) list += (list.empty() ? "" : " ") + std::to_string(s.color.r) + "," + std::to_string(s.color.g) + "," + std::to_string(s.color.b);
+            return list;
+        };
+        const std::string solid = number("MANIFOLD_SOLID_BREP", 0), face = number("ADVANCED_FACE", 0), shape = number("ADVANCED_BREP_SHAPE_REPRESENTATION", 0), axes = number("AXIS2_PLACEMENT_3D", text.find("MANIFOLD_SOLID_BREP"));
+        const std::string yellow = "#900001=COLOUR_RGB('',1.,1.,0.);\n#900002=FILL_AREA_STYLE_COLOUR('',#900001);\n#900003=FILL_AREA_STYLE('',(#900002));\n#900004=SURFACE_STYLE_FILL_AREA(#900003);\n"
+                                   "#900005=SURFACE_SIDE_STYLE('',(#900004));\n#900006=SURFACE_STYLE_USAGE(.BOTH.,#900005);\n#900007=PRESENTATION_STYLE_ASSIGNMENT((#900006));\n";
+        // one face painted over: the body keeps its colour. Every face painted over: that is what you see.
+        const std::string one = seen(with(text, yellow + "#900010=OVER_RIDING_STYLED_ITEM('',(#900007)," + face + "," + number("STYLED_ITEM", 0) + ");\n"));
+        std::string all = yellow;
+        int n = 900010;
+        for (size_t at = 0; (at = text.find("=ADVANCED_FACE(", at)) != std::string::npos; at++)
+            all += "#" + std::to_string(n++) + "=(REPRESENTATION_ITEM('')STYLED_ITEM((#900007)," + text.substr(text.rfind('#', at), at - text.rfind('#', at)) + ")OVER_RIDING_STYLED_ITEM(" + solid + "));\n";
+        const std::string every = seen(with(text, all));
+        // an assembly with the part in it twice, 100 mm apart, and only the second one yellow
+        std::string pair = yellow + "#900020=PRODUCT_DEFINITION('both','',#6,#7);\n#900021=PRODUCT_DEFINITION_SHAPE('','',#900020);\n#900022=CARTESIAN_POINT('',(100.,0.,0.));\n#900023=AXIS2_PLACEMENT_3D('',#900022,$,$);\n"
+                                    "#900024=SHAPE_REPRESENTATION('',(" + axes + ",#900023),#14);\n#900025=SHAPE_DEFINITION_REPRESENTATION(#900021,#900024);\n";
+        for (int k = 0; k < 2; k++) {
+            auto id = [&](int i) { return "#" + std::to_string(900030 + 10 * k + i); };
+            pair += id(0) + "=ITEM_DEFINED_TRANSFORMATION('',''," + axes + "," + (k ? "#900023" : axes) + ");\n" + id(1) + "=(REPRESENTATION_RELATIONSHIP('',''," + shape + ",#900024)REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(" + id(0) +
+                    ")SHAPE_REPRESENTATION_RELATIONSHIP());\n" + id(2) + "=NEXT_ASSEMBLY_USAGE_OCCURRENCE('" + std::to_string(k) + "','','',#900020,#8,$);\n" + id(3) + "=PRODUCT_DEFINITION_SHAPE('',''," + id(2) + ");\n" + id(4) +
+                    "=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(" + id(1) + "," + id(3) + ");\n";
+        }
+        pair += "#900050=SHAPE_REPRESENTATION('',(#900023),#14);\n#900051=SHAPE_DEFINITION_REPRESENTATION(#900043,#900050);\n#900052=PRESENTATION_STYLE_BY_CONTEXT((#900006),#900050);\n"
+                "#900053=OVER_RIDING_STYLED_ITEM('',(#900052)," + solid + "," + number("STYLED_ITEM", 0) + ");\n";
+        const std::string two = seen(with(text, pair));
+        report(one == "20,160,60" && every == "255,255,0" && two == "20,160,60 255,255,0", "step-colours", "one face yellow: " + one + ", all faces: " + every + ", one of two copies: " + two);
+    }
     return failures;
 }
 
@@ -1147,6 +1191,7 @@ int checkStress() {
     report(ok, "stress-faces-follow", ok ? "end face followed from 100 to 140 mm, a missing face is reported" : "wrong faces after the part changed");
 
     // --- and the report ---
+    back.stress.kind = 0;  // (saved as a heat study above; those reports are in CheckStudies.cpp)
     fea::Result res = fea::solve(study::makeSetup(back.stress, found, longer.tris, 0, longer.tris.size()));
     study::Report rep;
     rep.part = "Bj\xC3\xB8rn (1)";

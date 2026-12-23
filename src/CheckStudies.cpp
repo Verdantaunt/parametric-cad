@@ -2,6 +2,7 @@
 #include "Check.h"
 #include "Modeler.h"
 #include "Studies.h"
+#include "StressStudy.h"
 #include "raymath.h"
 
 #include <algorithm>
@@ -142,6 +143,48 @@ int checkStudies() {
     ok = ok && mid.ok && about(mid.stress, E * 68e-6 * 50, 0.02);
     std::snprintf(buf, sizeof buf, "clamped: %.2f MPa in the middle (want %.2f)", mid.stress, E * 68e-6 * 50);
     report(ok, "study-heat-clamped", buf);
+
+    // --- the report of each: the numbers in it are those of the study ---
+    {
+        std::string wrong, pdf;
+        study::Report rep;
+        rep.part = "Bar";
+        rep.modes = &m;
+        fea::Buckles press;
+        press.ok = true;
+        press.modes = {{1.5f, {}}, {13.5f, {}}};
+        rep.buckles = &press;
+        rep.heat = &h;
+        for (int k = 0; k < 11; k++) rep.warmest.push_back(70);
+        StressStudy st;
+        const StressFace end{{0, 5, 0}, {1, 0, 0}};
+        st.holds = {{0, {end}}};
+        auto has = [&](const char* what) { if (pdf.find(what) == std::string::npos) wrong += std::string(" no \"") + what + "\""; };
+        st.kind = 1;
+        wrong += study::reportPdf(rep, st, grid, pdf);
+        has(("(" + study::num3(m.modes[0].hz) + " Hz)").c_str());
+        has("(Speeds to stay away from)");
+        s.loads = {{LoadKind::Force, right, {-1, 0, 0}, 1, "Force 1"}};
+        const fea::Result pressed = fea::solve(s);
+        st.kind = 2;
+        st.loads = {{0, {end}, 1, 0}};
+        wrong += study::reportPdf(rep, st, pressed, pdf);
+        has("(1.50 x)");
+        has("(Close: aim for 3 or more)");
+        has("Force 1 may be 1.50 N before it buckles");
+        press.modes.clear();
+        wrong += study::reportPdf(rep, st, pressed, pdf);
+        has("(Not slender enough to buckle)");
+        st.kind = 3;
+        st.loads.clear();
+        st.warm = {{true, {end}, 70}};
+        wrong += study::reportPdf(rep, st, r, pdf);
+        has("(Too warm: it goes soft)");
+        has("(Temp 1: kept at 70.0 \xB0" "C, 1 face)");
+        rep.heat = nullptr;
+        if (study::reportPdf(rep, st, r, pdf).empty()) wrong += " a report without an answer";
+        report(wrong.empty(), "study-reports", wrong.empty() ? "vibration, buckling and heat, with their own numbers" : wrong);
+    }
 
     // --- trust: a plain beam hardly changes with smaller cubes ---
     s.loads = {{LoadKind::Force, right, {0, -1, 0}, 1, "Force 1"}};
