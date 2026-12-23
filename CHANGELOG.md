@@ -4,6 +4,18 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: reports for every study, and colours in STEP files
+
+- **Report** works for **Vibration**, **Buckling** and **Heat** too, not only Stress. Vibration shows the speeds to keep motors and fans
+  away from, and a picture of every way the part shakes. Buckling says how big the load may get, and whether the part buckles before
+  the plastic breaks. Heat shows how warm it gets outside and inside, the stress from it, and which materials stay hard.
+- **STEP files with overriding colours no longer crash the program.** Many CAD programs write a face or a copy of a part with a
+  colour of its own that way.
+- **The right colours from STEP files.** A body gets the colour that covers most of it. Before, one small red face could turn the whole
+  body red. Copies of the same part in an assembly keep a colour each.
+
+Colours in saved STEP files read back correctly in OpenCASCADE, another CAD library. That Fusion shows them is not confirmed yet.
+
 ## Unreleased: Delete works on bodies
 
 - **Del deletes the body you clicked.** Nothing happened before, and the right-click menu had no **Delete** for an ordinary body. It
