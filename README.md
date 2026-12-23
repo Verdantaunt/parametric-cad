@@ -214,6 +214,8 @@ background, usually in a second or two.
   slide along it. On a round hole that is a pin or bearing.
 - **Loads**, as many as you need: **force** (N, in any direction), **pressure** (MPa, square to the face), **twist**
   (Nm, round the middle of a round or flat face) and the part's **own weight**.
+- **Whole face or point:** a load or a hold can sit on a whole face, or on a small round place you click. Points catch corners and
+  the middle of a face, and you can type X, Y, Z and how wide the place is.
 - **Safety factor:** how many times stronger the part is than it needs to be. Green above 2, orange between 1 and 2,
   red below 1 (it breaks).
 - **Weakest spot:** labelled in the view, with the load that causes most of it. The buttons **1 2 3** turn the view to
@@ -223,7 +225,7 @@ background, usually in a second or two.
 - **Can take:** how big each load may get before the safety factor is down to 2, and when the part gives way.
 - Five views: **Setup**, **Stress** (blue relaxed, red working hardest), **Safety** (red breaks, yellow is 2 times stronger than
   needed), **Movement** and **Layers** (what pulls them apart). **Bent shape** and **Play** show how it bends, **Cut open** shows the
-  inside, and **+ Point** reads the answer where you click.
+  inside, and **Read a point** reads the answer where you click.
 - **Report...** writes a PDF of several pages: the answer first, then the loads, the part from all sides and cut open, the weakest
   spots close up, and how other print directions and materials would do.
 - Materials: **PLA, PETG, ABS, ASA, PC, nylon, PLA and nylon with carbon fibre, resin, steel and aluminium**. Change the size of a

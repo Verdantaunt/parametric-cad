@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: stress on a point
+
+- **Loads and holds on a point.** Press **+ Force**, **+ Pressure**, **+ Twist** or **+ Held**, choose **Point** and click the exact
+  place on the part. Before, a load always took the whole face.
+- The point catches corners and the middle of a face when the mouse is close. Afterwards you can type X, Y and Z, and how wide the
+  place is (5 mm to begin with).
+- One load can have several points, and points and whole faces together. Click a point again to take it away.
+- The points are saved with the design and named in the report.
+- **+ Point**, which reads the stress in a place, is now called **Read a point**, so the two are not mixed up.
+
 ## v1.24.0
 
 The stress study now understands 3D prints, with layers and infill, and makes a report of several pages. All icons are drawn again, one
