@@ -4,6 +4,23 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: stress study made for 3D prints
+
+The stress study now knows that a print is made of layers and is not solid, and the report went from one page to a small booklet.
+
+- **Layers count.** Choose which way they are stacked, and the study tells you when the layers would come apart before the plastic
+  breaks. The report shows how strong the part would be printed the other ways.
+- **Infill and wall thickness.** Type the same numbers as in your slicer. Weight, movement and stress follow.
+- **Eleven materials** in place of four: ASA, PC, nylon, PLA and nylon with carbon fibre, resin and aluminium are new.
+- **Can take** says how big each load may get before the safety factor is down to 2, and when the part gives way.
+- **New ways to look at it:** *Movement*, *Layers*, *Cut open* through the weakest spot, and *Play*, which bends the part back and forth.
+- **+ Point:** click places on the part to read the stress, movement or safety there. The points are saved with the design.
+- **Forces in any direction:** choose *Own way* and type X, Y and Z. Directions are now a list to choose from.
+- **The report** has the answer on page one, then the part from all sides and cut open, the weakest spots close up, what holds and
+  what every load does on its own, and tables of print directions and materials.
+- Studies you saved before keep their answers: layers are left out there until you choose a direction.
+- Fixed: a click in an open drop-down list could also press the button or list under it.
+
 ## Unreleased: new icons
 
 Every icon in the program is drawn again, in one style: light grey parts, light blue where the tool does something, and

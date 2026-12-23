@@ -1118,7 +1118,7 @@ int checkStress() {
     ok = err.empty() && res.ok && pdf.compare(0, 5, "%PDF-") == 0 && xref != std::string::npos &&
          pdf.compare((size_t)std::atol(pdf.c_str() + xref + 10), 4, "xref") == 0 && pdf.find("Force 1: 25 N, down, 1 face") != std::string::npos &&
          pdf.find("Bj\xF8rn \\(1\\)") != std::string::npos && pdf.find("The weakest spots") != std::string::npos &&
-         pdf.find("Force 3: 5 N, along \\(1, -2, 0\\)") != std::string::npos && pdf.find("Page 2 of") != std::string::npos;
+         pdf.find("Force 2: 5 N, along \\(1, -2, 0\\)") != std::string::npos && pdf.find("Page 2 of") != std::string::npos;
     std::snprintf(buf, sizeof buf, "%zu bytes, safety factor %.1f %s%s", pdf.size(), res.safety, err.c_str(), res.error.c_str());
     report(ok, "stress-report", buf);
     return fails;

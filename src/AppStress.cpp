@@ -42,12 +42,23 @@ Color verdictColor(float safety) {
 }
 bool has(const std::vector<int>& list, int v) { return std::find(list.begin(), list.end(), v) != list.end(); }
 
-void tintTris(const std::vector<Triangle3>& tris, const std::vector<int>& list, Color c, float up) {
+// `cut`: the section plane, when the part is cut open; what lies on its + side is left out.
+void tintTris(const std::vector<Triangle3>& tris, const std::vector<int>& list, Color c, float up, const Vector4* cut) {
     for (int k : list) {
         if (k < 0 || k >= (int)tris.size()) continue;
         const Triangle3& t = tris[k];
         auto lift = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(t.normal, up)); };
-        DrawTriangle3D(lift(t.a), lift(t.b), lift(t.c), c);
+        const Vector3 in[3] = {lift(t.a), lift(t.b), lift(t.c)};
+        if (!cut) { DrawTriangle3D(in[0], in[1], in[2], c); continue; }
+        Vector3 out[6];
+        int n = 0;
+        for (int i = 0; i < 3; i++) {
+            const Vector3 p = in[i], q = in[(i + 1) % 3];
+            const float dp = p.x * cut->x + p.y * cut->y + p.z * cut->z - cut->w, dq = q.x * cut->x + q.y * cut->y + q.z * cut->z - cut->w;
+            if (dp <= 0) out[n++] = p;
+            if ((dp <= 0) != (dq <= 0)) out[n++] = Vector3Lerp(p, q, dp / (dp - dq));
+        }
+        for (int i = 2; i < n; i++) DrawTriangle3D(out[0], out[i - 1], out[i], c);
     }
 }
 void arrow(Vector3 tail, Vector3 tip, float thick) {
@@ -316,6 +327,7 @@ void App::drawStressPanel() {
     int hover = -1;
     if (m_stressPick && m_mode == Mode::Model && mouseInViewport()) {
         Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
+        const Vector4 plane = sectionPlane();
         float best = 1e30f;
         for (size_t b = 0; b < m_build.bodyIds.size() && b < m_build.bodyTris.size(); b++) {
             if (m_hiddenBodies.count(m_build.bodyIds[b])) continue;
@@ -323,6 +335,7 @@ void App::drawStressPanel() {
                 const Triangle3& t = m_build.tris[k];
                 RayCollision c = GetRayCollisionTriangle(ray, t.a, t.b, t.c);
                 if (!c.hit) c = GetRayCollisionTriangle(ray, t.a, t.c, t.b);
+                if (c.hit && m_section && c.point.x * plane.x + c.point.y * plane.y + c.point.z * plane.z > plane.w) continue;  // cut away
                 if (c.hit && c.distance < best) { best = c.distance; hover = (int)k; m_stressHoverAt = c.point; }
             }
         }
@@ -638,11 +651,12 @@ void App::drawStressPanel() {
         txt("Safety factor", lx, ly + 3, 15, col::text);
         ui::text(study::factorText(R.safety), cx, ly - 1, 22, sfc, Weight::Bold);
         txt(study::verdict(R.safety), cx + 62, ly + 3, 15, sfc, Weight::Bold);
-        if (!R.spots.empty() && R.spots[0].byLayers) txt("between the layers", x + w - 8 - ui::textWidth("between the layers", 13), ly + 4, 14, col::subtle);
+
         ly += 28;
         txt("Weakest spot", lx, ly + 3, 15, col::text);
         if (!R.spots.empty()) {
-            std::string where = study::num3(R.maxStress) + " MPa";
+            const fea::HotSpot& worst = R.spots[0];
+            std::string where = worst.byLayers ? study::num3(worst.layer) + " MPa on the layers" : study::num3(worst.stress) + " MPa";
             if (R.units.size() > 1) where += ", from " + study::solvedName(st, R.spots[0].load);
             txt(where, cx, ly + 3, 15, col::text);
             for (int k = 0; k < (int)R.spots.size(); k++) {
@@ -708,6 +722,7 @@ void App::drawStressPanel() {
 void App::drawStressLabels() {
     const StressStudy& st = m_doc.stress;
     if (m_hiddenBodies.count(st.body) || m_mode != Mode::Model) return;
+    const Vector4 plane = sectionPlane();
     auto label = [&](Vector2 sp, const std::string& a, Color edge, Vector2 off) {
         if (sp.x < kViewLeft || sp.y < kToolbarH || sp.x > ui::screenW() || sp.y > ui::screenH() - kStatusH) return;
         float tw = ui::textWidth(a, 12, Weight::Bold) + 12;
@@ -723,6 +738,7 @@ void App::drawStressLabels() {
             const StressFace& f = st.probes[i];
             const fea::Sample q = fea::sampleAt(m_stressResult, f.p, f.n);
             const Vector2 sp = ui::toScreen(f.p, m_orbit.camera());
+            if (CheckCollisionPointRec(sp, m_stressRect) || (m_section && f.p.x * plane.x + f.p.y * plane.y + f.p.z * plane.z > plane.w + 0.01f)) continue;
             if (!q.ok || !stressSees(f.p, Vector3Normalize(Vector3Subtract(m_orbit.camera().position, f.p)))) continue;
             DrawCircleV(sp, 4, col::text);
             const std::string what = m_stressView == 2 ? "safety " + study::factorText(q.safety) : m_stressView == 3 ? study::num3(Vector3Length(q.disp)) + " mm"
@@ -785,6 +801,8 @@ const fea::Skin& App::stressCutSkin() const {
 }
 
 void App::drawStressOverlay() const {
+    const Vector4 plane = sectionPlane();
+    const Vector4* cut = m_section ? &plane : nullptr;
     if (!m_stressOpen || m_build.empty || m_hiddenBodies.count(m_doc.stress.body)) return;
     const StressStudy& st = m_doc.stress;
     if (stressShown()) {
@@ -816,17 +834,17 @@ void App::drawStressOverlay() const {
             }
         }
         rlEnd();
-        if (!m_stressDeform && !(m_section && m_stressPaper)) drawStressLoads();  // (cut open on paper they would hang in the air)
+        if (!m_stressDeform && !m_section) drawStressLoads();  // (cut open they could hang in the air)
     } else if (m_stressFound.holds.size() == st.holds.size() && m_stressFound.loads.size() == st.loads.size()) {
         rlDrawRenderBatchActive();
         for (size_t i = 0; i < st.holds.size(); i++)
-            for (const auto& f : m_stressFound.holds[i]) tintTris(m_build.tris, f, st.holds[i].kind ? kSlideTint : kFixedTint, 0.03f);
+            for (const auto& f : m_stressFound.holds[i]) tintTris(m_build.tris, f, st.holds[i].kind ? kSlideTint : kFixedTint, 0.03f, cut);
         for (const auto& l : m_stressFound.loads)
-            for (const auto& f : l) tintTris(m_build.tris, f, kLoadTint, 0.03f);
-        drawStressLoads();
+            for (const auto& f : l) tintTris(m_build.tris, f, kLoadTint, 0.03f, cut);
+        if (!m_section) drawStressLoads();
     }
     if (m_stressHover >= 0 && m_stressPick && m_stressPick < 3 && !m_stressPaper)  // the whole face that a click would pick
-        tintTris(m_build.tris, m_stressHoverFace, m_stressPick == 1 ? Color{60, 120, 235, 90} : Color{236, 140, 40, 90}, 0.04f);
+        tintTris(m_build.tris, m_stressHoverFace, m_stressPick == 1 ? Color{60, 120, 235, 90} : Color{236, 140, 40, 90}, 0.04f, cut);
 }
 
 // Arrows: one per face for a force, many small ones for a pressure, one round the axis for a twist.

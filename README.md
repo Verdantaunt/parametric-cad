@@ -218,14 +218,20 @@ background, usually in a second or two.
   red below 1 (it breaks).
 - **Weakest spot:** labelled in the view, with the load that causes most of it. The buttons **1 2 3** turn the view to
   the weakest spots.
-- Three views: **Setup** (faces and loads), **Stress** (blue relaxed, red working hardest) and **Safety** (red breaks,
-  yellow is 2 times stronger than needed). **Bent shape** shows how it bends, exaggerated so you can see it.
-- **Report...** writes one page as PDF: the answer, pictures, everything that holds and pushes, and the weakest spots.
-- Materials: **PLA, PETG, ABS or steel**. Change the size of a load and the numbers update at once.
+- **Layers and infill:** say which way the layers are stacked, how much infill there is and how thick the walls are. The study
+  counts that layers come apart more easily than the plastic itself breaks, and that the inside is mostly air.
+- **Can take:** how big each load may get before the safety factor is down to 2, and when the part gives way.
+- Five views: **Setup**, **Stress** (blue relaxed, red working hardest), **Safety** (red breaks, yellow is 2 times stronger than
+  needed), **Movement** and **Layers** (what pulls them apart). **Bent shape** and **Play** show how it bends, **Cut open** shows the
+  inside, and **+ Point** reads the answer where you click.
+- **Report...** writes a PDF of several pages: the answer first, then the loads, the part from all sides and cut open, the weakest
+  spots close up, and how other print directions and materials would do.
+- Materials: **PLA, PETG, ABS, ASA, PC, nylon, PLA and nylon with carbon fibre, resin, steel and aluminium**. Change the size of a
+  load and the numbers update at once.
 - The setup is **saved in the design** and follows the part when it changes. If a face is gone, the study says which one.
 
-It is an estimate: printed parts are weaker across their layers than these material numbers, so print the part so the
-force runs along the layers, or keep a safety factor of 2 or more.
+It is an estimate: the material numbers are typical ones, and your printer and settings can be well off them. Keep a safety factor
+of 2 or more. TPU and other rubber are not in the list, because they bend far more than this way of working it out can handle.
 
 ![Stress study on the L bracket](docs/stress.png)
 
