@@ -15,15 +15,18 @@
 | `J` | Joint |
 | `I` | Measure |
 | `A` | Colour |
-| `V` | Hide or show the selected |
+| `V` | Hide or show the selected. With nothing selected it shows all hidden bodies. |
+| `L` `R` `C` | New sketch, ready to draw a line, rectangle or circle |
 | `S` | Search for a tool |
 | `Shift+V` | Revolve |
 | `Shift+A` | Pattern |
 | `Shift+I` | Mirror |
-| `Ctrl+D` | Duplicate the selected step |
+| `Ctrl+C`, `Ctrl+V` | Copy the selected bodies, put the copy beside them |
+| `Ctrl+D` | Duplicate the selected step or bodies |
+| `F2` | Rename the selected step, body or component |
 | `Enter` | Edit the selected step, or OK |
 | `Esc` | Cancel |
-| `Del` | Delete the selected step, component or bodies |
+| `Del` or `Backspace` | Delete the selected step, component or bodies |
 
 ## Sketch
 

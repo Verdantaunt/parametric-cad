@@ -1011,6 +1011,7 @@ void App::beginEdit(bool isNew) {
     m_editDirty    = m_wasDirty;
     m_editRedo     = std::move(m_oldRedo);
     m_mode         = Mode::EditFeature;
+    m_colorPicker  = false;
     m_featureIsNew = isNew;
     m_dirty        = isNew || m_editDirty;  // just looking changes nothing
 }
@@ -1063,6 +1064,7 @@ void App::rebuild() {
     m_buildCount++;
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
+    chooseOperation();
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
     syncComponents(m_doc);
@@ -1166,11 +1168,13 @@ void App::undo() {
     m_redo.push_back(m_doc);
     showVersion(m_undo.back());
     m_undo.pop_back();
+    const bool tell = m_mode == Mode::Model;
     if ((m_mode == Mode::EditFeature && !toolStays()) || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
     m_selectedShape = -1;
     m_dirty = true;
     rebuild();
     updateTitle();
+    if (tell) tellUndone("Undone: ", m_doc, m_redo.back());
 }
 
 void App::redo() {
@@ -1179,11 +1183,13 @@ void App::redo() {
     m_undo.push_back(m_doc);
     showVersion(m_redo.back());
     m_redo.pop_back();
+    const bool tell = m_mode == Mode::Model;
     if ((m_mode == Mode::EditFeature && !toolStays()) || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
     m_selectedShape = -1;
     m_dirty = true;
     rebuild();
     updateTitle();
+    if (tell) tellUndone("Done again: ", m_undo.back(), m_doc);
 }
 
 void App::newDocument() {
@@ -1547,6 +1553,8 @@ void App::enterModel() {
     }
     m_sketchImport.clear();
     m_mode = Mode::Model;
+    m_autoOp = -1;
+    m_firstTool = SketchTool::Rect;
     m_sketchId = m_featureId = -1;
     m_selectedShape = -1;
     m_selShapes.clear();
@@ -1614,12 +1622,13 @@ void App::dropLostPicks(Feature& f) {
         }), f.edges.end());
 }
 
-void App::startSketch() {
+void App::startSketch(SketchTool first) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     const Feature* on = m_mode == Mode::Model ? m_doc.find(m_selectedFeature) : nullptr;
     const ConGeom* plane = on ? conGeom(on->id) : nullptr;
     const int before = on ? m_doc.indexOf(on->id) : -1;
     enterModel();
+    m_firstTool = first;
     if (plane && plane->type == ConGeom::Plane && (m_rollback < 0 || before < m_rollback)) {  // a construction plane is selected: on that one
         const SketchPlane p = plane->plane;
         createSketch(p, on->name, on->id);
@@ -1632,6 +1641,7 @@ void App::startSketch() {
 void App::createSketch(const SketchPlane& plane, const std::string& planeName, int conId) {
     const std::string drawing = std::move(m_sketchImport);  // (editSketch forgets it)
     m_sketchImport.clear();
+    const SketchTool first = m_firstTool;
     beginChange();
     Feature f;
     f.id        = m_doc.nextId++;
@@ -1643,7 +1653,7 @@ void App::createSketch(const SketchPlane& plane, const std::string& planeName, i
     addFeature(f);
     rebuild();
     openSketch(f.id);
-    m_tool = SketchTool::Rect;
+    m_tool = first;
     if (!drawing.empty()) importSvg(drawing);
 }
 
@@ -1730,6 +1740,8 @@ void App::startFeature(FeatureType type) {
             if (line ? !sh.construction && !shapeClosed(sh) : isProfile(sh)) { fits++; shapeId = sh.id; }
         if (!line) for (const SketchRegion& r : sketchRegions(*only)) { fits++; shapeId = r.shape.id; }
         if (fits == 1) sketchId = only->id;
+        if (!fits && !only->shapes.empty() && (type == FeatureType::Extrude || type == FeatureType::Revolve || type == FeatureType::Loft))
+            if (std::string why = openingIn(*only); !why.empty()) message(why);
     }
     if (type == FeatureType::Hole) {  // the circle that is picked, or else a place on the part
         const Shape* circle = nullptr;
@@ -1739,6 +1751,7 @@ void App::startFeature(FeatureType type) {
     }
     enterModel();
     m_newFeatureType = type;
+    m_pullBuild = -1;
     m_loftFirstSketch = m_loftFirstShape = -1;
     m_newPipe = false;
     if (type == FeatureType::Loft || type == FeatureType::Sweep) {
@@ -1784,7 +1797,15 @@ void App::startCopy(FeatureType type) {
     f.spacing  = 20.0f;
     f.angle    = 360.0f;
     f.direction = type == FeatureType::Mirror ? 2 : 0;
-    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
+    f.body = workBody();
+    if (srcId == 0 && type == FeatureType::Pattern) {  // the whole part: far enough apart that the copies stand free
+        float lo = 1e30f, hi = -1e30f;
+        for (size_t b = 0; b < m_build.bodyIds.size(); b++)
+            if (m_build.bodyIds[b] == f.body)
+                for (size_t t = m_build.bodyTris[b].first; t < m_build.bodyTris[b].second; t++)
+                    for (Vector3 v : {m_build.tris[t].a, m_build.tris[t].b, m_build.tris[t].c}) { lo = std::min(lo, v.x); hi = std::max(hi, v.x); }
+        if (hi - lo >= f.spacing) f.spacing = std::ceil((hi - lo) / 5) * 5 + 5;
+    }
     addFeature(f);
     rebuild();
     beginEdit(true);
@@ -1907,6 +1928,7 @@ void App::createFeature(int sketchId, int shapeId) {
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = bodyUnder(f);
     if (isSheetFeature(f.type)) setupSheetFeature(f);
     addFeature(f);
+    m_autoOp = f.id;
     openTool(f.id);
     if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
     rebuild();
@@ -2048,7 +2070,7 @@ bool App::sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const {
     return Vector3DotProduct(f.n1, n) > 0.999f && std::fabs(Vector3DotProduct(Vector3Subtract(p, f.a), f.n1)) < 1e-3f;
 }
 
-void App::startMove() {
+void App::startMove(const std::vector<int>& copyOf) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first, then move it"); return; }
     // what is selected, with what it is joined to; nothing selected: the body worked on last
@@ -2056,8 +2078,9 @@ void App::startMove() {
     for (int b : m_selBodies)
         for (int k : joinedBodies(m_doc, m_build, b))
             if (std::find(bodies.begin(), bodies.end(), k) == bodies.end()) bodies.push_back(k);
-    if (bodies.empty() && !m_doc.components.empty()) { message("Click the part to move first, then press M. Or just drag it."); return; }
-    if (std::string lock = lockedPart(bodies); !lock.empty()) { message(lock + " is locked in place. Right-click it to unlock it."); return; }
+    if (bodies.empty() && copyOf.empty() && !m_doc.components.empty()) { message("Click the part to move first, then press M. Or just drag it."); return; }
+    if (!copyOf.empty()) bodies = copyOf;
+    else if (std::string lock = lockedPart(bodies); !lock.empty()) { message(lock + " is locked in place. Right-click it to unlock it."); return; }
     enterModel();
     beginChange();
     Feature f;
@@ -2068,6 +2091,17 @@ void App::startMove() {
     if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = bodies.empty() ? currentBody() : bodies[0];
     if (bodies.size() > 1) f.moveBodies = bodies;
     f.pivotKind = 1;  // turns around its own middle
+    if (!copyOf.empty()) {  // beside the originals, where it can be seen
+        float lo = 1e30f, hi = -1e30f;
+        for (size_t b = 0; b < m_build.bodyIds.size(); b++)
+            if (std::find(bodies.begin(), bodies.end(), m_build.bodyIds[b]) != bodies.end())
+                for (size_t t = m_build.bodyTris[b].first; t < m_build.bodyTris[b].second; t++)
+                    for (Vector3 v : {m_build.tris[t].a, m_build.tris[t].b, m_build.tris[t].c}) { lo = std::min(lo, v.x); hi = std::max(hi, v.x); }
+        if (lo < hi) f.move.x = std::ceil(hi - lo) + 10;
+        int next = maxBody(-1);
+        for (size_t k = 0; k < bodies.size(); k++) f.copyBodies.push_back(++next);
+        if (bodies.size() == 1) { f.copyBody = f.copyBodies[0]; f.copyBodies.clear(); }
+    }
     addFeature(f);
     openTool(f.id);
     rebuild();
@@ -2152,9 +2186,11 @@ void App::startCombine() {
     f.id        = m_doc.nextId++;
     f.type      = FeatureType::Combine;
     f.name      = m_doc.newName(f.type);
-    f.body      = m_build.bodyIds.front();
-    f.sourceId  = m_build.bodyIds.back();
-    f.combineOp = 1;
+    std::vector<int> two(m_selBodies.begin(), m_selBodies.end());  // the two that are selected
+    if (two.size() != 2) two = {m_build.bodyIds.front(), m_build.bodyIds.back()};
+    f.body      = two[0];
+    f.sourceId  = two[1];
+    f.combineOp = 0;
     addFeature(f);
     rebuild();
     beginEdit(true);
@@ -2173,7 +2209,7 @@ void App::startLayFlat() {
     f.id    = m_doc.nextId++;
     f.type  = FeatureType::LayFlat;
     f.name  = m_doc.newName(f.type);
-    f.body  = currentBody();
+    f.body  = workBody();
     f.angle = 0;
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
@@ -2188,7 +2224,7 @@ void App::startLayFlat() {
 void App::bestWayUp() {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first"); return; }
-    int body = currentBody();
+    int body = workBody();
     double now = 0, best = 0;
     Vector3 down = bestWayDown(m_build, body, m_overhangAngle, now, best);
     if (down.y < -0.999f) {
@@ -2221,7 +2257,7 @@ void App::startPressPull() {
     f.id       = m_doc.nextId++;
     f.type     = FeatureType::PressPull;
     f.name     = m_doc.newName(f.type);
-    f.body     = currentBody();
+    f.body     = workBody();
     f.distance = 5;
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
@@ -2245,7 +2281,7 @@ void App::startSplitScale(FeatureType type) {
     f.id   = m_doc.nextId++;
     f.type = type;
     f.name = m_doc.newName(f.type);
-    f.body = currentBody();
+    f.body = workBody();
     f.conId = along;
     if (type == FeatureType::Split) {
         f.moveAxis = 1;
@@ -2391,7 +2427,7 @@ void App::startBodyShell() {
     f.type = FeatureType::BodyShell;
     f.name = m_doc.newName(f.type);
     f.wall = 2;
-    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
+    f.body = workBody();
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
@@ -2419,7 +2455,7 @@ void App::startEdgeFillet(bool chamfer) {
             if (o.type == FeatureType::EdgeFillet && o.edgeChamfer) n++;
         f.name = "Chamfer" + std::to_string(n);
     }
-    if (f.type != FeatureType::Sketch && f.type != FeatureType::Combine) f.body = currentBody();
+    f.body = workBody();
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
@@ -2609,6 +2645,8 @@ void App::duplicateFeature(int id) {
 void App::deleteFeature(int id) {
     int idx = m_doc.indexOf(id);
     if (idx < 0) return;
+    const std::set<int> failed = failedSteps();
+    const std::string name = m_doc.features[idx].name;
     beginChange();
     bool isSketch = m_doc.features[idx].type == FeatureType::Sketch;
     Document next = m_doc;
@@ -2616,8 +2654,10 @@ void App::deleteFeature(int id) {
         deleteComponent(next, id);
         idx = -1;
     } else {
-        const int own = ownSketch(next, next.features[idx]);
+        const int own = ownSketch(next, next.features[idx]), from = next.features[idx].type == FeatureType::Sketch ? -1 : next.features[idx].sketchId;
         next.features.erase(next.features.begin() + idx);
+        // the sketch it was made from shows again when nothing else uses it: otherwise there is nothing left to see
+        if (Feature* sk = next.find(from); sk && from != own && std::none_of(next.features.begin(), next.features.end(), [&](const Feature& o) { return o.sketchId == from || o.sketchId2 == from; })) sk->hidden = false;
         if (int at = next.indexOf(own); own >= 0 && at >= 0) next.features.erase(next.features.begin() + at);
     }
     if (isSketch) {
@@ -2634,6 +2674,7 @@ void App::deleteFeature(int id) {
     m_selectedFeature = -1;
     enterModel();
     rebuild();
+    tellDeleted(m_undo.back(), failed, name);
 }
 
 // Delete on bodies: a step in the timeline that takes them away. What they were made from stays, so other bodies
@@ -3095,13 +3136,19 @@ void App::sketchCommit(bool fromEnter) {
     }
     case SketchTool::Paste: {
         if (fromEnter || !m_hasClip) return;
-        Shape s = m_clip;
-        translateShape(s, Vector2Subtract(m_mouse2D, m_clipAnchor));
         bool helper = std::exchange(m_newConstruction, false);  // a copy is what it was
-        int id = addDrawn(s);
+        const size_t undone = m_undo.size();
+        std::set<int> made;
+        const Vector2 by = Vector2Subtract(m_mouse2D, m_clipAnchor);  // (the first one makes the snapping forget its place)
+        for (Shape s : m_clip) {
+            translateShape(s, by);
+            made.insert(addDrawn(s));
+        }
+        if (m_undo.size() > undone + 1) m_undo.resize(undone + 1);  // all of them are one step
         m_newConstruction = helper;
         setSketchTool(SketchTool::Select);
-        m_selectedShape = id;
+        m_selectedShape = *made.begin();
+        if (made.size() > 1) m_selShapes = made;
         return;
     }
     case SketchTool::Circle3: {
@@ -3811,6 +3858,10 @@ void App::addPrimitive(int kind) {
                                  "",
                                  "Snap-fit hook added. Change snap_l, snap_t, snap_catch and snap_w in Parameters; print it lying on its side for strength"};
     if (tips[kind][0]) message(tips[kind]);
+    if (const Feature* f = m_doc.find(id); f && f->primitive && m_mode == Mode::EditFeature) {  // a plain box, ball...: stands it free, or does it touch the part?
+        m_autoOp = id;
+        rebuild();
+    }
 }
 
 void App::transformSelected(bool scale) {
@@ -3836,21 +3887,30 @@ void App::transformSelected(bool scale) {
 
 void App::copyShape() {
     Feature* sk = currentSketch();
-    if (!sk || m_selectedShape < 0) { message("Select a shape first, then Ctrl+C to copy it"); return; }
-    for (const Shape& s : sk->shapes)
-        if (s.id == m_selectedShape) {
-            if (s.type == ShapeType::Offset) { message("An offset can't be copied: copy the original and offset the copy"); return; }
-            m_clip = s;
-            m_clip.exprs.clear();  // formulas belonged to the original
-            m_hasClip = true;
-            Polygon2 o = shapeOutline(s);
-            if (s.type == ShapeType::Text) o = {s.pos};
-            Vector2 lo = o.empty() ? s.pos : o[0], hi = lo;
-            for (Vector2 p : o) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
-            m_clipAnchor = Vector2Scale(Vector2Add(lo, hi), 0.5f);
-            message("Copied. Ctrl+V places a copy, here or in another sketch");
-            return;
-        }
+    std::set<int> which = m_selShapes;
+    if (m_selectedShape >= 0) which.insert(m_selectedShape);
+    if (!sk || which.empty()) { message("Select a shape first, then Ctrl+C to copy it"); return; }
+    std::vector<Shape> clip;
+    Vector2 lo = {1e30f, 1e30f}, hi = {-1e30f, -1e30f};
+    bool offset = false;
+    for (Shape s : sk->shapes) {
+        if (!which.count(s.id)) continue;
+        if (s.type == ShapeType::Offset) { offset = true; continue; }
+        Polygon2 o = shapeOutline(s);
+        if (s.type == ShapeType::Text || o.empty()) o = {s.pos};
+        for (Vector2 p : o) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
+        s.exprs.clear();  // formulas belonged to the original
+        s.link = {};      // and so did its place on the part
+        s.borrowed = false;
+        clip.push_back(s);
+    }
+    const char* noOffset = "An offset can't be copied: copy the original and offset the copy";
+    if (clip.empty()) { message(noOffset); return; }
+    m_clip = clip;
+    m_hasClip = true;
+    m_clipAnchor = Vector2Scale(Vector2Add(lo, hi), 0.5f);
+    message(offset ? noOffset : clip.size() > 1 ? "Copied " + std::to_string(clip.size()) + " shapes. Ctrl+V places them, here or in another sketch"
+                                                : std::string("Copied. Ctrl+V places a copy, here or in another sketch"));
 }
 
 void App::startPaste() {
@@ -3937,6 +3997,7 @@ void App::updateHover() {
     }
     case Mode::PickProfile:
         pickProfileUnderMouse(m_hoverSketch, m_hoverProfile);
+        faceUnderExtrude();
         break;
     case Mode::EditFeature:
         m_hoverEdge = -1;
@@ -4172,6 +4233,7 @@ void App::handleViewportClick() {
         if (m_mouseOnPlane) sketchClick();
         break;
     case Mode::PickProfile: {
+        if (m_hoverSketch < 0 && pickFaceToPull()) break;
         if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : "Click inside a closed shape"); break; }
         bool twoPicks = (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && !m_newPipe;
         if (twoPicks && m_loftFirstSketch < 0) {
@@ -4421,7 +4483,16 @@ void App::handleShortcuts() {
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_C)) copyShape();
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_V)) startPaste();
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_D)) { copyShape(); startPaste(); }
-        if (m_mode == Mode::Model && m_selectedFeature >= 0 && IsKeyPressed(KEY_D)) duplicateFeature(m_selectedFeature);
+        if (m_mode == Mode::Model && IsKeyPressed(KEY_C)) copyBodies();
+        if (m_mode == Mode::Model && IsKeyPressed(KEY_V)) {
+            if (m_bodyClip.empty()) message("Nothing copied yet: click a body and press Ctrl+C");
+            else pasteBodies(m_bodyClip);
+        }
+        if (m_mode == Mode::Model && IsKeyPressed(KEY_D)) {
+            if (m_selectedFeature >= 0) duplicateFeature(m_selectedFeature);
+            else if (!m_selBodies.empty()) pasteBodies({m_selBodies.begin(), m_selBodies.end()});
+            else message("Nothing is selected. Click a body, or a step in the timeline, then press Ctrl+D.");
+        }
         return;
     }
 
@@ -4455,7 +4526,8 @@ void App::handleShortcuts() {
         return;
     }
     if (fieldFocused) {
-        if (enter || esc) m_focusField = -1;
+        if (enter && !m_fieldBad.empty()) message(m_fieldBad);
+        else if (enter || esc) m_focusField = -1;
         return;
     }
 
@@ -4481,6 +4553,7 @@ void App::handleShortcuts() {
         return;
     }
 
+    if (esc && m_colorPicker) { m_colorPicker = false; return; }
     if (esc && m_partDrag.live) { endPartDrag(false); return; }
     if (esc) {
         if (m_mode == Mode::Sketch) {
@@ -4533,7 +4606,8 @@ void App::handleShortcuts() {
         else if (enter && m_tool == SketchTool::Honeycomb) applyHoneycomb();
         else if (enter) finishSketch();
     } else {
-        if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Model) deleteSelected();
+        if ((IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) && m_mode == Mode::Model) deleteSelected();
+        if (IsKeyPressed(KEY_F2) && m_mode == Mode::Model) { renameSelected(); return; }
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
     }
     if (key(KEY_S)) { openCommandSearch(true, true); return; }
@@ -4552,9 +4626,16 @@ void App::handleShortcuts() {
     if (m_mode == Mode::Model) {
         if (key(KEY_V)) {
             const Feature* f = m_doc.find(m_selectedFeature);
-            if (!m_selBodies.empty() || (f && (f->type == FeatureType::Sketch || f->type == FeatureType::Construct))) toggleShown();
+            if (m_selBodies.empty() && !f && !m_hiddenBodies.empty()) {
+                m_hiddenBodies.clear();
+                message("All bodies are shown again");
+            } else if (!m_selBodies.empty() || (f && (f->type == FeatureType::Sketch || f->type == FeatureType::Construct))) toggleShown();
             else message("V hides or shows a body, a sketch or a construction plane: select one first. Revolve is on Shift+V");
         }
+        // drawing tools without a sketch: first where it goes, then draw
+        if (key(KEY_L)) startSketch(SketchTool::Line);
+        if (key(KEY_R)) startSketch(SketchTool::Rect);
+        if (key(KEY_C)) startSketch(SketchTool::Circle);
         if (shifted(KEY_A)) startCopy(FeatureType::Pattern);
         if (shifted(KEY_I)) startCopy(FeatureType::Mirror);
     }
@@ -4593,6 +4674,9 @@ void App::frame() {
     m_chars.insert(m_chars.end(), m_monkeyChars.begin(), m_monkeyChars.end());
     m_monkeyChars.clear();
     m_mouseUsed = false;
+    m_fieldOrderWas = std::move(m_fieldOrder);
+    m_fieldOrder.clear();
+    if (m_focusField < 0) m_fieldBad.clear();
 
     // If something we were editing vanished (undo, delete), go back to normal.
     if (m_mode == Mode::Sketch && !currentSketch()) enterModel();
@@ -4679,6 +4763,7 @@ void App::frame() {
     }
     if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !onArrow) {
         if (m_focusField >= 0 && m_mode != Mode::EditFeature) m_focusField = -1;
+        if (m_mode == Mode::EditFeature && m_focusField >= 0) m_focusFrame = m_frame;  // a click in the view doesn't take the number box away: carry on typing
         if (m_renderWs) renderClick();  // picks bodies for materials
         else handleViewportClick();
     }

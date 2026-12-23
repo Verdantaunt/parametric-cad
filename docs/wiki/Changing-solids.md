@@ -22,7 +22,7 @@
 - **An extrude is selected:** `F` rounds the ends of that extrude.
 - **Nothing is selected:** `F` lets you click any edge. Press `Esc` first if you want this.
 
-Drag the arrow or type the radius. If a fillet won't work, try a smaller radius. It can't be bigger than the material beside the edge has room for.
+Drag the arrow or type the radius. If a fillet won't work, try a smaller radius. It can't be bigger than the material beside the edge has room for. The panel says about how much that is when you go over.
 
 Put fillets late in the timeline. They are the steps that break most easily when you change what is underneath.
 

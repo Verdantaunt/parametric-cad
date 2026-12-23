@@ -1284,6 +1284,7 @@ void App::panelOperation(Feature* f) {
     const int op = f->cut ? 2 : !others || f->body > maxBody(f->id) ? 0 : 1;
     const int next = panelDrop("Operation", {"New body", "Join", "Cut"}, op);
     if (next != op) {
+        m_autoOp = -1;  // chosen by hand from now on
         if (next && !others) message(next == 1 ? "There is nothing to join it to yet" : "There is nothing to cut yet");
         else {
             f->cut  = next == 2;
@@ -1292,7 +1293,11 @@ void App::panelOperation(Feature* f) {
             rebuild();
         }
     }
-    if (op && maxBody(f->id) > 1) panelBody(*f, op == 2 ? "Cuts" : "Joins", f->body, op == 2, false);
+    if (op && maxBody(f->id) > 1) {
+        const int was = f->body, follow = std::exchange(m_autoOp, -1);  // (picking a body builds the part, and that body has to stay)
+        panelBody(*f, op == 2 ? "Cuts" : "Joins", f->body, op == 2, false);
+        if (f->body == was) m_autoOp = follow;
+    }
 }
 
 // The hole cut through the middle, with its numbers typed right where they belong

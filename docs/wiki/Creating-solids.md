@@ -21,7 +21,9 @@ Most of these have an **Operation**:
 - With several bodies, **Join** and **Cut** work on the one you drew on. A hidden body is never chosen for you.
 - **New body** starts a separate part. See [Bodies and components](Bodies-and-components.md).
 
-If a cut seems to do nothing, it is probably going the wrong way. Press **Flip direction**.
+The program picks one for you while you work: what stands free becomes a **New body**, what touches the part **joins** it, and what goes into the part **cuts**. So a circle on top of a box with `-8` as the distance is a pocket straight away. Choose another one, and it stays the way you said.
+
+You can also press `E` and click a **flat face** of the part instead of a sketch. That pulls the face out, the same as *Press pull*.
 
 ## What an extrude can do
 

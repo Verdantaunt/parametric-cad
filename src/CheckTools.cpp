@@ -1,6 +1,7 @@
 // Checks for holes placed from edges, drill points, moves around a pivot, copies of several bodies and shapes that
 // grow from their middle. The answers are worked out by hand.
 #include "Check.h"
+#include "Expr.h"
 #include "Modeler.h"
 #include "raymath.h"
 
@@ -88,6 +89,33 @@ Vector3 holeMiddle(const Document& doc, const BuildResult& r, int id) {
     auto at = r.holeAt.find(id);
     const Feature* h = doc.find(id);
     return at == r.holeAt.end() ? Vector3{1e9f, 0, 0} : doc.find(h->sketchId)->plane.to3D(at->second[0]);
+}
+
+// What a new extrude meets decides whether it becomes a body of its own, joins or cuts
+void meeting() {
+    Document doc;
+    block(doc, {0, 0}, 20, 20, 10);           // 1
+    block(doc, {30, 0}, 10, 10, 10, 2);       // stands free
+    block(doc, {20, 0}, 5, 20, 10, 3);        // touches 1 along a side
+    block(doc, {5, 5}, 5, 5, 10, 4);          // inside 1
+    block(doc, {-5, 0}, 10, 20, 10, 5);       // half inside 1
+    const BuildResult r = build(doc);
+    const Meeting free = meets(r, 2, {}), side = meets(r, 3, {}), in = meets(r, 4, {}), half = meets(r, 5, {}), skipped = meets(r, 4, {1, 5});
+    report(!free.body && side.body == 1 && side.shared == 0 && in.body == 1 && is(in.shared, 250) && is(in.own, 250) && half.body == 1 && is(half.shared, 1000) && is(half.own, 2000) && !skipped.body,
+           "meeting", "free " + std::to_string(free.body) + ", beside " + std::to_string(side.body) + ", inside shares " + std::to_string(in.shared) + ", half inside shares " + std::to_string(half.shared));
+}
+
+// Lengths typed with another unit than mm
+void units() {
+    auto value = [](const char* text) { double v = 0; std::string e; return evalExpr(text, {}, v, e) ? v : -1; };
+    NameLookup names = [](const std::string& n, double& v) { if (n != "m" && n != "wide") return false; v = 7; return true; };
+    double own = 0, both = 0;
+    std::string e;
+    evalExpr("m + 1", names, own, e);
+    evalExpr("wide * 2 + 1 cm", names, both, e);
+    report(is(value("2 cm"), 20) && is(value("1,5cm"), 15) && is(value("0.1 m"), 100) && is(value("1 in"), 25.4) && is(value("3/4\""), 19.05) && is(value("3/4 in"), 19.05) && is(value("3/4"), 0.75) && is(value("2 cm + 5 mm"), 25) &&
+               value("2 cmm") == -1 && value("2 foo") == -1 && is(value("10mm"), 10) && is(own, 8) && is(both, 24),
+           "units", "2 cm = " + std::to_string(value("2 cm")) + ", 3/4\" = " + std::to_string(value("3/4\"")));
 }
 
 const double kRound = 64 / (2 * PI) * std::sin(2 * PI / 64);  // a 64-sided circle's area, as a part of a real one
@@ -443,6 +471,8 @@ void threads() {
 
 int checkTools() {
     s_failures = 0;
+    meeting();
+    units();
     holes();
     threads();
     moves();

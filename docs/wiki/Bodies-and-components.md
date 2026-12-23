@@ -4,6 +4,10 @@
 
 A **body** is one lump of material. A design can have many. Set *Operation* to **New body** in an extrude, revolve, loft, sweep or ready-made shape to start one.
 
+`Ctrl+C` and `Ctrl+V` copy the bodies you have selected. The copy lands beside them, with arrows to put it where you want. `F2` gives a body another name.
+
+Tools that change one body, such as *Split* and *Scale*, take the one you have selected. *Combine* takes the two you have selected.
+
 Later steps say which body they change. A cut can go through **All bodies**.
 
 A **component** is one or more bodies that belong together and move as one.

@@ -94,12 +94,23 @@ bool App::numberField(int id, Rectangle r, float& value) {
             m_mouseUsed = true;
         } else if (m_focusField == id && m_frame != m_focusFrame) {
             m_focusField = -1;
+            if (!m_fieldBad.empty()) message(m_fieldBad + ". It is still " + fmt(value) + ".");  // (OK waits for one more click)
         }
+    }
+    if (std::find(m_fieldOrder.begin(), m_fieldOrder.end(), id) == m_fieldOrder.end()) m_fieldOrder.push_back(id);
+    const bool tabbedHere = m_fieldNext == id && m_focusField < 0;
+    if (tabbedHere) {
+        m_fieldNext  = -1;
+        m_focusField = id;
+        m_fieldBuf   = stored.empty() ? fmt(value) : stored;
+        m_fieldFresh = true;
+        if (m_mode != Mode::EditFeature) m_fieldUndoTaken = false;
     }
     bool focused = m_focusField == id;
     bool bad = false;
     m_hasPendingExpr = false;
     if (focused) {
+        m_fieldBad.clear();
         if (m_frame != m_focusFrame)  // not the key that opened this field (like E for extrude)
             for (int ch : m_chars) {
                 if (ch < 32 || ch > 126) continue;
@@ -124,18 +135,28 @@ bool App::numberField(int id, Rectangle r, float& value) {
                 ok = evalWithParams(m_doc, m_fieldBuf, v, err);
                 // Only keep it as a formula if it uses a parameter; plain maths just gives a number.
                 bool usesName = false;
-                for (char c : m_fieldBuf) if (std::isalpha((unsigned char)c)) usesName = true;
+                double alone;
+                std::string no;
+                if (ok) usesName = !evalExpr(m_fieldBuf, {}, alone, no);  // ("2 cm" is just a number)
                 if (ok && usesName) expr = m_fieldBuf;
             }
             if (ok && !(std::fabs(v) <= kMaxNumber)) ok = false;  // (also when it isn't a number at all)
             bad = !ok;
+            if (bad) m_fieldBad = "Can't use \"" + m_fieldBuf + "\": " + (err.empty() ? "that number is too big" : err);
             if (ok) {
                 if ((float)v != value) { value = (float)v; changed = true; }
                 if (expr != stored) { m_hasPendingExpr = true; m_pendingExpr = expr; changed = true; }
                 if (changed) m_typedFrame = m_frame;
             }
         }
-        if (IsKeyPressed(KEY_TAB)) m_focusField = -1;
+        if (IsKeyPressed(KEY_TAB) && !tabbedHere && !bad) {  // on to the next box, or with Shift the one before
+            m_focusField = -1;
+            const std::vector<int>& all = m_fieldOrderWas;
+            if (auto it = std::find(all.begin(), all.end(), id); it != all.end() && all.size() > 1) {
+                const size_t at = it - all.begin(), n = all.size();
+                m_fieldNext = all[(IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) ? at + n - 1 : at + 1) % n];
+            }
+        }
     }
     DrawRectangleRec(r, col::field);
     DrawRectangleLinesEx(r, focused ? 2.0f : 1.0f, bad ? kError : focused ? kAccent : (hover ? kSubtle : kBorder));
@@ -572,6 +593,7 @@ bool App::panelButton(const char* label, const char* why) {
 const char* App::cantFinish() const {
     const Feature* f = m_mode == Mode::EditFeature ? m_doc.find(m_featureId) : nullptr;
     if (!f) return "";
+    if (!m_fieldBad.empty()) return m_fieldBad.c_str();
     switch (f->type) {
     case FeatureType::EdgeFillet:
         if (f->edges.empty()) return "Click at least one edge of the part first.";
@@ -1017,9 +1039,9 @@ void App::drawKeysPanel() {
     if (!m_keysPanel) return;
     static const char* model[][2] = {
         {"K", "New sketch"}, {"E", "Extrude"}, {"F", "Fillet"}, {"H", "Hole"}, {"Q", "Press pull face"}, {"M", "Move/Copy"}, {"J", "Joint"},
-        {"I", "Measure"}, {"A", "Colour"}, {"V", "Hide / show the selected"}, {"S", "Search commands at the mouse"}, {"F6", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
+        {"I", "Measure"}, {"A", "Colour"}, {"V", "Hide / show, or show all"}, {"L / R / C", "Sketch line, rectangle, circle"}, {"S", "Search commands at the mouse"}, {"F6", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Shift+V", "Revolve"}, {"Shift+A", "Pattern"}, {"Shift+I", "Mirror"},
-        {"Del", "Delete selected feature"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate selected feature"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
+        {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate the selected"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
     static const char* general[][2] = {
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
         {"Ctrl+I", "Import a file"}, {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
@@ -1028,7 +1050,7 @@ void App::drawKeysPanel() {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"D", "Dimension (drives the sketch)"},
         {"F", "Fillet a corner"}, {"T", "Trim"}, {"U", "Extend"}, {"O", "Offset"}, {"P", "Project a face"}, {"X", "Construction on/off"}, {"S", "Search commands at the mouse"},
         {"Shift+O", "Slot"}, {"Shift+P", "Polygon"}, {"Shift+T", "Text"}, {"Shift+I", "Mirror"}, {"Esc", "Select / move"},
-        {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste a shape"}, {"Ctrl+D", "Duplicate a shape"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
+        {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste shapes"}, {"Ctrl+D", "Duplicate shapes"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
     int nm = sizeof(model) / sizeof(model[0]), ng = sizeof(general) / sizeof(general[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
     float lh = 20, colW = 300, w = colW * 3 + 40, h = 70 + lh * std::max({nm, ng, ns});
     float x = std::max(4.0f, (ui::screenW() - w) / 2), y = (float)kToolbarH + 10;
@@ -1698,13 +1720,14 @@ void App::drawInProgress() {
         }
     }
     if (m_tool == SketchTool::Paste && m_hasClip) {
-        Shape s = m_clip;
+        for (Shape s : m_clip) {
         translateShape(s, Vector2Subtract(m_mouse2D, m_clipAnchor));
         std::vector<Polygon2> loops = isMultiLoop(s) ? shapeLoops(s, {}) : std::vector<Polygon2>{shapeOutline(s)};
         bool closed = shapeClosed(s);
         for (const Polygon2& o : loops)
             for (size_t i = 0; i + (closed ? 0 : 1) < o.size(); i++)
                 DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), kHighlight);
+        }
     }
     if (m_tool == SketchTool::Circle3 && !m_c3Pts.empty()) {
         for (Vector2 q : m_c3Pts) DrawSphere(p.to3D(q, 0.05f), pixelSize() * 3, kHighlight);
@@ -3250,7 +3273,10 @@ void App::drawTimelineStrip() {
         if (f.suppressed) DrawLineEx({r.x + 4, r.y + r.height - 5}, {r.x + r.width - 4, r.y + 5}, 2.0f, col::error);  // crossed out
         if (hover) {
             std::string tipBody;
-            if (f.type == FeatureType::Extrude) tipBody = (f.cut ? "Cut, " : "Join, ") + fmt(f.distance) + " mm";
+            if (f.type == FeatureType::Extrude) {
+                tipBody = operationName(f) + ", " + fmt(f.distance) + " mm";
+                tipBody[0] = (char)std::toupper((unsigned char)tipBody[0]);
+            }
             if (f.type == FeatureType::Revolve) tipBody = fmt(f.angle) + " deg";
             if (f.type == FeatureType::Pattern) tipBody = std::to_string(f.count) + " copies";
             if (f.type == FeatureType::Construct) tipBody = con::toolName(f.conKind);
@@ -3763,6 +3789,7 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         panelText("Click inside a closed shape of a sketch. Shapes drawn inside it become holes.", kSubtle);
+        if (m_newFeatureType == FeatureType::Extrude && !m_build.empty) panelText("Or click a flat face of the part to pull it out.", kSubtle);
         if (m_newFeatureType == FeatureType::Revolve)
             panelText("Revolve spins the shape around the sketch's X or Y axis (the red/green lines through its origin).", kSubtle);
         if (panelButton("Cancel")) enterModel();
@@ -4195,6 +4222,8 @@ void App::drawPropertiesBody(float x) {
             std::string t = std::to_string(ne) + (ne == 1 ? " edge" : " edges") +
                             " picked. Click edges of the part to add or remove them (a curved edge is picked all the way along). Click a flat face to pick every edge around it.";
             panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
+            if (const float room = edgeRoom(*f); room > 0 && f->edgeSize > room * 1.001f)
+                panelText(("There is only room for about " + fmt(std::floor(room * 100) / 100) + " mm here. Bigger than that eats into the part.").c_str(), kError);
             panelLostPicks(*f);
             if (panelButton("All edges of the body")) {
                 // every edge of the body: the quick way to soften a whole part
@@ -4906,7 +4935,7 @@ void App::drawPropertiesBody(float x) {
         } else {
             const Feature* sk = m_doc.find(f->sketchId);
             std::string t = std::string(f->type == FeatureType::Extrude ? "Extrude " : f->type == FeatureType::Loft ? "Loft " : f->type == FeatureType::Hole ? "Hole " : f->type == FeatureType::Sweep ? "Sweep " : "Revolve ") +
-                            (f->cut || f->type == FeatureType::Hole ? "(cut)" : "(join)") + " from " + (sk ? sk->name : "?");
+                            "(" + operationName(*f) + ") from " + (sk ? sk->name : "?");
             panelText(t.c_str(), kSubtle);
         }
         if (f->type != FeatureType::Sketch && f->type != FeatureType::Construct && f->type != FeatureType::Combine && f->type != FeatureType::Joint && f->parts.empty() && f->moveBodies.empty() && maxBody(-1) > 1) {
@@ -4952,7 +4981,7 @@ void App::drawStatus() {
         hint = "K sketch  E extrude  F fillet  Q press pull  M move  I measure  V hide/show  S search  F6 fit  0-3 views  F1 all keys  |  Right drag orbit, middle drag pan, wheel zoom";
         break;
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
-    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
+    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
@@ -5318,7 +5347,8 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }
-    if (pickingFace()) {
+    const bool pulling = m_mode == Mode::PickProfile && m_hoverFace >= 0;  // extrude: a face instead of a sketch
+    if (pickingFace() || pulling) {
         // open faces in blue, the face under the mouse in orange (drawn on the part as it was before the shell)
         rlDrawRenderBatchActive();
         const Feature* f = m_doc.find(m_featureId);
