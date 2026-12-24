@@ -4,10 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: built by hand
+## v1.27.0
+
+`D` always starts a dimension, holes go in the middle of round edges by themselves, long parts fit on a drawing, and a pile of faults
+found by building real parts is gone.
+Tested automatically on Windows before it was published. Not tried by hand on a real PC yet.
+
+**Worth knowing:** a circle drawn inside something you have already extruded no longer becomes a hole by itself. Press `E` and drag it
+through. A design that uses the new hole, mirror or drawing options needs this version or newer to open correctly.
+
+### Fixed by building real parts
 
 A wall bracket, a box with a screwed-on lid, a knob with a thread, and an assembly of them, built from start to finish with real mouse
-clicks. This is what got in the way. Tested on Linux only, not on a real PC yet.
+clicks. This is what got in the way.
 
 **It was broken**
 
@@ -41,7 +50,7 @@ clicks. This is what got in the way. Tested on Linux only, not on a real PC yet.
 - **Right-click a flat face: Sketch on this face, Hole here.**
 - Shapes that follow the part say so in the sketch, with **Break link** to let go, instead of a long list of numbers you can't use.
 
-## Unreleased: more for drawings
+### More for drawings
 
 The last things Fusion's drawings had and these didn't.
 
@@ -56,7 +65,7 @@ The last things Fusion's drawings had and these didn't.
 
 No DWG files yet: the free libraries that write them don't fit in this program. Use DXF, which AutoCAD opens just as well.
 
-## Unreleased: sketch and extrude without the last gaps
+### Sketch and extrude without the last gaps
 
 What was still easier in Fusion when drawing and extruding.
 
