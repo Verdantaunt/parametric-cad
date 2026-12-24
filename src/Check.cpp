@@ -2404,6 +2404,172 @@ int checkDrawingTools() {
     return ok ? 0 : 1;
 }
 
+// Broken views, inches, lines drawn by hand, dimensions that give way, and pictures
+int checkDrawingMore() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.02f; };
+    // A long bar with a hole near each end
+    Document doc;
+    {
+        Feature sk;
+        sk.id = doc.nextId++;
+        sk.type = FeatureType::Sketch;
+        sk.plane = topPlane();
+        Shape r;
+        r.id = 1; r.type = ShapeType::Rect; r.pos = {-200, -10}; r.w = 400; r.h = 20;
+        sk.shapes.push_back(r);
+        for (int k = 0; k < 2; k++) { Shape c; c.id = 2 + k; c.type = ShapeType::Circle; c.pos = {k ? 180.0f : -180.0f, 0}; c.diameter = 8; sk.shapes.push_back(c); }
+        sk.nextShapeId = 4;
+        doc.features.push_back(sk);
+        Feature ex;
+        ex.id = doc.nextId++;
+        ex.type = FeatureType::Extrude;
+        ex.sketchId = sk.id; ex.shapeId = 1; ex.distance = 10;
+        doc.features.push_back(ex);
+    }
+    BuildResult b = buildModel(doc);
+    DrawingSheet& sh = doc.drawing;
+    dwg::Model m;
+    dwg::refresh(m, b, {}, sh, true);
+    const dwg::Layout whole = dwg::makeScene(doc, m, "Bar").l;
+    sh.breaks.push_back({dwg::Front, false, {-120, 0}, {120, 0}, 4, 0, true});
+    dwg::Layout l = dwg::makeScene(doc, m, "Bar").l;
+    want(l.scale > whole.scale, "a broken view leaves room for a bigger scale");
+    want(l.broken(dwg::Front) && l.broken(dwg::Top) && !l.broken(dwg::Side) && !l.broken(dwg::Iso), "the view in line is broken too, the others are not");
+    want(near(l.box[dwg::Front].width, 160 * l.scale + 4), "160 mm left and the gap: " + std::to_string(l.box[dwg::Front].width));
+    bool back = true;
+    for (int v : {(int)dwg::Front, (int)dwg::Top}) for (float x = -230; x <= 230; x += 7) for (float y : {-3.0f, 4.0f}) back &= Vector2Distance(l.toView(v, l.toSheet(v, {x, y})), {x, y}) < 0.02f;
+    want(back, "from the view to the sheet and back");
+    want(l.gone(dwg::Top, {0, 0}) && !l.gone(dwg::Top, {180, 0}) && near(l.toSheet(dwg::Top, {180, 0}).x, l.toSheet(dwg::Front, {180, 0}).x), "the views stay lined up");
+    const auto two = l.trim(dwg::Front, {{-200, 0}, {200, 0}});
+    want(two.size() == 2 && near(two[1][0].x - two[0][1].x, 4), "an edge across the break becomes two pieces");
+    want(l.pieces(dwg::Top, m.views[dwg::Top].lo, m.views[dwg::Top].hi).size() == 2, "two pieces");
+    sh.breaks[0].along = false;
+    want(!dwg::makeScene(doc, m, "").l.broken(dwg::Top), "only this view");
+    sh.breaks[0].along = true;
+    sh.breaks.push_back({dwg::Top, false, {100, 0}, {150, 0}, 4, 1, true});  // over the first one
+    l = dwg::makeScene(doc, m, "").l;
+    want(l.cuts[dwg::Front].size() == 2 && l.cuts[dwg::Front][0].to < l.cuts[dwg::Front][1].from, "breaks over each other are kept apart");
+    sh.breaks.pop_back();
+    DrawingSheet off = sh;  // a break past the end of the part, and one bigger than all of it
+    off.breaks = {{dwg::Front, false, {500, 0}, {600, 0}, 4, 0, true}, {dwg::Front, true, {0, -500}, {0, 500}, 4, 0, true}};
+    dwg::Layout odd = dwg::layoutSheet(off, m.views);
+    want(odd.cuts[dwg::Front].size() == 1 && odd.box[dwg::Front].height > 0, "breaks beside the part do no harm");
+    // It follows the part, turns with its view, and goes when the view does
+    dwg::remember(sh, m);
+    Document wide = doc;
+    wide.features[0].shapes[0].pos.x = -300;
+    wide.features[0].shapes[0].w = 600;
+    BuildResult wb = buildModel(wide);
+    dwg::Model wm;
+    dwg::refresh(wm, wb, {}, wide.drawing, true);
+    want(dwg::makeScene(wide, wm, "").l.broken(dwg::Front), "still broken when the part is longer");
+    DrawingSheet turned;
+    DrawingView base;
+    base.kind = 2; base.parent = -1; base.orient = 0; base.pos = {150, 100};
+    turned.views.push_back(base);
+    turned.breaks.push_back({dwg::FirstExtra, false, {-120, 0}, {120, 0}, 4, 0, true});
+    turned.shapes.push_back({1, dwg::FirstExtra, {{-10, 0}, {10, 5}}, 0, false});
+    dwg::turnView(turned, dwg::FirstExtra);
+    dwg::Model tm;
+    dwg::refresh(tm, b, {}, turned, true);
+    l = dwg::layoutSheet(turned, tm.views);
+    want(l.cuts[dwg::FirstExtra].size() == 1 && l.cuts[dwg::FirstExtra][0].level && l.box[dwg::FirstExtra].height < 200 * l.viewScale(dwg::FirstExtra), "a break turns with its view");
+    dwg::removeView(turned, dwg::FirstExtra);
+    want(turned.breaks.empty() && turned.shapes.empty(), "taken away with its view");
+    // Units
+    DrawingDim d;
+    d.b = {25, 0};
+    want(dwg::dimText(d) == "25" && dwg::dimText(d, {1, -1}) == ".984" && dwg::dimText(d, {2, -1}) == "25 [.984]" && dwg::dimText(d, {3, -1}) == ".984 [25]", "units: " + dwg::dimText(d, {1, -1}) + " " + dwg::dimText(d, {2, -1}) + " " + dwg::dimText(d, {3, -1}));
+    d.b.x = 50.8f;
+    d.tol = 1;
+    d.tolUp = 0.127f;
+    want(dwg::dimText(d, {1, 2}) == "2.00 \xC2\xB1.005" && dwg::dimText(d, {0, 0}) == "51 \xC2\xB1" "0.127", "decimals: " + dwg::dimText(d, {1, 2}) + " " + dwg::dimText(d, {0, 0}));
+    want(dwg::lengthText(0, {1, -1}) == "0" && dwg::lengthText(-12.7f, {1, -1}) == "-.500", "inches below one");
+    d = {};
+    d.view = dwg::Side; d.a = {-10, 0}; d.b = {10, 0}; d.offset = 8;
+    const dwg::Measure plain = [](const std::string& s, float h) { return h > 3 ? (float)s.size() : 0.0f; };
+    const float inside = dwg::dimShape(d, whole, plain).texts[0].at.x;
+    d.prefix = std::string(20, 'x');
+    const float beside = dwg::dimShape(d, whole, plain).texts[0].at.x, edge = whole.toSheet(dwg::Side, {10, 0}).x, other0 = whole.toSheet(dwg::Side, {-10, 0}).x;
+    want(inside < std::max(edge, other0) && beside > std::max(edge, other0), "a number too long for its dimension stands beside it");
+    d = {};
+    d.kind = 5; d.a = {}; d.b = {10, 0}; d.c = {0, 5};
+    want(dwg::dimText(d, {1, -1}) == "90\xC2\xB0", "an angle is an angle in inches too");
+    // Lines by hand
+    Vector2 c{};
+    float r = 0, from = 0, to = 0;
+    want(dwg::arcThrough({10, 0}, {-10, 0}, {0, 10}, c, r, from, to) && near(r, 10) && near(to - from, PI), "arc over the top");
+    want(dwg::arcThrough({10, 0}, {-10, 0}, {0, -10}, c, r, from, to) && near(to - from, -PI), "arc underneath");
+    want(!dwg::arcThrough({0, 0}, {10, 0}, {5, 0}, c, r, from, to), "no arc through a straight line");
+    sh.shapes = {{0, -1, {{30, 30}, {60, 30}, {60, 50}}, 0, true}, {1, dwg::Top, {{150, -5}, {170, 5}}, 1, false}, {2, dwg::Top, {{-150, 0}, {-145, 0}}, 2, false}, {3, dwg::Front, {{-190, 2}, {-170, 2}, {-180, 8}}, 3, false}};
+    l = dwg::makeScene(doc, m, "").l;
+    want(dwg::shapeLines(sh.shapes[0], l)[0].size() == 4 && dwg::shapeEdges(sh, dwg::Top).size() == 4 && dwg::shapeCircles(sh, dwg::Top).size() == 1, "lines, rectangle and circle");
+    DrawingDim onIt;
+    onIt.view = dwg::Top; onIt.kind = 0; onIt.a = {150, -5}; onIt.b = {170, 5};
+    DrawingDim round = onIt;
+    round.kind = 3; round.a = {-150, 0}; round.b = {5, 8};
+    sh.dims = {onIt, round};
+    dwg::Scene sc = dwg::makeScene(doc, m, "Bar");
+    want(!sc.loose[sc.autoCount] && !sc.loose[sc.autoCount + 1], "dimensions hold on to lines drawn by hand");
+    // Dimensions that give way
+    dwg::DimShape cut, other;
+    cut.lines = {{{0, 0}, {20, 0}}};
+    other.lines = {{{10, -5}, {10, 5}}, {{20, -5}, {20, 5}}, {{0, 0}, {0, 9}}};
+    dwg::giveWay(cut, {&other});
+    want(cut.lines.size() == 2 && near(cut.lines[0].second.x, 8.8f) && near(cut.lines[1].first.x, 11.2f) && near(cut.lines[1].second.x, 20), "a gap where a line crosses, none where it only touches");
+    cut.lines = {{{0, 0}, {20, 0}}};
+    other = {};
+    other.texts.push_back({"25", {8, 1}, 3.5f, 0, 4, 0});
+    dwg::giveWay(cut, {&other});
+    want(cut.lines.size() == 2 && near(cut.lines[0].second.x, 7.4f) && near(cut.lines[1].first.x, 12.6f), "a gap round a number");
+    sh.dims[0].gaps = true;
+    // A picture
+    Image img = GenImageColor(40, 20, RED);
+    int size = 0;
+    unsigned char* png = ExportImageToMemory(img, ".png", &size);
+    DrawingPicture pic;
+    if (png) pic.data = toBase64(std::string((const char*)png, size));
+    MemFree(png);
+    UnloadImage(img);
+    pic.ext = ".png"; pic.pos = {30, 60}; pic.width = 50; pic.ratio = 0.5f; pic.frame = true;
+    auto shade = dwg::pictureShade(pic);
+    want(shade && shade->w == 40 && shade->h == 20 && shade->rgba[0] == RED.r, "a picture is read");
+    want(dwg::pictureShade(pic) == shade, "...once");
+    DrawingPicture broken = pic;
+    broken.data = std::string("bm90IGEgcGljdHVyZQ==");
+    want(!dwg::pictureShade(broken), "a broken picture is no picture");
+    sh.pictures = {pic, pic, broken};
+    sh.style[dwg::Front] = dwg::Shaded;
+    sh.units = 2;
+    sh.paper = 6;
+    // All of it kept in the file, and on paper
+    Document again;
+    std::string err;
+    want(loadDocument(saveDocument(doc), again, err) && saveDocument(again) == saveDocument(doc) && again.drawing.shapes.size() == 4 && again.drawing.breaks.size() == 1 && again.drawing.pictures.size() == 3, "kept in the file " + err);
+    want(sameDocument(doc, again), "the same after opening it");
+    again.drawing.pictures[1].data = std::string("AAAA");
+    want(!sameDocument(doc, again), "another picture is a change");
+    sc = dwg::makeScene(doc, m, "Bar");
+    want(sc.l.paper.x > 431 && sc.l.paper.x < 432, "ANSI B");
+    const fs::path dir = fs::temp_directory_path();
+    const std::string pdf = (dir / "pcad-check-more.pdf").string(), dxf = (dir / "pcad-check-more.dxf").string();
+    std::string text;
+    want(dwg::writePdf(pdf, {sc}).empty() && readFile(pdf, text), "PDF");
+    size_t images = 0, clips = 0;
+    for (size_t at = 0; (at = text.find("/Subtype /Image", at)) != std::string::npos; at++) images++;
+    for (size_t at = 0; (at = text.find(" re W n", at)) != std::string::npos; at++) clips++;
+    want(images == 2 && clips == 2, "PDF: the picture once, the shaded view once in two pieces: " + std::to_string(images) + " " + std::to_string(clips));
+    want(dwg::writeDxf(dxf, sc).empty() && readFile(dxf, text) && text.find("\nSKETCH\n") != std::string::npos, "DXF");
+    for (const std::string& f : {pdf, dxf}) { std::error_code ec; fs::remove(f, ec); }
+    const bool ok = bad.empty();
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing-more", ok ? "broken views, inches, lines by hand, dimension breaks, pictures" : bad[0].c_str());
+    for (size_t i = 1; i < bad.size(); i++) std::printf("     also: %s\n", bad[i].c_str());
+    return ok ? 0 : 1;
+}
+
 // Drawings of assemblies: section and detail views, the parts list, balloons, tolerances and notes
 int checkAssemblyDrawing() {
     namespace fs = std::filesystem;
@@ -3576,6 +3742,7 @@ int runCheck(int argc, char** argv) {
     failures += checkDrawing();
     failures += checkAssemblyDrawing();
     failures += checkDrawingTools();
+    failures += checkDrawingMore();
     failures += checkRender();
     failures += checkSheetMetal();
     failures += checkSpeed();

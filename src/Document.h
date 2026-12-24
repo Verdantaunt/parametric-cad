@@ -442,6 +442,7 @@ struct DrawingDim {
     // In DrawingSheet::autoEdits: which automatic dimension this changes, and whether it is dragged or taken away
     std::string key;
     bool  moved = false, hide = false;
+    bool  gaps = false;      // its lines break where other dimensions and leaders cross them
 };
 // A view added by hand. Slots number the views of a sheet: 0..3 front, top, side, isometric, then 4 + index in `views`.
 struct DrawingView {
@@ -469,6 +470,7 @@ struct DrawingNote {
     int     view = -1;       // -1 = lies on the sheet, no leader
     Vector2 at{0, 0};        // where the leader points (view mm)
     Vector2 pos{0, 0};       // start of the text, sheet mm (from the middle of the view when it has one)
+    bool    gaps = false;    // the leader breaks where others cross it
 };
 // Lines and signs drawn onto a view: they belong to its geometry.
 struct DrawingMark {
@@ -487,6 +489,30 @@ struct DrawingSymbol {
     bool    dia = false;     // frame: a round tolerance zone
     int     material = 0;    // frame: 0 none, 1 maximum material (M), 2 least material (L)
     std::string datums;      // frame: letters, "A B C"
+};
+// A long view made shorter: a stretch of it is left out, and the rest moves together.
+struct DrawingBreak {
+    int     view = 0;
+    bool    level = false;   // the break lines lie level, so height is taken away; else width
+    Vector2 a{0, 0}, b{0, 0};  // from and to (view mm): only x counts, or only y when level
+    float   gap = 4;         // sheet mm between the two halves
+    int     style = 0;       // break lines: 0 zigzag, 1 wavy
+    bool    along = true;    // the views lined up with this one leave out the same stretch
+};
+// Lines drawn by hand, on a view (they follow the part) or loose on the sheet.
+struct DrawingShape {
+    int     kind = 0;        // 0 line through the points, 1 rectangle (two corners), 2 circle (middle, a point on it), 3 arc (start, end, a point between)
+    int     view = -1;       // -1 = loose on the sheet
+    std::vector<Vector2> pts;  // view mm, or sheet mm when loose
+    int     line = 0;        // 0 thick, 1 thin, 2 dashed, 3 centre line
+    bool    closed = false;  // kind 0: back to the first point
+};
+struct DrawingPicture {
+    Shared<std::string> data;  // the picture file, base64
+    std::string ext;         // ".png"
+    Vector2 pos{0, 0};       // top left corner, sheet mm
+    float   width = 60, ratio = 1;  // sheet mm; height / width
+    bool    frame = false;   // a thin line round it
 };
 struct DrawingRevision { std::string rev, text, date, by; };
 // The sizes a view had when things were last placed on it. When the part changes, dimensions move along with them.
@@ -515,6 +541,11 @@ struct DrawingSheet {
     std::vector<DrawingMark> marks;
     std::vector<DrawingSymbol> symbols;
     std::vector<DrawingRevision> revisions;  // table in the top right corner
+    std::vector<DrawingBreak> breaks;
+    std::vector<DrawingShape> shapes;
+    std::vector<DrawingPicture> pictures;    // under everything else
+    int   units = 0;          // 0 mm, 1 inches, 2 mm with inches in brackets, 3 inches with mm in brackets
+    int   decimals = -1;      // -1 = as usual for the unit
     std::map<int, DrawingFollow> follow;     // by view slot
     bool  off[4] = {false, false, false, false};  // standard views taken off the sheet
     int   style[4] = {-1, -1, -1, -1};            // dwg::Style of the standard views, -1 = like the sheet
@@ -527,7 +558,7 @@ struct DrawingSheet {
     int   generalTol = 0;       // 0 none, 1..4 = ISO 2768 f, m, c, v (title block)
     std::map<int, std::string> partMaterials;  // body -> material typed in the parts list
     bool  made = false;       // asked for from the project page: listed there even with nothing changed on it
-    bool used() const { return made || portrait || !zones || !name.empty() || !marks.empty() || !symbols.empty() || !revisions.empty() || holeView >= 0 ||
+    bool used() const { return made || portrait || !zones || !name.empty() || !marks.empty() || !symbols.empty() || !revisions.empty() || !breaks.empty() || !shapes.empty() || !pictures.empty() || units || decimals >= 0 || holeView >= 0 ||
                                off[0] || off[1] || off[2] || off[3] || style[0] >= 0 || style[1] >= 0 || style[2] >= 0 || style[3] >= 0 || !dims.empty() || !title.empty() || !partNo.empty() || !material.empty() || !drawnBy.empty() ||
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y ||
@@ -638,6 +669,7 @@ struct Document {
     int                  sheetAt = 0;        // where the open one comes among them
     int  sheetCount() const { return (int)otherSheets.size() + 1; }
     const DrawingSheet& sheet(int i) const { return i == sheetAt ? drawing : otherSheets[i < sheetAt ? i : i - 1]; }
+    DrawingSheet& sheet(int i) { return const_cast<DrawingSheet&>(static_cast<const Document*>(this)->sheet(i)); }
     void openSheet(int i);                   // put sheet i in `drawing`
     int  addSheet();                         // a blank one after the last, with the same paper and title block; opens it
     void removeSheet(int i);                 // not the only one

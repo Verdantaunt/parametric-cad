@@ -111,6 +111,7 @@ enum class Icon {
     DimOrdinate, DimLinear, DimAligned, DimAngle, DimRadius, DimDiameter, DimBaseline, DimChain, DimArrange,
     SurfaceTexture, FeatureFrame, DatumSign, HoleTable, Revisions, AlignBalloons, SheetSetup, FileCsv,
     DeleteFace, Draft, Thicken,
+    BreakView, DimGap, MarkAll,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.

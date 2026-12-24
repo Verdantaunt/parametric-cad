@@ -185,6 +185,9 @@ The ribbon, the browser with the views, and the sheets along the bottom work lik
   and *Exploded* pulls the bodies apart in the isometric view.
 - **Notes:** `T`, click what the arrow points at, then where the text goes. `|` starts a new line.
 - **Signs and tables:** centre lines, surface texture, feature control frames, datums, a hole table (`H`) and a revision history.
+- **Broken views:** `K`, click where the dull part of a long view begins and ends, and it is left out. Dimensions still show the real size.
+- **Your own lines and pictures:** line (`L`), rectangle, circle, arc, and a logo or photo on the sheet.
+- **mm, inches or both**, on A4 to A0 or ANSI A to D.
 - **Drag views** to tidy up; the top and side views stay lined up with the front view.
 - **Export PDF** (vector, ready to print at the paper size) or **DXF** (mm, layers for visible, hidden and centre lines,
   dimensions and text) from the ribbon, and the tables as **CSV**.

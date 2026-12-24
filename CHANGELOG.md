@@ -4,6 +4,21 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: more for drawings
+
+The last things Fusion's drawings had and these didn't.
+
+- **Break view** (`K`). A long, thin part no longer has to be tiny on the paper: click where the dull part begins and ends, and it is
+  left out. The rest gets bigger, views in line break in the same place, and dimensions across it still show the real size.
+- **Inches.** Sheet settings has mm, inches or both at once, `25 [.984]`, and how many decimals. The American papers ANSI A to D too.
+- **Draw on the sheet.** Line (`L`), rectangle, circle and arc. Drawn on a view they follow the part and can have dimensions, beside the
+  views they lie loose on the sheet.
+- **Pictures.** Put a logo or a photo on the sheet, or drop the file on it. They come along in the PDF. A DXF gets an empty frame.
+- **Dimension break.** Lines that cross get a gap, so it is clear which number belongs where.
+- **Numbers that don't fit** between the arrows stand beside them, not on top of the lines.
+
+No DWG files yet: the free libraries that write them don't fit in this program. Use DXF, which AutoCAD opens just as well.
+
 ## v1.26.0
 
 Drawings look and work like the ones in Fusion, five new tools work straight on faces, everyday modelling has fewer traps, and the

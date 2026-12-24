@@ -1176,8 +1176,10 @@ private:
     bool            m_dwgPanning = false;
     enum DwgTool { kDwgSelect, kDwgDim, kDwgSection, kDwgDetail, kDwgBalloon, kDwgNote, kDwgText, kDwgBase, kDwgProjected,
                    kDwgLinear, kDwgAligned, kDwgAngle, kDwgRadius, kDwgDiameter, kDwgOrdinate, kDwgBaseline, kDwgChain,  // (with kDwgDim: dwgMeasures)
-                   kDwgCentreLine, kDwgCentreMark, kDwgPattern, kDwgExtend, kDwgSurface, kDwgFrame, kDwgDatum };
+                   kDwgCentreLine, kDwgCentreMark, kDwgPattern, kDwgExtend, kDwgSurface, kDwgFrame, kDwgDatum,
+                   kDwgBreak, kDwgLine, kDwgRect, kDwgCircle, kDwgArc, kDwgGap, kDwgPicture };
     bool            dwgMeasures() const { return m_dwgTool == kDwgDim || (m_dwgTool >= kDwgLinear && m_dwgTool <= kDwgChain); }
+    bool            dwgDraws() const { return m_dwgTool >= kDwgLine && m_dwgTool <= kDwgArc; }  // lines by hand
     int             m_dwgTool = kDwgSelect;
     dwg::Pick       m_dwgSel, m_dwgHover;
     dwg::Pick       m_dwgDrag;              // being dragged with the button down
@@ -1198,6 +1200,19 @@ private:
     void            dwgAddDim(const DrawingDim& d);
     void            dwgMarkClick(const dwg::Scene& sc);
     void            dwgAlignBalloons(const dwg::Scene& sc);
+    DrawingShape    m_dwgDraw;                  // being drawn: the points clicked so far
+    std::vector<Vector2> m_dwgDragPts;          // a shape's points when the drag began
+    float           m_dwgDragK = 1;             // ...and the scale of its view
+    int             m_dwgHandle = -1;           // the corner of the picked shape or picture, or side of a break, under the mouse
+    std::vector<Vector2> dwgHandles(const dwg::Layout& l) const;  // of what is picked, sheet mm
+    void            dwgDrawPoint(const dwg::Scene& sc, Vector2 ms);  // where the next point would go
+    void            dwgDrawClick();
+    void            dwgDrawDone();
+    float           dwgStepSize(const dwg::Layout& l, int view) const;  // points are rounded to this
+    void            dwgBreakClick(const dwg::Scene& sc);
+    void            dwgToggleGaps(const dwg::Pick& p);
+    bool            dwgCanGap(const dwg::Pick& p) const;
+    void            dwgAddPicture(const std::string& given = "");
     void            dwgHoleTable();
     void            dwgAddRevision();
     void            dwgTurn();

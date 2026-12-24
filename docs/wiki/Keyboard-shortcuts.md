@@ -94,9 +94,11 @@
 | `J` | Projected view. `Enter` when done. |
 | `C` | Section view |
 | `M` | Detail view |
+| `K` | Break view |
 | `R` | Turn a view |
 | `D` | Dimension |
 | `O` | Ordinate dimension |
+| `L` | Line on the sheet. `Enter` when done. |
 | `T` | Leader: text with an arrow |
 | `P` | Parts list |
 | `H` | Hole table |
