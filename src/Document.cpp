@@ -897,18 +897,21 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, in
     return -1;
 }
 
+void attachPlane(const Document& doc, Feature& s) {
+    if (s.type != FeatureType::Sketch || s.attachFeature < 0 || s.planeTilt != 0) return;
+    const Feature* f = doc.find(s.attachFeature);
+    if (!f || f->type != FeatureType::Extrude || f->extent) return;  // (one without a fixed length: buildModel finds its end)
+    const Feature* base = doc.find(f->sketchId);
+    if (!base) return;
+    float lo, hi;
+    capRange(*f, lo, hi);
+    Vector3 point = Vector3Add(base->plane.origin, Vector3Scale(base->plane.n, s.attachCap ? hi : lo));
+    s.plane.origin = Vector3Scale(s.plane.n, Vector3DotProduct(point, s.plane.n) + s.planeOffset);
+}
+
 void updateAttachedPlanes(Document& doc) {
-    for (Feature& s : doc.features) {
-        if (s.type != FeatureType::Sketch || s.attachFeature < 0 || s.planeTilt != 0) continue;
-        const Feature* f = doc.find(s.attachFeature);
-        if (!f || f->type != FeatureType::Extrude || f->extent) continue;  // (one without a fixed length: buildModel finds its end)
-        const Feature* base = doc.find(f->sketchId);
-        if (!base) continue;
-        float lo, hi;
-        capRange(*f, lo, hi);
-        Vector3 point = Vector3Add(base->plane.origin, Vector3Scale(base->plane.n, s.attachCap ? hi : lo));
-        s.plane.origin = Vector3Scale(s.plane.n, Vector3DotProduct(point, s.plane.n) + s.planeOffset);
-    }
+    for (Feature& s : doc.features)
+        if (s.edges.empty() || s.edges[0].names.empty()) attachPlane(doc, s);
 }
 
 // Inside and not touching: every point of `inner` is inside `outer` and clear of its sides.

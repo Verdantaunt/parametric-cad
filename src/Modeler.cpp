@@ -2568,6 +2568,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         for (size_t t = 0; t < whole.size() && t < picked.size(); t++) picked[t] = take.count(whole[t]) > 0;
         return !take.empty();
     };
+    // What a step makes of these faces is still the same faces: moved out by `by`, or leaning up to `lean` degrees more.
+    auto standsFor = [](const std::vector<EdgeRef>& picks, size_t from, float by, float lean) {
+        std::vector<refs::Stand> out;
+        for (size_t k = from; k < picks.size(); k++)
+            if (!picks[k].names.empty() && refs::precise(picks[k].names[0].first))
+                out.push_back({picks[k].names[0].first, v3(picks[k].n1), Vector3DotProduct(picks[k].a, picks[k].n1) + by, lean});
+        return out;
+    };
     // Where an extrude starts and ends, when that is more than a distance from its sketch. Trims it afterwards if it ends at
     // a face that leans or curves.
     struct Reach { bool set = false, trim = false, curved = false; float start = 0, end = 0; Vector3 at{0, 0, 0}, n{0, 0, 0}; int body = 0; };
@@ -2649,6 +2657,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (f.twoSides) out.start -= (out.end > out.start ? 1.0f : -1.0f) * f.distance2;
         }
         return out;
+    };
+    // The middle of what is drawn in a sketch, on the face it lies on.
+    auto middleOf = [](const Feature& sk) {
+        const Vector3 back = Vector3Scale(sk.plane.n, -sk.planeOffset);
+        Vector2 lo = {1e30f, 1e30f}, hi = {-1e30f, -1e30f};
+        for (const Shape& s : sk.shapes)
+            for (Vector2 p : shapeOutline(s)) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
+        return Vector3Add(lo.x <= hi.x ? sk.plane.to3D(Vector2Scale(Vector2Add(lo, hi), 0.5f)) : sk.plane.origin, back);
     };
     auto anyBody = [&]() {
         for (auto& [id, b] : bodies)
@@ -2825,11 +2841,27 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 // A sketch on a flat face that isn't an extrude end follows that face when it moves
                 // (for example a side face of a box that got wider): slide the sketch along its normal.
                 if (f.planeName != "Face" || f.planeTilt != 0) return;  // a tilted sketch no longer lies on its face
-                if (f.attachFeature >= 0) {  // updateAttachedPlanes moves it, as long as that extrude is there
-                    const Feature* on = doc.find(f.attachFeature);
-                    if (on && !on->suppressed && !on->extent) return;
-                }
                 Feature& sk = doc.features[i];
+                if (f.attachFeature >= 0) {  // on the end of an extrude, which may itself have moved in this build
+                    const Feature* on = doc.find(f.attachFeature);
+                    if (on && !on->suppressed && !on->extent) {
+                        const Vector3 was = sk.plane.origin;
+                        attachPlane(doc, sk);
+                        // a step after that extrude can have moved the end on (Press pull, Move...): the face itself knows
+                        refs::FaceHit hit;
+                        EdgeRef pick = sk.edges.empty() ? EdgeRef{sk.plane.origin, sk.plane.origin, sk.plane.n, {}, false} : sk.edges[0];
+                        if (pick.names.empty()) track.nameFace(pick, sk.edges.empty() ? middleOf(sk) : pick.a, sk.plane.n, allBodies(), sk.edges.empty());
+                        if (!pick.names.empty() && pick.names[0].first.feature != on->id && (sk.edges.empty() || sk.edges[0].names.empty())) pick.names.clear();
+                        if (!pick.names.empty() && refs::precise(pick.names[0].first) && track.findFace(pick, allBodies(), hit) && Vector3DotProduct(hit.normal, sk.plane.n) > 0.99999f) {
+                            sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(sk.plane.n, hit.offset + sk.planeOffset - Vector3DotProduct(sk.plane.origin, sk.plane.n)));
+                            pick.a = pick.b = hit.centre;
+                            pick.n1 = hit.normal;
+                            r.picks[sk.id] = {pick};
+                        }
+                        if (Vector3Distance(was, sk.plane.origin) > 1e-6f) r.sketchPlanes[sk.id] = sk.plane;
+                        return;
+                    }
+                }
                 Vector3 n = Vector3Normalize(sk.plane.n);
                 Vector3 onFace = Vector3Subtract(sk.plane.origin, Vector3Scale(n, sk.planeOffset));
                 auto moved = [&] { r.sketchPlanes[sk.id] = sk.plane; };
@@ -2860,14 +2892,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     return;
                 }
                 // Not named yet: just drawn, or from an older file. It lies on its face now, or that face moved a little.
-                Vector3 over = onFace;  // where on the plane the drawing is
-                if (!sk.edges.empty()) over = pick.a;
-                else if (!sk.shapes.empty()) {
-                    Vector2 lo = {1e30f, 1e30f}, hi = {-1e30f, -1e30f};
-                    for (const Shape& s : sk.shapes)
-                        for (Vector2 p : shapeOutline(s)) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
-                    if (lo.x <= hi.x) over = Vector3Subtract(sk.plane.to3D(Vector2Scale(Vector2Add(lo, hi), 0.5f)), Vector3Scale(n, sk.planeOffset));
-                }
+                const Vector3 over = sk.edges.empty() ? middleOf(sk) : pick.a;  // where on the plane the drawing is
                 float bestScore = 0, bestOffset = 0;
                 bool found = false;
                 if (!track.nameFace(pick, over, n, allBodies(), true)) {
@@ -3293,8 +3318,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (after.IsEmpty()) { r.errors[i] = "Nothing would be left of the body"; continue; }
             part = after;
             made.erase(partId);
-            track.add(partId, f.id, c.add);
-            track.add(partId, f.id, c.cut);
+            const std::vector<refs::Stand> leaning = first ? standsFor(r.picks[f.id], first, 0, std::fabs(f.angle)) : std::vector<refs::Stand>{};
+            track.add(partId, f.id, c.add, leaning);
+            track.add(partId, f.id, c.cut, leaning);
             continue;
         }
         if (f.type == FeatureType::PressPull) {
@@ -3323,8 +3349,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
                     part = after;
                     made.erase(partId);
-                    track.add(partId, f.id, c.add);
-                    track.add(partId, f.id, c.cut);
+                    const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
+                    track.add(partId, f.id, c.add, moved);
+                    track.add(partId, f.id, c.cut, moved);
                     continue;
                 }
             }
@@ -3381,7 +3408,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             prism = prism.Transform(m);
             part = d > 0 ? part + prism : part - prism;
             made.erase(partId);
-            track.add(partId, f.id, prism);
+            std::vector<refs::Stand> top;  // the face where it is now is still the same face
+            if (!pick.names.empty() && refs::precise(pick.names[0].first)) top.push_back({pick.names[0].first, v3(n), off + d});
+            track.add(partId, f.id, prism, top);
             if (part.IsEmpty()) r.errors[i] = "Pushed right through the body: nothing is left";
             continue;
         }

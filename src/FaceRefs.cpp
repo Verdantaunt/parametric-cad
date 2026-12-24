@@ -58,7 +58,7 @@ static double difference(const mat3x4& a, const mat3x4& b) {
 // ---------------------------------------------------------------------------
 Tracker::Tracker(const Document& doc) : m_doc(doc) {}
 
-void Tracker::add(int body, int feature, const Manifold& solid) {
+void Tracker::add(int body, int feature, const Manifold& solid, const std::vector<Stand>& stands) {
     m_surfaces.erase(body);
     if (solid.IsEmpty()) return;
     MeshGL mesh = solid.GetMeshGL();
@@ -75,6 +75,7 @@ void Tracker::add(int body, int feature, const Manifold& solid) {
         p.back = p.toSource = identity();
         p.lo = box.min;
         p.hi = box.max;
+        p.stands = stands;
         auto first = m_first.find(p.mark);
         if (first == m_first.end()) {
             m_first[p.mark] = {p.pose, feature};
@@ -146,6 +147,14 @@ const Piece* Tracker::piece(int body, uint32_t mark, const mat3x4& pose) const {
         if (!best || d < bestD) { best = &p; bestD = d; }
     }
     return best;
+}
+
+const Piece* Tracker::pieceOf(int body, const FaceName& name) const {
+    auto it = m_bodies.find(body);
+    if (it != m_bodies.end())
+        for (const Piece& p : it->second)
+            if (p.feature == name.feature && p.source == name.source) return &p;
+    return nullptr;
 }
 
 std::vector<int> Tracker::owners(int body, const MeshGL& mesh) const {
@@ -283,8 +292,7 @@ std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
     return "";
 }
 
-// A name that points out one flat face (or one line of the sketch), not just "somewhere on this feature".
-static bool precise(const FaceName& n) {
+bool precise(const FaceName& n) {
     return n.feature == kCutFace || n.role.rfind("cEnd", 0) == 0 || n.role.rfind("cStart", 0) == 0 || n.role.find('.') != std::string::npos;
 }
 
@@ -332,11 +340,16 @@ public:
         const Piece* piece = nullptr;
         int     face = -1;
     };
+    struct Known {
+        FaceName     name;
+        const Piece* base = nullptr;  // the piece that the name is from: positions are measured on it
+    };
     struct Face {
         Vector3 n{0, 0, 0}, centre{0, 0, 0};
         float   offset = 0, area = 0;
         std::vector<int> tris;
         std::map<const Piece*, FaceName> names;  // filled in when asked for
+        std::map<const Piece*, Known> known;     // the same
         std::map<const Piece*, float> shares;    // how much of its area each feature made, filled in when asked for
     };
     struct Seg {
@@ -357,7 +370,7 @@ public:
     std::vector<Seg>  segs;
     std::vector<std::array<int, 3>> beside;  // the triangle across each side
 
-    Surface(const Tracker& t, int body, const Manifold& solid) : tracker(t) {
+    Surface(const Tracker& t, int body, const Manifold& solid) : tracker(t), m_body(body) {
         MeshGL mesh = solid.GetMeshGL();
         size_t n = mesh.triVerts.size() / 3;
         tris.resize(n);
@@ -460,6 +473,46 @@ public:
         return f.names.emplace(t.piece, name).first->second;
     }
 
+    // The name to remember a face by. A step without a sketch of its own (Press pull, Draft, a fillet...) can't tell its faces
+    // apart. Where one of those carries on in the plane of a face that has a proper name, or took the place of one, it is
+    // that face: the side of a box that was pulled higher is still the side of the box.
+    const Known& knownAs(int tri) {
+        static const Known none;
+        const Tri& t = tris[tri];
+        if (t.face < 0 || !t.piece) return none;
+        Face& f = faces[t.face];
+        auto it = f.known.find(t.piece);
+        if (it != f.known.end()) return it->second;
+        Known k{nameOf(tri), t.piece};
+        if (!precise(k.name)) {
+            const vec3 at = place(t.piece->back, toV(t.v[0])), n = turn(t.piece->back, toV(f.n));
+            const Stand* best = nullptr;
+            double close = 0;
+            for (const Stand& s : t.piece->stands) {
+                const double d = linalg::dot(s.normal, n);
+                if (s.lean > 0 ? d < std::cos((s.lean + 0.2) * PI / 180) : d < 0.9999 || std::fabs(linalg::dot(at, s.normal) - s.offset) > 2e-3) continue;
+                if (!best || d > close) { best = &s; close = d; }
+            }
+            if (best) {
+                k.name = best->name;
+                if (const Piece* p = tracker.pieceOf(m_body, best->name)) k.base = p;
+            } else {
+                int first = 1 << 30;
+                std::map<const Piece*, int> others;
+                for (int o : f.tris) if (tris[o].piece && tris[o].piece != t.piece && tris[o].area > 1e-3f) others.insert({tris[o].piece, o});
+                for (const auto& [p, o] : others) {
+                    const FaceName& name = nameOf(o);
+                    const int when = tracker.m_doc.indexOf(name.feature);
+                    if (!precise(name) || when > first) continue;
+                    if (when == first && !(name < k.name)) continue;
+                    first = when;
+                    k = {name, p};
+                }
+            }
+        }
+        return f.known.emplace(t.piece, k).first->second;
+    }
+
     // Is the flat face this triangle lies in really a part of its feature? A rounding that runs into the top leaves slivers that
     // lie flat in the top, and through those the top would look like a part of the rounding.
     bool isPartOf(int tri) {
@@ -532,9 +585,10 @@ public:
     // a and b: which stretch of the edge to remember (usually its own ends)
     Named named(const Seg& s, Vector3 a, Vector3 b) {
         Named out;
-        out.f1 = nameOf(s.t1);
-        out.f2 = nameOf(s.t2);
-        const Piece *p1 = tris[s.t1].piece, *p2 = tris[s.t2].piece;
+        const Known k1 = knownAs(s.t1), k2 = knownAs(s.t2);
+        out.f1 = k1.name;
+        out.f2 = k2.name;
+        const Piece *p1 = k1.base, *p2 = k2.base;
         if (!p1 || !p2) return out;
         // positions are measured on the later feature: a hole's rim belongs to the hole, not the plate
         int i1 = tracker.m_doc.indexOf(p1->feature), i2 = tracker.m_doc.indexOf(p2->feature);
@@ -618,6 +672,7 @@ public:
     }
 
 private:
+    int m_body;
     std::unordered_map<int, std::vector<int>> m_at;  // corner -> the sharp edges that end there
 };
 
@@ -724,9 +779,11 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             std::set<int> s;
             for (int k = 0; k < (int)names.size(); k++)
                 for (const auto& [f1, f2] : e.names) {
-                    const FaceName &a = names[k].f1, &b = names[k].f2;
-                    bool hit = loose ? (akin(a, f1) && akin(b, f2)) || (akin(a, f2) && akin(b, f1)) : (a == f1 && b == f2) || (a == f2 && b == f1);
-                    if (hit) { s.insert(k); break; }
+                    auto fits = [&, &f1 = f1, &f2 = f2](const FaceName& a, const FaceName& b) {
+                        return loose ? (akin(a, f1) && akin(b, f2)) || (akin(a, f2) && akin(b, f1)) : (a == f1 && b == f2) || (a == f2 && b == f1);
+                    };
+                    // (files from before v1.27 have the names of the pieces themselves)
+                    if (fits(names[k].f1, names[k].f2) || fits(sf.nameOf(sf.segs[k].t1), sf.nameOf(sf.segs[k].t2))) { s.insert(k); break; }
                 }
             return s;
         };
@@ -873,20 +930,23 @@ bool Tracker::findFace(const EdgeRef& pick, const Bodies& bodies, FaceHit& hit) 
             }
             std::set<const Piece*> seen;
             for (int t : f.tris) {
-                const Piece* p = sf.tris[t].piece;
-                if (!p || p->feature != want.feature || p->source != want.source || !seen.insert(p).second) continue;
-                const FaceName& name = sf.nameOf(t);
-                bool exact = name == want;
-                if (!exact && !akin(name, want)) continue;
-                float facing = Vector3DotProduct(toR(turn(p->back, toV(f.n))), pick.relN1);
-                if (facing < 0.2f) continue;
-                float d = 1e30f;
-                for (int o : f.tris)
-                    if (sf.tris[o].piece == p)
-                        d = std::min(d, pointTriangle(pick.relA, Surface::relative(*p, sf.tris[o].v[0]), Surface::relative(*p, sf.tris[o].v[1]), Surface::relative(*p, sf.tris[o].v[2])));
-                d += 1 - facing;
-                if (!(exact && precise(want)) && d > kFar) continue;
-                if (d < bestD[exact ? 0 : 1]) { bestD[exact ? 0 : 1] = d; found[exact ? 0 : 1] = hitOf(sf, f, id); }
+                const Piece* own = sf.tris[t].piece;
+                if (!own || !seen.insert(own).second) continue;
+                const Surface::Known known = sf.knownAs(t);
+                for (const Surface::Known& k : {known, Surface::Known{sf.nameOf(t), own}}) {  // (older files have the piece's own name)
+                    if (k.name.feature != want.feature || k.name.source != want.source) continue;
+                    const bool exact = k.name == want;
+                    if (!exact && !akin(k.name, want)) continue;
+                    const float facing = Vector3DotProduct(toR(turn(k.base->back, toV(f.n))), pick.relN1);
+                    if (facing < 0.2f) continue;
+                    float d = 1e30f;
+                    for (int o : f.tris)
+                        if (sf.tris[o].piece == own)
+                            d = std::min(d, pointTriangle(pick.relA, Surface::relative(*k.base, sf.tris[o].v[0]), Surface::relative(*k.base, sf.tris[o].v[1]), Surface::relative(*k.base, sf.tris[o].v[2])));
+                    d += 1 - facing;
+                    if (!(exact && precise(want)) && d > kFar) continue;
+                    if (d < bestD[exact ? 0 : 1]) { bestD[exact ? 0 : 1] = d; found[exact ? 0 : 1] = hitOf(sf, f, id); }
+                }
             }
         }
     }
@@ -913,8 +973,9 @@ bool Tracker::nameFace(EdgeRef& pick, Vector3 point, Vector3 normal, const Bodie
             bool centre = Vector3Distance(f.centre, point) < 2 * kNear;  // a ring's centre is in its hole
             if (centre) d = 0;
             if (d >= bestD || (!anywhere && d > 2 * kNear)) continue;
-            const Piece* p = sf.tris[at].piece;
-            const FaceName& name = sf.nameOf(at);
+            const Surface::Known known = sf.knownAs(at);
+            const Piece* p = known.base;
+            const FaceName& name = known.name;
             if (!p || name.feature < 0) continue;
             bestD = d;
             pick.names = {{name, FaceName{}}};

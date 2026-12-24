@@ -20,6 +20,15 @@
 
 namespace refs {
 
+// A face that a step put in the place of another one: the top after a Press pull is still the top, and a side that was given
+// a draft is still that side. It keeps the name, so what was made on it before or after follows it.
+struct Stand {
+    FaceName       name;
+    manifold::vec3 normal{0, 0, 0};
+    double         offset = 0;       // of its plane, along the normal
+    double         lean = 0;         // more than 0: the face leans up to this many degrees from `normal`, and `offset` says nothing
+};
+
 // One feature's solid (or one copy of it) inside a body.
 struct Piece {
     uint32_t         mark = 0;    // Manifold's original ID
@@ -29,6 +38,7 @@ struct Piece {
     manifold::mat3x4 back;        // from now to where the feature made it (undoes later moves)
     manifold::mat3x4 toSource;    // from there to where the source feature made the first one
     manifold::vec3   lo, hi;      // the feature's solid: positions are remembered relative to this box
+    std::vector<Stand> stands;    // as the feature made it
 };
 
 struct FaceHit {
@@ -63,7 +73,7 @@ public:
     State state() const { return {m_bodies, m_first}; }
     void  restore(const State& s);
     // Keep these in step with the bodies while the model is built: call one of them after every change to a body.
-    void add(int body, int feature, const manifold::Manifold& solid);
+    void add(int body, int feature, const manifold::Manifold& solid, const std::vector<Stand>& stands = {});
     void move(int body, const manifold::mat3x4& m);
     void copyTo(int from, int to, const manifold::mat3x4& m);  // `to` also gets the pieces of `from`, moved by m
     void drop(int body);
@@ -96,6 +106,7 @@ private:
     friend class Surface;
     Surface&     surface(int body, const manifold::Manifold& solid) const;  // kept until the body changes
     const Piece* piece(int body, uint32_t mark, const manifold::mat3x4& pose) const;
+    const Piece* pieceOf(int body, const FaceName& name) const;  // the piece that a face with this name is on
     std::string  role(const Piece& p, manifold::vec3 at, manifold::vec3 normal) const;
 
     const Document&                   m_doc;
@@ -103,6 +114,9 @@ private:
     mutable std::map<int, std::unique_ptr<Surface>> m_surfaces;
     std::map<uint32_t, First>         m_first;  // where each original was first used
 };
+
+// A name that points out one flat face (or one line of the sketch), not just "somewhere on this feature".
+bool precise(const FaceName& n);
 
 // The transform that `op` does to a solid (for operations made of several turns and shifts).
 template <class Op>

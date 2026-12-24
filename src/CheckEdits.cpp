@@ -247,12 +247,12 @@ struct Maker {
         f.sketchId = sketchId; f.shapeId = 1; f.distance = -10; f.cut = true; f.body = body; f.extent = 1;
         return add(f, FeatureType::Extrude, name);
     }
-    int round(const std::string& name, float size, const std::function<bool(Vector3)>& on, bool chamfer = false, int body = 1) {
+    int round(const std::string& name, float size, const std::function<bool(Vector3)>& on, bool chamfer = false, bool mid = true, int body = 1) {
         const BuildResult& r = build();
         Feature f;
         f.edgeSize = size; f.body = body; f.edgeChamfer = chamfer;
         for (size_t k = 0; k < r.edges.size(); k++)
-            if (r.edgeBody[k] == body && on(r.edges[k].first) && on(r.edges[k].second) && on(Vector3Lerp(r.edges[k].first, r.edges[k].second, 0.5f)))
+            if (r.edgeBody[k] == body && on(r.edges[k].first) && on(r.edges[k].second) && (!mid || on(Vector3Lerp(r.edges[k].first, r.edges[k].second, 0.5f))))
                 f.edges.push_back({r.edges[k].first, r.edges[k].second, r.edgeNormals[k].first, r.edgeNormals[k].second, !r.edgeConvex[k]});
         if (f.edges.empty()) std::printf("  (no edges for %s)\n", name.c_str());
         return add(f, FeatureType::EdgeFillet, name);
@@ -286,7 +286,9 @@ void takeNumbers(Document& to, const Document& from) {
         std::map<std::string, float> value;
         Feature copy = g;
         visitNumbers(copy, [&](const std::string& k, float& v) { value[k] = v; });
+        const float offset = f->planeOffset;
         visitNumbers(*f, [&](const std::string& k, float& v) { v = value[k]; });
+        f->plane.origin = Vector3Add(f->plane.origin, Vector3Scale(f->plane.n, f->planeOffset - offset));
         f->count = g.count;
         if (f->type != FeatureType::Sketch) continue;
         std::vector<Shape> shapes = g.shapes;
@@ -337,7 +339,7 @@ std::vector<Part> parts() {
             }
             m.round("Rims", s[7], [&](Vector3 p) { return same(p.y, T) && (round(p, L - 12, 9, hole) || round(p, L - 12, W - 9, hole)); }, true);
             if (with.at("Corners")) m.round("Corners", s[5], [&](Vector3 p) { return same(p.x, L) && (same(p.z, 0) || same(p.z, W)) ; });
-            m.round("Bottom", 1, [&](Vector3 p) { return same(p.y, 0) && p.x > 0.5f; }, true);
+            m.round("Bottom", 1, [&](Vector3 p) { return same(p.y, 0) && !same(p.x, 0); }, true, false);
             return m;
         }});
     // A box: rounded corners, hollow, four posts on the floor inside with a hole in each, a row of vents, a rounded foot.
@@ -398,7 +400,7 @@ std::vector<Part> parts() {
                 const int ks = m.onFace("Key sketch", {(b + r) / 2, H, 0}, {0, 1, 0}, [&](const SketchPlane& p) { const Vector2 c = p.to2D({0, H, 0}); return std::vector<Shape>{box(c.x, c.y - s[7] / 2, b + 2, s[7])}; });
                 m.through("Key", ks);
             }
-            m.round("Rim", 1, [&](Vector3 p) { return round(p, 0, 0, 2 * R) && (same(p.y, 0) || same(p.y, T)); }, true);
+            m.round("Rim", 1, [&](Vector3 p) { return round(p, 0, 0, 2 * R) && (same(p.y, 0) || same(p.y, T)); }, true, false);
             m.round("Bolt rims", 0.6f, [&](Vector3 p) { return same(p.y, T) && std::fabs(std::hypot(p.x, p.z) - at) < s[5] / 2 + 0.01f && std::hypot(p.x, p.z) < R - 1.01f && std::hypot(p.x, p.z) > r + 0.01f && std::hypot(p.x, p.z) != at; }, true);
             m.round("Hub top", 0.8f, [&](Vector3 p) { return same(p.y, H) && round(p, 0, 0, 2 * r); });
             return m;
@@ -465,7 +467,9 @@ int checkEdits() {
     std::mt19937 dice(11);
     const bool all = std::getenv("PCAD_EDITS") != nullptr;  // many more, and every one that goes wrong is told
     const int tries = all ? std::atoi(std::getenv("PCAD_EDITS")) : 12;
+    const char* one = std::getenv("PCAD_PART");
     for (const Part& part : parts()) {
+        if (one && std::string(one) != part.name) continue;
         int bad = 0;
         std::string first;
         for (int n = 0; n < tries; n++) {

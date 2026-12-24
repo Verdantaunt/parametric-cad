@@ -711,7 +711,9 @@ struct Document {
 // Keep the list of components in step with the features: inserted designs are on it, deleted ones are not.
 void syncComponents(Document& doc);
 // Move sketches that sit on an extrude's end face to where that face is now.
+// (Those that know their face by name are moved while the part is built, see buildModel.)
 void updateAttachedPlanes(Document& doc);
+void attachPlane(const Document& doc, Feature& sketch);
 // If (point, normal) is an end face of an extrude, return that extrude's id (and which end).
 // owner: the feature known to have made that face (-1 = not known): only that one will do.
 int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, int owner = -1);
