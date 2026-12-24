@@ -1249,6 +1249,7 @@ private:
     Vector3                m_facePointCentre{0, 0, 0};
     void                   updateFacePoints();
     bool                   roundWall(Vector3& on);
+    bool                   roundEnd(Vector3& on);
     void                   repickJoint(Feature& f);
     bool                   jointPick(EdgeRef& face, JointSnap& snap, int& body) const;
     std::string            addJointFace(Feature& f, EdgeRef face, JointSnap snap, int body, bool* swapped = nullptr) const;

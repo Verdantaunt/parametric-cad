@@ -3801,7 +3801,7 @@ void App::drawTooltip() {
         m_tipIdLast = m_tipId;
     }
     const bool ofMenu = m_tipId >= kMenuTip;
-    if (m_menuOpen >= 0 && !ofMenu) return;  // it would cover the open menu
+    if ((m_menuOpen >= 0 && !ofMenu) || m_cmdOpen) return;  // it would cover the open menu, or the search box
     // the ribbon's come later and under the whole ribbon: they must not hide the buttons beside the mouse
     const bool ofRibbon = !m_home && !ofMenu && m_tipRect.y >= kAppBarH && m_tipRect.y + m_tipRect.height <= kToolbarH + 1;
     if (m_tipId < 0 || GetTime() - m_tipStart < (ofRibbon ? 1.0 : 0.45)) return;
