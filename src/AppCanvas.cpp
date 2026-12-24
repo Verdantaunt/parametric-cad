@@ -365,9 +365,11 @@ std::string App::selectionInfo() const {
 void App::drawSelectionInfo() const {
     std::string s = selectionInfo();
     if (s.empty()) return;
-    const float y = (float)ui::screenH() - kStatusH - 24;
+    float y = (float)ui::screenH() - kStatusH - 24;
     const bool under = panelVisible() && m_dialogRect.y + m_dialogRect.height > y;  // a tall dialog stands there: beside it
-    text(s, (under ? m_dialogRect.x : ui::screenW()) - textWidth(s, 13) - 14, y, 13, col::text);
+    const float x = (under ? m_dialogRect.x : ui::screenW()) - textWidth(s, 13) - 14;
+    if (x < m_navRect.x + m_navRect.width + 8) y = m_navRect.y - 22;  // no room beside the view toolbar
+    text(s, x, y, 13, col::text);
 }
 
 // ---------------------------------------------------------------------------
@@ -380,13 +382,18 @@ void App::drawSketchMarks(const Feature& sk) const {
         float step = 1000;
         for (float s : {1.0f, 2.0f, 5.0f, 10.0f, 25.0f, 50.0f, 100.0f, 250.0f, 500.0f})
             if (s / pixelSize() > 55) { step = s; break; }
-        for (int i = -40; i <= 40; i++) {
-            float v = i * step;
-            if (!i || std::fabs(v) > 200) continue;  // as far as the grid goes
-            Vector2 x = at({v, 0}), y = at({0, v});
-            text(fmt(v), x.x + 3, x.y + 3, 11, {225, 130, 120, 255});
-            text(fmt(v), y.x + 4, y.y - 14, 11, theme.dark ? Color{140, 205, 130, 255} : Color{50, 130, 60, 255});
-        }
+        for (int axis = 0; axis < 2; axis++)
+            for (int side : {-1, 1}) {
+                Vector2 last = at({0, 0});
+                for (int i = 1; i * step <= 200; i++) {  // as far as the grid goes
+                    const float v = side * i * step;
+                    const Vector2 p = at(axis ? Vector2{0, v} : Vector2{v, 0});
+                    if (Vector2Distance(p, last) < 34) continue;  // far away the numbers would stand on each other
+                    last = p;
+                    if (axis) text(fmt(v), p.x + 4, p.y - 14, 11, theme.dark ? Color{140, 205, 130, 255} : Color{50, 130, 60, 255});
+                    else text(fmt(v), p.x + 3, p.y + 3, 11, theme.dark ? Color{235, 140, 130, 255} : Color{190, 70, 60, 255});
+                }
+            }
     }
     if (!m_showPoints) return;
     size_t drawn = 0;

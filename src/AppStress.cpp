@@ -52,7 +52,7 @@ std::string num(float v, int digits) {
     return b;
 }
 Color verdictColor(float safety) {
-    return safety >= 2 ? Color{60, 180, 90, 255} : safety >= 1 ? Color{236, 140, 40, 255} : Color{225, 60, 50, 255};
+    return safety >= 2 ? col::ok : safety >= 1 ? col::tooltipWarn : col::error;
 }
 bool has(const std::vector<int>& list, int v) { return std::find(list.begin(), list.end(), v) != list.end(); }
 
@@ -626,7 +626,7 @@ void App::drawStressPanel() {
     bool plastic = fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].layer > 0;
     for (const StressPart& p : st.more) plastic |= fea::materials()[p.material].layer > 0;
     int jointRows = solved && kind == 0 ? std::min<int>(3, (int)R.joints.size()) : 0;
-    float rest = 38 + 30 + 30 + 32 + (partList ? 30 : 0) + (jointRows ? 22 * jointRows + 6 : 0) + (plastic ? 32 : 0) + 34 + (kind == 4 ? 32 : kind == 3 ? 62 : 0) + (kind == 1 ? -30 : 0) +
+    float rest = 40 + 30 + 30 + 32 + (partList ? 30 : 0) + (jointRows ? 22 * jointRows + 6 : 0) + (plastic ? 32 : 0) + 34 + (kind == 4 ? 32 : kind == 3 ? 62 : 0) + (kind == 1 ? -30 : 0) +
                        (!solved ? 0 : kind == 0 ? 250 : kind == 1 ? 92 + 24 * (int)m_modes.modes.size() : kind == 2 ? 142 : kind == 3 ? 214 : 150);  // all but the rows of the lists
     int rows = (int)std::max<size_t>(1, st.holds.size()) + (kind == 1 ? 0 : (int)std::max<size_t>(1, st.loads.size()));
     if (many) rows += 1 + (int)st.more.size();
@@ -641,8 +641,12 @@ void App::drawStressPanel() {
     }
     const float room = ui::screenH() - kStatusH - 8 - y;
     while (jointRows && rest + std::min(rows, 3) * rowH + 18 > room) { jointRows--; rest -= jointRows ? 22 : 28; }  // (they are in the report too)
-    const int fit = std::clamp((int)((room - rest - (rows * rowH > room - rest ? 18 : 0)) / rowH), 2, rows);
-    const Rectangle r = {x, y, w, rest + fit * rowH + (fit < rows ? 18 : 0)};
+    int fit = std::clamp((int)((room - rest - (rows * rowH > room - rest ? 18 : 0)) / rowH), std::min(2, rows), rows);
+    // even two rows don't fit: then all of the panel scrolls, under its top line
+    const bool low = rest + fit * rowH + (fit < rows ? 18 : 0) > room;
+    if (low) fit = rows;
+    const float all = rest + fit * rowH + (fit < rows ? 18 : 0), over = low ? all - room : 0;
+    const Rectangle r = {x, y, w, all - over};
     m_stressRect = r;
     DrawRectangleRec(r, col::overlay);
     DrawRectangleRec({x, y, w, 34}, col::title);
@@ -652,12 +656,14 @@ void App::drawStressPanel() {
     if (CheckCollisionPointRec(mp, r)) {
         m_mouseUsed = true;
         float wheel = GetMouseWheelMove();
-        if (wheel != 0) m_stressScroll -= wheel > 0 ? 1 : -1;
+        if (low) m_stressShift -= wheel * 44;
+        else if (wheel != 0) m_stressScroll -= wheel > 0 ? 1 : -1;
     }
     m_stressScroll = std::clamp(m_stressScroll, 0, rows - fit);
+    m_stressShift = std::clamp(m_stressShift, 0.0f, over);
     const bool edit = m_mode == Mode::Model && !m_build.empty;  // not while a feature's own dialog is open
     auto tip = [&](int id, Rectangle a, const char* title, const char* body) {
-        if (CheckCollisionPointRec(mp, a)) setTip(id, a, title, body);
+        if (CheckCollisionPointRec(GetMousePosition(), a)) setTip(id, a, title, body);
     };
 
     {
@@ -686,7 +692,16 @@ void App::drawStressPanel() {
     tip(1900, rep, "Report", about[kind]);
 
     const float lx = x + 10;
-    float ly = y + 38;
+    float ly = y + 40 - m_stressShift;
+    struct Clip {  // over also when the panel is left early
+        App& app;
+        ~Clip() { app.unclipPanel(); }
+    } clip{*this};
+    if (low) {
+        const float space = r.height - 36, h = space * space / (space + over);
+        DrawRectangleRec({x + w - 4, y + 35 + (space - h) * m_stressShift / over, 3, h}, col::faint);
+        clipPanel({x + 1, y + 35, w - 5, space});
+    }
     // Changes wait until the rows are drawn: they may take a row away
     StressStudy next = st;
     bool changed = false;
@@ -1246,6 +1261,7 @@ void App::drawStressPanel() {
         ly += 34;
         txt("Estimate from " + std::to_string(R.elements) + " cubes of " + study::num3(R.h) + " mm. Aim for a safety factor of 2 or more.", lx, ly, 13, col::subtle);
     }
+    unclipPanel();
     drawStressLabels();
 }
 

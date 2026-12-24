@@ -1050,7 +1050,18 @@ void App::drawRenderPanel() {
         std::string p = std::to_string(std::min(m_renderPasses, target)) + " / " + std::to_string(target) + " passes";
         text(p, r.x + r.width - 12 - textWidth(p, 12), r.y + 6, 12, col::subtle);
     }
-    float x = r.x + 12, w = r.width - 24, y = r.y + 34;
+    // in a low window the settings scroll under the title
+    const Rectangle in = {r.x + 1, r.y + 26, r.width - 1, r.height - 26};
+    const float over = std::max(0.0f, m_renderTall - in.height);
+    if (CheckCollisionPointRec(GetMousePosition(), in)) m_renderShift -= GetMouseWheelMove() * 44;
+    m_renderShift = std::clamp(m_renderShift, 0.0f, over);
+    if (over > 0) {
+        const float h = in.height * in.height / m_renderTall;
+        DrawRectangleRec({r.x + r.width - 4, in.y + (in.height - h) * m_renderShift / over, 3, h}, col::faint);
+        clipPanel({in.x, in.y, in.width - 5, in.height});
+    }
+    const float top = in.y + 8 - m_renderShift;
+    float x = r.x + 12, w = r.width - 24, y = top;
     RenderScene& s = m_doc.render;
     Vector2 mouse = GetMousePosition();
     auto line = [&]() { DrawLine((int)r.x + 1, (int)y - 4, (int)(r.x + r.width - 1), (int)y - 4, col::ribbonLine); };
@@ -1168,5 +1179,7 @@ void App::drawRenderPanel() {
     choice("Quality", {"Draft", "Good", "Best"}, s.quality);
     if (button({x, y, w, 30}, "Render PNG...  (R)", false, !m_build.empty)) exportRender();
     y += 38;
+    m_renderTall = y - top + 8;
+    unclipPanel();
     if (CheckCollisionPointRec(mouse, r) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_mouseUsed = true;
 }

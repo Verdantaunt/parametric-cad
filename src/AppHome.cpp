@@ -1280,7 +1280,9 @@ void App::drawModelPages(Rectangle r) {
                 if (last) {  // the empty place at the end: a new project
                     if (h) DrawRectangleRec(c, col::hover);
                     dashedBox(c, h ? col::accent : quiet());
-                    icon(Icon::NewProject, {c.x + cw / 2 - (alone ? 15 : 22), c.y + c.height / 2 - (alone ? 15 : 22), alone ? 30.0f : 44.0f, alone ? 30.0f : 44.0f}, col::text);
+                    const float is = alone ? 30.0f : 44.0f, up = c.height > 90 ? 12.0f : 0.0f;
+                    icon(Icon::NewProject, {c.x + (cw - is) / 2, c.y + (c.height - is) / 2 - up, is, is}, col::text);
+                    if (up > 0) textCentered("New project", {c.x, c.y + (c.height + is) / 2 - 4, cw, 20}, 14, h ? col::text : quiet());
                     if (h) setTip(1532, c, "New project", nullptr);
                     if (clicked(c)) later([this] { newProject(); });
                 } else if (visible(y, ch)) {
@@ -1503,7 +1505,7 @@ void App::drawMessage() {
     // in the middle of the free part of the view: between the browser and an open dialog or the view cube
     const float y = m_home ? ui::screenH() - kBottomH - 62 : kToolbarH + 14.0f;
     float left = m_home ? kNavW : (float)kPanelLeft, right = ui::screenW();
-    if (!m_home && !m_drawingWs && !m_renderWs) right = panelVisible() && m_dialogBesideCube ? m_dialogRect.x : cubeRect().x;
+    if (!m_home && !m_drawingWs && !m_renderWs) right = cubeRect().x;
     const float cx = left + (right - left) / 2, room = std::max(200.0f, right - left - 24);
     if (m_messageDone) {
         float a = textWidth("Saved", 16, Weight::Bold), w = 50 + a + 12 + textWidth(m_message, 16) + 16;

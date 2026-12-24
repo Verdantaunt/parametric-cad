@@ -558,6 +558,8 @@ private:
     Rectangle viewBar(float w, const char* title);       // a floating bar over the view toolbar; more of them stack
     float viewMiddle(float y, float w) const;            // left edge of something `w` wide in the middle of the free view at height y
     void endPanelScroll();
+    void clipPanel(Rectangle in);                        // only draws, and only feels the mouse, inside: for a panel that scrolls
+    void unclipPanel();
     int  dropAt(const char* name, Rectangle r, const std::vector<std::string>& options, int value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
     bool panelButton(const char* label, const char* why = "");  // why: the reason it is grey
@@ -991,6 +993,7 @@ private:
     float           m_stressSpotWide = 5;    // ... this wide, mm
     int             m_stressMostOf = 0;      // "Can take": of which load, and the text worked out for it
     std::string     m_stressMost, m_stressMostKey;
+    float           m_stressShift = 0;       // how far the whole panel is scrolled in a low window
     int             m_stressScroll = 0;      // first row of the list shown
     Rectangle       m_stressRect{};          // the panel, kept out of the 3D view's clicks
     int             m_stressHover = -1;      // triangle of m_build under the mouse while picking
@@ -1365,6 +1368,7 @@ private:
     void            applyMaterial(int m);
     void            drawRenderWorkspace();
     void            drawRenderPanel();
+    float           m_renderShift = 0, m_renderTall = 0;  // how far its settings are scrolled, and how high they are
 
     // SHEET METAL tab (AppSheet.cpp): sheet from a sketch, flanges, bends, unfold, flat DXF
     struct SheetPickEdge { int owner = 0, seg = 0; Vector3 a{}, b{}; };

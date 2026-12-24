@@ -1664,9 +1664,9 @@ bool App::drawHoleDialog(Feature* f) {
         const float xr = m_panelX + m_panelW;
         const bool has = f->holeScrew >= 0;
         const int now = has ? f->holeScrew + 1 : 0;
-        const int next = dropAt("Screw", {xr - 196, y, has ? 80.0f : 196.0f, 24}, names, now);
+        const int next = dropAt("Screw", {xr - kFieldW, y, has ? 56.0f : (float)kFieldW, 24}, names, now);
         const int fitNow = f->holeKind >= 3 ? f->holeKind - 2 : 0;  // free fit, heat insert, tap, threaded
-        const int fit = has ? dropAt("Fit", {xr - 110, y, 110, 24}, {"Free fit", "Heat insert", "Tap", "Threaded"}, fitNow) : 0;
+        const int fit = has ? dropAt("Fit", {xr - 90, y, 90, 24}, {"Free fit", "Heat insert", "Tap", "Threaded"}, fitNow) : 0;
         if (has && fit == 1 && fitNow != 1 && !screwHasInsert(f->holeScrew)) message("Heat inserts go up to M8 here");
         if (next != now || (has && fit != fitNow)) {
             if (next == 0) {

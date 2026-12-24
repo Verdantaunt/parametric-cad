@@ -270,19 +270,29 @@ void App::beginPanel(float x, float y, float w, const char* title, const std::st
     if (m_dialogOver <= 0) return;
     // too tall for the window: the rows between the title and the buttons scroll
     const Rectangle in = {r.x + 1, r.y + 26, r.width - 2, r.height - 26 - 46};
-    m_panelClipped = true;
-    if (!CheckCollisionPointRec(GetMousePosition(), in) && GetMousePosition().x > -50000) { ui::hideMouse(true); m_panelMouseOff = true; }
-    BeginScissorMode((int)(in.x * ui::scale()), (int)(in.y * ui::scale()), (int)(in.width * ui::scale()), (int)(in.height * ui::scale()));
+    clipPanel(in);
     m_panelY -= m_dialogScroll;
 }
 
-// The rows of a scrolling dialog are done: the buttons stand still at the bottom.
-void App::endPanelScroll() {
+void App::clipPanel(Rectangle in) {
+    m_panelClipped = true;
+    const bool dragging = IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !IsMouseButtonPressed(MOUSE_BUTTON_LEFT);  // a slider follows the mouse outside too
+    if (!dragging && !CheckCollisionPointRec(GetMousePosition(), in) && GetMousePosition().x > -50000) { ui::hideMouse(true); m_panelMouseOff = true; }
+    BeginScissorMode((int)(in.x * ui::scale()), (int)(in.y * ui::scale()), (int)(in.width * ui::scale()), (int)(in.height * ui::scale()));
+}
+
+void App::unclipPanel() {
     if (!m_panelClipped) return;
     m_panelClipped = false;
     EndScissorMode();
     if (m_panelMouseOff) ui::hideMouse(false);
     m_panelMouseOff = false;
+}
+
+// The rows of a scrolling dialog are done: the buttons stand still at the bottom.
+void App::endPanelScroll() {
+    if (!m_panelClipped) return;
+    unclipPanel();
     const Rectangle r = m_dialogRect;
     const float room = r.height - 26 - 46, all = room + m_dialogOver, h = room * room / all;
     DrawRectangleRec({r.x + r.width - 5, r.y + 26 + (room - h) * m_dialogScroll / m_dialogOver, 3, h}, col::faint);
@@ -1483,6 +1493,7 @@ void App::drawMassPanel() {
 float App::viewMiddle(float y, float w) const {
     float right = ui::screenW(), x = kViewLeft + (right - kViewLeft - w) / 2;
     if (panelVisible() && m_dialogRect.y + m_dialogRect.height > y) right = m_dialogRect.x;
+    if (m_stressOpen && m_stressRect.y + m_stressRect.height > y) right = std::min(right, m_stressRect.x);
     return std::round(std::max(kViewLeft + 4.0f, std::min(x, right - 6 - w)));
 }
 
@@ -1623,8 +1634,8 @@ void App::drawMotionStudyPanel() {
         if (std::fabs(m_studySpeed - speeds[k]) < 1e-3f) sp = k;
     if (button({bx + 306, by, 22, 24}, "-", false, sp > 0)) m_studySpeed = speeds[std::max(0, sp - 1)];
     std::string spText = sp == 0 ? "1/4x" : sp == 1 ? "1/2x" : sp == 2 ? "1x" : "2x";
-    uiDrawText(spText.c_str(), (int)(bx + 334), (int)by + 4, 15, kText);
-    if (button({bx + 380, by, 22, 24}, "+", false, sp < 3)) m_studySpeed = speeds[std::min(3, sp + 1)];
+    textCentered(spText, {bx + 328, by, 40, 24}, 14, kText);
+    if (button({bx + 368, by, 22, 24}, "+", false, sp < 3)) m_studySpeed = speeds[std::min(3, sp + 1)];
     // one row per joint
     float ry = by + 34;
     if (joints.empty()) uiDrawText("No moving joints: set Motion on a joint (Turn, Slide, Hinge).", (int)x + 10, (int)ry + 6, 15, kSubtle);
