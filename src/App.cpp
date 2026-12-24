@@ -1592,7 +1592,7 @@ void App::enterModel() {
     }
     m_sketchImport.clear();
     m_mode = Mode::Model;
-    m_autoOp = -1;
+    m_autoOp = m_throughOp = -1;
     m_firstTool = SketchTool::Rect;
     m_sketchId = m_featureId = -1;
     m_selectedShape = -1;

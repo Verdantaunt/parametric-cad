@@ -278,6 +278,10 @@ void App::panelExtent(Feature* f) {
     const int was = f->extent == 1 ? 2 : f->extent == 2 ? 1 : 0;
     if (const int now = panelDrop("Extent", {kExtents[0], kExtents[1], kExtents[2]}, was); now != was) {
         f->extent = order[now];
+        if (std::exchange(m_throughOp, -1) == f->id) {
+            m_autoOp = f->id;
+            if (!f->exprs.count("distance")) f->distance = m_throughWas;
+        }
         m_pickOneFace = f->extent == 2;
         if (f->extent == 2) {
             f->symmetric = false;
@@ -286,6 +290,8 @@ void App::panelExtent(Feature* f) {
         } else f->edges.clear();
         if (f->extent == 1 && m_autoOp == f->id && !m_build.bodyIds.empty() && m_doc.indexOf(f->id) > 1) {  // through everything: a hole, until something else is picked
             m_autoOp = -1;
+            m_throughOp  = f->id;
+            m_throughWas = f->distance;
             if (f->body > maxBody(f->id)) f->body = std::min(maxBody(f->id), currentBody());
             const Feature* sk = m_doc.find(f->sketchId);
             if (maxBody(f->id) > 0) f->cut = true;

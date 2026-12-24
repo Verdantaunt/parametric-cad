@@ -509,6 +509,11 @@ private:
     void    faceUnderExtrude(); // which one the mouse is on
     float   edgeRoom(const Feature& f);  // the biggest fillet or chamfer there is room for (0 = not known)
     int              m_autoOp = -1;          // the feature whose operation still follows the part (-1 = chosen by hand)
+    int              m_throughOp = -1;       // the extrude that was made a cut by "Through all": another extent lets it follow the part again
+    float            m_throughWas = 0;       // its distance before that
+    bool             cutsNothing(const Feature& f);  // the open step is a cut that meets no part
+    int              m_idleCutBuild = -1;    // m_buildCount that was asked at, and the answer
+    bool             m_idleCut = false;
     SketchTool       m_firstTool = SketchTool::Rect;
     std::vector<int> m_bodyClip;             // bodies copied with Ctrl+C
     int              m_pullBuild = -1;       // the build that m_edgeBuild was copied from, for faceUnderExtrude()

@@ -55,6 +55,23 @@ void App::chooseOperation() {
     f.body = m.body ? m.body : alone.body;
 }
 
+bool App::cutsNothing(const Feature& f) {
+    if (m_idleCutBuild == m_buildCount) return m_idleCut;
+    m_idleCutBuild = m_buildCount;
+    m_idleCut = false;
+    const int at = m_doc.indexOf(f.id);
+    if (at < 0 || (at < (int)m_build.errors.size() && !m_build.errors[at].empty()) || (f.extent == 2 && f.edges.empty())) return false;
+    auto total = [](const BuildResult& r) {
+        double v = 0;
+        for (const BodyStats& b : bodyStats(r)) v += b.volume;
+        return v;
+    };
+    const double before = total(buildModelBefore(m_doc, f.id, m_buildMemory.get()));
+    if (at + 1 != (int)m_doc.features.size() && m_builtUpTo < 0) return false;  // later steps change it as well
+    m_idleCut = before > 0 && std::fabs(before - total(m_build)) < 1e-3;
+    return m_idleCut;
+}
+
 std::string App::operationName(const Feature& f) const {
     if (f.cut || f.type == FeatureType::Hole) return "cut";
     for (int i = 0; i < m_doc.indexOf(f.id); i++) {  // something is in that body before it?
