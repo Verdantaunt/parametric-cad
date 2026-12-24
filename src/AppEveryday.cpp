@@ -149,6 +149,8 @@ void App::tellUndone(const char* what, const Document& older, const Document& ne
     Document a = older, b = newer;  // without the big things: they are slow to write out, and never the change itself
     for (Document* d : {&a, &b})
         for (Feature& f : d->features) { f.canvasData.clear(); f.meshVerts.clear(); f.meshTris.clear(); f.meshFaces.clear(); f.meshSurfaces.clear(); }
+    for (Document* d : {&a, &b})
+        for (int i = 0; i < d->sheetCount(); i++) for (DrawingPicture& p : d->sheet(i).pictures) p.data.clear();
     message(what + describeChange(a, b));
 }
 

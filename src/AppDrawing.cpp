@@ -5,6 +5,7 @@
 #include "App.h"
 #include "Drawing.h"
 #include "FileDialog.h"
+#include "Library.h"
 #include "Ui.h"
 
 #include "raymath.h"
@@ -29,7 +30,7 @@ public:
     float   zoom = 1;  // pixels per mm
     std::map<uint64_t, Texture2D>* pictures = nullptr;  // where shaded views are kept
     std::set<uint64_t> used;
-    void image(const dwg::Shade& s, Rectangle r) override {
+    void image(const dwg::Shade& s, Rectangle r, Rectangle part) override {
         if (!pictures) return;
         Texture2D& t = (*pictures)[s.id];
         if (!t.id) {
@@ -40,7 +41,7 @@ public:
         }
         used.insert(s.id);
         Vector2 p = S({r.x, r.y});
-        DrawTexturePro(t, {0, 0, (float)s.w, (float)s.h}, {p.x, p.y, r.width * zoom, r.height * zoom}, {0, 0}, 0, WHITE);
+        DrawTexturePro(t, {part.x * s.w, part.y * s.h, part.width * s.w, part.height * s.h}, {p.x, p.y, r.width * zoom, r.height * zoom}, {0, 0}, 0, WHITE);
     }
     Vector2 S(Vector2 p) const { return {origin.x + p.x * zoom, origin.y + p.y * zoom}; }
 
@@ -73,6 +74,13 @@ float distToSeg(Vector2 p, Vector2 a, Vector2 b) {
     float l2 = Vector2DotProduct(ab, ab);
     float t = l2 > 0 ? std::clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / l2, 0.0f, 1.0f) : 0;
     return Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t)));
+}
+
+// An edge of a view: in two pieces when a break lies across it
+float distToEdge(const dwg::Layout& l, int view, Vector2 p, const std::pair<Vector2, Vector2>& e) {
+    float d = 1e30f;
+    for (const auto& s : l.trim(view, {e.first, e.second})) for (size_t i = 0; i + 1 < s.size(); i++) d = std::min(d, distToSeg(p, s[i], s[i + 1]));
+    return d;
 }
 
 std::string stem(const std::string& path) {
@@ -223,6 +231,13 @@ std::string App::drawingHint() const {
     case kDwgSurface: return placing ? "Click where the sign goes." : "Surface texture: click the edge of the face. Esc: back to Select.";
     case kDwgFrame: return placing ? "Click where the frame goes." : "Feature control frame: click what it is about. Esc: back to Select.";
     case kDwgDatum: return placing ? "Click where the letter goes." : "Datum: click the edge to measure from. Esc: back to Select.";
+    case kDwgBreak: return m_dwgStep == 0 ? "Break view: click where the part to leave out begins, in a flat view. Esc: back to Select." : "Click where it ends. Move sideways to make the view shorter, up or down to make it lower.";
+    case kDwgLine: return m_dwgStep == 0 ? "Line: click where it starts, on a view or on the sheet. Esc: back to Select." : "Click the next point. Click the first one to close it. Enter or Esc: done. Alt: no snapping.";
+    case kDwgRect: return m_dwgStep == 0 ? "Rectangle: click the first corner. Esc: back to Select." : "Click the opposite corner. Alt: no snapping.";
+    case kDwgCircle: return m_dwgStep == 0 ? "Circle: click the middle. Esc: back to Select." : "Click how big it is. Alt: no snapping.";
+    case kDwgArc: return m_dwgStep == 0 ? "Arc: click where it starts. Esc: back to Select." : m_dwgDraw.pts.size() < 2 ? "Click where it ends." : "Move the mouse to bend it, click when it is right.";
+    case kDwgGap: return "Dimension break: click a dimension or a leader, and its lines break where others cross them. Click it again to undo that. Esc: back to Select.";
+    case kDwgPicture: return "Click where the picture goes. Esc: cancel.";
     }
     return "Click anything to change it, drag to move it, right-click for more.  V base view, D dimension, C section, T leader, F fit  |  Wheel zoom, right drag pan";
 }
@@ -259,6 +274,8 @@ void App::setDwgTool(int tool) {
 }
 
 void App::dwgCancel() {
+    if (dwgDraws() && m_dwgStep == 1 && m_dwgTool == kDwgLine && m_dwgDraw.pts.size() > 1) { dwgDrawDone(); return; }  // the lines so far stay
+    m_dwgDraw = {};
     if (m_dwgStep == 2 && !dwgMeasures() && m_dwgTool != kDwgSelect) {  // it was already on the sheet: take it off again
         m_doc.drawing = m_dwgBefore;
         if (!m_undo.empty()) m_undo.pop_back();
@@ -421,6 +438,9 @@ void App::dwgDelete() {
     case P::Symbol: if (i >= 0 && i < (int)sh.symbols.size()) sh.symbols.erase(sh.symbols.begin() + i); break;
     case P::Holes: sh.holeView = -1; break;
     case P::Revs: sh.revisions.clear(); break;
+    case P::Break: if (i >= 0 && i < (int)sh.breaks.size()) sh.breaks.erase(sh.breaks.begin() + i); break;
+    case P::Shape: if (i >= 0 && i < (int)sh.shapes.size()) sh.shapes.erase(sh.shapes.begin() + i); break;
+    case P::Picture: if (i >= 0 && i < (int)sh.pictures.size()) sh.pictures.erase(sh.pictures.begin() + i); break;
     case P::Balloon: {  // every balloon of this item, and no automatic one instead
         for (const dwg::PartItem& it : dwg::partItems(m_doc, m_dwgModel.bodies)) {
             if (it.bodies[0] != i) continue;
@@ -441,11 +461,13 @@ void App::drawingKeys() {
     if (IsKeyPressed(KEY_ESCAPE)) {
         if (m_dwgStep > 0) {
             dwgCancel();
-            if (m_dwgTool == kDwgBase || m_dwgTool == kDwgProjected) setDwgTool(kDwgSelect);
+            if (m_dwgTool == kDwgBase || m_dwgTool == kDwgProjected || m_dwgTool == kDwgPicture) setDwgTool(kDwgSelect);
         } else if (m_dwgTool != kDwgSelect) setDwgTool(kDwgSelect);
         else m_dwgSel = {};
     }
     if ((IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && m_dwgTool == kDwgProjected) { dwgCancel(); setDwgTool(kDwgSelect); }
+    if ((IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && m_dwgTool == kDwgLine && m_dwgStep == 1) dwgCancel();
+    if (IsKeyPressed(KEY_L)) setDwgTool(kDwgLine);
     if (IsKeyPressed(KEY_S)) setDwgTool(kDwgSelect);
     if (IsKeyPressed(KEY_F)) m_dwgZoom = 0;
     if (!m_build.empty) {
@@ -457,6 +479,7 @@ void App::drawingKeys() {
         if (IsKeyPressed(KEY_V)) setDwgTool(kDwgBase);
         if (IsKeyPressed(KEY_J)) setDwgTool(kDwgProjected);
         if (IsKeyPressed(KEY_O)) setDwgTool(kDwgOrdinate);
+        if (IsKeyPressed(KEY_K)) setDwgTool(kDwgBreak);
         if (IsKeyPressed(KEY_H)) dwgHoleTable();
         if (IsKeyPressed(KEY_R) && dwgNeedsTurnable().ok) dwgTurn();
         if (IsKeyPressed(KEY_P)) {
@@ -540,6 +563,47 @@ void App::dwgDragTo(const dwg::Scene& sc, Vector2 ms) {
     }
     case P::Note: if (i < (int)sh.notes.size()) sh.notes[i].pos = to; break;
     case P::Symbol: if (i < (int)sh.symbols.size()) sh.symbols[i].pos = to; break;
+    case P::Break: {
+        if (i >= (int)sh.breaks.size() || m_dwgHandle < 0) break;
+        DrawingBreak& b = sh.breaks[i];
+        if (b.view >= (int)m_dwgModel.views.size() || !l.has(b.view)) break;
+        const dwg::ViewGeom& g = m_dwgModel.views[b.view];
+        auto along = [&](Vector2& p) -> float& { return b.level ? p.y : p.x; };
+        const bool aFirst = along(b.a) <= along(b.b);
+        float &from = along(aFirst ? b.a : b.b), &end = along(aFirst ? b.b : b.a);
+        const float lo = b.level ? g.lo.y : g.lo.x, hi = b.level ? g.hi.y : g.hi.x, least = (hi - lo) * 0.02f;
+        const float step = dwgStepSize(l, b.view), v = std::round((m_dwgDragFrom.x + (b.level ? -delta.y : delta.x) / m_dwgDragK) / step) * step;
+        if (m_dwgHandle == 0) from = std::clamp(v, lo + least, std::max(lo + least, end - least));
+        else end = std::clamp(v, std::min(from + least, hi - least), hi - least);
+        break;
+    }
+    case P::Shape: {
+        if (i >= (int)sh.shapes.size() || m_dwgDragPts.empty()) break;
+        DrawingShape& s = sh.shapes[i];
+        const float step = dwgStepSize(l, s.view);
+        Vector2 d = s.view < 0 ? delta : Vector2{delta.x / m_dwgDragK, -delta.y / m_dwgDragK};
+        if (!(IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT))) d = {std::round(d.x / step) * step, std::round(d.y / step) * step};
+        std::vector<Vector2> p = m_dwgDragPts;
+        const int h = m_dwgHandle;
+        if (h < 0 || (s.kind == 2 && h == 0)) for (Vector2& q : p) q = Vector2Add(q, d);
+        else if (s.kind == 1 && h >= 2) { (h == 2 ? p[0].x : p[1].x) += d.x; (h == 2 ? p[1].y : p[0].y) += d.y; }
+        else if (h < (int)p.size()) p[h] = Vector2Add(p[h], d);
+        const float small = 0.01f;
+        if (s.kind == 1 && (std::fabs(p[0].x - p[1].x) < small || std::fabs(p[0].y - p[1].y) < small)) break;
+        if (s.kind != 1 && Vector2Distance(p[0], p[1]) < small) break;
+        s.pts = p;
+        break;
+    }
+    case P::Picture: {
+        if (i >= (int)sh.pictures.size()) break;
+        DrawingPicture& p = sh.pictures[i];
+        if (m_dwgHandle < 0) { p.pos = to; break; }
+        const bool right = m_dwgHandle == 1 || m_dwgHandle == 2, low = m_dwgHandle >= 2;  // the corner across from it stays
+        const Vector2 still = {right ? p.pos.x : p.pos.x + p.width, low ? p.pos.y : p.pos.y + p.width * p.ratio};
+        p.width = std::clamp(std::max(right ? ms.x - still.x : still.x - ms.x, (low ? ms.y - still.y : still.y - ms.y) / p.ratio), 3.0f, 1500.0f);
+        p.pos = {right ? still.x : still.x - p.width, low ? still.y : still.y - p.width * p.ratio};
+        break;
+    }
     case P::Holes:
         sh.holeMove = {std::clamp(to.x, 0.0f, std::max(0.0f, l.frame.width - sc.holeTable.box.width)), std::clamp(to.y, 0.0f, std::max(0.0f, l.frame.height - sc.holeTable.box.height))};
         break;
@@ -557,7 +621,10 @@ void App::dwgDragTo(const dwg::Scene& sc, Vector2 ms) {
 void App::dwgPlace(const dwg::Scene& sc, Vector2 ms) {
     DrawingSheet& sh = m_doc.drawing;
     const dwg::Layout& l = sc.l;
-    if (m_dwgTool >= kDwgSurface && !sh.symbols.empty()) {
+    if (m_dwgTool == kDwgPicture && !sh.pictures.empty()) {
+        DrawingPicture& p = sh.pictures.back();
+        p.pos = {ms.x - p.width / 2, ms.y - p.width * p.ratio / 2};
+    } else if (m_dwgTool >= kDwgSurface && m_dwgTool <= kDwgDatum && !sh.symbols.empty()) {
         DrawingSymbol& y = sh.symbols.back();
         y.pos = Vector2Subtract(ms, l.toSheet(y.view, y.at));
     } else if (m_dwgTool == kDwgBase && !sh.views.empty()) {
@@ -605,7 +672,8 @@ void App::drawingInput() {
     if (m_dwgDrag.kind == P::None && m_dwgStep == 0) dwg::remember(sh, m_dwgModel);
     {  // what was picked may be gone after an undo
         const int i = m_dwgSel.index, n = m_dwgSel.kind == P::Dim ? (int)sh.dims.size() : m_dwgSel.kind == P::Note ? (int)sh.notes.size() : m_dwgSel.kind == P::Mark ? (int)sh.marks.size()
-                : m_dwgSel.kind == P::Symbol ? (int)sh.symbols.size() : m_dwgSel.kind == P::View || m_dwgSel.kind == P::Cut ? dwg::FirstExtra + (int)sh.views.size() : m_dwgSel.kind == P::Revs ? (int)sh.revisions.size() : i + 1;
+                : m_dwgSel.kind == P::Symbol ? (int)sh.symbols.size() : m_dwgSel.kind == P::View || m_dwgSel.kind == P::Cut ? dwg::FirstExtra + (int)sh.views.size() : m_dwgSel.kind == P::Revs ? (int)sh.revisions.size()
+                : m_dwgSel.kind == P::Break ? (int)sh.breaks.size() : m_dwgSel.kind == P::Shape ? (int)sh.shapes.size() : m_dwgSel.kind == P::Picture ? (int)sh.pictures.size() : i + 1;
         if (i >= n) m_dwgSel = {};
     }
     Rectangle area = drawingArea();
@@ -670,7 +738,8 @@ void App::drawingInput() {
     m_dwgHoverBody = 0;
     const int t = m_dwgTool;
     if (inArea && !m_dwgPanning && m_dwgDrag.kind == P::None) {
-        if (t == kDwgSelect) {
+        m_dwgHandle = -1;
+        if (t == kDwgSelect || t == kDwgGap) {
             float best = 6 * pxMm;
             auto line = [&](Vector2 a, Vector2 b, P pick) {
                 float dd = distToSeg(ms, a, b);
@@ -683,6 +752,21 @@ void App::drawingInput() {
                         for (size_t i = 0; i + 1 < c.size(); i++) line(c[i], c[i + 1], pick);
                 for (const dwg::SheetText& w : s.texts) if (dwg::hitText(w, ms)) { best = 0; m_dwgHover = pick; }
             };
+            for (int k = 0; k < (int)sh.shapes.size(); k++)
+                for (const auto& c : dwg::shapeLines(sh.shapes[k], l))
+                    for (size_t i = 0; i + 1 < c.size(); i++) line(c[i], c[i + 1], {P::Shape, k, ""});
+            for (int v = 0; v < (int)views.size(); v++) {
+                if (!l.has(v) || !l.broken(v)) continue;
+                for (const dwg::Cutout& cut : l.cuts[v]) {
+                    const auto two = dwg::breakLines(l, v, cut);
+                    for (int side = 0; side < 2; side++)
+                        for (size_t i = 0; i + 1 < two[side].size(); i++) {
+                            const float before = best;
+                            line(two[side][i], two[side][i + 1], {P::Break, cut.index, ""});
+                            if (best < before) m_dwgHandle = side;
+                        }
+                }
+            }
             for (int k = 0; k < (int)sh.marks.size(); k++) if (l.has(sh.marks[k].view)) shape(dwg::markShape(sh.marks[k], l, views[sh.marks[k].view]), {P::Mark, k, ""});
             for (int k = 0; k < (int)sc.dims.size(); k++) {
                 const DrawingDim& d = sc.dims[k];
@@ -707,14 +791,33 @@ void App::drawingInput() {
             }
             if (m_dwgHover.kind == P::None && CheckCollisionPointRec(ms, sc.holeTable.box)) m_dwgHover = {P::Holes, 0, ""};
             if (m_dwgHover.kind == P::None && CheckCollisionPointRec(ms, sc.revTable.box)) m_dwgHover = {P::Revs, 0, ""};
+            for (int k = (int)sh.pictures.size() - 1; k >= 0 && m_dwgHover.kind == P::None; k--) {
+                const DrawingPicture& pic = sh.pictures[k];
+                if (CheckCollisionPointRec(ms, {pic.pos.x, pic.pos.y, pic.width, pic.width * pic.ratio})) m_dwgHover = {P::Picture, k, ""};
+            }
             if (m_dwgHover.kind == P::None) {
                 int v = viewUnder(any);
                 if (v >= 0) m_dwgHover = {P::View, v, ""};
             }
             if (m_dwgHover.kind == P::None && CheckCollisionPointRec(ms, l.titleBlock)) m_dwgHover = {P::Title, 0, ""};
+            if (m_dwgHover.kind != P::Break) m_dwgHandle = -1;
+            if (t == kDwgGap) { if (!dwgCanGap(m_dwgHover)) m_dwgHover = {}; }
+            else {  // the corners of what is picked come first
+                const std::vector<Vector2> corners = dwgHandles(l);
+                for (int k = 0; k < (int)corners.size(); k++)
+                    if (Vector2Distance(ms, corners[k]) < 7 * pxMm) { m_dwgHover = m_dwgSel; m_dwgHandle = k; }
+            }
+        } else if (dwgDraws()) {
+            dwgDrawPoint(sc, ms);
+        } else if (t == kDwgBreak) {
+            m_dwgSnapView = m_dwgStep == 1 ? m_dwgDimView : viewUnder([&](int v) { return dwg::canBreak(sh, v); });
+            if (m_dwgSnapView >= 0) {
+                m_dwgSnap = l.toView(m_dwgSnapView, ms);
+                if (m_dwgStep == 0) m_dwgHover = {P::View, m_dwgSnapView, ""};
+            }
         } else if (m_dwgStep < 2 || (t == kDwgDim && m_dwgHasEdge)) {
             // What this tool can use now: corners (also line ends and hole centres), edges, circles, round corners
-            const bool first = m_dwgStep == 0, placing = m_dwgStep == 2, symbol = t >= kDwgSurface;
+            const bool first = m_dwgStep == 0, placing = m_dwgStep == 2, symbol = t >= kDwgSurface && t <= kDwgDatum;
             const bool measures = dwgMeasures(), edgePair = t == kDwgAngle || t == kDwgExtend || (t == kDwgCentreLine && !first && m_dwgHasEdge);
             const bool corners = !placing && !edgePair && t != kDwgRadius && t != kDwgDiameter && t != kDwgCentreMark && t != kDwgPattern && t != kDwgBalloon && t != kDwgProjected && t != kDwgText;
             const bool edges = edgePair || placing || symbol || (first && (t == kDwgDim || t == kDwgLinear || t == kDwgAligned || t == kDwgCentreLine));
@@ -729,12 +832,15 @@ void App::drawingInput() {
                 const float k = l.viewScale(v);
                 if (corners)
                     for (Vector2 p : dwg::snapPoints(sh, views[v], v)) {
+                        if (l.gone(v, p)) continue;
                         float dd = Vector2Distance(ms, l.toSheet(v, p));
                         if (dd < best) { best = dd; m_dwgSnapOk = true; m_dwgSnap = p; m_dwgSnapView = v; }
                     }
                 if (m_dwgSnapOk) continue;
+                std::vector<dwg::Circle> rings = views[v].circles;
+                if (drawn) for (const dwg::Circle& c : dwg::shapeCircles(sh, v)) rings.push_back(c);
                 if (circles)
-                    for (const dwg::Circle& c : views[v].circles) {
+                    for (const dwg::Circle& c : rings) {
                         float dd = std::fabs(Vector2Distance(ms, l.toSheet(v, c.c)) - c.r * k);
                         if (dd < bestC) { bestC = dd; m_dwgCircleOk = true; m_dwgCircle = c; m_dwgSnapView = v; }
                     }
@@ -744,10 +850,12 @@ void App::drawingInput() {
                         float turn = std::atan2(rel.y, rel.x), mid = (a.a0 + a.a1) / 2, dd = std::fabs(Vector2Length(rel) - a.r) * k;
                         if (dd < bestC && std::fabs(std::remainder(turn - mid, 2 * PI)) < (a.a1 - a.a0) / 2) { bestC = dd; m_dwgCircleOk = false; m_dwgArcOk = true; m_dwgArc = a; m_dwgSnapView = v; }
                     }
+                std::vector<DwgEdge> straight = views[v].straight;
+                if (drawn) for (const DwgEdge& e : dwg::shapeEdges(sh, v)) straight.push_back(e);
                 if (edges && !m_dwgCircleOk && !m_dwgArcOk)
-                    for (const auto& e : views[v].straight) {
+                    for (const auto& e : straight) {
                         if (!first && Vector2Equals(e.first, m_dwgEdge1.first) && Vector2Equals(e.second, m_dwgEdge1.second)) continue;
-                        float dd = distToSeg(ms, l.toSheet(v, e.first), l.toSheet(v, e.second));
+                        float dd = distToEdge(l, v, ms, e);
                         if (dd < bestE) { bestE = dd; m_dwgEdgeOk = true; m_dwgEdge = e; m_dwgSnapView = v; }
                     }
             }
@@ -856,6 +964,15 @@ void App::drawingInput() {
         case P::Note: m_dwgDragFrom = sh.notes[i].pos; break;
         case P::Symbol: m_dwgDragFrom = sh.symbols[i].pos; break;
         case P::Holes: m_dwgDragFrom = sh.holeMove; break;
+        case P::Picture: m_dwgDragFrom = sh.pictures[i].pos; break;
+        case P::Shape: m_dwgDragPts = sh.shapes[i].pts; m_dwgDragK = sh.shapes[i].view < 0 ? 1 : l.viewScale(sh.shapes[i].view); break;
+        case P::Break: {
+            const DrawingBreak& b = sh.breaks[i];
+            const float p = b.level ? b.a.y : b.a.x, q = b.level ? b.b.y : b.b.x;
+            m_dwgDragFrom.x = m_dwgHandle == 1 ? std::max(p, q) : std::min(p, q);
+            m_dwgDragK = b.view < (int)views.size() ? l.viewScale(b.view) : 1;
+            break;
+        }
         case P::Table: case P::Row: m_dwgDragFrom = sh.partsMove; break;
         case P::Balloon:
             for (const dwg::Balloon& b : sc.balloons)
@@ -866,6 +983,13 @@ void App::drawingInput() {
         return;
     }
     if (dwgMeasures()) { dwgMeasureClick(sc); return; }
+    if (dwgDraws()) { dwgDrawClick(); return; }
+    if (t == kDwgBreak) { dwgBreakClick(sc); return; }
+    if (t == kDwgGap) {
+        if (m_dwgHover.kind == P::None) message("Click a dimension, or a text with an arrow");
+        else dwgToggleGaps(m_dwgHover);
+        return;
+    }
     if (t >= kDwgCentreLine && t <= kDwgExtend) { dwgMarkClick(sc); return; }
     auto add = [&] {  // put it on the sheet now, it follows the mouse until the next click
         m_dwgBefore = sh;
@@ -969,6 +1093,186 @@ void App::drawingInput() {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Lines by hand, breaks and pictures
+// ---------------------------------------------------------------------------
+std::vector<Vector2> App::dwgHandles(const dwg::Layout& l) const {
+    const DrawingSheet& sh = m_doc.drawing;
+    const int i = m_dwgSel.index;
+    std::vector<Vector2> out;
+    if (m_dwgSel.kind == dwg::Pick::Picture && i < (int)sh.pictures.size()) {
+        const DrawingPicture& p = sh.pictures[i];
+        const float w = p.width, h = p.width * p.ratio;
+        out = {p.pos, {p.pos.x + w, p.pos.y}, {p.pos.x + w, p.pos.y + h}, {p.pos.x, p.pos.y + h}};
+    }
+    if (m_dwgSel.kind == dwg::Pick::Shape && i < (int)sh.shapes.size() && (sh.shapes[i].view < 0 || l.has(sh.shapes[i].view))) {
+        const DrawingShape& s = sh.shapes[i];
+        out = s.pts;
+        if (s.kind == 1) { out.push_back({s.pts[0].x, s.pts[1].y}); out.push_back({s.pts[1].x, s.pts[0].y}); }
+        if (s.view >= 0) for (Vector2& p : out) p = l.toSheet(s.view, p);
+    }
+    return out;
+}
+
+// A round number of mm (or inches) that is at least a few pixels
+float App::dwgStepSize(const dwg::Layout& l, int view) const {
+    const float px = m_dwgZoom * (view < 0 ? 1 : l.viewScale(view));
+    for (float s : {0.001f, 0.005f, 0.01f, 0.05f, 0.1f, 0.5f, 1.0f, 5.0f, 10.0f, 50.0f}) if (s * l.units.per() * px >= 3) return s * l.units.per();
+    return 100 * l.units.per();
+}
+
+void App::dwgDrawPoint(const dwg::Scene& sc, Vector2 ms) {
+    const DrawingSheet& sh = m_doc.drawing;
+    const dwg::Layout& l = sc.l;
+    const bool first = m_dwgStep == 0, freely = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
+    const std::vector<Vector2>& pts = m_dwgDraw.pts;
+    float best = 8 / m_dwgZoom;
+    int view = first ? -1 : m_dwgDraw.view;
+    if (first)  // what is drawn on a view belongs to it
+        for (int v = (int)m_dwgModel.views.size() - 1; v >= 0 && view < 0; v--) if (l.has(v) && CheckCollisionPointRec(ms, l.box[v])) view = v;
+    auto near = [&](Vector2 p, int v) {
+        const float d = Vector2Distance(ms, v < 0 ? p : l.toSheet(v, p));
+        if (d >= best) return;
+        best = d;
+        m_dwgSnapOk = true;
+        m_dwgSnap = p;
+        m_dwgSnapView = v;
+    };
+    m_dwgSnapView = view;
+    m_dwgSnap = view < 0 ? ms : l.toView(view, ms);
+    if (freely) return;
+    for (int v = 0; v < (int)m_dwgModel.views.size(); v++) {
+        if (!l.has(v) || (!first && v != view)) continue;
+        for (Vector2 p : dwg::snapPoints(sh, m_dwgModel.views[v], v)) if (!l.gone(v, p)) near(p, v);
+    }
+    if (first || view < 0) for (const DrawingShape& s : sh.shapes) if (s.view < 0) for (Vector2 p : dwg::shapePoints(s)) near(p, -1);
+    if (!first) for (size_t i = 0; i + 1 < pts.size(); i++) near(pts[i], view);
+    if (m_dwgSnapOk) return;
+    const float step = dwgStepSize(l, view);
+    const Vector2 zero = view < 0 ? Vector2{0, 0} : m_dwgModel.views[view].lo;
+    m_dwgSnap = {zero.x + std::round((m_dwgSnap.x - zero.x) / step) * step, zero.y + std::round((m_dwgSnap.y - zero.y) / step) * step};
+    if (!first && (m_dwgTool == kDwgLine || (m_dwgTool == kDwgArc && pts.size() == 1))) {  // nearly level or upright: make it so
+        const Vector2 d = Vector2Subtract(m_dwgSnap, pts.back());
+        if (std::fabs(d.y) < std::fabs(d.x) * 0.06f) m_dwgSnap.y = pts.back().y;
+        else if (std::fabs(d.x) < std::fabs(d.y) * 0.06f) m_dwgSnap.x = pts.back().x;
+    }
+}
+
+void App::dwgDrawClick() {
+    std::vector<Vector2>& pts = m_dwgDraw.pts;
+    if (m_dwgStep == 0) {
+        m_dwgDraw = {};
+        m_dwgDraw.kind = m_dwgTool - kDwgLine;
+        m_dwgDraw.view = m_dwgSnapView;
+        pts = {m_dwgSnap};
+        m_dwgSel = {};
+        m_dwgStep = 1;
+        return;
+    }
+    const float small = 1e-3f;
+    if (m_dwgTool == kDwgLine) {
+        if (Vector2Distance(m_dwgSnap, pts.back()) < small) { if (pts.size() > 1) dwgDrawDone(); return; }  // the same place twice: done
+        if (pts.size() > 2 && Vector2Distance(m_dwgSnap, pts[0]) < small) { m_dwgDraw.closed = true; dwgDrawDone(); return; }
+        pts.push_back(m_dwgSnap);
+        return;
+    }
+    const Vector2 d = Vector2Subtract(m_dwgSnap, pts[0]);
+    if (Vector2Length(d) < small || (m_dwgTool == kDwgRect && (std::fabs(d.x) < small || std::fabs(d.y) < small))) return;
+    if (m_dwgTool == kDwgArc && pts.size() == 2) {
+        Vector2 c;
+        float r, from, to;
+        if (!dwg::arcThrough(pts[0], pts[1], m_dwgSnap, c, r, from, to)) { message("That is a straight line. Move the mouse away from it to bend it."); return; }
+    }
+    pts.push_back(m_dwgSnap);
+    if (m_dwgTool != kDwgArc || pts.size() == 3) dwgDrawDone();
+}
+
+void App::dwgDrawDone() {
+    beginChange();
+    DrawingSheet& sh = m_doc.drawing;
+    sh.shapes.push_back(m_dwgDraw);
+    m_dwgDraw = {};
+    m_dirty = true;
+    m_dwgStep = 0;
+    m_dwgSel = {dwg::Pick::Shape, (int)sh.shapes.size() - 1, ""};
+    m_dwgCard = true;
+}
+
+void App::dwgBreakClick(const dwg::Scene& sc) {
+    const dwg::Layout& l = sc.l;
+    if (m_dwgStep == 0) {
+        if (m_dwgSnapView < 0) { message("Click in a flat view, like the front, top or side, or a section. Not a detail."); return; }
+        m_dwgDimView = m_dwgSnapView;
+        m_dwgP1 = m_dwgSnap;
+        m_dwgStep = 1;
+        return;
+    }
+    DrawingBreak b;
+    b.view = m_dwgDimView;
+    const Vector2 d = Vector2Subtract(m_dwgSnap, m_dwgP1);
+    b.level = std::fabs(d.y) > std::fabs(d.x);
+    const dwg::ViewGeom& g = m_dwgModel.views[b.view];
+    const float step = dwgStepSize(l, b.view), lo = b.level ? g.lo.y : g.lo.x, hi = b.level ? g.hi.y : g.hi.x, least = (hi - lo) * 0.02f;
+    float from = b.level ? m_dwgP1.y : m_dwgP1.x, to = b.level ? m_dwgSnap.y : m_dwgSnap.x;
+    if (from > to) std::swap(from, to);
+    from = std::max(std::round(from / step) * step, lo + least);
+    to = std::min(std::round(to / step) * step, hi - least);
+    if ((to - from) * l.viewScale(b.view) <= b.gap) { message("Click further away: that is less than the gap the break itself needs"); return; }
+    b.a = b.level ? Vector2{g.lo.x, from} : Vector2{from, g.lo.y};
+    b.b = b.level ? Vector2{g.lo.x, to} : Vector2{to, g.lo.y};
+    beginChange();
+    m_doc.drawing.breaks.push_back(b);
+    m_dirty = true;
+    m_dwgStep = 0;
+    m_dwgTool = kDwgSelect;
+    m_dwgSel = {dwg::Pick::Break, (int)m_doc.drawing.breaks.size() - 1, ""};
+    m_dwgCard = true;
+}
+
+bool App::dwgCanGap(const dwg::Pick& p) const {
+    using P = dwg::Pick;
+    return p.kind == P::Dim || p.kind == P::AutoDim || (p.kind == P::Note && p.index < (int)m_doc.drawing.notes.size() && m_doc.drawing.notes[p.index].view >= 0);
+}
+
+void App::dwgToggleGaps(const dwg::Pick& p) {
+    if (!dwgCanGap(p)) return;
+    using P = dwg::Pick;
+    DrawingSheet& sh = m_doc.drawing;
+    if (p.kind == P::Dim && p.index >= (int)sh.dims.size()) return;
+    beginChange();
+    bool& gaps = p.kind == P::Dim ? sh.dims[p.index].gaps : p.kind == P::Note ? sh.notes[p.index].gaps : dwgAutoEdit(p.key).gaps;
+    gaps = !gaps;
+    m_dirty = true;
+    message(gaps ? "Its lines break where others cross them" : "Its lines are whole again");
+}
+
+void App::dwgAddPicture(const std::string& given) {
+    const std::string path = given.empty() ? openFileDialog("Picture", "png;*.jpg;*.jpeg;*.bmp") : given;
+    if (path.empty()) return;
+    std::string bytes;
+    if (!lib::readFile(path, bytes)) { message("Could not open " + path); return; }
+    if (bytes.size() > 8 * 1024 * 1024) { message("That picture is too big (over 8 MB): make it smaller first"); return; }
+    const size_t dot = path.find_last_of('.');
+    DrawingPicture p;
+    p.ext = dot == std::string::npos ? ".png" : path.substr(dot);
+    for (char& c : p.ext) c = (char)std::tolower((unsigned char)c);
+    p.data = toBase64(bytes);
+    const auto shade = dwg::pictureShade(p);
+    if (!shade) { message("Could not read that picture (PNG, JPG or BMP)"); return; }
+    p.ratio = (float)shade->h / shade->w;
+    setDwgTool(kDwgSelect);
+    DrawingSheet& sh = m_doc.drawing;
+    const Vector2 paper = dwg::paperSize(sh.paper, sh.portrait), mouse = GetMousePosition();
+    p.width = std::min({60.0f, paper.x * 0.4f, paper.y * 0.4f / p.ratio});
+    p.pos = m_dwgZoom > 0 ? Vector2{(mouse.x - m_dwgOrigin.x) / m_dwgZoom - p.width / 2, (mouse.y - m_dwgOrigin.y) / m_dwgZoom - p.width * p.ratio / 2} : Vector2Scale(paper, 0.3f);
+    m_dwgBefore = sh;
+    beginChange();
+    sh.pictures.push_back(p);
+    m_dwgTool = kDwgPicture;  // it hangs on the mouse until the next click
+    m_dwgStep = 2;
+    m_dwgSel = {dwg::Pick::Picture, (int)sh.pictures.size() - 1, ""};
 }
 
 // ---------------------------------------------------------------------------
@@ -1180,6 +1484,12 @@ void App::dwgContextMenu(const dwg::Scene&) {
         addAction(Icon::TurnView, "Rotate", [this] { dwgTurn(); }, turn.ok, "R", false, turn.why.c_str());
         addAction(Icon::DimArrange, "Arrange dimensions", [this, i] { beginChange(); m_dirty = true; dwg::arrangeDims(m_doc.drawing, dwg::makeScene(m_doc, m_dwgModel, ""), i); }, dwg::isFlat(sh, i), "", false, "There are no dimensions on a view at an angle.");
     }
+    if (m_dwgSel.kind == P::View) addAction(Icon::BreakView, "Break view", [this] { setDwgTool(kDwgBreak); }, dwg::canBreak(sh, i), "K", false, "Only flat views can be broken, and not details.");
+    if (dwgCanGap(m_dwgSel)) {
+        const bool on = m_dwgSel.kind == P::Dim ? sh.dims[i].gaps : m_dwgSel.kind == P::Note ? sh.notes[i].gaps
+                      : std::any_of(sh.autoEdits.begin(), sh.autoEdits.end(), [&](const DrawingDim& e) { return e.key == m_dwgSel.key && e.gaps; });
+        addAction(Icon::DimGap, "Break where others cross", [this, p = m_dwgSel] { dwgToggleGaps(p); }, true, "", on);
+    }
     if (m_dwgSel.kind != P::None && m_dwgSel.kind != P::Title) {
         addAction(Icon::Settings, "Edit", [this] { m_dwgCard = true; });
         addAction(Icon::Delete, "Delete", [this] { dwgDelete(); }, true, "Del");
@@ -1188,6 +1498,8 @@ void App::dwgContextMenu(const dwg::Scene&) {
         addAction(Icon::BaseView, "Base view", [this] { setDwgTool(kDwgBase); }, !m_build.empty, "V", false, "There is no part yet.");
         addAction(Icon::Dimension, "Dimension", [this] { setDwgTool(kDwgDim); }, !m_build.empty, "D", false, "There is no part yet.");
         addAction(Icon::Text, "Text", [this] { setDwgTool(kDwgText); }, !m_build.empty, "", false, "There is no part yet.");
+        addAction(Icon::Line, "Line", [this] { setDwgTool(kDwgLine); }, true, "L");
+        addAction(Icon::Picture, "Picture...", [this] { dwgAddPicture(); });
         addAction(Icon::SheetSetup, "Sheet settings", [this] { m_dwgCard = m_dwgSheetCard = true; });
         addAction(Icon::New, "New sheet", [this] { dwgOpenSheet(m_doc.sheetCount()); });
         addAction(Icon::Fit, "Fit", [this] { m_dwgZoom = 0; }, true, "F");
@@ -1271,10 +1583,62 @@ void App::drawDrawingSheet() {
     if (m_dwgHover.kind == P::View && m_dwgDrag.kind == P::None && m_screenshot.empty()) viewBox(m_dwgHover.index, col::accent, true);
     if (m_dwgSel.kind == P::View) viewBox(m_dwgSel.index, col::accent, false);
 
+    auto label = [&](const std::string& s) {  // beside the mouse
+        const Vector2 m = GetMousePosition();
+        const float w = textWidth(s, 14) + 12;
+        DrawRectangleRec({m.x + 14, m.y + 12, w, 22}, col::panel);
+        DrawRectangleLinesEx({m.x + 14, m.y + 12, w, 22}, 1, col::border);
+        text(s, m.x + 20, m.y + 15, 14, col::text);
+    };
+    auto snapBox = [&](Vector2 at) { const Vector2 p = sp.S(at); DrawRectangleLinesEx({p.x - 5, p.y - 5, 10, 10}, 2, hc); };
+    if (m_dwgStep == 0 && m_screenshot.empty())
+        for (Vector2 at : dwgHandles(l)) {
+            const Vector2 p = sp.S(at);
+            DrawRectangleRec({p.x - 4, p.y - 4, 8, 8}, Color{252, 252, 250, 255});
+            DrawRectangleLinesEx({p.x - 4, p.y - 4, 8, 8}, 1.5f, col::accent);
+        }
+    if (dwgDraws()) {
+        DrawingShape s = m_dwgDraw;
+        const int v = m_dwgSnapView;
+        const Vector2 at = v >= 0 && l.has(v) ? l.toSheet(v, m_dwgSnap) : m_dwgSnap;
+        const bool over = CheckCollisionPointRec(GetMousePosition(), area) && !CheckCollisionPointRec(GetMousePosition(), dwgTreeRect());
+        if (m_dwgStep == 1) {
+            s.pts.push_back(m_dwgSnap);
+            for (const auto& c : dwg::shapeLines(s, l)) sp.polyline(c, 0.5f, 0, hc);
+            const Vector2 a = s.pts[s.kind == 0 ? s.pts.size() - 2 : 0], b = m_dwgSnap;
+            auto len = [&](float mm) { return dwg::lengthText(mm, l.units, false); };
+            std::string size;
+            if (s.kind == 0 || (s.kind == 3 && s.pts.size() == 2)) size = len(Vector2Distance(a, b)) + "   " + dwg::fmtMm(std::atan2(s.view < 0 ? a.y - b.y : b.y - a.y, b.x - a.x) * RAD2DEG) + "\xC2\xB0";
+            if (s.kind == 1) size = len(std::fabs(a.x - b.x)) + " x " + len(std::fabs(a.y - b.y));
+            if (s.kind == 2) size = "\xC3\x98" + len(Vector2Distance(a, b) * 2);
+            if (s.kind == 3 && s.pts.size() == 3) {
+                Vector2 c;
+                float r, from, to;
+                if (dwg::arcThrough(s.pts[0], s.pts[1], s.pts[2], c, r, from, to)) size = "R" + len(r);
+            }
+            if (over && !size.empty()) label(size);
+        }
+        if (over && m_dwgSnapOk) snapBox(at);
+        else if (over) DrawCircleV(sp.S(at), 3, hc);
+    } else if (m_dwgTool == kDwgBreak) {
+        if (m_dwgStep == 1 && l.has(m_dwgDimView)) {  // what would go
+            const Rectangle b = l.box[m_dwgDimView];
+            const Vector2 d = Vector2Subtract(m_dwgSnap, m_dwgP1), p = l.toSheet(m_dwgDimView, m_dwgP1), q = l.toSheet(m_dwgDimView, m_dwgSnap);
+            const bool level = std::fabs(d.y) > std::fabs(d.x);
+            const Vector2 s = sp.S(level ? Vector2{b.x - 3, std::min(p.y, q.y)} : Vector2{std::min(p.x, q.x), b.y - 3}),
+                          e = sp.S(level ? Vector2{b.x + b.width + 3, std::max(p.y, q.y)} : Vector2{std::max(p.x, q.x), b.y + b.height + 3});
+            DrawRectangleRec({s.x, s.y, e.x - s.x, e.y - s.y}, Fade(hc, 0.18f));
+            if (level) { DrawLineEx(s, {e.x, s.y}, 2, hc); DrawLineEx({s.x, e.y}, e, 2, hc); }
+            else { DrawLineEx(s, {s.x, e.y}, 2, hc); DrawLineEx({e.x, s.y}, e, 2, hc); }
+            label("leaves out " + dwg::lengthText(std::fabs(level ? d.y : d.x), l.units, false));
+        }
+    } else
     // tools: snap marker, first point, what is being placed
-    if (m_dwgTool != kDwgSelect && (m_dwgStep < 2 || m_dwgEdgeOk)) {
+    if (m_dwgTool != kDwgSelect && m_dwgTool != kDwgGap && (m_dwgStep < 2 || m_dwgEdgeOk)) {
         const bool from = m_dwgStep == 1 && l.has(m_dwgDimView);
-        auto edge = [&](const DwgEdge& e, int v, Color c) { DrawLineEx(sp.S(l.toSheet(v, e.first)), sp.S(l.toSheet(v, e.second)), 3, c); };
+        auto edge = [&](const DwgEdge& e, int v, Color c) {
+            for (const auto& s : l.trim(v, {e.first, e.second})) for (size_t i = 0; i + 1 < s.size(); i++) DrawLineEx(sp.S(s[i]), sp.S(s[i + 1]), 3, c);
+        };
         if (from && m_dwgTool != kDwgProjected) {
             Vector2 first = sp.S(l.toSheet(m_dwgDimView, m_dwgP1)), now = sp.S(l.toSheet(m_dwgDimView, m_dwgSnap));
             if (m_dwgTool == kDwgSection) DrawLineEx(first, now, 2, hc);
@@ -1284,8 +1648,7 @@ void App::drawDrawingSheet() {
         }
         if (m_dwgTool == kDwgProjected && from) viewBox(m_dwgDimView, col::accent, false);
         if (m_dwgSnapOk && l.has(m_dwgSnapView)) {
-            Vector2 p = sp.S(l.toSheet(m_dwgSnapView, m_dwgSnap));
-            DrawRectangleLinesEx({p.x - 5, p.y - 5, 10, 10}, 2, hc);
+            snapBox(l.toSheet(m_dwgSnapView, m_dwgSnap));
         } else if (m_dwgCircleOk && l.has(m_dwgSnapView)) {
             Vector2 c = sp.S(l.toSheet(m_dwgSnapView, m_dwgCircle.c));
             float r = m_dwgCircle.r * l.viewScale(m_dwgSnapView) * m_dwgZoom;
@@ -1300,12 +1663,7 @@ void App::drawDrawingSheet() {
         if (m_dwgHoverBody)
             for (const dwg::PartItem& it : sc.items)
                 if (std::find(it.bodies.begin(), it.bodies.end(), m_dwgHoverBody) != it.bodies.end()) {
-                    Vector2 m = GetMousePosition();
-                    std::string name = std::to_string(it.number) + "  " + it.name;
-                    float w = textWidth(name, 14) + 12;
-                    DrawRectangleRec({m.x + 14, m.y + 12, w, 22}, col::panel);
-                    DrawRectangleLinesEx({m.x + 14, m.y + 12, w, 22}, 1, col::border);
-                    text(name, m.x + 20, m.y + 15, 14, col::text);
+                    label(std::to_string(it.number) + "  " + it.name);
                 }
     }
     if (dwgMeasures() && m_dwgStep == 2 && l.has(m_dwgPending.view)) {
@@ -1377,6 +1735,22 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
             value = tmp;
         }
     };
+    // a length, in the unit of the sheet
+    const float per = sc.l.units.per();
+    const std::string unitName = per > 1 ? " (in)" : " (mm)";
+    auto length = [&](int id, const std::string& label, float& mm) {
+        float v = mm / per;
+        if (m_focusField != id) v = std::round(v * 1e4f) / 1e4f;
+        const float was = v;
+        number(id, (label + unitName).c_str(), v);
+        if (v != was) mm = v * per;
+        return v != was;
+    };
+    auto pickOne = [&](const char* label, const std::vector<std::string>& names, int now) {
+        int v = panelDrop(label, names, now);
+        if (v != now) { beginChange(); m_dirty = true; }
+        return v;
+    };
     // one of several buttons in a row; true when another one was picked
     auto choice = [&](const std::vector<const char*>& names, int& value) {
         float bw = (m_panelW - 4 * (names.size() - 1)) / names.size();
@@ -1395,7 +1769,7 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
             if (m_dwgSel.kind == P::Dim ? k == sc.autoCount + i : k < sc.autoCount && sc.dims[k].key == m_dwgSel.key) shown = &sc.dims[k];
         if (!shown) { m_dwgSel = {}; return; }
         section(m_dwgSel.kind == P::Dim ? "DIMENSION" : "AUTOMATIC DIMENSION");
-        shows("Shows", dwg::dimText(*shown));
+        shows("Shows", dwg::dimText(*shown, sc.l.units));
         if (m_dwgSel.kind == P::Dim && sc.loose[sc.autoCount + i])
             panelText("What this measured is not on the part any more, so the number may be wrong. Delete it and place a new one.", col::error);
         // An automatic one keeps following the part; what you set here is kept beside it once something changes.
@@ -1412,9 +1786,11 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         m_panelY += 26;
         int tol = d.tol;
         if (choice({"None", "\xC2\xB1", "+ / -", "Limits"}, tol)) { beginChange(); d.tol = tol; }
-        if (d.tol == 1) number(1802, "Plus and minus", d.tolUp);
-        if (d.tol >= 2) { number(1802, "Upper", d.tolUp); number(1803, "Lower", d.tolLo); }
-        if (d.prefix != was.prefix || d.suffix != was.suffix || d.note != was.note || d.tol != was.tol || d.tolUp != was.tolUp || d.tolLo != was.tolLo) {
+        auto tolerance = [&](int id, const char* label, float& v) { if (d.kind == 5) number(id, label, v); else length(id, label, v); };
+        if (d.tol == 1) tolerance(1802, "Plus and minus", d.tolUp);
+        if (d.tol >= 2) { tolerance(1802, "Upper", d.tolUp); tolerance(1803, "Lower", d.tolLo); }
+        d.gaps = pickOne("Crossed by others", {"Whole", "Broken"}, d.gaps) == 1;
+        if (d.prefix != was.prefix || d.suffix != was.suffix || d.note != was.note || d.tol != was.tol || d.tolUp != was.tolUp || d.tolLo != was.tolLo || d.gaps != was.gaps) {
             DrawingDim& e = *dwgSelectedDim();
             e.prefix = d.prefix;
             e.suffix = d.suffix;
@@ -1422,6 +1798,7 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
             e.tol = d.tol;
             e.tolUp = d.tolUp;
             e.tolLo = d.tolLo;
+            e.gaps = d.gaps;
             m_dirty = true;
         }
         gone = panelButton(m_dwgSel.kind == P::Dim ? "Delete dimension  (Del)" : "Hide this dimension  (Del)");
@@ -1461,7 +1838,7 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         }
         if (own && v.kind == 1) {
             float d = v.b.x * 2;
-            number(1805, "Circle size (mm)", d);
+            length(1805, "Circle size", d);
             if (d > 0.01f) v.b.x = d / 2;
         }
         if (own && v.kind == 0 && panelButton("Look the other way")) { beginChange(); v.flip = !v.flip; m_dirty = true; }
@@ -1498,13 +1875,14 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         section("NOTE");
         dwgText(1800, "Text", sh.notes[i].text);
         panelText("| starts a new line.", col::subtle);
+        if (sh.notes[i].view >= 0) sh.notes[i].gaps = pickOne("Crossed by others", {"Whole", "Broken"}, sh.notes[i].gaps) == 1;
         gone = panelButton("Delete note  (Del)");
         break;
     case P::Mark: {
         static const char* const names[4] = {"CENTRE LINE", "CENTRE MARK", "CENTRE MARK PATTERN", "EDGE EXTENSION"};
         if (i >= (int)sh.marks.size()) { m_dwgSel = {}; return; }
         section(names[sh.marks[i].kind]);
-        if (sh.marks[i].kind == 2) shows("Ring", "\xC3\x98" + dwg::fmtMm(sh.marks[i].b.x * 2));
+        if (sh.marks[i].kind == 2) shows("Ring", "\xC3\x98" + dwg::lengthText(sh.marks[i].b.x * 2, sc.l.units));
         if (sh.marks[i].kind == 3) panelText("Dimensions can start from the corner where the lines meet.", col::subtle);
         gone = panelButton("Delete  (Del)");
         break;
@@ -1512,27 +1890,83 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
     case P::Symbol: {
         if (i >= (int)sh.symbols.size()) { m_dwgSel = {}; return; }
         DrawingSymbol& y = sh.symbols[i];
-        auto pick = [&](const char* label, const std::vector<std::string>& names, int now) {
-            int v = panelDrop(label, names, now);
-            if (v != now) { beginChange(); m_dirty = true; }
-            return v;
-        };
         if (y.kind == 0) {
             section("SURFACE TEXTURE");
-            y.type = pick("Made by", {"Any way", "Machining", "Left as it is"}, y.type);
+            y.type = pickOne("Made by", {"Any way", "Machining", "Left as it is"}, y.type);
             dwgText(1811, "Roughness", y.text, "Ra 3.2");
         } else if (y.kind == 1) {
             section("FEATURE CONTROL FRAME");
-            y.type = pick("Kind", std::vector<std::string>(dwg::kGeoNames, dwg::kGeoNames + 14), std::clamp(y.type, 0, 13));
-            dwgText(1812, "Tolerance (mm)", y.text, "0.1");
-            y.dia = pick("Zone", {"Flat", "Round (\xC3\x98)"}, y.dia) == 1;
-            y.material = pick("Condition", {"None", "Most material (M)", "Least material (L)"}, y.material);
+            y.type = pickOne("Kind", std::vector<std::string>(dwg::kGeoNames, dwg::kGeoNames + 14), std::clamp(y.type, 0, 13));
+            dwgText(1812, ("Tolerance" + unitName).c_str(), y.text, "0.1");
+            y.dia = pickOne("Zone", {"Flat", "Round (\xC3\x98)"}, y.dia) == 1;
+            y.material = pickOne("Condition", {"None", "Most material (M)", "Least material (L)"}, y.material);
             dwgText(1813, "Datums (A B C)", y.datums);
         } else {
             section("DATUM");
             dwgText(1814, "Letter", y.text);
         }
         gone = panelButton("Delete  (Del)");
+        break;
+    }
+    case P::Break: {
+        if (i >= (int)sh.breaks.size()) { m_dwgSel = {}; return; }
+        DrawingBreak& b = sh.breaks[i];
+        section("BREAK");
+        shows("In", dwg::slotName(sh, b.view));
+        float &p = b.level ? b.a.y : b.a.x, &q = b.level ? b.b.y : b.b.x;
+        float out = std::fabs(q - p);
+        if (length(1832, "Leaves out", out) && out > 0.01f) {  // as much more or less at both ends
+            const float m = (p + q) / 2, way = q < p ? -0.5f : 0.5f;
+            p = m - out * way;
+            q = m + out * way;
+        }
+        if (length(1833, "Gap on the sheet", b.gap)) b.gap = std::clamp(b.gap, 0.5f, 50.0f);
+        b.style = pickOne("Break lines", {"Zigzag", "Wavy"}, b.style);
+        b.along = pickOne("Views in line", {"Break them too", "Only this one"}, b.along ? 0 : 1) == 0;
+        panelText("Dimensions still show the real size. Drag a break line to leave out more or less.", col::subtle);
+        gone = panelButton("Remove break  (Del)");
+        break;
+    }
+    case P::Shape: {
+        if (i >= (int)sh.shapes.size()) { m_dwgSel = {}; return; }
+        DrawingShape& s = sh.shapes[i];
+        static const char* const names[4] = {"LINE", "RECTANGLE", "CIRCLE", "ARC"};
+        section(names[s.kind]);
+        shows("On", s.view < 0 ? "The sheet" : dwg::slotName(sh, s.view));
+        Vector2 &a = s.pts[0], &b = s.pts[1];
+        if (s.kind == 0 && s.pts.size() == 2) {
+            const float up = s.view < 0 ? -1.0f : 1.0f;  // on the sheet y goes down
+            float len = Vector2Distance(a, b), turn = std::round(std::atan2((b.y - a.y) * up, b.x - a.x) * RAD2DEG * 100) / 100;
+            const float was = turn;
+            const bool longer = length(1834, "Length", len);
+            number(1835, "Angle", turn);
+            if ((longer || turn != was) && len > 0.01f) b = {a.x + len * std::cos(turn * DEG2RAD), a.y + len * std::sin(turn * DEG2RAD) * up};
+        }
+        if (s.kind == 1) {
+            float w = std::fabs(b.x - a.x), h = std::fabs(b.y - a.y);
+            if (length(1834, "Width", w) && w > 0.01f) b.x = a.x + (b.x < a.x ? -w : w);
+            if (length(1835, "Height", h) && h > 0.01f) b.y = a.y + (b.y < a.y ? -h : h);
+        }
+        if (s.kind == 2) {
+            float d = Vector2Distance(a, b) * 2;
+            if (length(1834, "Diameter", d) && d > 0.01f) b = {a.x + d / 2, a.y};
+        }
+        s.line = pickOne("Line", {"Thick", "Thin", "Dashed", "Centre line"}, s.line);
+        if (s.kind == 0 && s.pts.size() > 2) s.closed = pickOne("Ends", {"Open", "Closed"}, s.closed) == 1;
+        panelText(s.view < 0 ? "Drag it to move it, or a square to change its shape." : "It belongs to the view: it follows the part, and dimensions can use it.", col::subtle);
+        gone = panelButton("Delete  (Del)");
+        break;
+    }
+    case P::Picture: {
+        if (i >= (int)sh.pictures.size()) { m_dwgSel = {}; return; }
+        DrawingPicture& p = sh.pictures[i];
+        section("PICTURE");
+        float w = p.width, h = p.width * p.ratio;
+        if (length(1836, "Width", w)) p.width = std::clamp(w, 3.0f, 1500.0f);
+        if (length(1837, "Height", h)) p.width = std::clamp(h / p.ratio, 3.0f, 1500.0f);
+        p.frame = pickOne("Frame", {"None", "Thin line"}, p.frame) == 1;
+        panelText("Drag it to move it, a corner to make it bigger. It lies under the views. A DXF only gets its outline.", col::subtle);
+        gone = panelButton("Delete picture  (Del)");
         break;
     }
     case P::Holes:
@@ -1602,6 +2036,10 @@ void App::drawDwgTree(const dwg::Scene& sc) {
         return eye >= 0 && CheckCollisionPointRec(mouse, er) ? 2 : 1;
     };
     auto pick = [&](P what) { setDwgTool(kDwgSelect); m_dwgSel = what; m_dwgCard = true; m_dwgSheetCard = what.kind == P::None; };
+    auto breaksOf = [&](int v) {
+        for (int k = 0; k < (int)sh.breaks.size(); k++)
+            if (sh.breaks[k].view == v && row(2, Icon::BreakView, "Break", m_dwgSel.kind == P::Break && m_dwgSel.index == k)) pick({P::Break, k, ""});
+    };
     int open = -1;
     if (row(0, Icon::SheetSetup, "Sheet settings", m_dwgCard && m_dwgSel.kind == P::None)) pick({});
     for (int i = 0; i < m_doc.sheetCount() && open < 0; i++) {
@@ -1617,6 +2055,7 @@ void App::drawDwgTree(const dwg::Scene& sc) {
             if (own) {
                 const Icon ic = own->kind == 0 ? Icon::Section : own->kind == 1 ? Icon::DetailView : own->kind == 2 ? Icon::BaseView : Icon::ProjectedView;
                 if (row(1, ic, dwg::slotName(sh, v), sel)) { pick({P::View, v, ""}); break; }
+                breaksOf(v);
                 continue;
             }
             const bool on = v == dwg::Iso ? sh.iso : !sh.off[v];
@@ -1630,7 +2069,10 @@ void App::drawDwgTree(const dwg::Scene& sc) {
                 m_dirty = true;
                 if (sel) m_dwgSel = {};
             } else if (hit) pick({P::View, v, ""});
+            breaksOf(v);
         }
+        for (int k = 0; k < (int)sh.pictures.size(); k++)
+            if (row(1, Icon::Picture, sh.pictures.size() > 1 ? "Picture " + std::to_string(k + 1) : "Picture", m_dwgSel.kind == P::Picture && m_dwgSel.index == k)) pick({P::Picture, k, ""});
         if (sh.partsList && row(1, Icon::PartsList, "Parts list (" + std::to_string(sc.items.size()) + ")", m_dwgSel.kind == P::Table || m_dwgSel.kind == P::Row)) pick({P::Table, 0, ""});
         if (sh.holeView >= 0 && row(1, Icon::HoleTable, "Hole table (" + std::to_string(sc.holes.size()) + ")", m_dwgSel.kind == P::Holes)) pick({P::Holes, 0, ""});
         if (!sh.revisions.empty() && row(1, Icon::Revisions, "Revisions (" + std::to_string(sh.revisions.size()) + ")", m_dwgSel.kind == P::Revs)) pick({P::Revs, 0, ""});
@@ -1747,7 +2189,9 @@ void App::drawDwgSheetSettings(const dwg::Layout& l) {
     };
     auto onOff = [&](const char* label, bool& v) { if (int i = choice(label, {"On", "Off"}, v ? 0 : 1); i >= 0) v = i == 0; };
     dwgText(1810, "Name", sh.name, "Sheet" + std::to_string(m_doc.sheetAt + 1));
-    if (int v = choice("Paper", {"A4", "A3", "A2", "A1", "A0"}, sh.paper); v >= 0) { sh.paper = v; m_dwgZoom = 0; }
+    std::vector<std::string> papers;
+    for (int i = 0; i < dwg::kPaperCount; i++) papers.push_back(dwg::paperName(i));
+    if (int v = choice("Paper", papers, sh.paper); v >= 0) { sh.paper = v; m_dwgZoom = 0; }
     if (int v = choice("Orientation", {"Landscape", "Portrait"}, sh.portrait); v >= 0) { sh.portrait = v == 1; m_dwgZoom = 0; }
     {
         text("Scale", m_panelX, m_panelY + 5, 13, col::subtle);
@@ -1763,6 +2207,8 @@ void App::drawDwgSheetSettings(const dwg::Layout& l) {
         rowLine();
     }
     if (int v = choice("Projection", {"1st angle (ISO)", "3rd angle (US)"}, sh.projection); v >= 0) sh.projection = v;
+    if (int v = choice("Units", {"mm", "inches", "mm [inches]", "inches [mm]"}, sh.units); v >= 0) sh.units = v;
+    if (int v = choice("Decimals", {"Automatic", "0", "1", "2", "3", "4"}, sh.decimals + 1); v >= 0) sh.decimals = v - 1;
     onOff("Hidden lines", sh.hidden);
     onOff("Centre marks", sh.centreLines);
     onOff("Auto dimensions", sh.autoDims);

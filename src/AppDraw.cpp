@@ -2383,9 +2383,10 @@ void App::drawToolbar() {
         pick(701, Icon::ProjectedView, "Projected view", "Projected view  (J)\nClick a view, then beside it: the part as seen from\nthat side. A corner gives a view at an angle.", kDwgProjected);
         pick(250, Icon::Section, "Section view", "Section view  (C)\nCut the part open along a line: click two points in a\nview, then where the section goes. The side you put\nit on decides which way it looks.", kDwgSection);
         pick(251, Icon::DetailView, "Detail view", "Detail view  (M)\nA small area drawn bigger: click its middle, then\nhow big the circle is, then where the view goes.", kDwgDetail);
+        pick(728, Icon::BreakView, "Break view", "Break view  (K)\nMakes a long view shorter by leaving out a stretch of it:\nclick where that begins and where it ends. The sizes\nstay the real ones.", kDwgBreak);
         if (listTool(114, Icon::Body, "Isometric view", sh.iso)) { beginChange(); sh.iso = !sh.iso; m_dirty = true; }
         if (listTool(256, Icon::Explode, "Pull the bodies apart in it", sh.exploded, two)) { beginChange(); sh.exploded = !sh.exploded; if (sh.exploded) sh.iso = true; }
-        groupEnd(g, "CREATE", {{700, 701, 250, 251}, {114, 256}});
+        groupEnd(g, "CREATE", {{700, 701, 250, 251, 728}, {114, 256}});
         g = groupStart();
         if (tool(110, Icon::Select, "Select", "Select / move  (S)\nClick anything to change it, drag to move it,\nDel deletes it. Projected views stay lined up\nwith the view they come from.", m_dwgTool == kDwgSelect)) setDwgTool(kDwgSelect);
         if (tool(702, Icon::TurnView, "Rotate", "Rotate  (R)\nA quarter turn of the picked view,\nwith the dimensions on it.", false, dwgNeedsTurnable())) dwgTurn();
@@ -2396,8 +2397,14 @@ void App::drawToolbar() {
         pick(705, Icon::CentreMark, "Centre mark", "Centre mark\nA cross on the circle you click.", kDwgCentreMark);
         pickList(706, Icon::MarkPattern, "Centre mark pattern", kDwgPattern);
         pickList(707, Icon::EdgeExtend, "Edge extension", kDwgExtend);
-        if (listTool(727, Icon::Circle, "Centre marks on every circle", sh.centreLines)) { beginChange(); sh.centreLines = !sh.centreLines; m_dirty = true; }
+        if (listTool(727, Icon::MarkAll, "Centre marks on every circle", sh.centreLines)) { beginChange(); sh.centreLines = !sh.centreLines; m_dirty = true; }
         groupEnd(g, "GEOMETRY", {{704, 705, 706}, {707}, {727}});
+        g = groupStart();
+        if (tool(730, Icon::Line, "Line", "Line  (L)\nDraw on the sheet, point after point. Started on a view\nit belongs to that view and follows the part.", m_dwgTool == kDwgLine)) setDwgTool(kDwgLine);
+        if (listTool(731, Icon::Rect, "Rectangle", m_dwgTool == kDwgRect)) setDwgTool(kDwgRect);
+        if (listTool(732, Icon::Circle, "Circle", m_dwgTool == kDwgCircle)) setDwgTool(kDwgCircle);
+        if (listTool(733, Icon::Arc, "Arc", m_dwgTool == kDwgArc)) setDwgTool(kDwgArc);
+        groupEnd(g, "SKETCH");
         g = groupStart();
         pick(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick an edge, two points, a circle or a round corner,\nthen where the number goes. Two edges that are not\nparallel give the angle between them.", kDwgDim);
         pick(708, Icon::DimOrdinate, "Ordinate", "Ordinate dimension  (O)\nClick the zero point first. Then every point you click\ngets its distance from it, sideways or upwards.", kDwgOrdinate);
@@ -2413,8 +2420,9 @@ void App::drawToolbar() {
             dwg::arrangeDims(sh, dwg::makeScene(m_doc, m_dwgModel, ""), m_dwgSel.kind == dwg::Pick::View ? m_dwgSel.index : -1);
             m_dirty = true;
         }
+        if (listTool(729, Icon::DimGap, "Dimension break", m_dwgTool == kDwgGap, part)) setDwgTool(kDwgGap);
         if (listTool(112, Icon::AutoDims, "Automatic dimensions", sh.autoDims)) { beginChange(); sh.autoDims = !sh.autoDims; m_dirty = true; }
-        groupEnd(g, "DIMENSIONS", {{111}, {708, 709, 710, 711, 712, 713}, {714, 715}, {716, 112}});
+        groupEnd(g, "DIMENSIONS", {{111}, {708, 709, 710, 711, 712, 713}, {714, 715}, {716, 729, 112}});
         g = groupStart();
         pick(717, Icon::Text, "Text", "Text\nClick where it goes, then type.", kDwgText);
         pick(255, Icon::Leader, "Leader", "Leader  (T)\nText with an arrow: click what it is about, then\nwhere the text goes.", kDwgNote);
@@ -2424,6 +2432,9 @@ void App::drawToolbar() {
         pick(719, Icon::FeatureFrame, "Feature control frame", "Feature control frame\nHow flat, upright, round or well placed something must be.\nClick it, then where the frame goes.", kDwgFrame);
         pick(720, Icon::DatumSign, "Datum", "Datum identifier\nNames an edge or a face A, B, C, for the feature\ncontrol frames to measure from.", kDwgDatum);
         groupEnd(g, "SYMBOLS");
+        g = groupStart();
+        if (tool(734, Icon::Picture, "Picture", "Picture\nA logo or a photo on the sheet (PNG, JPG or BMP).\nYou can also drop the file on it.", m_dwgTool == kDwgPicture)) dwgAddPicture();
+        groupEnd(g, "INSERT");
         g = groupStart();
         if (tool(252, Icon::PartsList, "Parts list", "Parts list  (P)\nA table of the bodies over the title block, with a\nnumbered balloon on each. Equal bodies share a line\nand are counted. On / off.", sh.partsList, part)) { beginChange(); sh.partsList = !sh.partsList; if (sh.partsList) sh.autoBalloons = true; }
         if (tool(721, Icon::HoleTable, "Hole table", "Hole table  (H)\nEvery hole in a view with its place and size. Uses the\npicked view, or the one with the most holes. On / off.", sh.holeView >= 0, part)) dwgHoleTable();

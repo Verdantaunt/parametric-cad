@@ -1194,6 +1194,11 @@ void App::needWholePart() {
 
 void App::undo() {
     if (m_mode == Mode::Sketch && (m_started || !m_linePts.empty())) { sketchCancel(); return; }
+    if (m_drawingWs && dwgDraws() && m_dwgStep > 0) {  // one point back
+        m_dwgDraw.pts.pop_back();
+        if (m_dwgDraw.pts.empty()) m_dwgStep = 0;
+        return;
+    }
     if (m_drawingWs && m_dwgStep > 0) { dwgCancel(); return; }  // halfway through placing something: that is what to undo
     if (m_undo.empty()) { message("Nothing to undo"); return; }
     m_redo.push_back(m_doc);
@@ -1209,7 +1214,7 @@ void App::undo() {
 }
 
 void App::redo() {
-    if (m_drawingWs) dwgCancel();
+    if (m_drawingWs) { m_dwgDraw = {}; dwgCancel(); }
     if (m_redo.empty()) { message("Nothing to redo"); return; }
     m_undo.push_back(m_doc);
     showVersion(m_redo.back());
