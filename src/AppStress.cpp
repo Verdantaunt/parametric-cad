@@ -645,6 +645,8 @@ void App::drawStressPanel() {
     const Rectangle r = {x, y, w, rest + fit * rowH + (fit < rows ? 18 : 0)};
     m_stressRect = r;
     DrawRectangleRec(r, col::overlay);
+    DrawRectangleRec({x, y, w, 34}, col::title);
+    DrawRectangleRec({x, y + 34, w, 1}, col::border);
     DrawRectangleLinesEx(r, 1.0f, col::border);
     const Vector2 mp = GetMousePosition();
     if (CheckCollisionPointRec(mp, r)) {
@@ -1358,7 +1360,7 @@ void App::drawStressLabels() {
     if ((st.more.empty() && m_hiddenBodies.count(st.body)) || m_mode != Mode::Model) return;
     const Vector4 plane = sectionPlane();
     auto label = [&](Vector2 sp, const std::string& a, Color edge, Vector2 off) {
-        if (sp.x < kViewLeft || sp.y < kToolbarH || sp.x > ui::screenW() || sp.y > ui::screenH() - kStatusH) return;
+        if (sp.x < kViewLeft || sp.y < kToolbarH || sp.x > ui::screenW() || sp.y > ui::screenH() - kStatusH || CheckCollisionPointRec(sp, m_stressRect)) return;
         float tw = ui::textWidth(a, 12, Weight::Bold) + 12;
         Rectangle lr = {sp.x + off.x, sp.y + off.y, tw, 20};
         if (CheckCollisionRecs(lr, m_stressRect)) lr.x = m_stressRect.x - tw - 6;
@@ -1386,6 +1388,7 @@ void App::drawStressLabels() {
             if (s.stress <= 0) continue;
             float sf = s.safety;
             Vector2 sp = ui::toScreen(s.at, m_orbit.camera());
+            if (CheckCollisionPointRec(sp, m_stressRect)) continue;
             // round the back of the part from here: say so, or the ring seems to mark what is in front of it
             const bool seen = stressSees(s.at, Vector3Normalize(Vector3Subtract(m_orbit.camera().position, s.at)));
             DrawCircleLinesV(sp, k ? 5.0f : 8.0f, seen ? WHITE : Fade(WHITE, 0.4f));

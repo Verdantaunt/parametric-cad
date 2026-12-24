@@ -86,7 +86,7 @@ void App::openTool(int id) {
     m_holeMany   = f->type == FeatureType::Hole && f->holePlaced && !f->holeMore.empty();
     m_holeActive = 0;
     m_moveCleared = m_ptp[0].set = m_ptp[1].set = false;
-    m_moreOpen = false;
+    m_moreFor = -1;
     m_toolActive = MoveX;
     if (f->type == FeatureType::Move) {
         m_moveType = 0;
@@ -113,6 +113,7 @@ bool App::toolStays() {
     m_holeActive = std::min(active, (int)f->holeMore.size());
     m_moveType = type;
     m_moreOpen = more;
+    m_moreFor = m_featureId;
     m_focusField = -1;
     m_fieldUndoTaken = false;
     m_selectedFeature = m_featureId;
@@ -1743,16 +1744,7 @@ bool App::drawShapeDialog(Feature* f) {
         if (int from = panelDrop("Grows from", {"Middle", "Corner"}, s->centred ? 0 : 1); (from == 0) != s->centred) { s->centred = from == 0; m_dirty = true; rebuild(); }
     panelOperation(f);
     // the rest, folded away
-    const Rectangle row = {m_dialogRect.x + 1, m_panelY - 3, m_dialogRect.width - 2, 28};
-    const bool over = CheckCollisionPointRec(GetMousePosition(), row);
-    if (over) DrawRectangleRec(row, col::hover);
-    const float ty = m_panelY + 11;
-    if (m_moreOpen) triangle({m_panelX, ty - 3}, {m_panelX + 8, ty - 3}, {m_panelX + 4, ty + 3}, col::subtle);
-    else triangle({m_panelX + 1, ty - 4}, {m_panelX + 7, ty}, {m_panelX + 1, ty + 4}, col::subtle);
-    text(f->type == FeatureType::Revolve ? "More (only a part of the turn)" : f->primitive == 5 ? "More (taper, rounded edges)" : "More (taper, rounded edges, shell)", m_panelX + 14, m_panelY + 4, 13, col::subtle);
-    m_panelY += kRowH;
-    if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; m_moreOpen = !m_moreOpen; }
-    if (m_moreOpen) {
+    if (panelMore(*f, f->type == FeatureType::Revolve ? "More (only a part of the turn)" : f->primitive == 5 ? "More (taper, rounded edges)" : "More (taper, rounded edges, shell)")) {
         if (f->type == FeatureType::Revolve) toolField(SizeAngle, "Angle (deg)");
         else {
             const int sym = panelDrop("Height goes", {"One way", "Both ways"}, f->symmetric ? 1 : 0);
@@ -1766,6 +1758,26 @@ bool App::drawShapeDialog(Feature* f) {
     if (panelButton("OK", cantFinish())) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }
     return false;
+}
+
+// The line that folds the rest of a dialog out. It starts open when something in there is in use.
+bool App::panelMore(const Feature& f, const char* what) {
+    if (m_moreFor != f.id) {
+        m_moreFor = f.id;
+        if (f.type == FeatureType::Revolve) m_moreOpen = std::fabs(f.angle) < 359.99f;
+        else m_moreOpen = f.twist != 0 || f.endScale != 100 || f.wrapRadius > 0 || f.knurl > 0 || f.endEdge || f.startEdge || f.shell ||
+                          (f.primitive && (f.taper != 0 || f.symmetric));
+    }
+    const Rectangle row = {m_dialogRect.x + 1, m_panelY - 1, m_dialogRect.width - 2, 26};
+    const bool over = CheckCollisionPointRec(GetMousePosition(), row);
+    if (over) DrawRectangleRec(row, col::hover);
+    const float ty = m_panelY + 12;
+    if (m_moreOpen) triangle({m_panelX, ty - 3}, {m_panelX + 8, ty - 3}, {m_panelX + 4, ty + 3}, col::subtle);
+    else triangle({m_panelX + 1, ty - 4}, {m_panelX + 7, ty}, {m_panelX + 1, ty + 4}, col::subtle);
+    text(what, m_panelX + 14, m_panelY + 5, 13, over ? col::text : col::subtle);
+    m_panelY += kRowH;
+    if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; m_moreOpen = !m_moreOpen; }
+    return m_moreOpen;
 }
 
 bool App::drawMoveDialog(Feature* f) {

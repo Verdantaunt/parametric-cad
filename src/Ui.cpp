@@ -340,6 +340,12 @@ void tickBox(Rectangle r, bool on, bool hover) {
     DrawLineEx({r.x + 6.6f * u, r.y + 12 * u}, {r.x + 13 * u, r.y + 4 * u}, 2, col::onAccent);
 }
 
+void slider(Rectangle track, float t, bool held, bool usable) {
+    DrawRectangleRec(track, col::faint);
+    DrawRectangleRec({track.x, track.y, track.width * t, track.height}, usable ? col::accent : col::subtle);
+    DrawRectangleRec({std::round(track.x + track.width * t) - 4, track.y + track.height / 2 - 8, 8, 16}, !usable ? col::subtle : held ? col::accent : col::text);
+}
+
 void cross(Rectangle r, float size, Color c) {
     const float x = r.x + r.width / 2, y = r.y + r.height / 2, h = size / 2;
     DrawLineEx({x - h, y - h}, {x + h, y + h}, 1.6f, c);

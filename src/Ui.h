@@ -85,7 +85,8 @@ void boxLines(Rectangle r, float radius, float thick, Color c);
 void bevel(Rectangle r, bool sunken);
 // The box of a choice that is on or off, and the cross that closes or removes something.
 void tickBox(Rectangle r, bool on, bool hover);
-void cross(Rectangle r, float size, Color c);
+void    slider(Rectangle track, float t, bool held, bool usable = true);  // t = 0..1; the caller handles the mouse
+void    cross(Rectangle r, float size, Color c);
 // Flat title bar with a caption.
 void titleBar(Rectangle r, const std::string& title);
 

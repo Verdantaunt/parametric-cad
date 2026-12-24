@@ -365,7 +365,9 @@ std::string App::selectionInfo() const {
 void App::drawSelectionInfo() const {
     std::string s = selectionInfo();
     if (s.empty()) return;
-    text(s, ui::screenW() - textWidth(s, 13) - 14, (float)ui::screenH() - kStatusH - 24, 13, col::text);
+    const float y = (float)ui::screenH() - kStatusH - 24;
+    const bool under = panelVisible() && m_dialogRect.y + m_dialogRect.height > y;  // a tall dialog stands there: beside it
+    text(s, (under ? m_dialogRect.x : ui::screenW()) - textWidth(s, 13) - 14, y, 13, col::text);
 }
 
 // ---------------------------------------------------------------------------

@@ -1500,8 +1500,11 @@ void App::drawDataPanel() {
 
 void App::drawMessage() {
     if (GetTime() - m_messageTime >= 4.0) return;
-    float left = m_home ? kNavW : (float)kViewLeft, y = m_home ? ui::screenH() - kBottomH - 62 : kToolbarH + 14.0f;
-    float cx = left + (ui::screenW() - left) / 2;
+    // in the middle of the free part of the view: between the browser and an open dialog or the view cube
+    const float y = m_home ? ui::screenH() - kBottomH - 62 : kToolbarH + 14.0f;
+    float left = m_home ? kNavW : (float)kPanelLeft, right = ui::screenW();
+    if (!m_home && !m_drawingWs && !m_renderWs) right = panelVisible() && m_dialogBesideCube ? m_dialogRect.x : cubeRect().x;
+    const float cx = left + (right - left) / 2, room = std::max(200.0f, right - left - 24);
     if (m_messageDone) {
         float a = textWidth("Saved", 16, Weight::Bold), w = 50 + a + 12 + textWidth(m_message, 16) + 16;
         Rectangle r = {std::round(cx - w / 2), y, w, 46};
@@ -1513,10 +1516,20 @@ void App::drawMessage() {
         text(m_message, r.x + 62 + a, r.y + 14, 16, col::subtle);
         return;
     }
-    float w = textWidth(m_message, 15) + 32;
-    Rectangle r = {std::round(cx - w / 2), y, w, 34};
-    box(r, 3, {16, 21, 28, 240});
-    textCentered(m_message, r, 15, WHITE);
+    std::string one = m_message, two;  // a long one takes two lines
+    while (textWidth(one, 14) > room - 28 && one.find(' ') != std::string::npos) {
+        const size_t cut = one.rfind(' ');
+        two = one.substr(cut + 1) + (two.empty() ? "" : " " + two);
+        one.resize(cut);
+    }
+    one = fit(one, room - 28, 14);
+    two = fit(two, room - 28, 14);
+    const float w = std::round(std::max(textWidth(one, 14), textWidth(two, 14))) + 28, h = two.empty() ? 32 : 50;
+    const Rectangle r = {std::round(cx - w / 2), y, w, h};
+    DrawRectangleRec(r, col::strip);
+    DrawRectangleLinesEx(r, 1, col::subtle);
+    text(one, r.x + 14, r.y + 9, 14, col::text);
+    if (!two.empty()) text(two, r.x + 14, r.y + 27, 14, col::text);
 }
 
 void App::guardUnsaved(std::function<void()> then) {
@@ -1658,8 +1671,8 @@ void App::drawModal() {
         text("has changes that are not saved.", r.x + 20, r.y + 78, 15, col::subtle);
         float y = r.y + r.height - 50;
         if (btn({r.x + 16, y, 120, 34}, "Don't save", false)) later([this] { auto f = m_modalDo; closeModal(); f(); });
-        if (btn({r.x + r.width - 232, y, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
-        if (btn({r.x + r.width - 120, y, 104, 34}, "Save", true)) later([this] { confirmModal(); });
+        if (btn({r.x + r.width - 120, y, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
+        if (btn({r.x + r.width - 232, y, 104, 34}, "Save", true)) later([this] { confirmModal(); });
         return;
     }
     if (m_modal == Modal::Confirm) {
@@ -1668,8 +1681,8 @@ void App::drawModal() {
         text(fit(m_modalText.substr(0, nl), 444, 16), r.x + 20, r.y + 54, 16, col::text);
         if (nl != std::string::npos) text(m_modalText.substr(nl + 1), r.x + 20, r.y + 77, 15, col::subtle);
         float y = r.y + r.height - 50, bw = std::max(104.0f, textWidth(m_modalButton, 16, Weight::Bold) + 32);
-        if (btn({r.x + r.width - bw - 128, y, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
-        if (btn({r.x + r.width - bw - 16, y, bw, 34}, m_modalButton, true)) later([this] { confirmModal(); });
+        if (btn({r.x + r.width - 120, y, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
+        if (btn({r.x + r.width - bw - 128, y, bw, 34}, m_modalButton, true)) later([this] { confirmModal(); });
         return;
     }
     if (m_modal == Modal::Note) {
@@ -1703,8 +1716,8 @@ void App::drawModal() {
         textField(kNameField, {r.x + 90, r.y + 54, r.width - 110, 34}, m_modalValue);
         text(fit(m_modalError, r.width - 110, 14), r.x + 90, r.y + 96, 14, col::error);
         float y = r.y + r.height - 50;
-        if (btn({r.x + r.width - 232, y, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
-        if (btn({r.x + r.width - 120, y, 104, 34}, "OK", true)) later([this] { confirmModal(); });
+        if (btn({r.x + r.width - 120, y, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
+        if (btn({r.x + r.width - 232, y, 104, 34}, "OK", true)) later([this] { confirmModal(); });
         return;
     }
     // ---- Save
@@ -1754,8 +1767,8 @@ void App::drawModal() {
             closeModal();
             if (then) then();
         });
-    if (btn({r.x + r.width - 232, by, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
-    if (btn({r.x + r.width - 120, by, 104, 34}, "Save", true)) later([this] { confirmModal(); });
+    if (btn({r.x + r.width - 120, by, 104, 34}, "Cancel", false)) later([this] { closeModal(); });
+    if (btn({r.x + r.width - 232, by, 104, 34}, "Save", true)) later([this] { confirmModal(); });
 
     if (m_saveList) {
         int n = (int)m_lib.projects().size() + 2, shown = std::min(n, 8);

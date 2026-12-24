@@ -1044,7 +1044,7 @@ void App::drawRenderPanel() {
     Rectangle r = {ui::screenW() - kRenderPanelW, (float)kToolbarH, kRenderPanelW, ui::screenH() - kToolbarH - kStatusBarH};
     DrawRectangleRec(r, col::panel);
     DrawLine((int)r.x, (int)r.y, (int)r.x, (int)(r.y + r.height), col::border);
-    titleBar({r.x + 1, r.y + 1, r.width - 2, 24}, "Render");
+    titleBar({r.x + 1, r.y + 1, r.width - 2, 24}, "RENDER");
     if (!m_build.empty) {
         int target = m_renderRefine ? std::min(128, rnd::samplesFor(m_doc.render.quality)) : 1;
         std::string p = std::to_string(std::min(m_renderPasses, target)) + " / " + std::to_string(target) + " passes";
@@ -1067,8 +1067,7 @@ void App::drawRenderPanel() {
             if (button({bx, y, bw, 24}, opts[i], v == (int)i) && v != (int)i) { beginChange(); v = (int)i; m_dirty = true; changed = true; }
             bx += bw + gap;
         }
-        y += 30;
-        line();
+        y += 29;
         return changed;
     };
     auto slider = [&](int id, const char* label, float& v, float lo, float hi, const char* fmt) {
@@ -1077,11 +1076,8 @@ void App::drawRenderPanel() {
         std::snprintf(buf, sizeof(buf), fmt, v);
         float tw = textWidth(buf, 14);
         text(buf, x + w - tw, y + 4, 14, col::text);
-        Rectangle track = {x + 92, y + 10, w - 92 - 50, 4};
-        DrawRectangleRec(track, col::field);
-        DrawRectangleLinesEx(track, 1, col::border);
+        Rectangle track = {x + 92, y + 10, w - 92 - 52, 4};
         float t = std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f);
-        Rectangle knob = {track.x + t * track.width - 5, y + 4, 10, 16};
         Rectangle hit = {track.x - 6, y, track.width + 12, 24};
         bool hover = CheckCollisionPointRec(mouse, hit);
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_renderSlider = id; beginChange(); m_mouseUsed = true; }
@@ -1093,14 +1089,12 @@ void App::drawRenderPanel() {
                 if (nv != v) { v = nv; m_dirty = true; }
             }
         }
-        DrawRectangleRec(knob, hover || m_renderSlider == id ? col::hover : col::ribbon);
-        bevel(knob, false);
+        ui::slider(track, t, m_renderSlider == id);
         y += 28;
-        line();
     };
 
     section("SCENE");
-    choice("Light", {"Studio", "Outdoor", "Dark", "White"}, s.env, 56);
+    choice("Light", {"Studio", "Outdoor", "Dark", "White"}, s.env);
     int back = s.plainBack ? 1 : 0;
     if (choice("Backdrop", {"Environment", "Plain"}, back)) s.plainBack = back == 1;
     int fl = s.floor ? 0 : 1;
@@ -1110,8 +1104,9 @@ void App::drawRenderPanel() {
     slider(2, "Light height", s.lightHeight, 5, 89, "%.0f deg");
     slider(3, "Softness", s.softness, 0, 1, "%.2f");
     slider(4, "Brightness", s.brightness, 0.3f, 2.5f, "%.2f");
-    y += 4;
+    y += 6;
 
+    line();
     section("MATERIALS");
     {
         const int cols = 4;
@@ -1154,22 +1149,21 @@ void App::drawRenderPanel() {
         } else if (m_selBodies.size() > 1) label = std::to_string(m_selBodies.size()) + " bodies selected";
         else label = "No body picked: every body";
         text(label, x, y + 2, 14, col::text);
-        y += 26;
-        line();
+        y += 28;
     }
 
+    line();
     section("PICTURE");
     {
         text("Size", x, y + 4, 14, col::subtle);
-        float bx = x + w - 190;
+        float bx = x + 92;
         if (button({bx, y, 26, 24}, "<", false, s.size > 0)) { beginChange(); s.size--; m_dirty = true; }
         int pw, ph;
         rnd::sizeOf(s.size, GetScreenWidth(), GetScreenHeight(), pw, ph);
         std::string sz = std::to_string(pw) + " x " + std::to_string(ph);
-        textCentered(sz.c_str(), {bx + 28, y, 134, 24}, 14, col::text, Weight::Bold);
-        if (button({bx + 164, y, 26, 24}, ">", false, s.size < rnd::kSizeCount - 1)) { beginChange(); s.size++; m_dirty = true; }
-        y += 30;
-        line();
+        textCentered(sz.c_str(), {bx + 28, y, w - 92 - 56, 24}, 14, col::text, Weight::Bold);
+        if (button({x + w - 26, y, 26, 24}, ">", false, s.size < rnd::kSizeCount - 1)) { beginChange(); s.size++; m_dirty = true; }
+        y += 29;
     }
     choice("Quality", {"Draft", "Good", "Best"}, s.quality);
     if (button({x, y, w, 30}, "Render PNG...  (R)", false, !m_build.empty)) exportRender();

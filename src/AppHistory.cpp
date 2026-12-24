@@ -149,8 +149,8 @@ void App::drawHistoryPanel() {
         return;
     }
     if (m_historyFor != m_path) refreshHistory();
-    const float w = 760;
-    float h = std::min(580.0f, ui::screenH() - kToolbarH - kStatusH - 16.0f);
+    const float w = m_path.empty() ? 520 : 760;
+    float h = std::min(m_path.empty() ? 176.0f : 580.0f, ui::screenH() - kToolbarH - kStatusH - 16.0f);
     float x = kViewLeft + (ui::screenW() - kViewLeft - w) / 2;
     float y = std::max((float)kToolbarH + 8, (ui::screenH() - kStatusH - h + kToolbarH) / 2);
     Rectangle r = {x, y, w, h};
@@ -167,7 +167,7 @@ void App::drawHistoryPanel() {
         text("This design has not been saved yet.", x + 24, y + 56, 15, col::text);
         text("Save it once and every save after that is kept as a version you can go back to.", x + 24, y + 80, 13, col::subtle);
         text("The versions are kept with the model in your library.", x + 24, y + 98, 13, col::subtle);
-        if (button({x + 24, y + 126, 160, 28}, "Save design...")) later([this] { m_historyOpen = false; saveDocument(false); });
+        if (button({x + 24, y + 128, 160, 28}, "Save design...", true)) later([this] { m_historyOpen = false; saveDocument(false); });
         return;
     }
 

@@ -488,7 +488,8 @@ private:
     int            m_holeActive = 0;       // of several: the one the distances and the arrow belong to
     bool           m_moveCleared = false;  // no body is picked (the feature still has the ones from before)
     int            m_moveType = 0;         // 0 free, 1 shift, 2 turn, 3 point to point
-    bool           m_moreOpen = false;     // the rest of a basic shape's dialog is folded out
+    bool           m_moreOpen = false;     // the rest of a dialog is folded out
+    int            m_moreFor = -1;         // the step it was decided for
     struct { bool set = false; Vector3 at{0, 0, 0}; } m_ptp[2];
     std::vector<FacePoint> m_toolSpots;    // corners, middles and holes of the face under the mouse
     std::vector<int> m_toolSpotTris, m_toolFace, m_holeFace;
@@ -553,6 +554,10 @@ private:
     bool panelNumber(int id, const char* label, float& value);
     bool numberAt(int id, Rectangle r, float& value, const char* unit = "", const std::function<void(float was)>& then = {});
     void panelExtrudeMore(Feature* f);
+    bool panelMore(const Feature& f, const char* what);  // the line that folds the rest of a dialog out; true while it is open
+    Rectangle viewBar(float w, const char* title);       // a floating bar over the view toolbar; more of them stack
+    float viewMiddle(float y, float w) const;            // left edge of something `w` wide in the middle of the free view at height y
+    void endPanelScroll();
     int  dropAt(const char* name, Rectangle r, const std::vector<std::string>& options, int value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
     bool panelButton(const char* label, const char* why = "");  // why: the reason it is grey
@@ -819,6 +824,13 @@ private:
 
     Rectangle       m_dialogRect{};
     float           m_dialogH = 200;
+    float           m_dialogScroll = 0;      // a dialog too tall for the window: its rows scroll, title and OK stay
+    float           m_dialogOver = 0;        // how much too tall it is
+    float           m_dialogNeeds = 0;       // its height down to the buttons, if nothing scrolled
+    float           m_cancelY = -1;          // where Cancel stands beside OK
+    int             m_scrollField = -1;      // the number box it last scrolled to
+    bool            m_panelClipped = false, m_panelMouseOff = false;
+    float           m_viewBarTop = 0;        // top of the floating bars drawn so far this frame
     RenderTexture2D m_cube{};
     Texture2D m_logo{};  // the logo, drawn at the left of the app bar
     Vector3         m_cubeHover{};             // the part of the cube under the mouse: (0,1,0) = top, (1,1,0) = that edge, (1,1,1) = that corner
@@ -954,10 +966,12 @@ private:
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
     std::vector<Rectangle> m_browserRows;  // floating browser: the row labels drawn last, in screen order
     Rectangle       m_navRect{};       // floating view toolbar
+    std::string     m_ribbonOf;        // the tab m_ribbonGroups was counted on
+    std::vector<std::pair<int, float>> m_ribbonGroups;  // buttons and width of the title of every group on the ribbon
     void            drawNavBar();
     void            drawMenu();
     std::vector<float> menuRows() const;  // top of every row in the open menu (from the menu's own top), and its height last
-    float           menuRowH() const { return toolMenuOpen() ? 24.0f : 30.0f; }
+    float           menuRowH() const;     // lower rows when the list would run out of a small window
     bool            toolMenuOpen() const { return m_menuOpen > 0 && m_menuOpen < 90; }  // a tool group's list (0 = workspaces, 90+ = other menus)
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
