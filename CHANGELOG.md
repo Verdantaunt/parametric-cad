@@ -4,6 +4,42 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: built a mug, a pulley and a duct
+
+Four new parts and an assembly, made with real clicks from the first sketch to the exported drawing. Everything that broke or annoyed on the
+way is fixed.
+
+### Solids
+
+- **Fillet and chamfer where round faces meet**, such as a handle on a mug.
+- **Hole in a round face.** Click the side of a cylinder with `H`. You set where it sits around and along.
+- **Shell** opens faces properly on parts that get narrower, such as a duct, and the walls of slanted faces have the right thickness.
+- **Delete the cone of a countersunk hole** and a plain hole is left. Before, a film with no thickness stayed inside the part.
+- **Counterbore and countersink** start out wider than the hole. If the hole outgrows them, the step turns yellow and says so.
+- **Patterns** have **Flip direction**, and a cut pattern that misses the part turns yellow.
+
+### Section view
+
+- The cut is a real face with an outline, and each body has its own shade. No more stripes where two bodies touch.
+
+### Joints
+
+- **Click the edge of a hole or a duct** and the joint takes its middle.
+
+### Drawings
+
+- **Hidden lines are cleaned up.** Thin walls gave bundles of dashes on top of each other. Now it is one line.
+- **Every hole gets its centre mark**, also in a pattern and behind another part. Small dashed circles look round, on paper too.
+- **Turning on the parts list** no longer shrinks the views when there is room for both.
+- A component is called "plate" in the parts list, not "plate:1".
+
+### Small things
+
+- Type the **radius** when you round a corner in a sketch, and click the outline of a face to use its edges.
+- No perspective while you look straight at a side or a sketch.
+- Double-click a number box to select all of it.
+- A message never covers the number you are typing.
+
 ## Unreleased: change your mind
 
 Go back and change an early sketch, a number or a parameter in a finished part, and the rest follows. This was tested by changing five

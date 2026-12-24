@@ -11,7 +11,7 @@ A joint puts one part on another, and says how it can move.
 
 ## How
 
-1. Click a face of the part that should **move**. Near a dot it holds on to that spot: the middle of a hole, a corner or the middle of an edge.
+1. Click a face of the part that should **move**. Near a dot it holds on to that spot: the middle of a hole, a corner or the middle of an edge. Point at the edge of a hole or a round opening to get its middle.
 2. Point at the face it should sit on. The part shows where it will end up. Click.
 3. For a hinge, click the edge it swings about.
 4. `Enter`.

@@ -19,7 +19,7 @@ Select something, and its length, area or volume is written at the bottom right 
 
 ![A section through the gearbox](images/section.png)
 
-Slide it with - and +, or flip it. It is only the view: saving and exporting are not affected. **DXF** saves the outline of the cut.
+The cut has an outline, and each body has its own shade. Slide it with - and +, or flip it. It is only the view: saving and exporting are not affected. **DXF** saves the outline of the cut.
 
 ## X-ray
 
