@@ -50,6 +50,8 @@ Tried on a radial engine, a watch and a turbofan with up to half a million trian
 - **No hitch when the mouse comes back over the part** after a change: the faces to point at are kept as well.
 - **Turning the view is lighter.** The graphics card draws the edges of the part now. They look the same.
 - **Weight and volume of small parts far from the middle** had a small error, a few thousandths of a percent. That is gone.
+- **A fillet beside a draft you delete or make smaller** kept the shape it had for the leaning side, until the file was opened again. It fits the
+  straight side at once now.
 
 ## Unreleased: change your mind
 

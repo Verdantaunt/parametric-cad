@@ -364,6 +364,20 @@ void checkDraft() {
         report(std::fabs(r.boundsMax.x - (20 + 5 * t)) < 1e-3, "draft-hinge", std::to_string(r.boundsMax.x) + " mm at the widest");
     }
     {
+        // the top stays, so its edges do too when the draft goes: the fillet there must see the sides standing straight again
+        auto rounded = [](bool draft) {
+            Maker m;
+            m.box(40, 30, 10);
+            if (draft) m.onFaces(FeatureType::Draft, {m.face({0, 10, 0}, kUp), m.face({20, 5, 0}, kX), m.face({-20, 5, 0}, {-1, 0, 0}), m.face({0, 5, 15}, {0, 0, 1}), m.face({0, 5, -15}, {0, 0, -1})}, 4);
+            m.fillet(3, [](Vector3 p) { return is(p.y, 10); });
+            m.build();
+            return m;
+        };
+        Maker m = rounded(true), straight = rounded(false);
+        for (Feature& f : m.doc.features) if (f.type == FeatureType::Draft) f.suppressed = true;
+        expect("draft-gone-under-fillet", m, volume(straight.build()), 1e-6);
+    }
+    {
         Maker m;
         m.box(40, 30, 10);
         refuses("draft-flat-face", m, m.onFaces(FeatureType::Draft, {m.face({0, 0, 0}, kDown), m.face({0, 10, 0}, kUp)}, 5), "flat on");

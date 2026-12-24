@@ -848,6 +848,17 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         e.relA = r.a; e.relB = r.b; e.relN1 = r.n1; e.relN2 = r.n2;
     };
 
+    // The faces beside the pick as they lean now. They count as the same up to 5 degrees, so a draft that was changed
+    // or taken away can leave the edge in its place with other faces beside it.
+    auto leaning = [&](EdgeRef e, const std::vector<int>& on) {
+        const auto length = [&](int k) { return Vector3Distance(sf.segs[k].a, sf.segs[k].b); };
+        const Surface::Seg& s = sf.segs[*std::max_element(on.begin(), on.end(), [&](int p, int q) { return length(p) < length(q); })];
+        const bool turned = Vector3DotProduct(s.n1, e.n1) + Vector3DotProduct(s.n2, e.n2) < Vector3DotProduct(s.n1, e.n2) + Vector3DotProduct(s.n2, e.n1);
+        e.n1 = turned ? s.n2 : s.n1;
+        e.n2 = turned ? s.n1 : s.n2;
+        return e;
+    };
+
     // An edge that ran on smoothly into one that was not picked: the rest was left out on purpose, and stays out.
     std::set<int> picked;
     if (std::any_of(picks.begin(), picks.end(), [](const EdgeRef& e) { return e.names.empty(); }))
@@ -865,7 +876,7 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         if (e.names.empty()) {  // just clicked, or from a file made before edges had names
             if (here.empty()) { out.stored.push_back(e); out.lost.push_back(e); continue; }
             giveNames(e, here);
-            if (e.names.empty()) { out.stored.push_back(e); out.found.push_back(e); continue; }
+            if (e.names.empty()) { out.stored.push_back(e); out.found.push_back(leaning(e, here)); continue; }
             e.alone = false;
             for (int k : sf.chain(here, nullptr)) e.alone = e.alone || !picked.count(k);
         }
@@ -886,7 +897,7 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         auto keep = [&](const std::vector<int>& on) {  // it is where it was
             bool fresh = false;
             for (int k : on) fresh = taken.insert(k).second || fresh;
-            if (fresh) { EdgeRef plain = e; out.found.push_back(plain); }
+            if (fresh) out.found.push_back(leaning(e, on));
             out.stored.push_back(e);
         };
         std::set<int> cands = matching(false);
