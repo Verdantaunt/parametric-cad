@@ -871,6 +871,17 @@ const std::vector<BodyStats>& App::stats() const {
     return m_stats;
 }
 
+// What the mouse points at: a spot on the part, or beside it, the same distance away as the middle of the view.
+Vector3 App::zoomPoint() const {
+    const Camera3D& cam = m_orbit.camera();
+    const Ray ray = ui::toWorldRay(GetMousePosition(), cam);
+    if (const TriangleHit hit = hitPart(m_build, ray, seenOnly())) return hit.point;
+    const Vector3 ahead = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    const float along = Vector3DotProduct(ray.direction, ahead);
+    if (along < 1e-4f) return m_orbit.target();
+    return Vector3Add(ray.position, Vector3Scale(ray.direction, Vector3DotProduct(Vector3Subtract(m_orbit.target(), ray.position), ahead) / along));
+}
+
 // What the mouse can hit: not hidden bodies, and not the half that the section view cuts away.
 PickFilter App::seenOnly() const {
     if (m_hiddenBodies.empty() && !sectionOn()) return {};
@@ -1799,6 +1810,7 @@ void App::startCopy(FeatureType type) {
     f.angle    = 360.0f;
     f.direction = type == FeatureType::Mirror ? 2 : 0;
     f.body = workBody();
+    if (type == FeatureType::Mirror && srcId && use < 0) f.mirrorAt = 1;  // a hole or a rib: over to the other side of the body
     if (srcId == 0 && type == FeatureType::Pattern) {  // the whole part: far enough apart that the copies stand free
         float lo = 1e30f, hi = -1e30f;
         for (size_t b = 0; b < m_build.bodyIds.size(); b++)
@@ -1808,6 +1820,7 @@ void App::startCopy(FeatureType type) {
         if (hi - lo >= f.spacing) f.spacing = std::ceil((hi - lo) / 5) * 5 + 5;
     }
     addFeature(f);
+    if (type == FeatureType::Mirror) m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());  // to click a face of
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2008,6 +2021,11 @@ void App::focusMainField(const Feature& f) {
 bool App::editingEdges() const {
     const Feature* f = m_doc.find(m_featureId);
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::EdgeFillet;
+}
+
+bool App::editingMirror() const {
+    const Feature* f = m_doc.find(m_featureId);
+    return m_mode == Mode::EditFeature && f && f->type == FeatureType::Mirror;
 }
 
 bool App::editingFaces() const {
@@ -2539,7 +2557,7 @@ void App::editFeature(int id) {
         message(f->name + " takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.");
         return;
     }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || isFaceFeature(f->type) ||
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || isFaceFeature(f->type) ||
         (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
     m_pickedOf = m_roundOf = nullptr;
     m_pickOneFace = f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty();
@@ -3982,7 +4000,14 @@ void App::updateHover() {
         if (editingFlange()) { sheetHover(); break; }
         if (editingConstruct()) { conUpdateHover(); break; }
         if (toolOpen() != ToolKind::None) { toolHover(); break; }
-        if (int type = conWanted(); type >= 0) { m_hoverCon = pickConstruct(1 << type, false); break; }
+        if (int type = conWanted(); type >= 0) {
+            m_hoverCon = pickConstruct(1 << type, false);
+            if (m_hoverCon < 0 && editingMirror()) {
+                const TriangleHit hit = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly());
+                if (hit && flatFace(hit.tri)) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
+            }
+            break;
+        }
         if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
         if (pickingAreas() && !pickingEnd()) { m_hoverProfile = areaUnderMouse(); m_hoverSketch = m_hoverProfile >= 0 ? m_doc.find(m_featureId)->sketchId : -1; break; }
         if (pickingFace()) {
@@ -4236,7 +4261,19 @@ void App::handleViewportClick() {
         if (editingFlange()) { sheetClick(); break; }
         if (editingConstruct()) { conClick(); break; }
         if (toolOpen() != ToolKind::None) { toolClick(); break; }
-        if (conWanted() >= 0) { if (m_hoverCon >= 0) conUse(m_hoverCon); break; }
+        if (conWanted() >= 0) {
+            if (m_hoverCon >= 0) conUse(m_hoverCon);
+            else if (m_hoverFace >= 0 && editingMirror()) {
+                Feature* f = m_doc.find(m_featureId);
+                const Vector3 n = m_edgeBuild.tris[m_hoverFace].normal;
+                f->mirrorAt = 2;
+                f->conId    = -1;
+                f->edges    = {{m_hoverFacePoint, m_hoverFacePoint, n, {0, 0, 0}, false}};
+                m_dirty     = true;
+                rebuild();
+            }
+            break;
+        }
         if (m_loftAdding) {
             Feature* f = m_doc.find(m_featureId);
             if (!f || f->type != FeatureType::Loft) { m_loftAdding = false; break; }
@@ -4664,6 +4701,7 @@ void App::frame() {
 
     bool inView = mouseInViewport();
     m_orbit.setEnabled(inView);
+    m_orbit.setZoomPoint(inView && GetMouseWheelMove() != 0 ? std::optional<Vector3>(zoomPoint()) : std::nullopt);
     m_orbit.update();
 
     m_mouseOnPlane = false;
@@ -4759,6 +4797,14 @@ void App::frame() {
                     const TriangleHit hit = b >= 0 ? hitPart(m_build, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()) : TriangleHit{};
                     m_ctxOnFace = b >= 0 && hit;
                     if (m_ctxOnFace) m_ctxFace = {hit.point, hit.point, m_build.tris[hit.tri].normal, {0, 0, 0}, false};
+                    m_ctxTri = hit.tri;
+                    m_ctxFlat = false;
+                    if (m_ctxOnFace) {
+                        const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
+                        m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, m_buildMemory.get());
+                        const TriangleHit on = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly());
+                        m_ctxFlat = on && flatFace(on.tri);
+                    }
                     if (int c = pickConstruct(7, b >= 0); c >= 0) { m_selectedFeature = c; m_selBodies.clear(); }
                 } else if (m_mode == Mode::Sketch && m_tool == SketchTool::Select && m_hoverPart.shape >= 0 && m_hoverRule < 0 &&
                            m_hoverPart.shape != m_selectedShape && !m_selShapes.count(m_hoverPart.shape)) {

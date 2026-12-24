@@ -802,6 +802,15 @@ std::vector<App::ToolHandle> App::toolHandles() const {
                 h.way = Vector2Scale(v, 1 / h.perMm);
                 if (Vector2Distance(h.a, h.tip) < 26) h.tip = Vector2Add(h.a, Vector2Scale(h.way, f->distance < 0 ? -26.0f : 26.0f));
                 h.box = boxBeside(h.tip, h.way);
+                // the distances from the edges are shown here too: keep clear of them
+                auto covers = [&](Rectangle r) {
+                    return std::any_of(m_dimBoxes.begin(), m_dimBoxes.end(), [&](const auto& d) { return CheckCollisionRecs(r, d.second); });
+                };
+                const Rectangle first = h.box;
+                for (int k = 1; k < 12 && covers(h.box); k++) {
+                    h.box = first;
+                    h.box.y += (k % 2 ? 1 : -1) * 14.0f * ((k + 1) / 2);
+                }
                 h.boxed = true;
                 out.push_back(h);
             }

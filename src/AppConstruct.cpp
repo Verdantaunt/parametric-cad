@@ -434,6 +434,7 @@ void App::conUse(int id) {
     if (!f || !m_doc.find(id)) return;
     if (f->type == FeatureType::Split && f->conId < 0) { f->distance = 0; f->exprs.erase("distance"); }  // from now on it is measured from the plane
     if (f->type == FeatureType::Revolve) f->axis = 3;
+    if (f->type == FeatureType::Mirror) { f->mirrorAt = 0; f->edges.clear(); }
     f->conId = id;
     m_dirty = true;
     rebuild();

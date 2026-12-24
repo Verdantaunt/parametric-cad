@@ -1620,6 +1620,7 @@ std::string saveDocument(const Document& doc) {
             }
             if (f.conId >= 0) jf["conId"] = f.conId;
             if (f.conId2 >= 0) jf["conId2"] = f.conId2;
+            if (f.mirrorAt) jf["mirrorAt"] = f.mirrorAt;
             if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
@@ -2140,6 +2141,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
                 f.conId = jf.value("conId", -1);
                 f.conId2 = jf.value("conId2", -1);
+                f.mirrorAt = std::clamp(jf.value("mirrorAt", 0), 0, 2);
                 if (jf.contains("edges")) f.edges = edgesFromJson(jf.at("edges"));
                 f.edgeSize = jf.value("edgeSize", 2.0f);
                 f.edgeChamfer = jf.value("edgeChamfer", false);

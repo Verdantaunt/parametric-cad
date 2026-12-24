@@ -1495,7 +1495,7 @@ static manifold::mat3x4 turnAbout(Vector3 p, Vector3 u, double deg);
 
 static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& error, const TimeLimit& limit) {
     if (f.type == FeatureType::Mirror) {
-        if (f.conId >= 0) {
+        if (f.conId >= 0 || f.mirrorAt) {
             vec3 o = v3(f.con.origin);
             return limit.settle(src + src.Translate(-o).Mirror(v3(f.con.n)).Translate(o));
         }
@@ -2968,7 +2968,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             auto makeAll = [&](const Manifold& src, std::string& error) {
                 std::vector<double> key = partKey(src);
                 for (float v : {(float)f.type, (float)f.count, (float)f.count2, f.spacing, f.spacing2, f.angle, (float)f.direction, (float)f.direction2, (float)f.circular, (float)f.alongPath, (float)f.pathTurn}) key.push_back(v);
-                if (f.conId >= 0) for (float v : {f.con.origin.x, f.con.origin.y, f.con.origin.z, f.con.n.x, f.con.n.y, f.con.n.z}) key.push_back(v);
+                if (f.conId >= 0 || f.mirrorAt) for (float v : {f.con.origin.x, f.con.origin.y, f.con.origin.z, f.con.n.x, f.con.n.y, f.con.n.z}) key.push_back(v);
                 if (f.conId2 >= 0) for (float v : {f.con2.n.x, f.con2.n.y, f.con2.n.z}) key.push_back(v);
                 const std::string slow = "Too much detail to copy " + std::string(f.type == FeatureType::Mirror ? "like this" : "this many times") + ": stopped after " + std::to_string((int)g_stepSeconds) +
                                          " s. " + (f.type == FeatureType::Mirror ? "Mirror" : "Use fewer copies, copy") + " before the small details, or right-click this step in the timeline and let it run to the end";
@@ -2978,6 +2978,29 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 if (error.empty() && limit.over()) { rememberSlow(key); error = slow; r.timedOut.insert(f.id); }
                 return all;
             };
+            if (f.type == FeatureType::Mirror && f.mirrorAt && f.conId < 0) {  // find the plane, and put it where a construction plane would be
+                SketchPlane& plane = doc.features[i].con;
+                if (f.mirrorAt == 1) {
+                    if (blank(partId)) { r.errors[i] = "The body to find the middle of is missing"; continue; }
+                    const manifold::Box box = part.BoundingBox();
+                    plane.origin = {(float)(box.min.x + box.max.x) / 2, (float)(box.min.y + box.max.y) / 2, (float)(box.min.z + box.max.z) / 2};
+                    plane.n = f.direction == 0 ? Vector3{0, 1, 0} : f.direction == 1 ? Vector3{0, 0, 1} : Vector3{1, 0, 0};
+                } else {
+                    if (f.edges.empty()) { r.errors[i] = "Click the flat face to mirror across"; continue; }
+                    const refs::Tracker::Bodies all = allBodies();
+                    EdgeRef e = f.edges[0];
+                    refs::FaceHit hit;
+                    if (e.names.empty()) track.nameFace(e, e.a, e.n1, all, false);
+                    if (!track.findFace(e, all, hit)) {
+                        r.errors[i] = "The face it mirrors across is gone (" + track.reason(e) + "). Edit it and click another";
+                        r.lostEdges[f.id] = {e};
+                        continue;
+                    }
+                    e.a = e.b = plane.origin = hit.centre;
+                    e.n1 = plane.n = hit.normal;
+                    r.picks[f.id] = {e};
+                }
+            }
             if (f.sourceId == 0) {  // copy the whole part built so far
                 if (blank(partId)) { r.errors[i] = "Nothing to copy yet"; continue; }
                 std::string error;

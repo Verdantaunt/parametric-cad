@@ -383,6 +383,9 @@ struct Feature {
     int   count     = 3;
     float spacing   = 20.0f;
     int   direction = 0;      // pattern: 0 = X, 1 = Y, 2 = Z (up). Mirror: 0 = Top, 1 = Front, 2 = Right plane
+    // Mirror: 0 across that origin plane (or conId), 1 across the plane beside it through the middle of the body,
+    // 2 across the flat face in edges[0]
+    int   mirrorAt  = 0;
     // Line pattern, second direction (a grid): count2 rows `spacing2` apart along direction2
     int   count2     = 1;
     float spacing2   = 20.0f;

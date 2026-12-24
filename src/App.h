@@ -301,6 +301,7 @@ private:
     void offsetSelectedShape();
     void polylineConstraints(Shape& s);
     void    startEdgeFillet(bool chamfer);
+    bool    editingMirror() const;
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
     // The edge a click picks: one straight edge, or every piece of a smooth (curved or tangent) edge.
     std::vector<EdgeRef> edgePick(int seg) const;
@@ -344,6 +345,8 @@ private:
     const Triangle3*     m_roundOf = nullptr;
     Vector3              m_roundAt{0, 0, 0};
     float                m_roundDia = 0;
+    int                  m_ctxTri = -1;
+    bool                 m_ctxFlat = false;
     bool                 m_ctxOnFace = false;    // the right-click menu was opened on this face
     EdgeRef              m_ctxFace;
     bool    pickingFace() const { return editingFaces() || editingJoint() || editingLayFlat() || faceTool() || pickingEnd(); }
@@ -668,6 +671,7 @@ private:
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
     PickFilter           seenOnly() const;
+    Vector3              zoomPoint() const;
     bool                 edgeInSight(const BuildResult& r, int k, Vector2 mouse) const;
     const std::vector<BodyStats>& stats() const;  // size and weight of the bodies, worked out once per build
     mutable std::vector<BodyStats> m_stats;

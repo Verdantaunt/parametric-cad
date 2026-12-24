@@ -2,14 +2,17 @@
 // OrbitCamera: a CAD-style camera that circles around a target point.
 //
 //   Right mouse drag   -> orbit (rotate around the target)
+//   Shift + middle     -> orbit too
 //   Middle mouse drag  -> pan   (slide the target sideways)
-//   Mouse wheel        -> zoom  (move closer / further away)
+//   Mouse wheel        -> zoom  (closer to what the mouse points at / further away from it)
 //
 // Instead of storing the camera position directly, we store
 // "how far away" (distance) and "from which angle" (yaw + pitch).
 // That makes orbiting trivial: just change the angles.
 
 #include "raylib.h"
+
+#include <optional>
 
 class OrbitCamera {
 public:
@@ -26,6 +29,9 @@ public:
 
     // Should the mouse be ignored this frame (e.g. it is over the toolbar)?
     void setEnabled(bool enabled) { m_enabled = enabled; }
+
+    // The point the wheel zooms towards this frame (none: the target).
+    void setZoomPoint(std::optional<Vector3> p) { m_zoomTo = p; }
 
     // Jump to a view: look at `target` from direction (yaw, pitch) at `distance`.
     void setView(Vector3 target, float yawDeg, float pitchDeg, float distance);
@@ -54,4 +60,5 @@ private:
     float    m_pitch    = 35.0f;   // degrees, how far above the ground we look from
     bool     m_enabled  = true;
     bool     m_ortho    = false;
+    std::optional<Vector3> m_zoomTo;
 };

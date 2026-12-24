@@ -1160,7 +1160,7 @@ void App::drawSettingsPanel() {
         if (p >= 0) { m_orbit.orbitSpeed = speeds[p]; saveSettings(); }
         p = choice("Mouse wheel", {"Up = closer", "Up = further"}, m_orbit.invertZoom ? 1 : 0, 230);
         if (p >= 0) { m_orbit.invertZoom = p == 1; saveSettings(); }
-        uiDrawText("Right drag: orbit.  Middle drag: pan.", (int)cx, (int)cy + 4, 13, kSubtle);
+        uiDrawText("Right drag or Shift + middle drag: orbit.  Middle drag: pan.", (int)cx, (int)cy + 4, 13, kSubtle);
     } else if (m_settingsTab == 2) {
         static const int mins[] = {0, 1, 2, 5, 10};
         int cur = -1;
@@ -2577,27 +2577,14 @@ void App::drawToolbar() {
                                {91, 92, 93, 96, 100},      // ready-made parts
                                {43, 44}});                 // copies
         g = groupStart();
-        const Feature* selF = m_doc.find(m_selectedFeature);
-        bool extOk = selF && selF->type == FeatureType::Extrude;
-        auto modifyExtrude = [&](int which) {
-            int id = m_selectedFeature;
-            editFeature(id);
-            Feature* f = m_doc.find(id);
-            if (!f) return;
-            if (which == 0 && f->endEdge == 0) f->endEdge = 1;
-            if (which == 1 && f->endEdge == 0) f->endEdge = 2;
-            if (which == 2) f->shell = true;
-            m_focusField = -1;
-            rebuild();
-        };
         bool filletOn = editingEdges() && m_doc.find(m_featureId) && !m_doc.find(m_featureId)->edgeChamfer;
         bool chamferOn = editingEdges() && m_doc.find(m_featureId) && m_doc.find(m_featureId)->edgeChamfer;
-        if (tool(49, Icon::Fillet, "Fillet", "Fillet  (F)\nRound edges: click edges of the part,\nstraight or curved.\n(With an extrude selected: round its ends.)", filletOn, part))
-            extOk ? modifyExtrude(0) : startEdgeFillet(false);
-        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel edges: click edges of the part,\nstraight or curved.\n(With an extrude selected: bevel its ends.)", chamferOn, part))
-            extOk ? modifyExtrude(1) : startEdgeFillet(true);
-        if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the part: pick faces to leave open.\n(With an extrude selected: shell only that.)", editingFaces(), part))
-            extOk ? modifyExtrude(2) : startBodyShell();
+        if (tool(49, Icon::Fillet, "Fillet", "Fillet  (F)\nRound edges: click edges of the part,\nstraight or curved.", filletOn, part))
+            startEdgeFillet(false);
+        if (tool(50, Icon::Chamfer, "Chamfer", "Chamfer\nBevel edges: click edges of the part,\nstraight or curved.", chamferOn, part))
+            startEdgeFillet(true);
+        if (tool(51, Icon::Shell, "Shell", "Shell\nHollow out the part: pick faces to leave open.\n(To hollow just one extrude: Shell in its own window.)", editingFaces(), part))
+            startBodyShell();
         if (tool(56, Icon::Move, "Move/Copy", "Move/Copy  (M)\nShift and turn bodies with arrows and rings,\nfrom one point to another, or make a copy.\nIt can also drop them onto the ground for printing.", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Move, part))
             startMove();
         if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.\n(Make a second body with Operation: New body.)", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Combine, two))
@@ -3481,7 +3468,7 @@ void App::drawNavBar() {
         DrawLine((int)(x + sep / 2 - 1), (int)y + 8, (int)(x + sep / 2 - 1), (int)(y + bs), col::border);
         x += sep;
     };
-    if (btn(800, Icon::Orbit, "Orbit\nRight-drag in the view to orbit, middle-drag to pan.", false))
+    if (btn(800, Icon::Orbit, "Orbit\nRight-drag in the view to orbit (or Shift and middle-drag),\nmiddle-drag to pan. The wheel zooms to the mouse.", false))
         message("Right-drag to orbit, middle-drag to pan, wheel to zoom");
     if (btn(801, Icon::ZoomIn, "Zoom in  (wheel)", false)) m_orbit.zoom(0.8f);
     if (btn(802, Icon::ZoomOut, "Zoom out  (wheel)", false)) m_orbit.zoom(1.25f);
@@ -3942,8 +3929,17 @@ void App::drawPropertiesBody(float x) {
                     }
                 }
             } else {
-                if (panelCon(*f, "Across", {"Top", "Front", "Right"}, f->direction, f->conId, ConGeom::Plane)) rebuild();
-                panelText(f->conId >= 0 ? "Mirrors across a construction plane. Click another one in the view to use that." : "Mirrors across an origin plane (through 0,0,0). For another place, make a plane with CONSTRUCT first.", kSubtle);
+                int across = f->mirrorAt == 2 ? 6 : f->mirrorAt * 3 + std::clamp(f->direction, 0, 2);
+                if (panelCon(*f, "Across", {"Top", "Front", "Right", "Middle, top to bottom", "Middle, front to back", "Middle, left to right", "A face"}, across, f->conId, ConGeom::Plane)) {
+                    f->mirrorAt = f->conId >= 0 ? 0 : across / 3;
+                    if (f->mirrorAt < 2 && f->conId < 0) f->direction = across % 3;
+                    if (f->mirrorAt < 2) f->edges.clear();
+                    rebuild();
+                }
+                panelText(f->conId >= 0 ? "Mirrors across a construction plane. Click another one, or a flat face, to use that."
+                          : f->mirrorAt == 2 ? "Mirrors across the face. Click another flat face or a construction plane to use that."
+                          : f->mirrorAt == 1 ? "Mirrors across the middle of the body, and follows when the size changes. Or click a flat face."
+                                             : "Mirrors across an origin plane (through 0,0,0). Or click a flat face or a construction plane.", kSubtle);
             }
             if (maxBody(f->id) > 1) panelBody(*f, "Body", f->body, false, false);
             int idx = m_doc.indexOf(f->id);
@@ -5032,6 +5028,7 @@ void App::drawStatus() {
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
+             : editingMirror() ? "Click a flat face or a construction plane to mirror across. Enter: OK, Esc: cancel."
              : conWanted() == ConGeom::Plane ? "Click a construction plane to use it. Enter: OK, Esc: cancel."
              : conWanted() == ConGeom::Axis ? "Type a number, or click a construction axis to use it. Enter: OK, Esc: cancel."
              : faceTool() ? faceHint()
@@ -5040,7 +5037,7 @@ void App::drawStatus() {
              : pickingHinge() ? "Click an edge of the body it sits on: the hinge line. Enter: OK, Esc: cancel."
              : editingJoint() ? "Click a flat face of the part to move, then the face it should sit on. The dots are holes, corners and edges it can hold on to."
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
-             : editingEdges() ? "Click straight edges to round them (click again to remove). Type the size. Enter: OK, Esc: cancel."
+             : editingEdges() ? "Click edges to round them, or a flat face for all of its edges (click again to remove). Type the size. Enter: OK, Esc: cancel."
              : editingFlange() ? "Click an edge of the sheet for the flange. Type its length. Enter: OK, Esc: cancel."
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
@@ -5397,7 +5394,7 @@ void App::draw() {
     }
     const bool pulling = m_mode == Mode::PickProfile && m_hoverFace >= 0;  // extrude: a face instead of a sketch
     if (faceTool() || pickingEnd()) drawPickedFaces();
-    else if (pickingFace() || pulling) {
+    else if (pickingFace() || pulling || editingMirror()) {
         // open faces in blue, the face under the mouse in orange (drawn on the part as it was before the shell)
         rlDrawRenderBatchActive();
         const Feature* f = m_doc.find(m_featureId);
