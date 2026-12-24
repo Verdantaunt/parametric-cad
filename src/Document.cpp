@@ -1413,6 +1413,7 @@ static json edgesToJson(const std::vector<EdgeRef>& edges) {
             json names = json::array();
             for (const auto& [p, q] : e.names) names.push_back({p.feature, p.source, p.role, q.feature, q.source, q.role});
             je.push_back({{"names", names}, {"rel", {vec3(e.relA), vec3(e.relB), vec3(e.relN1), vec3(e.relN2)}}});
+            if (e.alone) je.back()["alone"] = true;
         }
         es.push_back(je);
     }
@@ -1428,6 +1429,7 @@ static std::vector<EdgeRef> edgesFromJson(const json& es) {
                 e.names.push_back({{n.at(0).get<int>(), n.at(1).get<int>(), n.at(2).get<std::string>()}, {n.at(3).get<int>(), n.at(4).get<int>(), n.at(5).get<std::string>()}});
             const json& r = je[5].at("rel");
             e.relA = toVec3(r.at(0)); e.relB = toVec3(r.at(1)); e.relN1 = toVec3(r.at(2)); e.relN2 = toVec3(r.at(3));
+            e.alone = je[5].value("alone", false);
         }
         out.push_back(e);
     }

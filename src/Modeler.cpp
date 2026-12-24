@@ -2427,6 +2427,19 @@ static bool faceBends(const Manifold& body, const std::vector<int>& whole, int f
     return false;
 }
 
+// Lets an extrude start a hair behind its sketch. On a face that leans, the sketch is off by the last decimal: a hole then
+// starts just inside the part and leaves a film over itself, and a boss hovers over the part without being joined to it.
+static void behind(Feature& f, Feature& sketch) {
+    const float hair = f.distance < 0 ? -1e-4f : 1e-4f;
+    sketch.plane.origin = Vector3Subtract(sketch.plane.origin, Vector3Scale(sketch.plane.n, hair));
+    f.distance += hair;
+}
+static Manifold gripped(const Feature& f, const Feature& sketch, std::string& error) {
+    Feature g = f, sk = sketch;
+    behind(g, sk);
+    return makeSolid(g, sk, error);
+}
+
 static BuildResult buildSteps(const Document& original, BuildMemory* memory, bool careful, bool faces) {
     Document doc = original;  // a copy: sketches on faces are moved along with their faces below
     const size_t count = doc.features.size();
@@ -2491,6 +2504,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (auto s = from->solids.find(id); s != from->solids.end()) solids.insert(*s);
                     if (auto s = was.sketchPlanes.find(id); s != was.sketchPlanes.end()) { r.sketchPlanes.insert(*s); doc.features[i].plane = s->second; }
                     if (auto s = was.sketches.find(id); s != was.sketches.end()) { r.sketches.insert(*s); doc.features[i].shapes = s->second.shapes; doc.features[i].rules = s->second.rules; }
+                    if (was.grip.count(id)) { r.grip.insert(id); doc.features[i].grip = true; }
                     if (auto s = was.jointFaces.find(id); s != was.jointFaces.end()) r.jointFaces.insert(*s);
                     for (int k = 0; k < 2; k++)
                         if (auto s = was.snapNow[k].find(id); s != was.snapNow[k].end()) r.snapNow[k].insert(*s);
@@ -2874,6 +2888,15 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 // (for example a side face of a box that got wider): slide the sketch along its normal.
                 if (f.planeName != "Face" || f.planeTilt != 0) return;  // a tilted sketch no longer lies on its face
                 Feature& sk = doc.features[i];
+                auto settle = [&](const refs::FaceHit& face) {  // the sketch lies as well on its face as decimals can say: is that exact?
+                    const manifold::vec3 n = v3(sk.plane.n);
+                    const double at = linalg::dot(manifold::vec3(v3(sk.plane.origin)), n) - sk.planeOffset;
+                    double off = 0;
+                    if (sk.planeOffset == 0)
+                        for (const auto& t : face.tris) for (const Vector3& q : t) off = std::max(off, std::fabs(linalg::dot(manifold::vec3(v3(q)), n) - at));
+                    sk.grip = off > 1e-9;
+                    if (sk.grip) r.grip.insert(sk.id);
+                };
                 if (f.attachFeature >= 0) {  // on the end of an extrude, which may itself have moved in this build
                     const Feature* on = doc.find(f.attachFeature);
                     if (on && !on->suppressed && !on->extent) {
@@ -2889,6 +2912,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                             pick.a = pick.b = hit.centre;
                             pick.n1 = hit.normal;
                             r.picks[sk.id] = {pick};
+                            settle(hit);
                         }
                         if (Vector3Distance(was, sk.plane.origin) > 1e-6f) r.sketchPlanes[sk.id] = sk.plane;
                         return;
@@ -2921,6 +2945,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     pick.a = pick.b = hit.centre;
                     pick.n1 = hit.normal;
                     r.picks[sk.id] = {pick};
+                    settle(hit);
                     return;
                 }
                 // Not named yet: just drawn, or from an older file. It lies on its face now, or that face moved a little.
@@ -2950,6 +2975,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     pick.a = pick.b = hit.centre;
                     pick.n1 = hit.normal;
                     r.picks[sk.id] = {pick};
+                    settle(hit);
                 }
             };
             place();
@@ -3738,6 +3764,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(n, far.start));
                     g.distance = far.end - far.start;
                     g.symmetric = false;
+                    if (sk.grip && f.startOffset == 0 && !f.twoSides) behind(g, sk);
                     solid = makeSolid(g, sk, error);
                     if (error.empty() && far.trim) {
                         const manifold::Box whole = solid.BoundingBox();
@@ -3772,6 +3799,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 } else
                 solid = f.type == FeatureType::Hole ? makeHole(f, doc.features[si], placed ? &at : nullptr, reach, error)
                       : f.type == FeatureType::Coil ? makeCoil(f, doc.features[si], error)
+                      : f.type == FeatureType::Extrude && doc.features[si].grip && !f.symmetric ? gripped(f, doc.features[si], error)
                                                     : makeSolid(f, doc.features[si], error);
             }
         }

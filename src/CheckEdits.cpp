@@ -316,7 +316,7 @@ std::vector<Part> parts() {
             m.id("Foot corners"); m.id("Slot sketch"); m.id("Slot"); m.id("Rib sketch"); m.id("Rib");
             const int hs = m.onFace("Hole sketch", {L - 12, T, W / 2}, {0, 1, 0}, [&](const SketchPlane& p) { return std::vector<Shape>{ring(p.to2D({L - 12, T, 9}), hole)}; });
             const int cut = m.through("Hole", hs);
-            m.pattern("Holes", cut, 2, W - 18, 1);
+            m.pattern("Holes", cut, 2, -(W - 18), 1);
             m.at("Holes").direction = 1;
             if (with.at("Slot")) {
                 const int ss = m.onFace("Slot sketch", {T, H - 14, W / 2}, {1, 0, 0}, [&](const SketchPlane& p) {
@@ -338,6 +338,7 @@ std::vector<Part> parts() {
                 m.add(f, FeatureType::Rib, "Rib");
             }
             m.round("Rims", s[7], [&](Vector3 p) { return same(p.y, T) && (round(p, L - 12, 9, hole) || round(p, L - 12, W - 9, hole)); }, true);
+            m.id("Corners");
             if (with.at("Corners")) m.round("Corners", s[5], [&](Vector3 p) { return same(p.x, L) && (same(p.z, 0) || same(p.z, W)) ; });
             m.round("Bottom", 1, [&](Vector3 p) { return same(p.y, 0) && !same(p.x, 0); }, true, false);
             return m;
@@ -376,6 +377,7 @@ std::vector<Part> parts() {
                 m.pattern("Vents", vent, 4, 6, 0);
             }
             m.round("Post feet", 1, [&](Vector3 p) { return same(p.y, t) && (round(p, in, -in, post) || round(p, W - in, -in, post) || round(p, in, -(D - in), post) || round(p, W - in, -(D - in), post)); });
+            m.id("Lip");
             if (with.at("Lip")) m.round("Lip", 0.6f, [&](Vector3 p) { return same(p.y, H) && (same(p.x, 0) || same(p.x, W) || same(p.z, 0) || same(p.z, -D) || (std::min(p.x, W - p.x) < s[3] && std::min(-p.z, D + p.z) < s[3] && std::hypot(std::min(p.x, W - p.x) - s[3], std::min(-p.z, D + p.z) - s[3]) > s[3] - 0.05f)); }, true);
             return m;
         }});

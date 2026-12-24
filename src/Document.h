@@ -116,6 +116,7 @@ struct EdgeRef {
     // the feature itself, to tell faces with the same name apart.
     std::vector<std::pair<FaceName, FaceName>> names{};
     Vector3 relA{}, relB{}, relN1{}, relN2{};
+    bool    alone = false;  // picked without the edges that it runs smoothly into
 };
 
 struct Shape {
@@ -418,6 +419,7 @@ struct Feature {
     // Split: the plane it cuts along, `distance` from it. Revolve: the axis (with axis = 3). Pattern: the axis it goes
     // around or along, and conId2 for the second direction.
     int   conId = -1, conId2 = -1;
+    bool grip = false;       // sketch on a face that isn't exactly on it (rounding), so what is made from it has to start a hair behind (not saved)
     SketchPlane con, con2;  // where those are, while building (not saved)
 };
 // Features that change picked faces of a body: edges[...] holds a point and the normal of each of them. (Draft: the

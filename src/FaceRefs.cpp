@@ -388,9 +388,16 @@ public:
         for (size_t i = 0; i < n; i++) {
             Tri& tr = tris[i];
             for (int k = 0; k < 3; k++) tr.v[k] = vert(mesh.triVerts[3 * i + k]);
-            Vector3 c = Vector3CrossProduct(Vector3Subtract(tr.v[1], tr.v[0]), Vector3Subtract(tr.v[2], tr.v[0]));
-            tr.area = Vector3Length(c) / 2;
-            tr.n = Vector3Normalize(c);
+            // exactly along an axis when it is as good as that: a sketch on a face that is a hair off leaves a film over its holes
+            vec3 c = linalg::cross(toV(tr.v[1]) - toV(tr.v[0]), toV(tr.v[2]) - toV(tr.v[0]));
+            const double l = linalg::length(c);
+            tr.area = (float)(l / 2);
+            if (l > 0) {
+                c /= l;
+                for (int k = 0; k < 3; k++)
+                    if (std::fabs(c[k]) > 1 - 1e-11) { const double way = c[k] < 0 ? -1 : 1; c = vec3(0, 0, 0); c[k] = way; }
+                tr.n = toR(c);
+            }
             for (int k = 0; k < 3; k++) {
                 auto [it, fresh] = sides.insert({key(mesh.triVerts[3 * i + k], mesh.triVerts[3 * i + (k + 1) % 3]), {(int)i, -1}});
                 if (!fresh) it->second.second = (int)i;
@@ -769,6 +776,14 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         e.relA = r.a; e.relB = r.b; e.relN1 = r.n1; e.relN2 = r.n2;
     };
 
+    // An edge that ran on smoothly into one that was not picked: the rest was left out on purpose, and stays out.
+    std::set<int> picked;
+    if (std::any_of(picks.begin(), picks.end(), [](const EdgeRef& e) { return e.names.empty(); }))
+        for (const EdgeRef& e : picks) {
+            bool whole = false;
+            for (int k : onPick(e, nullptr, whole)) picked.insert(k);
+        }
+
     std::set<int> taken;  // pieces already in `found`
     for (const EdgeRef& pick : picks) {
         EdgeRef e = pick;
@@ -778,6 +793,8 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             if (here.empty()) { out.stored.push_back(e); out.lost.push_back(e); continue; }
             giveNames(e, here);
             if (e.names.empty()) { out.stored.push_back(e); out.found.push_back(e); continue; }
+            e.alone = false;
+            for (int k : sf.chain(here, nullptr)) e.alone = e.alone || !picked.count(k);
         }
         auto matching = [&](bool loose) {
             std::set<int> s;
@@ -801,7 +818,15 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         if (!cands.empty()) {
             bool all = false;
             std::vector<int> on = onPick(e, &cands, all);
-            if (all) { keep(on); continue; }
+            if (all) {
+                const std::vector<int> longer = sf.chain(on, &cands);  // it may run on further now: a box that was pulled higher
+                if (longer.size() == on.size()) { keep(on); continue; }
+                std::vector<int> fresh;
+                for (int k : longer) if (taken.insert(k).second) fresh.push_back(k);
+                for (EdgeRef& n : sf.joined(fresh)) out.found.push_back(n);
+                out.stored.push_back(e);
+                continue;
+            }
         }
         bool loose = false;
         if (cands.empty() && whole) { giveNames(e, here); keep(here); continue; }  // the same edge, now made by something else
@@ -846,7 +871,7 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         std::vector<int> pieces;
         for (int r : chosen) pieces.insert(pieces.end(), runs[r].begin(), runs[r].end());
         std::vector<int> fresh;
-        for (int k : sf.chain(pieces, nullptr))
+        for (int k : e.alone ? pieces : sf.chain(pieces, nullptr))
             if (taken.insert(k).second) fresh.push_back(k);
         for (EdgeRef& n : sf.joined(fresh)) out.found.push_back(n);
         out.stored.push_back(e);

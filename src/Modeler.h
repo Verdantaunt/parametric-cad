@@ -27,6 +27,7 @@ struct BuildResult {
     std::vector<int>                          bodyIds;  // the bodies that have material, in number order
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
     std::map<int, SketchPlane>                 sketchPlanes; // sketches on faces that moved with their face
+    std::set<int>                              grip;         // sketches that aren't exactly on their face (Feature::grip)
     std::map<int, std::pair<Vector3, Vector3>> jointFaces; // joint id -> where its two face centres are now
     struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
     std::map<int, Matrix>                      jointCarried; // joints whose bodies were moved on afterwards, both together: by how much
