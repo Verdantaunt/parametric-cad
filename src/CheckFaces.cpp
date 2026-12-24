@@ -2,6 +2,7 @@
 // compared with what it should be, also after a size earlier in the timeline has changed.
 #include "Check.h"
 #include "Demos.h"
+#include "Drawing.h"
 #include "MeshImport.h"
 #include "Modeler.h"
 #include "StlExport.h"
@@ -124,9 +125,10 @@ void expect(const std::string& name, Maker& m, double want, double slack = 1e-3,
     double opened = -1;
     if (loadDocument(saveDocument(m.doc), back, err)) { updateAttachedPlanes(back); opened = volume(buildModel(back), body); }
     const int open = openEdges(m.doc);
+    const double near = std::max(1e-2, 5e-6 * want);  // rounding grows with the size of the part
     char buf[160];
     std::snprintf(buf, sizeof buf, "%.2f mm3 (want %.2f, from a file %.2f, %d open edges)", got, want, opened, open);
-    report(bad.empty() && open == 0 && std::fabs(got - want) <= slack * std::max(1.0, want) && std::fabs(again - got) < 1e-2 && std::fabs(opened - got) < 1e-2, name, buf + bad);
+    report(bad.empty() && open == 0 && std::fabs(got - want) <= slack * std::max(1.0, want) && std::fabs(again - got) < near && std::fabs(opened - got) < near, name, buf + bad);
 }
 
 void refuses(const std::string& name, Maker& m, int id, const std::string& part) {
@@ -442,6 +444,167 @@ void checkExtent() {
     }
 }
 
+// The edges of the part all of whose points are right
+std::vector<EdgeRef> edgesWhere(const BuildResult& r, const std::function<bool(Vector3)>& on) {
+    std::vector<EdgeRef> out;
+    for (size_t k = 0; k < r.edges.size(); k++)
+        if (on(r.edges[k].first) && on(r.edges[k].second))
+            out.push_back({r.edges[k].first, r.edges[k].second, r.edgeNormals[k].first, r.edgeNormals[k].second, !r.edgeConvex[k]});
+    return out;
+}
+
+// What went wrong when a bracket, a box with a lid and a knob were built by hand with the mouse
+void checkByHand() {
+    const double quarter = 1 - PI / 4;
+    {   // rounding an edge that is only a part of a circle: it always failed
+        Maker m;
+        m.extrude(m.sketch(0, {{0, 0, 40, 40}}), 10);
+        const int bite = m.sketch(0, {{0, 20, 24, 0}});  // half a circle out of one side
+        m.extrude(bite, 10, true);
+        const double before = volume(m.build());
+        auto rim = [](Vector3 p) { return is(p.y, 10) && std::fabs(std::hypot(p.x, p.z + 20) - 12) < 0.05f && p.z > -20.01f; };
+        m.fillet(1, rim);
+        const double along = PI * (12 + 0.22);  // where the middle of what goes away runs
+        expect("round-part-of-circle", m, before - quarter * along, 2e-4);
+        m.doc.features.back().edgeChamfer = true;
+        expect("bevel-part-of-circle", m, before - 0.5 * PI * (12 + 1.0 / 3), 2e-4);
+        m.doc.features.back().edgeChamfer = false;
+
+        // all round the top, then the flat top is a face of its own: pulling it takes nothing else along
+        Maker k;
+        k.extrude(k.sketch(0, {{0, 0, 40, 0}}), 10);
+        k.extrude(k.sketch(0, {{0, 20, 16, 0}}), 10, true);
+        k.fillet(1.5f, [](Vector3 p) { return is(p.y, 10); });
+        const BuildResult r = k.build();
+        const double was = volume(r);
+        double top = 0;
+        for (const Triangle3& t : r.tris)
+            if (t.normal.y > 0.99999f && t.a.y > 9.99f) top += 0.5 * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
+        k.onFaces(FeatureType::PressPull, {k.face({0, 10, 5}, kUp)}, 3);
+        expect("flat-beside-rounding", k, was + 3 * top, 2e-3);
+    }
+    {   // mirror across the middle of the body, and across one of its faces
+        Maker m;
+        const int base = m.sketch(0, {{0, 0, 40, 30}});
+        m.extrude(base, 10);
+        const int boss = m.extrude(m.sketch(10, {{12, 0, 6, 6}}), 5);
+        Feature f;
+        f.sourceId = boss; f.mirrorAt = 1; f.direction = 2;
+        m.add(f, FeatureType::Mirror);
+        expect("mirror-middle", m, 12000 + 2 * 180);
+        BuildResult r = m.build();
+        float low = 0;
+        for (const Triangle3& t : r.tris) if (is(t.a.y, 15)) low = std::min(low, t.a.x);
+        report(is(low, -15), "mirror-middle-place", std::to_string(low) + " (want -15)");
+        m.at(base).shapes[0].w = 60;  // to the right: the middle moves to 10
+        r = m.build();
+        low = 100;
+        for (const Triangle3& t : r.tris) if (is(t.a.y, 15)) low = std::min(low, t.a.x);
+        report(is(low, 5), "mirror-middle-moves", std::to_string(low) + " (want 5)");
+
+        Maker a;
+        const int s = a.sketch(0, {{0, 0, 40, 30}});
+        a.extrude(s, 10);
+        Feature g;
+        g.sourceId = 0; g.mirrorAt = 2; g.edges = {a.face({20, 5, 0}, kX)};
+        a.add(g, FeatureType::Mirror);
+        expect("mirror-face", a, 24000);
+        a.at(s).shapes[0].w = 50;
+        expect("mirror-face-moves", a, 30000);
+    }
+    {   // a hole in the middle of a post, which is then moved
+        Maker m;
+        m.extrude(m.sketch(0, {{0, 0, 60, 60}}), 5);
+        const int post = m.sketch(5, {{12, 6, 14, 0}});
+        m.extrude(post, 10);
+        auto rim = edgesWhere(m.build(), [](Vector3 p) { return is(p.y, 15); });
+        const int at = m.sketch(15, {{0, 0, 6, 0}});  // drawn in the wrong place: the round edge says where it goes
+        Feature f;
+        f.sketchId = at; f.shapeId = 1; f.cut = true; f.holeDia = 6;
+        if (!rim.empty()) f.holeRound[1] = rim[0];
+        m.add(f, FeatureType::Hole);
+        const double want = 60 * 60 * 5 + (round(14) - round(6)) * 10 - round(6) * 5;
+        expect("hole-in-post", m, want);
+        m.at(post).shapes[0].pos = {-10, -14};
+        expect("hole-in-post-moves", m, want);
+    }
+    {   // round a round edge that isn't at the origin, and along a straight one
+        Maker m;
+        const int disc = m.sketch(0, {{30, 10, 40, 0}});
+        m.extrude(disc, 6);
+        auto rim = edgesWhere(m.build(), [](Vector3 p) { return is(p.y, 6); });
+        const int cut = m.extrude(m.sketch(0, {{45, 10, 4, 0}}), 6, true);
+        Feature f;
+        f.sourceId = cut; f.circular = true; f.count = 6; f.angle = 360; f.mirrorAt = 2;
+        if (!rim.empty()) f.edges = {rim[0]};
+        m.add(f, FeatureType::Pattern);
+        const double want = 6 * (round(40) - 6 * round(4));
+        expect("pattern-round-edge", m, want);
+
+        Maker b;
+        b.extrude(b.sketch(0, {{0, 0, 80, 20}}), 6);
+        auto side = edgesWhere(b.build(), [](Vector3 p) { return is(p.y, 6) && is(p.z, 10); });
+        const int hole = b.extrude(b.sketch(0, {{0, 0, 5, 0}}), 6, true);
+        Feature g;
+        g.sourceId = hole; g.count = 2; g.spacing = 25; g.mirrorAt = 2;
+        if (!side.empty()) g.edges = {side[0]};
+        b.add(g, FeatureType::Pattern);
+        expect("pattern-straight-edge", b, 6 * (1600 - 2 * round(5)));
+    }
+    {   // an outline round an outline
+        Maker m;
+        const int sk = m.sketch(0, {{0, 0, 40, 20}});
+        for (int from : {1, 2}) {
+            Shape o;
+            o.id = m.at(sk).nextShapeId++; o.type = ShapeType::Offset; o.sourceShape = from; o.w = -2;
+            m.at(sk).shapes.push_back(o);
+        }
+        Feature f;
+        f.sketchId = sk; f.shapeId = 3; f.distance = 5; f.body = 1;
+        m.add(f, FeatureType::Extrude);
+        expect("offset-of-offset", m, 32 * 12 * 5);
+    }
+    {   // hidden bodies are remembered in the file, and hiding one is not a change to the design
+        Maker m;
+        m.box(10, 10, 10);
+        Document hid = m.doc, back;
+        hid.hiddenBodies = {1};
+        std::string err;
+        const bool ok = loadDocument(saveDocument(hid), back, err) && back.hiddenBodies == hid.hiddenBodies && sameDocument(m.doc, hid);
+        report(ok, "hidden-bodies-saved", ok ? "kept in the file" : "lost " + err);
+    }
+    {   // big faces on each other share a film from rounding: that is no collision, a tenth of a mm is
+        auto shared = [](float high) {
+            Maker m;
+            m.box(200, 200, 10);
+            m.extrude(m.sketch(high, {{0, 0, 200, 200}}), 10, false, 2);
+            return findOverlaps(m.build());
+        };
+        const auto touch = shared(9.99999f), into = shared(9.9f);
+        report(touch.empty() && into.size() == 1, "touching-is-fine", std::to_string(touch.size()) + " and " + std::to_string(into.size()) + " (want 0 and 1)");
+    }
+    {   // a thin triangle that stands up between two flat ones is no line in a drawing
+        auto mesh = std::make_shared<dwg::Mesh>();
+        const Vector3 a{0, 0, -10}, b{0, 0, 10}, c{0, 0.003f, 0}, l{-10, 0, 0}, r{10, 0, 0};
+        auto put = [&](Vector3 p, Vector3 q, Vector3 o) {
+            mesh->tris.push_back({p, q, o, Vector3Normalize(Vector3CrossProduct(Vector3Subtract(q, p), Vector3Subtract(o, p)))});
+            mesh->body.push_back(1);
+        };
+        put(a, l, b);
+        put(a, b, c);
+        put(a, c, r);
+        put(c, b, r);
+        dwg::Axes top{{1, 0, 0}, {0, 0, -1}, {0, -1, 0}};
+        const dwg::ViewGeom g = dwg::projectMesh(mesh, top);
+        int inside = 0;
+        for (const auto* lines : {&g.visible, &g.hidden})
+            for (const auto& line : *lines)
+                for (size_t k = 0; k + 1 < line.size(); k++)
+                    if (std::fabs(line[k].x) < 0.1f && std::fabs(line[k + 1].x) < 0.1f) inside++;
+        report(!g.empty && inside == 0, "drawing-slivers", std::to_string(inside) + " stray lines");
+    }
+}
+
 }  // namespace
 
 int checkFaces() {
@@ -452,5 +615,6 @@ int checkFaces() {
     checkDraft();
     checkThicken();
     checkExtent();
+    checkByHand();
     return s_failures;
 }
