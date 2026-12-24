@@ -68,7 +68,7 @@ bool App::cutsNothing(const Feature& f) {
     };
     const double before = total(buildModelBefore(m_doc, f.id, m_buildMemory.get()));
     if (at + 1 != (int)m_doc.features.size() && m_builtUpTo < 0) return false;  // later steps change it as well
-    m_idleCut = before > 0 && std::fabs(before - total(m_build)) < 1e-3;
+    m_idleCut = before > 0 && std::fabs(before - total(m_build)) < std::max(1e-3, 4e-7 * before);  // (the sums round a little differently)
     return m_idleCut;
 }
 
