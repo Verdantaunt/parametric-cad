@@ -1079,7 +1079,8 @@ private:
     void     pick(const PartPick& p, bool add);
     void     partClick(int body, bool add);
     std::vector<PartPick> takePicks(bool edges, bool faces);
-    const PartPick* flatPick() const;         // the one flat face that is picked, or null
+    const PartPick* flatPick() const;
+    const Feature* pickOwner() const;  // the step that made the one picked face         // the one flat face that is picked, or null
     EdgeRef  faceRef(const PartPick& p) const;
     void     deletePicked();
     std::string picksInfo() const;

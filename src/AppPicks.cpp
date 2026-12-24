@@ -64,11 +64,13 @@ void App::checkPicks() {
 }
 
 void App::updateOver() {
-    m_overFace = m_overEdge = -1;
-    if (m_hoverBody < 0 || !facesReady()) return;
-    m_overEdge = edgeUnderMouse(6);
+    m_overFace = m_overEdge = m_overSketch = m_overArea = -1;
+    const bool faces = m_hoverBody >= 0 && facesReady();
+    if (faces) m_overEdge = edgeUnderMouse(6);
     if (m_overEdge >= 0 && Vector3Length(m_edgeBuild.edgeNormals[m_overEdge].first) < 0.5f) m_overEdge = -1;
-    if (m_overEdge < 0) m_overFace = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()).tri;
+    // a closed area lies on the face: that is what you see, so that is what lights up
+    if (m_overEdge < 0 && !m_stressOpen && pickProfileUnderMouse(m_overSketch, m_overArea)) return;
+    if (faces && m_overEdge < 0) m_overFace = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()).tri;
 }
 
 bool App::pickedAlready(const PartPick& p) const {
@@ -173,6 +175,13 @@ std::vector<App::PartPick> App::takePicks(bool edges, bool faces) {
 
 const App::PartPick* App::flatPick() const {
     return m_mode == Mode::Model && m_picks.size() == 1 && m_picks[0].edges.empty() && m_picks[0].flat && m_picksBuilt == m_buildCount && m_pickMesh == m_edgeBuild.tris.data() ? &m_picks[0] : nullptr;
+}
+
+const Feature* App::pickOwner() const {
+    if (m_mode != Mode::Model || m_picks.size() != 1 || !m_picks[0].edges.empty() || m_picksBuilt != m_buildCount || m_pickMesh != m_edgeBuild.tris.data()) return nullptr;
+    const int tri = m_picks[0].tri;
+    const Feature* f = tri >= 0 && tri < (int)m_edgeBuild.triFeature.size() ? m_doc.find(m_edgeBuild.triFeature[tri]) : nullptr;
+    return f;
 }
 
 // How a face is stored in a step: a point on it and the way it looks

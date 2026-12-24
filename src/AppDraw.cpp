@@ -884,7 +884,7 @@ void App::drawPart() const {
         if (m_mode == Mode::Sketch) c = bc.a ? Fade(bc, 0.85f) : col::partSketch;
         bool selected = m_mode == Mode::Model && m_selBodies.count(id) && m_picks.empty();  // (a picked face lights up by itself)
         if (selected) c = ColorLerp(c, kSelectBlue, 0.6f);                       // picked: clearly blue
-        else if (m_mode == Mode::Model && id == m_hoverBody && !m_partDrag.live && m_overFace < 0 && m_overEdge < 0) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
+        else if (m_mode == Mode::Model && id == m_hoverBody && !m_partDrag.live && m_overFace < 0 && m_overEdge < 0 && m_overSketch < 0) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
         if (std::find(moving.begin(), moving.end(), id) != moving.end()) c = ColorLerp(c, Color{120, 185, 235, 255}, 0.62f);
         else if (m_mode == Mode::EditFeature && id == m_hoverBody && toolOpen() == ToolKind::Move) c = ColorLerp(c, kSelectBlue, 0.22f);
         if (m_partDrag.live && std::find(m_partDrag.hits.begin(), m_partDrag.hits.end(), id) != m_partDrag.hits.end()) c = ColorLerp(c, Color{230, 60, 45, 255}, 0.6f);  // what is dragged runs into it
@@ -3290,6 +3290,7 @@ void App::drawTimelineStrip() {
             marker = m_rollback >= 0 ? m_rollback : n;
         }
     }
+    const Feature* owner = pickOwner();
     for (size_t i = 0; i < m_doc.features.size(); i++) {
         const Feature& f = m_doc.features[i];
         if ((int)i == marker) x += 10;  // room for the marker
@@ -3298,7 +3299,7 @@ void App::drawTimelineStrip() {
         DrawRectangle((int)x + 15, (int)y + 34, 1, 3, col::subtle);
         Rectangle r = {x, y + 3, 30, 29};
         bool hover = CheckCollisionPointRec(m, r);
-        bool sel = f.id == m_selectedFeature || f.id == m_featureId || f.id == m_sketchId;
+        bool sel = f.id == m_selectedFeature || f.id == m_featureId || f.id == m_sketchId || &f == owner;  // (a picked face shows the step that made it)
         bool err = i < m_build.errors.size() && !m_build.errors[i].empty();
         if (sel) { DrawRectangleRec(r, Fade(col::accent, 0.28f)); DrawRectangleLinesEx(r, 1.0f, col::accent); }
         else if (hover) DrawRectangleRec(r, col::hover);
@@ -5078,6 +5079,7 @@ void App::drawStatus() {
         switch (m_tool) {
         case SketchTool::Select:
             if (m_sketchWait != SketchWait::None) { hint = m_sketchWait == SketchWait::Offset ? "Offset: click the line or shape to go around. Esc: stop." : "Click the shape to copy, or drag a box over several. Esc: stop."; break; }
+            if (const Feature* f = currentSketch(); f && f->shapes.empty()) { hint = "L: line, R: rectangle, C: circle, A: arc. S: search all tools. Enter: finish sketch."; break; }
             hint = "Drag a point, line or circle edge to change it, the inside to move it. Double-click a line: all that is joined. D: dimension. L/R/C: draw. Enter: finish sketch."; break;
         case SketchTool::Arc:
             hint = m_linePts.empty() ? "Click where the arc starts (or keep going from a line)."
@@ -5540,11 +5542,16 @@ void App::draw() {
     }
     if (m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && m_loftFirstSketch >= 0)
         if (const Feature* f = m_doc.find(m_loftFirstSketch)) drawRegionFill(*f, m_loftFirstShape, {40, 120, 220, 110});
-    if (const Feature* f = m_doc.find(m_selectedFeature))
-        for (int id : pickedAreas()) drawRegionFill(*f, id, {40, 120, 235, 120});
+    if (const Feature* f = m_doc.find(m_selectedFeature); f && !pickedAreas().empty()) {
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        for (int id : pickedAreas()) drawRegionFill(*f, id, {40, 120, 235, 150});
+        rlDrawRenderBatchActive();
+        rlEnableDepthTest();
+    }
     if ((m_mode == Mode::Model || m_mode == Mode::PickProfile || (m_mode == Mode::EditFeature && (m_loftAdding || pickingAreas() || toolOpen() == ToolKind::Hole))) && m_hoverSketch >= 0)
         if (const Feature* f = m_doc.find(m_hoverSketch)) {
-            if (pickingAreas() || m_mode == Mode::PickProfile) {  // the part made so far lies on top of the sketch
+            if (pickingAreas() || m_mode == Mode::PickProfile || m_mode == Mode::Model) {  // the part made so far lies on top of the sketch
                 rlDrawRenderBatchActive();
                 rlDisableDepthTest();
                 drawSketch(*f, false);

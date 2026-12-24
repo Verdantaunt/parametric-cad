@@ -70,15 +70,14 @@ void App::updateBoxSelect() {
     bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     int body = pickBody();
     updateOver();
-    int sk = -1, sh = -1;
-    const bool onSketch = m_overEdge < 0 && pickProfileUnderMouse(sk, sh);  // in front of the part or on its face
+    const bool onSketch = m_overSketch >= 0;  // in front of the part or on its face
     int construct = pickConstruct(7, body >= 0 || onSketch);  // over the part only the lines of a plane count, not its inside
     m_bodyPanel = false;
     if (construct >= 0) {
         m_selectedFeature = construct;
         m_selBodies.clear();
     } else if (onSketch) {
-        areaClick(sk, sh, add);
+        areaClick(m_overSketch, m_overArea, add);
     } else if (body >= 0) {
         partClick(body, add);
     } else if (!add) {
@@ -218,6 +217,10 @@ void App::openContextMenu() {
         item(-5, Icon::Body, (comp ? comp->name : m_doc.bodyName(m_picks[0].body)) + ": " + (faces ? std::to_string(faces) + (faces > 1 ? " faces" : " face") : "") + (faces && edges ? ", " : "") +
              (edges ? std::to_string(edges) + (edges > 1 ? " edges" : " edge") : ""), "", Avail(false, ""));
         if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        if (const Feature* f = pickOwner()) {
+            item(5090, Icon::Params, "Edit " + f->name);
+            if (m_doc.find(f->sketchId)) item(5091, Icon::Sketch, "Edit its sketch");
+        }
         if (flatPick()) {
             item(5073, Icon::Sketch, "Sketch on this face", "K");
             item(5074, Icon::Hole, "Hole here", "H", own);
@@ -284,6 +287,11 @@ void App::openContextMenu() {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
         item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : f->type == FeatureType::Construct ? conIcon(f->conKind) : f->type == FeatureType::Remove ? Icon::Bin : Icon::Extrude, f->name, "", Avail(false, ""));
+        if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        if (f->type == FeatureType::Sketch && !f->shapes.empty()) {
+            item(5088, Icon::Extrude, "Extrude", "E");
+            item(5089, Icon::Revolve, "Revolve");
+        }
         bool lost = m_build.lostEdges.count(f->id) > 0;
         if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::Construct ? "Pick again what it is made from" : f->type == FeatureType::EdgeFillet ? "Pick its edges again" : f->edges.size() > 1 ? "Pick its faces again" : "Pick its face again");
         if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
@@ -364,6 +372,10 @@ void App::runContextPick(int id) {
         if (body >= 0) selectPart(body, false);
         break;
     }
+    case 5088: startFeature(FeatureType::Extrude); break;
+    case 5089: startFeature(FeatureType::Revolve); break;
+    case 5090: if (const Feature* f = pickOwner()) editFeature(f->id); break;
+    case 5091: if (const Feature* f = pickOwner()) openSketch(f->sketchId); break;
     case 5087: if (const PartPick* p = flatPick()) lookAt(planeFromFace(p->at, m_edgeBuild.tris[p->tri].normal)); break;
     case 5056: startMove(); toolUsed(56); break;
     case 5045: finishSketch(); break;

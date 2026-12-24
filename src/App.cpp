@@ -4199,9 +4199,6 @@ void App::updateHover() {
             IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || GetMouseWheelMove() != 0) {
             m_hoverBody = pickBody();
             updateOver();
-            m_overSketch = m_overArea = -1;
-            if (m_overEdge < 0 && !m_stressOpen) pickProfileUnderMouse(m_overSketch, m_overArea);
-            if (m_overSketch >= 0) m_overFace = -1;  // it lies on the face: the area is what you see
             s_lastMouse = mm;
             s_lastBuild = m_buildCount;
         }
@@ -5086,6 +5083,16 @@ void App::frame() {
                     // right-clicking a body picks it first (unless it is already in the selection)
                     int b = pickBody();
                     bool onEdge = false;
+                    updateOver();
+                    if (m_overSketch >= 0 && !(m_selBodies.count(b) && m_picks.empty())) {  // a closed area of a sketch
+                        b = -1;
+                        const std::vector<int> areas = pickedAreas();
+                        if (m_selectedFeature != m_overSketch || std::find(areas.begin(), areas.end(), m_overArea) == areas.end()) {
+                            m_partClickTime = -1;
+                            areaClick(m_overSketch, m_overArea, false);
+                        }
+                        m_partClickTime = -1;
+                    }
                     if (b >= 0 && !(m_selBodies.count(b) && m_picks.empty())) {  // (a whole body that is selected stays so)
                         PartPick p;
                         if (pickUnderMouse(p)) {
