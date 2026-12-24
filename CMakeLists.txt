@@ -85,6 +85,8 @@ add_executable(ParametricCAD
     src/Components.cpp
     src/Document.cpp
     src/Modeler.cpp
+    src/BuildCache.cpp
+    src/EdgeLines.cpp
     src/Monkey.cpp
     src/Shell.cpp
     src/TimeLimit.cpp

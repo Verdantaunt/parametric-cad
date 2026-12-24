@@ -1,6 +1,7 @@
 #pragma once
 // The application: modes, tools, input handling and the user interface.
 
+#include "EdgeLines.h"
 #include "Construct.h"
 #include "Document.h"
 #include "Drawing.h"
@@ -80,12 +81,15 @@ struct MenuItem {
 // The solid part, ready for the GPU.
 struct PartMesh {
     Model model{};
+    Mesh  edges{};  // its sharp edges (EdgeLines.h), only for what is drawn in the main view
     bool  loaded = false;
 };
+void dropPart(PartMesh& part);  // frees it on the graphics card
 
 inline Color quiet() { return ColorLerp(ui::col::faint, ui::col::subtle, 0.55f); }  // small print that must still be readable
 std::string whenShort(int64_t time);  // "5 min ago", "yesterday", "14 Dec" (AppHome.cpp)
 void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader);
+void uploadEdgesOf(PartMesh& part, const BuildResult& r, int body);
 
 enum class Mode {
     Model,        // looking at the part, timeline on the left
@@ -967,6 +971,7 @@ private:
     int             m_sectionAxis = 0;      // 0 X, 1 Y, 2 Z
     bool            m_sectionFlip = false;
     float           m_sectionOffset = 0;
+    EdgeLines       m_edgeLines;
     int             m_clipPlaneLoc = -1, m_clipOnLoc = -1, m_cutColorLoc = -1;
     Vector4         sectionPlane() const;   // normal xyz, offset w
     void            drawSectionPanel();

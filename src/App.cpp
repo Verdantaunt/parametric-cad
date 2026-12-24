@@ -75,6 +75,12 @@ void main() {
 }
 )";
 
+void dropPart(PartMesh& part) {
+    if (part.loaded) UnloadModel(part.model);
+    if (part.edges.vaoId) UnloadMesh(part.edges);
+    part = PartMesh{};
+}
+
 void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
     part = PartMesh{};
     if (tris.empty()) return;
@@ -284,6 +290,7 @@ App::App(int argc, char** argv) {
     m_cube = LoadRenderTexture(kCubeSize * 2, kCubeSize * 2);
     SetTextureFilter(m_cube.texture, TEXTURE_FILTER_BILINEAR);
     m_shader     = LoadShaderFromMemory(kVertexShader, kFragmentShader);
+    m_edgeLines.load();
     m_viewPosLoc = GetShaderLocation(m_shader, "viewPos");
     m_clipPlaneLoc = GetShaderLocation(m_shader, "clipPlane");
     m_clipOnLoc    = GetShaderLocation(m_shader, "clipOn");
@@ -373,11 +380,12 @@ App::~App() {
     m_rgpu.reset();  // shaders and render targets go before the window does
     dropBefore();
     for (PartMesh& p : m_parts)
-        if (p.loaded) UnloadModel(p.model);
+        dropPart(p);
     for (DocTab& t : m_tabs)
         for (PartMesh& p : t.parts)
-            if (p.loaded) UnloadModel(p.model);
+            dropPart(p);
     UnloadShader(m_shader);
+    m_edgeLines.unload();
     UnloadRenderTexture(m_cube);
     if (m_logo.id) UnloadTexture(m_logo);
     ui::unloadFonts();
@@ -500,7 +508,7 @@ void App::runBench() {
     };
     for (bool last : {true, false})
         if (int at = nudge(last); at >= 0)
-            time(last ? "edit the last extrude" : "edit the first extrude", 3, [&](int i) { m_doc.features[at].distance += i % 2 ? -0.5f : 0.5f; rebuild(); });
+            time(last ? "edit the last extrude" : "edit the first extrude", 3, [&](int i) { m_doc.features[at].distance += 0.1f + 0.1f * i; rebuild(); });
     Vector2 mid = {(float)GetScreenWidth() / 2, (float)GetScreenHeight() / 2};
     int hits = 0;
     time("body under the mouse", 20, [&](int i) { SetMousePosition((int)mid.x + i, (int)mid.y); hits += pickBody() >= 0; });
@@ -1153,6 +1161,12 @@ void App::addFeature(const Feature& f) {
 
 // The meshes of bodies that the new build leaves exactly as they were: they don't have to be sent to
 // the graphics card again.
+// The edges of one body, to be drawn with it.
+void uploadEdgesOf(PartMesh& part, const BuildResult& r, int body) {
+    const auto [a, b] = std::equal_range(r.edgeBody.begin(), r.edgeBody.end(), body);  // (bodies are in number order)
+    part.edges = uploadEdges(r.edges.data() + (a - r.edgeBody.begin()), b - a);
+}
+
 std::vector<PartMesh> App::keepMeshes(const BuildResult& next) {
     std::vector<PartMesh> out(next.bodyIds.size());
     for (size_t n = 0; n < out.size(); n++)
@@ -1218,13 +1232,14 @@ void App::rebuild() {
     m_measureFace = -1;
     m_measureFaceLoops.clear();
     for (PartMesh& p : m_parts)
-        if (p.loaded) UnloadModel(p.model);
+        dropPart(p);
     m_parts = std::move(meshes);
     for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
         if (m_parts[i].loaded) continue;
         auto [a, b] = m_build.bodyTris[i];
         std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
         uploadPart(m_parts[i], tris, m_shader);
+        uploadEdgesOf(m_parts[i], m_build, m_build.bodyIds[i]);
     }
     m_bodyCentres.assign(m_build.bodyIds.size(), Vector3{});
     for (size_t i = 0; i < m_build.bodyIds.size(); i++) {

@@ -278,8 +278,7 @@ void App::drawDropGhost() {
     Vector3 at;
     if (!m_dragLive || m_home || m_dragModel.empty() || !dropSpot(at)) return;
     if (m_dropPath != m_dragModel) {
-        if (m_dropMesh.loaded) UnloadModel(m_dropMesh.model);
-        m_dropMesh = PartMesh{};
+        dropPart(m_dropMesh);
         m_dropPath = m_dragModel;
         ComponentData data;
         std::string err;

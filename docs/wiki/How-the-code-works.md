@@ -59,6 +59,8 @@ You round an edge, then make the box longer. The edge has moved, so which one wa
 
 `Modeler` keeps the stages from last time and starts at the first step that changed. A plate with 256 holes went from almost a minute to about half a second.
 
+`BuildCache` marks every solid with what it was made of. A body that comes out with the same mark as last time is taken as it was, so a change to one part of an engine leaves the other parts alone. What is left is worked out on several cores at once. `EdgeLines` lets the graphics card draw the edges.
+
 ### Constraints in sketches
 
 `SketchSolver` turns each constraint into an equation and moves the points until they all hold, with the Levenberg-Marquardt method. It also counts how much freedom is left, which is what decides whether a line is blue or white.

@@ -666,7 +666,7 @@ Image App::renderModel(const Document& doc, const BuildResult& b, int w, int h) 
                 }
             UnloadImage(big);
             UnloadRenderTexture(rt);
-            for (PartMesh& p : parts) if (p.loaded) UnloadModel(p.model);
+            for (PartMesh& p : parts) dropPart(p);
         }
     }
     std::copy(out.begin(), out.end(), (unsigned char*)img.data);

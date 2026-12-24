@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -100,6 +101,9 @@ public:
     // rounding, is one face here, where findFace only knows its flat pieces.
     std::vector<int> wholeFaces(int body, const manifold::Manifold& solid) const;
 
+    // The same, but nothing is kept for later: for several bodies at the same time.
+    std::vector<int> facesApart(int body, const manifold::Manifold& solid) const;
+
     // How big a rounding (or bevel) these edges have room for: past the far side of a flat face beside one of them, or into the
     // rounding of the edge across from it, it would eat up what isn't there. A big number when nothing is in the way.
     float roomFor(const std::vector<EdgeRef>& edges, bool bevel, int body, const manifold::Manifold& solid) const;
@@ -120,7 +124,15 @@ private:
     mutable std::map<int, std::unique_ptr<Surface>> m_surfaces;
     std::map<uint32_t, First>         m_first;  // where each original was first used
     mutable std::map<int, std::shared_ptr<const struct Outline>> m_outlines;  // by sketch
+    mutable std::mutex m_outlinesLock;
 };
+
+// Every side of every triangle: its two corners, the lowest first, and 3 * triangle + side. In order of those corners, so
+// that the triangles that share an edge are next to each other.
+struct EdgeUse { uint32_t low, high, side; };
+std::vector<EdgeUse> edgeUses(const std::vector<uint32_t>& triVerts, size_t corners);
+// The triangle across each side (-1 = none)
+std::vector<std::array<int, 3>> besides(const std::vector<EdgeUse>& uses, size_t triangles);
 
 // Which triangle speaks for each one when it comes to which way the part faces there. A sliver's own normal is mostly rounding
 // noise: it lies in the plane of a real triangle beside it (maybe with other slivers in between), and that one speaks for it.
