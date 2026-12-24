@@ -34,6 +34,12 @@ std::string heatName(const StressStudy& s, int index) {
     for (int i = 0; i < index; i++) n += s.warm[i].fixed == s.warm[index].fixed;
     return (s.warm[index].fixed ? "Temp " : "Heater ") + std::to_string(n);
 }
+std::string shortNum(float v) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%.3g", std::fabs(v) < 5e-4f ? 0.0 : (double)v);
+    return b;
+}
+
 std::string num3(float v) {
     float a = std::fabs(v);
     char b[32];
@@ -92,18 +98,25 @@ int findFace(const std::vector<Triangle3>& tris, size_t first, size_t end, Stres
     return best;
 }
 
-Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, StressStudy& s) {
+static Bodies oneBody(const StressStudy& s, size_t first, size_t end) { return {{s.body, "", s.material, first, end}}; }
+
+Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, StressStudy& s) { return findFaces(tris, oneBody(s, first, end), s); }
+
+Found findFaces(const std::vector<Triangle3>& tris, const Bodies& bodies, StressStudy& s) {
     Found out;
     auto look = [&](std::vector<StressFace>& faces, const std::string& name) {
         std::vector<std::vector<int>> list;
         for (StressFace& f : faces) {
+            int on = 0;
+            while (on < (int)bodies.size() && bodies[on].id != (f.body < 0 ? s.body : f.body)) on++;
+            const size_t first = on < (int)bodies.size() ? bodies[on].first : 0, end = on < (int)bodies.size() ? bodies[on].end : 0;
             int seed = findFace(tris, first, end, f);
             list.push_back(seed < 0 ? std::vector<int>{} : fea::smoothFace(tris, first, end, seed));
             if (seed >= 0 && f.spot > 0) {
                 if (out.all.empty()) out.all = tris;
                 std::vector<Triangle3> place = spotOn(tris, list.back(), f.p, f.n, f.spot);
                 list.back().clear();
-                for (const Triangle3& t : place) { list.back().push_back((int)out.all.size()); out.all.push_back(t); }
+                for (const Triangle3& t : place) { list.back().push_back((int)out.all.size()); out.all.push_back(t); out.placeBody.push_back(on); }
                 if (place.empty()) seed = -1;
             }
             if (seed < 0 && !out.lost) { out.lost = true; out.firstLost = name; }
@@ -209,15 +222,41 @@ Vector3 layerDir(int layers) {
     return layers == 1 ? Vector3{0, 1, 0} : layers == 2 ? Vector3{1, 0, 0} : layers == 3 ? Vector3{0, 0, 1} : Vector3{0, 0, 0};
 }
 
+// Triangle numbers of the whole design (and the round places past its end) as numbers in a Setup of only these bodies.
+static std::vector<int> ownNumbers(std::vector<int> list, const Bodies& bodies, size_t whole) {
+    size_t all = 0;
+    for (const Body& b : bodies) all += b.end - b.first;
+    for (int& k : list) {
+        if (k >= (int)whole) { k = (int)(k - whole + all); continue; }
+        size_t before = 0;
+        for (const Body& b : bodies) {
+            if (k >= (int)b.first && k < (int)b.end) { k = (int)(k - b.first + before); break; }
+            before += b.end - b.first;
+        }
+    }
+    return list;
+}
+
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end) {
+    return makeSetup(s, found, tris, oneBody(s, first, end));
+}
+fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end) {
+    return makeHeat(s, found, tris, oneBody(s, first, end));
+}
+
+fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies) {
     fea::Setup out;
-    out.tris.assign(tris.begin() + first, tris.begin() + end);
-    const int whole = (int)tris.size();
-    if (!found.all.empty()) out.spots.assign(found.all.begin() + whole, found.all.end());
-    auto local = [&](std::vector<int> list) {
-        for (int& k : list) k = k < whole ? k - (int)first : k - whole + (int)(end - first);
-        return list;
-    };
+    const int known = (int)fea::materials().size() - 1;
+    for (const Body& b : bodies) {
+        out.tris.insert(out.tris.end(), tris.begin() + b.first, tris.begin() + b.end);
+        const int m = std::clamp(b.material, 0, known);
+        const fea::Material& mat = fea::materials()[m];
+        out.parts.push_back({b.name, mat, b.end - b.first, mat.layer > 0 ? s.infill / 100 : 1, m});  // metals are not printed
+    }
+    if (!found.all.empty()) out.spots.assign(found.all.begin() + tris.size(), found.all.end());
+    out.spotPart = found.placeBody;
+    out.join = s.join;
+    auto local = [&](std::vector<int> list) { return ownNumbers(std::move(list), bodies, tris.size()); };
     for (size_t i = 0; i < s.holds.size(); i++) out.supports.push_back({local(allTris(found.holds[i])), s.holds[i].kind == 1});
     std::vector<float> size = amounts(s);
     out.noLoads = s.kind == 1 || s.kind == 3;
@@ -242,14 +281,12 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
         l.name = "Own weight";
         out.loads.push_back(l);
     }
-    out.material = fea::materials()[std::clamp(s.material, 0, (int)fea::materials().size() - 1)];
+    out.material = fea::materials()[std::clamp(s.material, 0, known)];
     static const int cubes[] = {5000, 15000, 40000};
     out.targetElements = cubes[std::clamp(s.detail, 0, 2)];
-    if (out.material.layer > 0) {  // metals are not printed
-        out.layers = layerDir(s.layers);
-        out.infill = s.infill / 100;
-        out.walls = s.walls;
-    }
+    out.layers = layerDir(s.layers);
+    out.infill = out.material.layer > 0 ? s.infill / 100 : 1;
+    out.walls = s.walls;
     return out;
 }
 
@@ -264,17 +301,37 @@ std::vector<float> amounts(const StressStudy& s) {
     return out;
 }
 
-fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end) {
+fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies) {
     fea::HeatSetup out;
     out.air = s.air;
     out.cooling = s.cooling;
     out.material = fea::thermalOf(s.material);
-    const int whole = (int)tris.size();
+    if (bodies.size() > 1) for (const Body& b : bodies) out.parts.push_back(fea::thermalOf(b.material));
     for (size_t i = 0; i < s.warm.size(); i++) {
-        fea::HeatSource h{allTris(found.warm[i]), s.warm[i].fixed, s.warm[i].amount};
-        for (int& k : h.tris) k = k < whole ? k - (int)first : k - whole + (int)(end - first);
-        out.sources.push_back(h);
+        out.sources.push_back({ownNumbers(allTris(found.warm[i]), bodies, tris.size()), s.warm[i].fixed, s.warm[i].amount});
     }
+    return out;
+}
+
+Softest softest(const fea::Result& r, const fea::Heat& h) {
+    std::vector<float> top(r.parts.size(), -1e30f);
+    for (size_t c = 0; c < r.cornerNode.size(); c++)
+        if ((size_t)r.cornerNode[c] < h.temp.size()) top[r.cornerPart[c]] = std::max(top[r.cornerPart[c]], h.temp[r.cornerNode[c]]);
+    Softest out;
+    float least = 1e30f;
+    for (size_t p = 0; p < top.size(); p++) {
+        const float soft = fea::thermalOf(r.parts[p].material).soft;
+        if (top[p] > -1e29f && soft - top[p] < least) { least = soft - top[p]; out = {(int)p, top[p], soft}; }
+    }
+    return out;
+}
+
+std::string jointName(const fea::Result& r, const fea::Joint& j) { return r.parts[j.a].name + " - " + r.parts[j.b].name; }
+
+std::string jointText(const fea::Joint& j) {
+    const float all = Vector3Length(j.force);
+    std::string out = shortNum(all) + " N";
+    if (j.pull > 0.05f * std::max(all, 1e-3f)) out += ", pulls apart with " + shortNum(j.pull) + " N";
     return out;
 }
 

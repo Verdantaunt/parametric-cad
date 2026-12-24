@@ -30,12 +30,16 @@ struct GridHold {
 struct Grid {
     int    nx = 0, ny = 0, nz = 0;
     double h = 1, E = 1, nu = 0.3;  // mm, MPa
-    int    nodes = 0;
+    int    nodes = 0;                 // two corners may sit in one place: parts side by side that are not joined
     std::vector<int>      elemCell;   // cell of each cube, rising
     std::vector<int>      elemNode;   // 8 corners per cube: corner a sits at (a&1, a>>1&1, a>>2&1)
     std::vector<int>      nodeLat;    // lattice number of each corner
     std::vector<GridHold> holds;
     std::vector<float>    stiff;      // stiffness of each cube as a share of E
+    // Several materials: `elemMix` says which of these each cube is made of. Empty: all E and nu.
+    struct Mix { double E = 1, nu = 0.3; };
+    std::vector<Mix>           mix;
+    std::vector<unsigned char> elemMix;
     int elements() const { return (int)elemCell.size(); }
 };
 
@@ -55,7 +59,8 @@ public:
     void setStiff(const std::vector<float>& stiff);  // other stiffness, same shape
 
     const Grid&  grid() const { return m_g; }
-    const Brick& brick() const { return m_brick; }
+    const Brick& brick() const { return m_bricks[0]; }
+    const Brick& brickOf(int cube) const { return m_bricks[m_g.elemMix.empty() ? 0 : m_g.elemMix[cube]]; }
     size_t       size() const { return (size_t)m_g.nodes * 3; }
 
     void project(Vec& v) const;                                  // takes away what the supports stop
@@ -88,10 +93,10 @@ private:
     static void cutBlocks(Level& L, const std::vector<int>& layerOf);
 
     Grid               m_g;
-    Brick              m_brick;
+    std::vector<Brick> m_bricks;     // one per material
     std::vector<int>   m_holdOf;   // per corner: index into holds, -1 = free
     std::vector<Level> m_levels;
-    std::vector<float> m_eighth[8];  // P^T K P of one cube in each eighth of a big one
+    std::vector<std::vector<float>> m_eighth;  // P^T K P of one cube in each eighth of a big one, 8 per material
     Vec                m_direct;     // Cholesky factor of the coarsest level
 };
 

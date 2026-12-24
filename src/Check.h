@@ -13,4 +13,5 @@ int checkConstruct();  // construction planes, axes and points (CheckConstruct.c
 int checkFaceRefs();  // features follow the part (CheckRefs.cpp): how many checks failed
 int checkFaces();     // tools on picked faces, and how far an extrude goes (CheckFaces.cpp)
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
+int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)

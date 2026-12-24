@@ -12,6 +12,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 
+#include <set>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -31,10 +32,19 @@ const Color kWarmTint  = {225, 70, 60, 160};
 const Color kForce     = {236, 120, 30, 255};
 constexpr int kMostHolds = 6, kMostLoads = 8;  // one number field per load: ids 971-978
 constexpr int kMostPoints = 8;
+constexpr int kMostParts = 20;
 bool onePoint(const std::vector<StressFace>& faces) { return faces.size() == 1 && faces[0].spot > 0; }
 
 void txt(const std::string& s, float x, float y, int size, Color c, Weight w = Weight::Regular) {
     ui::text(s, x, y + 1, size >= 16 ? size - 3 : size - 1, c, w);
+}
+std::string shorten(std::string s, float wide, int size) {  // "A very long na.."
+    if (ui::textWidth(s, size) <= wide) return s;
+    while (!s.empty() && ui::textWidth(s + "..", size) > wide) {
+        while (!s.empty() && (s.back() & 0xC0) == 0x80) s.pop_back();  // a letter of several bytes goes as a whole
+        if (!s.empty()) s.pop_back();
+    }
+    return s + "..";
 }
 std::string num(float v, int digits) {
     char b[32];
@@ -77,6 +87,7 @@ struct App::StressJob {
     std::atomic<bool>  cancel{false}, done{false};
     fea::Result        result;
     std::vector<Triangle3> tris;
+    std::vector<int>   ids;                  // the body that each part is
     std::string        key;
     std::vector<float> amounts;
     // the answers beside stress
@@ -105,15 +116,82 @@ static bool bodyRange(const BuildResult& b, int body, size_t& first, size_t& end
 }
 bool App::stressBody(size_t& first, size_t& end) const { return bodyRange(m_build, m_doc.stress.body, first, end); }
 
+// The bodies that are tested and are still there, the first one first (empty when that one is gone).
+study::Bodies App::stressBodies() const {
+    study::Bodies out;
+    auto add = [&](int id, int material) {
+        size_t first, end;
+        if (bodyRange(m_build, id, first, end)) out.push_back({id, m_doc.bodyName(id), material, first, end});
+    };
+    add(m_doc.stress.body, m_doc.stress.material);
+    if (out.empty()) return out;
+    for (const StressPart& p : m_doc.stress.more) add(p.body, p.material);
+    return out;
+}
+
+bool App::stressTests(int body) const {
+    if (body == m_doc.stress.body) return true;
+    for (const StressPart& p : m_doc.stress.more) if (p.body == body) return true;
+    return false;
+}
+
+// The part of the shown answer that a body is, or null.
+const fea::PartAnswer* App::stressPartOf(int body) const {
+    for (size_t p = 0; p < m_stressIds.size() && p < m_stressResult.parts.size(); p++)
+        if (m_stressIds[p] == body) return &m_stressResult.parts[p];
+    return nullptr;
+}
+
+bool App::stressHidesBody(int id) const {
+    if (!stressShown() || !(m_stressDeform || m_section || m_stressView == 6)) return false;
+    const fea::PartAnswer* p = stressPartOf(id);
+    return p && p->elements > 0;
+}
+
+// Puts a body into the study or takes it out again, with what is held and pushed on it.
+void App::stressToggleBody(StressStudy& st, int body) const {
+    auto drop = [&](auto& items) {
+        for (int i = (int)items.size() - 1; i >= 0; i--) {
+            auto& f = items[i].faces;
+            f.erase(std::remove_if(f.begin(), f.end(), [&](const StressFace& q) { return (q.body < 0 ? st.body : q.body) == body; }), f.end());
+            if (f.empty()) items.erase(items.begin() + i);
+        }
+    };
+    auto dropAll = [&] {
+        drop(st.holds);
+        drop(st.loads);
+        drop(st.warm);
+        st.probes.erase(std::remove_if(st.probes.begin(), st.probes.end(), [&](const StressFace& q) { return (q.body < 0 ? st.body : q.body) == body; }), st.probes.end());
+    };
+    for (size_t i = 0; i < st.more.size(); i++)
+        if (st.more[i].body == body) { dropAll(); st.more.erase(st.more.begin() + i); return; }
+    if (body != st.body) {
+        if (st.body < 0) st.body = body;
+        else if (st.more.size() < kMostParts - 1) st.more.push_back({body, st.material});
+        return;
+    }
+    if (st.more.empty()) return;
+    dropAll();  // the next one takes the first place
+    auto own = [&](auto& items) { for (auto& i : items) for (StressFace& f : i.faces) if (f.body == st.more[0].body) f.body = -1; };
+    own(st.holds);
+    own(st.loads);
+    own(st.warm);
+    for (StressFace& f : st.probes) if (f.body == st.more[0].body) f.body = -1;
+    st.body = st.more[0].body;
+    st.material = st.more[0].material;
+    st.more.erase(st.more.begin());
+}
+
 // Looks the picked faces up on the part as it is now (only when the part or the faces changed). The
 // saved points move along with their faces, so the next change starts from where they are.
 void App::stressFindFaces() {
     auto keyNow = [&] {
         std::string key = std::to_string(m_buildCount) + "/" + std::to_string(m_doc.stress.body);
+        for (const StressPart& p : m_doc.stress.more) key += "+" + std::to_string(p.body);
         auto add = [&](const std::vector<StressFace>& faces) {
-            char b[96];
+            char b[112];
             for (const StressFace& f : faces) {
-                std::snprintf(b, sizeof b, ";%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%.3f", f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z, f.spot);
+                std::snprintf(b, sizeof b, ";%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%.3f,%d", f.p.x, f.p.y, f.p.z, f.n.x, f.n.y, f.n.z, f.spot, f.body);
                 key += b;
             }
             key += "|";
@@ -126,9 +204,7 @@ void App::stressFindFaces() {
         return key;
     };
     if (keyNow() == m_stressFoundKey) return;
-    size_t first = 0, end = 0;
-    if (!stressBody(first, end)) first = end = 0;
-    m_stressFound = study::findFaces(m_build.tris, first, end, m_doc.stress);
+    m_stressFound = study::findFaces(m_build.tris, stressBodies(), m_doc.stress);
     m_stressFoundKey = keyNow();
 }
 
@@ -158,31 +234,37 @@ void App::stressClick() {
     const int tri = m_stressHover, body = bodyOfTri(m_build, tri);
     if (m_stressPick == 3) {  // a point to read the answer at; a click on one that is there takes it away
         auto& points = m_doc.stress.probes;
-        if (body != m_doc.stress.body) { message("The study looks at another body"); return; }
+        if (!stressTests(body)) { message("That body is not in the study: add it under PARTS"); return; }
         beginChange();
         for (size_t i = 0; i < points.size(); i++)
             if (Vector2Distance(ui::toScreen(points[i].p, m_orbit.camera()), GetMousePosition()) < 9) { points.erase(points.begin() + i); return; }
         if ((int)points.size() >= kMostPoints) { message("8 points is the most: click one to take it away"); return; }
-        points.push_back({m_stressHoverAt, m_build.tris[tri].normal});
+        points.push_back({m_stressHoverAt, m_build.tris[tri].normal, 0, body == m_doc.stress.body ? -1 : body});
+        return;
+    }
+    if (m_stressPick == 5) {  // which bodies are tested
+        StressStudy next = m_doc.stress;
+        if (body == next.body && next.more.empty()) { message("This is the only part: click another one to test it as well"); return; }
+        if (!stressTests(body) && next.more.size() >= kMostParts - 1) { message("20 parts is the most"); return; }
+        stressToggleBody(next, body);
+        beginChange();
+        m_doc.stress = next;
         return;
     }
     stressFindFaces();
     StressStudy next = m_doc.stress;
     study::Found found = m_stressFound;
-    if (body != next.body) {
-        if (!next.holds.empty() || !next.loads.empty() || !next.warm.empty()) message("A stress study looks at one body: started over on this one (Ctrl+Z brings the old one back)");
-        next.holds.clear();
-        next.loads.clear();
-        next.warm.clear();
-        next.probes.clear();
-        found = {};
-        m_stressItem = 0;
-        next.body = body;
+    if (next.body < 0 || (next.holds.empty() && next.loads.empty() && next.warm.empty() && next.more.empty())) next.body = body;  // nothing set up yet
+    else if (body != next.body && !stressTests(body)) {
+        if (next.kind == 4) { message("The lighter shape works on one part at a time"); return; }
+        if (next.more.size() >= kMostParts - 1) { message("20 parts is the most"); return; }
+        stressToggleBody(next, body);
+        message(m_doc.bodyName(body) + " is tested together with the rest now. Take it out again under PARTS");
     }
     const bool hold = m_stressPick == 1, point = m_stressSpot;
     int item = m_stressItem;
     const Triangle3& t = m_build.tris[tri];
-    StressFace face = {Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3), t.normal};
+    StressFace face = {Vector3Scale(Vector3Add(t.a, Vector3Add(t.b, t.c)), 1.0f / 3), t.normal, 0, body == next.body ? -1 : body};
     if (point) { face.p = m_stressHoverAt; face.spot = m_stressSpotWide; }
 
     // takes the clicked face out of one item; true if it was there
@@ -250,15 +332,16 @@ void App::stressClick() {
 void App::runStress(bool wait) {
     if (m_stressJob) { m_stressJob->cancel = true; m_stressJob.reset(); }
     m_stressNote.clear();
-    size_t first, end;
-    if (!stressBody(first, end)) return;
-    fea::Setup s = study::makeSetup(m_doc.stress, m_stressFound, m_build.tris, first, end);
+    const study::Bodies bodies = stressBodies();
+    if (bodies.empty()) return;
+    fea::Setup s = study::makeSetup(m_doc.stress, m_stressFound, m_build.tris, bodies);
     auto job = std::make_shared<StressJob>();
+    for (const study::Body& b : bodies) job->ids.push_back(b.id);
     job->tris = s.tris;
     job->key = m_stressKey;
     job->amounts = study::amounts(m_doc.stress);
     job->kind = m_doc.stress.kind;
-    const fea::HeatSetup warm = study::makeHeat(m_doc.stress, m_stressFound, m_build.tris, first, end);
+    const fea::HeatSetup warm = study::makeHeat(m_doc.stress, m_stressFound, m_build.tris, bodies);
     m_stressJob = job;
     std::thread th([job, warm, keep = m_doc.stress.keep / 100, s = std::move(s)] {
         fea::Result& r = job->result;
@@ -303,12 +386,12 @@ void App::stressShowShape(int k) {
 }
 
 void App::stressCheckTrust(bool wait) {
-    size_t first, end;
-    if (!stressSolved() || !stressBody(first, end)) return;
+    const study::Bodies bodies = stressBodies();
+    if (!stressSolved() || bodies.empty()) return;
     auto job = std::make_shared<StressTrustJob>();
     job->key = m_stressKey;
     for (float v : m_stressAmounts) job->key += "/" + std::to_string(v);
-    fea::Setup s = study::makeSetup(m_doc.stress, m_stressFound, m_build.tris, first, end);
+    fea::Setup s = study::makeSetup(m_doc.stress, m_stressFound, m_build.tris, bodies);
     fea::Result now;  // only what the comparison looks at
     now.ok = true;
     now.elements = m_stressResult.elements;
@@ -413,13 +496,14 @@ void App::drawStressPanel() {
 
     StressStudy& st = m_doc.stress;
     stressFindFaces();
-    if (m_stressPick && m_stressPick != 3 && m_stressItem > (int)(m_stressPick == 1 ? st.holds.size() : m_stressPick == 4 ? st.warm.size() : st.loads.size())) m_stressPick = 0;  // undone meanwhile
+    if (m_stressPick && m_stressPick != 3 && m_stressPick != 5 && m_stressItem > (int)(m_stressPick == 1 ? st.holds.size() : m_stressPick == 4 ? st.warm.size() : st.loads.size())) m_stressPick = 0;  // undone meanwhile
     size_t first, end;
     const bool there = stressBody(first, end);
     const int kind = st.kind;
     const bool pushed = !st.loads.empty() || st.weight;
     const bool picked = !st.holds.empty() && (kind == 1 || (kind == 3 ? !st.warm.empty() : pushed));
-    const bool ready = picked && there && !m_stressFound.lost;
+    const bool many = !st.more.empty(), partList = many || m_build.bodyIds.size() > 1;
+    const bool ready = picked && there && !m_stressFound.lost && !(many && kind == 4);
 
     if (m_stressKind != kind) {  // another study, chosen in the list or by undo: start with its own picture
         static const int startView[] = {1, 3, 3, 5, 6};
@@ -437,7 +521,13 @@ void App::drawStressPanel() {
         key = "k" + std::to_string(kind) + "/" + m_stressFoundKey + "/" + std::to_string(st.material) + "/" + std::to_string(st.detail) + (st.weight ? "w" : "");
         char print[64];  // how it is printed
         std::snprintf(print, sizeof print, "p%d/%.3f/%.3f", st.layers, st.infill, st.walls);
-        if (fea::materials()[st.material].layer > 0) key += print;
+        bool printed = fea::materials()[st.material].layer > 0;
+        for (const StressPart& p : st.more) {
+            key += "m" + std::to_string(p.material);
+            printed |= fea::materials()[p.material].layer > 0;
+        }
+        if (printed) key += print;
+        if (many) key += "j" + std::to_string(st.join);
         for (const StressHold& h : st.holds) key += "h" + std::to_string(h.kind);
         for (const StressLoad& l : st.loads) key += "l" + std::to_string(l.kind) + (l.kind == 0 ? "d" + std::to_string(l.dir) : "");
         for (const StressLoad& l : st.loads)
@@ -463,6 +553,7 @@ void App::drawStressPanel() {
         if (m_stressJob->result.ok) {
             m_stressResult = std::move(m_stressJob->result);
             m_stressTris = std::move(m_stressJob->tris);
+            m_stressIds = m_stressJob->ids;
             m_stressResultKey = m_stressJob->key;
             m_stressAmounts = m_stressJob->amounts;
             m_modes = std::move(m_stressJob->modes);
@@ -511,7 +602,7 @@ void App::drawStressPanel() {
             m_stressHoverFace = fea::smoothFace(m_build.tris, f, e, hover);
     }
     m_stressSnap = "";
-    if (hover >= 0 && (m_stressPick == 3 || m_stressSpot)) {  // points jump to corners and the middle of the face
+    if (hover >= 0 && (m_stressPick == 3 || (m_stressSpot && m_stressPick != 5))) {  // points jump to corners and the middle of the face
         const Vector2 mouse = GetMousePosition();
         float close = 8;
         auto to = [&](Vector3 p, const char* name) {
@@ -532,10 +623,13 @@ void App::drawStressPanel() {
     // ---- layout ----
     const float w = 400, rowH = 28;
     const Rectangle cube = cubeRect();
-    const bool plastic = fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].layer > 0;
-    const float rest = 38 + 30 + 30 + 32 + (plastic ? 32 : 0) + 34 + (kind == 4 ? 32 : kind == 3 ? 62 : 0) + (kind == 1 ? -30 : 0) +
+    bool plastic = fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].layer > 0;
+    for (const StressPart& p : st.more) plastic |= fea::materials()[p.material].layer > 0;
+    int jointRows = solved && kind == 0 ? std::min<int>(3, (int)R.joints.size()) : 0;
+    float rest = 38 + 30 + 30 + 32 + (partList ? 30 : 0) + (jointRows ? 22 * jointRows + 6 : 0) + (plastic ? 32 : 0) + 34 + (kind == 4 ? 32 : kind == 3 ? 62 : 0) + (kind == 1 ? -30 : 0) +
                        (!solved ? 0 : kind == 0 ? 250 : kind == 1 ? 92 + 24 * (int)m_modes.modes.size() : kind == 2 ? 142 : kind == 3 ? 214 : 150);  // all but the rows of the lists
     int rows = (int)std::max<size_t>(1, st.holds.size()) + (kind == 1 ? 0 : (int)std::max<size_t>(1, st.loads.size()));
+    if (many) rows += 1 + (int)st.more.size();
     if (kind == 3) for (const StressHeat& q : st.warm) rows += onePoint(q.faces);
     if (kind == 3) rows += (int)std::max<size_t>(1, st.warm.size());
     if (kind != 1) for (const StressLoad& l : st.loads) rows += (l.kind == 0 && l.dir == 8) + onePoint(l.faces);  // its direction and place have rows of their own
@@ -546,6 +640,7 @@ void App::drawStressPanel() {
         y = kToolbarH + 10;
     }
     const float room = ui::screenH() - kStatusH - 8 - y;
+    while (jointRows && rest + std::min(rows, 3) * rowH + 18 > room) { jointRows--; rest -= jointRows ? 22 : 28; }  // (they are in the report too)
     const int fit = std::clamp((int)((room - rest - (rows * rowH > room - rest ? 18 : 0)) / rowH), 2, rows);
     const Rectangle r = {x, y, w, rest + fit * rowH + (fit < rows ? 18 : 0)};
     m_stressRect = r;
@@ -626,7 +721,9 @@ void App::drawStressPanel() {
                     else {
                         Vector3 to = mine[0].p;
                         (k == 0 ? to.x : k == 1 ? to.y : to.z) = v;
-                        study::putOnFace(m_build.tris, first, end, mine[0], to);
+                        size_t f0 = first, f1 = end;
+                        if (mine[0].body >= 0) bodyRange(m_build, mine[0].body, f0, f1);
+                        study::putOnFace(m_build.tris, f0, f1, mine[0], to);
                     }
                     copy = mine;
                 }
@@ -647,6 +744,60 @@ void App::drawStressPanel() {
         txt(text, lx + 16, ly + 3, 14, picking ? col::text : col::subtle);
         ly += rowH;
     };
+
+    std::vector<int> materialOrder;  // printed plastics first, then metals
+    std::vector<std::string> materialNames;
+    for (int metal = 0; metal < 2; metal++)
+        for (int m = 0; m < (int)fea::materials().size(); m++)
+            if ((fea::materials()[m].layer <= 0) == (metal == 1)) { materialOrder.push_back(m); materialNames.push_back(fea::materials()[m].name); }
+    auto materialList = [&](const char* id, Rectangle at, int now) {
+        if (!edit) { txt(fea::materials()[now].name, at.x + 8, at.y + 3, 15, col::text); return now; }
+        const int row = (int)(std::find(materialOrder.begin(), materialOrder.end(), now) - materialOrder.begin());
+        return materialOrder[dropAt(id, at, materialNames, row)];
+    };
+    auto materialTip = [&](Rectangle at, int m) {
+        const fea::Material& mt = fea::materials()[m];
+        char about[160];
+        std::snprintf(about, sizeof about, "Gives way at %.0f MPa, stiffness %.0f MPa.", mt.yield, mt.E);
+        std::string more = about;
+        if (mt.layer > 0) { std::snprintf(about, sizeof about, "\nThe bond between layers takes about %.0f%% of that.", mt.layer * 100); more += about; }
+        tip(1920, at, mt.name, more.c_str());
+    };
+
+    if (partList) {
+        header("PARTS");
+        if (!many) txt(st.body >= 0 && there ? "only " + shorten(m_doc.bodyName(st.body), 150, 14) : "the first body you click", lx + 58, ly + 4, 14, col::subtle);
+        Rectangle all = {x + w - 44, ly, 36, 24}, one = {x + w - 116, ly, 68, 24};
+        if (button(one, m_stressPick == 5 ? "Done" : "+ Part", m_stressPick == 5, edit && kind != 4)) { if (m_stressPick == 5) m_stressPick = 0; else stressPick(5, 0); }
+        tip(2360, one, "More parts", kind == 4 ? "The lighter shape works on one part at a time." : "Click the parts to test together with this one, or click\none again to take it out. Parts that touch are glued.");
+        if (button(all, "All", false, edit && kind != 4)) {
+            for (int b : m_build.bodyIds)
+                if (!m_hiddenBodies.count(b) && b != next.body && std::none_of(next.more.begin(), next.more.end(), [&](const StressPart& p) { return p.body == b; })) stressToggleBody(next, b);
+            changed = next.more.size() != st.more.size() || next.body != st.body;
+        }
+        tip(2361, all, "All parts", "Tests every body that is shown.");
+        ly += 30;
+        for (int i = -1; many && i < (int)st.more.size(); i++) {
+            if (!visible()) continue;
+            const int body = i < 0 ? st.body : st.more[i].body, now = i < 0 ? st.material : st.more[i].material;
+            size_t f, e;
+            const bool exists = bodyRange(m_build, body, f, e);
+            txt(shorten(m_doc.bodyName(body), 112, 14), lx, ly + 3, 15, exists ? col::text : col::error);
+            Rectangle mr = {lx + 118, ly, 104, 24};
+            const int m = materialList(("stress material " + std::to_string(i)).c_str(), mr, now);
+            materialTip(mr, now);
+            if (m != now) { (i < 0 ? next.material : next.more[i].material) = m; changed = true; }
+            const fea::PartAnswer* p = solved ? stressPartOf(body) : nullptr;
+            Rectangle say = {lx + 230, ly, 130, 24};
+            if (!exists) txt("gone from the design", say.x, ly + 4, 14, col::error);
+            else if (p && !p->elements) {
+                txt(p->gap >= 0 ? "loose, " + study::shortNum(p->gap) + " mm off" : "loose: left out", say.x, ly + 4, 14, verdictColor(1));
+                tip(2362, say, "Not joined", "It touches nothing that is held, so it is left out.\nMove it closer, or raise Joined within.");
+            } else if (p && kind != 1) txt("safety " + study::factorText(p->safety), say.x, ly + 4, 14, verdictColor(p->safety));
+            if (removeButton()) { next = st; stressToggleBody(next, body); changed = true; }
+            ly += rowH;
+        }
+    }
 
     header("HELD");
     Rectangle plus = {x + w - 70, ly, 62, 24};
@@ -814,25 +965,19 @@ void App::drawStressPanel() {
     }
     // material and detail
     ly += 2;
-    txt("Material", lx, ly + 3, 15, col::text);
     {
-        std::vector<int> order;  // printed plastics first, then metals
-        std::vector<std::string> names;
-        for (int metal = 0; metal < 2; metal++)
-            for (int m = 0; m < (int)fea::materials().size(); m++)
-                if ((fea::materials()[m].layer <= 0) == (metal == 1)) { order.push_back(m); names.push_back(fea::materials()[m].name); }
-        Rectangle mr = {lx + 66, ly, 130, 24};
-        const int now = (int)(std::find(order.begin(), order.end(), st.material) - order.begin());
-        if (edit) {
-            int m = order[dropAt("stress material", mr, names, now)];
+        if (many) {
+            txt("Joined within", lx, ly + 3, 15, col::text);
+            plainField(2435, {lx + 96, ly, 50, 24}, st.join, next.join, 0.001f, 10);
+            txt("mm", lx + 150, ly + 4, 14, col::subtle);
+            tip(2363, {lx, ly, 146, 24}, "Joined within", "Parts closer than this are glued to each other.\nThe others can move freely, even through each other:\nparts that only lean on each other are not worked out.");
+        } else {
+            txt("Material", lx, ly + 3, 15, col::text);
+            Rectangle mr = {lx + 66, ly, 130, 24};
+            const int m = materialList("stress material", mr, st.material);
             if (m != st.material) { next.material = m; changed = true; }
-        } else txt(fea::materials()[st.material].name, mr.x + 8, ly + 3, 15, col::text);
-        const fea::Material& mt = fea::materials()[st.material];
-        char about[160];
-        std::snprintf(about, sizeof about, "Gives way at %.0f MPa, stiffness %.0f MPa.", mt.yield, mt.E);
-        std::string more = about;
-        if (mt.layer > 0) { std::snprintf(about, sizeof about, "\nThe bond between layers takes about %.0f%% of that.", mt.layer * 100); more += about; }
-        tip(1920, mr, mt.name, more.c_str());
+            materialTip(mr, st.material);
+        }
         Rectangle dr = {x + w - 138, ly, 130, 24};
         if (edit) {
             int d = dropAt("stress detail", dr, {"Coarse cubes", "Normal cubes", "Fine cubes"}, st.detail);
@@ -884,6 +1029,7 @@ void App::drawStressPanel() {
     // status line: what to do now, how far it is, or which view
     if (m_stressPick) {
         if (m_stressPick == 3) txt("Click points on the part, or a point to remove it.  Esc: done", lx, ly + 4, 14, col::text);
+        else if (m_stressPick == 5) txt("Click parts to test them too, or to take them out.  Esc: done", lx, ly + 4, 14, col::text);
         else {  // the whole face, or a point on it
             for (int k = 0; k < 2; k++) {
                 Rectangle b = {lx + (k ? 89.0f : 0.0f), ly, k ? 60.0f : 86.0f, 24};
@@ -906,6 +1052,8 @@ void App::drawStressPanel() {
         DrawRectangleRec({lx, ly + 2, (w - 90) * pr, 8}, col::accent);
         txt((m_stressJob->second ? kind == 1 ? "Shaking it... " : kind == 2 ? "Squeezing it... " : kind == 3 ? "Warming it up... " : "Carving... " : "Working it out... ") + std::to_string((int)(pr * 100)) + "%", lx, ly + 11, 13, col::subtle);
         if (button({x + w - 68, ly, 60, 24}, "Stop")) { m_stressJob->cancel = true; m_stressJob.reset(); m_stressNote = "Stopped. Change something to start again."; }
+    } else if (many && kind == 4) {
+        txt("The lighter shape works on one part: take the others out.", lx, ly + 4, 13, col::error);
     } else if (picked && !there) {
         txt("The body it was set up on isn't there now. Click a face to start over.", lx, ly + 4, 13, col::error);
     } else if (m_stressFound.lost) {
@@ -952,7 +1100,7 @@ void App::drawStressPanel() {
 
     if (solved && kind) drawStudyAnswer(x, ly, w);
     else if (solved) {
-        const fea::Material& mat = fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)];
+        const fea::Material& mat = fea::materials()[R.parts[R.spots.empty() ? 0 : R.spots[0].part].material];  // of the part that is weakest
         const float cx = x + 116;
         DrawLine((int)x + 1, (int)ly - 2, (int)(x + w - 1), (int)ly - 2, col::ribbonLine);
         // how to look at it
@@ -994,8 +1142,9 @@ void App::drawStressPanel() {
         if (!R.spots.empty()) {
             const fea::HotSpot& worst = R.spots[0];
             std::string where = worst.byLayers ? study::num3(worst.layer) + " MPa on the layers" : study::num3(worst.stress) + " MPa";
-            if (R.units.size() > 1) where += ", from " + study::solvedName(st, R.spots[0].load);
-            txt(where, cx, ly + 3, 15, col::text);
+            if (many) where += ", in " + R.parts[worst.part].name;
+            else if (R.units.size() > 1) where += ", from " + study::solvedName(st, R.spots[0].load);
+            txt(shorten(where, w - 126 - 26.0f * R.spots.size() - 10, 14), cx, ly + 3, 15, col::text);
             for (int k = 0; k < (int)R.spots.size(); k++) {
                 Rectangle b = {x + w - 8 - 26.0f * ((int)R.spots.size() - k), ly, 24, 22};
                 if (button(b, std::to_string(k + 1).c_str())) stressShowSpot(k);
@@ -1026,7 +1175,9 @@ void App::drawStressPanel() {
         ly += 24;
         {   // loaded again and again
             txt("Lasts", lx, ly + 1, 15, col::text);
-            const double times = fea::timesItHolds(fea::wearOf(st.material), 1 / std::max(1e-3f, R.safety), st.bothWays);
+            double times = 1e30;  // the part that gives up first
+            for (const fea::PartAnswer& p : R.parts)
+                if (p.elements) times = std::min(times, fea::timesItHolds(fea::wearOf(p.material), 1 / std::max(1e-3f, R.parts.size() > 1 ? p.safety : R.safety), st.bothWays));
             txt(fea::timesText(times), cx, ly + 1, 15, times < 1e4 ? verdictColor(times > 0 ? 1.5f : 0) : col::text);
             Rectangle b = {x + w - 92, ly - 1, 84, 22};
             if (button(b, st.bothWays ? "Both ways" : "On and off", false, edit)) { beginChange(); st.bothWays = !st.bothWays; }
@@ -1049,6 +1200,22 @@ void App::drawStressPanel() {
             }
         }
         ly += 28;
+        if (jointRows) {  // the joints that work the hardest
+            std::vector<const fea::Joint*> hard;
+            for (const fea::Joint& j : R.joints) hard.push_back(&j);
+            std::sort(hard.begin(), hard.end(), [](const fea::Joint* a, const fea::Joint* b) { return a->worst > b->worst; });
+            for (int k = 0; k < jointRows; k++) {
+                const fea::Joint& j = *hard[k];
+                txt(shorten(study::jointName(R, j), 150, 14), lx, ly + 1, 15, col::text);
+                txt(shorten(study::jointText(j), w - 182, 14), lx + 160, ly + 1, 15, col::text);
+                char about[320];
+                std::snprintf(about, sizeof about, "What the glue or the screws between them have to hold.\nThe joint is %s mm2. Up to %s MPa at the worst place\n(at an edge it is higher the smaller the cubes are).%s", study::num3(j.area).c_str(),
+                              study::num3(j.worst).c_str(), k == jointRows - 1 && (int)hard.size() > jointRows ? "\nThe rest of the joints are in the report." : "");
+                tip(2364 + k, {lx, ly - 1, w - 20, 21}, "Joint", about);
+                ly += 22;
+            }
+            ly += 6;
+        }
         // colour scale
         Rectangle bar = {lx, ly, w - 20, 12};
         const bool factor = m_stressView == 2;
@@ -1070,7 +1237,7 @@ void App::drawStressPanel() {
             tick(0, "0", 0);
             if (m_stressView == 3) tick(1, study::num3(R.maxDisp) + " mm", 2);
             else {
-                tick(0.5f, m_stressView == 4 ? "The layers let go at " + num(R.layerYield, 0) : std::string(mat.name) + " gives way at " + num(mat.yield, 0), 1);
+                tick(0.5f, m_stressView == 4 ? "The layers let go at " + num(mat.yield * mat.layer, 0) : std::string(mat.name) + " gives way at " + num(mat.yield, 0), 1);
                 tick(1, study::num3(m_stressView == 4 ? R.maxLayer : R.maxStress) + " MPa", 2);
             }
         }
@@ -1146,13 +1313,14 @@ void App::drawStudyAnswer(float x, float ly, float w) {
         txt("Real parts are never quite straight, so they buckle a bit sooner.", lx, ly, 13, col::subtle);
         txt(cubes, lx, ly + 16, 13, col::subtle);
     } else if (st.kind == 3) {
-        const float soft = fea::thermalOf(st.material).soft;
+        const study::Softest warm = study::softest(R, m_heat);
+        const float soft = warm.soft;
         char b[48];
-        std::snprintf(b, sizeof b, "%.0f C", m_heat.highest);
-        const bool melts = m_heat.highest >= soft, near = m_heat.highest >= soft - 10;
+        std::snprintf(b, sizeof b, "%.0f C", warm.highest);
+        const bool melts = warm.highest >= soft, near = warm.highest >= soft - 10;
         char say[64];
         std::snprintf(say, sizeof say, melts ? "too warm: soft from %.0f" : near ? "close: soft from %.0f" : "fine: soft from %.0f", soft);
-        big("Warmest", b, say, verdictColor(melts ? 0 : near ? 1.5f : 9));
+        big(R.parts.size() > 1 ? "Softest part" : "Warmest", b, R.parts.size() > 1 ? shorten(R.parts[warm.part].name, 100, 14) + ", " + say : say, verdictColor(melts ? 0 : near ? 1.5f : 9));
         big("Safety factor", study::factorText(R.safety), study::verdict(R.safety), verdictColor(R.safety));
         row("Highest stress", study::num3(R.maxStress) + " MPa, with the heat counted in");
         row("Movement", study::num3(R.maxDisp) + " mm at most");
@@ -1182,12 +1350,12 @@ void App::drawStudyAnswer(float x, float ly, float w) {
 // Names in the 3D view: the weakest spots on the colour map, or each load in the setup view.
 void App::drawStressLabels() {
     const StressStudy& st = m_doc.stress;
-    if (m_stressHover >= 0 && (m_stressPick == 3 || (m_stressPick && m_stressSpot))) {  // the point under the mouse
+    if (m_stressHover >= 0 && (m_stressPick == 3 || (m_stressPick && m_stressPick != 5 && m_stressSpot))) {  // the point under the mouse
         const Vector2 sp = ui::toScreen(m_stressHoverAt, m_orbit.camera());
         DrawCircleLinesV(sp, m_stressSnap[0] ? 7.0f : 4.0f, m_stressSnap[0] ? col::accent : col::text);
         if (m_stressSnap[0]) txt(m_stressSnap, sp.x + 11, sp.y - 20, 13, col::text, Weight::Bold);
     }
-    if (m_hiddenBodies.count(st.body) || m_mode != Mode::Model) return;
+    if ((st.more.empty() && m_hiddenBodies.count(st.body)) || m_mode != Mode::Model) return;
     const Vector4 plane = sectionPlane();
     auto label = [&](Vector2 sp, const std::string& a, Color edge, Vector2 off) {
         if (sp.x < kViewLeft || sp.y < kToolbarH || sp.x > ui::screenW() || sp.y > ui::screenH() - kStatusH) return;
@@ -1202,7 +1370,7 @@ void App::drawStressLabels() {
     if (stressSolved() && m_stressView > 0 && !m_stressDeform)
         for (size_t i = 0; i < st.probes.size(); i++) {
             const StressFace& f = st.probes[i];
-            const fea::Sample q = fea::sampleAt(m_stressResult, f.p, f.n);
+            const fea::Sample q = fea::sampleAt(m_stressResult, f.p, f.n, stressPartNumber(f.body));
             const Vector2 sp = ui::toScreen(f.p, m_orbit.camera());
             if (CheckCollisionPointRec(sp, m_stressRect) || (m_section && f.p.x * plane.x + f.p.y * plane.y + f.p.z * plane.z > plane.w + 0.01f)) continue;
             if (!q.ok || !stressSees(f.p, Vector3Normalize(Vector3Subtract(m_orbit.camera().position, f.p)))) continue;
@@ -1258,18 +1426,23 @@ const fea::Skin& App::stressCutSkin() const {
     if (now == m_stressCutKey) return m_stressCut;
     m_stressCutKey = now;
     std::set<int> others;
-    for (int b : m_build.bodyIds) if (b != m_doc.stress.body) others.insert(b);
+    for (int b : m_build.bodyIds) {
+        const fea::PartAnswer* p = stressPartOf(b);
+        if (!p || !p->elements) others.insert(b);
+    }
     // keeps the side below the plane: "dir" points at what stays
     const Vector3 dir = {-pl.x, -pl.y, -pl.z}, u = Vector3Normalize(Vector3Perpendicular(dir));
     SectionCut cut = sectionCut(m_build, others, Vector3Scale(dir, -pl.w), u, Vector3CrossProduct(u, dir), dir);
-    m_stressCut = fea::paint(m_stressResult, cut.tris);
+    std::vector<int> part;
+    for (int b : cut.triBody) part.push_back(std::max(0, stressPartNumber(b)));
+    m_stressCut = fea::paint(m_stressResult, cut.tris, part);
     return m_stressCut;
 }
 
 void App::drawStressOverlay() const {
     const Vector4 plane = sectionPlane();
     const Vector4* cut = m_section ? &plane : nullptr;
-    if (!m_stressOpen || m_build.empty || m_hiddenBodies.count(m_doc.stress.body)) return;
+    if (!m_stressOpen || m_build.empty || (m_doc.stress.more.empty() && m_hiddenBodies.count(m_doc.stress.body))) return;
     const StressStudy& st = m_doc.stress;
     if (stressShown()) {
         const fea::Result& R = m_stressResult;
@@ -1293,7 +1466,10 @@ void App::drawStressOverlay() const {
         rlDrawRenderBatchActive();
         rlBegin(RL_TRIANGLES);
         const fea::Skin& skin = m_section ? stressCutSkin() : R.skin;
+        std::vector<char> hidden;  // parts that are switched off in the browser
+        for (int id : m_stressIds) hidden.push_back(!m_stressPaper && m_hiddenBodies.count(id));
         for (size_t t = 0; t < skin.tris.size() && t * 3 + 2 < skin.stress.size(); t++) {
+            if (t < skin.part.size() && skin.part[t] < hidden.size() && hidden[skin.part[t]]) continue;
             const Triangle3& tr = skin.tris[t];
             Vector3 p[3] = {tr.a, tr.b, tr.c};
             Vector3 n = tr.normal;
@@ -1328,11 +1504,18 @@ void App::drawStressOverlay() const {
                 for (const auto& f : l) tintTris(m_stressFound.from(m_build.tris), f, kWarmTint, 0.04f, cut);
         if (!m_section) drawStressLoads();
     }
-    if (m_stressHover >= 0 && m_stressPick && m_stressPick != 3 && !m_stressPaper && m_stressSpot) {  // the place a click would pick
+    if (m_stressHover >= 0 && m_stressPick && m_stressPick != 3 && m_stressPick != 5 && !m_stressPaper && m_stressSpot) {  // the place a click would pick
         std::vector<Triangle3> place = study::spotOn(m_build.tris, m_stressHoverFace, m_stressHoverAt, m_build.tris[m_stressHover].normal, m_stressSpotWide);
         std::vector<int> every(place.size());
         for (size_t i = 0; i < every.size(); i++) every[i] = (int)i;
         tintTris(place, every, m_stressPick == 1 ? Color{60, 120, 235, 220} : Color{236, 140, 40, 220}, 0.05f, cut);
+    } else if (m_stressHover >= 0 && m_stressPick == 5 && !m_stressPaper) {  // the whole body
+        size_t f, e;
+        if (bodyRange(m_build, bodyOfTri(m_build, m_stressHover), f, e)) {
+            std::vector<int> every;
+            for (size_t k = f; k < e; k++) every.push_back((int)k);
+            tintTris(m_build.tris, every, Color{60, 120, 235, 90}, 0.04f, cut);
+        }
     } else if (m_stressHover >= 0 && m_stressPick && m_stressPick != 3 && !m_stressPaper)  // the whole face that a click would pick
         tintTris(m_build.tris, m_stressHoverFace, m_stressPick == 1 ? Color{60, 120, 235, 90} : Color{236, 140, 40, 90}, 0.04f, cut);
 }
@@ -1456,11 +1639,11 @@ void App::stressShowSpot(int spot) {
 // The studied body on white and alone, as asked for (StressShot).
 study::Picture App::stressPicture(int w, int h, const StressShot& shot) {
     study::Picture pic;
-    size_t first, end;
-    if (!stressBody(first, end)) return pic;
+    const std::vector<Triangle3>& own = m_stressTris;
+    if (own.empty()) return pic;
     Vector3 lo = {1e30f, 1e30f, 1e30f}, hi = Vector3Negate(lo);
-    for (size_t k = first; k < end; k++)
-        for (Vector3 p : {m_build.tris[k].a, m_build.tris[k].b, m_build.tris[k].c}) { lo = Vector3Min(lo, p); hi = Vector3Max(hi, p); }
+    for (const Triangle3& t : own)
+        for (Vector3 p : {t.a, t.b, t.c}) { lo = Vector3Min(lo, p); hi = Vector3Max(hi, p); }
     RenderTexture2D rt = LoadRenderTexture(w * 2, h * 2);
     if (rt.id == 0) return pic;
     // everything else that can be switched on in the view stays out of the picture
@@ -1485,15 +1668,18 @@ study::Picture App::stressPicture(int w, int h, const StressShot& shot) {
     m_selBodies.clear();
     m_hoverBody = -1;
     m_hiddenBodies.clear();
-    for (int b : m_build.bodyIds) if (b != m_doc.stress.body) m_hiddenBodies.insert(b);
+    for (int b : m_build.bodyIds) {
+        const fea::PartAnswer* p = stressPartOf(b);  // (one that is left out isn't cut open with the rest)
+        if (!p || (shot.cut >= 0 && !p->elements)) m_hiddenBodies.insert(b);
+    }
     // the ball round the part fits the picture; closer when it is the part itself that fits
     m_orbit.setView(Vector3Scale(Vector3Add(lo, hi), 0.5f), shot.yaw, shot.pitch, Vector3Distance(lo, hi) * 0.52f / std::sin(22.5f * DEG2RAD));
     if (shot.close > 0) m_orbit.setView(shot.at, shot.yaw, shot.pitch, m_orbit.distance() * shot.close);
     else {
         float reach = 0;
         const Camera3D far = m_orbit.camera();
-        for (size_t k = first; k < end; k++)
-            for (Vector3 p : {m_build.tris[k].a, m_build.tris[k].b, m_build.tris[k].c}) {
+        for (const Triangle3& t : own)
+            for (Vector3 p : {t.a, t.b, t.c}) {
                 Vector2 q = GetWorldToScreenEx(p, far, w, h);
                 reach = std::max(reach, std::max(std::fabs(q.x / w - 0.5f), std::fabs(q.y / h - 0.5f)) * 2);
             }
@@ -1554,15 +1740,16 @@ study::Picture App::stressPicture(int w, int h, const StressShot& shot) {
 
 std::string App::writeStressReport(const std::string& path) {
     if (!m_stressOpen || !stressSolved()) return m_stressNote.empty() ? "The stress study has no answer yet" : m_stressNote;
+    const fea::Result& R = m_stressResult;
     study::Report r;
     r.part = designName();
-    if (m_build.bodyIds.size() > 1) r.body = m_doc.bodyName(m_doc.stress.body);
+    if (R.parts.size() > 1) r.body = std::to_string(R.parts.size()) + " parts together";
+    else if (m_build.bodyIds.size() > 1) r.body = m_doc.bodyName(m_doc.stress.body);
     std::time_t now = std::time(nullptr);
     char date[32] = "";
     if (std::tm* t = std::localtime(&now)) std::strftime(date, sizeof date, "%Y-%m-%d", t);
     r.date = date;
     // turn to where each of the weakest spots shows
-    const fea::Result& R = m_stressResult;
     const OrbitCamera orbit = m_orbit;
     const int view = m_stressView;
     const bool bent = m_stressDeform;
@@ -1673,9 +1860,10 @@ std::string App::writeStressReport(const std::string& path) {
         r.warm = stressPicture(1600, 960, shot);
         allRound(5, r.warmSides);
         r.warmSides.erase(r.warmSides.begin() + 1);  // three from outside and three cuts fill one page
-        if (hot < R.nodeAt.size()) cutOpen(5, R.nodeAt[hot], r.warmSides);
+        if (!R.joints.empty()) cutOpen(5, R.joints[0].at, r.warmSides);  // where the heat goes from part to part
+        else if (hot < R.nodeAt.size()) cutOpen(5, R.nodeAt[hot], r.warmSides);
         size_t first, end;
-        if (stressBody(first, end)) {  // the same heat in the other materials
+        if (R.parts.size() == 1 && stressBody(first, end)) {  // the same heat in the other materials
             const fea::Setup s = study::makeSetup(m_doc.stress, m_stressFound, m_build.tris, first, end);
             fea::HeatSetup warm = study::makeHeat(m_doc.stress, m_stressFound, m_build.tris, first, end);
             std::vector<Triangle3> places = s.tris;

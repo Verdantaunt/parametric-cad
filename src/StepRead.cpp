@@ -9,6 +9,8 @@
 #include "StepFile.h"
 #include "StepMath.h"
 
+#include <cmath>
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>

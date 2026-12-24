@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: stress testing several parts together
+
+- **Several parts in one study.** Press **+ Part** in the stress panel and click the bodies, or **All**. Each part has its own material
+  and gets its own safety factor. It works for stress, vibration, buckling and heat.
+- **What the joints must carry.** You see the force through each joint, and how hard it is pulled apart, so you can compare it with your
+  screws or glue. The report has a page about it.
+- **Joined within** says how close parts must be to count as glued. A part that touches nothing is left out, and you are told how big the
+  gap is.
+
+Joined parts count as glued over the whole contact. Parts that only lean on or slide against each other are not worked out.
+
 ## Unreleased: drawings like in Fusion
 
 The DRAWING workspace is built up again to look and work like the one in Fusion, with a lot more to put on the sheet.

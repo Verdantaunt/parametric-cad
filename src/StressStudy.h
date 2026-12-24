@@ -22,7 +22,12 @@ const char* dirName(int kind, int dir);      // "Push in", "Down", "Clockwise"
 std::string holdName(const StressStudy& s, int index);  // "Held 1"
 std::string loadName(const StressStudy& s, int index);  // "Force 1", "Pressure 1", "Force 2"
 std::string heatName(const StressStudy& s, int index);  // "Temperature 1", "Heater 1"
+std::string shortNum(float v);               // the same without zeros at the end: "0.05", "0"
 std::string num3(float v);                   // about 3 digits: "0.0123", "4.56", "245"
+
+// The bodies that are tested, the first one first, and where their triangles are.
+struct Body { int id = -1; std::string name; int material = 0; size_t first = 0, end = 0; };
+using Bodies = std::vector<Body>;
 
 // The triangles of tris[first, end) that belong to each picked face; empty = the face is gone.
 struct Found {
@@ -31,12 +36,14 @@ struct Found {
     std::string firstLost;    // ... in which item
     // With points among the faces: all triangles and then the small round places. Triangle numbers go into this.
     std::vector<Triangle3> all;
+    std::vector<int> placeBody;  // ... and the body (its number in Bodies) that each of the ones at the end is on
     const std::vector<Triangle3>& from(const std::vector<Triangle3>& tris) const { return all.empty() ? tris : all; }
 };
 // Finds one face again after the part changed: looks along the face's own direction first, so a face
 // that moved in or out is followed. Moves the remembered point onto it. -1 = gone.
 int   findFace(const std::vector<Triangle3>& tris, size_t first, size_t end, StressFace& f);
-Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, StressStudy& s);
+Found findFaces(const std::vector<Triangle3>& tris, const Bodies& bodies, StressStudy& s);
+Found findFaces(const std::vector<Triangle3>& tris, size_t first, size_t end, StressStudy& s);  // only one body
 
 // The round place `wide` mm across round p on a face, cut out of the face's triangles.
 std::vector<Triangle3> spotOn(const std::vector<Triangle3>& tris, const std::vector<int>& face, Vector3 p, Vector3 n, float wide);
@@ -53,10 +60,18 @@ Vector3 faceMiddle(const std::vector<Triangle3>& tris, const std::vector<int>& f
 // The way the layers are stacked for StressStudy::layers (zero = not counted)
 Vector3 layerDir(int layers);
 
-// The whole study as something fea::solve can run (triangle numbers count from `first`).
+// The whole study as something fea::solve can run (only the triangles of the bodies, one after the other).
+fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies);
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);
 // Everything a heat study needs beside that; the same triangles.
+fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies);
 fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);
+// The part that is closest to going soft (its warmest place, and what it takes).
+struct Softest { int part = 0; float highest = 0, soft = 0; };
+Softest softest(const fea::Result& r, const fea::Heat& h);
+// How one joint is loaded: "Arm - Base", "98 N, pulls apart with 45 N"
+std::string jointName(const fea::Result& r, const fea::Joint& j);
+std::string jointText(const fea::Joint& j);
 const char* swayText(const fea::Mode& m);   // "up and down", "twists"
 // How the answer stood up to smaller cubes, in one line. good: 2 yes, 1 so-so, 0 a sharp corner
 std::string trustText(const fea::Trust& t, int& good);

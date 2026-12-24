@@ -557,6 +557,7 @@ struct RenderScene {
 struct StressFace {
     Vector3 p{0, 0, 0}, n{0, 1, 0};
     float   spot = 0;               // 0: the whole face; else only a round place this wide (mm) round the point
+    int     body = -1;              // the body it is on; -1 = StressStudy::body
 };
 struct StressHold {
     int kind = 0;                   // 0 fixed, 1 slides along the face (on a round hole: a pin)
@@ -576,9 +577,16 @@ struct StressHeat {
     std::vector<StressFace> faces;
     float amount = 60;
 };
+// Another body tested together with the first one.
+struct StressPart {
+    int body = 0;
+    int material = 0;               // index into fea::materials() (saved by name)
+};
 struct StressStudy {
     int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape
     int  body = -1;                 // the body studied (from the first face picked)
+    std::vector<StressPart> more;   // ... and the bodies that are tested together with it
+    float join = 0.05f;             // bodies closer than this are glued to each other, mm
     std::vector<StressHold> holds;
     std::vector<StressLoad> loads;
     bool weight = false;            // the body's own weight pulls too
@@ -592,7 +600,7 @@ struct StressStudy {
     std::vector<StressHeat> warm;   // heat study
     float air = 20, cooling = 10;   // degrees C round the part, W/m2K it takes away
     float keep = 50;                // lighter shape: % of the material to keep
-    bool used() const { return kind || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
+    bool used() const { return kind || !more.empty() || join != 0.05f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.

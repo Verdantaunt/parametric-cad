@@ -34,7 +34,7 @@ std::vector<float> innerStress(const GridSolver& s, const std::vector<float>& di
         for (int p = 0; p < 8; p++)
             for (int i = 0; i < 6; i++) {
                 double v = 0;
-                for (int j = 0; j < 24; j++) v += s.brick().gauss[p][i][j] * ue[j];
+                for (int j = 0; j < 24; j++) v += s.brickOf(e).gauss[p][i][j] * ue[j];
                 out[(size_t)e * 48 + p * 6 + i] = (float)(v * g.stiff[e]);
             }
     }
@@ -54,9 +54,9 @@ Modes vibration(const Result& R, int count, Progress p, Cancel c) {
     const Grid& g = solver.grid();
     // each cube gives an eighth of its weight to every corner. t/mm3, so that N, mm and s go together
     Vec mass(solver.size(), 0.0);
-    const double cube = R.density * 1e-9 * g.h * g.h * g.h;
     double whole = 0;
     for (int e = 0; e < g.elements(); e++) {
+        const double cube = R.parts[R.elemPart[e]].density * 1e-9 * g.h * g.h * g.h;
         whole += cube * R.plastic[e];
         for (int a = 0; a < 8; a++)
             for (int d = 0; d < 3; d++) mass[(size_t)g.elemNode[(size_t)e * 8 + a] * 3 + d] += cube * R.plastic[e] / 8;
@@ -219,7 +219,7 @@ Heat heat(const Result& R, const std::vector<Triangle3>& tris, const HeatSetup& 
                 for (int k = 0; k < 3; k++) C[i][j] += b.slope[q][i][k] * b.slope[q][j][k] * vol * 1e-3;  // W/mm K
     // infill carries heat with its share of plastic; the air in it carries a little too
     std::vector<double> flow(g.elements());
-    for (int e = 0; e < g.elements(); e++) flow[e] = s.material.conduct * R.plastic[e] + 0.026 * (1 - R.plastic[e]);
+    for (int e = 0; e < g.elements(); e++) flow[e] = s.of(R.elemPart[e]).conduct * R.plastic[e] + 0.026 * (1 - R.plastic[e]);
 
     Vec f(nn, 0.0), leak(nn, 0.0), T(nn, s.air);
     std::vector<char> fixed(nn, 0), taken(tris.size(), 0);
@@ -247,8 +247,17 @@ Heat heat(const Result& R, const std::vector<Triangle3>& tris, const HeatSetup& 
     if (s.cooling > 0) {
         std::vector<int> open;
         for (int t = 0; t < (int)tris.size(); t++) if (!taken[t]) open.push_back(t);
-        for (const FaceBit& q : faceBits(R, tris, open))
+        for (const FaceBit& q : faceBits(R, tris, open)) {
+            if (R.parts.size() > 1) {  // no air where the next part is
+                const Vector3 out = Vector3Scale(Vector3Subtract(Vector3Add(q.at, Vector3Scale(q.n, R.h * 0.5f)), R.origin), 1 / R.h);
+                const int i = (int)std::floor(out.x), j = (int)std::floor(out.y), k = (int)std::floor(out.z);
+                if (i >= 0 && j >= 0 && k >= 0 && i < R.nx && j < R.ny && k < R.nz) {
+                    const int e = R.cellElem[(size_t)i + (size_t)R.nx * ((size_t)j + (size_t)R.ny * k)];
+                    if (e >= 0 && R.elemPart[e] != R.elemPart[q.elem]) continue;
+                }
+            }
             for (int a = 0; a < 8; a++) leak[g.elemNode[(size_t)q.elem * 8 + a]] += s.cooling * 1e-6 * q.area * shape(a, q.in);
+        }
     } else if (std::find(fixed.begin(), fixed.end(), 1) == fixed.end()) {
         out.error = "The heat has nowhere to go: turn on cooling, or give a face a temperature";
         return out;
@@ -305,15 +314,15 @@ bool addHeatStress(Result& R, const Heat& h, const HeatSetup& s, Progress p, Can
     if (!R.ok || !R.grid || !h.ok) return false;
     const GridSolver solver(*R.grid);
     const Grid& g = solver.grid();
-    const Brick& b = solver.brick();
     const double vol = g.h * g.h * g.h / 8;
     std::vector<double> press(g.elements());  // the stress it would take to stop a cube from growing
     Vec f(solver.size(), 0.0), given, u, ku(solver.size());
-    const double all = b.D[0][0] + 2 * b.D[0][1];
     for (int e = 0; e < g.elements(); e++) {
+        const Brick& b = solver.brickOf(e);
+        const double all = b.D[0][0] + 2 * b.D[0][1];
         double t = 0;
         for (int a = 0; a < 8; a++) t += h.temp[g.elemNode[(size_t)e * 8 + a]] / 8.0;
-        press[e] = all * s.material.grow * 1e-6 * (t - s.start);
+        press[e] = all * s.of(R.elemPart[e]).grow * 1e-6 * (t - s.start);
         for (int q = 0; q < 8; q++)
             for (int a = 0; a < 8; a++)
                 for (int d = 0; d < 3; d++) f[(size_t)g.elemNode[(size_t)e * 8 + a] * 3 + d] += press[e] * g.stiff[e] * b.slope[q][a][d] * vol;
@@ -322,25 +331,13 @@ bool addHeatStress(Result& R, const Heat& h, const HeatSetup& s, Progress p, Can
     solver.project(f);
     if (!solver.solve(f, u, 1e-6, R.iterations, c, [&](float v) { set(p, v); })) return false;
     Result::Unit unit;
-    unit.disp.assign(u.begin(), u.end());
     unit.force.assign(given.begin(), given.end());
-    std::vector<double> sum((size_t)g.nodes * 6, 0.0);
-    std::vector<int> cubes(g.nodes, 0);
-    for (int e = 0; e < g.elements(); e++) {
-        double ue[24];
-        for (int i = 0; i < 24; i++) ue[i] = u[(size_t)g.elemNode[(size_t)e * 8 + i / 3] * 3 + i % 3];
-        for (int a = 0; a < 8; a++) {
-            const int n = g.elemNode[(size_t)e * 8 + a];
-            cubes[n]++;
-            for (int i = 0; i < 6; i++) {
-                double v = i < 3 ? -press[e] : 0;
-                for (int j = 0; j < 24; j++) v += b.corner[a][i][j] * ue[j];
-                sum[(size_t)n * 6 + i] += v;
-            }
-        }
-    }
-    unit.stress.resize(sum.size());
-    for (size_t q = 0; q < sum.size(); q++) unit.stress[q] = (float)(sum[q] / cubes[q / 6]);
+    Vec pushed((size_t)R.nodeAt.size() * 3, 0.0);  // what the heat pushes with, on each part's own corners
+    for (int e = 0; e < g.elements(); e++)
+        for (int q = 0; q < 8; q++)
+            for (int a = 0; a < 8; a++)
+                for (int d = 0; d < 3; d++) pushed[(size_t)R.elemNode[(size_t)e * 8 + a] * 3 + d] += press[e] * g.stiff[e] * solver.brickOf(e).slope[q][a][d] * vol;
+    fillUnit(R, solver, u, pushed, press, unit);
     // what the supports push back with; which support a corner belongs to is not kept, so all of it goes on the first
     unit.react.assign(R.units.empty() ? 1 : R.units[0].react.size(), {0, 0, 0});
     R.units.push_back(std::move(unit));

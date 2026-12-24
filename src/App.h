@@ -13,6 +13,7 @@
 #include "StressStudy.h"
 #include "ThreeMfExport.h"
 #include "OrbitCamera.h"
+#include <algorithm>
 #include <optional>
 #include "raylib.h"
 #include "Ui.h"
@@ -915,7 +916,7 @@ private:
     // What is held and what pushes is m_doc.stress; this is the panel and the answer.
     struct StressJob;                        // the solve running in the background
     bool            m_stressOpen = false;
-    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load, 3 a point to read, 4 a warm face
+    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load, 3 a point to read, 4 a warm face, 5 which bodies are tested
     int             m_stressItem = 0;        // ... number this one; one past the end = a new one
     int             m_stressNewKind = 0;     // the kind of that new load
     int             m_stressView = 1;        // 0 setup, 1 stress, 2 safety factor, 3 movement, 4 between the layers, 5 temperature, 6 the lighter shape
@@ -948,6 +949,15 @@ private:
     void            stressClick();
     void            stressPick(int which, int item, int kind = 0);
     bool            stressBody(size_t& first, size_t& end) const;
+    study::Bodies   stressBodies() const;    // every body that is tested
+    bool            stressTests(int body) const;
+    void            stressToggleBody(StressStudy& st, int body) const;  // into the study, or out of it
+    std::vector<int> m_stressIds;            // the body that each part of the result is
+    const fea::PartAnswer* stressPartOf(int body) const;
+    int             stressPartNumber(int body) const {  // in the result; -1 = not in it. body -1: the first
+        const auto it = body < 0 ? m_stressIds.begin() : std::find(m_stressIds.begin(), m_stressIds.end(), body);
+        return it == m_stressIds.end() ? -1 : (int)(it - m_stressIds.begin());
+    }
     void            stressFindFaces();
     void            runStress(bool wait = false);
     struct StressTrustJob;                   // the same study with smaller cubes, in the background
@@ -966,7 +976,7 @@ private:
     void            lighterToBody();
     bool            stressSolved() const { return m_stressResult.ok && !m_stressKey.empty() && m_stressResultKey == m_stressKey; }
     bool            stressShown() const { return m_stressOpen && stressSolved() && m_stressView > 0 && (!m_stressPick || m_stressPaper); }
-    bool            stressHidesBody(int id) const { return stressShown() && (m_stressDeform || m_section || m_stressView == 6) && id == m_doc.stress.body; }
+    bool            stressHidesBody(int id) const;
     float           stressBend() const;      // how many times bigger the movement is drawn
     bool            stressSees(Vector3 spot, Vector3 toCamera) const;
     void            stressShowSpot(int spot);

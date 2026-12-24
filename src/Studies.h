@@ -56,11 +56,13 @@ struct HeatSetup {
     float cooling = 10;           // W/m2K: about 10 in still air, 50 with a fan, 0 = none
     float start = 20;             // the temperature the part was made to fit at
     Thermal material{0.13f, 68, 55};
+    std::vector<Thermal> parts;   // one per part when there are several
+    const Thermal& of(int part) const { return part < (int)parts.size() ? parts[part] : material; }
 };
 struct Heat {
     bool ok = false;
     std::string error;
-    std::vector<float> temp;      // per node, degrees C
+    std::vector<float> temp;      // per corner of the grid, degrees C
     float lowest = 0, highest = 0;
     float in = 0, toAir = 0;      // W: what the sources give, and what the air takes away
 };

@@ -78,6 +78,28 @@ A print comes apart between the layers before the plastic itself breaks. It isn'
 
 **Bent shape** shows the bend, much bigger than it is. **Play** moves it. **Cut open** shows the inside. **Read a point** reads the answer where you click.
 
+## Several parts together
+
+![A steel plate, a printed arm and a brace tested as one](images/stress-parts.png)
+
+A bracket screwed to a wall plate, or a printed arm with a steel rod in it, can be tested as one thing.
+
+1. Press **+ Part** at the top of the panel, click the bodies you want, and press **Done**. **All** takes every body you can see.
+2. Give each part its own material in the list.
+3. Read the answer. Every part gets its own safety factor, and the part that gives way first decides the big one.
+
+You can also just click a face on another body when you add a hold or a load. That body then comes along by itself.
+
+**Joined within** decides what hangs together. Parts that are closer than this, 0.05 mm to begin with, are counted as glued. A part that touches nothing is left out, and the panel says how big the gap is. Make the number bigger if your parts have a printing gap, but are glued or screwed in real life.
+
+At the bottom you see what each **joint** has to carry: the whole force through it, and how hard it is pulled apart. Compare that with what your screws or your glue can take. The report has a page about the parts and their joints.
+
+Good to know:
+
+- Joined parts are **glued over the whole contact**. A screw only holds in one spot, so the real thing gives more. Parts that only lean on or slide against each other can't be worked out.
+- Along the edge of a joint between two different materials the stress gets higher the finer the cubes are. Don't trust the very highest number just there.
+- It works for **Stress**, **Vibration**, **Buckling** and **Heat**. **Lighter shape** takes one part at a time.
+
 ## More than stress
 
 Choose in the list at the top of the panel. What is held and what pushes stays the same when you change.
@@ -161,6 +183,6 @@ TPU and other rubber are left out on purpose. They bend far more than this way o
 - Finer cubes are more exact but slower.
 - How many times it lasts is the roughest number of all. Read it as thousands or millions, not as a count.
 - Buckling, vibration and heat are not looked at in the ordinary stress study. Choose them in the list.
-- It doesn't look at knocks and drops, at plastic that slowly sags under a load for months, or at several parts pressed together.
+- It doesn't look at knocks and drops, at plastic that slowly sags under a load for months, or at parts that only lean on or slide against each other.
 
 **Don't use it for anything that can hurt somebody if it breaks.**
