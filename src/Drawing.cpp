@@ -172,8 +172,16 @@ struct Occluders {
         return best;
     }
 
-    // Is something nearer than `depth` at point p?
+    // Is something nearer than `depth` at point p? A point can land right on the joint of two triangles, which is inside
+    // neither of them: then it is covered if everything around it is.
     bool covered(Vector2 p, float depth, float eps) const {
+        if (inside(p, depth, eps)) return true;
+        const float r = (hi.x - lo.x + hi.y - lo.y) * 1e-5f;
+        return inside({p.x + r, p.y + r * 0.4f}, depth, eps) && inside({p.x - r, p.y - r * 0.4f}, depth, eps) &&
+               inside({p.x - r * 0.4f, p.y + r}, depth, eps) && inside({p.x + r * 0.4f, p.y - r}, depth, eps);
+    }
+
+    bool inside(Vector2 p, float depth, float eps) const {
         int cx = (int)((p.x - lo.x) / cw), cy = (int)((p.y - lo.y) / ch);
         if (cx < 0 || cy < 0 || cx >= nx || cy >= ny) return false;
         for (int i : cells[(size_t)cy * nx + cx]) {
@@ -320,6 +328,93 @@ std::vector<std::pair<Vector2, Vector2>> mergeCollinear(const std::vector<std::p
     return out;
 }
 
+// Hidden lines of rounded parts come in bundles: the inside corner of a thin wall is many edges a hair apart, each broken
+// off somewhere. On paper that is one line. Keeps the longest, joins what goes on across a small gap, and drops crumbs
+// that hang in the air.
+std::vector<std::vector<Vector2>> tidyHidden(std::vector<std::vector<Vector2>> lines, const std::vector<std::vector<Vector2>>& visible, float diag) {
+    const float tol = diag * 2.5e-3f;
+    auto length = [](const std::vector<Vector2>& l) {
+        float sum = 0;
+        for (size_t i = 0; i + 1 < l.size(); i++) sum += Vector2Distance(l[i], l[i + 1]);
+        return sum;
+    };
+    auto joinEnds = [&]() {
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t i = 0; i < lines.size() && !more; i++)
+                for (size_t k = i + 1; k < lines.size() && !more; k++)
+                    for (int way = 0; way < 4 && !more; way++) {
+                        std::vector<Vector2>&a = lines[i], &b = lines[k];
+                        const Vector2 pa = way & 1 ? a.front() : a.back(), pb = way & 2 ? b.back() : b.front();
+                        if (std::fabs(pa.x - pb.x) > tol || std::fabs(pa.y - pb.y) > tol) continue;
+                        const Vector2 da = way & 1 ? Vector2Subtract(a[0], a[1]) : Vector2Subtract(a.back(), a[a.size() - 2]);
+                        const Vector2 db = way & 2 ? Vector2Subtract(b[b.size() - 2], b.back()) : Vector2Subtract(b[1], b[0]);
+                        if (Vector2DotProduct(Vector2Normalize(da), Vector2Normalize(db)) < 0.97f) continue;
+                        if (way & 1) std::reverse(a.begin(), a.end());
+                        if (way & 2) std::reverse(b.begin(), b.end());
+                        a.insert(a.end(), b.begin() + (Vector2Equals(a.back(), b.front()) ? 1 : 0), b.end());
+                        lines.erase(lines.begin() + k);
+                        more = true;
+                    }
+        }
+    };
+    if (lines.size() > 1500) return lines;  // a picture made of hidden lines: nobody sees one from the other anyway
+    joinEnds();
+
+    struct Kept { Vector2 a, b, dir; };
+    std::vector<Kept> kept;
+    std::sort(lines.begin(), lines.end(), [&](const auto& a, const auto& b) { return length(a) > length(b); });
+    std::vector<std::vector<Vector2>> out;
+    for (const auto& l : lines) {
+        std::vector<Vector2> run;
+        const size_t before = kept.size();
+        auto flush = [&]() {
+            if (run.size() > 1) {
+                for (size_t i = 0; i + 1 < run.size(); i++) kept.push_back({run[i], run[i + 1], Vector2Normalize(Vector2Subtract(run[i + 1], run[i]))});
+                out.push_back(run);
+            }
+            run.clear();
+        };
+        for (size_t i = 0; i + 1 < l.size(); i++) {
+            const Vector2 dir = Vector2Normalize(Vector2Subtract(l[i + 1], l[i]));
+            const int n = std::clamp((int)std::ceil(Vector2Distance(l[i], l[i + 1]) / (tol * 2)), 1, 200);
+            for (int k = 0; k < n; k++) {
+                const Vector2 p = Vector2Lerp(l[i], l[i + 1], (k + 0.5f) / n);
+                bool there = false;
+                for (size_t q = 0; q < before && !there; q++)
+                    there = std::fabs(Vector2DotProduct(kept[q].dir, dir)) > 0.97f && segPointDist(p, kept[q].a, kept[q].b) < tol;
+                if (there) { flush(); continue; }
+                if (run.empty()) run.push_back(Vector2Lerp(l[i], l[i + 1], (float)k / n));
+                const Vector2 to = k + 1 == n ? l[i + 1] : Vector2Lerp(l[i], l[i + 1], (k + 1.0f) / n);
+                if (k > 0 && run.size() > 1) run.back() = to;
+                else run.push_back(to);
+            }
+        }
+        flush();
+    }
+    lines.swap(out);
+    joinEnds();
+
+    out.clear();
+    for (size_t i = 0; i < lines.size(); i++) {
+        const auto& l = lines[i];
+        if (length(l) < diag * 0.03f && Vector2Distance(l.front(), l.back()) > tol) {
+            auto touches = [&](Vector2 p) {
+                for (const auto& v : visible)
+                    for (size_t k = 0; k + 1 < v.size(); k++) if (segPointDist(p, v[k], v[k + 1]) < tol) return true;
+                for (size_t o = 0; o < lines.size(); o++) {
+                    if (o == i) continue;
+                    for (size_t k = 0; k + 1 < lines[o].size(); k++) if (segPointDist(p, lines[o][k], lines[o][k + 1]) < tol) return true;
+                }
+                return false;
+            };
+            if (!touches(l.front()) || !touches(l.back())) continue;
+        }
+        out.push_back(l);
+    }
+    return out;
+}
+
 }  // namespace
 
 ViewGeom projectView(const std::vector<Triangle3>& tris, int view) {
@@ -462,7 +557,7 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
     float eps = std::max(size * 2e-4f, 1e-3f);
 
     // The edges a drawing shows: creases, outlines (silhouettes) and open borders.
-    struct Edge3 { Vector3 a, b; bool outline = false; };
+    struct Edge3 { Vector3 a, b; bool outline = false; int va = -1, vb = -1; };
     std::vector<Edge3> shown;
     const float creaseCos = std::cos(25 * DEG2RAD);
     auto onCut = [&](Vector3 p) { return !cut.empty() && std::fabs(Vector3DotProduct(p, dir) - cutAt) < 2e-3f; };
@@ -493,6 +588,7 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
     std::vector<uint64_t> keys;
     keys.reserve(edges.size());
     for (const auto& [key, e] : edges) keys.push_back(key);
+    std::vector<EdgeInfo> sharp;
     for (const uint64_t key : keys) {
         const EdgeInfo e = edges[key];
         bool show = false;
@@ -505,7 +601,30 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
             else if (Vector3DotProduct(n0, n1) < creaseCos) show = true;
             else if ((facing[t0] < 0) != (facing[t1] < 0)) show = true;  // outline of a curved face
         }
-        if (show) shown.push_back({verts[e.a], verts[e.b]});
+        if (show) sharp.push_back(e);
+    }
+    // A short stretch with nothing at either end is no edge: a rounded face that happens to bend a little more just there
+    {
+        std::unordered_map<int, std::vector<int>> at;
+        for (int i = 0; i < (int)sharp.size(); i++) { at[sharp[i].a].push_back(i); at[sharp[i].b].push_back(i); }
+        std::vector<char> done(sharp.size(), 0);
+        for (int i = 0; i < (int)sharp.size(); i++) {
+            if (done[i]) continue;
+            std::vector<int> group = {i};
+            done[i] = 1;
+            float length = 0;
+            bool loose = false;
+            for (size_t g0 = 0; g0 < group.size(); g0++) {
+                const EdgeInfo& e = sharp[group[g0]];
+                length += Vector3Distance(verts[e.a], verts[e.b]);
+                for (int end : {e.a, e.b}) {
+                    if (at[end].size() < 2) loose = true;
+                    for (int o : at[end]) if (!done[o]) { done[o] = 1; group.push_back(o); }
+                }
+            }
+            if (loose && length < size * 0.03f) continue;
+            for (int k : group) shown.push_back({verts[sharp[k].a], verts[sharp[k].b], false, sharp[k].a, sharp[k].b});
+        }
     }
 
     Vector2 lo{1e30f, 1e30f}, hi{-1e30f, -1e30f};
@@ -568,7 +687,7 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
 
     // Split every edge into pieces you see and pieces behind the part.
     std::vector<std::pair<Vector2, Vector2>> vis, hid;
-    struct Proj { Vector2 a, b; float visibleFrac; };
+    struct Proj { Vector2 a, b; float visibleFrac; int va, vb; };
     std::vector<Proj> projected;
     const float joinTol = std::max(diag * 1e-5f, 1e-4f);
     Weld weld{joinTol, {}};
@@ -599,7 +718,7 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
                 runVis = vk;
             }
         }
-        projected.push_back({wa, wb, (float)seen / n});
+        projected.push_back({wa, wb, (float)seen / n, e.va, e.vb});
     }
 
     // A hidden line exactly behind a line you see is not drawn.
@@ -647,17 +766,22 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
     }
 
     g.visible = chain(mergeCollinear(vis, joinTol * 10), joinTol);
-    g.hidden = chain(mergeCollinear(hid, joinTol * 10), joinTol);
+    g.hidden = tidyHidden(chain(mergeCollinear(hid, joinTol * 10), joinTol), g.visible, diag);
 
     // Circles: closed loops of edges whose points are all the same distance from their middle.
     {
         auto key = [&](Vector2 p) { return std::make_pair((int64_t)std::llround(p.x / joinTol), (int64_t)std::llround(p.y / joinTol)); };
-        // edges that land on top of each other (a hole's top and bottom rim seen from above) count once
+        // edges that land on top of each other (a hole's top and bottom rim seen from above) count once, also when
+        // they are a hair apart after a pattern or a joint has turned the part
+        Weld rough{joinTol * 5, {}};
         std::vector<std::pair<Vector2, Vector2>> all;
         {
             std::set<std::pair<std::pair<int64_t, int64_t>, std::pair<int64_t, int64_t>>> seenSeg;
-            for (const Proj& p : projected) {
+            for (Proj& p : projected) {
+                p.a = rough(p.a);
+                p.b = rough(p.b);
                 auto ka = key(p.a), kb = key(p.b);
+                if (ka == kb) continue;
                 if (seenSeg.insert({std::min(ka, kb), std::max(ka, kb)}).second) all.push_back({p.a, p.b});
             }
         }
@@ -672,7 +796,46 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
         }
         for (size_t i = 0; i < all.size(); i++)
             if (degree[key(all[i].first)] == 2 && degree[key(all[i].second)] == 2) simple.push_back(all[i]);
-        for (const auto& loop : chain(simple, joinTol)) {
+        std::vector<std::vector<Vector2>> loops = chain(simple, joinTol);
+        // Once more in space: a hole's rim is whole there also when another line happens to cross it on the paper
+        {
+            struct Node {
+                std::pair<int64_t, int64_t> at;
+                int64_t deep;
+                bool operator<(const Node& o) const { return std::tie(at, deep) < std::tie(o.at, o.deep); }
+                bool operator==(const Node& o) const { return at == o.at && deep == o.deep; }
+            };
+            auto node = [&](Vector2 p, int v) { return Node{key(p), (int64_t)std::llround(Vector3DotProduct(verts[v], dir) * 20 + 0.27f)}; };
+            struct Side { Vector2 a, b; Node na, nb; bool used = false; };
+            std::vector<Side> sides;
+            std::map<Node, std::vector<int>> at;
+            for (const Proj& p : projected) {
+                if (p.va < 0) continue;
+                const Side s{p.a, p.b, node(p.a, p.va), node(p.b, p.vb)};
+                if (s.na == s.nb) continue;
+                at[s.na].push_back((int)sides.size());
+                at[s.nb].push_back((int)sides.size());
+                sides.push_back(s);
+            }
+            for (Side& first : sides) {
+                if (first.used) continue;
+                first.used = true;
+                std::vector<Vector2> loop = {first.a, first.b};
+                Node end = first.nb;
+                while (!(end == first.na)) {
+                    const std::vector<int>& here = at[end];
+                    if (here.size() != 2) break;
+                    Side& o = sides[sides[here[0]].used ? here[1] : here[0]];
+                    if (o.used) break;
+                    o.used = true;
+                    const bool turned = o.nb == end;
+                    end = turned ? o.na : o.nb;
+                    loop.push_back(turned ? o.a : o.b);
+                }
+                if (end == first.na) loops.push_back(loop);
+            }
+        }
+        for (const auto& loop : loops) {
             if (loop.size() < 13 || Vector2Distance(loop.front(), loop.back()) > joinTol * 4) continue;
             Vector2 c{0, 0};
             int n = (int)loop.size() - 1;
@@ -1462,6 +1625,9 @@ std::vector<PartItem> partItems(const Document& doc, const std::vector<BodyShape
         out[k].bodies.push_back(b.body);
     }
     for (PartItem& it : out) {
+        const size_t colon = it.name.rfind(':');  // "plate:1" is one of the plates; the list counts them
+        if (colon != std::string::npos && colon > 0 && colon + 1 < it.name.size() && it.name.find_first_not_of("0123456789", colon + 1) == std::string::npos)
+            it.name.erase(colon);
         for (int b : it.bodies) {
             auto t = doc.drawing.partMaterials.find(b);
             if (it.material.empty() && t != doc.drawing.partMaterials.end()) it.material = t->second;
@@ -1628,18 +1794,22 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
     Rectangle area = {l.frame.x + 6, l.frame.y + 6, l.frame.width - 12, l.frame.height - 12 - l.titleBlock.height};
     // The flat views decide the scale; the isometric view gets the corner that is left (smaller if it must).
     float colFT = std::max(f.x, t.x), rowFS = std::max(f.y, s.y);
-    auto fitIn = [&](Rectangle a) {
-        return std::min((a.width - 2 * gap - gapX) / std::max(colFT + s.x, 1e-3f), (a.height - 3 * gap) / std::max(rowFS + t.y, 1e-3f));
+    auto fitIn = [&](Rectangle a, float edge = 22) {
+        return std::min((a.width - 2 * edge - gapX) / std::max(colFT + s.x, 1e-3f), (a.height - 2 * edge - gap) / std::max(rowFS + t.y, 1e-3f));
     };
+    float atLeast = 0;
     if (l.partsCount) {  // the views go above the parts list, or beside it: whichever leaves them bigger
         Rectangle above = area, beside = area;
         above.height -= l.parts.height;
         beside.width -= l.parts.width;
+        const float alone = fitIn(area);
         area = fitIn(above) >= fitIn(beside) ? above : beside;
+        // Rather a narrower edge round the views than a whole step down in scale, just because the list was put on
+        atLeast = std::min(alone, fitIn(area, 11));
         area.height = std::max(area.height, 3 * gap + 10);
         area.width = std::max(area.width, 3 * gap + 10);
     }
-    float scale = fitScale(std::max(fitIn(area), 1e-4f));
+    float scale = fitScale(std::max({fitIn(area), atLeast, 1e-4f}));
     if (!l.shown[Front] && !l.shown[Top] && !l.shown[Side] && !sheet.views.empty()) {  // views put on by hand: about a third of the sheet each
         Vector2 a = whole(Top), b = whole(Side);
         scale = fitScale(std::max(std::min(l.paper.x * 0.36f / std::max({f.x, a.x, b.x, 1e-3f}), l.paper.y * 0.36f / std::max({f.y, a.y, b.y, 1e-3f})), 1e-4f));
@@ -2563,8 +2733,23 @@ void dashes(const std::vector<Vector2>& pts, int style, const std::function<void
         return;
     }
     static const float hidden[] = {3, 1.5f}, centre[] = {10, 1.5f, 1.2f, 1.5f};
-    const float* pat = style == 1 ? hidden : centre;
-    int np = style == 1 ? 2 : 4;
+    const int np = style == 1 ? 2 : 4;
+    float pat[4] = {0, 0, 0, 0}, whole = 0, total = 0;
+    for (int i = 0; i < np; i++) whole += pat[i] = (style == 1 ? hidden : centre)[i];
+    for (size_t i = 0; i + 1 < pts.size(); i++) total += Vector2Distance(pts[i], pts[i + 1]);
+    if (total < 1e-6f) return;
+    // Stretched to fit: a line starts and ends with a dash (so centre lines cross in the middle), a small circle still
+    // looks round, and a long one has no odd dash where it closes.
+    const bool loop = pts.size() > 3 && Vector2Distance(pts.front(), pts.back()) < 1e-3f;
+    const float last = loop ? 0 : pat[0];
+    float times = std::round((total - last) / whole);
+    if (loop) times = std::max(times, 6.0f);
+    else if (style == 1 && total > 2) times = std::max(times, 1.0f);
+    if (times < 1) {  // too short for a pattern
+        for (size_t i = 0; i + 1 < pts.size(); i++) out(pts[i], pts[i + 1]);
+        return;
+    }
+    for (float& d : pat) d *= total / (times * whole + last);
     int k = 0;
     float left = pat[0];
     for (size_t i = 0; i + 1 < pts.size(); i++) {
@@ -2577,7 +2762,7 @@ void dashes(const std::vector<Vector2>& pts, int style, const std::function<void
             if (k % 2 == 0) out(Vector2Add(a, Vector2Scale(u, pos)), Vector2Add(a, Vector2Scale(u, pos + run)));
             pos += run;
             left -= run;
-            if (left <= 1e-6f) { k = (k + 1) % np; left = pat[k]; }
+            if (left <= 1e-5f) { k = (k + 1) % np; left = pat[k]; }
         }
     }
 }
@@ -3065,9 +3250,12 @@ public:
         if (pts.size() < 2) return;
         colour(c, false);
         out << pt(width) << " w ";
-        if (style == 1) out << "[" << pt(3) << " " << pt(1.5f) << "] 0 d ";
-        else if (style == 2) out << "[" << pt(10) << " " << pt(1.5f) << " " << pt(1.2f) << " " << pt(1.5f) << "] 0 d ";
-        else out << "[] 0 d ";
+        out << "[] 0 d ";
+        if (style != 0) {  // the same dashes as on the screen: PDF's own pattern makes a small circle a "C"
+            dashes(pts, style, [&](Vector2 p, Vector2 q) { out << X(p.x) << " " << Y(p.y) << " m " << X(q.x) << " " << Y(q.y) << " l "; });
+            out << "S\n";
+            return;
+        }
         out << X(pts[0].x) << " " << Y(pts[0].y) << " m";
         for (size_t i = 1; i < pts.size(); i++) out << " " << X(pts[i].x) << " " << Y(pts[i].y) << " l";
         out << " S\n";

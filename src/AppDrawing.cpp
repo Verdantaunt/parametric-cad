@@ -1578,7 +1578,9 @@ void App::drawDrawingSheet() {
         const float w = p1.x - p0.x, h = p1.y - p0.y;
         for (float t = 0; t < 1; t += 1 / std::max(1.0f, w / 8)) for (float y : {p0.y, p1.y}) DrawLineEx({p0.x + t * w, y}, {std::min(p0.x + t * w + 5, p1.x), y}, 1, c);
         for (float t = 0; t < 1; t += 1 / std::max(1.0f, h / 8)) for (float x : {p0.x, p1.x}) DrawLineEx({x, p0.y + t * h}, {x, std::min(p0.y + t * h + 5, p1.y)}, 1, c);
-        if (named) text(dwg::slotName(m_doc.drawing, v), p0.x + 3, p0.y - 18, 14, col::accent);
+        const int extra = v - dwg::FirstExtra;  // sections and details have their own name above them
+        const bool below = extra >= 0 && extra < (int)m_doc.drawing.views.size() && m_doc.drawing.views[extra].kind < 2;
+        if (named) text(dwg::slotName(m_doc.drawing, v), p0.x + 3, below ? p1.y + 4 : p0.y - 18, 14, col::accent);
     };
     if (m_dwgHover.kind == P::View && m_dwgDrag.kind == P::None && m_screenshot.empty()) viewBox(m_dwgHover.index, col::accent, true);
     if (m_dwgSel.kind == P::View) viewBox(m_dwgSel.index, col::accent, false);

@@ -3539,8 +3539,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (it->second.cut) {
                 bool lands = f.type != FeatureType::Pattern || copies.NumTri() > 20000;  // (then it takes too long to look)
                 if (!lands) {
-                    const manifold::Box added = (copies - it->second.solid).BoundingBox();
-                    for (const auto& [id, b] : bodies) lands = lands || (!b.IsEmpty() && b.BoundingBox().DoesOverlap(added));
+                    for (const Manifold& copy : (copies - it->second.solid).Decompose())
+                        for (const auto& [id, b] : bodies) lands = lands || (!b.IsEmpty() && b.BoundingBox().DoesOverlap(copy.BoundingBox()));
                 }
                 cutFrom(f, copies);
                 if (!lands && r.errors[i].empty()) warn(i, f.circular || f.alongPath ? "The copies land outside the part" : "The copies land outside the part. Try Flip direction, or another spacing");

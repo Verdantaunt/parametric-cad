@@ -615,6 +615,43 @@ void checkByHand() {
     }
 }
 
+// A plate with four copied holes under another plate: every hole keeps its centre mark, small dashed circles stay round, and
+// one line is drawn once. A cut face knows its body, and copies that miss the part say so.
+void checkViews() {
+    Maker m;
+    m.box(90, 90, 4);
+    const int hole = m.extrude(m.sketch(0, {{-29, -29, 4.5f, 0}}), 4, true);
+    Feature f;
+    f.sourceId = hole; f.count = 2; f.spacing = 58; f.direction = 0; f.count2 = 2; f.spacing2 = 58; f.direction2 = 1;
+    const int copies = m.add(f, FeatureType::Pattern);
+    m.extrude(m.sketch(20, {{0, 0, 90, 90}}), 5, false, 2);
+    BuildResult r = m.build();
+    dwg::Model view;
+    dwg::buildViews(view, r, {}, false);
+    int marks = 0;
+    for (const dwg::Circle& c : view.views[dwg::Top].circles) marks += c.hidden && std::fabs(c.r - 2.25f) < 0.02f;
+    int n = 0;
+    std::vector<Vector2> ring;
+    for (int i = 0; i <= 64; i++) ring.push_back({1.1f * std::cos(i * PI / 32), 1.1f * std::sin(i * PI / 32)});
+    ring.back() = ring.front();
+    Vector2 end{1e9f, 0};
+    dwg::dashes(ring, 1, [&](Vector2 a, Vector2 b) { n += Vector2Distance(end, a) > 1e-4f; end = b; });
+    report(marks == 4 && n >= 5 && n <= 7, "drawing-hidden-holes", std::to_string(marks) + " of 4 holes, " + std::to_string(n) + " dashes round a small one");
+
+    double cut[2] = {0, 0};
+    for (int b = 0; b < 2; b++) {
+        const std::vector<Vector3> t = cutFace(r, b + 1, {1, 0, 0}, 0).tris;
+        for (size_t k = 0; k + 2 < t.size(); k += 3)  // every triangle is there from both sides
+            cut[b] += Vector3Length(Vector3CrossProduct(Vector3Subtract(t[k + 1], t[k]), Vector3Subtract(t[k + 2], t[k]))) / 4;
+    }
+    report(std::fabs(cut[0] - 360) < 0.1 && std::fabs(cut[1] - 450) < 0.1, "section-cut-faces", std::to_string(cut[0]) + " and " + std::to_string(cut[1]) + " mm2 (want 360 and 450)");
+
+    const bool quiet = !r.warned.count(copies);
+    m.at(copies).spacing = m.at(copies).spacing2 = -58;
+    r = m.build();
+    report(quiet && r.warned.count(copies), "pattern-misses", quiet ? "copies outside the part are told" : "a warning for copies that land");
+}
+
 // Which faces a tangent chain takes: the walls and the roundings between them, not the top.
 void checkChain() {
     Maker m;
@@ -744,6 +781,7 @@ int checkFaces() {
     checkExtent();
     checkByHand();
     checkChain();
+    checkViews();
     checkShell();
     checkRound();
     return s_failures;
