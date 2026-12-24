@@ -45,6 +45,17 @@ std::string App::sketchOn(const Feature& sk) const {
 void App::startConstruct(ConKind k) {
     // a plane or axis that is selected is the first thing it is made from
     int from = m_mode == Mode::Model ? m_selectedFeature : -1;
+    // ... or the faces and straight edges that are picked
+    std::vector<std::pair<ConRef, EdgeRef>> picked;
+    for (const PartPick& p : takePicks(true, true)) {
+        if (m_edgeBuild.bodyPose.count(p.body) || p.edges.size() > 1 || (p.edges.empty() && !p.flat)) continue;
+        ConRef ref;
+        ref.kind = p.edges.empty() ? ConRef::Face : ConRef::Edge;
+        ref.body = p.body;
+        EdgeRef e = p.edges.empty() ? faceRef(p) : p.edges[0];
+        if (p.edges.empty()) e.b = e.a;
+        picked.push_back({ref, e});
+    }
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_mode == Mode::Sketch) finishSketch();
     enterModel();
@@ -64,6 +75,13 @@ void App::startConstruct(ConKind k) {
             f.conRefs[0].kind = ConRef::Feature;
             f.conRefs[0].id   = from;
         }
+    for (const auto& [ref, e] : picked)
+        for (int i = 0; i < (int)f.conRefs.size(); i++)
+            if (f.conRefs[i].kind == ConRef::None && (con::slotFits(k, i) & (ref.kind == ConRef::Face ? con::FitPlane : con::FitLine))) {
+                f.conRefs[i] = ref;
+                f.edges[i]   = e;
+                break;
+            }
     addFeature(f);
     openConstruct(f.id);
     rebuild();

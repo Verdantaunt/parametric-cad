@@ -59,7 +59,7 @@ void App::checkPicks() {
     if (m_picks.empty()) return;
     const bool rebuilt = m_picksBuilt != m_buildCount, other = m_selBodies != m_picksBodies || m_selectedFeature >= 0;
     if (!rebuilt && !other) return;
-    if (!other) m_selBodies.clear();  // (only selected because of the face)
+    if (m_selBodies == m_picksBodies) m_selBodies.clear();  // (only selected because of the face)
     dropPicks();
 }
 

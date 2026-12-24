@@ -232,6 +232,7 @@ void App::openContextMenu() {
         item(5084, Icon::Fillet, edges ? "Fillet" : "Fillet the edges around", "F", own);
         item(5085, Icon::Chamfer, edges ? "Chamfer" : "Chamfer the edges around", "", own);
         if (faces) item(5071, Icon::DeleteFace, "Delete " + these, "Del", own);
+        if (flatPick()) item(5066, Icon::ConOffset, "Offset plane from this face");
         if (flatPick()) item(5087, Icon::LookAt, "Look at this face");
         item(5086, Icon::Select, comp ? "Select the whole component" : "Select the whole body", "Double-click");
         item(5056, Icon::Move, "Move/Copy", "M");

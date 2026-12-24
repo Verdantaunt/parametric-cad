@@ -5095,7 +5095,11 @@ void App::frame() {
                     }
                     if (b >= 0 && !(m_selBodies.count(b) && m_picks.empty())) {  // (a whole body that is selected stays so)
                         PartPick p;
-                        if (pickUnderMouse(p)) {
+                        const Component* comp = m_doc.componentOf(b);
+                        if (comp && comp->inserted) {  // its shape can't be changed here: the menu is about the whole of it
+                            dropPicks();
+                            selectPart(b, false);
+                        } else if (pickUnderMouse(p)) {
                             onEdge = !p.edges.empty();
                             if (!pickedAlready(p)) pick(p, false);
                         } else if (!m_selBodies.count(b)) selectPart(b, false);
