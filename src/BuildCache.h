@@ -15,12 +15,14 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 struct BuildResult;
+struct SolidPlan;
 
 struct SolidMark {
     uint64_t                                 number = 0;  // no two marks in a run of the program have the same
@@ -28,6 +30,7 @@ struct SolidMark {
     std::optional<manifold::Manifold>        done;        // the solid, once it is worked out
     std::shared_ptr<const BuildResult>       shown;       // its triangles and edges for the screen, once they were asked for
     std::shared_ptr<const std::vector<int>>  faces;       // the face that each of those triangles is on (BuildResult::triFace), once that was asked for
+    std::shared_ptr<const SolidPlan>         plan;        // until it is worked out: how
     std::shared_ptr<const void>              keep;        // big data that the key only points at
     uint64_t                                 used = 0;    // the last build that asked for it
 };
@@ -43,10 +46,7 @@ struct BodySolid {
     operator const manifold::Manifold&() const { return m; }
 
     // Work it out now, or take what is there. Manifold puts work off, and does what was put off in one go.
-    void settle() {
-        if (mark->done) m = *mark->done;
-        else { m.IsEmpty(); mark->done = m; }
-    }
+    void settle();
     bool empty() { settle(); return m.IsEmpty(); }
 
     static std::shared_ptr<SolidMark> fresh();
@@ -76,21 +76,37 @@ private:
     std::string m_text;
 };
 
+// The marks of a cache. Copies of a cache share it: what a mark says is so everywhere.
+struct SolidStore {
+    std::mutex lock;
+    std::unordered_map<std::string, std::shared_ptr<SolidMark>> marks;
+    uint64_t build = 0;
+};
+
+// A body that is a solid with steps in a row added to it and cut out of it. On a detailed body those are put together in groups
+// that are kept: when one of the steps changes, only the groups with that one in it are made again.
+struct SolidPlan {
+    BodySolid                 base;
+    std::vector<BodySolid>    adds, cuts;
+    std::weak_ptr<SolidStore> store;
+
+    bool               worthIt() const;  // small ones are quicker in one go
+    manifold::Manifold work() const;
+};
+
 class BuildCache {
 public:
     // A body after a step: `lazy` is what it is made of. If the same was done before, it is that one.
-    BodySolid make(const SolidKey& key, manifold::Manifold lazy, const std::vector<const BodySolid*>& from);
+    BodySolid make(const SolidKey& key, manifold::Manifold lazy, const std::vector<const BodySolid*>& from, const SolidPlan* plan = nullptr);
     // `count` solids that a step works with, worked out. `work` makes them if they aren't there; when it returns fewer
     // (something is wrong), nothing is kept and that is what comes back.
     std::vector<BodySolid> tools(const SolidKey& key, size_t count, const std::vector<const BodySolid*>& from,
                                  const std::function<std::vector<manifold::Manifold>()>& work, std::shared_ptr<const void> keep = nullptr);
-    void nextBuild() { m_build++; }
+    void nextBuild() { m_store->build++; }
     // Lets go of what no build in memory uses, the oldest first, down to a number of triangles.
     void tidy(size_t triangles = 600000);
-    void clear() { m_marks.clear(); }
-    size_t size() const { return m_marks.size(); }
+    void clear() { m_store = std::make_shared<SolidStore>(); }
 
 private:
-    std::unordered_map<std::string, std::shared_ptr<SolidMark>> m_marks;
-    uint64_t m_build = 0;
+    std::shared_ptr<SolidStore> m_store = std::make_shared<SolidStore>();
 };

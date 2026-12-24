@@ -2363,6 +2363,7 @@ struct BuildStage {  // everything the features before one place in the timeline
     // on the body joins that solid, so bosses and holes that take turns still make one union and one cut.
     struct Cuts { Manifold solid, tools; std::vector<manifold::Box> boxes; };
     std::map<int, Cuts>     cuts;
+    std::map<int, SolidPlan> plans;  // the same as `cuts`, step by step, also for a body that nothing was cut from
     std::map<int, BodySolid> bodies;  // body number -> its solid
     std::map<int, int> jointParent;  // body -> the body it is jointed onto (it rides along when that one moves)
     refs::Tracker::State makers;     // which feature made which face
@@ -2561,6 +2562,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         return it == bodies.end() || it->second.empty();
     };
     auto& cuts = stage.cuts;
+    auto& plans = stage.plans;
+    auto settled = [&] { cuts.clear(); plans.clear(); };  // the bodies are worked out now: carry on from there
     // (`by` is the step that does it: a face of the body knows whose it is)
     auto cutBody = [&](int id, const BodySolid& m, int by) {
         BuildStage::Cuts& c = cuts[id];
@@ -2568,7 +2571,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (c.boxes.empty()) c.solid = b;
         c.tools = c.tools + m.m;
         c.boxes.push_back(m.m.BoundingBox());
-        b = cache.make(SolidKey("cut").add(b).add(m).add(by), c.solid - c.tools, {&b, &m});
+        SolidPlan& plan = plans.insert({id, {b, {}, {}, {}}}).first->second;
+        plan.cuts.push_back(m);
+        b = cache.make(SolidKey("cut").add(b).add(m).add(by), c.solid - c.tools, {&b, &m}, &plan);
     };
     auto addTo = [&](int id, const BodySolid& tool, int by) {
         const Manifold& m = tool;
@@ -2582,12 +2587,17 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             for (const manifold::Box& b : c->second.boxes) clear = clear && !b.DoesOverlap(box);
             if (clear) {
                 c->second.solid = c->second.solid + m;
-                b = cache.make(key, c->second.solid - c->second.tools, {&b, &tool});
+                SolidPlan& plan = plans.at(id);
+                plan.adds.push_back(tool);
+                b = cache.make(key, c->second.solid - c->second.tools, {&b, &tool}, &plan);
                 return;
             }
             cuts.erase(c);
+            plans.erase(id);
         }
-        b = cache.make(key, b.m + m, {&b, &tool});
+        SolidPlan& plan = plans.insert({id, {b, {}, {}, {}}}).first->second;
+        plan.adds.push_back(tool);
+        b = cache.make(key, b.m + m, {&b, &tool}, &plan);
     };
     // Cut material out of the feature's body, or out of every body (body 0).
     auto cutFrom = [&](const Feature& f, const BodySolid& m) {
@@ -2609,7 +2619,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         settleBodies();
         for (auto& [id, b] : bodies)
             if (id != except && !b.empty()) list.push_back({id, &b.m});
-        cuts.clear();  // the bodies are worked out now: carry on from there
+        settled();
         return list;
     };
     // The step was built with what it had left: yellow in the timeline, not red.
@@ -2926,7 +2936,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (memory && (i == change || i % apart == 0 || i + 3 > count) && !run.stages.count(i)) keepStage(i);
         if (memory && i == change && i > 0) {  // most likely changed again soon: have the bodies before it ready
             settleBodies();
-            cuts.clear();
+            settled();
             keepStage(i);
         }
         const Feature& f = doc.features[i];
@@ -2935,7 +2945,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         case FeatureType::Sketch: case FeatureType::Extrude: case FeatureType::Revolve: case FeatureType::Loft: case FeatureType::Sweep:
         case FeatureType::Hole: case FeatureType::Coil: case FeatureType::Rib: case FeatureType::Import: case FeatureType::Construct: break;
         case FeatureType::Pattern: case FeatureType::Mirror: if (f.sourceId != 0) break; [[fallthrough]];
-        default: cuts.clear();  // it works on the body itself, or moves it
+        default: settled();  // it works on the body itself, or moves it
         }
         if (f.type == FeatureType::Construct) {
             refs::Tracker::Bodies on;
