@@ -557,12 +557,13 @@ const std::vector<PartMesh>& App::beforeParts() const {
             auto [a, b] = m_edgeBuild.bodyTris[i];
             m_beforeParts.emplace_back();
             uploadPart(m_beforeParts.back(), std::vector<Triangle3>(m_edgeBuild.tris.begin() + a, m_edgeBuild.tris.begin() + b), m_shader);
+            uploadEdgesOf(m_beforeParts.back(), m_edgeBuild, m_edgeBuild.bodyIds[i]);
         }
     return m_beforeParts;
 }
 
 void App::dropBefore() {
-    for (PartMesh& p : m_beforeParts) if (p.loaded) UnloadModel(p.model);
+    for (PartMesh& p : m_beforeParts) dropPart(p);
     m_beforeParts.clear();
 }
 

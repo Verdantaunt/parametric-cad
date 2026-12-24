@@ -1052,48 +1052,25 @@ void App::drawPart() const {
         rlEnableBackfaceCulling();
         rlEnableDepthTest();
     }
-    auto nudge = [&](Vector3 p) { return m_orbit.nearer(p, 0.002f); };
-    const LinePen pen(m_orbit.camera(), std::max(1.1f, ui::scale()));
-    auto hidden = [&](Vector3 p) { return sectionOn() && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
-    if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }  // see every edge, front and back
-    std::map<int, Matrix> moved;  // where each body is drawn now
-    const bool moves = m_motionPlaying || m_studyOpen || m_explodeOn || m_partDrag.live;
-    if (moves) for (int id : m_build.bodyIds) moved[id] = motionMatrix(id);
-    if (m_showEdges || m_xray)
-        for (size_t k = 0; k < shown.edges.size(); k++) {
-            const auto& e = shown.edges[k];
-            if (k < shown.edgeBody.size() && m_hiddenBodies.count(shown.edgeBody[k])) continue;
-            Vector3 a = e.first, b = e.second;
-            if (moves && k < shown.edgeBody.size()) {
-                const Matrix& mm = moved[shown.edgeBody[k]];
-                a = Vector3Transform(a, mm);
-                b = Vector3Transform(b, mm);
-            }
-            if (hidden(a) && hidden(b)) continue;
-            if (hidden(a) || hidden(b)) {  // trim the edge where it crosses the cut
-                float da = a.x * pl.x + a.y * pl.y + a.z * pl.z - pl.w, db = b.x * pl.x + b.y * pl.y + b.z * pl.z - pl.w;
-                Vector3 m = Vector3Lerp(a, b, da / (da - db));
-                if (hidden(a)) a = m; else b = m;
-            }
-            pen.line(nudge(a), nudge(b), m_xray ? Fade(kEdgeColor, 0.9f) : kEdgeColor);
-        }
-    if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthTest(); }
+    const float thin = std::max(1.1f, ui::scale());
+    rlDrawRenderBatchActive();
+    if (m_xray) rlDisableDepthTest();  // see every edge, front and back
+    if (m_showEdges || m_xray) {
+        m_edgeLines.look(m_orbit, thin, 0.002f, on ? &pl : nullptr);
+        for (size_t i = 0; i < parts.size() && i < shown.bodyIds.size(); i++)
+            if (!m_hiddenBodies.count(shown.bodyIds[i])) m_edgeLines.draw(parts[i].edges, motionMatrix(shown.bodyIds[i]), m_xray ? Fade(kEdgeColor, 0.9f) : kEdgeColor);
+    }
+    if (m_xray) rlEnableDepthTest();
     // Selected bodies: their edges in bright blue, thick, and seen through the part a little
     if (m_mode == Mode::Model && !m_selBodies.empty() && m_picks.empty()) {
-        rlDrawRenderBatchActive();
-        const LinePen thick(m_orbit.camera(), 3.0f * std::max(1.0f, ui::scale()));
         for (int pass = 0; pass < 2; pass++) {
-            if (pass == 1) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }
-            for (size_t k = 0; k < m_build.edges.size() && k < m_build.edgeBody.size(); k++) {
-                int body = m_build.edgeBody[k];
-                if (!m_selBodies.count(body) || m_hiddenBodies.count(body)) continue;
-                const Matrix mm = moves ? moved[body] : MatrixIdentity();
-                Vector3 a = Vector3Transform(m_build.edges[k].first, mm), b = Vector3Transform(m_build.edges[k].second, mm);
-                if (hidden(a) && hidden(b)) continue;
-                (pass == 0 ? thick : pen).line(nudge(a), nudge(b), pass == 0 ? kSelectEdge : Fade(kSelectEdge, 0.18f));
+            if (pass == 1) rlDisableDepthTest();
+            m_edgeLines.look(m_orbit, pass == 0 ? 3.0f * std::max(1.0f, ui::scale()) : thin, 0.002f, on ? &pl : nullptr);
+            for (size_t i = 0; i < m_parts.size() && i < m_build.bodyIds.size(); i++) {
+                const int body = m_build.bodyIds[i];
+                if (m_selBodies.count(body) && !m_hiddenBodies.count(body)) m_edgeLines.draw(m_parts[i].edges, motionMatrix(body), pass == 0 ? kSelectEdge : Fade(kSelectEdge, 0.18f));
             }
         }
-        rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }
 }

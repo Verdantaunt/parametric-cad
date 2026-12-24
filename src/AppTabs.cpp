@@ -121,7 +121,7 @@ void App::loadTab(int i) {
     enterDrawing(false);
     enterRender(false);
     for (PartMesh& p : m_parts)
-        if (p.loaded) UnloadModel(p.model);
+        dropPart(p);
 
     m_tab = i;
     DocTab& t = m_tabs[i];
@@ -291,7 +291,7 @@ void App::dropTab(int id) {
     dropAutosave(m_tabs[i]);
     if (i != m_tab) {
         for (PartMesh& p : m_tabs[i].parts)
-            if (p.loaded) UnloadModel(p.model);
+            dropPart(p);
         m_tabs.erase(m_tabs.begin() + i);
         if (i < m_tab) m_tab--;
         return;
