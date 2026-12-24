@@ -172,26 +172,29 @@ std::vector<int> Tracker::owners(int body, const MeshGL& mesh) const {
 //   s3.1/4o   line 1 of the 4 lines of shape 3, facing its right-hand side (i: the left-hand side)
 //   s3.r2/4   the rounded corner at point 2
 //   s3        a curve (circle, ellipse, spline...): the whole outline is one face
-static std::string sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) {
-    std::string best;
-    float bestD = 1e30f;
-    auto segDist = [](Vector2 q, Vector2 a, Vector2 b) {
-        Vector2 ab = Vector2Subtract(b, a);
-        float t = Clamp(Vector2DotProduct(Vector2Subtract(q, a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-12f), 0, 1);
-        return Vector2Distance(q, Vector2Add(a, Vector2Scale(ab, t)));
+// The lines that a sketch's shapes are made of, each with the name of the side that comes out of it. Kept while the model is
+// built: a sketch doesn't change any more once something is made from it.
+struct Outline {
+    enum Kind { Curve, Line, Corner };
+    struct Run {
+        Kind    kind;
+        int     shape, k;       // which line or corner of which shape
+        int     count;          // of so many
+        Vector2 a, b, dir;
+        float   need;           // Line: how well a side has to face it
     };
+    std::vector<Run> runs;
+    explicit Outline(const Feature& sketch);
+};
+
+Outline::Outline(const Feature& sketch) {
     for (const Shape& s : sketch.shapes) {
         if (s.construction || s.type == ShapeType::Text) continue;
-        float bias = s.id == shapeId ? 0.0f : 1e-3f;  // two shapes in one place: the feature's own
-        auto take = [&](float d, const std::string& role) {
-            if (d + bias < bestD) { bestD = d + bias; best = role; }
-        };
-        const std::string id = "s" + std::to_string(s.id);
         bool lines = s.type == ShapeType::Rect || (s.type == ShapeType::Polyline && !s.spline && s.pts.size() <= 300);
         if (!lines) {
             for (const Polygon2& loop : shapeLoops(s, sketch.shapes)) {
                 size_t segs = shapeClosed(s) ? loop.size() : loop.size() - (loop.empty() ? 0 : 1);
-                for (size_t k = 0; k < segs; k++) take(segDist(p, loop[k], loop[(k + 1) % loop.size()]), id);
+                for (size_t k = 0; k < segs; k++) runs.push_back({Curve, s.id, 0, 0, loop[k], loop[(k + 1) % loop.size()], {0, 0}, 0});
             }
             continue;
         }
@@ -203,24 +206,39 @@ static std::string sideRole(const Feature& sketch, int shapeId, Vector2 p, Vecto
         }
         bool closed = shapeClosed(s);
         int count = (int)(closed ? pts.size() : pts.size() - (pts.empty() ? 0 : 1));
-        const std::string of = "/" + std::to_string(count);
         for (int k = 0; k < count; k++) {
             Vector2 a = pts[k], b = pts[(k + 1) % pts.size()];
             float bulge = s.type == ShapeType::Polyline && k < (int)s.bulges.size() ? s.bulges[k] : 0;
             Polygon2 run = {a};
             if (bulge != 0) for (Vector2 q : arcPoints(a, b, bulge)) run.push_back(q);
             else run.push_back(b);
-            for (size_t j = 0; j + 1 < run.size(); j++) {
-                Vector2 d = Vector2Normalize(Vector2Subtract(run[j + 1], run[j]));
-                float facing = n.x * d.y - n.y * d.x;  // 1 = faces the line's right-hand side
-                if (std::fabs(facing) < (bulge != 0 ? 0.95f : 0.995f)) continue;
-                take(segDist(p, run[j], run[j + 1]), id + "." + std::to_string(k) + of + (facing > 0 ? "o" : "i"));
-            }
+            for (size_t j = 0; j + 1 < run.size(); j++)
+                runs.push_back({Line, s.id, k, count, run[j], run[j + 1], Vector2Normalize(Vector2Subtract(run[j + 1], run[j])), bulge != 0 ? 0.95f : 0.995f});
         }
         // walls that turn between two lines: a rounded corner, or the end of a thin wall
-        for (size_t k = 0; k < pts.size(); k++) take(Vector2Distance(p, pts[k]) + 0.02f, id + ".r" + std::to_string(k) + of);
+        for (size_t k = 0; k < pts.size(); k++) runs.push_back({Corner, s.id, (int)k, count, pts[k], pts[k], {0, 0}, 0});
     }
-    return best;
+}
+
+std::string Tracker::sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) const {
+    std::shared_ptr<const Outline>& kept = m_outlines[sketch.id];
+    if (!kept) kept = std::make_shared<const Outline>(sketch);
+    const Outline::Run* best = nullptr;
+    float bestD = 1e30f;
+    for (const Outline::Run& r : kept->runs) {
+        if (r.kind == Outline::Line && std::fabs(n.x * r.dir.y - n.y * r.dir.x) < r.need) continue;
+        const Vector2 ab = Vector2Subtract(r.b, r.a);
+        const float t = Clamp(Vector2DotProduct(Vector2Subtract(p, r.a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-12f), 0, 1);
+        float d = Vector2Distance(p, Vector2Add(r.a, Vector2Scale(ab, t)));
+        if (r.kind == Outline::Corner) d += 0.02f;
+        if (r.shape != shapeId) d += 1e-3f;  // two shapes in one place: the feature's own
+        if (d < bestD) { bestD = d; best = &r; }
+    }
+    if (!best) return "";
+    const std::string id = "s" + std::to_string(best->shape), of = std::to_string(best->k) + "/" + std::to_string(best->count);
+    if (best->kind == Outline::Curve) return id;
+    if (best->kind == Outline::Corner) return id + ".r" + of;
+    return id + "." + of + (n.x * best->dir.y - n.y * best->dir.x > 0 ? "o" : "i");  // 1 = faces the line's right-hand side
 }
 
 std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
@@ -815,6 +833,7 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         }
 
     std::set<int> taken;  // pieces already in `found`
+    std::map<std::vector<std::pair<FaceName, FaceName>>, std::set<int>> matched[2];
     for (const EdgeRef& pick : picks) {
         EdgeRef e = pick;
         bool whole = false;
@@ -826,8 +845,10 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             e.alone = false;
             for (int k : sf.chain(here, nullptr)) e.alone = e.alone || !picked.count(k);
         }
-        auto matching = [&](bool loose) {
-            std::set<int> s;
+        auto matching = [&](bool loose) -> const std::set<int>& {
+            auto [at, fresh] = matched[loose].insert({e.names, {}});  // (the pieces of one round edge all have the same names)
+            std::set<int>& s = at->second;
+            if (!fresh) return s;
             for (int k = 0; k < (int)names.size(); k++)
                 for (const auto& [f1, f2] : e.names) {
                     auto fits = [&, &f1 = f1, &f2 = f2](const FaceName& a, const FaceName& b) {

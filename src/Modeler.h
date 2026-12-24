@@ -24,6 +24,9 @@ struct BuildResult {
     std::vector<Vector3>                      vertices; // corner points (for measuring/snapping)
     std::vector<int>                          vertexBody; // the body each of them belongs to
     std::vector<std::string>                  errors;   // one per feature, "" when fine
+    std::map<int, std::string>                warned;   // feature id -> its text in `errors` when that is only a warning: the step was built, with what it had left
+    // Is what `errors` says about feature i (with this id) only a warning?
+    bool warning(size_t i, int id) const { auto w = warned.find(id); return w != warned.end() && i < errors.size() && errors[i] == w->second; }
     std::vector<int>                          bodyIds;  // the bodies that have material, in number order
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
     std::map<int, SketchPlane>                 sketchPlanes; // sketches on faces that moved with their face

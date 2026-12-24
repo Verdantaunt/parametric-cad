@@ -754,6 +754,12 @@ Vector3 turnedBy(Vector3 v, Vector3 turn);
 Vector3 turnMore(Vector3 turn, int axis, float deg);
 // Which sketch goes with this feature when it is deleted: made for it, hidden, and nothing else uses it (-1 = none).
 int ownSketch(const Document& doc, const Feature& f);
+// Take a step out of the timeline, with what can't be without it: its own sketch, or what was made from a sketch.
+void deleteStep(Document& doc, int id);
+// Is the later step made from the earlier one (its sketch, a face or edge it makes, a plane, the step it copies)?
+bool builtFrom(const Feature& late, const Feature& early);
+// Put a step at another place in the timeline, with its own sketch. "" when done, otherwise why it can't go there.
+std::string moveStep(Document& doc, int id, int to);
 constexpr int kScrewCount = 11;
 extern const char* const kScrewNames[kScrewCount];
 void applyHolePreset(Feature& f, int screw, int kind);

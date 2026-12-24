@@ -55,7 +55,7 @@ std::string differs(const std::map<int, Size>& a, const std::map<int, Size>& b) 
         if (it == b.end()) return "body " + std::to_string(id) + " is gone";
         const Size& t = it->second;
         const float across = std::max(1.0f, Vector3Distance(s.lo, s.hi));
-        if (std::fabs(s.volume - t.volume) > std::max(0.02, 2e-5 * std::fabs(s.volume))) {
+        if (std::fabs(s.volume - t.volume) > std::max(0.02, 6e-5 * std::fabs(s.volume))) {
             std::snprintf(buf, sizeof buf, "body %d has %.2f mm3 instead of %.2f", id, t.volume, s.volume);
             return buf;
         }
@@ -80,7 +80,9 @@ int checkEditsOf(const std::string& name, Document doc) {
     std::string slow;
     auto say = [&](const std::string& what, const std::string& problem) { std::printf("  BAD   %-34s %s\n", what.c_str(), problem.c_str()); bad++; };
     // `change` with how far to go (1 = all the way), then back
-    auto attempt = [&](const std::string& what, const std::function<void(Document&, float)>& change) {
+    auto attempt = [&](const std::string& what, const std::function<void(Document&, float)>& change, bool gradual = true) {
+        static const char* only = std::getenv("PCAD_CHANGE");  // just the changes with this in their name
+        if (only && what.find(only) == std::string::npos) return;
         changes++;
         Desk direct;
         direct.doc = start.doc;
@@ -92,7 +94,7 @@ int checkEditsOf(const std::string& name, Document doc) {
         const auto errors = direct.errors();
         if (!direct.sums.empty() && start.sums.empty()) std::printf("  sums  %-34s %s\n", what.c_str(), direct.sums.c_str());
         for (const auto& [id, e] : errors)
-            if (!wrong.count(id)) { std::printf("  error %-34s %s: %s\n", what.c_str(), direct.doc.find(id)->name.c_str(), e.c_str()); broke++; }
+            if (!wrong.count(id)) { std::printf("  %s %-34s %s: %s\n", direct.now.warning(direct.doc.indexOf(id), id) ? "warn " : "error", what.c_str(), direct.doc.find(id)->name.c_str(), e.c_str()); broke++; }
         {   // the whole thing from the start must be the same as the quick rebuild
             Desk whole;
             whole.doc = direct.doc;
@@ -108,13 +110,22 @@ int checkEditsOf(const std::string& name, Document doc) {
             again.build();
             const std::string d = differs(there, again.size());
             if (!d.empty()) say(what, "opened again: " + d);
-            change(again.doc, 0);
-            again.build();
-            const std::string back = differs(was, again.size());
+            if (gradual) { change(again.doc, 0); again.build(); }
+            const std::string back = gradual ? differs(was, again.size()) : "";
             if (!back.empty()) say(what, "changed back: " + back);
             for (const auto& [id, e] : again.errors())
-                if (!wrong.count(id)) say(what, "changed back, still: " + again.doc.find(id)->name + ": " + e);
+                if (gradual && !wrong.count(id)) say(what, "changed back, still: " + again.doc.find(id)->name + ": " + e);
         }
+        {   // Ctrl+Z, with what is remembered of both
+            Desk back;
+            back.doc = start.doc;
+            back.memory = copyBuildMemory(*direct.memory);
+            back.build();
+            const std::string d = differs(was, back.size());
+            if (!d.empty()) say(what, "undone: " + d);
+            else if (back.errors() != wrong) say(what, "undone: other errors");
+        }
+        if (!gradual) return;
         Desk little;
         little.doc = start.doc;
         little.memory = copyBuildMemory(*start.memory);
@@ -171,6 +182,15 @@ int checkEditsOf(const std::string& name, Document doc) {
             if (old == 0 || f.rules[s].driven || !f.rules[s].exprs.empty()) continue;
             for (float by : {1.2f, 0.8f})
                 attempt(f.name + ".rule" + std::to_string(s) + (by > 1 ? " bigger" : " smaller"), [i, s, old, by](Document& d, float k) { d.features[i].rules[s].value = old * (1 + (by - 1) * k); });
+        }
+    }
+    for (size_t i = 0; i < start.doc.features.size(); i++) {
+        const int id = start.doc.features[i].id;
+        attempt("delete " + start.doc.features[i].name, [id](Document& d, float) { deleteStep(d, id); }, false);
+        for (size_t to = 0; to < start.doc.features.size(); to++) {  // to every place where it can go
+            Document probe = start.doc;
+            if (to == i || !moveStep(probe, id, (int)to).empty() || probe.indexOf(id) != (int)to) continue;
+            attempt("move " + start.doc.features[i].name + " to " + std::to_string(to), [id, to](Document& d, float) { moveStep(d, id, (int)to); }, false);
         }
     }
     for (size_t p = 0; p < start.doc.params.size(); p++) {

@@ -109,11 +109,13 @@ private:
     const Piece* piece(int body, uint32_t mark, const manifold::mat3x4& pose) const;
     const Piece* pieceOf(int body, const FaceName& name) const;  // the piece that a face with this name is on
     std::string  role(const Piece& p, manifold::vec3 at, manifold::vec3 normal) const;
+    std::string  sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) const;
 
     const Document&                   m_doc;
     std::map<int, std::vector<Piece>> m_bodies;
     mutable std::map<int, std::unique_ptr<Surface>> m_surfaces;
     std::map<uint32_t, First>         m_first;  // where each original was first used
+    mutable std::map<int, std::shared_ptr<const struct Outline>> m_outlines;  // by sketch
 };
 
 // Which triangle speaks for each one when it comes to which way the part faces there. A sliver's own normal is mostly rounding

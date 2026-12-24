@@ -2819,28 +2819,9 @@ void App::deleteFeature(int id) {
     const std::set<int> failed = failedSteps();
     const std::string name = m_doc.features[idx].name;
     beginChange();
-    bool isSketch = m_doc.features[idx].type == FeatureType::Sketch;
     Document next = m_doc;
-    if (const Component* c = next.component(id); c && c->inserted) {  // with its joints, names and colours
-        deleteComponent(next, id);
-        idx = -1;
-    } else {
-        const int own = ownSketch(next, next.features[idx]), from = next.features[idx].type == FeatureType::Sketch ? -1 : next.features[idx].sketchId;
-        next.features.erase(next.features.begin() + idx);
-        // the sketch it was made from shows again when nothing else uses it: otherwise there is nothing left to see
-        if (Feature* sk = next.find(from); sk && from != own && std::none_of(next.features.begin(), next.features.end(), [&](const Feature& o) { return o.sketchId == from || o.sketchId2 == from; })) sk->hidden = false;
-        if (int at = next.indexOf(own); own >= 0 && at >= 0) next.features.erase(next.features.begin() + at);
-    }
-    if (isSketch) {
-        // Features built from this sketch can't exist without it.
-        for (size_t i = 0; i < next.features.size();)
-            if (next.features[i].sketchId == id || next.features[i].sketchId2 == id) next.features.erase(next.features.begin() + i);
-            else {
-                auto& lm = next.features[i].loftMore;  // a loft just loses that one shape
-                lm.erase(std::remove_if(lm.begin(), lm.end(), [id](const std::pair<int, int>& p) { return p.first == id; }), lm.end());
-                i++;
-            }
-    }
+    if (const Component* c = next.component(id); c && c->inserted) deleteComponent(next, id);  // with its joints, names and colours
+    else deleteStep(next, id);
     showVersion(std::move(next));
     m_selectedFeature = -1;
     enterModel();

@@ -1326,6 +1326,70 @@ int ownSketch(const Document& doc, const Feature& f) {
     return sk->id;
 }
 
+void deleteStep(Document& doc, int id) {
+    const int idx = doc.indexOf(id);
+    if (idx < 0) return;
+    const bool isSketch = doc.features[idx].type == FeatureType::Sketch;
+    const int own = ownSketch(doc, doc.features[idx]), from = isSketch ? -1 : doc.features[idx].sketchId;
+    doc.features.erase(doc.features.begin() + idx);
+    // the sketch it was made from shows again when nothing else uses it: otherwise there is nothing left to see
+    if (Feature* sk = doc.find(from); sk && from != own && std::none_of(doc.features.begin(), doc.features.end(), [&](const Feature& o) { return o.sketchId == from || o.sketchId2 == from; })) sk->hidden = false;
+    if (int at = doc.indexOf(own); own >= 0 && at >= 0) doc.features.erase(doc.features.begin() + at);
+    if (!isSketch) return;
+    // Features built from this sketch can't exist without it.
+    for (size_t i = 0; i < doc.features.size();)
+        if (doc.features[i].sketchId == id || doc.features[i].sketchId2 == id) doc.features.erase(doc.features.begin() + i);
+        else {
+            auto& lm = doc.features[i].loftMore;  // a loft just loses that one shape
+            lm.erase(std::remove_if(lm.begin(), lm.end(), [id](const std::pair<int, int>& p) { return p.first == id; }), lm.end());
+            i++;
+        }
+}
+
+bool builtFrom(const Feature& late, const Feature& early) {
+    const int id = early.id;
+    auto named = [&](const std::vector<EdgeRef>& picks) {
+        for (const EdgeRef& e : picks)
+            for (const auto& [f1, f2] : e.names)
+                if (f1.feature == id || f2.feature == id || f1.source == id || f2.source == id) return true;
+        return false;
+    };
+    if (late.sketchId == id || late.sketchId2 == id || late.attachFeature == id || late.conId == id || late.conId2 == id) return true;
+    if (std::any_of(late.loftMore.begin(), late.loftMore.end(), [&](const std::pair<int, int>& p) { return p.first == id; })) return true;
+    if (std::any_of(late.conRefs.begin(), late.conRefs.end(), [&](const ConRef& r) { return (r.id == id && r.kind != ConRef::Origin && r.kind != ConRef::None); })) return true;
+    // (for these, sourceId is a step; for others it is a body)
+    if ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror || late.type == FeatureType::Flange || late.type == FeatureType::Bend) && late.sourceId == id) return true;
+    if (named(late.edges)) return true;
+    for (const auto& [shape, pick] : late.holeRound) if (named({pick})) return true;
+    for (const Shape& s : late.shapes) if (named(s.link)) return true;
+    return false;
+}
+
+std::string moveStep(Document& doc, int id, int to) {
+    const int from = doc.indexOf(id);
+    if (from < 0 || to < 0 || to >= (int)doc.features.size() || to == from) return "";
+    std::vector<Feature> list = doc.features;
+    const int own = ownSketch(doc, list[from]), ownAt = doc.indexOf(own);
+    const Feature step = list[from];
+    if (own >= 0 && ownAt >= 0 && ownAt < from) {  // goes along, right before it
+        const Feature sketch = list[ownAt];
+        list.erase(list.begin() + from);
+        list.erase(list.begin() + ownAt);
+        const int at = std::clamp(to > from ? to - 1 : to > ownAt ? to - 1 : to, 0, (int)list.size());
+        list.insert(list.begin() + at, step);
+        list.insert(list.begin() + at, sketch);
+    } else {
+        list.erase(list.begin() + from);
+        list.insert(list.begin() + to, step);
+    }
+    for (size_t late = 0; late < list.size(); late++)  // everything still comes after what it is made from
+        for (size_t k = late + 1; k < list.size(); k++)
+            if (builtFrom(list[late], list[k]) && doc.indexOf(list[k].id) < doc.indexOf(list[late].id))
+                return list[late].name + " is made from " + list[k].name + ", so it has to come after it";
+    doc.features = std::move(list);
+    return "";
+}
+
 std::string applyParameters(Document& doc) {
     std::string first;
     // Params can use params listed above them.

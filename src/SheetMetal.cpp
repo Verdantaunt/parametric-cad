@@ -213,7 +213,7 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
             Edge* e = nullptr;
             for (Edge& c : L.edges)
                 if (c.owner == g.edgeOwner && c.seg == g.edgeSeg) e = &c;
-            if (!e) { fail("Its edge is gone: click an edge again"); continue; }
+            if (!e) { fail("The edge of the sheet it sat on is gone. Edit it and click an edge again"); continue; }
             if (e->used) { fail("There is a flange on this edge already"); continue; }
             D2 a = d2(e->a), b = d2(e->b);
             if (len(b - a) < 1e-3) { fail("That edge is too short"); continue; }

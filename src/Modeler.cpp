@@ -230,7 +230,8 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         Polygon2 o;
         std::vector<Polygon2> hs;
         if (!secs[k].first || !regionFor(*secs[k].first, secs[k].second, o, hs)) {
-            error = "One of its shapes is gone or not closed";
+            error = !secs[k].first ? std::string("One of the sketches it goes through is gone. Edit this and pick the shapes again")
+                                   : "Its shape in " + secs[k].first->name + " is gone, or isn't closed any more. Edit this and click another";
             return Manifold();
         }
         if (k > 0 && secs[k].first->id == secs[k - 1].first->id) { error = "Pick each shape from a different sketch"; return Manifold(); }
@@ -477,7 +478,7 @@ static Manifold makeHole(const Feature& f, const Feature& sk, const std::vector<
         const Shape* c = nullptr;
         for (const Shape& s : sk.shapes)
             if (s.id == holeShape(f, k)) c = &s;
-        if (!c) { error = holeCount(f) > 1 ? "The circle of hole " + std::to_string(k + 1) + " is gone" : "Its circle is gone"; return Manifold(); }
+        if (!c) { error = holeCount(f) > 1 ? "The circle of hole " + std::to_string(k + 1) + " is gone from " + sk.name : "Its circle is gone from " + sk.name + ". Edit this and click another"; return Manifold(); }
         if (c->type != ShapeType::Circle) { error = "A hole needs a circle"; return Manifold(); }
         const float dia = f.holeDia > 0 ? f.holeDia : c->diameter;
         auto it = sizes.find(dia);
@@ -547,7 +548,7 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
     const Shape* c = nullptr;
     for (const Shape& s : sk.shapes)
         if (s.id == f.shapeId) c = &s;
-    if (!c) { error = "Its circle is gone"; return Manifold(); }
+    if (!c) { error = "Its circle is gone from " + sk.name + ". Edit this and click another"; return Manifold(); }
     if (c->type != ShapeType::Circle) { error = "A thread needs a circle"; return Manifold(); }
     double r = c->diameter / 2, len = std::fabs(f.distance), pitch = f.pitch;
     if (r < 0.5) { error = "The circle is too small for a thread"; return Manifold(); }
@@ -580,7 +581,7 @@ static Manifold makeRib(const Feature& f, const Feature& sk, const Manifold& par
     const Shape* line = nullptr;
     for (const Shape& s : sk.shapes)
         if (s.id == f.shapeId) line = &s;
-    if (!line) { error = "Its line is gone"; return Manifold(); }
+    if (!line) { error = "Its line is gone from " + sk.name + ". Edit this and click another"; return Manifold(); }
     if (shapeClosed(*line)) { error = "A rib needs an open line (not a closed shape)"; return Manifold(); }
     if (part.IsEmpty()) { error = "Make the part first, then add a rib to it"; return Manifold(); }
     if (f.distance < 0.1f) { error = "The rib must be at least 0.1 mm thick"; return Manifold(); }
@@ -629,7 +630,7 @@ static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error
     const Shape* c = nullptr;
     for (const Shape& s : sk.shapes)
         if (s.id == f.shapeId) c = &s;
-    if (!c) { error = "Its circle is gone"; return Manifold(); }
+    if (!c) { error = "Its circle is gone from " + sk.name + ". Edit this and click another"; return Manifold(); }
     if (c->type != ShapeType::Circle) { error = "A coil needs a circle"; return Manifold(); }
     double R = c->diameter / 2, w = f.coilWire, pitch = f.pitch, turns = f.coilTurns;
     if (w < 0.1) { error = "The wire must be at least 0.1 mm thick"; return Manifold(); }
@@ -689,11 +690,11 @@ static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error
 static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error, float pipeR = 0, float extendEnds = 0) {
     Polygon2 prof;
     std::vector<Polygon2> holes;
-    if (pipeR <= 0 && !regionFor(skP, f.shapeId, prof, holes)) { error = "Its shape is gone or not closed"; return Manifold(); }
+    if (pipeR <= 0 && !regionFor(skP, f.shapeId, prof, holes)) { error = "Its shape in " + skP.name + " is gone, or isn't closed any more. Edit this and click another"; return Manifold(); }
     const Shape* pathShape = nullptr;
     for (const Shape& s : skPath.shapes)
         if (s.id == f.shapeId2) pathShape = &s;
-    if (!pathShape) { error = "Its path is gone"; return Manifold(); }
+    if (!pathShape) { error = "Its path is gone from " + skPath.name + ". Edit this and click another"; return Manifold(); }
     bool closedPath = shapeClosed(*pathShape);
     Polygon2 path2 = shapeOutline(*pathShape);
     // Path points in 3D, without repeats
@@ -1179,17 +1180,24 @@ bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vecto
     return f.moreShapes != wasMore || f.shapeId != wasMain;
 }
 
+// Why nothing can be made from shape `id` of a sketch.
+static std::string noShape(const Feature& sketch, int id, const std::string& what) {
+    for (const Shape& s : sketch.shapes)
+        if (s.id == id) return what + " in " + sketch.name + " isn't closed any more. Close it, or edit this and click another";
+    return what + " is gone from " + sketch.name + ". Edit this and click another";
+}
+
 static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error) {
     if (f.moreShapes.empty()) {
         Polygon2 outer;
         std::vector<Polygon2> holes;
         if (featureRegion(sketch, f, outer, holes)) return solidFrom(f, sketch, outer, holes, error);
-        error = "The shape it uses is gone or not closed";
+        error = noShape(sketch, f.shapeId, "The area it was made from");
         return Manifold();
     }
     CrossSection all;
     if (!featureAreas(f, sketch, all)) {
-        error = "One of the shapes it uses is gone or not closed";
+        error = "One of the areas it was made from in " + sketch.name + " is gone, or isn't closed any more. Edit this and click the areas again";
         return Manifold();
     }
     std::vector<Manifold> pieces;
@@ -2481,6 +2489,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 for (size_t i = 0; i < start; i++) {
                     int id = doc.features[i].id;
                     r.errors[i] = was.errors[i];
+                    if (auto s = was.warned.find(id); s != was.warned.end()) r.warned.insert(*s);
                     if (auto s = from->solids.find(id); s != from->solids.end()) solids.insert(*s);
                     if (auto s = was.sketchPlanes.find(id); s != was.sketchPlanes.end()) { r.sketchPlanes.insert(*s); doc.features[i].plane = s->second; }
                     if (auto s = was.sketches.find(id); s != was.sketches.end()) { r.sketches.insert(*s); doc.features[i].shapes = s->second.shapes; doc.features[i].rules = s->second.rules; }
@@ -2561,6 +2570,47 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         cuts.clear();  // the bodies are worked out now: carry on from there
         return list;
     };
+    // The step was built with what it had left: yellow in the timeline, not red.
+    auto warn = [&](size_t i, const std::string& text) { r.errors[i] = text; r.warned[doc.features[i].id] = text; };
+    // Why body `id` (0 = any at all) has nothing in it for step i to work on. `yet`: what to say when nothing was made so far.
+    auto noBody = [&](size_t i, int id, const std::string& yet) {
+        const std::string name = id ? doc.bodyName(id) : "The part";
+        bool others = false;
+        for (size_t k = 0; k < i; k++) {
+            const Feature& m = doc.features[k];
+            bool makes = false;
+            switch (m.type) {
+            case FeatureType::Extrude: case FeatureType::Revolve: case FeatureType::Loft: case FeatureType::Sweep: case FeatureType::Coil:
+            case FeatureType::Rib: case FeatureType::SheetMetal: case FeatureType::Thicken: makes = !m.cut && (!id || std::max(1, m.body) == id); break;
+            case FeatureType::Import:
+                makes = !m.cut && (!id || std::max(1, m.body) == id);
+                if (!m.parts.empty()) makes = !id || std::any_of(m.parts.begin(), m.parts.end(), [&](const LinkPart& p) { return p.body == id; });
+                break;
+            case FeatureType::Split: makes = id && m.combineOp == 0 && m.sourceId == id; break;
+            case FeatureType::Move: makes = id && m.copyBody == id; break;
+            default: break;
+            }
+            if (!makes) continue;
+            if (m.suppressed) return name + " isn't there: " + m.name + ", which makes it, is switched off. Switch that on again (right-click it in the timeline)";
+            if (!r.errors[k].empty() && !r.warning(k, m.id)) return name + " isn't there, because " + m.name + " has a problem. Fix that first";
+            others = true;
+        }
+        for (size_t k = 0; id && k < i; k++) {
+            const Feature& m = doc.features[k];
+            if (!m.suppressed && m.type == FeatureType::Remove && std::find(m.moveBodies.begin(), m.moveBodies.end(), id) != m.moveBodies.end())
+                return name + " was deleted by " + m.name + ". Edit this and pick another body, or delete " + m.name;
+            if (!m.suppressed && m.type == FeatureType::Combine && m.sourceId == id && !m.keepTool)
+                return name + " was used up by " + m.name + ". Edit this and pick another body, or keep the tool body in " + m.name;
+        }
+        for (const auto& [k, b] : bodies) others = others || (k != id && !blank(k));
+        return others ? name + " isn't there any more. Edit this and pick another body" : yet;
+    };
+    // Why step i can't use sketch `id`.
+    auto noSketch = [&](size_t i, int id, const std::string& what) {
+        const int at = doc.indexOf(id);
+        if (at > (int)i) return doc.features[at].name + ", " + what + ", comes after it in the timeline. Move that to before this";
+        return "The sketch " + what + " was deleted. Ctrl+Z brings it back; otherwise delete this too";
+    };
     // The picked faces of a feature (from the `first` one on) on a body, sorted out on its triangles. Keeps the picks and says
     // what is gone. False when there is nothing left to work on.
     auto pickedFaces = [&](size_t i, int body, size_t first, faces::Mesh& mesh, std::vector<char>& picked) {
@@ -2589,7 +2639,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         r.picks[f.id] = stored;
         if (!lost.empty()) {
             r.lostEdges[f.id] = lost;
-            r.errors[i] = std::to_string(lost.size()) + (lost.size() == 1 ? " face is gone (" : " faces are gone (") + track.reason(lost[0]) + "). Edit this and click the face again";
+            const std::string text = std::to_string(lost.size()) + (lost.size() == 1 ? " face is gone (" : " faces are gone (") + track.reason(lost[0]) + "). Edit this and click the face again";
+            if (take.empty()) r.errors[i] = text;
+            else warn(i, text);
         }
         for (size_t t = 0; t < whole.size() && t < picked.size(); t++) picked[t] = take.count(whole[t]) > 0;
         return !take.empty();
@@ -2640,8 +2692,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             refs::FaceHit hit;
             if (e.names.empty()) track.nameFace(e, e.a, e.n1, all, false);
             if (!track.findFace(e, all, hit)) {
-                error = "The face where it ends is gone (" + track.reason(e) + "). Edit it and click another";
+                const std::string text = "The face where it ends is gone (" + track.reason(e) + "). ";
                 r.lostEdges[f.id] = {e};
+                out.end = Vector3DotProduct(Vector3Subtract(e.a, p.origin), p.n);
+                if (std::fabs(Vector3DotProduct(e.n1, p.n)) < 0.99999f || std::fabs(out.end - out.start) < 1e-3f) { error = text + "Edit it and click another"; return out; }
+                warn(i, text + "It ends where the face last was: edit it and click another");
+                if (f.twoSides) out.start -= (out.end > out.start ? 1.0f : -1.0f) * f.distance2;
                 return out;
             }
             e.a = e.b = hit.centre;
@@ -2810,10 +2866,10 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         r.sketches[sk.id] = {sk.shapes, sk.rules};
         if (!lost.empty()) {
-            if (r.errors[i].empty()) r.errors[i] = "An edge of the part it was drawn on is gone (" + track.reason(lost[0]) + "). What was tied to it stays where it was";
+            if (r.errors[i].empty()) warn(i, "An edge of the part it was drawn on is gone (" + track.reason(lost[0]) + "). What was tied to it stays where it was");
             r.lostEdges[sk.id] = lost;
         } else if (!holds && r.errors[i].empty()) {
-            r.errors[i] = "The part changed so much that the constraints in this sketch can't all be met";
+            warn(i, "The part changed so much that the constraints in this sketch can't all be met");
         }
     };
     auto keepStage = [&](size_t done) {
@@ -2855,7 +2911,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::Sketch) {
             auto place = [&] {  // where it lies
                 if (f.conId >= 0) {  // on a construction plane
-                    if (!noCon.empty()) { r.errors[i] = noCon + ". The sketch stays where it was"; return; }
+                    if (!noCon.empty()) { warn(i, noCon + ". The sketch stays where it was"); return; }
                     Feature& sk = doc.features[i];
                     SketchPlane p = sk.con;
                     tiltPlane(p, sk.planeTilt);
@@ -2910,13 +2966,18 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 refs::FaceHit hit;
                 if (!pick.names.empty()) {
                     if (!track.findFace(pick, allBodies(), hit)) {
-                        r.errors[i] = "The face it was drawn on is gone (" + track.reason(pick) + "). It stays where it was: right-click it and pick a new face";
+                        warn(i, "The face it was drawn on is gone (" + track.reason(pick) + "). It stays where it was: right-click it and pick a new face");
                         r.lostEdges[sk.id] = {pick};
                         return;
                     }
                     if (Vector3DotProduct(hit.normal, n) > 0.99999f) {
                         float shift = hit.offset - Vector3DotProduct(onFace, n);
                         if (std::fabs(shift) >= 1e-5f) { sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(n, shift)); moved(); }
+                    } else if (const std::vector<int> whole = track.wholeFaces(hit.body, bodies[hit.body]); faceBends(bodies[hit.body], whole, whole[hit.tri], hit)) {
+                        // (the flat side of a turned part became a cone: which of its little sides it is on would be chance)
+                        warn(i, "The face it was drawn on isn't flat any more. It stays where it was: right-click it and pick a new face");
+                        r.lostEdges[sk.id] = {pick};
+                        return;
                     } else {  // the face leans another way now: turn the sketch along with it
                         Quaternion q = QuaternionFromVector3ToVector3(n, hit.normal);
                         Vector3 origin = Vector3Add(hit.centre, Vector3RotateByQuaternion(Vector3Subtract(onFace, pick.a), q));
@@ -2947,7 +3008,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         }
                     }
                     if (!found || bestScore >= 1e6f) {  // the face isn't under the sketch any more: leave it
-                        if (f.attachFeature >= 0) r.errors[i] = "The face it was drawn on is gone. It stays where it was: right-click it and pick a new face";
+                        if (f.attachFeature >= 0) warn(i, "The face it was drawn on is gone. It stays where it was: right-click it and pick a new face");
                         return;
                     }
                     float shift = bestOffset - Vector3DotProduct(onFace, n);
@@ -2970,8 +3031,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::Combine) {
             auto t = bodies.find(std::max(1, f.body));
             auto s = bodies.find(f.sourceId);
-            if (t == bodies.end() || t->second.IsEmpty()) { r.errors[i] = "The target body is missing"; continue; }
-            if (s == bodies.end() || s->second.IsEmpty()) { r.errors[i] = "The tool body is missing"; continue; }
+            if (t == bodies.end() || t->second.IsEmpty()) { r.errors[i] = noBody(i, std::max(1, f.body), "The body it changes isn't there"); continue; }
+            if (s == bodies.end() || s->second.IsEmpty()) { r.errors[i] = noBody(i, f.sourceId, "The tool body isn't there"); continue; }
             if (t == s) { r.errors[i] = "Pick two different bodies"; continue; }
             Manifold tool = s->second;
             made.erase(t->first);
@@ -2996,13 +3057,13 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 jointParent.erase(k);
                 bodies.erase(b);
             }
-            if (!any) r.errors[i] = "What it removes is gone already";
+            if (!any) warn(i, "What it deletes is gone already. This step can be deleted");
             continue;
         }
         if (f.type == FeatureType::Joint) {
             if (f.edges.size() < 2) { r.errors[i] = "Click a face of the body to move, then the face it goes onto"; continue; }
             auto b = bodies.find(std::max(1, f.body));
-            if (b == bodies.end() || b->second.IsEmpty()) { r.errors[i] = "The body to move is missing"; continue; }
+            if (b == bodies.end() || b->second.IsEmpty()) { r.errors[i] = noBody(i, std::max(1, f.body), "The body to move isn't there"); continue; }
             if (doc.sameUnit(b->first, f.sourceId)) { r.errors[i] = "Both faces are on the same component"; continue; }
             // Find both faces again where they are now (earlier features may have resized the bodies).
             Feature g = f;
@@ -3012,7 +3073,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             bool known = target != bodies.end() && target != b && !target->second.IsEmpty();
             int gone = -1;
             Vector3 hold[2];  // where it takes hold: the middle of the face, or a hole or corner of it
-            for (int side = 0; side < 2 && gone < 0; side++) {
+            bool held = true;  // is there a last known place for what is gone?
+            for (int side = 0; side < 2 && held; side++) {
                 refs::Tracker::Bodies among;
                 if (side == 0) among = {{b->first, &b->second}};
                 else if (known) among = {{target->first, &target->second}};
@@ -3020,7 +3082,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 EdgeRef& e = g.edges[side];
                 refs::FaceHit hit;
                 if (!e.names.empty()) {
-                    if (!track.findFace(e, among, hit)) { gone = side; break; }
+                    if (!track.findFace(e, among, hit)) {
+                        gone = side;
+                        held = !among.empty() && (side == 0 || known);
+                        if (!held) break;
+                        kept[side] = e;  // where it last was
+                        hold[side] = f.snaps[side].kind ? Vector3Add(e.a, f.snaps[side].off) : e.a;
+                        continue;
+                    }
                     e.a = hit.centre;
                     e.n1 = hit.normal;
                 } else {
@@ -3030,7 +3099,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         Vector3 q = e.a;
                         if (refindFace(*body, q, e.n1) && (!found || Vector3Distance(q, e.a) < Vector3Distance(at, e.a))) { at = q; found = true; }
                     }
-                    if (!found) { gone = side; break; }
+                    if (!found) { gone = side; held = false; break; }
                     e.a = at;
                     track.nameFace(e, at, e.n1, among, false);
                 }
@@ -3048,9 +3117,10 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 }
             }
             if (gone >= 0) {
-                r.errors[i] = std::string(gone ? "The face it sits on" : "The face of the body it moves") + " is gone (" + track.reason(g.edges[gone]) + "). Edit the joint and click the faces again";
+                const std::string text = std::string(gone ? "The face it sits on" : "The face of the body it moves") + " is gone (" + track.reason(g.edges[gone]) + "). ";
                 r.lostEdges[f.id] = {g.edges[gone]};
-                continue;
+                if (!held) { r.errors[i] = text + "Edit the joint and click the faces again"; continue; }
+                warn(i, text + "It holds where the face last was: edit the joint and click the faces again");
             }
             r.picks[f.id] = kept;
             for (int side = 0; side < 2; side++) g.edges[side].a = hold[side];
@@ -3184,7 +3254,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (m.IsEmpty()) continue;
             solids[f.id] = {m, f.cut};
             if (f.cut) {
-                if (f.body == 0 ? !anyBody() : blank(partId)) { r.errors[i] = "Nothing to cut yet"; continue; }
+                if (f.body == 0 ? !anyBody() : blank(partId)) { r.errors[i] = noBody(i, f.body, "Nothing to cut yet"); continue; }
                 cutFrom(f, m);
             } else {
                 addTo(partId, m);
@@ -3221,7 +3291,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (f.type == FeatureType::Mirror && f.mirrorAt && f.conId < 0) {  // find the plane, and put it where a construction plane would be
                 SketchPlane& plane = doc.features[i].con;
                 if (f.mirrorAt == 1) {
-                    if (blank(partId)) { r.errors[i] = "The body to find the middle of is missing"; continue; }
+                    if (blank(partId)) { r.errors[i] = noBody(i, partId, "The body to find the middle of isn't there"); continue; }
                     const manifold::Box box = part.BoundingBox();
                     plane.origin = {(float)(box.min.x + box.max.x) / 2, (float)(box.min.y + box.max.y) / 2, (float)(box.min.z + box.max.z) / 2};
                     plane.n = f.direction == 0 ? Vector3{0, 1, 0} : f.direction == 1 ? Vector3{0, 0, 1} : Vector3{1, 0, 0};
@@ -3232,12 +3302,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     refs::FaceHit hit;
                     if (e.names.empty()) track.nameFace(e, e.a, e.n1, all, false);
                     if (!track.findFace(e, all, hit)) {
-                        r.errors[i] = "The face it mirrors across is gone (" + track.reason(e) + "). Edit it and click another";
+                        warn(i, "The face it mirrors across is gone (" + track.reason(e) + "). It mirrors where the face last was: edit it and click another");
                         r.lostEdges[f.id] = {e};
-                        continue;
+                    } else {
+                        e.a = e.b = hit.centre;
+                        e.n1 = hit.normal;
                     }
-                    e.a = e.b = plane.origin = hit.centre;
-                    e.n1 = plane.n = hit.normal;
+                    plane.origin = e.a;
+                    plane.n = e.n1;
                     r.picks[f.id] = {e};
                 }
             }
@@ -3262,7 +3334,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 else { line.origin = is.a; line.n = con::steady(Vector3Normalize(Vector3Subtract(is.b, is.a))); }
             }
             if (f.sourceId == 0) {  // copy the whole part built so far
-                if (blank(partId)) { r.errors[i] = "Nothing to copy yet"; continue; }
+                if (blank(partId)) { r.errors[i] = noBody(i, partId, "Nothing to copy yet"); continue; }
                 std::string error;
                 Manifold copies = makeAll(part, error);
                 if (!error.empty()) { r.errors[i] = error; continue; }
@@ -3272,7 +3344,16 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 continue;
             }
             auto it = solids.find(f.sourceId);
-            if (it == solids.end()) { r.errors[i] = "The feature it copies is missing or broken"; continue; }
+            if (it == solids.end()) { 
+                const int at = doc.indexOf(f.sourceId);
+                const std::string name = at < 0 ? "" : doc.features[at].name;
+                r.errors[i] = at < 0 ? "The step it copies was deleted. Edit this and pick another"
+                            : at > (int)i ? name + ", which it copies, comes after it in the timeline. Move that to before this"
+                            : doc.features[at].suppressed ? name + ", which it copies, is switched off"
+                            : !r.errors[at].empty() ? name + ", which it copies, has a problem. Fix that first"
+                                                    : name + " made nothing that can be copied. Edit this and pick another step";
+                continue;
+            }
             std::string error;
             Manifold copies = makeAll(it->second.solid, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
@@ -3282,7 +3363,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             continue;
         }
         if (f.type == FeatureType::Split) {
-            if (part.IsEmpty()) { r.errors[i] = "Nothing to split yet"; continue; }
+            if (part.IsEmpty()) { r.errors[i] = noBody(i, partId, "Nothing to split yet"); continue; }
             int ax = std::clamp(f.moveAxis, 0, 2);
             double sgn = f.holeFlip ? -1 : 1;
             vec3 n = {ax == 0 ? sgn : 0, ax == 1 ? sgn : 0, ax == 2 ? sgn : 0};
@@ -3307,7 +3388,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::DeleteFace || f.type == FeatureType::Draft || f.type == FeatureType::Thicken) {
             const bool thicken = f.type == FeatureType::Thicken;
             const int from = thicken ? std::max(1, f.sourceId) : partId;
-            if (blank(from)) { r.errors[i] = "The body it works on is missing"; continue; }
+            if (blank(from)) { r.errors[i] = noBody(i, from, "The body it works on isn't there"); continue; }
             const size_t first = f.type == FeatureType::Draft ? 1 : 0;
             if (f.edges.size() <= first) {
                 r.errors[i] = f.type != FeatureType::Draft ? "Click one or more faces" : f.edges.empty() ? "Click the flat face that stays as it is" : "Now click the faces that should lean";
@@ -3340,7 +3421,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 if (!error.empty()) { r.errors[i] = error; continue; }
                 solids[f.id] = {plate, f.cut};
                 if (f.cut) {
-                    if (f.body == 0 ? !anyBody() : blank(partId)) { r.errors[i] = "Nothing to cut yet"; continue; }
+                    if (f.body == 0 ? !anyBody() : blank(partId)) { r.errors[i] = noBody(i, f.body, "Nothing to cut yet"); continue; }
                     cutFrom(f, plate);
                 } else {
                     addTo(partId, plate);
@@ -3399,7 +3480,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 }
             }
             // Push or pull one flat face: grow a prism out of it (adds) or sink one into it (cuts).
-            if (part.IsEmpty()) { r.errors[i] = "Nothing to push or pull yet"; continue; }
+            if (part.IsEmpty()) { r.errors[i] = noBody(i, partId, "Nothing to push or pull yet"); continue; }
             if (f.edges.empty()) { r.errors[i] = "Click a flat face to push or pull"; continue; }
             EdgeRef pick = f.edges[0];
             Vector3 p = pick.a, n = Vector3Normalize(pick.n1);
@@ -3459,7 +3540,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         if (f.type == FeatureType::LayFlat) {
             // Turn the body so the picked face points straight down, then stand it on the bed where it was.
-            if (part.IsEmpty()) { r.errors[i] = "Nothing to lay flat yet"; continue; }
+            if (part.IsEmpty()) { r.errors[i] = noBody(i, partId, "Nothing to lay flat yet"); continue; }
             if (f.edges.empty()) { r.errors[i] = "Click the face that should lie on the bed"; continue; }
             auto box0 = part.BoundingBox();
             EdgeRef pick = f.edges[0];
@@ -3468,7 +3549,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (pick.names.empty()) track.nameFace(pick, pick.a, pick.n1, mine, false);
             else if (track.findFace(pick, mine, hit)) { pick.a = hit.centre; pick.n1 = hit.normal; }
             else {
-                r.errors[i] = "The face is gone (" + track.reason(pick) + "): edit this and click a face again";
+                warn(i, "The face is gone (" + track.reason(pick) + "). It is turned as it was: edit this and click a face again");
                 r.lostEdges[f.id] = {pick};
             }
             r.picks[f.id] = {pick};
@@ -3486,7 +3567,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             continue;
         }
         if (f.type == FeatureType::Scale) {
-            if (part.IsEmpty()) { r.errors[i] = "Nothing to scale yet"; continue; }
+            if (part.IsEmpty()) { r.errors[i] = noBody(i, partId, "Nothing to scale yet"); continue; }
             if (!(f.scale > 0)) { r.errors[i] = "The scale must be more than 0"; continue; }
             auto box = part.BoundingBox();  // grow from the middle of its bottom, so it stays on the ground
             vec3 c = {(box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2};
@@ -3532,7 +3613,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 }
                 continue;
             }
-            if (blank(partId)) { r.errors[i] = "Nothing to move yet"; continue; }
+            if (blank(partId)) { r.errors[i] = noBody(i, partId, "Nothing to move yet"); continue; }
             Manifold moved = shifted(part);
             if (f.copyBody > 0 && f.copyBody != std::max(1, f.body)) {
                 Manifold& into = bodies[f.copyBody];  // (adding to the map keeps `part` valid)
@@ -3545,7 +3626,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             continue;
         }
         if (f.type == FeatureType::BodyShell) {
-            if (part.IsEmpty()) { r.errors[i] = "Nothing to hollow out yet"; continue; }
+            if (part.IsEmpty()) { r.errors[i] = noBody(i, partId, "Nothing to hollow out yet"); continue; }
             float wall = std::max(0.05f, f.wall);
             int segs = f.id == g_previewShell ? 8 : 16;  // rougher (faster) while its dialog is open
             std::string error;
@@ -3570,12 +3651,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             track.add(std::max(1, f.body), f.id, cut);
             if (!lost.empty()) {
                 r.lostEdges[f.id] = lost;
-                r.errors[i] = std::to_string(lost.size()) + (lost.size() == 1 ? " open face is gone (" : " open faces are gone (") + track.reason(lost[0]) + "). Edit the shell and click the face again";
+                warn(i, std::to_string(lost.size()) + (lost.size() == 1 ? " open face is gone (" : " open faces are gone (") + track.reason(lost[0]) + "). Edit the shell and click the face again");
             }
             continue;
         }
         if (f.type == FeatureType::EdgeFillet) {
-            if (blank(partId)) { r.errors[i] = "Nothing to round yet"; continue; }
+            if (blank(partId)) { r.errors[i] = noBody(i, partId, "Nothing to round yet"); continue; }
             if (f.edges.empty()) { r.errors[i] = "Pick one or more edges"; continue; }
             std::vector<Manifold> cutters, fillers;
             std::string error;
@@ -3590,6 +3671,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                                                  : std::to_string(n) + (n == 1 ? " of its edges is gone (" : " of its edges are gone (")) +
                               track.reason(now.lost[0]) + "). Edit it and click the edge again";
                 if (now.found.empty()) continue;
+                warn(i, r.errors[i]);
             }
             for (const auto& [chain, closed] : edgeChains(now.found)) {
                 bool concave = chain[0].concave;
@@ -3612,8 +3694,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::Flange || f.type == FeatureType::Bend) {
             // built together with its sheet (below), which also reports what is wrong with it
             int sx = doc.indexOf(f.sourceId);
-            if (sx < 0 || sx > (int)i || doc.features[sx].type != FeatureType::SheetMetal) r.errors[i] = "Its sheet is missing";
-            else if (doc.features[sx].suppressed) r.errors[i] = "Its sheet is switched off";
+            if (sx < 0 || sx > (int)i || doc.features[sx].type != FeatureType::SheetMetal) r.errors[i] = "The sheet it is on was deleted, or comes after it in the timeline";
+            else if (doc.features[sx].suppressed) r.errors[i] = doc.features[sx].name + ", the sheet it is on, is switched off";
             continue;
         }
         if (f.type == FeatureType::SheetMetal) {
@@ -3631,7 +3713,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         int si = doc.indexOf(f.sketchId);
         if (si < 0 || si >= (int)i || doc.features[si].type != FeatureType::Sketch) {
-            r.errors[i] = "Its sketch is missing";
+            r.errors[i] = noSketch(i, f.sketchId, "it was made from");
             continue;
         }
         std::string error;
@@ -3639,7 +3721,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::Loft || f.type == FeatureType::Sweep) {
             int si2 = doc.indexOf(f.sketchId2);
             if (si2 < 0 || si2 >= (int)i || doc.features[si2].type != FeatureType::Sketch) {
-                r.errors[i] = "Its second sketch is missing";
+                r.errors[i] = noSketch(i, f.sketchId2, f.type == FeatureType::Loft ? "it goes to" : "with its path");
                 continue;
             }
             if (f.type == FeatureType::Loft) {
@@ -3667,7 +3749,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 Manifold clear;
                 solid = makeThread(f, doc.features[si], clear, error);
                 if (error.empty() && !f.threadInside) {
-                    if (blank(partId)) { r.errors[i] = "Make the rod first (extrude the circle), then thread it"; continue; }
+                    if (blank(partId)) { r.errors[i] = noBody(i, partId, "Make the rod first (extrude the circle), then thread it"); continue; }
                     part = part - clear + solid;
                     track.add(std::max(1, f.body), f.id, clear);
                     track.add(std::max(1, f.body), f.id, solid);
@@ -3698,8 +3780,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     r.foundEdges[f.id] = now;
                     if (!lost.empty()) {
                         r.lostEdges[f.id] = lost;
-                        r.errors[i] = "An edge it is measured from is gone (" + track.reason(lost[0]) + "). Edit it and pick another edge";
-                        continue;
+                        warn(i, "An edge it is measured from is gone (" + track.reason(lost[0]) + "). It stays where it was: edit it and pick another edge");
                     }
                     for (int k = 0; k < holeCount(f) && error.empty(); k++) {
                         const float off[2] = {k ? f.holeMore[k - 1].off1 : f.holeOff1, k ? f.holeMore[k - 1].off2 : f.holeOff2};
@@ -3713,15 +3794,16 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                             Vector3 centre;
                             float radius;
                             if (!track.findEdge(pick, all, is, curve) || !circleIn(curve, {is.a, is.b}, doc.features[si].plane.n, centre, radius)) {
-                                r.lostEdges[f.id] = {pick};
-                                error = "The round edge it is in the middle of is gone (" + track.reason(pick) + "). Edit it and place it again";
-                                break;
+                                r.lostEdges[f.id].push_back(pick);
+                                warn(i, "The round edge it is in the middle of is gone (" + track.reason(pick) + "). It stays where it was: edit it and place it again");
+                                at.push_back(spot);
+                                continue;
                             }
                             r.holeRound[f.id][on->first] = pick;
                             at.push_back(doc.features[si].plane.to2D(centre));
                             continue;
                         }
-                        if (!f.edges.empty()) holeFromEdges(now, off, doc.features[si].plane, spot, error);
+                        if (!f.edges.empty() && lost.empty()) holeFromEdges(now, off, doc.features[si].plane, spot, error);
                         at.push_back(spot);
                     }
                     if (!error.empty()) { r.errors[i] = error; continue; }
@@ -3796,7 +3878,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         bool cut = f.cut || f.type == FeatureType::Hole || f.type == FeatureType::Thread;
         solids[f.id] = {solid, cut};
         if (cut) {
-            if (f.body == 0 ? !anyBody() : blank(partId)) { r.errors[i] = "Nothing to cut yet"; continue; }
+            if (f.body == 0 ? !anyBody() : blank(partId)) { r.errors[i] = noBody(i, f.body, "Nothing to cut yet"); continue; }
             cutFrom(f, solid);
         } else {
             addTo(partId, solid);
