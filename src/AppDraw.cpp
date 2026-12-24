@@ -980,10 +980,8 @@ void App::drawPart() const {
     if (toolOpen() == ToolKind::Move && !m_moveCleared) moving = moveResult(*m_doc.find(m_featureId));
     int on = sectionOn() ? 1 : 0;
     Vector4 pl = sectionPlane();
-    Vector3 cut = {0.86f, 0.52f, 0.25f};
     SetShaderValue(m_shader, m_clipOnLoc, &on, SHADER_UNIFORM_INT);
     SetShaderValue(m_shader, m_clipPlaneLoc, &pl, SHADER_UNIFORM_VEC4);
-    SetShaderValue(m_shader, m_cutColorLoc, &cut, SHADER_UNIFORM_VEC3);
     if (on) { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthMask(); rlDisableBackfaceCulling(); }
     for (size_t i = 0; i < parts.size() && i < shown.bodyIds.size(); i++) {
@@ -1000,9 +998,27 @@ void App::drawPart() const {
         if (m_partDrag.live && std::find(m_partDrag.hits.begin(), m_partDrag.hits.end(), id) != m_partDrag.hits.end()) c = ColorLerp(c, Color{230, 60, 45, 255}, 0.6f);  // what is dragged runs into it
         if (inBrowser(id)) c = ColorLerp(c, WHITE, 0.5f);  // under the mouse in the browser
         if (m_xray) c = Fade(c, 0.22f);
+        Vector3 cut{0, 0, 0};
+        if (on) {  // bodies side by side get their own shade on the cut, so that you see where one ends
+            const float shade[3] = {1.0f, 0.78f, 1.14f};
+            cut = Vector3Scale({0.86f, 0.52f, 0.25f}, shade[i % 3]);
+            SetShaderValue(m_shader, m_cutColorLoc, &cut, SHADER_UNIFORM_VEC3);
+        }
         Model m = parts[i].model;
         m.transform = motionMatrix(id);
         DrawModel(m, {0, 0, 0}, 1.0f, c);
+        if (on && !before) {  // the cut face itself, over what is behind it in the part
+            const Matrix back = MatrixInvert(m.transform);
+            const Vector3 zero = Vector3Transform({0, 0, 0}, back), n = Vector3Subtract(Vector3Transform({pl.x, pl.y, pl.z}, back), zero);
+            const float at = pl.w + Vector3DotProduct(zero, n);
+            CutShown& s = m_cutShown[id];
+            if (s.build != m_buildCount || s.plane.x != n.x || s.plane.y != n.y || s.plane.z != n.z || s.plane.w != at) s = {m_buildCount, {n.x, n.y, n.z, at}, cutFace(m_build, id, n, at)};
+            rlDrawRenderBatchActive();
+            const Color face = ColorFromNormalized({std::min(1.0f, cut.x), std::min(1.0f, cut.y), std::min(1.0f, cut.z), 1});
+            for (size_t k = 0; k + 2 < s.face.tris.size(); k += 3)
+                DrawTriangle3D(Vector3Transform(s.face.tris[k], m.transform), Vector3Transform(s.face.tris[k + 1], m.transform), Vector3Transform(s.face.tris[k + 2], m.transform), face);
+            rlDrawRenderBatchActive();
+        }
     }
     if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthMask(); rlEnableBackfaceCulling(); }
     if (on) { rlDrawRenderBatchActive(); rlEnableBackfaceCulling(); }
@@ -1078,6 +1094,12 @@ void App::drawPart() const {
                 if (hidden(a)) a = m; else b = m;
             }
             pen.line(nudge(a), nudge(b), m_xray ? Fade(kEdgeColor, 0.9f) : kEdgeColor);
+        }
+    if (on && !before && m_showEdges)
+        for (const auto& [id, s] : m_cutShown) {
+            if (s.build != m_buildCount || m_hiddenBodies.count(id) || stressHidesBody(id)) continue;
+            const Matrix mm = motionMatrix(id);
+            for (const auto& [a, b] : s.face.lines) pen.line(nudge(Vector3Transform(a, mm)), nudge(Vector3Transform(b, mm)), kEdgeColor);
         }
     if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthTest(); }
     // Selected bodies: their edges in bright blue, thick, and seen through the part a little

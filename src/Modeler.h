@@ -133,6 +133,12 @@ std::vector<Gap> findGaps(const BuildResult& r, double searchLength = 5.0);
 // The outline where a plane cuts all bodies, in that plane's 2D coordinates.
 // axis 0/1/2 = X/Y/Z (plane at `offset` along it, seen like the Right / Top / Front origin plane).
 std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset);
+// The cut face of one body where the plane dot(n, p) = at goes through it, and the lines round it.
+struct CutFace {
+    std::vector<Vector3>                     tris;  // three corners each, both ways round
+    std::vector<std::pair<Vector3, Vector3>> lines;
+};
+CutFace cutFace(const BuildResult& r, int body, Vector3 n, float at);
 // The part cut by any plane through `point`, for section drawings: what lies on the far side along `dir`, closed
 // where it was cut, and the cut faces themselves in (u, v) coordinates. u, v, dir are unit vectors with
 // dir = v x u (dir points away from the viewer). Bodies in `skip` are left out.

@@ -4256,6 +4256,25 @@ std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset)
     return out;
 }
 
+CutFace cutFace(const BuildResult& r, int body, Vector3 n, float at) {
+    CutFace out;
+    if (!r.solids) return out;
+    const auto it = r.solids->bodies.find(body);
+    if (it == r.solids->bodies.end() || it->second.IsEmpty()) return out;
+    const Vector3 u = Vector3Normalize(Vector3Perpendicular(n)), v = Vector3CrossProduct(n, u);
+    const mat3x4 m(manifold::vec3(u.x, v.x, n.x), manifold::vec3(u.y, v.y, n.y), manifold::vec3(u.z, v.z, n.z), manifold::vec3(0, 0, 0));
+    const manifold::Polygons polys = it->second.Transform(m).Slice(at);
+    std::vector<Vector3> corners;
+    for (const auto& loop : polys) {
+        const size_t first = corners.size();
+        for (auto p : loop) corners.push_back(Vector3Add(Vector3Scale(n, at), Vector3Add(Vector3Scale(u, (float)p.x), Vector3Scale(v, (float)p.y))));
+        for (size_t k = 0; k < loop.size(); k++) out.lines.push_back({corners[first + k], corners[first + (k + 1) % loop.size()]});
+    }
+    for (auto t : manifold::Triangulate(polys))
+        for (int k : {0, 1, 2, 0, 2, 1}) out.tris.push_back(corners[t[k]]);
+    return out;
+}
+
 SectionCut sectionCut(const BuildResult& r, const std::set<int>& skip, Vector3 point, Vector3 u, Vector3 v, Vector3 dir) {
     SectionCut out;
     if (!r.solids) return out;

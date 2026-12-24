@@ -961,6 +961,8 @@ private:
     float           m_scriptJointValue = 0;      // the joint dialog waits for a click on the hinge edge
     bool            m_xray = false;         // see-through part, hidden edges shown
     bool            m_section = false;      // section view: cut the part open on screen (export is untouched)
+    struct CutShown { size_t build = 0; Vector4 plane{0, 0, 0, 0}; CutFace face; };
+    mutable std::map<int, CutShown> m_cutShown;  // the cut face of each body, for the section view
     int             m_sectionAxis = 0;      // 0 X, 1 Y, 2 Z
     bool            m_sectionFlip = false;
     float           m_sectionOffset = 0;
