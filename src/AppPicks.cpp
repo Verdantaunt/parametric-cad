@@ -52,7 +52,6 @@ bool App::facesReady() {
 void App::dropPicks() {
     m_picks.clear();
     m_picksBodies.clear();
-    m_overFace = m_overEdge = -1;
 }
 
 // Something else was selected, or the part was built again: the picks are gone.
