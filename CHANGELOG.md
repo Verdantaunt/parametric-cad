@@ -4,6 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: Z is up everywhere
+
+Z points up in the whole program now, like in Fusion. Before, some tools called up Y and others called it Z.
+
+- **Move, placing an inserted design, Split, Section and dragging parts** use the same X, Y and Z as patterns, construction axes and exported files.
+- **Colours:** X is red, Y is green and Z is blue, on the ground, on the arrows and on the view cube. The cube has the letters too.
+- **The stress study and its report** give places, directions and layers with Z up.
+- **Your old designs open exactly as they were.** Only the names change: what a Move called *Z distance* is now *Y distance* with the other sign, and
+  formulas follow along. A new design can still be opened in an older version.
+
 ## Unreleased: built a mug, a pulley and a duct
 
 Four new parts and an assembly, made with real clicks from the first sketch to the exported drawing. Everything that broke or annoyed on the

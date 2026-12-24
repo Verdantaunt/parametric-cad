@@ -505,7 +505,8 @@ void App::drawPartDrag() const {
             if (d.value <= std::min(j->motionMin, j->motionMax) || d.value >= std::max(j->motionMin, j->motionMax)) s += "   the joint's limit";
         }
     } else {
-        s = "X " + fmt(d.by.x) + "   Y " + fmt(d.by.y) + "   Z " + fmt(d.by.z) + " mm";
+        const Vector3 by = toUser(d.by);
+        s = "X " + fmt(by.x) + "   Y " + fmt(by.y) + "   Z " + fmt(by.z) + " mm";
         if (d.flush) s += "   level with its neighbour";
     }
     std::string hit;

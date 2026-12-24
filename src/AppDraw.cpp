@@ -92,7 +92,10 @@ bool App::numberField(int id, Rectangle r, float& value) {
     // A formula stored for this number (typed earlier, like "width / 2"), if any.
     std::string key;
     std::map<std::string, std::string>* slot = exprSlot(m_doc, m_fieldTarget, key);
-    std::string stored = (slot && slot->count(key)) ? (*slot)[key] : std::string();
+    const std::string kept = (slot && slot->count(key)) ? (*slot)[key] : std::string();
+    const bool flip = shownFlipped(m_doc, m_fieldTarget);  // along user Y: shown with the other sign
+    const std::string stored = flip ? flippedFormula(kept) : kept;
+    if (flip) value = flipped(value);
     bool again = false;  // clicked while it was open already
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
         if (hover) {
@@ -150,7 +153,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
             if (bad) m_fieldBad = "Can't use \"" + m_fieldBuf + "\": " + (err.empty() ? "that number is too big" : err);
             if (ok) {
                 if ((float)v != value) { value = (float)v; changed = true; }
-                if (expr != stored) { m_hasPendingExpr = true; m_pendingExpr = expr; changed = true; }
+                if (const std::string keep = flip ? flippedFormula(expr) : expr; keep != kept) { m_hasPendingExpr = true; m_pendingExpr = keep; changed = true; }
                 if (changed) m_typedFrame = m_frame;
             }
         }
@@ -181,6 +184,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
         int tw = (int)caretX(text, 15);
         DrawLine((int)r.x + 9 + tw, (int)r.y + 5, (int)r.x + 9 + tw, (int)(r.y + r.height - 5), col::text);
     }
+    if (flip) value = flipped(value);
     return changed;
 }
 
@@ -303,7 +307,7 @@ bool App::numberAt(int id, Rectangle r, float& value, const char* unit, const st
     bool changed = numberField(id, r, tmp);
     m_fieldTarget = nullptr;
     if (unit[0]) {
-        const std::string shown = m_focusField == id ? m_fieldBuf : fmt(tmp);
+        const std::string shown = m_focusField == id ? m_fieldBuf : fmt(shownNumber(value));
         text(unit, r.x + (unit[0] == (char)0xC2 ? 8 : 12) + uiMeasure(shown.c_str(), 18), r.y + 5, 13, col::subtle);
     }
     if (changed) {
@@ -803,9 +807,9 @@ void App::drawGrid(const SketchPlane& p, float extent, bool sketchGrid) const {
         DrawLine3D(p.to3D({-extent, 0}, lift), p.to3D({extent, 0}, lift), {220, 120, 120, 255});
         DrawLine3D(p.to3D({0, -extent}, lift), p.to3D({0, extent}, lift), {120, 180, 120, 255});
     } else {
-        DrawLine3D({0, 0.01f, 0}, {80, 0.01f, 0}, RED);
-        DrawLine3D({0, 0.01f, 0}, {0, 0.01f, 80}, BLUE);
-        DrawLine3D({0, 0, 0}, {0, 80, 0}, GREEN);
+        DrawLine3D({0, 0.01f, 0}, {80, 0.01f, 0}, RED);      // X
+        DrawLine3D({0, 0.01f, 0}, {0, 0.01f, -80}, GREEN);   // Y
+        DrawLine3D({0, 0, 0}, {0, 80, 0}, BLUE);             // Z
     }
 }
 
@@ -1470,7 +1474,8 @@ void App::drawMassPanel() {
         uiDrawText(l1.c_str(), (int)bx, (int)ty, 15, kText);
         uiDrawText(l2.c_str(), (int)bx, (int)(ty + lh), 15, kSubtle);
         uiDrawText(l3.c_str(), (int)bx, (int)(ty + 2 * lh), 15, kSubtle);
-        std::string l4 = "  Centre of mass (cross): " + fmt(s.centre.x) + ", " + fmt(-0.0f - s.centre.z) + ", " + fmt(s.centre.y) + " mm";
+        const Vector3 centre = toUser(s.centre);
+        std::string l4 = "  Centre of mass (cross): " + fmt(centre.x) + ", " + fmt(centre.y) + ", " + fmt(centre.z) + " mm";
         uiDrawText(l4.c_str(), (int)bx, (int)(ty + 3 * lh), 15, kSubtle);
         ty += 4 * lh;
     }
@@ -1718,20 +1723,29 @@ void App::drawInterferencePanel() {
     for (size_t i = 0; i < lines.size(); i++) uiDrawText(lines[i].first.c_str(), (int)x + 10, (int)(y + 36 + lh * i), 15, lines[i].second);
 }
 
+// Cut open across user axis 0..2, this far along it. The side towards the home view goes, so the cut is seen.
+void App::sectionAcross(int axis, float at) {
+    m_sectionAxis = swapUpAxis(axis);
+    m_sectionOffset = axis == 1 ? flipped(at) : at;
+}
+
 void App::drawSectionPanel() {
     if (!m_section) return;
     const auto [x, y, w, h] = viewBar(416, "Section");
     float bx = x + 72;
     const char* names[3] = {"X", "Y", "Z"};
     for (int i = 0; i < 3; i++) {
-        if (button({bx, y + 7, 24, 24}, names[i], m_sectionAxis == i, true)) { m_sectionAxis = i; m_sectionOffset = 0; }
+        if (button({bx, y + 7, 24, 24}, names[i], swapUpAxis(m_sectionAxis) == i, true)) sectionAcross(i, 0);
         bx += 26;
     }
     if (button({bx + 4, y + 7, 40, 24}, "Flip", m_sectionFlip, true)) m_sectionFlip = !m_sectionFlip;
     bx += 50;
-    if (button({bx, y + 7, 22, 24}, "-", false, true)) m_sectionOffset -= 1;
-    numberField(850, {bx + 24, y + 7, 64, 24}, m_sectionOffset);
-    if (button({bx + 90, y + 7, 22, 24}, "+", false, true)) m_sectionOffset += 1;
+    const bool back = m_sectionAxis == 2;  // user Y runs against world Z
+    float at = back ? flipped(m_sectionOffset) : m_sectionOffset;
+    if (button({bx, y + 7, 22, 24}, "-", false, true)) at -= 1;
+    numberField(850, {bx + 24, y + 7, 64, 24}, at);
+    if (button({bx + 90, y + 7, 22, 24}, "+", false, true)) at += 1;
+    m_sectionOffset = back ? flipped(at) : at;
     if (button({bx + 118, y + 7, 44, 24}, "DXF", false, !m_build.empty)) exportSectionDxf("");
     if (CheckCollisionPointRec(GetMousePosition(), {bx + 118, y + 7, 44, 24})) setTip(851, {bx + 118, y + 7, 44, 24}, "Save the cut outline as a DXF", "For a laser cutter, or to sketch on.");
     if (closeButton({x + w - 27, y + 9, 20, 20})) m_section = false;
@@ -3655,6 +3669,7 @@ namespace {
 struct CubeFace { Vector3 n; const char* label; };
 const CubeFace kCubeFaces[6] = {{{0, 1, 0}, "TOP"}, {{0, -1, 0}, "BOTTOM"}, {{0, 0, 1}, "FRONT"},
                                 {{0, 0, -1}, "BACK"}, {{1, 0, 0}, "RIGHT"}, {{-1, 0, 0}, "LEFT"}};
+const Color kCubeAxes[3] = {{225, 75, 65, 255}, {110, 200, 90, 255}, {80, 140, 240, 255}};
 constexpr float kCubeRim = 0.68f;  // from here to 1 belongs to the edge
 }  // namespace
 
@@ -3741,9 +3756,14 @@ void App::drawViewCube() {
     BeginMode3D(cam);
     // X red, Y green, Z blue along the edges of the cube
     const Vector3 corner = {-1.1f, -1.1f, 1.1f};
-    DrawCylinderEx(corner, {1.45f, -1.1f, 1.1f}, 0.035f, 0.035f, 6, {225, 75, 65, 255});
-    DrawCylinderEx(corner, {-1.1f, 1.45f, 1.1f}, 0.035f, 0.035f, 6, {110, 200, 90, 255});
-    DrawCylinderEx({-1.1f, -1.1f, -1.0f}, {-1.1f, -1.1f, 1.75f}, 0.035f, 0.035f, 6, {80, 140, 240, 255});
+    for (int k = 0; k < 3; k++) {
+        const Vector3 way = userAxis(k), out = Vector3Subtract(corner, Vector3Scale(way, Vector3DotProduct(corner, way)));
+        const Vector3 letter = Vector3Add(corner, Vector3Add(Vector3Scale(way, 2.45f), Vector3Scale(out, 0.08f)));
+        DrawCylinderEx(corner, Vector3Add(corner, Vector3Scale(way, 2.2f)), 0.035f, 0.035f, 6, kCubeAxes[k]);
+        const Ray toEye = {letter, Vector3Normalize(Vector3Subtract(cam.position, letter))};
+        const bool behind = GetRayCollisionBox(toEye, {{-1, -1, -1}, {1, 1, 1}}).hit;
+        m_cubeLetters[k] = behind ? Vector2{-999, 0} : GetWorldToScreenEx(letter, cam, kCubeSize, kCubeSize);
+    }
     for (int i = 0; i < 6; i++) {
         Vector3 n = kCubeFaces[i].n;
         Vector3 u = std::fabs(n.y) > 0.5f ? Vector3{1, 0, 0} : Vector3{0, 1, 0};
@@ -3896,10 +3916,10 @@ void App::panelLostPicks(Feature& f) {
 // Where an inserted design stands
 void App::componentPlace(Feature& f) {
     panelNumber(1, "X (mm)", f.move.x);
-    panelNumber(2, "Y (mm, up)", f.move.y);
-    panelNumber(3, "Z (mm)", f.move.z);
-    int axis = f.moveAxis;
-    if (panelChoice("Turn around", {"X", "Y", "Z"}, axis)) { f.moveAxis = axis; m_dirty = true; rebuild(); }
+    panelNumber(2, "Y (mm)", f.move.z);
+    panelNumber(3, "Z (mm, up)", f.move.y);
+    int axis = swapUpAxis(f.moveAxis);
+    if (panelChoice("Turn around", {"X", "Y", "Z (up)"}, axis)) { setUserAxis(f, axis); m_dirty = true; rebuild(); }
     panelNumber(4, "Angle", f.angle);
     if (const Component* c = m_doc.component(f.id))
         if (int fixed = c->fixed ? 1 : 0; panelToggle("In place", "Free", "Locked", fixed)) lockComponent(f.id);
@@ -4425,7 +4445,13 @@ void App::drawPropertiesBody(float x) {
             panelBody(*f, "Body", f->body, false, false);
             const bool was = f->conId >= 0;
             bool middle = false;
-            if (panelCon(*f, "Cut across", {"X", "Y (up)", "Z"}, f->moveAxis, f->conId, ConGeom::Plane)) {
+            int across = swapUpAxis(f->moveAxis);
+            if (panelCon(*f, "Cut across", {"X", "Y", "Z (up)"}, across, f->conId, ConGeom::Plane)) {
+                if (const int plane = f->conId; plane < 0 || !was) {  // (a plane has no axis: back to Z, with the same half kept)
+                    f->conId = -1;
+                    setUserAxis(*f, plane < 0 ? across : 2);
+                    f->conId = plane;
+                }
                 if (f->conId >= 0 && !was) { f->distance = 0; f->exprs.erase("distance"); }  // measured from the plane now
                 middle = was && f->conId < 0;
                 rebuild();
@@ -5136,7 +5162,9 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Move) {
             const bool one = f->angle != 0;
-            std::string t = "Move " + fmt(f->move.x) + ", " + fmt(f->move.y) + ", " + fmt(f->move.z) + " mm, turn " + (one ? fmt(f->angle) + "\xC2\xB0" : fmt(f->turn.x) + ", " + fmt(f->turn.y) + ", " + fmt(f->turn.z) + "\xC2\xB0");
+            const Vector3 by = toUser(f->move), turn = toUser(f->turn);
+            std::string t = "Move " + fmt(by.x) + ", " + fmt(by.y) + ", " + fmt(by.z) + " mm, turn " +
+                            (one ? fmt(shownNumber(f->angle)) + "\xC2\xB0 about " + "XYZ"[swapUpAxis(std::clamp(f->moveAxis, 0, 2))] : fmt(turn.x) + ", " + fmt(turn.y) + ", " + fmt(turn.z) + "\xC2\xB0");
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::BodyShell) {
             std::string t = "Shell, " + fmt(f->wall) + " mm wall, " + std::to_string(f->edges.size()) + " open face(s)";
@@ -5148,7 +5176,7 @@ void App::drawPropertiesBody(float x) {
         } else if (f->type == FeatureType::Split) {
             const char* axes[3] = {"X", "Y", "Z"};
             std::string t = "Split " + m_doc.bodyName(std::max(1, f->body)) + (f->conId >= 0 ? " along " + (m_doc.find(f->conId) ? m_doc.find(f->conId)->name : "a deleted plane") + (f->distance ? ", " + fmt(f->distance) + " mm from it" : std::string())
-                                               : std::string(" across ") + axes[std::clamp(f->moveAxis, 0, 2)] + " at " + fmt(f->distance) + " mm") +
+                                               : std::string(" across ") + axes[swapUpAxis(std::clamp(f->moveAxis, 0, 2))] + " at " + fmt(shownNumber(f->distance)) + " mm") +
                             (f->combineOp == 0 ? ", other half to " + m_doc.bodyName(f->sourceId) : std::string(", other half removed"));
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Rib) {
@@ -5965,6 +5993,8 @@ void App::draw() {
         Rectangle src = {0, 0, (float)m_cube.texture.width, -(float)m_cube.texture.height};
         Rectangle dst = cubeRect();
         DrawTexturePro(m_cube.texture, src, dst, {0, 0}, 0, WHITE);
+        for (int k = 0; k < 3; k++)
+            if (m_cubeLetters[k].x > -99) textCentered(std::string(1, "XYZ"[k]).c_str(), {dst.x + m_cubeLetters[k].x - 8, dst.y + m_cubeLetters[k].y - 8, 16, 16}, 13, kCubeAxes[k], Weight::Bold);
         Rectangle home = {dst.x - 6, dst.y + 2, 22, 22};
         bool hh = CheckCollisionPointRec(GetMousePosition(), home);
         icon(Icon::Home, home, hh ? col::accent : col::subtle);

@@ -8,7 +8,7 @@
 | Top right | Versions, settings, UI size, light or dark, and the version you are running |
 | Ribbon | The tools, sorted in tabs |
 | Left | The **browser**: everything the design is made of |
-| Top right in the view | The **view cube** |
+| Top right in the view | The **view cube**, with the directions X, Y and Z. Z is up. |
 | Bottom of the view | Zoom, fit, grid, edges, X-ray, perspective, exploded view and section |
 | Bottom | The [timeline](The-timeline.md) |
 | Last line | A hint about what to do now, the size of the part and the number of triangles |

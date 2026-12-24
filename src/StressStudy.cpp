@@ -14,7 +14,7 @@ const char* unitName(int kind) { return kind == 1 ? "MPa" : kind == 2 ? "Nm" : "
 float startAmount(int kind) { return kind == 1 ? 0.1f : kind == 2 ? 1.0f : 100.0f; }
 int dirCount(int kind) { return kind == 0 ? 9 : 2; }
 const char* dirName(int kind, int dir) {
-    static const char* force[] = {"Push in", "Pull out", "Down", "Up", "Along +X", "Along -X", "Along +Z", "Along -Z", "Own way"};
+    static const char* force[] = {"Push in", "Pull out", "Down", "Up", "Along +X", "Along -X", "Along -Y", "Along +Y", "Own way"};
     if (kind == 1) return dir ? "Suck out" : "Push in";
     if (kind == 2) return dir ? "Counter" : "Clockwise";
     return force[std::clamp(dir, 0, 8)];
@@ -338,7 +338,7 @@ std::string jointText(const fea::Joint& j) {
 const char* swayText(const fea::Mode& m) {
     const int most = m.share[0] > m.share[1] ? (m.share[0] > m.share[2] ? 0 : 2) : m.share[1] > m.share[2] ? 1 : 2;
     if (m.share[most] < 0.03f) return "twists or ripples";
-    static const char* names[] = {"sways along X", "up and down", "sways along Z"};
+    static const char* names[] = {"sways along X", "up and down", "sways along Y"};
     return names[most];
 }
 
@@ -378,8 +378,9 @@ std::string holdText(const StressStudy& s, int i) {
 }
 std::string loadText(const StressStudy& s, int i) {
     const StressLoad& l = s.loads[i];
+    const Vector3 way = toUser(l.way);
     char own[64];
-    std::snprintf(own, sizeof own, "along (%.3g, %.3g, %.3g)", l.way.x, l.way.y, l.way.z);
+    std::snprintf(own, sizeof own, "along (%.3g, %.3g, %.3g)", way.x, way.y, way.z);
     std::string dir = l.kind == 0 && l.dir == 8 ? own : l.kind == 2 ? (l.dir ? "counter-clockwise" : "clockwise") : dirName(l.kind, l.dir);
     if (dir[0] >= 'A' && dir[0] <= 'Z') dir[0] = (char)(dir[0] - 'A' + 'a');
     return loadName(s, i) + ": " + plain(l.amount) + " " + unitName(l.kind) + ", " + dir + ", " + facesText(l.faces);
@@ -394,7 +395,7 @@ std::string mostText(const StressStudy& s, const fea::Result& r, int load, float
 }
 
 std::string layerText(int layers) {
-    return layers == 1 ? "standing as it is drawn (layers along Y)" : layers == 2 ? "on its side (layers along X)" : layers == 3 ? "on its side (layers along Z)" : "layers not counted";
+    return layers == 1 ? "standing as it is drawn (layers along Z)" : layers == 2 ? "on its side (layers along X)" : layers == 3 ? "on its side (layers along Y)" : "layers not counted";
 }
 
 }  // namespace study

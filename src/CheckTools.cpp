@@ -467,10 +467,65 @@ void threads() {
     report(wrong.empty(), "hole-thread-sizes", wrong.empty() ? "M2 to M20, plain, counterbored and countersunk" : "wrong:" + wrong);
 }
 
+// The user's Z is up, while designs are built and saved with Y up. The same place, whichever way it is said.
+void upright() {
+    std::string wrong;
+    const Vector3 w = {1, 2, 3}, u = toUser(w);
+    if (u.x != 1 || u.y != -3 || u.z != 2 || Vector3Distance(fromUser(u), w) > 0) wrong += " turning a point";
+    for (int k = 0; k < 3; k++) {
+        const Vector3 along = toUser(userAxis(k));
+        if ((k == 0 ? along.x : k == 1 ? along.y : along.z) != 1 || Vector3Length(along) != 1) wrong += " axis " + std::to_string(k);
+    }
+    for (const char* e : {"w", "-w", "w * 2 + 1", "-(w + 1)", "-(w) + (3)", "(w)", "-(-w)", "2 cm * w"}) {
+        double a = 0, b = 0, c = 0;
+        std::string err;
+        const NameLookup names = [](const std::string& n, double& v) { v = 7; return n == "w"; };
+        const std::string turned = flippedFormula(e);
+        if (!evalExpr(e, names, a, err) || !evalExpr(turned, names, b, err) || a != -b) wrong += std::string(" ") + e + " -> " + turned;
+        if (!evalExpr(flippedFormula(turned), names, c, err) || a != c) wrong += std::string(" ") + e + " back";
+    }
+    if (flippedFormula("-(w / 2)") != "w / 2" || flippedFormula("w / 2") != "-(w / 2)" || !flippedFormula("").empty()) wrong += " formula text";
+    if (std::signbit(flipped(0.0f))) wrong += " -0";
+
+    // Move: the box of Y belongs to world Z with the other sign, the box of Z to world Y
+    Document doc;
+    block(doc, {0, 0}, 20, 10, 30);
+    Feature m;
+    m.id = doc.nextId++; m.type = FeatureType::Move; m.name = "Move1"; m.move = fromUser({1, 40, 5});
+    doc.features.push_back(m);
+    BuildResult r = build(doc);
+    Vector3 lo = toUser(r.boundsMin), hi = toUser(r.boundsMax);  // (Y ends the other way round)
+    if (!is(lo.x, 1) || !is(hi.x, 21) || !is(hi.y, 40) || !is(lo.y, 50) || !is(lo.z, 5) || !is(hi.z, 35)) wrong += " moved to the wrong place";
+    Feature& moved = doc.features.back();
+    if (!shownFlipped(doc, &moved.move.z) || !shownFlipped(doc, &moved.turn.z) || shownFlipped(doc, &moved.move.y) || shownFlipped(doc, &moved.move.x)) wrong += " signs in Move";
+    // turned about the user's Y by +90: Z goes to X, as with a right hand
+    const Vector3 up = toUser(turnedBy(fromUser({0, 0, 1}), fromUser({0, 90, 0})));
+    if (!is(up.x, 1) || !is(up.y, 0) || !is(up.z, 0)) wrong += " turned the wrong way";
+
+    // Split: another axis keeps the number that is shown, and the half on its plus side
+    Document cut;
+    block(cut, {0, 0}, 20, 20, 20);
+    Feature s;
+    s.id = cut.nextId++; s.type = FeatureType::Split; s.name = "Split1"; s.moveAxis = 1; s.distance = 5; s.combineOp = 1; s.exprs["distance"] = "at";
+    cut.params.push_back({"at", "5"});
+    cut.features.push_back(s);
+    for (int axis : {2, 1, 0, 1, 2}) {
+        Feature& f = cut.features.back();
+        setUserAxis(f, axis);
+        const std::string e = shownFlipped(f, "distance") ? flippedFormula(f.exprs["distance"]) : f.exprs["distance"];
+        r = build(cut);
+        lo = toUser(r.boundsMin); hi = toUser(r.boundsMax);
+        const float from = axis == 0 ? lo.x : axis == 1 ? hi.y : lo.z, to = axis == 0 ? hi.x : axis == 1 ? lo.y : hi.z;
+        if (e != "at" || !is(from, 5) || !is(to, 20) || !is(volume(r), 20 * 20 * 15)) wrong += " split across " + std::string(1, "XYZ"[axis]);
+    }
+    report(wrong.empty(), "z-up", wrong.empty() ? "numbers, formulas, turns and cuts read with Z up" : "wrong:" + wrong);
+}
+
 }  // namespace
 
 int checkTools() {
     s_failures = 0;
+    upright();
     meeting();
     units();
     holes();

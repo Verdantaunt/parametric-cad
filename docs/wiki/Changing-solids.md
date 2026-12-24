@@ -65,7 +65,7 @@ The plate is a new body to begin with. Choose **Join** or **Cut** under **Operat
 
 ![The move tool](images/move.png)
 
-Arrows shift, squares slide in a plane and rings turn. Click more bodies to take them along.
+Arrows shift, squares slide in a plane and rings turn. X is red, Y is green, and Z is blue and points up. Click more bodies to take them along.
 
 - **Point to point** takes a corner to another corner.
 - **Create copy** leaves the original where it is.

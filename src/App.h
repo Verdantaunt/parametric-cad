@@ -450,6 +450,7 @@ private:
     void           openTool(int id);
     bool toolStays();
     float*         toolNumber(int field);
+    float          shownNumber(const float& v) const { return shownFlipped(m_doc, &v) ? flipped(v) : v; }  // of the document, as the user sees it
     void           toolChanged(int field, float was);
     bool           toolField(int id, const char* label);
     void           focusNumber(int id, float& value);
@@ -851,6 +852,7 @@ private:
     RenderTexture2D m_cube{};
     Texture2D m_logo{};  // the logo, drawn at the left of the app bar
     Vector3         m_cubeHover{};             // the part of the cube under the mouse: (0,1,0) = top, (1,1,0) = that edge, (1,1,1) = that corner
+    Vector2         m_cubeLetters[3]{};    // where X, Y and Z stand beside the cube (-999: hidden behind it)
     bool            m_cubeHeld = false, m_cubeDragged = false;  // the left button went down on the cube / and then the mouse moved
     Vector2         m_cubeFrom{};              // where that was
     struct CubeTurn { double start = -1; float yaw0 = 0, pitch0 = 0, yaw1 = 0, pitch1 = 0, yaw = 0, pitch = 0; } m_cubeTurn;  // a click turns the view softly
@@ -968,12 +970,13 @@ private:
     bool            m_section = false;      // section view: cut the part open on screen (export is untouched)
     struct CutShown { size_t build = 0; Vector4 plane{0, 0, 0, 0}; CutFace face; };
     mutable std::map<int, CutShown> m_cutShown;  // the cut face of each body, for the section view
-    int             m_sectionAxis = 0;      // 0 X, 1 Y, 2 Z
+    int             m_sectionAxis = 0;      // of the world: 0 X, 1 up (user Z), 2 against user Y. Set it with sectionAcross()
     bool            m_sectionFlip = false;
     float           m_sectionOffset = 0;
     EdgeLines       m_edgeLines;
     int             m_clipPlaneLoc = -1, m_clipOnLoc = -1, m_cutColorLoc = -1;
     Vector4         sectionPlane() const;   // normal xyz, offset w
+    void            sectionAcross(int axis, float at);  // the user's axis: 0 X, 1 Y, 2 Z
     void            drawSectionPanel();
     bool            m_colorPicker = false;   // the swatch popup under the Colour tool
     Rectangle       m_colorAnchor{};

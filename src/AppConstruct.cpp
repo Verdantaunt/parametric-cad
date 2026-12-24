@@ -476,7 +476,7 @@ int App::conWanted() const {
 void App::conUse(int id) {
     Feature* f = m_doc.find(m_featureId);
     if (!f || !m_doc.find(id)) return;
-    if (f->type == FeatureType::Split && f->conId < 0) { f->distance = 0; f->exprs.erase("distance"); }  // from now on it is measured from the plane
+    if (f->type == FeatureType::Split && f->conId < 0) { setUserAxis(*f, 2); f->distance = 0; f->exprs.erase("distance"); }  // from now on it is measured from the plane
     if (f->type == FeatureType::Revolve) f->axis = 3;
     if (f->type == FeatureType::Mirror || f->type == FeatureType::Pattern) { f->mirrorAt = 0; f->edges.clear(); }
     f->conId = id;
@@ -620,8 +620,9 @@ std::string App::conSummary(const Feature& f) const {
     std::string t = con::toolName(f.conKind);
     if (f.conKind == ConKind::OffsetPlane) t += ", " + fmt(f.distance) + " mm";
     if (f.conKind == ConKind::AnglePlane || f.conKind == ConKind::TangentPlane) t += ", " + fmt(f.angle) + "\xC2\xB0";
-    if (const ConGeom* g = conGeom(f.id); g && g->type == ConGeom::Point)
-        t += " at " + fmt(g->plane.origin.x) + ", " + fmt(-g->plane.origin.z) + ", " + fmt(g->plane.origin.y);
+    const ConGeom* g = conGeom(f.id);
+    if (const Vector3 at = g ? toUser(g->plane.origin) : Vector3{}; g && g->type == ConGeom::Point)
+        t += " at " + fmt(at.x) + ", " + fmt(at.y) + ", " + fmt(at.z);
     std::string used;
     for (const Feature& o : m_doc.features) {
         bool uses = o.conId == f.id || o.conId2 == f.id;

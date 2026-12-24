@@ -75,7 +75,7 @@ The program works with triangles, but a STEP file should say *cylinder*. `StepWr
 
 ## Good to know before you change something
 
-- The world is **Y up** inside the program. STL files are turned so that Z is up, because slicers want that.
+- The world is **Y up** inside the program and in `.pcad` files. Everything the user sees has **Z up**. `toUser()` and `fromUser()` turn a point from one to the other, and `shownFlipped()` says which numbers are shown with the other sign. STL, 3MF and STEP files have Z up.
 - Sizes are in millimetres.
 - What affects the part has to be saved in the `.pcad` file. The quick rebuild compares saved text to see what has changed.
 - Write in *UI pixels*: use `ui::screenW()`, not `GetScreenWidth()`. Otherwise it goes wrong when the UI is scaled.

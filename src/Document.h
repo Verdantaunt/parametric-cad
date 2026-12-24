@@ -182,6 +182,13 @@ void                 translateShape(Shape& s, Vector2 d);
 
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
+// The design is kept and built with Y up, files too, but everything the user reads, types or drags has Z up like Fusion.
+// All turning between the two is here. A point or a direction of the world, as the user sees it, and back:
+Vector3 toUser(Vector3 world);
+Vector3 fromUser(Vector3 user);
+// Which world axis lies along user axis 0..2, and the other way round. (User Y runs against world Z.)
+inline int swapUpAxis(int axis) { return axis == 1 ? 2 : axis == 2 ? 1 : 0; }
+inline float flipped(float v) { return 0.0f - v; }  // (never -0)
 
 // One body of a component's file, and the body it became in this design.
 struct LinkPart {
@@ -312,7 +319,7 @@ struct Feature {
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
     // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z) through the origin, then turn
-    // it by `turn` (degrees about X, then Y, then Z) around the pivot, then shift it
+    // it by `turn` (degrees about the axes of the world: X, then Y, then Z) around the pivot, then shift it
     Vector3 move{0, 0, 0};
     Vector3 turn{0, 0, 0};
     int     pivotKind = 0;       // 0 the origin, 1 the middle of what is moved, 2 the point `pivot`
@@ -789,6 +796,14 @@ int     currentVariant(const Document& doc);
 bool        evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error);
 // Find which formula slot a number field edits (owner's formula map + key), by the number's address.
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);
+// Numbers measured along world Z are shown as user Y, with the sign turned over (see toUser). Is this one of them?
+// `key` as in visitNumbers.
+bool        shownFlipped(const Feature& f, const std::string& key);
+bool        shownFlipped(const Document& doc, const float* p);
+std::string flippedFormula(const std::string& expr);  // "width / 2" <-> "-(width / 2)"
+void        flipNumber(Feature& f, const std::string& key, float& value);  // the number and its formula
+// Move, inserted design, Split: another user axis (0 X, 1 Y, 2 Z). The number shown stays the same.
+void        setUserAxis(Feature& f, int axis);
 
 std::string saveDocument(const Document& doc);
 bool        sameDocument(const Document& a, const Document& b);  // would they be saved as the same file?

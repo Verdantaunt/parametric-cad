@@ -716,6 +716,9 @@ Vector3 userAxis(int axis) {
     return {0, 1, 0};
 }
 
+Vector3 toUser(Vector3 w)   { return {w.x, flipped(w.z), w.y}; }
+Vector3 fromUser(Vector3 u) { return {u.x, u.z, flipped(u.y)}; }
+
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out) {
     if (shapeId == 0) { out = {0, 0}; return true; }
     for (const Shape& s : sketch.shapes)
@@ -1471,6 +1474,56 @@ std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std:
             if (&r.value == p) { key = "value"; return &r.exprs; }
     }
     return nullptr;
+}
+
+bool shownFlipped(const Feature& f, const std::string& key) {
+    const bool placed = f.type == FeatureType::Move || f.type == FeatureType::Import;
+    if (key == "moveZ" || key == "turnZ") return placed;
+    if (key == "angle") return placed && f.moveAxis == 2;
+    return key == "distance" && f.type == FeatureType::Split && f.moveAxis == 2 && f.conId < 0;  // (from a plane: along its normal)
+}
+
+bool shownFlipped(const Document& doc, const float* p) {
+    if (!p) return false;
+    for (const Feature& f : doc.features) {
+        if (f.type != FeatureType::Move && f.type != FeatureType::Import && f.type != FeatureType::Split) continue;
+        if (p == &f.move.z) return shownFlipped(f, "moveZ");
+        if (p == &f.turn.z) return shownFlipped(f, "turnZ");
+        if (p == &f.angle) return shownFlipped(f, "angle");
+        if (p == &f.distance) return shownFlipped(f, "distance");
+    }
+    return false;
+}
+
+std::string flippedFormula(const std::string& e) {
+    if (e.empty()) return e;
+    if (isValidName(e)) return "-" + e;
+    if (e[0] == '-' && isValidName(e.substr(1))) return e.substr(1);
+    if (e.size() > 3 && e[0] == '-' && e[1] == '(' && e.back() == ')') {  // -( ... ), when those two belong together
+        int depth = 0;
+        size_t i = 1;
+        for (; i < e.size(); i++) {
+            depth += e[i] == '(' ? 1 : e[i] == ')' ? -1 : 0;
+            if (depth == 0) break;
+        }
+        if (i + 1 == e.size()) return e.substr(2, e.size() - 3);
+    }
+    return "-(" + e + ")";
+}
+
+void flipNumber(Feature& f, const std::string& key, float& value) {
+    value = flipped(value);
+    if (auto it = f.exprs.find(key); it != f.exprs.end()) it->second = flippedFormula(it->second);
+}
+
+void setUserAxis(Feature& f, int axis) {
+    const bool split = f.type == FeatureType::Split;
+    const char* key = split ? "distance" : "angle";
+    const bool was = shownFlipped(f, key);
+    f.moveAxis = swapUpAxis(axis);
+    if (shownFlipped(f, key) == was) return;
+    flipNumber(f, key, split ? f.distance : f.angle);
+    if (split) f.holeFlip = !f.holeFlip;  // the half on the plus side of the axis stays, whichever axis it is
 }
 
 // ---------------------------------------------------------------------------

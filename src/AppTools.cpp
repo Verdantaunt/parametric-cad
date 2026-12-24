@@ -22,8 +22,11 @@ enum Field {
     HoleDia = 2260, HoleDepth, HoleD2, HoleDepth2, HoleTip, HoleSink, HoleOff1, HoleOff2, HolePitch, HoleRoom,
     HoleAround = 2290, HoleAlong,      // in a round face: which way round it, and how far from the middle of its length
     SizeA = 2270, SizeB, SizeC, SizeAngle,  // length, width, height; or diameter, wall, height
-    MoveX = 2280, MoveY, MoveZ, TurnX, TurnY, TurnZ
+    MoveX = 2280, MoveUp, MoveBack, TurnX, TurnUp, TurnBack  // along and about the axes of the world. The user's Y is Back, with the other sign
 };
+// The field for user axis 0..2 (X, Y, Z)
+int moveField(int axis) { return MoveX + swapUpAxis(axis); }
+int turnField(int axis) { return TurnX + swapUpAxis(axis); }
 
 void triangle(Vector2 a, Vector2 b, Vector2 c, Color col) { DrawTriangle(a, b, c, col); DrawTriangle(a, c, b, col); }
 
@@ -33,7 +36,6 @@ void arrowTo(Vector2 from, Vector2 tip, Color c, float wide) {
     triangle(tip, Vector2Add(back, Vector2Scale(n, 7)), Vector2Subtract(back, Vector2Scale(n, 7)), c);
 }
 
-Vector3 unit(int axis) { return {axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f}; }
 float& part(Vector3& v, int axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
 
 float fromLine(Vector2 p, Vector2 a, Vector2 b) {
@@ -143,8 +145,8 @@ float* App::toolNumber(int field) {
     }
     case HolePitch: return &f->pitch;
     case HoleRoom: return &f->clearance;
-    case MoveX: case MoveY: case MoveZ: return &part(f->move, field - MoveX);
-    case TurnX: case TurnY: case TurnZ: return &part(f->turn, field - TurnX);
+    case MoveX: case MoveUp: case MoveBack: return &part(f->move, field - MoveX);
+    case TurnX: case TurnUp: case TurnBack: return &part(f->turn, field - TurnX);
     case SizeAngle: return &f->angle;
     default: break;
     }
@@ -186,8 +188,8 @@ void App::focusNumber(int id, float& value) {
     m_focusFrame = m_frame;
     std::string key;
     auto* slot = exprSlot(m_doc, &value, key);
-    if (slot && slot->count(key)) m_fieldBuf = (*slot)[key];
-    else m_fieldBuf = TextFormat("%g", value);
+    if (slot && slot->count(key)) m_fieldBuf = shownFlipped(m_doc, &value) ? flippedFormula((*slot)[key]) : (*slot)[key];
+    else m_fieldBuf = TextFormat("%g", shownNumber(value));
 }
 
 void App::focusTool(int field) {
@@ -200,7 +202,7 @@ void App::focusTool(int field) {
         else field = SizeA;
     }
     if (field < 0) return;
-    if (field >= MoveX && field <= TurnZ) m_toolActive = field;
+    if (field >= MoveX && field <= TurnBack) m_toolActive = field;
     if (float* v = toolNumber(field)) focusNumber(field, *v);
 }
 
@@ -1015,15 +1017,15 @@ std::vector<App::ToolHandle> App::toolHandles() const {
     if (m_moveType < 2)
         for (int k = 0; k < 3; k++) {
             const size_t had = out.size();
-            arrow(MoveX + k, c, unit(k), 1, 145, kAxis[k]);
+            arrow(moveField(k), c, userAxis(k), k == 1 ? -1.0f : 1.0f, 145, kAxis[k]);
             if (out.size() > had) { out.back().axis = k; keepBox(out.back()); }
         }
     if (m_moveType < 2)
         for (int k = 0; k < 3; k++) {
-            if (std::fabs(Vector3DotProduct(eye, unit(k))) < 0.12f) continue;  // seen from the side
+            if (std::fabs(Vector3DotProduct(eye, userAxis(k))) < 0.12f) continue;  // seen from the side
             ToolHandle h;
-            h.kind = ToolHandle::Square; h.axis = k; h.at = c; h.dir = unit(k); h.color = kAxis[k];
-            const Vector3 u = unit((k + 1) % 3), v = unit((k + 2) % 3);
+            h.kind = ToolHandle::Square; h.axis = k; h.at = c; h.dir = userAxis(k); h.color = kAxis[k];
+            const Vector3 u = userAxis((k + 1) % 3), v = userAxis((k + 2) % 3);
             for (Vector2 q : {Vector2{44, 44}, Vector2{72, 44}, Vector2{72, 72}, Vector2{44, 72}})
                 h.line.push_back(screen(Vector3Add(c, Vector3Add(Vector3Scale(u, q.x * mm), Vector3Scale(v, q.y * mm)))));
             h.tip = Vector2Scale(Vector2Add(h.line[0], h.line[2]), 0.5f);
@@ -1032,15 +1034,15 @@ std::vector<App::ToolHandle> App::toolHandles() const {
     if (m_moveType == 0 || m_moveType == 2)
         for (int k = 0; k < 3; k++) {
             ToolHandle h;
-            h.kind = ToolHandle::Ring; h.field = TurnX + k; h.axis = k; h.at = c; h.dir = unit(k); h.color = kAxis[k];
-            const Vector3 u = unit((k + 1) % 3), v = unit((k + 2) % 3);
+            h.kind = ToolHandle::Ring; h.field = turnField(k); h.axis = k; h.at = c; h.dir = userAxis(k); h.color = kAxis[k];
+            const Vector3 u = userAxis((k + 1) % 3), v = userAxis((k + 2) % 3);
             const float r = 118 * mm;
             auto on = [&](float t) { return Vector3Add(c, Vector3Add(Vector3Scale(u, r * std::cos(t)), Vector3Scale(v, r * std::sin(t)))); };
             for (int i = 0; i <= 24; i++) h.line.push_back(screen(on(PI / 2 * i / 24)));
             h.tip = h.line[12];
             h.way = Vector2Normalize(Vector2Subtract(h.line[13], h.line[11]));
             h.perMm = Vector2Distance(h.line[13], h.line[11]) / (PI / 2 / 12 * RAD2DEG);  // pixels per degree
-            h.gain = std::fabs(Vector3DotProduct(eye, unit(k)));
+            h.gain = std::fabs(Vector3DotProduct(eye, userAxis(k)));
             h.box = boxBeside(h.tip, {1, 0});
             h.angle = true;
             keepBox(h);
@@ -1074,7 +1076,7 @@ bool App::updateToolDrag(bool inView) {
     if (m_toolDrag.live) {
         const ToolHandle& h = m_toolDrag.h;
         if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-            const int field = h.kind == ToolHandle::Dot ? (m_holeMany && !m_toolDrag.moved && !m_doc.find(m_featureId)->edges.empty() ? (int)HoleOff1 : -1) : h.kind == ToolHandle::Square ? MoveX + (h.axis + 1) % 3 : h.field;
+            const int field = h.kind == ToolHandle::Dot ? (m_holeMany && !m_toolDrag.moved && !m_doc.find(m_featureId)->edges.empty() ? (int)HoleOff1 : -1) : h.kind == ToolHandle::Square ? moveField((h.axis + 1) % 3) : h.field;
             m_toolDrag.live = false;
             focusTool(field);  // let go: the number is ready to be typed over
         } else dragTool();
@@ -1108,7 +1110,7 @@ bool App::updateToolDrag(bool inView) {
     }
     onPlane(ui::toWorldRay(mouse, m_orbit.camera()), best->at, best->dir, m_toolDrag.grab);
     m_focusField = -1;  // the typed field would fight the drag
-    if (best->field >= MoveX && best->field <= TurnZ) m_toolActive = best->field;
+    if (best->field >= MoveX && best->field <= TurnBack) m_toolActive = best->field;
     if (best->kind == ToolHandle::Dot && f->type == FeatureType::Hole) m_holeActive = best->axis;
     return true;
 }
@@ -1148,7 +1150,7 @@ void App::dragTool() {
         if (!onPlane(ray, h.at, h.dir, at)) return;
         const Vector3 d = Vector3Subtract(at, m_toolDrag.grab);
         Vector3 to = m_toolDrag.move, way = d;
-        for (int k : {(h.axis + 1) % 3, (h.axis + 2) % 3}) {
+        for (int k : {swapUpAxis((h.axis + 1) % 3), swapUpAxis((h.axis + 2) % 3)}) {
             part(to, k) = stepped(part(to, k) + part(way, k));
             f->exprs.erase(k == 0 ? "moveX" : k == 1 ? "moveY" : "moveZ");
         }
@@ -1158,12 +1160,12 @@ void App::dragTool() {
         float deg = 0;
         Vector3 at;
         if (h.gain > 0.2f && onPlane(ray, h.at, h.dir, at)) {  // round the axis, from where it was grabbed
-            const Vector3 u = unit((h.axis + 1) % 3), v = unit((h.axis + 2) % 3), a = Vector3Subtract(m_toolDrag.grab, h.at), b = Vector3Subtract(at, h.at);
+            const Vector3 u = userAxis((h.axis + 1) % 3), v = userAxis((h.axis + 2) % 3), a = Vector3Subtract(m_toolDrag.grab, h.at), b = Vector3Subtract(at, h.at);
             deg = (std::atan2(Vector3DotProduct(b, v), Vector3DotProduct(b, u)) - std::atan2(Vector3DotProduct(a, v), Vector3DotProduct(a, u))) * RAD2DEG;
         } else if (h.perMm > 1e-3f) deg = Vector2DotProduct(by, h.way) / h.perMm;
         const bool fine = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
         deg = fine ? std::round(deg * 10) / 10 : std::round(deg);
-        const Vector3 to = turnMore(m_toolDrag.turn, h.axis, deg);
+        const Vector3 to = turnMore(m_toolDrag.turn, swapUpAxis(h.axis), h.axis == 1 ? -deg : deg);
         if (Vector3Distance(to, f->turn) < 1e-5f) return;
         f->turn = to;
         for (const char* k : {"turnX", "turnY", "turnZ"}) f->exprs.erase(k);
@@ -1390,7 +1392,7 @@ void App::drawToolOverlay() {
         float* v = toolNumber(h.field);
         if (!v) continue;
         const bool typing = m_focusField == h.field;
-        const std::string shown = typing ? m_fieldBuf : fmt(*v);
+        const std::string shown = typing ? m_fieldBuf : fmt(shownNumber(*v));
         Rectangle box = h.box;
         box.width = std::max(box.width, textWidth(shown, 14) + 46);
         valueBox(box, shown, h.angle ? "\xC2\xB0" : "mm", typing, m_fieldFresh);
@@ -1861,9 +1863,9 @@ bool App::drawMoveDialog(Feature* f) {
         if (int did = panelPick("Point on the part", m_ptp[0].set, !m_ptp[0].set || m_ptp[1].set, false)) { (void)did; m_ptp[0].set = m_ptp[1].set = false; }
         if (int did = panelPick("Goes to", m_ptp[1].set, m_ptp[0].set && !m_ptp[1].set, false)) { (void)did; m_ptp[1].set = false; }
     }
-    if (m_moveType != 2) { toolField(MoveX, "X distance"); toolField(MoveY, "Y distance (up)"); toolField(MoveZ, "Z distance"); }
+    if (m_moveType != 2) { toolField(MoveX, "X distance"); toolField(MoveBack, "Y distance"); toolField(MoveUp, "Z distance (up)"); }
     if (m_moveType == 0 || m_moveType == 2) {
-        toolField(TurnX, "X angle"); toolField(TurnY, "Y angle"); toolField(TurnZ, "Z angle");
+        toolField(TurnX, "X angle"); toolField(TurnBack, "Y angle"); toolField(TurnUp, "Z angle");
         const int kind = f->pivotKind == 1 ? 0 : f->pivotKind == 0 ? 1 : 2, shownKind = m_toolSlot == 2 ? 2 : kind;
         const int next = panelDrop("Turn around", {moved.size() > 1 ? "Middle of them" : "Middle of body", "Origin", "A point"}, shownKind);
         if (next != shownKind) {
@@ -1889,7 +1891,7 @@ bool App::drawMoveDialog(Feature* f) {
             f->exprs.erase("moveY");
             m_dirty = true;
             rebuild();
-            focusTool(m_moveType == 2 ? -1 : (int)MoveY);
+            focusTool(m_moveType == 2 ? -1 : (int)MoveUp);
         }
     }
     const int idx = m_doc.indexOf(f->id);

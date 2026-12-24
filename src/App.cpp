@@ -186,8 +186,10 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--history")) m_historyOpen = true;  // screenshots
         else if (!std::strcmp(argv[i], "--settings") && i + 1 < argc) { m_settingsOpen = true; m_settingsTab = std::atoi(argv[++i]); }  // screenshots
         else if (!std::strcmp(argv[i], "--section")) m_section = true;  // screenshots
-        else if (!std::strcmp(argv[i], "--section-at") && i + 2 < argc) {  // screenshots: section along axis 0-2 at an offset (mm)
-            m_section = true; m_sectionAxis = std::atoi(argv[++i]); m_sectionOffset = (float)std::atof(argv[++i]);
+        else if (!std::strcmp(argv[i], "--section-at") && i + 2 < argc) {  // screenshots: section across X, Y or Z (0-2) at an offset (mm)
+            m_section = true;
+            sectionAcross(std::clamp(std::atoi(argv[i + 1]), 0, 2), (float)std::atof(argv[i + 2]));
+            i += 2;
         }
         else if (!std::strcmp(argv[i], "--xray")) m_xray = true;  // screenshots
         else if (!std::strcmp(argv[i], "--explode")) m_explodeOn = true;  // screenshots
@@ -2183,13 +2185,17 @@ void App::focusMainField(const Feature& f) {
         m_focusField = -1;
         return;
     }
+    if (f.type == FeatureType::Split) {
+        if (Feature* s = m_doc.find(f.id)) focusNumber(1, s->distance);
+        return;
+    }
     const bool offset = f.type == FeatureType::Construct && f.conKind == ConKind::OffsetPlane;
     char buf[32];
-    float v = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Thicken || f.type == FeatureType::Rib) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
+    float v = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::PressPull || f.type == FeatureType::Thicken || f.type == FeatureType::Rib) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
     std::snprintf(buf, sizeof(buf), "%g", v);
     m_focusField = 1;
     m_fieldBuf   = buf;
-    const char* key = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::Split || f.type == FeatureType::PressPull || f.type == FeatureType::Thicken || f.type == FeatureType::Rib) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
+    const char* key = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::PressPull || f.type == FeatureType::Thicken || f.type == FeatureType::Rib) ? "distance" : f.type == FeatureType::Pattern ? "" : "angle";
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;  // show the formula
     m_fieldFresh = true;
     m_focusFrame = m_frame;
@@ -4021,7 +4027,7 @@ void App::exportSectionDxf(const std::string& given) {
     std::vector<Polygon2> loops = sectionLoops(m_build, m_sectionAxis, m_sectionOffset);
     if (loops.empty()) { message("The section plane doesn't cut the part here: move it with - / +"); return; }
     const char* axes[3] = {"X", "Y", "Z"};
-    std::string name = std::string("section_") + axes[m_sectionAxis] + ".dxf";
+    std::string name = std::string("section_") + axes[swapUpAxis(m_sectionAxis)] + ".dxf";
     std::string path = given.empty() ? askExportFile("DXF drawing", "dxf", name) : given;
     if (path.empty()) return;
     Feature sk;

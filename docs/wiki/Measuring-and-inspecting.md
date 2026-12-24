@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | <img src="icons/Measure.png" width="32" alt=""> | Measure | `I` | Click two points for the distance, a third for the angle. Point at a face for its area. |
 | <img src="icons/Mass.png" width="32" alt=""> | Properties | INSPECT | Size, volume, weight, length of filament and centre of mass, for each body. |
-| <img src="icons/Section.png" width="32" alt=""> | Section | INSPECT | Cuts the part open on screen along X, Y or Z. |
+| <img src="icons/Section.png" width="32" alt=""> | Section | INSPECT | Cuts the part open on screen across X, Y or Z. Z cuts it level. |
 | <img src="icons/XRay.png" width="32" alt=""> | X-ray | INSPECT | See through the part. |
 | <img src="icons/Explode.png" width="32" alt=""> | Exploded | INSPECT | Pushes the bodies apart. |
 | <img src="icons/Interference.png" width="32" alt=""> | Interference | INSPECT | Finds bodies that take up the same space, and joints that run into something. |
