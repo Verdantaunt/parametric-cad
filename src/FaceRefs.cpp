@@ -346,11 +346,16 @@ std::string Tracker::reason(const EdgeRef& pick) const {
     return "the part has changed there";
 }
 
+constexpr float kSliver = 0.004f;  // narrower than this (mm): left over from a cut, not a face
+
 std::vector<int> speakers(const std::vector<std::array<int, 3>>& beside, const std::vector<Vector3>& normals, const std::vector<float>& areas,
                           const std::function<Vector3(int, int)>& corner) {
     std::vector<int> speaks(areas.size()), slivers;
     for (size_t t = 0; t < areas.size(); t++) {
-        speaks[t] = areas[t] < 1e-3f ? -1 : (int)t;
+        // A long one can have some area and still be too narrow to have a direction of its own.
+        float longest = 0;
+        for (int c = 0; c < 3; c++) longest = std::max(longest, Vector3Distance(corner((int)t, c), corner((int)t, (c + 1) % 3)));
+        speaks[t] = areas[t] < 1e-3f || 2 * areas[t] < kSliver * longest ? -1 : (int)t;
         if (speaks[t] < 0) slivers.push_back((int)t);
     }
     for (bool more = !slivers.empty(); more;) {
@@ -363,7 +368,7 @@ std::vector<int> speakers(const std::vector<std::array<int, 3>>& beside, const s
                 const int s = o < 0 ? -1 : speaks[o];
                 if (s < 0 || (best >= 0 && areas[s] <= areas[best])) continue;
                 bool flat = true;
-                for (int c = 0; c < 3; c++) flat = flat && std::fabs(Vector3DotProduct(normals[s], Vector3Subtract(corner(t, c), corner(s, 0)))) < 1e-3f;
+                for (int c = 0; c < 3; c++) flat = flat && std::fabs(Vector3DotProduct(normals[s], Vector3Subtract(corner(t, c), corner(s, 0)))) < kSliver;
                 if (flat) best = s;
             }
             if (best >= 0) next.push_back({t, best});

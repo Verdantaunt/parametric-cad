@@ -13,6 +13,7 @@
 
 #include <manifold/cross_section.h>
 #include <manifold/manifold.h>
+#include <manifold/polygon.h>
 
 #include <cmath>
 #include <algorithm>
@@ -866,8 +867,74 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
 // ---------------------------------------------------------------------------
 // Edge fillet / chamfer: cut a rounded (or bevelled) strip off a straight outside edge.
 // ---------------------------------------------------------------------------
-static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip = false, float extA = -1, float extB = -1);
-static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error);
+// How much the two faces beside an edge bend, seen in the plane square to the edge: 1 / radius, + towards the normal (as edgeProfile
+// has it, so turned round at an inside edge). Both 0 and not `curved`: flat faces.
+constexpr int kBendSteps = 3;  // corners along a bent face, between the edge and where the rounding ends
+struct Bends {
+    bool  curved = false;
+    float k1 = 0, k2 = 0;
+};
+static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip, const Bends& bends);
+static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error, const Bends& bends);
+
+// The part's triangles close to an edge, to see how its faces bend away from it
+struct FacesNear {
+    std::vector<std::array<Vector3, 4>> tris;  // corners and normal
+
+    FacesNear(const Manifold& part, const std::vector<EdgeRef>& chain, float reach) {
+        Vector3 lo = chain[0].a, hi = lo;
+        for (const EdgeRef& e : chain) for (Vector3 v : {e.a, e.b}) { lo = Vector3Min(lo, v); hi = Vector3Max(hi, v); }
+        lo = Vector3SubtractValue(lo, reach); hi = Vector3AddValue(hi, reach);
+        const manifold::MeshGL m = part.GetMeshGL();
+        for (size_t t = 0; t + 2 < m.triVerts.size(); t += 3) {
+            Vector3 v[3];
+            for (int k = 0; k < 3; k++) { const float* p = &m.vertProperties[m.triVerts[t + k] * m.numProp]; v[k] = {p[0], p[1], p[2]}; }
+            const Vector3 l = Vector3Min(v[0], Vector3Min(v[1], v[2])), h = Vector3Max(v[0], Vector3Max(v[1], v[2]));
+            if (l.x > hi.x || l.y > hi.y || l.z > hi.z || h.x < lo.x || h.y < lo.y || h.z < lo.z) continue;
+            const Vector3 n = Vector3CrossProduct(Vector3Subtract(v[1], v[0]), Vector3Subtract(v[2], v[0]));
+            if (Vector3Length(n) > 1e-9f) tris.push_back({v[0], v[1], v[2], Vector3Normalize(n)});
+        }
+    }
+    // The face with normal `n` at `at`, looked at `s` mm away along `f`: how it bends on the way there (+ towards n).
+    float bend(Vector3 at, Vector3 n, Vector3 f, float s) const {
+        const Vector3 o = Vector3Add(at, Vector3Scale(f, s));
+        float best = s * 0.8f, sign = 0;
+        for (const auto& t : tris) {
+            const float turn = Vector3DotProduct(t[3], n);
+            if (turn < 0.5f) continue;
+            const float h = Vector3DotProduct(Vector3Subtract(t[0], o), t[3]) / turn;  // where the line o + h n meets its plane
+            if (std::fabs(h) >= best) continue;
+            const Vector3 p = Vector3Add(o, Vector3Scale(n, h));
+            bool in = true;
+            for (int k = 0; k < 3 && in; k++) in = Vector3DotProduct(Vector3CrossProduct(Vector3Subtract(t[(k + 1) % 3], t[k]), Vector3Subtract(p, t[k])), t[3]) > -1e-6f;
+            // an even bend that comes this far has turned this much: anything else is another face
+            if (!in || std::fabs(std::asin(std::clamp(-Vector3DotProduct(t[3], f), -1.0f, 1.0f)) - 2 * std::atan(h / s)) > 0.2f) continue;
+            best = std::fabs(h);
+            sign = h < 0 ? -1.0f : 1.0f;
+        }
+        const float h = sign * best;
+        return sign == 0 || best < 0.004f + s * 0.002f ? 0 : 2 * h / (s * s + h * h);
+    }
+    Bends at(Vector3 p, Vector3 n1, Vector3 n2, Vector3 along, float size, bool chamfer) const {
+        n1 = Vector3Normalize(n1); n2 = Vector3Normalize(n2);
+        const float c12 = Vector3DotProduct(n1, n2);
+        if (std::fabs(c12) > 0.995f) return {};
+        // into each face, square to the edge and away from the other face's outside
+        Vector3 f1 = Vector3Normalize(Vector3CrossProduct(along, n1)), f2 = Vector3Normalize(Vector3CrossProduct(along, n2));
+        // (an inside corner is one where the faces run towards each other's outside)
+        const float in = concave ? 1.0f : -1.0f;
+        if (Vector3DotProduct(f1, n2) * in < 0) f1 = Vector3Negate(f1);
+        if (Vector3DotProduct(f2, n1) * in < 0) f2 = Vector3Negate(f2);
+        const float reach = std::max(0.05f, chamfer ? size : size * std::sqrt((1 - c12) / (1 + c12)));  // as far as the rounding goes on a flat face
+        Bends b;
+        b.k1 = bend(p, n1, f1, reach);
+        b.k2 = bend(p, n2, f2, reach);
+        b.curved = b.k1 != 0 || b.k2 != 0;
+        if (concave) { b.k1 = -b.k1; b.k2 = -b.k2; }
+        return b;
+    }
+    bool concave = false;
+};
 
 // The piece for one rounded edge: material to cut away at an outside edge, or to add at an inside
 // edge. An inside corner is an outside corner of the empty space, so it uses the same shape with the
@@ -875,7 +942,8 @@ static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool f
 // A fillet or chamfer along a smooth chain of edge pieces (a curved edge): the profile is placed at
 // every corner of the chain, square to the chain there, and the sections are joined into one solid.
 // `closed`: the chain goes all the way round. Pieces must run a -> b in order, normals paired alike.
-static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float size, bool chamfer, std::string& error) {
+// The faces beside it may be round themselves (a handle on a mug): `part` tells how they bend.
+static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float size, bool chamfer, const Manifold& part, std::string& error) {
     size_t n = chain.size();
     bool flip = chain[0].concave;
     std::vector<Vector3> pts;  // the chain's corners
@@ -884,6 +952,23 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
     size_t S = pts.size();
     std::vector<std::vector<Vector3>> sections(S);
     size_t K = 0;
+    Polygon2 firstEnd, lastEnd;
+    std::vector<Bends> bends(S);
+    FacesNear faces(part, chain, size * 2.5f);
+    faces.concave = flip;
+    bool curved = false;
+    auto around = [&](size_t i, const EdgeRef*& p, const EdgeRef*& q) {  // the pieces on either side of a corner
+        p = &chain[closed ? (i + n - 1) % n : (i == 0 ? 0 : i - 1)];
+        q = &chain[closed ? i % n : std::min(i, n - 1)];
+    };
+    for (size_t i = 0; i < S; i++) {
+        const EdgeRef *p, *q;
+        around(i, p, q);
+        const Vector3 along = Vector3Normalize(Vector3Add(Vector3Normalize(Vector3Subtract(p->b, p->a)), Vector3Normalize(Vector3Subtract(q->b, q->a))));
+        bends[i] = faces.at(pts[i], Vector3Add(p->n1, q->n1), Vector3Add(p->n2, q->n2), along, size, chamfer);
+        curved = curved || bends[i].curved;
+    }
+    for (Bends& b : bends) b.curved = curved;  // (all sections have the same number of corners)
     for (size_t i = 0; i < S; i++) {
         // the pieces on either side of this corner
         size_t before = closed ? (i + n - 1) % n : (i == 0 ? 0 : i - 1);
@@ -893,13 +978,15 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
         Vector3 n1 = Vector3Normalize(Vector3Add(p.n1, q.n1)), n2 = Vector3Normalize(Vector3Add(p.n2, q.n2));
         Polygon2 poly;
         Vector3 x, y;
-        if (!edgeProfile(n1, n2, size, chamfer, flip, poly, x, y, error)) return Manifold();
+        if (!edgeProfile(n1, n2, size, chamfer, flip, poly, x, y, error, bends[i])) return Manifold();
         Vector3 at = pts[i];
         if (!closed && (i == 0 || i == S - 1) && !flip) {  // free ends of a cutter reach a hair past the end
             Vector3 d = Vector3Normalize(Vector3Subtract(chain[after].b, chain[after].a));
             at = Vector3Add(at, Vector3Scale(d, i == 0 ? -0.02f : 0.02f));
         }
         for (Vector2 v : poly) sections[i].push_back(Vector3Add(at, Vector3Add(Vector3Scale(x, v.x), Vector3Scale(y, v.y))));
+        if (i == 0) firstEnd = poly;
+        if (i == S - 1) lastEnd = poly;
         if (i == 0) K = poly.size();
         else if (poly.size() != K) { error = "The edge changes too much along its length"; return Manifold(); }
     }
@@ -917,7 +1004,20 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
             mg.triVerts.insert(mg.triVerts.end(), {id(s, k), id(s2, k2), id(s, k2)});
         }
     }
-    if (!closed) {  // end caps: fans from the corner point (index 1), which sees the whole profile
+    if (!closed && curved) {
+        for (bool last : {false, true}) {
+            const Polygon2& end = last ? lastEnd : firstEnd;
+            const bool turned = signedArea(end) < 0;
+            SimplePolygon loop;
+            for (Vector2 v : end) loop.push_back({v.x, v.y});
+            if (turned) std::reverse(loop.begin(), loop.end());
+            for (auto t : manifold::Triangulate({loop})) {
+                if (turned) for (int c = 0; c < 3; c++) t[c] = (int)K - 1 - t[c];
+                if (turned != last) std::swap(t[1], t[2]);
+                for (int c = 0; c < 3; c++) mg.triVerts.push_back(id(last ? S - 1 : 0, (size_t)t[c]));
+            }
+        }
+    } else if (!closed) {  // end caps: fans from the corner point (index 1), which sees the whole profile
         for (size_t k = 0; k < K; k++) {
             size_t k2 = (k + 1) % K;
             if (k == 1 || k2 == 1) continue;
@@ -940,7 +1040,17 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
 // Sort picked edge pieces into chains: pieces that meet end to end and carry on smoothly
 // (a curved edge) go into one chain, in order, each running a -> b, with their face normals
 // paired the same way. A lone straight edge is a chain of one.
-static std::vector<std::pair<std::vector<EdgeRef>, bool>> edgeChains(const std::vector<EdgeRef>& edges) {
+static std::vector<std::pair<std::vector<EdgeRef>, bool>> edgeChains(std::vector<EdgeRef> edges) {
+    // Where two round faces cross there can be crumbs between the pieces, too short to have a direction: their ends become one point
+    for (size_t k = 0; k < edges.size(); k++) {
+        const Vector3 a = edges[k].a, b = edges[k].b;
+        if (edges.size() < 4 || Vector3Distance(a, b) > 0.01f) continue;
+        const Vector3 mid = Vector3Lerp(a, b, 0.5f);
+        for (EdgeRef& e : edges)
+            for (Vector3* v : {&e.a, &e.b})
+                if (Vector3Distance(*v, a) < 1e-4f || Vector3Distance(*v, b) < 1e-4f) *v = mid;
+    }
+    if (edges.size() >= 4) edges.erase(std::remove_if(edges.begin(), edges.end(), [](const EdgeRef& e) { return Vector3Distance(e.a, e.b) < 1e-4f; }), edges.end());
     std::vector<std::pair<std::vector<EdgeRef>, bool>> out;
     std::vector<bool> used(edges.size(), false);
     auto near = [](Vector3 u, Vector3 v) { return Vector3Distance(u, v) < 1e-3f; };
@@ -987,16 +1097,16 @@ static std::vector<std::pair<std::vector<EdgeRef>, bool>> edgeChains(const std::
 
 int edgeCount(const std::vector<EdgeRef>& edges) { return (int)edgeChains(edges).size(); }
 
-// extA / extB: how far the piece reaches past each end (-1 = the usual). Pieces of a curved edge
-// reach a little past the ends they share with the next piece, so no thin ridge stays between them.
-static Manifold edgePiece(const EdgeRef& e, float size, bool chamfer, std::string& error, bool& concave, float extA = -1, float extB = -1) {
-    concave = e.concave;
-    return edgeCutter(e, size, chamfer, error, e.concave, extA, extB);
+static Manifold edgePiece(const EdgeRef& e, float size, bool chamfer, const Manifold& part, std::string& error) {
+    FacesNear faces(part, {e}, size * 2.5f);
+    faces.concave = e.concave;
+    const Vector3 along = Vector3Normalize(Vector3Subtract(e.b, e.a));
+    return edgeCutter(e, size, chamfer, error, e.concave, faces.at(Vector3Lerp(e.a, e.b, 0.5f), e.n1, e.n2, along, size, chamfer));
 }
 
 // The cross-section of the material a fillet or chamfer takes off (or adds, flip) at an edge
 // between faces with outward normals n1 and n2. `poly` is in the frame x, y (both square to the edge).
-static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error) {
+static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error, const Bends& bends) {
     n1 = Vector3Normalize(n1); n2 = Vector3Normalize(n2);
     if (flip) { n1 = Vector3Negate(n1); n2 = Vector3Negate(n2); }
     float c12 = Vector3DotProduct(n1, n2);
@@ -1016,6 +1126,74 @@ static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool f
     }
     const float eps = 0.02f;
     poly.clear();
+    if (bends.curved) {
+        // Each face as an arc from the edge: `s` along it, and how far it has come away from its flat
+        auto on = [&](Vector2 F, Vector2 N, float k, float s, Vector2& normal) {
+            if (std::fabs(k) < 1e-6f) { normal = N; return Vector2Scale(F, s); }
+            const float a = s * k;
+            normal = Vector2Subtract(Vector2Scale(N, std::cos(a)), Vector2Scale(F, std::sin(a)));
+            return Vector2Add(Vector2Scale(F, std::sin(a) / k), Vector2Scale(N, (1 - std::cos(a)) / k));
+        };
+        // How deep a point lies under a face, and how far along the face it is
+        auto depth = [&](Vector2 c, Vector2 F, Vector2 N, float k, float& s) {
+            if (std::fabs(k) < 1e-6f) { s = Vector2DotProduct(c, F); return -Vector2DotProduct(c, N); }
+            const Vector2 o = Vector2Scale(N, 1 / k), d = Vector2Subtract(c, o);
+            const float sign = k > 0 ? 1.0f : -1.0f;
+            s = std::atan2(sign * Vector2DotProduct(d, F), -sign * Vector2DotProduct(d, N)) / k;
+            return (Vector2Length(d) - 1 / std::fabs(k)) * sign;
+        };
+        float s1 = size, s2 = size;
+        Vector2 c = Vector2Scale(Vector2Add(N1, N2), -size / (1 + c12));  // as for flat faces; then moved until it touches both
+        if (!chamfer) {
+            float d1 = 0, d2 = 0;
+            for (int step = 0; step < 30; step++) {
+                d1 = depth(c, F1, N1, bends.k1, s1);
+                d2 = depth(c, F2, N2, bends.k2, s2);
+                if (std::fabs(d1 - size) + std::fabs(d2 - size) < 1e-5f * size) break;
+                Vector2 g1, g2;
+                on(F1, N1, bends.k1, s1, g1);  // (going against a face's normal takes it deeper)
+                on(F2, N2, bends.k2, s2, g2);
+                const float det = g1.x * g2.y - g1.y * g2.x, a = d1 - size, b = d2 - size;
+                if (std::fabs(det) < 1e-3f) break;
+                c = Vector2Add(c, {(a * g2.y - b * g1.y) / det, (g1.x * b - g2.x * a) / det});
+            }
+            if (!(std::fabs(d1 - size) + std::fabs(d2 - size) < 1e-2f * size) || s1 <= 0 || s2 <= 0 || std::fabs(s1 * bends.k1) > 1.5f || std::fabs(s2 * bends.k2) > 1.5f) {
+                error = "The radius is too big for how the faces beside this edge bend";
+                return false;
+            }
+        }
+        Vector2 m1, m2, n;
+        const Vector2 t1 = on(F1, N1, bends.k1, s1, m1), t2 = on(F2, N2, bends.k2, s2, m2);
+        // The part's round faces are really many flat ones, so they lie a little to either side of the arcs here: the piece reaches
+        // well past them, and leaves each face on a gentle slope, so that no step (and no line) shows where it ends.
+        const float past = std::clamp(size * 0.1f, 0.02f, 0.2f), lip = past / 3;
+        auto slope = [&](Vector2 t, Vector2 m, Vector2 f) {
+            const Vector2 along = Vector2DotProduct({m.y, -m.x}, f) > 0 ? Vector2{m.y, -m.x} : Vector2{-m.y, m.x};
+            return Vector2Add(t, Vector2Add(Vector2Scale(along, lip * 3), Vector2Scale(m, lip)));
+        };
+        if (chamfer) poly.push_back(t1);
+        poly.push_back(slope(t1, m1, F1));
+        for (int k = kBendSteps; k >= 0; k--) {
+            const Vector2 p = on(F1, N1, bends.k1, s1 * (k + 1) / (kBendSteps + 1), n);
+            poly.push_back(Vector2Add(p, Vector2Scale(n, past)));
+        }
+        poly.push_back(Vector2Scale(Vector2Add(N1, N2), past * 1.5f));
+        for (int k = 0; k <= kBendSteps; k++) {
+            const Vector2 p = on(F2, N2, bends.k2, s2 * (k + 1) / (kBendSteps + 1), n);
+            poly.push_back(Vector2Add(p, Vector2Scale(n, past)));
+        }
+        poly.push_back(slope(t2, m2, F2));
+        if (chamfer) { poly.push_back(t2); return true; }
+        const float a1 = std::atan2(m1.y, m1.x), a2 = std::atan2(m2.y, m2.x);
+        float sweep = a1 - a2;
+        while (sweep > PI) sweep -= 2 * PI;
+        while (sweep < -PI) sweep += 2 * PI;
+        for (int k = 0; k <= 24; k++) {
+            const float a = a2 + sweep * k / 24;
+            poly.push_back({c.x + size * std::cos(a), c.y + size * std::sin(a)});
+        }
+        return true;
+    }
     if (chamfer) {
         Vector2 t1 = Vector2Scale(F1, size), t2 = Vector2Scale(F2, size);
         poly = {t1, Vector2Add(t1, Vector2Scale(N1, eps)), Vector2Scale(Vector2Add(N1, N2), eps * 2),
@@ -1041,21 +1219,20 @@ static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool f
     return true;
 }
 
-static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip, float extA, float extB) {
+static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip, const Bends& bends) {
     Vector3 d = Vector3Subtract(e.b, e.a);
     float len = Vector3Length(d);
     if (len < 1e-4f) { error = "An edge is too short"; return Manifold(); }
     Polygon2 poly;
     Vector3 x, y;
-    if (!edgeProfile(e.n1, e.n2, size, chamfer, flip, poly, x, y, error)) return Manifold();
+    if (!edgeProfile(e.n1, e.n2, size, chamfer, flip, poly, x, y, error, bends)) return Manifold();
     if (signedArea(poly) < 0) std::reverse(poly.begin(), poly.end());
     Polygons ps;
     SimplePolygon sp;
     for (Vector2 p : poly) sp.push_back({p.x, p.y});
     ps.push_back(sp);
     const float ext = flip ? 0.0f : 0.02f;  // pieces that add material must not stick out past the ends
-    float ea = extA >= 0 ? extA : ext, eb = extB >= 0 ? extB : ext;
-    Manifold m = Manifold::Extrude(ps, len + ea + eb).Translate({0, 0, -ea});
+    Manifold m = Manifold::Extrude(ps, len + 2 * ext).Translate({0, 0, -ext});
     // Local z runs from a to b (a mirrored frame is fine: Manifold keeps the solid the right way out).
     return m.Transform(frame(x, y, Vector3Normalize(d), e.a));
 }
@@ -3679,8 +3856,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 for (const EdgeRef& e : chain)
                     if (e.concave != concave) { error = "A curved edge can't be inside and outside at once"; break; }
                 if (!error.empty()) break;
-                Manifold c = chain.size() == 1 ? edgePiece(chain[0], size, f.edgeChamfer, error, concave)
-                                               : edgeSweep(chain, closed, size, f.edgeChamfer, error);
+                Manifold c = chain.size() == 1 ? edgePiece(chain[0], size, f.edgeChamfer, part, error)
+                                               : edgeSweep(chain, closed, size, f.edgeChamfer, part, error);
                 if (!error.empty()) break;
                 (concave ? fillers : cutters).push_back(c);
             }
