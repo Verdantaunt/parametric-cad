@@ -6,6 +6,7 @@
 #include "Geometry.h"
 #include "raylib.h"
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <memory>
@@ -739,6 +740,10 @@ std::string fromBase64(const std::string& text);
 // feature was changed into something else: then it is an ordinary extrude or revolve.
 Shape* primitiveShape(Document& doc, const Feature& f);
 void   sizeSphere(Shape& s, float diameter);   // the half circle a sphere is spun from; it stays on its lowest point
+// Every number of a feature or a shape that can be typed, with its name in `exprs`.
+using NumberVisitor = std::function<void(const std::string& key, float& v)>;
+void   visitNumbers(Feature& f, const NumberVisitor& fn);
+void   visitNumbers(Shape& s, const NumberVisitor& fn);
 void   sizeChanged(Shape& s, float w, float h, float diameter);  // these were its sizes: keep what `centred` says
 // A vector turned like a Move does it (degrees about X, then Y, then Z), and such angles turned `deg` more about a world axis
 Vector3 turnedBy(Vector3 v, Vector3 turn);

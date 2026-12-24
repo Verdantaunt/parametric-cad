@@ -1210,9 +1210,7 @@ bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std
 // ---------------------------------------------------------------------------
 // Parameters and formulas
 // ---------------------------------------------------------------------------
-using NumberVisitor = std::function<void(const std::string& key, float& v)>;
-
-static void visitNumbers(Feature& f, const NumberVisitor& fn) {
+void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
@@ -1227,7 +1225,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale);
 }
 
-static void visitNumbers(Shape& s, const NumberVisitor& fn) {
+void visitNumbers(Shape& s, const NumberVisitor& fn) {
     fn("x", s.pos.x); fn("y", s.pos.y); fn("x2", s.pos2.x); fn("y2", s.pos2.y);
     fn("w", s.w); fn("h", s.h); fn("starInner", s.starInner); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
     for (SketchConstraint& c : s.cons)

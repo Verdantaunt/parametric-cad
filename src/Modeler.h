@@ -58,6 +58,7 @@ struct BuildResult {
 // feature that is different (Modeler.cpp). Give the same one to every build of a design being edited.
 struct BuildMemory;
 std::shared_ptr<BuildMemory> makeBuildMemory();
+std::shared_ptr<BuildMemory> copyBuildMemory(const BuildMemory& m);
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
 
 // Square millimetres of the areas a feature uses. What two areas share counts once.

@@ -55,6 +55,7 @@ add_executable(ParametricCAD
     src/Check.cpp
     src/CheckConstruct.cpp
     src/CheckRefs.cpp
+    src/CheckEdits.cpp
     src/CheckFaces.cpp
     src/CheckSpeed.cpp
     src/CheckAssembly.cpp

@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 // Self-check without a window: builds the built-in example parts and any .pcad files given, and
 // checks that every feature builds, every body is watertight and the volumes match tests/expected.txt.
 //
@@ -11,6 +12,8 @@ int checkSpeed();     // the shortcuts for large designs, broken files (CheckSpe
 int checkAssembly();  // components, joints between them, collisions (CheckAssembly.cpp)
 int checkConstruct();  // construction planes, axes and points (CheckConstruct.cpp)
 int checkFaceRefs();  // features follow the part (CheckRefs.cpp): how many checks failed
+int checkEdits();     // finished parts survive changes anywhere in the timeline (CheckEdits.cpp)
+int checkEditsOf(const std::string& name, struct Document doc);  // ... every change there is to one design, all printed
 int checkFaces();     // tools on picked faces, and how far an extrude goes (CheckFaces.cpp)
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)

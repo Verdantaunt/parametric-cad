@@ -2381,6 +2381,7 @@ struct BuildMemory {
     std::vector<Run> runs;  // the newest last
 };
 std::shared_ptr<BuildMemory> makeBuildMemory() { return std::make_shared<BuildMemory>(); }
+std::shared_ptr<BuildMemory> copyBuildMemory(const BuildMemory& m) { return std::make_shared<BuildMemory>(m); }
 
 // Is this face (number `face` in `whole`) more than the flat piece `flat` of it?
 static bool faceBends(const Manifold& body, const std::vector<int>& whole, int face, const refs::FaceHit& flat) {

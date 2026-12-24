@@ -3581,11 +3581,22 @@ int runCheck(int argc, char** argv) {
     }
     if (!check) return -1;
     attachParentConsole();
+    if (only == "edits" && !files.empty()) {  // every change there is to these designs (demo12 = a built-in one)
+        int failed = 0;
+        for (const std::string& f : files) {
+            std::string text, err;
+            Document d;
+            if (f.rfind("demo", 0) == 0) d = makeDemo(std::atoi(f.c_str() + 4));
+            else if (!readFile(f, text) || !loadDocument(text, d, err)) { std::printf("could not open %s: %s\n", f.c_str(), err.c_str()); failed++; continue; }
+            failed += checkEditsOf(f.substr(f.find_last_of("/\\") + 1), d);
+        }
+        return failed ? 1 : 0;
+    }
     if (!only.empty()) {  // one group of checks, while working on what it is about
-        const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"faces", checkFaces}, {"construct", checkConstruct}, {"tools", checkTools},
+        const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"construct", checkConstruct}, {"tools", checkTools},
                                                          {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, faces, construct, tools, assembly, studies or speed\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, construct, tools, assembly, studies or speed\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3666,6 +3677,7 @@ int runCheck(int argc, char** argv) {
     failures += checkOwnFiles();
     failures += checkJointFollows();
     failures += checkFaceRefs();
+    failures += checkEdits();
     failures += checkFaces();
     failures += checkStress();
     failures += checkSketchFollows();
