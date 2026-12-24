@@ -158,6 +158,11 @@ private:
     int  m_runToEnd = -1, m_runToEndFrame = 0;
     bool m_exportAnyway = false;
     void needWholePart();               // before exports and studies: closes a dialog that hides later features
+    int   m_dragStep = -1;      // the step in the timeline that the mouse went down on
+    float m_dragStepX = 0;
+    bool  m_dragStepOn = false; // it is on its way to another place
+    int   m_dragStepTo = -1;    // where it would go, and why it can't
+    std::string m_dragStepWhy;
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void rebuild();
     void keepSolid();
@@ -221,6 +226,7 @@ private:
     std::string bodyNames(const std::vector<int>& bodies) const;  // "Body1" or "3 bodies"
     void duplicateFeature(int featureId);  // a copy right after it (with its own copy of the sketch it uses)
     void moveFeature(int featureId, int dir);  // one step earlier (-1) or later (+1) in the timeline
+    void moveFeatureTo(int id, int to);
     void setSketchTool(SketchTool t);
 
     // ---- sketch drawing ----
@@ -572,6 +578,8 @@ private:
     bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true, m_showConstruction = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
+    void dragStep(float x0, float y, Vector2 mouse);
+    Color problemColor(int idx) const;  // yellow when the step was built all the same, red when it wasn't
 
     // ---- state ----
     OrbitCamera m_orbit;

@@ -148,7 +148,7 @@ void App::loadTab(int i) {
     m_rollback = t.rollback;
     m_builtUpTo = buildLimit();
     m_lostSeen.clear();
-    for (auto& [id, list] : m_build.lostEdges) m_lostSeen.insert(id);
+    m_lostSeen = failedSteps();
     m_stripHover = m_browserBody = -1;
     m_browserGroup.clear();
     m_partDrag = PartDrag{};
@@ -200,6 +200,7 @@ void App::loadTab(int i) {
     m_dwgCard = false;
     m_dwgMore = 0;
     dwgForgetThumbs();
+    m_dragStep = -1;
     m_dragging = m_dragMarker = m_arrowDrag = m_boxPending = m_boxSel = false;
     m_lastClickFeature = -1;
     m_bodyPanel = m_exportOpen = m_colorPicker = m_branchNaming = m_cmdOpen = false;

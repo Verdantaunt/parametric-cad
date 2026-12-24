@@ -574,5 +574,42 @@ int checkEdits() {
         failures += bad > 0;
         std::printf("%s edits-%-18s %d changes, %d wrong %s\n", bad ? "FAIL" : "ok  ", part.name, tries, bad, first.c_str());
     }
+    if (!one) {  // what is said when something can't be as it was
+        std::string bad;
+        auto want = [&](bool ok, const char* what) { if (!ok) bad += std::string(bad.empty() ? "" : ", ") + what; };
+        for (const Part& part : parts()) {
+            if (part.name != std::string("cover")) continue;
+            Sizes usual;
+            std::map<std::string, bool> with;
+            for (const Range& r : part.sizes) usual.push_back(r.usual);
+            for (const char* o : part.optional) with[o] = true;
+            Maker m = part.make(usual, with);
+            m.build(); m.build();
+            const Document& doc = m.desk.doc;
+            auto id = [&](const char* name) { for (const Feature& f : doc.features) if (f.name == name) return f.id; return -1; };
+            auto after = [&](const std::function<void(Document&)>& change, const char* step, bool warning, const char* says) {
+                Desk d;
+                d.doc = doc;
+                change(d.doc);
+                d.build();
+                const int at = d.doc.indexOf(id(step));
+                return at >= 0 && d.now.errors[at].find(says) != std::string::npos && d.now.warning(at, id(step)) == warning;
+            };
+            want(m.desk.errors().empty(), "fine to begin with");
+            want(after([&](Document& d) { d.find(id("Corners"))->edgeSize = 25; }, "Corners", true, "room for"), "a rounding that is too big");
+            want(after([&](Document& d) { d.find(id("Block"))->suppressed = true; }, "Pull", false, "Block, which makes it, is switched off"), "a body that isn't there");
+            want(after([&](Document& d) { deleteStep(d, id("Block")); }, "Boss sketch", true, "stays where it was"), "a sketch without its face");
+            Document moved = doc;
+            const int boss = doc.indexOf(id("Boss"));
+            want(!moveStep(moved, id("Boss"), 0).empty() && moved.indexOf(id("Boss")) == boss, "a step before what it is made from");
+            want(moveStep(moved, id("Under"), doc.indexOf(id("Boss sketch"))).empty() && moved.indexOf(id("Under")) < moved.indexOf(id("Boss sketch")), "a step moved");
+            Desk d;
+            d.doc = moved;
+            d.build();
+            want(differs(m.desk.size(), d.size()).empty() && d.errors().empty(), "the same part after moving a step");
+        }
+        failures += !bad.empty();
+        std::printf("%s edits-%-18s %s\n", bad.empty() ? "ok  " : "FAIL", "told", bad.empty() ? "warnings, problems and moved steps" : bad.c_str());
+    }
     return failures;
 }

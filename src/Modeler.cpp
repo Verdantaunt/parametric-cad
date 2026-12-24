@@ -3684,6 +3684,11 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 (concave ? fillers : cutters).push_back(c);
             }
             if (!error.empty()) { r.errors[i] = error; continue; }
+            if (const float room = track.roomFor(now.found, f.edgeChamfer, partId, part); size > room * 1.0005f + 1e-3f && r.errors[i].empty()) {
+                char most[32];
+                std::snprintf(most, sizeof most, "%.2f", std::floor(room * 100) / 100);
+                warn(i, std::string(f.edgeChamfer ? "The bevel" : "The radius") + " is too big for the faces beside these edges, so the part may come out wrong. There is room for " + most + " mm");
+            }
             Manifold cut = Manifold::BatchBoolean(cutters, manifold::OpType::Add);
             Manifold fill = Manifold::BatchBoolean(fillers, manifold::OpType::Add);
             solids[f.id] = {cut, true};

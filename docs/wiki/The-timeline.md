@@ -7,6 +7,7 @@ The strip at the bottom shows every step the part is made of, in order. The prog
 | Double-click a step | Edit it. Later steps go grey until you press OK. |
 | Point at a step | See which faces it made |
 | Right-click a step | Edit its sketch, switch it off, duplicate, delete and more |
+| Drag a step | Move it to another place. A line shows where it goes in, and a red one says why it can't. |
 | Drag the marker at the end | Roll back. New steps go in where the marker is. |
 | The arrows on the left | Go one step at a time and watch how it was built |
 
@@ -16,7 +17,12 @@ Click a step to see its name, which you can change, and the **Earlier** and **La
 
 ## Warnings
 
-A step with a red sign has lost something it was built on, for example an edge that isn't there any more. Point at it to read why. The rest of the part is still built, and the sign goes away when what it needs comes back.
+Point at a step with a colour to read what is wrong and what to do about it.
+
+- **Yellow** is a warning. The step is built, but something it was made on is gone. A hole stays where it last was, for example.
+- **Red** is a problem. The step is not built. The rest of the part is.
+
+The colour goes away when what the step needs comes back.
 
 ## Steps that take too long
 

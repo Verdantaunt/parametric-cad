@@ -216,6 +216,7 @@ void lightColors() {
     col::bgTop        = {233, 237, 241, 255};
     col::bgBottom     = {233, 237, 241, 255};
     col::error        = {210, 60, 50, 255};
+    col::warning      = {196, 124, 0, 255};
     col::ok           = {40, 150, 80, 255};
     col::sketch       = {28, 84, 200, 255};
     col::highlight    = {245, 130, 20, 255};
@@ -272,6 +273,7 @@ void darkColors() {
     col::bgTop        = {47, 51, 63, 255};
     col::bgBottom     = {41, 45, 57, 255};
     col::error        = {255, 128, 112, 255};
+    col::warning      = {246, 190, 72, 255};
     col::ok           = {96, 186, 96, 255};
     col::sketch       = {120, 180, 255, 255};
     col::highlight    = {255, 170, 40, 255};

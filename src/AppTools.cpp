@@ -1716,7 +1716,7 @@ bool App::drawHoleDialog(Feature* f) {
         if (maxBody(f->id) > 1) panelBody(*f, "Cuts", f->body, true, false);
         if (m_holeCircle && panelButton("Drill the other way")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
         const int idx = m_doc.indexOf(f->id);
-        if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), col::error);
+        if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), problemColor(idx));
         m_panelY += 4;
         const float used = m_panelY - m_dialogRect.y + 47;
         drawHoleSection(f, std::clamp(room - used, 132.0f, 212.0f));
@@ -1759,7 +1759,7 @@ bool App::drawShapeDialog(Feature* f) {
         }
     }
     const int idx = m_doc.indexOf(f->id);
-    if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), col::error);
+    if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     m_panelY += 8;
     if (panelButton("OK", cantFinish())) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }
@@ -1839,7 +1839,7 @@ bool App::drawMoveDialog(Feature* f) {
         }
     }
     const int idx = m_doc.indexOf(f->id);
-    if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), col::error);
+    if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     m_panelY += 8;
     if (panelButton("OK", cantFinish())) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }

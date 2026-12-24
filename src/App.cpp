@@ -1198,7 +1198,7 @@ void App::rebuild() {
     rememberPicks(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
     for (auto it = m_lostSeen.begin(); it != m_lostSeen.end();) {  // (features that aren't built now keep their place on the list)
         int at = m_doc.indexOf(*it);
-        if (at < 0 || m_builtUpTo < 0 || at < m_builtUpTo) it = m_lostSeen.erase(it);
+        if (at < 0 || ((m_builtUpTo < 0 || at < m_builtUpTo) && m_build.errors[at].empty())) it = m_lostSeen.erase(it);
         else ++it;
     }
     tellLost();
@@ -1961,13 +1961,22 @@ void App::startCopy(FeatureType type) {
     focusMainField(f);
 }
 
-// Tells about each step that lost its face or edge, once. Not while a number is being typed: the 9 of 90 can lose what 90 has.
+// Tells about each step that got a problem, once. Not while a number is being typed: the 9 of 90 can lose what 90 has. And not
+// about the step whose dialog is open: that says so itself.
 void App::tellLost() {
-    m_lostWaits = m_focusField >= 0 && !m_build.lostEdges.empty();
+    m_lostWaits = m_focusField >= 0 && std::any_of(m_build.errors.begin(), m_build.errors.end(), [](const std::string& e) { return !e.empty(); });
     if (m_lostWaits) return;
-    for (auto& [id, list] : m_build.lostEdges)
-        if (const Feature* f = m_doc.find(id); f && m_lostSeen.insert(id).second)
-            message(f->name + " can't find " + (f->type == FeatureType::Construct ? "what it was made from" : f->type == FeatureType::EdgeFillet ? "its edge" : f->type == FeatureType::Sketch ? "what it was drawn on" : "its face") + " any more. Right-click it in the timeline to pick again");
+    const int open = m_mode == Mode::EditFeature ? m_featureId : m_mode == Mode::Sketch ? m_sketchId : -1;
+    std::vector<size_t> fresh;
+    for (size_t i = 0; i < m_build.errors.size() && i < m_doc.features.size(); i++)
+        if (const Feature& f = m_doc.features[i]; !m_build.errors[i].empty() && f.id != open && m_lostSeen.insert(f.id).second) fresh.push_back(i);
+    if (fresh.empty()) return;
+    const std::string first = m_doc.features[fresh[0]].name + ": " + m_build.errors[fresh[0]];
+    if (fresh.size() == 1) { message(first); return; }
+    std::string names;
+    for (size_t k = 0; k < fresh.size() && k < 3; k++) names += (k ? ", " : "") + m_doc.features[fresh[k]].name;
+    if (fresh.size() > 3) names += " and " + std::to_string(fresh.size() - 3) + " more";
+    message(names + " have a problem now. " + first);
 }
 
 void App::setStandardView(int which, bool fit) {
@@ -4014,33 +4023,38 @@ void App::offsetSelectedShape() {
 }
 
 void App::moveFeature(int id, int dir) {
-    int i = m_doc.indexOf(id), j = i + dir;
-    if (i < 0 || j < 0 || j >= (int)m_doc.features.size()) return;
+    const int i = m_doc.indexOf(id);
+    if (i < 0) return;
+    // (its own sketch lies right before it and goes along)
+    moveFeatureTo(id, i + dir - (dir < 0 && i > 0 && ownSketch(m_doc, m_doc.features[i]) == m_doc.features[i - 1].id ? 1 : 0));
+}
+
+void App::moveFeatureTo(int id, int to) {
+    const int i = m_doc.indexOf(id);
+    if (i < 0 || to < 0 || to >= (int)m_doc.features.size() || to == i) return;
     if (m_rollback >= 0) { message("Drag the timeline marker back to the end first"); return; }
-    const Feature& early = m_doc.features[std::min(i, j)];
-    const Feature& late  = m_doc.features[std::max(i, j)];
-    bool uses = late.sketchId == early.id || late.sketchId2 == early.id || late.attachFeature == early.id ||
-                std::any_of(late.loftMore.begin(), late.loftMore.end(), [&](const std::pair<int, int>& p) { return p.first == early.id; }) ||
-                late.conId == early.id || late.conId2 == early.id ||
-                std::any_of(late.conRefs.begin(), late.conRefs.end(), [&](const ConRef& r) { return r.id == early.id && r.kind != ConRef::Origin && r.kind != ConRef::None; }) ||
-                ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror) && late.sourceId == early.id);
-    if (uses) { message(late.name + " is built from " + early.name + ", so it has to come after it"); return; }
-    auto errorCount = [&] {
-        int n = 0;
-        for (const std::string& e : m_build.errors) n += e.empty() ? 0 : 1;
-        return n;
-    };
-    int before = errorCount();
+    Document next = m_doc;
+    if (const std::string why = moveStep(next, id, to); !why.empty()) { message(why); return; }
+    if (next.indexOf(id) == i) return;
+    const std::set<int> before = failedSteps();
     beginChange();
-    std::swap(m_doc.features[i], m_doc.features[j]);
+    m_doc = std::move(next);
     rebuild();
-    if (errorCount() > before) {  // something further down broke: put it back
+    const std::set<int> after = failedSteps();
+    const auto broken = std::find_if(after.begin(), after.end(), [&](int k) { return !before.count(k); });
+    if (broken != after.end()) {  // put it back, and say what would have gone wrong
+        const std::string name = m_doc.find(id)->name, other = m_doc.find(*broken)->name, why = m_build.errors[m_doc.indexOf(*broken)];
         m_doc = m_undo.back();
         m_undo.pop_back();
+        m_redo = std::move(m_oldRedo);
+        m_dirty = m_wasDirty;
         rebuild();
-        message("Moving it there breaks a later feature, so it stays where it was");
+        updateTitle();
+        message(name + " stays where it was. There, " + (*broken == id ? "it" : other) + " would have a problem: " + why);
         return;
     }
+    m_dirty = true;
+    updateTitle();
     m_selectedFeature = id;
 }
 

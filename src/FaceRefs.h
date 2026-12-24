@@ -100,6 +100,10 @@ public:
     // rounding, is one face here, where findFace only knows its flat pieces.
     std::vector<int> wholeFaces(int body, const manifold::Manifold& solid) const;
 
+    // How big a rounding (or bevel) these edges have room for: past the far side of a flat face beside one of them, or into the
+    // rounding of the edge across from it, it would eat up what isn't there. A big number when nothing is in the way.
+    float roomFor(const std::vector<EdgeRef>& edges, bool bevel, int body, const manifold::Manifold& solid) const;
+
     // Why a pick can't be found: "Extrude2 is switched off", "it was made by a feature that is deleted"...
     std::string reason(const EdgeRef& pick) const;
 

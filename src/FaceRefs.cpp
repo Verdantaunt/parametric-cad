@@ -993,6 +993,46 @@ bool Tracker::findEdge(EdgeRef& pick, const Bodies& bodies, EdgeRef& now, std::v
     return false;
 }
 
+float Tracker::roomFor(const std::vector<EdgeRef>& edges, bool bevel, int body, const Manifold& solid) const {
+    Surface& sf = surface(body, solid);
+    const std::vector<int> whole = sf.whole();
+    std::map<int, std::set<int>> flats;  // whole face -> its flat pieces
+    for (size_t t = 0; t < whole.size(); t++) if (sf.tris[t].face >= 0 && sf.tris[t].area > 1e-3f) flats[whole[t]].insert(sf.tris[t].face);
+    struct Side { int face; Vector3 a, b, dir, in; float per; };  // `in`: across the face, away from the edge; per: how far a size of 1 reaches
+    std::vector<Side> sides;
+    for (const EdgeRef& e : edges) {
+        if (Vector3Distance(e.a, e.b) < 1e-3f) continue;
+        const Vector3 dir = Vector3Normalize(Vector3Subtract(e.b, e.a)), mid = Vector3Scale(Vector3Add(e.a, e.b), 0.5f);
+        for (const Surface::Seg& s : sf.segs) {
+            if (pointSegment(mid, s.a, s.b) > kNear || Vector3DotProduct(s.n1, e.n1) + Vector3DotProduct(s.n2, e.n2) < 1.99f && Vector3DotProduct(s.n1, e.n2) + Vector3DotProduct(s.n2, e.n1) < 1.99f) continue;
+            const float turn = std::acos(Clamp(Vector3DotProduct(s.n1, s.n2), -1, 1));
+            for (int k = 0; k < 2; k++) {
+                const int t = k ? s.t2 : s.t1;
+                if (flats[whole[t]].size() != 1) continue;  // (a curved one)
+                const Vector3 n = k ? s.n2 : s.n1, o = k ? s.n1 : s.n2;
+                Vector3 in = Vector3Normalize(Vector3Subtract(o, Vector3Scale(n, Vector3DotProduct(n, o))));
+                if (!s.concave) in = Vector3Negate(in);
+                sides.push_back({sf.tris[t].face, e.a, e.b, dir, in, bevel ? 1 : std::tan(turn / 2)});
+            }
+            break;
+        }
+    }
+    float room = 1e30f;
+    for (const Side& s : sides) {
+        float far = 0;
+        for (int t : sf.faces[s.face].tris) for (const Vector3& v : sf.tris[t].v) far = std::max(far, Vector3DotProduct(Vector3Subtract(v, s.a), s.in));
+        room = std::min(room, far / s.per);
+        for (const Side& o : sides) {  // the edge across the same face is rounded too
+            if (o.face != s.face || Vector3DotProduct(o.in, s.in) > -0.999f) continue;
+            const float across = Vector3DotProduct(Vector3Subtract(o.a, s.a), s.in);
+            const float a = Vector3DotProduct(Vector3Subtract(o.a, s.a), s.dir), b = Vector3DotProduct(Vector3Subtract(o.b, s.a), s.dir);
+            if (across < kNear || std::max(a, b) < kNear || std::min(a, b) > Vector3Distance(s.a, s.b) - kNear) continue;  // (not beside each other)
+            room = std::min(room, across / (s.per + o.per));
+        }
+    }
+    return room;
+}
+
 std::vector<std::array<Vector3, 3>> Tracker::triangles(int body, const Bodies& bodies) const {
     std::vector<std::array<Vector3, 3>> out;
     for (const auto& [id, solid] : bodies)

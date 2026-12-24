@@ -70,7 +70,7 @@ inline Color text, subtle, faint;
 inline Color accent, hover;
 inline Color accentSoft;     // solid fill of a chosen or hovered row / dialog button ...
 inline Color onAccent;       // ... and the text on it
-inline Color error, ok, sketch, highlight;
+inline Color error, warning, ok, sketch, highlight;
 inline Color bgTop, bgBottom;
 inline Color dialog, dialogHeader, dialogTitle, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
 inline Color gridMinor, gridMajor, part, partSketch, edge, openLine, dimension, constraint;

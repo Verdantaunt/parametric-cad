@@ -4,6 +4,34 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: change your mind
+
+Go back and change an early sketch, a number or a parameter in a finished part, and the rest follows. This was tested by changing five
+realistic parts 600 times at random and comparing each one with the same part made at that size from the start.
+
+### What used to go wrong
+
+- **Fillets and chamfers jumped or vanished** after a press pull or a draft further up, or when an edge got longer. They stay on their edges.
+- **A boss or a hole on a face that moved** could be left floating a hair above the part, or leave a thin film over the hole.
+- **A sketch on top of an extrude lagged behind** when that extrude changed. It moves in the same rebuild.
+- **Rounded corners could be taken away** without a complaint about the bevel that ran around them.
+- **A fillet that is too big** could eat the whole part without a word. Now it says how much room there is.
+
+### When something really is gone
+
+- **Yellow** in the timeline is a warning: the step is still built. **Red** is a problem: it is not. Point at the step to read what is wrong
+  and what to do.
+- Holes, mirrors, joints and extrudes to a face **stay where they last were** when their edge or face goes away, instead of dropping out.
+- The texts say which step is the cause, such as "Body2 isn't there: Extrude3, which makes it, is switched off".
+- You are told as soon as a change breaks a later step, whatever the reason.
+
+### The timeline
+
+- **Drag a step** to another place. A line shows where it goes in, and if it can't go there you read why. A hole takes its sketch along.
+- Moving a step that would break something else puts everything back, also what `Ctrl+Y` had.
+
+Parts with gears and many picked edges rebuild faster. Models saved with v1.24 and v1.27 open the same as before.
+
 ## Unreleased: your hands already know this
 
 Things a Fusion user does without thinking, and that didn't work here.

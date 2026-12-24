@@ -711,6 +711,10 @@ const char* App::cantFinish() const {
     }
 }
 
+Color App::problemColor(int idx) const {
+    return idx >= 0 && idx < (int)m_doc.features.size() && m_build.warning(idx, m_doc.features[idx].id) ? col::warning : col::error;
+}
+
 void App::panelText(const char* text, Color c) {
     // Simple word wrap
     std::string line, word, all = text;
@@ -3406,22 +3410,23 @@ void App::drawTimelineStrip() {
         DrawRectangle((int)x, (int)y + 37, 31, 1, col::subtle);
         DrawRectangle((int)x + 15, (int)y + 34, 1, 3, col::subtle);
         Rectangle r = {x, y + 3, 30, 29};
-        bool hover = CheckCollisionPointRec(m, r);
+        bool hover = CheckCollisionPointRec(m, r) && !m_dragStepOn;
         bool sel = f.id == m_selectedFeature || f.id == m_featureId || f.id == m_sketchId || &f == owner;  // (a picked face shows the step that made it)
         bool err = i < m_build.errors.size() && !m_build.errors[i].empty();
         if (sel) { DrawRectangleRec(r, Fade(col::accent, 0.28f)); DrawRectangleLinesEx(r, 1.0f, col::accent); }
         else if (hover) DrawRectangleRec(r, col::hover);
         if (hover) { hoverOutline(r); m_stripHover = f.id; }
-        if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, col::error);
+        const Color bad = problemColor((int)i);
+        if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, bad);
         Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Construct ? conIcon(f.conKind) : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
                 : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::DeleteFace ? Icon::DeleteFace : f.type == FeatureType::Draft ? Icon::Draft : f.type == FeatureType::Thicken ? Icon::Thicken : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : f.type == FeatureType::Remove ? Icon::Bin : Icon::Mirror;
-        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
-        if (err && m_build.lostEdges.count(f.id)) {  // it lost a face or edge it was made on: a warning sign on the icon
+        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err && !m_build.warning(i, f.id) ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
+        if (err && (m_build.warning(i, f.id) || m_build.lostEdges.count(f.id))) {  // it lost a face or edge it was made on: a warning sign on the icon
             float wx = r.x + r.width - 7, wy = r.y + 1;
-            DrawTriangle({wx, wy}, {wx - 7, wy + 12}, {wx + 7, wy + 12}, col::error);
+            DrawTriangle({wx, wy}, {wx - 7, wy + 12}, {wx + 7, wy + 12}, bad);
             DrawRectangle((int)wx, (int)wy + 4, 1, 4, WHITE);
             DrawRectangle((int)wx, (int)wy + 9, 1, 1, WHITE);
         }
@@ -3436,7 +3441,7 @@ void App::drawTimelineStrip() {
             if (f.type == FeatureType::Pattern) tipBody = std::to_string(f.count) + " copies";
             if (f.type == FeatureType::Construct) tipBody = con::toolName(f.conKind);
             if (f.type == FeatureType::Remove) tipBody = "Takes " + bodyNames(f.moveBodies) + " away. Delete this step to get it back";
-            if (err) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Problem: ") + m_build.errors[i];
+            if (err) tipBody += (tipBody.empty() ? "" : "\n") + std::string(m_build.warning(i, f.id) ? "Warning: " : "Problem: ") + m_build.errors[i];
             if (f.suppressed) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Suppressed: switched off, the part is built without it");
             tipBody += (tipBody.empty() ? "" : "\n") + std::string(f.type == FeatureType::Remove ? "Right-click for a menu (switch off, delete...)" : "Double-click to edit, right-click for a menu (edit, switch off, delete...)");
             setTip(1000 + f.id, r, f.name.c_str(), tipBody.c_str(), (int)i >= marker ? "Not built now: it comes after the timeline marker. Drag the marker past it."
@@ -3463,10 +3468,15 @@ void App::drawTimelineStrip() {
             if (m_mode == Mode::Sketch) finishSketch();
             if (m_mode != Mode::Model) enterModel();
             m_selectedFeature = f.id;
+            m_dragStep = f.id;
+            m_dragStepX = m.x;
+            m_dragStepOn = false;
+            m_dragStepTo = -1;
             return;
         }
         x += 31;
     }
+    if (m_dragStep >= 0) dragStep(x0, y, m);
     if (m_doc.features.empty()) text("Your features will line up here.", x, y + 13, 13, col::faint);
     else {
         // End-of-history marker: drag it left to roll the timeline back
@@ -3479,6 +3489,37 @@ void App::drawTimelineStrip() {
         if (hover) setTip(950, grab, "Timeline marker", "Drag left to roll back: the part is shown as it was at that point,\nand new features go in there. Drag to the end to see everything.");
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; m_dragMarker = true; }
     }
+}
+
+// A step in the timeline is dragged to another place: a line shows where it goes in.
+void App::dragStep(float x0, float y, Vector2 m) {
+    const int at = m_doc.indexOf(m_dragStep), n = (int)m_doc.features.size();
+    if (at < 0 || IsKeyPressed(KEY_ESCAPE)) { m_dragStep = -1; return; }
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        if (std::fabs(m.x - m_dragStepX) > 8) m_dragStepOn = true;
+        if (!m_dragStepOn) return;
+        const int gap = std::clamp((int)std::lround((m.x - x0) / 31.0f), 0, n);  // between which two
+        const int to = gap > at ? gap - 1 : gap;
+        if (to != m_dragStepTo) {
+            m_dragStepTo = to;
+            Document probe = m_doc;
+            m_dragStepWhy = m_rollback >= 0 ? "Drag the timeline marker back to the end first" : moveStep(probe, m_dragStep, to);
+        }
+        if (to == at) return;
+        const Color c = m_dragStepWhy.empty() ? col::accent : col::error;
+        const float x = x0 + gap * 31 - 1;
+        DrawRectangle((int)x, (int)y + 2, 3, 32, c);
+        const std::string t = m_dragStepWhy.empty() ? "Move " + m_doc.features[at].name + " here" : m_dragStepWhy;
+        const float w = textWidth(t, 13) + 16, bx = std::clamp(m.x - w / 2, 4.0f, std::max(4.0f, ui::screenW() - w - 4));
+        DrawRectangleRec({bx, y - 30, w, 24}, col::tooltip);
+        text(t, bx + 8, y - 25, 13, m_dragStepWhy.empty() ? col::tooltipText : col::tooltipWarn);
+        return;
+    }
+    const int id = m_dragStep, to = m_dragStepTo;
+    const bool on = m_dragStepOn;
+    m_dragStep = -1;
+    m_dragStepOn = false;
+    if (on && to >= 0 && to != at) moveFeatureTo(id, to);
 }
 
 // ---------------------------------------------------------------------------
@@ -4080,7 +4121,7 @@ void App::drawPropertiesBody(float x) {
             if (maxBody(f->id) > 1) panelBody(*f, "Body", f->body, false, false);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
-                panelText(m_build.errors[idx].c_str(), kError);
+                panelText(m_build.errors[idx].c_str(), problemColor(idx));
             m_panelY += 8;
             if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
@@ -4102,7 +4143,7 @@ void App::drawPropertiesBody(float x) {
             panelText("Pick a big flat face: the part sticks better and needs less support. Check with Overhang.", kSubtle);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !f->edges.empty())
-                panelText(m_build.errors[idx].c_str(), kError);
+                panelText(m_build.errors[idx].c_str(), problemColor(idx));
             m_panelY += 8;
             if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
@@ -4190,7 +4231,7 @@ void App::drawPropertiesBody(float x) {
                                  : where.c_str(), kSubtle);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && f->edges.size() >= 2)
-                panelText(m_build.errors[idx].c_str(), kError);
+                panelText(m_build.errors[idx].c_str(), problemColor(idx));
             m_panelY += 8;
             if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
@@ -4228,7 +4269,7 @@ void App::drawPropertiesBody(float x) {
             panelText("Saving the other design updates this one by itself. Drag it in the view, or put it in place with a joint.", kSubtle);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
-                panelText(m_build.errors[idx].c_str(), kError);
+                panelText(m_build.errors[idx].c_str(), problemColor(idx));
             m_panelY += 8;
             if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
@@ -4268,7 +4309,7 @@ void App::drawPropertiesBody(float x) {
             }
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
-                panelText(m_build.errors[idx].c_str(), kError);
+                panelText(m_build.errors[idx].c_str(), problemColor(idx));
             m_panelY += 8;
             if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
@@ -4287,7 +4328,7 @@ void App::drawPropertiesBody(float x) {
                                           : "Melts the tool body into the target.", kSubtle);
             int idx = m_doc.indexOf(f->id);
             if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
-                panelText(m_build.errors[idx].c_str(), kError);
+                panelText(m_build.errors[idx].c_str(), problemColor(idx));
             m_panelY += 8;
             if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
             if (panelButton("Cancel")) { finishFeature(false); return; }
@@ -4483,7 +4524,7 @@ void App::drawPropertiesBody(float x) {
             !(m_build.lostEdges.count(f->id) && (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell)) &&
             !(f->type == FeatureType::EdgeFillet && f->edges.empty()) &&               // the text over the button says it
             !(f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty()))  // panelLostPicks said it
-            panelText(m_build.errors[idx].c_str(), kError);
+            panelText(m_build.errors[idx].c_str(), problemColor(idx));
         m_panelY += 8;
         if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
         if (panelButton("Cancel")) { finishFeature(false); return; }
@@ -5131,7 +5172,7 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         }
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty())
-            panelText(m_build.errors[idx].c_str(), kError);
+            panelText(m_build.errors[idx].c_str(), problemColor(idx));
         if (m_build.timedOut.count(f->id) && panelButton("Let it run to the end...")) { runToEnd(f->id); return; }
         if (f->type != FeatureType::Remove && panelButton(f->type == FeatureType::Sketch ? "Edit sketch" : "Edit")) { editFeature(f->id); return; }
         {
