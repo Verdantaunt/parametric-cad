@@ -99,6 +99,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
             again = m_focusField == id && m_frame != m_focusFrame;
             if (m_focusField != id) {
                 m_focusField = id;
+                m_boxClickOf = id; m_boxClickTime = GetTime();
                 m_fieldBuf   = stored.empty() ? fmt(value) : stored;
                 m_fieldFresh = true;
                 if (m_mode != Mode::EditFeature) m_fieldUndoTaken = false;
@@ -192,6 +193,7 @@ bool App::textField(int id, Rectangle r, std::string& value, float indent) {
             again = m_focusField == id && m_frame != m_focusFrame;
             if (m_focusField != id) {
                 m_focusField = id;
+                m_boxClickOf = id; m_boxClickTime = GetTime();
                 m_fieldBuf = value;
                 m_fieldFresh = true;
                 m_fieldUndoTaken = false;
@@ -1248,7 +1250,7 @@ void App::drawSettingsPanel() {
         if (p >= 0) { m_showGrid = p == 0; saveSettings(); }
         p = choice("Edges", {"Show", "Hide"}, m_showEdges ? 0 : 1);
         if (p >= 0) { m_showEdges = p == 0; saveSettings(); }
-        p = choice("Camera", {"Perspective", "Orthographic"}, m_orbit.ortho() ? 1 : 0, 230);
+        p = choice("Camera", {"Perspective", "Orthographic"}, m_orbit.orthoChosen() ? 1 : 0, 230);
         if (p >= 0) { m_orbit.setOrtho(p == 1); saveSettings(); }
         static const float speeds[] = {0.5f, 1.0f, 1.8f};
         int cur = m_orbit.orbitSpeed < 0.75f ? 0 : (m_orbit.orbitSpeed > 1.4f ? 2 : 1);
@@ -3639,7 +3641,7 @@ void App::drawNavBar() {
     if (btn(806, Icon::Grid, m_showGrid ? "Hide the grid" : "Show the grid", m_showGrid)) { m_showGrid = !m_showGrid; saveSettings(); }
     if (btn(807, Icon::Edges, m_showEdges ? "Shaded without edges" : "Shaded with edges", m_showEdges)) { m_showEdges = !m_showEdges; saveSettings(); }
     if (btn(809, Icon::XRay, m_xray ? "Solid view" : "See-through view  (X-ray)\nShows hidden edges and what is inside.", m_xray)) m_xray = !m_xray;
-    if (btn(810, Icon::Ortho, m_orbit.ortho() ? "Perspective view" : "Orthographic view\nNo perspective: parallel lines stay parallel,\nlike a technical drawing.", m_orbit.ortho())) { m_orbit.setOrtho(!m_orbit.ortho()); saveSettings(); }
+    if (btn(810, Icon::Ortho, m_orbit.orthoChosen() ? "Perspective view" : "Orthographic view\nNo perspective: parallel lines stay parallel,\nlike a technical drawing.", m_orbit.orthoChosen())) { m_orbit.setOrtho(!m_orbit.orthoChosen()); saveSettings(); }
     if (btn(811, Icon::Explode, m_explodeOn ? "Close the exploded view" : "Exploded view\nPushes the bodies apart to see how they fit together.\nView only: nothing in the design moves.", m_explodeOn)) m_explodeOn = !m_explodeOn;
     if (btn(808, Icon::Section, m_section ? "Close the section view" : "Section view\nCut the part open on screen to see inside.", m_section)) m_section = !m_section;
 }
@@ -4089,6 +4091,10 @@ void App::drawPropertiesBody(float x) {
                     if (panelToggle("Copies", "Turn along", "Keep angle", turn)) { f->pathTurn = turn == 0; rebuild(); }
                     panelText("Copies are spread evenly from the start of the curve to its end (all the way round a closed one). Hidden sketches count too.", kSubtle);
                 } else {
+                    auto turnRound = [&](float& mm, const char* name) {
+                        mm = -mm;
+                        if (auto e = f->exprs.find(name); e != f->exprs.end()) e->second = "-(" + e->second + ")";
+                    };
                     if (!f->circular) panelNumber(2, "Spacing (mm)", f->spacing);
                     else panelNumber(2, "Total angle", f->angle);
                     int way = f->mirrorAt == 2 ? 3 : std::clamp(f->direction, 0, 2);
@@ -4098,13 +4104,26 @@ void App::drawPropertiesBody(float x) {
                         rebuild();
                     }
                     if (f->mirrorAt != 2 && f->conId < 0) panelText(f->circular ? "Goes around 0,0,0. Click something round to go around the middle of that." : "Or click an edge to go along.", kSubtle);
+                    if (!f->circular && panelButton("Flip direction")) { turnRound(f->spacing, "spacing"); m_dirty = true; rebuild(); }
                     if (!f->circular) {
                         // a second direction makes a grid
                         float rows = (float)f->count2;
-                        if (panelNumber(103, "Rows", rows)) { f->count2 = std::max(1, std::min(200, (int)std::lround(rows))); rebuild(); }
+                        if (panelNumber(103, "Rows", rows)) {
+                            const bool first = f->count2 < 2;
+                            f->count2 = std::max(1, std::min(200, (int)std::lround(rows)));
+                            if (first && f->count2 > 1 && f->conId2 < 0) {  // the rows lie in the face it is drawn on too, not straight into it
+                                const Feature* src = m_doc.find(f->sourceId);
+                                const Feature* sk = src ? m_doc.find(src->sketchId) : nullptr;
+                                const Vector3 n = sk ? sk->plane.n : Vector3{0, 1, 0};
+                                const int into = std::fabs(n.y) > 0.7f ? 2 : std::fabs(n.z) > 0.7f ? 1 : 0;
+                                for (int k = 0; k < 3; k++) if (k != into && (k != f->direction || f->conId >= 0 || f->mirrorAt)) { f->direction2 = k; break; }
+                            }
+                            rebuild();
+                        }
                         if (f->count2 > 1) {
                             panelNumber(104, "Row spacing (mm)", f->spacing2);
                             if (panelCon(*f, "Row direction", {"X", "Y", "Z"}, f->direction2, f->conId2, ConGeom::Axis)) rebuild();
+                            if (panelButton("Flip rows")) { turnRound(f->spacing2, "spacing2"); m_dirty = true; rebuild(); }
                             if (f->conId == f->conId2 && (f->conId >= 0 || f->direction2 == f->direction)) panelText("Rows go the same way as the copies: pick another direction.", kError);
                         }
                     }

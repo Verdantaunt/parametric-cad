@@ -738,7 +738,7 @@ void App::saveSettings() const {
         << "sketchdims " << (m_showDims ? 1 : 0) << "\n"
         << "sketchrules " << (m_showRules ? 1 : 0) << "\n"
         << "sketchhelpers " << (m_showConstruction ? 1 : 0) << "\n"
-        << "ortho " << (m_orbit.ortho() ? 1 : 0) << "\n"
+        << "ortho " << (m_orbit.orthoChosen() ? 1 : 0) << "\n"
         << "orbit " << m_orbit.orbitSpeed << "\n"
         << "zoominvert " << (m_orbit.invertZoom ? 1 : 0) << "\n"
         << "start " << (m_showStart ? 1 : 0) << "\n"
@@ -840,6 +840,7 @@ void App::lookAt(const SketchPlane& p) {
     float yaw   = std::hypot(p.n.x, p.n.z) < 1e-4f ? 0 : std::atan2(p.n.x, p.n.z) * RAD2DEG;
     float pitch = std::asin(Clamp(p.n.y, -1.0f, 1.0f)) * RAD2DEG;
     m_orbit.setView(p.origin, yaw, pitch, m_orbit.distance());
+    m_orbit.faceOn(m_orbit.yaw(), m_orbit.pitch());
 }
 
 bool App::allInView() const {
@@ -856,10 +857,7 @@ void App::fitView() {
     if (m_build.empty) { lo = {-50, 0, -50}; hi = {50, 0, 50}; }
     Vector3 c = Vector3Scale(Vector3Add(lo, hi), 0.5f);
     float size = Vector3Length(Vector3Subtract(hi, lo));
-    Camera3D cam = m_orbit.camera();
-    Vector3 dir = Vector3Normalize(Vector3Subtract(cam.position, cam.target));
-    float yaw = std::atan2(dir.x, dir.z) * RAD2DEG, pitch = std::asin(dir.y) * RAD2DEG;
-    m_orbit.setView(c, yaw, pitch, std::max(size * 1.6f, 40.0f));
+    m_orbit.setView(c, m_orbit.yaw(), m_orbit.pitch(), std::max(size * 1.6f, 40.0f));
 }
 
 bool App::pickPart(Vector3& point, Vector3& normal, float& distance, int* tri) const {
@@ -1951,6 +1949,8 @@ void App::startCopy(FeatureType type) {
     f.spacing  = 20.0f;
     f.angle    = 360.0f;
     f.direction = type == FeatureType::Mirror ? 2 : 0;
+    const Feature* drawn = srcId ? m_doc.find(src->sketchId) : nullptr;
+    if (type == FeatureType::Pattern && !f.circular && drawn && std::fabs(drawn->plane.n.x) > 0.7f) f.direction = 1;  // along the face it is drawn on, not into it
     f.body = workBody();
     if (type == FeatureType::Mirror && srcId && use < 0) f.mirrorAt = 1;  // a hole or a rib: over to the other side of the body
     if (srcId == 0 && type == FeatureType::Pattern) {  // the whole part: far enough apart that the copies stand free

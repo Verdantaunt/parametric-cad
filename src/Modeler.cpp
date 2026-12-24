@@ -2166,21 +2166,21 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     stopped = !toEnd && ranOutOfTime(key);
     if (stopped) { error = slow; return {}; }
     TimeLimit limit(toEnd ? 0 : g_stepSeconds);
-    // The inside is the part shrunk by the wall thickness.
-    Manifold inner = shrinkPart(part, wall, segs, limit);
-    if (limit.over()) { rememberSlow(key); stopped = true; error = slow; return {}; }
-    if (inner.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
-    // Open faces: push the inside out through each picked face, so the face is removed.
-    manifold::vec3 diag = bb.max - bb.min;
-    double reach = std::sqrt(diag.x * diag.x + diag.y * diag.y + diag.z * diag.z) + wall * 2;
-    std::vector<Manifold> cuts{inner};
+    std::vector<std::pair<manifold::vec3, manifold::vec3>> open;
     for (const EdgeRef& face : faces) {  // for shells, edges hold open faces: a = point, n1 = normal
-        Vector3 n = face.n1;
-        if (Vector3Length(n) < 0.5f) continue;
-        n = Vector3Normalize(n);
-        cuts.push_back(sweepOut(inner, manifold::vec3(n.x, n.y, n.z), reach, wall * 0.01, limit));
+        if (Vector3Length(face.n1) < 0.5f) continue;
+        const Vector3 n = Vector3Normalize(face.n1);
+        open.push_back({{face.a.x, face.a.y, face.a.z}, {n.x, n.y, n.z}});
     }
-    Manifold cut = limit.settle(Manifold::BatchBoolean(cuts, manifold::OpType::Add));
+    const OpenFaces past = open.empty() ? OpenFaces() : openFaces(part, open, wall);
+    // The inside is the part shrunk by the wall thickness.
+    Manifold cut;
+    if (past.lids.IsEmpty() || past.beside) cut = shrinkPart(part, wall, segs, limit);
+    if (!past.lids.IsEmpty() && !limit.over()) {
+        const Manifold through = shrinkPart(part + past.lids, wall, segs, limit);
+        cut = past.beside ? limit.settle(cut + (through ^ past.zone)) : through;
+    }
+    if (!limit.over() && cut.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
     if (limit.over()) { rememberSlow(key); stopped = true; error = slow; return {}; }
     cache.push_back({key, cut});
     if (cache.size() > 6) cache.erase(cache.begin());
@@ -3536,7 +3536,15 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             Manifold copies = makeAll(it->second.solid, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
             solids[f.id] = {copies, it->second.cut};
-            if (it->second.cut) cutFrom(f, copies);
+            if (it->second.cut) {
+                bool lands = f.type != FeatureType::Pattern || copies.NumTri() > 20000;  // (then it takes too long to look)
+                if (!lands) {
+                    const manifold::Box added = (copies - it->second.solid).BoundingBox();
+                    for (const auto& [id, b] : bodies) lands = lands || (!b.IsEmpty() && b.BoundingBox().DoesOverlap(added));
+                }
+                cutFrom(f, copies);
+                if (!lands && r.errors[i].empty()) warn(i, f.circular || f.alongPath ? "The copies land outside the part" : "The copies land outside the part. Try Flip direction, or another spacing");
+            }
             else { addTo(partId, copies); track.add(partId, f.id, copies); }
             continue;
         }
@@ -3842,6 +3850,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             refs::EdgeResult now = track.findEdges(f.edges, std::max(1, f.body), part);
             r.picks[f.id] = now.stored;
             r.foundEdges[f.id] = now.found;
+            now.lost.erase(std::remove_if(now.lost.begin(), now.lost.end(), [](const EdgeRef& e) { return Vector3Distance(e.a, e.b) < 0.01f; }), now.lost.end());  // crumbs: see edgeChains
             if (!now.lost.empty()) {
                 r.lostEdges[f.id] = now.lost;
                 int n = edgeCount(now.lost);
@@ -4281,8 +4290,16 @@ BuildResult halfModel(const BuildResult& r, const SketchPlane& plane, const std:
     const refs::Tracker track(none);
     for (const auto& [id, b] : r.solids->bodies) {
         if (b.IsEmpty() || skip.count(id) || b.NumTri() > 300000) continue;
-        const Manifold half = below(b, plane);
-        if (!half.IsEmpty() && half.NumTri() > 0) finish(half, out, id, track);
+        // What only stands on the plane leaves shavings under it, from rounding: they are not a cut through the part
+        std::vector<Manifold> pieces;
+        for (const Manifold& piece : below(b, plane).Decompose()) {
+            double deep = 0;
+            const manifold::MeshGL m = piece.GetMeshGL();
+            for (size_t v = 0; v < m.NumVert(); v++)
+                deep = std::max(deep, (double)Vector3DotProduct(Vector3Subtract(plane.origin, {m.vertProperties[v * m.numProp], m.vertProperties[v * m.numProp + 1], m.vertProperties[v * m.numProp + 2]}), plane.n));
+            if (deep > 0.01) pieces.push_back(piece);
+        }
+        if (!pieces.empty()) finish(Manifold::Compose(pieces), out, id, track);
     }
     return out;
 }

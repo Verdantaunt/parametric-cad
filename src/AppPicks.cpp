@@ -381,7 +381,7 @@ bool App::typeText(int id, std::string& buf, float textX, float size, bool any) 
     if (IsKeyPressed(KEY_HOME)) { at = 0; m_fieldFresh = false; }
     if (IsKeyPressed(KEY_END)) { at = buf.size(); m_fieldFresh = false; }
     if (textX >= 0) {  // clicked in the box while it was open already: the cursor goes there
-        const bool twice = m_boxClickOf == id && GetTime() - m_boxClickTime < 0.4;
+        const bool twice = m_boxClickOf == id && GetTime() - m_boxClickTime < 0.5;
         at = 0;
         float best = 1e30f;
         for (size_t k = 0; k <= buf.size(); k++) {

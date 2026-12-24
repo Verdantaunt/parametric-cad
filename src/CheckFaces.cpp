@@ -634,6 +634,104 @@ void checkChain() {
     report(sharp == "7 faces, beside: " && rounded == "11 faces, beside: 22222222", "tangent-chain", sharp + "; " + rounded);
 }
 
+// Shell with open faces: on a part that narrows towards the opening, with two of them side by side, and beside a tower.
+void checkShell() {
+    auto opened = [](Maker& m, std::vector<EdgeRef> faces, float wall) {
+        Feature f;
+        f.wall = wall; f.edges = std::move(faces);
+        m.add(f, FeatureType::BodyShell);
+    };
+    {
+        Maker m;  // 60 x 60 at the bottom, narrowing to a point 150 higher, cut off at 50 like a duct
+        const float lean = std::atan(30.0f / 150) * RAD2DEG;
+        m.at(m.box(60, 60, 50)).taper = lean;
+        auto block = [](double low, double high, double in) {  // of that pyramid, with its sides moved in
+            auto part = [&](double y) { const double w = 60 - 2 * in - y * 0.4; return -w * w * w / 1.2; };
+            return part(high) - part(low);
+        };
+        const double outside = block(0, 50, 0), in = 2 / std::cos(lean * DEG2RAD);
+        Maker both = m;
+        both.memory = makeBuildMemory();
+        opened(m, {m.face({0, 50, 0}, kUp)}, 2);
+        expect("shell-narrow", m, outside - block(2, 50, in), 2e-3);
+        opened(both, {both.face({0, 50, 0}, kUp), both.face({0, 0, 0}, kDown)}, 2);
+        expect("shell-duct", both, outside - block(0, 50, in), 2e-3);
+    }
+    {
+        Maker m;  // top and front open: nothing may be left standing where the two meet
+        m.box(40, 30, 20);
+        opened(m, {m.face({0, 20, 0}, kUp), m.face({0, 10, 15}, {0, 0, 1})}, 2);
+        expect("shell-corner", m, 40 * 30 * 20 - 36 * 28 * 18);
+    }
+    {
+        Maker m;  // a low half that is open, beside a tower that keeps all its walls
+        m.box(40, 30, 10);
+        m.extrude(m.sketch(0, {{10, 0, 20, 30}}), 30);
+        opened(m, {m.face({-10, 10, 0}, kUp)}, 2);
+        const double round = 4 - PI;  // (the hollow turns the corner under the foot of the tower)
+        expect("shell-ledge", m, (40 * 10 + 20 * 20) * 30 - 26 * (36 * 6 + 16 * 20 + round + 18 * 2), 2e-3);
+    }
+}
+
+// Round faces that meet: a peg out of the side of a drum, rounded where it leaves it, and a hole into the side of the drum.
+void checkRound() {
+    auto drum = [](float d) {
+        Maker m;
+        m.extrude(m.sketch(0, {{0, 0, d, 0}}), 60);
+        return m;
+    };
+    {
+        Maker m = drum(50);
+        const SketchPlane right{{0, 0, 0}, {0, 0, -1}, {0, 1, 0}, {1, 0, 0}};
+        m.extrude(m.sketch(0, {{0, 30, 12, 0}}, right), 45);
+        const double sharp = volume(m.build());
+        const int f = m.fillet(3, [](Vector3 v) { return v.x > 20 && v.x < 30 && v.y > 20 && v.y < 40; });
+        // The bit between the rounding and the two faces, taken round the peg: the drum falls away from it at the sides, so there is less there
+        double want = 0;
+        for (int k = 0; k < 90; k++) {
+            const double between = PI / 2 + std::asin(6 * std::sin((k + 0.5) * PI / 180) / 25);
+            want += 2 * PI * 6.6 / 90 * 9 * (1 / std::tan(between / 2) - (PI - between) / 2);
+        }
+        const BuildResult r = m.build();
+        const double got = volume(r) - sharp;
+        int stray = 0;
+        for (auto [a, b] : r.edges) if (a.x > 20 && a.x < 40 && a.y > 15 && a.y < 45) stray++;
+        report(r.errors[m.doc.indexOf(f)].empty() && std::fabs(got - want) < 0.12 * want && stray == 0 && openEdges(m.doc) == 0, "fillet-round-faces",
+               std::to_string(got) + " mm3 more (about " + std::to_string(want) + "), " + std::to_string(stray) + " stray lines " + r.errors[m.doc.indexOf(f)]);
+    }
+    {
+        Maker m = drum(50);  // the hole lies on a hidden plane of its own, turned 90 degrees
+        Feature lean;
+        lean.conKind = ConKind::TangentPlane; lean.hidden = true; lean.angle = 90;
+        ConRef ref;
+        ref.kind = ConRef::Round; ref.body = 1;
+        lean.conRefs = {ref};
+        const EdgeRef side = m.face({25, 30, 0}, kX);
+        lean.edges = {side};
+        const int plane = m.add(lean, FeatureType::Construct);
+        const int sk = m.sketch(0, {{0, 0, 6, 0}});
+        m.at(sk).planeName = kRoundPlane; m.at(sk).conId = plane;
+        Feature hole;
+        hole.sketchId = sk; hole.shapeId = 1; hole.cut = true; hole.holeDia = 6; hole.distance = 10; hole.holePlaced = true; hole.body = 1;
+        hole.holeThrough = false;
+        const int id = m.add(hole, FeatureType::Hole);
+        auto depth = [&](float radius) {  // what the hole took, and how far out its plane lies
+            m.at(id).suppressed = true;
+            const double full = volume(m.build());
+            m.at(id).suppressed = false;
+            const BuildResult r = m.build();
+            const double took = full - volume(r);
+            const SketchPlane& p = m.at(sk).plane;
+            return r.errors[m.doc.indexOf(id)].empty() && took > 265 && took < 284 && std::fabs(std::hypot(p.origin.x, p.origin.z) - radius) < 0.05f;
+        };
+        const bool first = depth(25);
+        m.doc.features[0].shapes[0].diameter = 70;
+        const bool wider = depth(35);
+        deleteStep(m.doc, id);
+        report(first && wider && !m.doc.find(sk) && !m.doc.find(plane), "hole-in-round-face", std::string(first ? "" : "wrong place ") + (wider ? "" : "doesn't follow ") + (m.doc.find(sk) || m.doc.find(plane) ? "left something behind" : ""));
+    }
+}
+
 }  // namespace
 
 int checkFaces() {
@@ -646,5 +744,7 @@ int checkFaces() {
     checkExtent();
     checkByHand();
     checkChain();
+    checkShell();
+    checkRound();
     return s_failures;
 }
