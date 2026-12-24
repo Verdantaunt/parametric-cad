@@ -340,7 +340,7 @@ std::vector<Part> parts() {
             m.round("Rims", s[7], [&](Vector3 p) { return same(p.y, T) && (round(p, L - 12, 9, hole) || round(p, L - 12, W - 9, hole)); }, true);
             m.id("Corners");
             if (with.at("Corners")) m.round("Corners", s[5], [&](Vector3 p) { return same(p.x, L) && (same(p.z, 0) || same(p.z, W)) ; });
-            m.round("Bottom", 1, [&](Vector3 p) { return same(p.y, 0) && !same(p.x, 0); }, true, false);
+            m.round("Bottom", 1, [&](Vector3 p) { return same(p.y, 0); }, true, false);
             return m;
         }});
     // A box: rounded corners, hollow, four posts on the floor inside with a hole in each, a row of vents, a rounded foot.

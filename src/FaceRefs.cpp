@@ -328,6 +328,33 @@ std::string Tracker::reason(const EdgeRef& pick) const {
     return "the part has changed there";
 }
 
+std::vector<int> speakers(const std::vector<std::array<int, 3>>& beside, const std::vector<Vector3>& normals, const std::vector<float>& areas,
+                          const std::function<Vector3(int, int)>& corner) {
+    std::vector<int> speaks(areas.size()), slivers;
+    for (size_t t = 0; t < areas.size(); t++) {
+        speaks[t] = areas[t] < 1e-3f ? -1 : (int)t;
+        if (speaks[t] < 0) slivers.push_back((int)t);
+    }
+    for (bool more = !slivers.empty(); more;) {
+        more = false;
+        std::vector<std::pair<int, int>> next;
+        for (int t : slivers) {
+            if (speaks[t] >= 0) continue;
+            int best = -1;
+            for (int o : beside[t]) {
+                const int s = o < 0 ? -1 : speaks[o];
+                if (s < 0 || (best >= 0 && areas[s] <= areas[best])) continue;
+                bool flat = true;
+                for (int c = 0; c < 3; c++) flat = flat && std::fabs(Vector3DotProduct(normals[s], Vector3Subtract(corner(t, c), corner(s, 0)))) < 1e-3f;
+                if (flat) best = s;
+            }
+            if (best >= 0) next.push_back({t, best});
+        }
+        for (auto [t, s] : next) { speaks[t] = s; more = true; }
+    }
+    return speaks;
+}
+
 // ---------------------------------------------------------------------------
 // The faces and sharp edges of one body
 // ---------------------------------------------------------------------------
@@ -446,23 +473,25 @@ public:
             f.centre = Vector3Scale(sum, 1 / f.area);
         }
         // sharp edges, by the same rule as the ones drawn and picked (finish() in Modeler.cpp)
+        std::vector<Vector3> normals(n);
+        std::vector<float> areas(n);
+        for (size_t i = 0; i < n; i++) { normals[i] = tris[i].n; areas[i] = tris[i].area; }
+        const std::vector<int> speaks = speakers(beside, normals, areas, [&](int t, int k) { return tris[t].v[k]; });
         for (size_t i = 0; i < n; i++)
             for (int k = 0; k < 3; k++) {
                 uint32_t va = mesh.triVerts[3 * i + k], vb = mesh.triVerts[3 * i + (k + 1) % 3];
                 auto [x, y] = sides[key(va, vb)];
                 if (x != (int)i || y < 0) continue;
-                if (tris[x].face < 0 || tris[y].face < 0) continue;
-                // a sliver has the normal of the flat face it lies in
-                const Vector3 nx = tris[x].area < 1e-3f ? faces[tris[x].face].n : tris[x].n, ny = tris[y].area < 1e-3f ? faces[tris[y].face].n : tris[y].n;
-                if (faces[tris[x].face].area < 1e-3f || faces[tris[y].face].area < 1e-3f || Vector3DotProduct(nx, ny) >= 0.9f) continue;
+                const int sx = speaks[x], sy = speaks[y];
+                if (sx < 0 || sy < 0 || Vector3DotProduct(tris[sx].n, tris[sy].n) >= 0.9f) continue;
                 Seg s;
                 s.va = (int)va; s.vb = (int)vb;
                 s.a = tris[i].v[k]; s.b = tris[i].v[(k + 1) % 3];
-                s.n1 = nx; s.n2 = ny;
-                s.t1 = x; s.t2 = y;
-                for (const Vector3& v : tris[y].v)
+                s.n1 = tris[sx].n; s.n2 = tris[sy].n;
+                s.t1 = sx; s.t2 = sy;
+                for (const Vector3& v : tris[sy].v)
                     if (Vector3DotProduct(s.n1, Vector3Subtract(v, s.a)) > 1e-5f) s.concave = true;
-                if (tris[y].area < 1e-3f) s.concave = Vector3DotProduct(s.n1, Vector3Subtract(faces[tris[y].face].centre, s.a)) > 0;  // (its corners are next to the edge)
+                if (sy != y) s.concave = Vector3DotProduct(s.n1, Vector3Subtract(faces[tris[sy].face].centre, s.a)) > 0;  // (roughly: that one may be further along the face)
                 segs.push_back(s);
             }
         for (size_t k = 0; k < segs.size(); k++) { m_at[segs[k].va].push_back((int)k); m_at[segs[k].vb].push_back((int)k); }
@@ -742,7 +771,8 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             if (only && !only->count(k)) continue;
             Vector3 pa = Vector3Subtract(s.a, e.a), pb = Vector3Subtract(s.b, e.a);
             float ta = Vector3DotProduct(pa, d), tb = Vector3DotProduct(pb, d);
-            if (std::min(ta, tb) > len - kNear || std::max(ta, tb) < kNear) continue;
+            const float in = std::min(kNear, len / 4);  // (an edge can be shorter than what counts as near)
+            if (std::min(ta, tb) > len - in || std::max(ta, tb) < in) continue;
             if (Vector3Distance(pa, Vector3Scale(d, ta)) > kNear || Vector3Distance(pb, Vector3Scale(d, tb)) > kNear) continue;
             bool faces = (Vector3DotProduct(s.n1, e.n1) > 0.995f && Vector3DotProduct(s.n2, e.n2) > 0.995f) ||
                          (Vector3DotProduct(s.n1, e.n2) > 0.995f && Vector3DotProduct(s.n2, e.n1) > 0.995f);
@@ -876,6 +906,30 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         for (EdgeRef& n : sf.joined(fresh)) out.found.push_back(n);
         out.stored.push_back(e);
     }
+    // The roundings along a rim are gone because the step that rounded those corners was deleted or switched off. The rim is
+    // still there and is followed through the corner: nothing is missing.
+    auto gone = [&](const EdgeRef& e) {
+        for (const auto& [f1, f2] : e.names)
+            for (int id : {f1.feature, f2.feature}) {
+                const Feature* f = id < 0 || id == kCutFace ? nullptr : m_doc.find(id);
+                if (id >= 0 && id != kCutFace && (!f || f->suppressed)) return true;
+            }
+        return false;
+    };
+    auto touch = [](const EdgeRef& p, const EdgeRef& q) {
+        for (Vector3 x : {p.a, p.b}) for (Vector3 y : {q.a, q.b}) if (Vector3Distance(x, y) < 2 * kNear) return true;
+        return false;
+    };
+    auto isLost = [&](const EdgeRef& e) { return std::any_of(out.lost.begin(), out.lost.end(), [&](const EdgeRef& l) { return Vector3Equals(l.a, e.a) && Vector3Equals(l.b, e.b); }); };
+    std::vector<EdgeRef> rim;
+    if (std::any_of(out.lost.begin(), out.lost.end(), gone))
+        for (const EdgeRef& e : out.stored) if (!isLost(e)) rim.push_back(e);
+    for (size_t k = 0; k < rim.size() && !out.lost.empty(); k++)
+        for (size_t l = 0; l < out.lost.size();)
+            if (gone(out.lost[l]) && touch(rim[k], out.lost[l])) {
+                rim.push_back(out.lost[l]);
+                out.lost.erase(out.lost.begin() + l);
+            } else l++;
     return out;
 }
 

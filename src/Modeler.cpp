@@ -1489,35 +1489,15 @@ static void finish(const Manifold& part, BuildResult& r, int bodyId, const refs:
     // Sharp edges: where the two neighbouring triangles bend by more than ~25 degrees.
     std::vector<int> sharpCount(mesh.vertProperties.size() / mesh.numProp, 0);
     std::sort(edgeUse.begin(), edgeUse.end());
-    // A sliver triangle's own normal is mostly rounding noise. It lies in the plane of a real one beside it (maybe with other
-    // slivers in between): that one speaks for it. Otherwise an edge that a sliver runs along would have a gap there.
-    std::vector<int> speaks(nTri);
-    std::vector<uint32_t> slivers;
-    for (size_t t = 0; t < nTri; t++) {
-        speaks[t] = areas[t] < 1e-3f ? -1 : (int)t;
-        if (speaks[t] < 0) slivers.push_back((uint32_t)t);
-    }
-    for (bool more = !slivers.empty(); more;) {
-        more = false;
-        std::vector<std::pair<uint32_t, int>> next;
-        for (uint32_t t : slivers) {
-            if (speaks[t] >= 0) continue;
-            int best = -1;
-            for (int k = 0; k < 3; k++) {
-                const uint32_t x = mesh.triVerts[3 * t + k], y = mesh.triVerts[3 * t + (k + 1) % 3];
-                const uint64_t key = (uint64_t)std::min(x, y) << 32 | std::max(x, y);
-                for (auto it = std::lower_bound(edgeUse.begin(), edgeUse.end(), std::make_pair(key, 0u)); it != edgeUse.end() && it->first == key; ++it) {
-                    const int s = speaks[it->second];
-                    if (s < 0 || (best >= 0 && areas[s] <= areas[best])) continue;
-                    bool flat = true;
-                    for (int c = 0; c < 3; c++) flat = flat && std::fabs(Vector3DotProduct(normals[s], Vector3Subtract(vert(mesh.triVerts[3 * t + c]), r.tris[from + s].a))) < 1e-3f;
-                    if (flat) best = s;
-                }
-            }
-            if (best >= 0) next.push_back({t, best});
+    std::vector<std::array<int, 3>> beside(nTri, {-1, -1, -1});
+    for (size_t t = 0; t < nTri; t++)
+        for (int k = 0; k < 3; k++) {
+            const uint32_t x = mesh.triVerts[3 * t + k], y = mesh.triVerts[3 * t + (k + 1) % 3];
+            const uint64_t key = (uint64_t)std::min(x, y) << 32 | std::max(x, y);
+            for (auto it = std::lower_bound(edgeUse.begin(), edgeUse.end(), std::make_pair(key, 0u)); it != edgeUse.end() && it->first == key; ++it)
+                if (it->second != t) beside[t][k] = (int)it->second;
         }
-        for (auto [t, s] : next) { speaks[t] = s; more = true; }
-    }
+    const std::vector<int> speaks = refs::speakers(beside, normals, areas, [&](int t, int k) { return vert(mesh.triVerts[3 * t + k]); });
     for (size_t at = 0, end; at < edgeUse.size(); at = end) {
         for (end = at + 1; end < edgeUse.size() && edgeUse[end].first == edgeUse[at].first; end++) {}
         const std::pair<uint32_t, uint32_t> edge = {(uint32_t)(edgeUse[at].first >> 32), (uint32_t)edgeUse[at].first};
@@ -2892,8 +2872,13 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     const manifold::vec3 n = v3(sk.plane.n);
                     const double at = linalg::dot(manifold::vec3(v3(sk.plane.origin)), n) - sk.planeOffset;
                     double off = 0;
-                    if (sk.planeOffset == 0)
-                        for (const auto& t : face.tris) for (const Vector3& q : t) off = std::max(off, std::fabs(linalg::dot(manifold::vec3(v3(q)), n) - at));
+                    if (sk.planeOffset == 0 && bodies.count(face.body)) {  // (the part's own corners: a face's have been rounded off already)
+                        const manifold::MeshGL64 mesh = bodies[face.body].GetMeshGL64();
+                        for (size_t v = 0; v + 2 < mesh.vertProperties.size(); v += mesh.numProp) {
+                            const double d = std::fabs(mesh.vertProperties[v] * n.x + mesh.vertProperties[v + 1] * n.y + mesh.vertProperties[v + 2] * n.z - at);
+                            if (d < 1e-4) off = std::max(off, d);
+                        }
+                    }
                     sk.grip = off > 1e-9;
                     if (sk.grip) r.grip.insert(sk.id);
                 };

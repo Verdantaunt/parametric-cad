@@ -13,6 +13,7 @@
 #include <manifold/manifold.h>
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -114,6 +115,12 @@ private:
     mutable std::map<int, std::unique_ptr<Surface>> m_surfaces;
     std::map<uint32_t, First>         m_first;  // where each original was first used
 };
+
+// Which triangle speaks for each one when it comes to which way the part faces there. A sliver's own normal is mostly rounding
+// noise: it lies in the plane of a real triangle beside it (maybe with other slivers in between), and that one speaks for it.
+// Otherwise an edge that a sliver runs along would have a gap there. -1 = nobody. `corner(t, k)` is a corner of a triangle.
+std::vector<int> speakers(const std::vector<std::array<int, 3>>& beside, const std::vector<Vector3>& normals, const std::vector<float>& areas,
+                          const std::function<Vector3(int, int)>& corner);
 
 // A name that points out one flat face (or one line of the sketch), not just "somewhere on this feature".
 bool precise(const FaceName& n);
