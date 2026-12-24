@@ -5,6 +5,7 @@
 #include "Modeler.h"
 #include "raymath.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
