@@ -4,6 +4,7 @@
 #include "raymath.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -418,6 +419,8 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
         return id;
     };
     std::vector<Vector3> normals(tris.size());
+    std::vector<char> sliver(tris.size(), 0);  // so thin that the way it faces means nothing
+    std::vector<std::array<int, 3>> corners(tris.size());
     std::vector<int> facing(tris.size(), 0);  // -1 towards the viewer, +1 away, 0 edge-on
     std::unordered_map<uint64_t, EdgeInfo> edges;
     Occluders occ;
@@ -430,9 +433,12 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
         float f = Vector3DotProduct(normals[i], dir);
         facing[i] = len <= 1e-12f ? 0 : f < -1e-4f ? -1 : f > 1e-4f ? 1 : 0;
         int c[3] = {vid(t.a), vid(t.b), vid(t.c)};
+        const float longest = std::max({Vector3Distance(t.a, t.b), Vector3Distance(t.b, t.c), Vector3Distance(t.c, t.a)});
+        sliver[i] = len < 0.005f * longest;
+        corners[i] = {c[0], c[1], c[2]};
         for (int k = 0; k < 3; k++) {
             int a = c[k], b = c[(k + 1) % 3];
-            if (a == b) continue;
+            if (c[0] == c[1] || c[1] == c[2] || c[2] == c[0]) break;  // nothing left of it: its neighbours meet
             uint64_t key = ((uint64_t)std::min(a, b) << 32) | (uint32_t)std::max(a, b);
             EdgeInfo& e = edges[key];
             e.a = std::min(a, b);
@@ -465,12 +471,34 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
                 auto in3 = [&](Vector2 p) { return Vector3Add(Vector3Add(Vector3Scale(u, p.x), Vector3Scale(v, p.y)), Vector3Scale(dir, cutAt)); };
                 shown.push_back({in3(q[i]), in3(q[(i + 1) % q.size()]), true});
             }
-    for (const auto& [key, e] : edges) {
+    // The face on one side of an edge: past the slivers that lie along it, to a triangle that has a direction
+    auto faceBeside = [&](int from, uint64_t edge) {
+        int t = from;
+        for (int steps = 0; steps < 12 && sliver[t]; steps++) {
+            uint64_t across = 0;
+            float longest = -1;
+            for (int k = 0; k < 3; k++) {
+                const int a = corners[t][k], b = corners[t][(k + 1) % 3];
+                const uint64_t key = ((uint64_t)std::min(a, b) << 32) | (uint32_t)std::max(a, b);
+                if (const float l = Vector3Distance(verts[a], verts[b]); key != edge && l > longest) { longest = l; across = key; }
+            }
+            const EdgeInfo& e = edges[across];
+            if (e.count != 2) break;
+            t = e.t[0] == t ? e.t[1] : e.t[0];
+            edge = across;
+        }
+        return t;
+    };
+    std::vector<uint64_t> keys;
+    keys.reserve(edges.size());
+    for (const auto& [key, e] : edges) keys.push_back(key);
+    for (const uint64_t key : keys) {
+        const EdgeInfo e = edges[key];
         bool show = false;
         if (onCut(verts[e.a]) && onCut(verts[e.b])) continue;  // the fill of a cut face: its thin triangles leave stray lines
         if (e.count != 2) show = true;
         else {
-            int t0 = e.t[0], t1 = e.t[1];
+            const int t0 = faceBeside(e.t[0], key), t1 = faceBeside(e.t[1], key);
             Vector3 n0 = normals[t0], n1 = normals[t1];
             if (Vector3LengthSqr(n0) < 0.5f || Vector3LengthSqr(n1) < 0.5f) show = false;
             else if (Vector3DotProduct(n0, n1) < creaseCos) show = true;

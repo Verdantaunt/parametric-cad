@@ -2016,6 +2016,20 @@ static std::vector<Triangle3> trianglesOf(const Manifold& m) {
 // Volumes this small count as touching, not overlapping (faces placed exactly on each other).
 static constexpr double kTouch = 1e-3;
 
+// How much space `both` (what two bodies share) takes up. 0 when they only touch: big faces on each other share a film
+// that is no thicker than the rounding of the numbers, however much volume that adds up to.
+static double sharedVolume(const Manifold& both) {
+    auto real = [](const Manifold& m) {
+        const double v = m.Volume();
+        return v > kTouch && 2 * v / std::max(1e-9, m.SurfaceArea()) > 1e-3 ? v : 0.0;
+    };
+    if (both.IsEmpty() || both.Volume() <= kTouch) return 0;
+    if (const double v = real(both); v > 0) return v;
+    double sum = 0;  // most of it is film: is there a real lump somewhere else?
+    for (const Manifold& piece : both.Decompose()) sum += real(piece);
+    return sum;
+}
+
 std::vector<Overlap> findOverlaps(const BuildResult& r) {
     std::vector<Overlap> out;
     if (!r.solids) return out;
@@ -2024,8 +2038,8 @@ std::vector<Overlap> findOverlaps(const BuildResult& r) {
         for (auto j = std::next(i); j != b.end(); ++j) {
             if (i->second.IsEmpty() || j->second.IsEmpty()) continue;
             Manifold both = i->second ^ j->second;
-            double v = both.Volume();
-            if (v <= kTouch) continue;
+            double v = sharedVolume(both);
+            if (v <= 0) continue;
             out.push_back({i->first, j->first, v, trianglesOf(both)});
         }
     return out;
@@ -2040,8 +2054,8 @@ Meeting meets(const BuildResult& r, int tool, const std::set<int>& skip) {
     out.own = self->second.Volume();
     for (const auto& [id, solid] : b) {
         if (id == tool || skip.count(id) || solid.IsEmpty() || !self->second.BoundingBox().DoesOverlap(solid.BoundingBox())) continue;
-        const double v = (self->second ^ solid).Volume();
-        if (v > kTouch && v > out.shared) { out.shared = v; out.body = id; }
+        const double v = sharedVolume(self->second ^ solid);
+        if (v > out.shared) { out.shared = v; out.body = id; }
         else if (!out.body && self->second.MinGap(solid, 0.01) < 0.005) out.body = id;
     }
     return out;
@@ -2056,7 +2070,7 @@ std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers,
     for (const auto& [id, solid] : r.solids->bodies) {
         if (std::find(movers.begin(), movers.end(), id) != movers.end()) continue;
         for (const Manifold& m : moved)
-            if (m.BoundingBox().DoesOverlap(solid.BoundingBox()) && (m ^ solid).Volume() > kTouch) { out.push_back(id); break; }
+            if (m.BoundingBox().DoesOverlap(solid.BoundingBox()) && sharedVolume(m ^ solid) > 0) { out.push_back(id); break; }
     }
     return out;
 }
@@ -2084,8 +2098,8 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
             Manifold moved = placed(whole, bodyMotion(doc, r, body, {{j.id, v}}));
             for (auto& [other, solid] : bodies) {
                 if (other == body || solid.IsEmpty() || std::find(carried.begin(), carried.end(), other) != carried.end()) continue;
-                double vol = (moved ^ solid).Volume();
-                if (vol > kTouch) { out.push_back({j.id, other, v, vol}); hit = true; break; }
+                const double vol = sharedVolume(moved ^ solid);
+                if (vol > 0) { out.push_back({j.id, other, v, vol}); hit = true; break; }
             }
         }
     }
@@ -2148,13 +2162,13 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
         else rest = rest + solid;
     }
     if (mover.IsEmpty() || rest.IsEmpty()) return true;
-    if ((mover ^ rest).Volume() > kTouch) return false;  // stuck in something already: can't tell
+    if (sharedVolume(mover ^ rest) > 0) return false;  // stuck in something already: can't tell
     float start = std::clamp(jointRest(joint), lo, hi);
     auto hits = [&](float v) {
         JointValues values = {{joint.id, v}};
         Manifold moved;
         for (auto& [id, solid] : movers) moved = moved + placed(*solid, bodyMotion(doc, r, id, values));
-        return (moved ^ rest).Volume() > kTouch;
+        return sharedVolume(moved ^ rest) > 0;
     };
     // walk out from where it rests to each end; at the first hit, narrow down where contact starts
     for (int side = 0; side < 2; side++) {
