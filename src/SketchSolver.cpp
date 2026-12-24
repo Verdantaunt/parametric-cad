@@ -959,7 +959,7 @@ const char* ruleName(RuleType t) {
     case RuleType::Radius:        return "Radius";
     case RuleType::Collinear:     return "Collinear";
     }
-    return "Rule";
+    return "Constraint";
 }
 
 const char* ruleGlyph(RuleType t) {

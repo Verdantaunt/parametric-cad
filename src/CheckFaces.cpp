@@ -442,6 +442,25 @@ void checkExtent() {
     }
 }
 
+// Which faces a tangent chain takes: the walls and the roundings between them, not the top.
+void checkChain() {
+    Maker m;
+    const int sk = m.sketch(0, {{0, 0, 40, 30}, {0, 0, 10, 0}});
+    m.extrude(sk, 5);
+    auto chains = [&] {
+        const BuildResult r = buildModelBefore(m.doc, -1);
+        std::string text;
+        const std::set<int> faces(r.triFace.begin(), r.triFace.end());
+        const FaceNeighbours next = smoothNeighbours(r);
+        for (const auto& [face, beside] : next) text += std::to_string(beside.size());
+        return std::to_string(faces.size()) + " faces, beside: " + text;
+    };
+    const std::string sharp = chains();
+    m.at(sk).shapes[0].radius = 5;
+    const std::string rounded = chains();
+    report(sharp == "7 faces, beside: " && rounded == "11 faces, beside: 22222222", "tangent-chain", sharp + "; " + rounded);
+}
+
 }  // namespace
 
 int checkFaces() {
@@ -452,5 +471,6 @@ int checkFaces() {
     checkDraft();
     checkThicken();
     checkExtent();
+    checkChain();
     return s_failures;
 }

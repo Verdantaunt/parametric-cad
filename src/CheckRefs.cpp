@@ -521,6 +521,50 @@ int checkFaceRefs() {
         const std::string told = r.errors[m.doc.indexOf(m["Wall S"].id)];
         report(std::fabs(q - full) < 1e-3 && std::fabs(q - want) < 1e-2 && std::fabs(q2 - q - 320) < 0.01 && !told.empty(), "tied-rebuild", told);
     }
+    // A sketch through the middle of the part: tied to where its plane cuts it. Flat through a rounded plate with a hole (an
+    // outline with arcs, and a circle), and upright through the middle of the hole (two pieces, one line on each round wall).
+    auto section = [&](float w, float h, float r, float hole, bool upright) {
+        Maker m;
+        int s = m.sketch("S", top, [&](Feature& f) { f.shapes.push_back(rect(f, 0, 0, w, 40, r)); f.shapes.push_back(circle(f, 15, 12, hole)); });
+        m.extrude("Plate", s, h);
+        SketchPlane p = upright ? frontPlane() : top;
+        p.origin = upright ? Vector3{0, 0, -12} : Vector3{0, 4, 0};
+        const BuildResult half = halfModel(m.build(), p);
+        const std::vector<PartEdge> cut = sectionEdges(half, p);
+        std::set<int> seen;
+        int c = m.sketch("Cut S", p, [&](Feature& f) {
+            std::vector<std::vector<std::vector<Vector3>>> done;
+            for (size_t t = 0; t < half.tris.size(); t++) {
+                if (Vector3DotProduct(half.tris[t].normal, p.n) < 0.9999f || std::fabs(Vector3DotProduct(Vector3Subtract(half.tris[t].a, p.origin), p.n)) > 1e-3f || seen.count((int)t)) continue;
+                std::vector<int> members;
+                for (const auto& loop : flatFaceLoops(half, (int)t, nullptr, &members)) {
+                    Shape o;
+                    if (tiedOutline(loop, cut, p, o)) { o.id = f.nextShapeId++; f.shapes.push_back(o); }
+                }
+                seen.insert(members.begin(), members.end());
+            }
+        }, upright ? "Front" : "Top");
+        if (m["Cut S"].shapes.size() != 2) report(false, "section", std::to_string(m["Cut S"].shapes.size()) + " outlines are tied (want 2)");
+        m.extrude("New", c, 25, false, 2);
+        if (upright) m["New"].moreShapes = {2};
+        return m;
+    };
+    for (bool upright : {false, true})
+        compare(upright ? "section-upright" : "section-flat", [&] { return section(80, 10, 5, 6, upright); },
+                [&](Maker& m) { m["S"].shapes[0].w = 100; m["S"].shapes[0].radius = 8; m["S"].shapes[1].diameter = 9; m["Plate"].distance = 14; },
+                [&] { return section(100, 14, 8, 9, upright); });
+    {   // the plate gets too thin to be cut: that is told, and it is all there again afterwards
+        Maker m = section(80, 10, 5, 6, false);
+        const double v = volume(m.build());
+        m["Plate"].distance = 3;
+        const std::string told = problems(m.doc, m.build());
+        m["Plate"].distance = 10;
+        Document again;
+        std::string err;
+        loadDocument(saveDocument(m.doc), again, err);
+        const BuildResult r = buildModel(again);
+        report(!told.empty() && problems(again, r).empty() && std::fabs(volume(r) - v) < 1e-3, "section-gone", told);
+    }
     // Several areas of one sketch in one extrude: a frame and what is inside it, side by side, overlapping, and one that is gone.
     {
         Maker m;
@@ -547,6 +591,51 @@ int checkFaceRefs() {
         const std::string gone = problems(m.doc, m.build());
         report(std::fabs(frame - 1152) < 0.01 && std::fabs(plain - 7200) < 0.01 && tris == 12 && std::fabs(all - 8625) < 0.01 && std::fabs(area - 2875) < 0.01f && !gone.empty(),
                "extrude-areas", std::to_string(frame) + ", " + std::to_string(plain) + ", " + std::to_string(all) + " mm3 (want 1152, 7200, 8625)");
+    }
+    // Something new drawn inside an extruded shape doesn't cut a hole in it. Another one like a hole it has does.
+    {
+        Maker m;
+        int s = m.sketch("S", top, [&](Feature& f) {
+            f.shapes.push_back(rect(f, 0, 0, 60, 40));
+            f.shapes.push_back(rect(f, 5, 5, 4, 4));
+            f.shapes.push_back(rect(f, 100, 0, 10, 10));
+        });
+        m.extrude("E", s, 1);
+        auto change = [&](const std::function<void(Feature&)>& edit) {  // the volume after it
+            const Feature was = m["S"];
+            edit(m["S"]);
+            std::vector<int> kept;
+            keepAreas(m["E"], was, m["S"], kept);
+            return volume(m.build());
+        };
+        const double added = change([&](Feature& f) { f.shapes.push_back(rect(f, 20, 10, 20, 20)); });
+        const double nested = change([&](Feature& f) { f.shapes.push_back(rect(f, 25, 15, 5, 5)); });
+        const double twin = change([&](Feature& f) { f.shapes.push_back(rect(f, 5, 30, 4, 4)); });
+        const double moved = change([&](Feature& f) { f.shapes[2].pos = {45, 25}; });
+        const double hole = change([&](Feature& f) { f.shapes[1].pos = {50, 5}; });
+        const double out = change([&](Feature& f) { f.shapes[2].pos = {100, 0}; });
+        const double gone = change([&](Feature& f) { f.shapes.erase(f.shapes.begin() + 4); });
+        const double want[] = {2384, 2384, 2368, 2368, 2368, 2368, 2368}, got[] = {added, nested, twin, moved, hole, out, gone};
+        bool ok = true;
+        std::string text;
+        for (int k = 0; k < 7; k++) { ok = ok && std::fabs(got[k] - want[k]) < 0.01; text += std::to_string((int)std::lround(got[k])) + " "; }
+        report(ok, "keep-solid", text + "mm3 (want 2384 2384 2368 ...)");
+    }
+    // A line across an area between lines: both halves are still in the extrude.
+    {
+        Maker m;
+        auto open = [&](Feature& f, std::vector<Vector2> p) { Shape one = lines(f, std::move(p)); one.closed = false; f.shapes.push_back(one); };
+        int s = m.sketch("S", top, [&](Feature& f) { open(f, {{0, 0}, {30, 0}, {30, 20}}); open(f, {{30, 20}, {0, 20}, {0, 0}}); });
+        const std::vector<SketchRegion> one = sketchRegions(m["S"]);
+        m.extrude("E", s, 1);
+        m["E"].shapeId = one.empty() ? -1 : one[0].shape.id;
+        const double whole = volume(m.build());
+        const Feature was = m["S"];
+        open(m["S"], {{10, 0}, {10, 20}});
+        std::vector<int> kept;
+        keepAreas(m["E"], was, m["S"], kept);
+        const double split = volume(m.build());
+        report(std::fabs(whole - 600) < 0.01 && std::fabs(split - 600) < 0.01, "keep-split-area", std::to_string(whole) + ", " + std::to_string(split) + " mm3 (want 600 twice)");
     }
     // A rib fills the corner, also when the line runs close to the outside of the part.
     {

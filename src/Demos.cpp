@@ -1168,7 +1168,7 @@ const char* demoName(int n) {
         "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes",
         "Showcase: gearbox", "Showcase: rocket", "Hinged box (motion study)", "Laptop with a hinged screen", "Pendulum", "Drawer in a cabinet", "Gears turning together",
         "Robot arm (4 joints)", "Gear train with crank (linked joints)", "Cabinet: drawer, doors, latch", "Tower crane (turn, tip, slide)",
-        "Sheet metal mounting bracket", "Sheet metal Z bracket", "L plate held by sketch rules"};
+        "Sheet metal mounting bracket", "Sheet metal Z bracket", "L plate held by sketch constraints"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }
 

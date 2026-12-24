@@ -50,22 +50,24 @@ If a coloured plane is in front of the face you want, turn the view first, or pr
 | <img src="icons/Pattern.png" width="32" alt=""> | Pattern | ribbon | Copies in a row or in a circle round the origin. |
 | <img src="icons/Honeycomb.png" width="32" alt=""> | Honeycomb fill | list | Fills a closed shape with hexagons or Voronoi cells. |
 | <img src="icons/Project.png" width="32" alt=""> | Project | `P` | Click a face or an edge of the part to put it in the sketch. It stays tied to the part. |
+| <img src="icons/Intersect.png" width="32" alt=""> | Intersect | list | Click a face or an edge that goes through the sketch plane to put the line where they meet in the sketch. It stays tied to the part. |
 
 `Ctrl+C`, `Ctrl+V` and `Ctrl+D` copy, paste and duplicate shapes.
 
 ## Snapping
 
-While you draw, the mouse holds on to ends, middles, centres, quarter points, crossings, and anywhere along a line or circle. Dashed lines show when you are level with another point. A small yellow mark shows which [rule](Dimensions-and-rules.md) the line will get.
+While you draw, the mouse holds on to ends, middles, centres, quarter points, crossings, and anywhere along a line or circle. Dashed lines show when you are level with another point. A small yellow mark shows which [constraint](Dimensions-and-constraints.md) the line will get.
 
 Hold `Ctrl` to draw freely.
 
 ### Drawing on the part
 
-The mouse holds on to the edges and corners of the part too, when they lie in the sketch plane. What you draw onto them stays there: make the plate deeper, and the wall you drew along its back edge moves with it. In the list of rules they are called *Edge 1*, *Edge 2* and so on.
+The mouse holds on to the edges and corners of the part too, when they lie in the sketch plane. What you draw onto them stays there: make the plate deeper, and the wall you drew along its back edge moves with it. In the list of constraints they are called *Edge 1*, *Edge 2* and so on.
 
 - Give the other sizes a dimension (`D`). What is not held can stretch when the part changes.
 - Straight edges, circles and rounded corners all work. A rounded corner also has a middle, so you can put a screw post right in it.
 - **Project** on the rim of a hollow box takes the outside and the inside in one click. Right on an edge you get only that edge.
+- **The sketch lies through the middle of the part?** The blue outline shows where it cuts the part. It holds on to the mouse like an edge does, and **Intersect** puts it in the sketch.
 - Is the edge gone, because you took away the step that made it? The sketch gets a red sign, and what you drew stays where it was.
 
 ## Helper lines
@@ -74,7 +76,7 @@ Press `X` with a shape selected and it becomes a dashed **construction** line. I
 
 ## What can be extruded?
 
-Closed areas. They are blue. A shape inside another one becomes a hole. Separate lines count too, as long as together they close an area.
+Closed areas. They are blue. A shape inside another one becomes a hole. Add one later, inside something you have extruded already, and the part stays solid: press `E` and click it to make the hole. Separate lines count too, as long as together they close an area.
 
 Not blue? Then there is a gap somewhere. Look for two ends that don't meet.
 
@@ -84,4 +86,4 @@ Not blue? Then there is a gap somewhere. Look for two ends that don't meet.
 
 ## The sketch panel
 
-Switches for the grid, snapping, points, dimensions and rules. **Slice** cuts the part open at the sketch so that you can see inside. **Plane offset** lifts the sketch off its plane, and **Plane tilt** leans it.
+Switches for the grid, snapping, points, dimensions and constraints. **Slice** cuts the part open at the sketch so that you can see inside. **Plane offset** lifts the sketch off its plane, and **Plane tilt** leans it.

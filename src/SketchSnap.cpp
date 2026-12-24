@@ -439,7 +439,7 @@ void carryRules(const Feature& before, Feature& sk, int id, const std::vector<in
     const Shape* old = shapeOf(before, id);
     if (!old) return;
     for (Shape& s : sk.shapes)  // cut or bent: it is no longer the edge of the part it was tied to
-        if (std::find(now.begin(), now.end(), s.id) != now.end()) { s.link.clear(); s.borrowed = false; }
+        if (std::find(now.begin(), now.end(), s.id) != now.end()) { s.link.clear(); s.borrowed = s.section = false; }
     std::vector<SketchEntity> was = sketchEntities(before), is;
     for (const SketchEntity& e : sketchEntities(sk))
         if (std::find(now.begin(), now.end(), e.ref.shape) != now.end()) is.push_back(e);

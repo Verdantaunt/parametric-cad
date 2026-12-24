@@ -11,9 +11,9 @@ from shapely import affinity
 # (@ink = the colour the app asks for: normally the text colour)
 STY = {
  'dark':  {'gF':'d7d9dc','gT':'f4f5f6','gS':'aeb3ba','bF':'8ecbf7','bT':'c3e5fd','bS':'5fa8dd','oF':'f2ab63','oT':'fbd0a0','oS':'d18a45','vF':'b98af2','vT':'dcc4fb','vS':'9565d4',
-           'ln':'@ink','ac':'7ec8fb','gr':'63df8b','or':'f2ab63','ye':'f5cf72','rd':'e9707b','dk':'59636f','hl':'39424d','wh':'ffffff'},
+           'ln':'@ink','ac':'7ec8fb','gr':'63df8b','or':'f2ab63','ye':'f5cf72','rd':'e9707b','cr':'fa5563','cp':'ff9aa3','dk':'59636f','hl':'39424d','wh':'ffffff'},
  'light': {'gF':'b4bac1','gT':'d3d7db','gS':'858d97','bF':'55a9e6','bT':'93cdf5','bS':'2f7fbd','oF':'e58f36','oT':'f4b878','oS':'b96c1d','vF':'9d66e0','vT':'c3a0f0','vS':'7443b8',
-           'ln':'@ink','ac':'2b8bd6','gr':'2aa957','or':'e07f1c','ye':'eeb93a','rd':'d8434f','dk':'4d5762','hl':'4a545f','wh':'ffffff'}}
+           'ln':'@ink','ac':'2b8bd6','gr':'2aa957','or':'e07f1c','ye':'eeb93a','rd':'d8434f','cr':'d42a39','cp':'e8808a','dk':'4d5762','hl':'4a545f','wh':'ffffff'}}
 def mix(a,b,t): return ''.join('%02x'%round(int(a[i:i+2],16)*(1-t)+int(b[i:i+2],16)*t) for i in(0,2,4))
 def rect(x,y,w,h): return _box(x,y,x+w,y+h)
 def circ(x,y,r,n=48): return Polygon([(x+r*math.cos(2*math.pi*i/n),y+r*math.sin(2*math.pi*i/n)) for i in range(n)])

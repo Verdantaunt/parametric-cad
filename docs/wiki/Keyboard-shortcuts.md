@@ -37,7 +37,7 @@
 | `W` | Spline |
 | `R` | Rectangle |
 | `C` | Circle |
-| `D` | Dimension |
+| `D` | Dimension, also in the middle of a line |
 | `F` | Fillet |
 | `T` | Trim |
 | `U` | Extend |

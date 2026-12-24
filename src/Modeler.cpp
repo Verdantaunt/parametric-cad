@@ -7,6 +7,7 @@
 #include "Motion.h"
 #include "SheetMetal.h"
 #include "PartEdges.h"
+#include "SketchEdit.h"
 #include "SketchSolver.h"
 #include "raymath.h"
 
@@ -15,6 +16,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <climits>
 #include <numeric>
@@ -1081,6 +1083,102 @@ float featureArea(const Feature& f, const Feature& sketch) {
     return featureAreas(f, sketch, all) ? (float)all.Area() : 0.0f;
 }
 
+static bool areaOf(const Feature& f, const Feature& sketch, int id, CrossSection& out, bool filled = false) {
+    Feature one = f;
+    one.shapeId = id;
+    Polygon2 outer;
+    std::vector<Polygon2> holes;
+    if (!featureRegion(sketch, one, outer, holes)) return false;
+    if (filled) holes.clear();
+    out = CrossSection(toPolygons(outer, holes, false, false));
+    return true;
+}
+
+bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vector<int>& kept) {
+    if ((f.type != FeatureType::Extrude && f.type != FeatureType::Revolve) || f.thin > 0 || f.sketchId != now.id || before.id != now.id) return false;
+    const std::vector<int> wasMore = f.moreShapes;
+    const int wasMain = f.shapeId;
+    auto shape = [](const Feature& sk, int id) {
+        for (const Shape& s : sk.shapes)
+            if (s.id == id) return &s;
+        return (const Shape*)nullptr;
+    };
+    CrossSection old;
+    if (!featureAreas(f, before, old)) return false;
+    std::vector<int> all;  // everything that can be extruded now
+    for (const Shape& s : now.shapes)
+        if (isProfile(s)) all.push_back(s.id);
+    std::vector<SketchRegion> wasRegions = sketchRegions(before), regions = sketchRegions(now);
+    auto regionIn = [](const std::vector<SketchRegion>& list, int id) {
+        return std::any_of(list.begin(), list.end(), [&](const SketchRegion& r) { return r.shape.id == id; });
+    };
+    for (const SketchRegion& r : regions) all.push_back(r.shape.id);
+    auto share = [](const CrossSection& part, const CrossSection& of) {  // how much of `part` lies in `of`
+        const double a = part.Area();
+        return a > 1e-6 ? (part ^ of).Area() / a : 0.0;
+    };
+
+    // an area between lines that was split or got another border is now the areas that lie in its place
+    std::vector<int> ids{f.shapeId};
+    ids.insert(ids.end(), f.moreShapes.begin(), f.moreShapes.end());
+    std::vector<int> next;
+    for (size_t k = 0; k < ids.size(); k++) {
+        const int id = ids[k];
+        if (id < kRegionIdBase) {
+            if (k == 0 || shape(now, id)) next.push_back(id);  // (an extra shape that was deleted goes out of the extrude too)
+            continue;
+        }
+        if (regionIn(regions, id)) { next.push_back(id); continue; }
+        CrossSection was, here;
+        bool found = false;
+        if (areaOf(f, before, id, was))
+            for (const SketchRegion& r : regions)
+                if (!regionIn(wasRegions, r.shape.id) && areaOf(f, now, r.shape.id, here) && share(here, was) > 0.9) { next.push_back(r.shape.id); found = true; }
+        if (!found && k == 0) next.push_back(id);
+    }
+    auto within = [&](const Feature& sk, int id, const std::vector<int>& others) {  // inside the outline of one of the others
+        CrossSection mine, other;
+        if (!areaOf(f, sk, id, mine, true)) return false;
+        return std::any_of(others.begin(), others.end(), [&](int o) { return o != id && areaOf(f, sk, o, other, true) && share(mine, other) > 0.999; });
+    };
+    for (size_t k = next.size(); k-- > 1;)  // it only filled a place in the middle, and was moved out of there
+        if (shape(before, next[k]) && shape(now, next[k]) && within(before, next[k], ids) && !within(now, next[k], next)) next.erase(next.begin() + k);
+    std::vector<int> once;
+    for (int id : next)
+        if (std::find(once.begin(), once.end(), id) == once.end()) once.push_back(id);
+    f.shapeId = once[0];
+    f.moreShapes.assign(once.begin() + 1, once.end());
+
+    // what lies in the middle of it now, and wasn't a hole before
+    CrossSection area;
+    if (featureAreas(f, now, area)) {
+        const CrossSection lost = old - area;
+        if (lost.Area() > 1e-4) {
+            std::vector<std::pair<const Shape*, double>> holes;  // the holes it had: another one just like it is meant as a hole as well
+            CrossSection a, filled;
+            for (const Shape& s : before.shapes)
+                if (isProfile(s) && areaOf(f, before, s.id, a, true) && share(a, old) < 0.1) holes.push_back({&s, a.Area()});
+            for (int id : all) {
+                if (std::find(once.begin(), once.end(), id) != once.end() || !areaOf(f, now, id, a)) continue;
+                if (share(a, lost) < 0.9) continue;
+                if (const Shape* s = shape(now, id)) {
+                    if (shape(before, id)) {  // it was there: only if it was moved in from outside
+                        if (!areaOf(f, before, id, filled, true) || within(before, id, ids)) continue;
+                    } else if (areaOf(f, now, id, filled, true) && std::any_of(holes.begin(), holes.end(), [&](const auto& h) {
+                                   return h.first->type == s->type && std::fabs(h.second - filled.Area()) < 1e-3 * h.second; })) {
+                        continue;
+                    }
+                } else if (regionIn(wasRegions, id)) {
+                    continue;
+                }
+                f.moreShapes.push_back(id);
+                kept.push_back(id);
+            }
+        }
+    }
+    return f.moreShapes != wasMore || f.shapeId != wasMain;
+}
+
 static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error) {
     if (f.moreShapes.empty()) {
         Polygon2 outer;
@@ -1797,7 +1895,46 @@ void rememberPicks(Document& doc, const BuildResult& r) {
         if (Feature* j = doc.find(id); j && j->motion == 3) { j->hingeA = h.a; j->hingeB = h.b; }
 }
 
+static Manifold below(const Manifold& body, const SketchPlane& p);  // what lies under a sketch plane
+
 static BuildResult buildSteps(const Document& original, BuildMemory* memory, bool careful, bool faces);
+
+FaceNeighbours smoothNeighbours(const BuildResult& r) {
+    FaceNeighbours out;
+    if (r.triFace.size() != r.tris.size()) return out;
+    // (a sliver's own normal says nothing, so it is left out)
+    auto sliver = [](const Triangle3& t) { return Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) < 1e-4f; };
+    std::map<int, Vector3> way;
+    std::set<int> curved;
+    using Corner = std::array<float, 3>;
+    std::map<std::pair<Corner, Corner>, int> sides;
+    std::map<std::pair<int, int>, std::pair<float, float>> border;  // how long two faces meet smoothly, and in all
+    for (size_t k = 0; k < r.tris.size(); k++) {
+        const Triangle3& t = r.tris[k];
+        if (sliver(t)) continue;
+        auto [first, added] = way.insert({r.triFace[k], t.normal});
+        if (!added && Vector3DotProduct(first->second, t.normal) < 0.9999f) curved.insert(r.triFace[k]);
+        const Vector3 at[3] = {t.a, t.b, t.c};
+        for (int e = 0; e < 3; e++) {
+            const Vector3 a = at[e], b = at[(e + 1) % 3];
+            const Corner from{a.x, a.y, a.z}, to{b.x, b.y, b.z};
+            auto other = sides.find({to, from});
+            if (other == sides.end()) { sides[{from, to}] = (int)k; continue; }
+            const int f1 = r.triFace[k], f2 = r.triFace[other->second];
+            if (f1 == f2) continue;
+            auto& [smooth, all] = border[{std::min(f1, f2), std::max(f1, f2)}];
+            const float len = Vector3Distance(a, b);
+            all += len;
+            if (Vector3DotProduct(t.normal, r.tris[other->second].normal) > 0.906f) smooth += len;  // 25 degrees
+        }
+    }
+    for (const auto& [pair, length] : border) {
+        if (length.first < 0.5f * length.second || length.second < 1e-3f || (!curved.count(pair.first) && !curved.count(pair.second))) continue;
+        out[pair.first].push_back(pair.second);
+        out[pair.second].push_back(pair.first);
+    }
+    return out;
+}
 
 BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* memory) {
     Document d = doc;
@@ -2521,11 +2658,26 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         bool any = false, moved = false;
         for (const Shape& s : sk.shapes) any = any || !s.link.empty();
         if (!any) return;
-        const refs::Tracker::Bodies among = allBodies();
+        const refs::Tracker::Bodies bodiesNow = allBodies();
+        // What is tied to where the sketch plane cuts through the part is looked for on the part cut off there.
+        std::map<int, Manifold> halves;
+        refs::Tracker::Bodies cutOff;
+        auto sliced = [&]() -> const refs::Tracker::Bodies& {
+            if (cutOff.empty())
+                for (const auto& [id, solid] : bodiesNow) {
+                    const int to = -1000 - id;
+                    Manifold half = below(*solid, sk.plane);
+                    if (half.IsEmpty()) continue;
+                    track.slice(id, to, half);
+                    cutOff.push_back({to, &(halves[to] = half)});
+                }
+            return cutOff;
+        };
         std::vector<EdgeRef> lost;
         auto to = [&](Vector2& p, Vector2 q) { moved = moved || Vector2Distance(p, q) > 1e-5f; p = q; };
         for (Shape& s : sk.shapes) {
             if (s.link.empty()) continue;
+            const refs::Tracker::Bodies& among = s.section ? sliced() : bodiesNow;
             std::vector<EdgeRef> now(s.link.size());
             std::vector<std::pair<Vector3, Vector3>> curve;
             std::vector<PartEdge> arcs(s.link.size());  // the round sides of an outline
@@ -2588,6 +2740,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     }
             }
         }
+        for (const auto& [id, half] : halves) track.drop(id);
         bool holds = true;
         if (moved) {
             if (!sk.dims.empty()) applySketchDims(sk);
@@ -2599,7 +2752,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (r.errors[i].empty()) r.errors[i] = "An edge of the part it was drawn on is gone (" + track.reason(lost[0]) + "). What was tied to it stays where it was";
             r.lostEdges[sk.id] = lost;
         } else if (!holds && r.errors[i].empty()) {
-            r.errors[i] = "The part changed so much that the rules in this sketch can't all be met";
+            r.errors[i] = "The part changed so much that the constraints in this sketch can't all be met";
         }
     };
     auto keepStage = [&](size_t done) {
@@ -3693,6 +3846,23 @@ SectionCut sectionCut(const BuildResult& r, const std::set<int>& skip, Vector3 p
             if (q.size() >= 3) loops.push_back(q);
         }
         if (!loops.empty()) out.faces.push_back({id, loops});
+    }
+    return out;
+}
+
+static Manifold below(const Manifold& body, const SketchPlane& p) {
+    return body.TrimByPlane(manifold::vec3(-p.n.x, -p.n.y, -p.n.z), -Vector3DotProduct(p.n, p.origin));
+}
+
+BuildResult halfModel(const BuildResult& r, const SketchPlane& plane, const std::set<int>& skip) {
+    BuildResult out;
+    if (!r.solids) return out;
+    const Document none;
+    const refs::Tracker track(none);
+    for (const auto& [id, b] : r.solids->bodies) {
+        if (b.IsEmpty() || skip.count(id) || b.NumTri() > 300000) continue;
+        const Manifold half = below(b, plane);
+        if (!half.IsEmpty() && half.NumTri() > 0) finish(half, out, id, track);
     }
     return out;
 }

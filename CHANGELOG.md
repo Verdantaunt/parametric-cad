@@ -4,6 +4,47 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: sketch and extrude without the last gaps
+
+What was still easier in Fusion when drawing and extruding.
+
+**Constraints**
+
+- **Rules are called constraints now**, as in Fusion: in the menus, the panel, the messages and the search. Searching for *rule* still finds
+  them, and old files open as before.
+- **All constraint icons are red**, and so are their marks in the sketch. Rest the mouse on an icon to read what it does and what to click.
+  Rest it on a mark to see which constraint it is and what it holds together.
+- **Pick first, then the tool** also works with one line: select it and choose Horizontal / vertical.
+
+**Dimension with `D`, at any time**
+
+- `D` did nothing in the middle of a line, and while a number box was open. Now it always starts a dimension. The lines drawn so far
+  stay. The other tool letters work halfway through too.
+- With a line or circle selected, `D` measures that one: just click where the number goes.
+- After typing a number, `D` accepts it and starts the next dimension.
+- A number placed close to an axis measured the angle to the axis. It doesn't any more.
+
+**Sketching inside a part**
+
+- **A sketch through the middle of a part has edges to hold on to.** The outline of the cut shows in blue, the mouse snaps to it, and what you
+  draw there stays tied to the part. **Intersect** (in the CREATE list) puts it in the sketch.
+- **A rectangle keeps its hold when you type only one side.** Snap the width to an edge, type the height, and the width still follows
+  the part.
+
+**Extrude**
+
+- **Something new inside an extruded shape no longer cuts a hole in silence.** The part stays solid, and a message says how to make
+  the hole. A copy of a hole that is there already still becomes a hole.
+- **A line drawn across an extruded area** no longer breaks the extrude. Both halves are still in it.
+- **Thin rings can be clicked without zooming in**, and the area under the mouse gets a bright outline.
+- **The sketch shows through the part** the whole time you pick areas, not only when the mouse is right over one.
+- **Hovering a round face lights up all of it**, not one flat strip.
+
+**Tangent chain**
+
+- Draft, Thicken, Press pull and Delete face can take all the faces that flow into each other in one click. It is on for Draft and
+  Thicken, and a tick away in the other two. In Fillet and Chamfer it can be switched off, to take just one edge.
+
 ## v1.26.0
 
 Drawings look and work like the ones in Fusion, five new tools work straight on faces, everyday modelling has fewer traps, and the

@@ -101,7 +101,8 @@ std::vector<CmdEntry> App::commandMatches() const {
         std::string name = lower(e.label), tip = lower(e.tip);
         int score = 0;
         bool all = true;
-        for (const std::string& w : words) {
+        for (std::string w : words) {
+            if (w == "rule" || w == "rules") w = "constraint";  // what they were called before
             size_t at = name.find(w);
             if (at == 0) score += 30;
             else if (at != std::string::npos) score += (name[at - 1] == ' ' ? 22 : 12);

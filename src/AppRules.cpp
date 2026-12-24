@@ -28,12 +28,6 @@ bool lineLike(const SketchRef& r) { return r.kind == RefKind::Line || r.kind == 
 bool circleLike(const SketchRef& r) { return r.kind == RefKind::Circle; }
 bool ruleIsRound(RuleType t) { return t == RuleType::Diameter || t == RuleType::Radius; }
 
-const char* kindName(int k) {
-    static const char* names[] = {"Dimension", "Coincident", "Tangent", "Parallel", "Perpendicular", "Horizontal / vertical",
-                                  "Equal", "Concentric", "Midpoint", "Symmetric", "Fix", "Collinear"};
-    return k >= 0 && k < RkCount ? names[k] : "Rule";
-}
-
 // A shape's own line rules (Shape::cons) are shown and picked among the others under numbers from here up:
 // kOwn + place of the shape in the sketch * 1000 + place in its list.
 const int kOwn = 1000000;
@@ -72,6 +66,23 @@ bool asRule(const Shape& s, const SketchConstraint& c, SketchRule& r) {
 }
 
 }  // namespace
+
+const ConstraintInfo& constraintInfo(int kind) {
+    static const ConstraintInfo all[RkCount] = {
+        {140, Icon::Dimension, "Dimension", "", "Dimension  (D)", false},
+        {141, Icon::Coincident, "Coincident", "Coincident constraint\nPuts a point on another point, on a line or on a circle,\nand keeps it there.\nClick the point, then what it should sit on.", "Coincident", false},
+        {142, Icon::Tangent, "Tangent", "Tangent constraint\nMakes a circle or arc just touch a line or another circle,\nso that one flows into the other without a corner.\nClick the one, then the other.", "Tangent", false},
+        {143, Icon::Parallel, "Parallel", "Parallel constraint\nTwo lines point the same way and never meet.\nClick one line, then the other. An axis works too.", "Parallel", false},
+        {144, Icon::Perpendicular, "Perpendicular", "Perpendicular constraint\nTwo lines stand at 90\xC2\xB0 to each other.\nClick one line, then the other. An axis works too.", "Perpendicular", false},
+        {145, Icon::HorizVert, "Horizontal / vertical", "Horizontal / vertical constraint\nLays a line flat or stands it upright, whichever it is\nclosest to. Or lines two points up with each other.\nClick a line, or two points.", "Horizontal / vertical", false},
+        {146, Icon::Equal, "Equal", "Equal constraint\nTwo lines get the same length, or two circles or arcs\nthe same size. Change one, and the other follows.\nClick the one, then the other.", "Equal", false},
+        {147, Icon::Concentric, "Concentric", "Concentric constraint\nTwo circles or arcs share the same centre.\nClick the one, then the other.", "Concentric", false},
+        {148, Icon::Midpoint, "Midpoint", "Midpoint constraint\nKeeps a point exactly in the middle of a line.\nClick the point, then the line.", "Midpoint", false},
+        {149, Icon::Symmetric, "Symmetric", "Symmetric constraint\nTwo points mirror each other across a line: move one,\nand the other moves the opposite way.\nClick the two points, then the line between them.", "Symmetric", true},
+        {150, Icon::Fix, "Fix", "Fix constraint\nLocks a point where it is, so that nothing moves it.\nClick the point.", "Fix", true},
+        {283, Icon::Collinear, "Collinear", "Collinear constraint\nTwo lines lie on one and the same straight line,\nalso when there is a gap between them.\nClick one line, then the other. An axis works too.", "Collinear", true}};
+    return all[std::clamp(kind, 0, (int)RkCount - 1)];
+}
 
 // What the clicks so far make for the rule tool `kind`: -1 can't work, 0 needs more clicks,
 // 1 done, 2 done but one more click could make something else (an empty click or Enter finishes it).
@@ -200,16 +211,21 @@ void App::startRuleTool(int kind) {
     std::vector<SketchRef> given;
     if (const Feature* sk = currentSketch(); sk && m_tool == SketchTool::Select)
         for (const Shape& s : sk->shapes) {
-            if (!m_selShapes.count(s.id)) continue;
+            if (m_selShapes.empty() ? s.id != m_selectedShape : !m_selShapes.count(s.id)) continue;
             if (s.type == ShapeType::Circle) given.push_back({s.id, RefKind::Circle, 0});
             else if (s.type == ShapeType::Polyline && s.pts.size() == 2) given.push_back({s.id, s.bulges.size() && std::fabs(s.bulges[0]) > 1e-5f ? RefKind::Circle : RefKind::Line, 0});
         }
-    bool all = given.size() == m_selShapes.size() && !given.empty();
+    bool all = given.size() == std::max<size_t>(m_selShapes.size(), 1);
     setSketchTool(SketchTool::Rule);
     m_ruleKind = std::clamp(kind, 0, (int)RkCount - 1);
     m_rulePicks.clear();
     m_selRule = -1;
-    if (!all || m_ruleKind == RkDimension) return;
+    if (!all) return;
+    if (m_ruleKind == RkDimension) {  // the next click says where its number goes
+        SketchRule r;
+        if (given.size() <= 2 && resolveRule(m_ruleKind, given, *currentSketch(), r) > 0) { m_rulePicks = given; m_selShapes.clear(); m_selectedShape = -1; }
+        return;
+    }
     m_selShapes.clear();
     SketchRule r;
     if (given.size() <= 2 && resolveRule(m_ruleKind, given, *currentSketch(), r) == 1) applyRule(r);
@@ -282,6 +298,12 @@ void App::updateRuleHover() {
             else if (std::fabs(m_mouseRaw2D.x) < 6 * px) { found = {0, RefKind::AxisY, 0}; have = true; }
         }
     }
+    // Placing the number of a line across an axis: the angle to an axis the line is square to says nothing, so it isn't meant
+    if (have && (found.kind == RefKind::AxisX || found.kind == RefKind::AxisY) && m_ruleKind == RkDimension && m_rulePicks.size() == 1)
+        if (Vector2 a, b; refLine(*sk, m_rulePicks[0], a, b)) {
+            const Vector2 d = Vector2Normalize(Vector2Subtract(b, a));
+            if (std::fabs(found.kind == RefKind::AxisX ? d.x : d.y) < 0.01f) have = false;
+        }
     if (havePt || have) {
         m_ruleHover = found;
         m_ruleHoverOk = true;
@@ -383,7 +405,7 @@ void App::updateRuleEdit() {
                 r.exprs = m_editRuleWas.exprs;
                 if (m_editShapesWas.size() == sk->shapes.size()) sk->shapes = m_editShapesWas;
                 rebuild();
-                message(tried + " doesn't work together with the other rules and dimensions, so it is " + num(m_editRuleWas.value) + " again");
+                message(tried + " doesn't work together with the other constraints and dimensions, so it is " + num(m_editRuleWas.value) + " again");
                 sk = currentSketch();
             }
         }
@@ -457,7 +479,7 @@ void App::ruleClick(bool fromEnter) {
     int st = resolveRule(m_ruleKind, m_rulePicks, *sk, r);
     if (st < 0) {
         m_rulePicks.clear();
-        message(std::string(kindName(m_ruleKind)) + " doesn't work on that. " + ruleHint());
+        message(std::string(constraintInfo(m_ruleKind).name) + " doesn't work on that. " + ruleHint());
         return;
     }
     if (st != 1) return;  // more clicks to come
@@ -484,8 +506,8 @@ void App::applyRule(SketchRule r) {
     Feature test = *sk;
     RuleFit fit = addSketchRule(test, r);
     if (fit != RuleFit::Good && !sized) {
-        message(fit == RuleFit::Conflict ? "That rule fights the rules already there. Delete one first, or pick something else."
-                                         : std::string(ruleName(r.type)) + " is already so because of the other rules: nothing added");
+        message(fit == RuleFit::Conflict ? "That constraint fights the ones already there. Delete one first, or pick something else."
+                                         : std::string(ruleName(r.type)) + " is already so because of the other constraints: nothing added");
         return;
     }
     beginChange();
@@ -503,7 +525,7 @@ void App::applyRule(SketchRule r) {
     int idx = (int)sk->rules.size() - 1;
     m_selRule = sized ? idx : -1;
     if (r.driven) {
-        message("The other rules decide this already, so it only shows the measure (in brackets)");
+        message("The other constraints decide this already, so it only shows the measure (in brackets)");
         return;
     }
     if (sized) {  // type the exact value right away
@@ -539,7 +561,7 @@ void App::ruleMenuPick(int id) {
         if (!r.driven) {  // back to steering, if there is room for it
             test.rules.erase(test.rules.begin() + m_selRule);
             r.value = std::round(r.value * 100) / 100;
-            if (addSketchRule(test, r) != RuleFit::Good) { message("The other rules decide this already. Delete one of them first."); return; }
+            if (addSketchRule(test, r) != RuleFit::Good) { message("The other constraints decide this already. Delete one of them first."); return; }
         } else {
             r.exprs.clear();
         }
@@ -716,7 +738,7 @@ void App::drawRuleOverlay(const Feature& sk) const {
             SketchEntity e;
             if (!find(r.refs[0], e)) continue;
             Vector2 p = scr(e.a);
-            DrawRing(p, lit ? 4.5f : 3.5f, lit ? 7.0f : 5.0f, 0, 360, 20, lit ? hov : Fade(col::text, 0.75f));
+            DrawRing(p, lit ? 4.5f : 3.5f, lit ? 7.0f : 5.0f, 0, 360, 20, lit ? hov : col::constraint);
             continue;
         }
         for (size_t j = 0; j < r.refs.size(); j++) {  // on each of its things, so you can see what goes with what
@@ -736,7 +758,7 @@ void App::drawRuleOverlay(const Feature& sk) const {
             Rectangle box = {std::round(base.x - 8 + k * 18), std::round(base.y - 8), 16, 16};  // whole pixels: thin lines stay sharp
             DrawRectangleRec(box, lit ? Fade(col::highlight, 0.35f) : Fade(col::panel, 0.85f));
             if (lit) DrawRectangleLinesEx(box, 1, hov);
-            ruleMark(r.type, {box.x + 2, box.y + 2, 12, 12}, lit ? hov : col::text);
+            ruleMark(r.type, {box.x + 2, box.y + 2, 12, 12}, lit ? hov : col::constraint);
             m_ruleRects.push_back({i, box});
         }
     }
@@ -773,7 +795,26 @@ void App::drawRuleOverlay(const Feature& sk) const {
     }
 }
 
-// The RULES part of the sketch panel: how free the sketch still is, and every rule with its value.
+// The mouse rests on a constraint's mark: which one it is, what it holds, and how to get rid of it.
+void App::ruleTip() {
+    const Feature* sk = m_mode == Mode::Sketch ? currentSketch() : nullptr;
+    if (!sk || m_hoverRule < 0 || m_tipId >= 0 || m_labelDrag >= 0 || !mouseInViewport()) return;
+    SketchRule r;
+    int shape, con;
+    if (ownRule(*sk, m_hoverRule, shape, con)) { if (!asRule(sk->shapes[shape], sk->shapes[shape].cons[con], r)) return; }
+    else if (m_hoverRule < (int)sk->rules.size()) r = sk->rules[m_hoverRule];
+    else return;
+    if (ruleHasValue(r.type)) return;  // a dimension says it all by itself
+    std::string holds;
+    for (size_t j = 0; j < r.refs.size(); j++) holds += (j ? ", " : "") + refWords(*sk, r.refs[j]);
+    for (const auto& [i, box] : m_ruleRects)
+        if (i == m_hoverRule && CheckCollisionPointRec(GetMousePosition(), box)) {
+            setTip(3000 + i % 1000 + (i >= kOwn ? 1000 : 0), box, (std::string(ruleName(r.type)) + " constraint").c_str(), (holds + "\nClick it and press Del to take it away.").c_str());
+            return;
+        }
+}
+
+// The constraints in the sketch panel: how free the sketch still is, and every rule with its value.
 void App::rulePanel(Feature* sk) {
     if (!sk) return;
     if (m_tool == SketchTool::Rule) {
@@ -786,10 +827,10 @@ void App::rulePanel(Feature* sk) {
         panelText(t.c_str(), fr.dof == 0 ? col::ok : col::subtle);
     }
     if (sk->rules.empty()) {
-        if (m_tool == SketchTool::Rule) panelText("No rules yet. Points you snap together while drawing get joined automatically.", col::subtle);
+        if (m_tool == SketchTool::Rule) panelText("No constraints yet. Points you snap together while drawing get joined automatically.", col::subtle);
         return;
     }
-    panelText("Rules (click a mark in the sketch, Del removes it):", col::subtle);
+    panelText("Constraints (click a mark in the sketch, Del removes it):", col::subtle);
     int shown = 0;
     for (size_t i = 0; i < sk->rules.size(); i++, shown++) {
         if (shown >= 40 && m_focusField != 900 + (int)i) continue;  // (the one being typed in needs its box)
@@ -842,6 +883,6 @@ void App::rulePanel(Feature* sk) {
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && GetMousePosition().x < xr.x - 100) m_selRule = (int)i;
         m_panelY += 30;
     }
-    if (sk->rules.size() > 40) panelText("(more rules not shown)", col::subtle);
+    if (sk->rules.size() > 40) panelText("(more constraints not shown)", col::subtle);
     m_panelY += 6;
 }

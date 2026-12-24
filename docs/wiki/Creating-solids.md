@@ -54,6 +54,8 @@ Set **Extent** to **To a face** and click where it should end. When that face mo
 
 ### More than one area
 
+The sketch shows through the part while you pick. An area that is very thin on the screen, like the ring of a tube, can be clicked a little beside it too.
+
 Click more closed areas of the same sketch while the window is open, and they are made in one go. Click one again to take it out. Areas that touch become one piece. This is how you make a lid: draw the outside and the inside of the box, extrude both areas up as a **New body**, then extrude only the inner one a little down.
 
 Revolve can do the same.
