@@ -21,7 +21,7 @@ A CAD program for Windows, made for designing parts you can 3D print. You draw a
 
 | Area | Page |
 | --- | --- |
-| Drawing in 2D | [Sketching](Sketching.md), [Dimensions and rules](Dimensions-and-rules.md) |
+| Drawing in 2D | [Sketching](Sketching.md), [Dimensions and constraints](Dimensions-and-constraints.md) |
 | Making solids | [Creating solids](Creating-solids.md), [Changing solids](Changing-solids.md), [Holes and threads](Holes-and-threads.md), [Construction planes](Construction-planes.md) |
 | Designs that change size | [Parameters and variants](Parameters-and-variants.md), [The timeline](The-timeline.md) |
 | Several parts together | [Bodies and components](Bodies-and-components.md), [Joints](Joints.md), [Motion study](Motion-study.md) |

@@ -48,12 +48,13 @@ void App::startFaceTool(FeatureType type, const EdgeRef* face) {
     }
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
-    m_pickedOf = m_roundOf = nullptr;
+    m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     beginEdit(true);
     m_featureId       = f.id;
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     m_pickOneFace     = false;
+    m_faceChain       = type == FeatureType::Draft || type == FeatureType::Thicken;
     if (face) {  // it was started from a face
         const int tri = faceTri(*face, -1);
         if (tri >= 0) { m_hoverFace = tri; faceClick(); }
@@ -102,6 +103,27 @@ int App::faceTri(const EdgeRef& e, int body) const {
 
 int App::wholeFace(int tri) const { return tri >= 0 && tri < (int)m_edgeBuild.triFace.size() ? m_edgeBuild.triFace[tri] : -1; }
 
+// The faces that go on smoothly from this one: a rounding and the walls it joins. Two flat ones never do.
+const std::set<int>& App::chainOf(int tri) const {
+    const int start = wholeFace(tri);
+    if (m_chainBuild == m_edgeBuild.tris.data() && m_chainFace == start && m_chainOn == m_faceChain) return m_chain;
+    m_chainBuild = m_edgeBuild.tris.data();
+    m_chainFace  = start;
+    m_chainOn    = m_faceChain;
+    m_chain      = {start};
+    if (!m_faceChain || start < 0) return m_chain;
+    const FaceNeighbours next = smoothNeighbours(m_edgeBuild);
+    std::vector<int> todo{start};
+    while (!todo.empty()) {
+        const int at = todo.back();
+        todo.pop_back();
+        if (auto it = next.find(at); it != next.end())
+            for (int n : it->second)
+                if (m_chain.insert(n).second) todo.push_back(n);
+    }
+    return m_chain;
+}
+
 bool App::flatFace(int tri) const {
     const int face = wholeFace(tri);
     if (face < 0) return false;
@@ -149,6 +171,30 @@ void App::faceClick() {
             bool out = false;
             for (size_t i = f->edges.size(); i-- > first;)
                 if (wholeFace(faceTri(f->edges[i], body)) == face) { f->edges.erase(f->edges.begin() + i); out = true; }
+            // the rest of the chain goes the same way
+            for (int other : chainOf(m_hoverFace)) {
+                if (other == face) continue;
+                int big = -1;
+                float most = 0;
+                for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
+                    if (m_edgeBuild.triFace[k] != other) continue;
+                    const Triangle3& o = m_edgeBuild.tris[k];
+                    const float size = Vector3Length(Vector3CrossProduct(Vector3Subtract(o.b, o.a), Vector3Subtract(o.c, o.a)));
+                    if (size > most) { most = size; big = (int)k; }
+                }
+                if (big < 0) continue;
+                const Triangle3& o = m_edgeBuild.tris[big];
+                const bool level = flatFace(big);
+                if (first && level && std::fabs(Vector3DotProduct(o.normal, f->edges[0].n1)) > 0.999f) continue;  // lies like the one that stays: can't lean
+                bool had = false;
+                for (size_t i = f->edges.size(); i-- > first;)
+                    if (wholeFace(faceTri(f->edges[i], body)) == other) { had = true; if (out) f->edges.erase(f->edges.begin() + i); }
+                if (out || had) continue;
+                EdgeRef also;
+                also.a  = level ? faceCentre(m_edgeBuild, big) : Vector3Scale(Vector3Add(Vector3Add(o.a, o.b), o.c), 1.0f / 3);
+                also.n1 = o.normal;
+                f->edges.push_back(also);
+            }
             if (!out) f->edges.push_back(pick);
         }
     }
@@ -182,13 +228,14 @@ void App::drawPickedFaces() {
         m_pickedOf  = m_edgeBuild.tris.data();
         m_pickedKey = key;
     }
-    const int hover = wholeFace(m_hoverFace);
+    const bool one = f->type == FeatureType::Extrude || m_pickOneFace || (draft && f->edges.empty());
+    const std::set<int> hover = m_hoverFace < 0 ? std::set<int>{} : one ? std::set<int>{wholeFace(m_hoverFace)} : chainOf(m_hoverFace);
     const Vector3 eye = m_orbit.camera().position;
     rlDrawRenderBatchActive();
     rlDisableDepthTest();
     for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
         const int face = m_edgeBuild.triFace[k];
-        const bool hot = face == hover, stay = face == m_pickedStay;
+        const bool hot = hover.count(face) > 0, stay = face == m_pickedStay;
         if (!hot && !stay && !m_pickedFaces.count(face)) continue;
         const Triangle3& t = m_edgeBuild.tris[k];
         if (Vector3DotProduct(Vector3Subtract(eye, t.a), t.normal) <= 0) continue;  // seen from behind
@@ -216,6 +263,7 @@ bool App::drawFaceDialog(Feature* f) {
         if (hit == 2) { f->edges.clear(); m_pickOneFace = false; m_dirty = true; rebuild(); }
     }
     facesSlot(first ? "Faces that lean" : "Faces");
+    panelCheck("Tangent chain", m_faceChain);
     const char* hint = "";
     switch (f->type) {
     case FeatureType::PressPull:

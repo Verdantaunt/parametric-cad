@@ -72,6 +72,7 @@ struct MenuItem {
     bool        enabled, active;
     std::string why = {};  // greyed out: the reason, shown beside the menu
     bool        line = false;  // starts a new category: a line above it
+    std::string tip = {};      // shown beside the menu: "Title\nmore lines"
 };
 
 // The solid part, ready for the GPU.
@@ -108,8 +109,11 @@ struct CmdEntry {
 // The sketch rule tools (AppRules.cpp)
 enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicular, RkHorizVert, RkEqual,
                 RkConcentric, RkMidpoint, RkSymmetric, RkFix, RkCollinear, RkCount };
+// Their buttons (AppRules.cpp). tip: its name, what it does, and what to click. inList: only in the group's list.
+struct ConstraintInfo { int id; ui::Icon icon; const char* name; const char* tip; const char* label; bool inList; };
+const ConstraintInfo& constraintInfo(int kind);
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre, Intersect };
 
 // What of a sketch is under the mouse: a point, a line or circle, or a shape as a whole (its inside).
 struct SketchPart {
@@ -131,6 +135,8 @@ private:
     // ---- frame ----
     void frame();
     void handleShortcuts();
+    bool sketchToolKey();
+    bool nextDimension();
     void handleViewportClick();
     void updateHover();
 
@@ -152,6 +158,7 @@ private:
     void needWholePart();               // before exports and studies: closes a dialog that hides later features
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void rebuild();
+    void keepSolid();
     void undo();
     void redo();
     void newDocument();
@@ -221,6 +228,7 @@ private:
     Vector2 sketchPoint();  // where the next point would go (snap + typed length)
     float   pendingBulge(Vector2 p) const;  // arc for the next segment of the line/arc chain
     Polygon2 chainPreview(Vector2 p) const; // the chain so far plus the segment to p
+    int     thinArea(const Feature& sketch, Vector2 p, int under) const;
     int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
     void    deleteSelectedShape();
     Feature* currentSketch();
@@ -248,7 +256,9 @@ private:
     void setCanvas(const std::string& path);   // put a picture on the open sketch to trace over
     struct CanvasTex { std::optional<Shared<std::string>> data; Texture2D tex{}; };
     mutable std::map<int, CanvasTex> m_canvasTex;  // sketch id -> its picture, loaded once
-    struct RegionFill { size_t print = 0; int shape = 0; std::vector<Vector2> tris; };
+    struct RegionFill { size_t print = 0; int shape = 0; std::vector<Vector2> tris; std::vector<Polygon2> loops; };
+    struct ThinAreas { size_t print = 0; struct Area { int id = 0; float width = 0; std::vector<Polygon2> loops; }; std::vector<Area> areas; };
+    mutable std::vector<ThinAreas> m_thinAreas;    // the areas of the sketches picked in lately, see thinArea
     mutable std::vector<RegionFill> m_regionFills;  // areas coloured lately, ready to draw
     void drawRegionFill(const Feature& sketch, int shapeId, Color c) const;
     void drawPart() const;
@@ -332,6 +342,7 @@ private:
     const Feature* faceTool() const;    // the one whose dialog is open
     bool           pickingEnd() const;  // the face where an extrude ends
     int            faceTri(const EdgeRef& e, int body) const;
+    const std::set<int>& chainOf(int tri) const;  // the whole faces that a click on this triangle picks (tangent chain)
     int            wholeFace(int tri) const;  // its number in m_edgeBuild.triFace
     bool           flatFace(int tri) const;
     void           faceClick();
@@ -515,6 +526,15 @@ private:
     int              m_idleCutBuild = -1;    // m_buildCount that was asked at, and the answer
     bool             m_idleCut = false;
     SketchTool       m_firstTool = SketchTool::Rect;
+    bool m_edgeChain = true;                // fillet and chamfer: an edge takes along the ones it runs smoothly into
+    bool m_faceChain = false;               // the face dialogs: the same for faces
+    mutable std::set<int> m_chain;          // what chainOf found last, and for what
+    mutable const Triangle3* m_chainBuild = nullptr;
+    mutable int  m_chainFace = -1;
+    mutable bool m_chainOn = false;
+    Feature m_keptSketch;                   // the open sketch as it was at the last build (id -1: not known), see keepSolid
+    size_t  m_keptPrint = 0;
+    bool    m_meantAsHoles = false;         // what is being added is there to cut holes (a honeycomb)
     std::vector<int> m_bodyClip;             // bodies copied with Ctrl+C
     int              m_pullBuild = -1;       // the build that m_edgeBuild was copied from, for faceUnderExtrude()
     int              m_roomBuild = -1;       // the build that m_room belongs to
@@ -680,6 +700,11 @@ private:
     // becomes a real shape of the sketch.
     mutable std::vector<PartEdge> m_partEdges;
     mutable size_t       m_partEdgesKey = 0;
+    mutable BuildResult  m_half;                 // the part with everything above the sketch plane taken off, and...
+    mutable std::vector<PartEdge> m_cutEdges;    // ...the edges it got there: where the plane cuts through the part
+    void                 showEdge(const Feature& sk, const PartEdge& p);
+    void                 sectionHover();         // Intersect tool
+    void                 drawSection(const Feature& sk) const;
     const std::vector<PartEdge>& sketchEdges(const Feature& sk) const;
     Feature              withPart(const Feature& sk, Vector2 at) const;
     void                 tie(Feature& sk, SketchRef& ref) const;
@@ -1064,6 +1089,7 @@ private:
     float*                 sizeRule(Shape& s, RuleType t, SketchRef ref);  // the dimension that decides this size of a shape
     void                   ruleMenuPick(int id);
     const char*            ruleHint() const;
+    void                   ruleTip();
 
     // Command search and the undo list (AppCommands.cpp)
     std::map<int, CmdEntry> m_cmdIndex;          // every ribbon tool seen so far, by id

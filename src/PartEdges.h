@@ -17,6 +17,7 @@ struct PartEdge {
     Vector3 from{0, 0, 0}, to{0, 0, 0};  // arc: its ends, anticlockwise seen along -n
     Vector3 n{0, 1, 0};      // arc: the normal it was measured with
     float   turn = 0;        // arc: how far it goes, in radians
+    bool    section = false; // where the plane cuts through the part
     int     pieces = 0;      // arc: the number of equal flat pieces the part has there, 0 when they aren't equal
 };
 
@@ -28,6 +29,11 @@ bool circleIn(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair<
 
 // The straight edges, circles and arcs that lie in this plane. skip: bodies to leave out (hidden ones).
 std::vector<PartEdge> edgesIn(const BuildResult& r, const SketchPlane& plane, const std::set<int>& skip = {});
+
+// Where the plane cuts through the part, the same way. half: the part with everything above the plane taken off (halfModel).
+std::vector<PartEdge> sectionEdges(const BuildResult& half, const SketchPlane& plane);
+// Adds the ones that aren't edges of the part already.
+void addSection(std::vector<PartEdge>& edges, const std::vector<PartEdge>& section);
 
 // A helper line, circle or arc in the sketch tied to that edge (no id yet). False when it would be a dot or an oval there.
 bool tiedShape(const PartEdge& e, const SketchPlane& plane, Shape& out);

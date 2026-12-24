@@ -207,7 +207,8 @@ void App::faceUnderExtrude() {
     m_hoverFace = -1;
     if (m_newFeatureType != FeatureType::Extrude || m_build.empty) return;
     if (m_pullBuild != m_buildCount) {  // the faces are looked up (and drawn) in here
-        m_edgeBuild = m_build;
+        // (with whole faces: a round one lights up all the way round)
+        m_edgeBuild = buildModelBefore(m_doc, m_builtUpTo >= 0 ? m_doc.features[m_builtUpTo].id : -1, m_buildMemory.get());
         m_pullBuild = m_buildCount;
     }
     const Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());

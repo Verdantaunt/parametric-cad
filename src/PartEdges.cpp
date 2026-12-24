@@ -360,9 +360,33 @@ std::vector<PartEdge> edgesIn(const BuildResult& r, const SketchPlane& plane, co
     return out;
 }
 
+std::vector<PartEdge> sectionEdges(const BuildResult& half, const SketchPlane& plane) {
+    std::vector<PartEdge> out = edgesIn(half, plane);
+    out.erase(std::remove_if(out.begin(), out.end(), [&](const PartEdge& e) {
+        return Vector3DotProduct(e.ref.n1, plane.n) < 0.9999f && Vector3DotProduct(e.ref.n2, plane.n) < 0.9999f;
+    }), out.end());
+    for (PartEdge& e : out) e.section = true;
+    return out;
+}
+
+void addSection(std::vector<PartEdge>& edges, const std::vector<PartEdge>& section) {
+    const size_t own = edges.size();
+    for (const PartEdge& s : section) {
+        const Vector3 mid = Vector3Lerp(s.ref.a, s.ref.b, 0.5f);
+        bool known = false;
+        for (size_t k = 0; k < own && !known; k++) {
+            const PartEdge& e = edges[k];
+            if (s.round || s.arc) known = (e.round || e.arc) && Vector3Distance(e.centre, s.centre) < 0.01f && std::fabs(e.radius - s.radius) < 0.01f;
+            else known = !e.round && !e.arc && Vector3Distance(mid, e.ref.a) + Vector3Distance(mid, e.ref.b) < Vector3Distance(e.ref.a, e.ref.b) + kSame;
+        }
+        if (!known) edges.push_back(s);
+    }
+}
+
 bool tiedShape(const PartEdge& e, const SketchPlane& plane, Shape& out) {
     out = Shape{};
     out.link = {e.ref};
+    out.section = e.section;
     out.construction = true;
     if (e.round) {
         Vector3 across = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(e.ref.a, e.centre), Vector3Subtract(e.ref.b, e.centre)));
@@ -423,6 +447,7 @@ bool tiedOutline(const std::vector<Vector3>& loop, const std::vector<PartEdge>& 
     for (const Side& m : made) {
         const PartEdge& e = edges[m.edge];
         out.link.push_back(e.ref);
+        out.section = e.section;
         out.pts.push_back(plane.to2D(m.start));
         if (curved) out.arcPieces.push_back(e.pieces);
         if (curved) out.bulges.push_back(e.arc ? std::tan(e.turn / 4) * m.way * (Vector3DotProduct(e.n, plane.n) < 0 ? -1 : 1) : 0);

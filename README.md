@@ -91,14 +91,14 @@ Change any number later and everything after it rebuilds.
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
 | Sketch fillet | `F` | Set a radius in the panel, then click corners of line shapes to round them. |
-| Project | `P` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. |
+| Project | `P` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. **Intersect** (in the CREATE list) does the same where a face or edge goes through the sketch plane. |
 | Select | `Esc` | Click a shape to edit its numbers in the right panel (position, size, **corner radius**), or **drag it** to move it. `Del` deletes it. |
-| Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). **=** and **//** make two lines equal or parallel: click it on one line, then on the other. **T** makes an arc flow smoothly from the segment before it. Typed lengths and flat/upright lines become rules automatically while you draw. |
+| Constraints | in the dialog | Select a line shape: type a length to lock it, or click **H** (flat), **V** (upright) or **90°** (square to the previous line). **=** and **//** make two lines equal or parallel: click it on one line, then on the other. **T** makes an arc flow smoothly from the segment before it. Typed lengths and flat/upright lines become constraints automatically while you draw. |
 
 | Dimension | `D` | Click a line, a circle or two things, move to where the number should be, click, type. Above or beside two points gives the width or the height. Drag a number to move it, click it to change it, right-click it for more. |
 
 **While you draw** the mouse snaps to ends, middles, centres, crossings and curves (hold `Ctrl` to draw freely). Dashed lines show
-what a point lines up with, and a small yellow mark shows the rule the line gets: flat, upright, square, parallel, tangent or joined.
+what a point lines up with, and a small yellow mark shows the constraint the line gets: flat, upright, square, parallel, tangent or joined.
 Press on the last point of a line and pull to go on with an arc. `Ctrl+Z` takes back one point.
 **To change a sketch**, drag a point, a line or the edge of a circle: everything joined to it follows, and dimensions hold.
 Blue lines can still move, white (dark in the light theme) ones are fully decided.
@@ -392,12 +392,12 @@ Two examples are under **Examples** on the tab.
 - [x] v1.17: technical drawings: views with hidden lines, dimensions, title block, PDF and DXF
 - [x] v1.18: ASSEMBLE / SIMULATE / INSPECT / MAKE tabs, select in the 3D view, box select, right-click menu, export picks bodies, joints in the browser, mechanism examples
 - [x] v1.19: sheet metal
-- [x] v1.20: sketch solver: rules between shapes, driving dimensions, fully constrained colour; search commands (Ctrl+K), undo list; linked components (insert another design, updates when it changes); variants / design table (S/M/L of one part, export them all)
+- [x] v1.20: sketch solver: constraints between shapes, driving dimensions, fully constrained colour; search commands (Ctrl+K), undo list; linked components (insert another design, updates when it changes); variants / design table (S/M/L of one part, export them all)
 - [x] Stress study: fixed faces, force, PLA/PETG/ABS/steel, colour map and safety factor
 - [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [x] v1.21: home screen, projects with documentation, data panel, saving with one key; several models in tabs; drawings of assemblies (parts list with balloons, section and detail views, tolerances and notes); stress study with several loads and a PDF report; features that follow the part; Fusion's look and shortcut keys
-- [x] v1.22: easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning; sketching like Fusion: snapping, rules and dimensions while you draw; STEP files, open and save, with real round surfaces; sorted tool lists; a time limit on heavy steps
+- [x] v1.22: easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning; sketching like Fusion: snapping, constraints and dimensions while you draw; STEP files, open and save, with real round surfaces; sorted tool lists; a time limit on heavy steps
 - [x] v1.23: Hole, Box and Move/Copy windows like in Fusion, with arrows on the part and a red preview of the hole; construction planes, axes and points that follow the part; follows the size set in Windows, and no lost clicks
 - [x] v1.24: stress study for 3D prints (layers, infill, more materials) with a report of several pages; new icons; one Import button for every file type; a view cube with clickable edges and corners; the program's own files in their own folder
 - [x] v1.25: sketches tied to the edges of the part, extrude and revolve of several areas, threaded holes and several holes in one step, stress study with vibration, buckling, heat, lighter shapes and loads on a point

@@ -231,6 +231,7 @@ void lightColors() {
     col::overlay      = {250, 251, 252, 245};
     col::label        = {250, 251, 252, 235};
     col::dimension    = {38, 122, 50, 255};
+    col::constraint   = {212, 42, 57, 255};
     col::shadow       = {0, 0, 0, 0};
 }
 
@@ -286,6 +287,7 @@ void darkColors() {
     col::overlay      = {60, 70, 82, 245};
     col::label        = {60, 70, 82, 235};
     col::dimension    = {130, 214, 120, 255};
+    col::constraint   = {250, 85, 99, 255};
     col::shadow       = {0, 0, 0, 0};
 }
 

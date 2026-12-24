@@ -907,6 +907,60 @@ bool App::edgeInSight(const BuildResult& r, int k, Vector2 mouse) const {
     return !hit || hit.distance > far - std::max(0.05f, far * 2e-3f);
 }
 
+// An area so thin on the screen that the mouse can hardly be put on it (the ring of a tube from far away): it is
+// picked from a few pixels beside it too. `under` is what the mouse is in, it keeps most of its own middle.
+int App::thinArea(const Feature& sketch, Vector2 p, int under) const {
+    const size_t print = shapesPrint(sketch);
+    const ThinAreas* areas = nullptr;
+    for (const ThinAreas& a : m_thinAreas)
+        if (a.print == print) areas = &a;
+    if (!areas) {
+        ThinAreas made;
+        made.print = print;
+        std::vector<int> ids;
+        for (const Shape& s : sketch.shapes)
+            if (isProfile(s) && s.type != ShapeType::Text) ids.push_back(s.id);
+        for (const SketchRegion& r : sketchRegions(sketch)) ids.push_back(r.shape.id);
+        if (ids.size() <= 150)
+            for (int id : ids) {
+                ThinAreas::Area a;
+                a.id = id;
+                Polygon2 outer;
+                std::vector<Polygon2> holes;
+                if (!regionFor(sketch, id, outer, holes)) continue;
+                float area = std::fabs(signedArea(outer)), round = 0;
+                for (const Polygon2& h : holes) area -= std::fabs(signedArea(h));
+                a.loops = std::move(holes);
+                a.loops.push_back(std::move(outer));
+                for (const Polygon2& l : a.loops)
+                    for (size_t i = 0; i < l.size(); i++) round += Vector2Distance(l[i], l[(i + 1) % l.size()]);
+                a.width = round > 0 ? 2 * area / round : 0;
+                made.areas.push_back(std::move(a));
+            }
+        if (m_thinAreas.size() >= 8) m_thinAreas.erase(m_thinAreas.begin());
+        m_thinAreas.push_back(std::move(made));
+        areas = &m_thinAreas.back();
+    }
+    const float px = pixelSize();
+    float best = 6 * px;
+    for (const ThinAreas::Area& a : areas->areas)
+        if (a.id == under) {
+            if (a.width < 8 * px) return under;
+            best = std::min(best, a.width / 4);
+        }
+    int found = under;
+    for (const ThinAreas::Area& a : areas->areas) {
+        if (a.width <= 0 || a.width >= 8 * px) continue;
+        for (const Polygon2& l : a.loops)
+            for (size_t i = 0; i < l.size(); i++) {
+                const Vector2 from = l[i], ab = Vector2Subtract(l[(i + 1) % l.size()], from);
+                const float t = Clamp(Vector2DotProduct(Vector2Subtract(p, from), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-9f), 0, 1);
+                if (const float d = Vector2Distance(p, Vector2Add(from, Vector2Scale(ab, t))); d < best) { best = d; found = a.id; }
+            }
+    }
+    return found;
+}
+
 int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
     int   best = -1;
     float bestArea = 1e30f;
@@ -939,6 +993,7 @@ int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
             float a = std::fabs(signedArea(r.shape.pts));
             if (a < bestArea - 1e-4f) { bestArea = a; best = r.shape.id; }
         }
+    if (profilesOnly) best = thinArea(sketch, p, best);
     if (best >= 0) return best;
     float tol = pixelSize() * 6.0f;
     for (const Shape& s : sketch.shapes) {
@@ -1057,6 +1112,24 @@ void App::showVersion(Document next) {
     }
     m_rollback = marker >= 0 && marker < (int)next.features.size() ? marker : -1;
     m_doc = std::move(next);
+    m_keptSketch.id = -1;  // that version is right as it is
+}
+
+// Something new in the open sketch doesn't cut holes in what was made from it earlier.
+void App::keepSolid() {
+    const Feature* sk = m_mode == Mode::Sketch ? currentSketch() : nullptr;
+    if (!sk) { m_keptSketch.id = -1; return; }
+    const size_t print = shapesPrint(*sk);
+    if (m_keptSketch.id == sk->id && m_keptPrint != print && !m_meantAsHoles)
+        for (Feature& f : m_doc.features) {
+            std::vector<int> kept;
+            if (f.sketchId != sk->id || !keepAreas(f, m_keptSketch, *sk, kept) || kept.empty()) continue;
+            currentSketch()->hidden = false;  // there is something in it again that can be extruded
+            message(f.name + " stays solid there. Want a hole? Press E, click the new shape and pull it through the part");
+        }
+    m_meantAsHoles = false;
+    m_keptSketch = *sk;
+    m_keptPrint  = print;
 }
 
 void App::addFeature(const Feature& f) {
@@ -1095,6 +1168,7 @@ void App::rebuild() {
     m_buildCount++;
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
+    keepSolid();
     chooseOperation();
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
@@ -1709,6 +1783,8 @@ void App::editSketch(int id) {
     m_sketchId = id;
     m_selectedFeature = id;
     m_tool     = f->shapes.empty() ? SketchTool::Rect : SketchTool::Select;
+    m_keptSketch = *f;
+    m_keptPrint  = shapesPrint(*f);
 }
 
 void App::openSketch(int id) {
@@ -2588,6 +2664,10 @@ std::vector<EdgeRef> App::edgePick(int seg) const {
                 else if (!near(p, end)) continue;
                 Vector3 d = Vector3Normalize(Vector3Subtract(q, p));
                 if (Vector3DotProduct(d, dir) < turn || !facesAlike((size_t)cur, k)) continue;
+                if (!m_edgeChain) {  // one line or one arc: the pieces of an arc are all about as long
+                    const float was = Vector3Distance(E[cur].first, E[cur].second), now = Vector3Distance(p, q);
+                    if (now > 2 * was || was > 2 * now) continue;
+                }
                 next = (int)k; nextEnd = q; nextDir = d;
                 break;
             }
@@ -2622,8 +2702,9 @@ void App::editFeature(int id) {
     }
     if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) ||
         (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
-    m_pickedOf = m_roundOf = nullptr;
+    m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     m_pickOneFace = f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty();
+    m_faceChain   = f->type == FeatureType::Draft || f->type == FeatureType::Thicken;
     if (f->type == FeatureType::Construct) openConstruct(id);
     enterModel();
     openTool(id);
@@ -2948,6 +3029,7 @@ void App::applyHoneycomb() {
     m_hcSource = -1;
     m_dirty = true;
     message(std::to_string(cells.size()) + (m_hcStyle ? " cells added" : " hexagons added") + ": extrude the shape and they become holes, or cut them");
+    m_meantAsHoles = true;
     rebuild();
 }
 
@@ -2979,6 +3061,8 @@ void App::toggleConstruction() {
 void App::projectFace() {
     Feature* sk = currentSketch();
     if (!sk) return;
+    const bool cut = m_tool == SketchTool::Intersect;
+    if (m_projLoops.empty() && cut) { message(m_cutEdges.empty() ? "The plane of this sketch doesn't cut through the part" : "Click inside the outline where the sketch cuts the part, or one of its edges"); return; }
     if (m_projLoops.empty()) { message("Click a flat face of the part, or an edge that lies in this sketch"); return; }
     beginChange();
     sk = currentSketch();
@@ -2993,8 +3077,9 @@ void App::projectFace() {
     }
     // the edges round the face, to tie the outline to. Only what is there before the sketch.
     const int at = m_doc.indexOf(sk->id);
-    const bool early = m_projTri < (int)m_build.triFeature.size() && m_doc.indexOf(m_build.triFeature[m_projTri]) < at;
+    const bool early = !cut && m_projTri < (int)m_build.triFeature.size() && m_doc.indexOf(m_build.triFeature[m_projTri]) < at;
     std::vector<PartEdge> edges;
+    if (cut) edges = m_cutEdges;
     if (early) edges = edgesIn(at + 1 < (int)m_doc.features.size() ? buildModelBefore(m_doc, sk->id, m_buildMemory.get()) : m_build, planeFromFace(m_projLoops[0][0], m_build.tris[m_projTri].normal));
     int added = 0, tied = 0, known = 0;
     for (const auto& loop : m_projLoops) {
@@ -3035,10 +3120,15 @@ void App::projectFace() {
         sk->shapes.push_back(s);
         added++;
     }
-    if (!added && known) { m_undo.pop_back(); message("That face is in the sketch already"); return; }
+    if (!added && known) { m_undo.pop_back(); message(cut ? "That outline is in the sketch already" : "That face is in the sketch already"); return; }
     if (!added) { message("That face is edge-on to this sketch, so there is nothing to copy"); return; }
     m_dirty = true;
     rebuild();
+    if (cut) {
+        message(std::string("The outline where the sketch cuts the part is in the sketch now") +
+                (tied == added ? ", and follows the part" : ". What is curved in other ways than a circle is a copy: it doesn't follow the part"));
+        return;
+    }
     message(std::string(added == 1 ? "The outline of the face is in the sketch now" : "The outline of the face (with its holes) is in the sketch now") +
             (tied == added ? ", and stays on the part when that changes" : tied ? ". The curved parts are copies: they don't follow the part" : ". It is a copy: it doesn't follow the part"));
 }
@@ -3058,6 +3148,39 @@ void App::sketchCommit(bool fromEnter) {
         r.refs = {ref};
         r.value = std::fabs(value);
         m_newRules.push_back(r);
+    };
+    // One side of a rectangle was typed. The other one ended where the mouse snapped, and stays tied to that.
+    // `end` = the corner at the mouse, moved along the free side if what it snapped to is slanted.
+    auto tieFreeSide = [&](bool freeX, Vector2& end, int corner) {
+        const SnapHit& hit = m_aim.hit;
+        if (hit.kind == SnapHit::None) return;
+        const SketchRef mine{kNewShape, RefKind::Point, corner};
+        auto with = [&](RuleType t, const SketchRef& ref) {
+            SketchRule r;
+            r.type = t;
+            r.refs = {mine, ref};
+            m_newRules.push_back(r);
+        };
+        const bool point = hit.hasRef && (hit.ref.kind == RefKind::Point || hit.ref.kind == RefKind::Origin);
+        if (point) { with(freeX ? RuleType::Vertical : RuleType::Horizontal, hit.ref); return; }
+        const Feature* sk = currentSketch();
+        if (!sk) return;
+        for (const SketchRef* ref : {&hit.ref, &hit.ref2}) {
+            if (!(ref == &hit.ref ? hit.hasRef : hit.hasRef2) || (ref->kind != RefKind::Line && ref->kind != RefKind::AxisX && ref->kind != RefKind::AxisY)) continue;
+            for (const SketchEntity& e : sketchEntities(withPart(*sk, hit.pos))) {
+                if (!(e.ref == *ref)) continue;
+                Vector2 d = Vector2Normalize(Vector2Subtract(e.b, e.a));
+                if (std::fabs(freeX ? d.y : d.x) < 0.2f) continue;  // runs along the free side: says nothing about how long it is
+                Vector2 on = end;
+                if (freeX) on.x = e.a.x + d.x * (end.y - e.a.y) / d.y;
+                else on.y = e.a.y + d.y * (end.x - e.a.x) / d.x;
+                float was = freeX ? end.x - m_start.x : end.y - m_start.y, now = freeX ? on.x - m_start.x : on.y - m_start.y;
+                if (was * now <= 0 || std::fabs(now) < 1e-3f) continue;
+                end = on;
+                with(RuleType::PointOnLine, *ref);
+                return;
+            }
+        }
     };
     const SketchRef side0{kNewShape, RefKind::Line, 0}, side1{kNewShape, RefKind::Line, 1}, round0{kNewShape, RefKind::Circle, 0};
 
@@ -3164,6 +3287,12 @@ void App::sketchCommit(bool fromEnter) {
         float w = hasA ? std::copysign(std::fabs(a), d.x == 0 ? 1.0f : d.x) : d.x;
         float h = hasB ? std::copysign(std::fabs(b), d.y == 0 ? 1.0f : d.y) : d.y;
         if (std::fabs(w) < 1e-4f || std::fabs(h) < 1e-4f) return;
+        if (hasA != hasB) {
+            Vector2 end = Vector2Add(m_start, {w, h});
+            tieFreeSide(!hasA, end, h > 0 ? (w > 0 ? 2 : 3) : (w > 0 ? 1 : 0));
+            w = end.x - m_start.x;
+            h = end.y - m_start.y;
+        }
         // Store with a positive size so the numbers in the panel make sense.
         Vector2 pos = {std::min(m_start.x, m_start.x + w), std::min(m_start.y, m_start.y + h)};
         m_started = false;
@@ -3324,6 +3453,11 @@ void App::sketchCommit(bool fromEnter) {
         float w = hasA ? std::fabs(a) : 2 * std::fabs(d.x);
         float h = hasB ? std::fabs(b) : (hasA ? w : 2 * std::fabs(d.y));
         if (w < 1e-4f || h < 1e-4f) return;
+        if (hasB && !hasA) {
+            Vector2 end = Vector2Add(m_start, {std::copysign(w / 2, d.x), std::copysign(h / 2, d.y)});
+            tieFreeSide(true, end, d.y > 0 ? (d.x > 0 ? 2 : 3) : (d.x > 0 ? 1 : 0));
+            w = 2 * std::fabs(end.x - m_start.x);
+        }
         m_started = false;
         if (!hasA && !hasB) keepHit();
         sized(hasA, RuleType::Distance, side0, w);
@@ -3394,6 +3528,7 @@ void App::sketchCommit(bool fromEnter) {
         return;
     }
     case SketchTool::Project:
+    case SketchTool::Intersect:
         if (!fromEnter) projectFace();
         return;
     case SketchTool::Pattern:
@@ -3959,7 +4094,7 @@ void App::copyShape() {
         for (Vector2 p : o) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
         s.exprs.clear();  // formulas belonged to the original
         s.link = {};      // and so did its place on the part
-        s.borrowed = false;
+        s.borrowed = s.section = false;
         clip.push_back(s);
     }
     const char* noOffset = "An offset can't be copied: copy the original and offset the copy";
@@ -4190,6 +4325,7 @@ void App::updateHover() {
                 consider({0, -100}, {0, 100});
             }
         }
+        if (m_tool == SketchTool::Intersect) sectionHover();
         if (m_tool == SketchTool::Project) {
             int best = hitPart(m_build, ray, seenOnly()).tri, edge = -1;
             if (const Feature* sk = currentSketch(); sk && m_mouseOnPlane) {  // an edge, when the mouse is right on one (a rim is narrow, and is a face)
@@ -4198,18 +4334,7 @@ void App::updateHover() {
                 Vector2 on;
                 if (nearestPart(all, sketchEntities(all), m_mouseRaw2D, pixelSize() * (best >= 0 ? 3 : 6), e, on, [](const Shape& s) { return s.id < kPartShape; })) edge = e.ref.shape - kPartShape;
                 if (edge >= 0 && edge != m_projEdge) {
-                    const PartEdge& p = m_partEdges[edge];
-                    m_projLoops = {{p.ref.a, p.ref.b}};
-                    if (p.arc) {
-                        m_projLoops[0].clear();
-                        Vector2 c = sk->plane.to2D(p.centre), f = Vector2Subtract(sk->plane.to2D(p.from), c);
-                        for (int k = -31; k <= 32; k++) m_projLoops[0].push_back(sk->plane.to3D(Vector2Add(c, Vector2Rotate(f, p.turn * std::abs(k) / 32))));  // there and back: a loop is closed
-                    }
-                    if (p.round) {
-                        m_projLoops[0].clear();
-                        Vector2 c = sk->plane.to2D(p.centre);
-                        for (int k = 0; k < 64; k++) m_projLoops[0].push_back(sk->plane.to3D({c.x + p.radius * std::cos(k * PI / 32), c.y + p.radius * std::sin(k * PI / 32)}));
-                    }
+                    showEdge(*sk, m_partEdges[edge]);
                 }
             }
             if (edge >= 0) { m_projEdge = edge; m_projTri = best; }
@@ -4473,6 +4598,47 @@ void App::handleViewportClick() {
     }
 }
 
+// The letters that pick a tool in a sketch. True when one was pressed.
+bool App::sketchToolKey() {
+    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    if (!shift && IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
+    else if (!shift && IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
+    else if (!shift && IsKeyPressed(KEY_R)) setSketchTool(SketchTool::Rect);
+    else if (!shift && IsKeyPressed(KEY_C)) setSketchTool(SketchTool::Circle);
+    else if (!shift && IsKeyPressed(KEY_D)) startRuleTool(RkDimension);
+    else if (!shift && IsKeyPressed(KEY_F)) setSketchTool(SketchTool::Fillet);
+    else if (!shift && IsKeyPressed(KEY_O)) offsetSelectedShape();
+    else if (!shift && IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Project);
+    else if (!shift && IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Trim);
+    else if (!shift && IsKeyPressed(KEY_U)) setSketchTool(SketchTool::Extend);
+    else if (!shift && IsKeyPressed(KEY_W)) setSketchTool(SketchTool::Spline);
+    else if (!shift && IsKeyPressed(KEY_X)) toggleConstruction();
+    else if (shift && IsKeyPressed(KEY_O)) setSketchTool(SketchTool::Slot);
+    else if (shift && IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Polygon);
+    else if (shift && IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Text);
+    else if (shift && IsKeyPressed(KEY_I)) startSketchMirror();
+    else return false;
+    return true;
+}
+
+// D while the box of a dimension is open: done with that number, and on to the next dimension. Not when the letter can be
+// a part of what is typed, like the name of a parameter.
+bool App::nextDimension() {
+    if (m_mode != Mode::Sketch || m_focusField < 0 || !IsKeyPressed(KEY_D) || !m_fieldBad.empty()) return false;
+    const bool dimension = m_focusField >= 900 && currentSketch() && m_focusField < 900 + (int)currentSketch()->rules.size();
+    if (!dimension) return false;
+    if (m_fieldFresh) {
+        for (const Param& p : m_doc.params)
+            if (!p.name.empty() && (p.name[0] == 'd' || p.name[0] == 'D')) return false;
+    } else if (m_fieldBuf.empty() || m_fieldBuf.find_first_not_of("0123456789.,-") != std::string::npos) {
+        return false;
+    }
+    m_focusField = -1;
+    m_chars.clear();
+    startRuleTool(RkDimension);
+    return true;
+}
+
 void App::handleShortcuts() {
     bool ctrl  = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
@@ -4590,6 +4756,7 @@ void App::handleShortcuts() {
         return;
     }
     if (fieldFocused) {
+        if (nextDimension()) return;
         if (enter && !m_fieldBad.empty()) message(m_fieldBad);
         else if (enter || esc) {
             if (m_focusField == 98) m_bodyPanel = false;  // F2 on a body: the new name is in, so the panel has done its job
@@ -4616,7 +4783,11 @@ void App::handleShortcuts() {
             if (IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
         }
         if (enter) sketchCommit(true);
-        if (esc) sketchCancel();
+        else if (esc) sketchCancel();
+        // another tool: like in Fusion the lines drawn so far stay, and a shape with only its first point goes
+        else if (sketchToolKey()) {}
+        else if (!shift && IsKeyPressed(KEY_S)) openCommandSearch(true, true);
+        else if (!shift && IsKeyPressed(KEY_E)) { sketchCancel(); startFeature(FeatureType::Extrude); }
         return;
     }
 
@@ -4650,22 +4821,7 @@ void App::handleShortcuts() {
     if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) setStandardView(3);
 
     if (m_mode == Mode::Sketch) {
-        if (key(KEY_L)) setSketchTool(SketchTool::Line);
-        if (key(KEY_A)) setSketchTool(SketchTool::Arc);
-        if (key(KEY_R)) setSketchTool(SketchTool::Rect);
-        if (key(KEY_C)) setSketchTool(SketchTool::Circle);
-        if (key(KEY_D)) startRuleTool(RkDimension);
-        if (key(KEY_F)) setSketchTool(SketchTool::Fillet);
-        if (key(KEY_O)) offsetSelectedShape();
-        if (key(KEY_P)) setSketchTool(SketchTool::Project);
-        if (key(KEY_T)) setSketchTool(SketchTool::Trim);
-        if (key(KEY_U)) setSketchTool(SketchTool::Extend);
-        if (key(KEY_W)) setSketchTool(SketchTool::Spline);
-        if (key(KEY_X)) toggleConstruction();
-        if (shifted(KEY_O)) setSketchTool(SketchTool::Slot);
-        if (shifted(KEY_P)) setSketchTool(SketchTool::Polygon);
-        if (shifted(KEY_T)) setSketchTool(SketchTool::Text);
-        if (shifted(KEY_I)) startSketchMirror();
+        sketchToolKey();
         if ((IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) && m_selRule >= 0) deleteRule(m_selRule);
         else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter && m_tool == SketchTool::Rule) ruleClick(true);
@@ -4704,6 +4860,11 @@ void App::handleShortcuts() {
         if (key(KEY_L)) startSketch(SketchTool::Line);
         if (key(KEY_R)) startSketch(SketchTool::Rect);
         if (key(KEY_C)) startSketch(SketchTool::Circle);
+        if (key(KEY_D)) {  // the picked sketch opens for it
+            const Feature* f = m_doc.find(m_selectedFeature);
+            if (f && f->type == FeatureType::Sketch) { editFeature(f->id); startRuleTool(RkDimension); }
+            else message("D puts a dimension in a sketch. Double-click a sketch to open it, or press K for a new one. To measure the part: I");
+        }
         if (shifted(KEY_A)) startCopy(FeatureType::Pattern);
         if (shifted(KEY_I)) startCopy(FeatureType::Mirror);
     }

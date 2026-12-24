@@ -455,7 +455,7 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     bool axisAligned = std::fabs(d.x) < 1e-5f || std::fabs(d.y) < 1e-5f;
     Shape m = s;
     m.link.clear();  // a copy is not where the part's edge is
-    m.borrowed = false;
+    m.borrowed = m.section = false;
     m.exprs.clear();  // formulas described the original's position
     switch (s.type) {
     case ShapeType::Text:   error = "Text can't be mirrored (it would read backwards)"; return s;
@@ -505,7 +505,7 @@ Shape scaleShape(const Shape& s, Vector2 c, float k, std::string& error) {
     auto S = [&](Vector2 p) { return Vector2Add(c, Vector2Scale(Vector2Subtract(p, c), k)); };
     Shape m = s;
     m.link.clear();  // a copy is not where the part's edge is
-    m.borrowed = false;
+    m.borrowed = m.section = false;
     m.exprs.clear();
     m.pos = S(s.pos);
     m.pos2 = S(s.pos2);
@@ -528,7 +528,7 @@ Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) 
     };
     Shape m = s;
     m.link.clear();  // a copy is not where the part's edge is
-    m.borrowed = false;
+    m.borrowed = m.section = false;
     m.exprs.clear();
     float quarter = std::fmod(std::fabs(degrees), 90.0f);
     bool square = quarter < 1e-3f || quarter > 90 - 1e-3f;  // a quarter turn keeps lines flat or upright
@@ -1371,7 +1371,7 @@ std::string applyParameters(Document& doc) {
         if (f.type == FeatureType::Sketch && !f.dims.empty()) applySketchDims(f);
         if (f.type == FeatureType::Sketch && !f.rules.empty()) {
             for (SketchRule& r : f.rules) apply(r.exprs, "value", r.value);
-            if (!solveSketchRules(f) && first.empty()) first = f.name + ": its rules can't all be met";
+            if (!solveSketchRules(f) && first.empty()) first = f.name + ": its constraints can't all be met";
             measureDriven(f);
         }
     }
@@ -1586,6 +1586,7 @@ std::string saveDocument(const Document& doc) {
                 if (s.construction) js["construction"] = true;
                 if (s.centred) js["centred"] = true;
                 if (!s.link.empty()) js["link"] = edgesToJson(s.link);
+                if (s.section) js["section"] = true;
                 if (s.borrowed) js["borrowed"] = true;
                 if (s.spline) js["spline"] = true;
                 json pts = json::array();
@@ -2174,6 +2175,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.construction = js.value("construction", false);
                     s.centred = js.value("centred", false);
                     if (js.contains("link")) s.link = edgesFromJson(js.at("link"));
+                    s.section = js.value("section", false);
                     s.borrowed = js.value("borrowed", false);
                     s.spline = js.value("spline", false);
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));

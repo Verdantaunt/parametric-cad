@@ -109,6 +109,27 @@ void Tracker::copyTo(int from, int to, const mat3x4& m) {
     }
 }
 
+void Tracker::slice(int from, int to, const Manifold& half) {
+    m_surfaces.erase(to);
+    std::vector<Piece> list = m_bodies[from];
+    const manifold::Box box = half.BoundingBox();
+    const MeshGL mesh = half.GetMeshGL();
+    for (size_t k = 0; k < mesh.runOriginalID.size(); k++) {
+        bool known = false;
+        for (const Piece& o : list) known = known || o.mark == mesh.runOriginalID[k];
+        if (known) continue;
+        Piece p;
+        p.mark = mesh.runOriginalID[k];
+        p.pose = runPose(mesh, k);
+        p.feature = p.source = kCutFace;
+        p.back = p.toSource = identity();
+        p.lo = box.min;
+        p.hi = box.max;
+        list.push_back(p);
+    }
+    m_bodies[to] = std::move(list);
+}
+
 void Tracker::drop(int body) {
     m_surfaces.erase(body);
     m_bodies.erase(body);
@@ -264,7 +285,7 @@ std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
 
 // A name that points out one flat face (or one line of the sketch), not just "somewhere on this feature".
 static bool precise(const FaceName& n) {
-    return n.role.rfind("cEnd", 0) == 0 || n.role.rfind("cStart", 0) == 0 || n.role.find('.') != std::string::npos;
+    return n.feature == kCutFace || n.role.rfind("cEnd", 0) == 0 || n.role.rfind("cStart", 0) == 0 || n.role.find('.') != std::string::npos;
 }
 
 // Same feature, and both on the same shape of its sketch (or the same kind of end): what is left of a name when lines were
@@ -287,7 +308,7 @@ std::string Tracker::reason(const EdgeRef& pick) const {
     for (const auto& [n1, n2] : pick.names)
         for (const FaceName* n : {&n1, &n2})
             for (int id : {n->feature, n->source}) {
-                if (id < 0) continue;
+                if (id < 0 || id == kCutFace) continue;
                 const Feature* f = m_doc.find(id);
                 if (!f) return "the feature that made it was deleted";
                 if (f->suppressed) return f->name + " is switched off";
