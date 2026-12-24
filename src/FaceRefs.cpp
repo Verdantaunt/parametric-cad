@@ -444,14 +444,18 @@ public:
                 uint32_t va = mesh.triVerts[3 * i + k], vb = mesh.triVerts[3 * i + (k + 1) % 3];
                 auto [x, y] = sides[key(va, vb)];
                 if (x != (int)i || y < 0) continue;
-                if (std::min(tris[x].area, tris[y].area) < 1e-3f || Vector3DotProduct(tris[x].n, tris[y].n) >= 0.9f) continue;
+                if (tris[x].face < 0 || tris[y].face < 0) continue;
+                // a sliver has the normal of the flat face it lies in
+                const Vector3 nx = tris[x].area < 1e-3f ? faces[tris[x].face].n : tris[x].n, ny = tris[y].area < 1e-3f ? faces[tris[y].face].n : tris[y].n;
+                if (faces[tris[x].face].area < 1e-3f || faces[tris[y].face].area < 1e-3f || Vector3DotProduct(nx, ny) >= 0.9f) continue;
                 Seg s;
                 s.va = (int)va; s.vb = (int)vb;
                 s.a = tris[i].v[k]; s.b = tris[i].v[(k + 1) % 3];
-                s.n1 = tris[x].n; s.n2 = tris[y].n;
+                s.n1 = nx; s.n2 = ny;
                 s.t1 = x; s.t2 = y;
                 for (const Vector3& v : tris[y].v)
                     if (Vector3DotProduct(s.n1, Vector3Subtract(v, s.a)) > 1e-5f) s.concave = true;
+                if (tris[y].area < 1e-3f) s.concave = Vector3DotProduct(s.n1, Vector3Subtract(faces[tris[y].face].centre, s.a)) > 0;  // (its corners are next to the edge)
                 segs.push_back(s);
             }
         for (size_t k = 0; k < segs.size(); k++) { m_at[segs[k].va].push_back((int)k); m_at[segs[k].vb].push_back((int)k); }

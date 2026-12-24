@@ -528,7 +528,23 @@ int checkEdits() {
                     for (size_t j = k; j < d.features.size(); j++) x.doc.features[j].suppressed = y.doc.features[j].suppressed = true;
                     x.build(); y.build();
                     const std::string here = differs(y.size(), x.size());
-                    if (!here.empty()) { wrong += " (from " + d.features[k - 1].name + ": " + here + ")"; break; }
+                    if (here.empty()) continue;
+                    wrong += " (from " + d.features[k - 1].name + ": " + here + ")";
+                    if (std::getenv("PCAD_PICKS")) {  // where its edges are, and where they should be
+                        const int id = d.features[k - 1].id;
+                        auto list = [](const char* what, const std::vector<EdgeRef>& edges) {
+                            for (const EdgeRef& e : edges) {
+                                std::printf("      %-7s %.2f %.2f %.2f to %.2f %.2f %.2f ", what, e.a.x, e.a.y, e.a.z, e.b.x, e.b.y, e.b.z);
+                                for (const auto& [p, q] : e.names) std::printf(" [%d/%d %s, %d/%d %s]", p.feature, p.source, p.role.c_str(), q.feature, q.source, q.role.c_str());
+                                std::printf("\n");
+                            }
+                        };
+                        list("picked", d.find(id)->edges);
+                        list("found", x.now.foundEdges[id]);
+                        list("lost", x.now.lostEdges[id]);
+                        list("want", y.now.foundEdges[id]);
+                    }
+                    break;
                 }
             if (first.empty()) first = what + ": " + wrong;
             if (all) std::printf("  %s %d: %s: %s\n", part.name, n, what.c_str(), wrong.c_str());
