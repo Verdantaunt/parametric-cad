@@ -74,6 +74,12 @@ void OrbitCamera::recalculatePosition() {
     }
 }
 
+Vector3 OrbitCamera::nearer(Vector3 p, float part) const {
+    const Vector3 to = Vector3Subtract(m_camera.position, p);
+    // the eye of the orthographic view is far behind where it seems to be
+    return Vector3Add(p, Vector3Scale(to, m_ortho ? part * m_distance / std::max(Vector3Length(to), 1e-6f) : part));
+}
+
 void OrbitCamera::setView(Vector3 target, float yawDeg, float pitchDeg, float distance) {
     m_target   = target;
     m_yaw      = yawDeg;

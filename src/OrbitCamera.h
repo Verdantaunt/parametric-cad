@@ -45,6 +45,7 @@ public:
     // Orthographic: no perspective, parallel lines stay parallel (like a drawing).
     void setOrtho(bool on) { m_ortho = on; recalculatePosition(); }
     bool ortho() const { return m_ortho; }
+    Vector3 nearer(Vector3 p, float part) const;  // p moved this part of the viewing distance towards the eye: a line drawn there isn't lost in the face it lies on
 
     // Settings: how fast a right drag turns the view, and which way the wheel zooms.
     float orbitSpeed = 1.0f;

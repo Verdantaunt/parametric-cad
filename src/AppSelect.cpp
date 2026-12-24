@@ -546,7 +546,7 @@ void App::drawExportDialog() {
     DrawRectangle((int)x + 3, (int)y + 4, (int)w, (int)h, col::shadow);
     DrawRectangleRec(r, col::dialog);
     DrawRectangleLinesEx(r, 1.0f, col::border);
-    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "Export STL" : m_exportFormat == 1 ? "Export 3MF" : "Export STEP");
+    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "EXPORT STL" : m_exportFormat == 1 ? "EXPORT 3MF" : "EXPORT STEP");
     Vector2 m = GetMousePosition();
     if (CheckCollisionPointRec(m, r) && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) m_mouseUsed = true;
     float cy = y + 34;
@@ -563,23 +563,17 @@ void App::drawExportDialog() {
         bool hover = CheckCollisionPointRec(m, row);
         bool on = m_exportBodies.count(id) > 0;
         if (hover) DrawRectangleRec(row, col::hover);
-        Rectangle cb = {row.x + 6, row.y + 6, 13, 13};
-        DrawRectangleRec(cb, col::dialog);
-        bevel(cb, true);
-        if (on) {
-            DrawLineEx({cb.x + 3, cb.y + 6.5f}, {cb.x + 5.5f, cb.y + 9.5f}, 1.8f, col::text);
-            DrawLineEx({cb.x + 5.5f, cb.y + 9.5f}, {cb.x + 10, cb.y + 3}, 1.8f, col::text);
-        }
+        tickBox({row.x + 5, row.y + 4, 16, 16}, on, hover);
         Color bc = m_doc.bodyColor(id);
         DrawRectangleRec({row.x + 26, row.y + 6, 13, 13}, bc.a ? bc : col::part);
         DrawRectangleLinesEx({row.x + 26, row.y + 6, 13, 13}, 1.0f, col::border);
         text(m_doc.bodyName(id), row.x + 46, row.y + 5, 13, on ? col::text : col::subtle);
         std::string info = std::to_string(m_build.bodyTris[i].second - m_build.bodyTris[i].first) + " tri" + (m_hiddenBodies.count(id) ? ", hidden" : "");
-        text(info, row.x + row.width - textWidth(info, 12) - 8, row.y + 6, 12, col::faint);
+        text(info, row.x + row.width - textWidth(info, 12) - 8, row.y + 6, 12, col::subtle);
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { if (on) m_exportBodies.erase(id); else m_exportBodies.insert(id); }
         cy += rowH;
     }
-    if (n > 10) text("(first 10 bodies shown)", x + 12, cy - 2, 11, col::faint);
+    if (n > 10) text("(first 10 bodies shown)", x + 12, cy - 2, 11, col::subtle);
     cy = list.y + listH + 12;
     if (m_exportFormat == 0) {
         static const char* modes[3] = {"One STL file with all ticked bodies", "One STL file per body", "One file, laid out side by side for printing"};
@@ -593,22 +587,22 @@ void App::drawExportDialog() {
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_exportSplit = k;
             cy += 26;
         }
-        text("STL has no units or colours: slicers read it as mm.", x + 12, cy + 4, 12, col::faint);
+        text("STL has no units or colours: slicers read it as mm.", x + 12, cy + 4, 12, col::subtle);
         cy += 30;
     } else if (m_exportFormat == 2) {
         const char* lines[5] = {"For Fusion and other CAD programs. Sizes are in mm.", "Exact: flat faces, holes, cylinders, cones, balls and rings.",
                                 "Close: other smooth curves, such as splines and ellipses.", "Not smooth: threads, twists and lofts become small flat pieces.",
                                 "The sketches and steps behind the part are not in the file."};
-        for (int k = 0; k < 5; k++) text(lines[k], x + 12, cy + 2 + 16 * k, 12, col::faint);
+        for (int k = 0; k < 5; k++) text(lines[k], x + 12, cy + 2 + 16 * k, 12, col::subtle);
         cy += 88;
     } else {
-        text("Each body becomes its own object with its colour,", x + 12, cy + 2, 12, col::faint);
-        text("so the slicer can set them up one by one.", x + 12, cy + 18, 12, col::faint);
+        text("Each body becomes its own object with its colour,", x + 12, cy + 2, 12, col::subtle);
+        text("so the slicer can set them up one by one.", x + 12, cy + 18, 12, col::subtle);
         cy += 40;
     }
     int count = (int)m_exportBodies.size();
     std::string go = count ? "Export " + std::to_string(count) + " bod" + (count == 1 ? "y..." : "ies...") : "Tick a body first";
-    if (button({x + w - 230, y + h - 38, 130, 28}, go.c_str(), false, count > 0) || (enter && count > 0)) { runExport(); return; }
+    if (button({x + w - 230, y + h - 38, 130, 28}, go.c_str(), count > 0, count > 0) || (enter && count > 0)) { runExport(); return; }
     if (button({x + w - 92, y + h - 38, 80, 28}, "Cancel")) m_exportOpen = false;
 }
 

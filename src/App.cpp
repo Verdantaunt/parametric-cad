@@ -2881,7 +2881,7 @@ void App::deleteSelected() {
     else if (const Component* c = m_doc.component(selectedComponent()); !m_picks.empty() && !(c && c->inserted)) deletePicked();
     else if (selectedComponent() >= 0) removeComponent(selectedComponent());
     else if (!m_selBodies.empty()) removeBodies();
-    else message("Nothing is selected. Click a body, or a step in the timeline, then press Del.");
+    else message("Nothing is selected. Click a face, double-click a body or click a step in the timeline, then press Del.");
 }
 
 // ---------------------------------------------------------------------------

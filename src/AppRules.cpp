@@ -879,9 +879,9 @@ void App::rulePanel(Feature* sk) {
             std::string shortWords = words.size() > 46 ? words.substr(0, 44) + "..." : words;
             text(shortWords, m_panelX, m_panelY + 5, 12, col::text);
         }
-        if (button(xr, "x", false, true)) { deleteRule((int)i); return; }
+        if (closeButton(xr)) { deleteRule((int)i); return; }
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && GetMousePosition().x < xr.x - 100) m_selRule = (int)i;
-        m_panelY += 30;
+        m_panelY += kRowH;
     }
     if (sk->rules.size() > 40) panelText("(more constraints not shown)", col::subtle);
     m_panelY += 6;

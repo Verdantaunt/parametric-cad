@@ -48,6 +48,8 @@ inline int    kDataW      = 0;    // width of the data panel when it is open (it
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 inline int    kPanelLeft  = 0;    // where small panels start: right of the browser, docked or floating
 constexpr int kPanelW     = 300;  // floating dialog
+constexpr float kFieldW   = 150;  // every box in a dialog is this wide, so they stand in one column
+constexpr float kRowH     = 28;   // from one row of a dialog to the next
 constexpr int kCubeSize   = 128;  // view cube
 
 // Switch theme (colours + layout) at runtime.
@@ -194,7 +196,7 @@ private:
 
     // ---- modes ----
     void enterModel();
-    void startSketch(SketchTool first = SketchTool::Rect);  // first: the tool to draw with
+    void startSketch(SketchTool first = SketchTool::Select);  // first: the tool to draw with
     void createSketch(const SketchPlane& plane, const std::string& planeName, int conId = -1);
     void startReplaceSketch(int id);         // pick a new plane or face for a sketch that exists
     void placeSketch(const SketchPlane& plane, const std::string& planeName, int conId = -1);  // the plane is picked: new sketch, or that one
@@ -306,6 +308,7 @@ private:
 
     // ---- immediate-mode widgets (AppDraw.cpp) ----
     bool button(Rectangle r, const char* label, bool active = false, bool enabled = true);
+    bool closeButton(Rectangle r, bool enabled = true);
     bool numberField(int id, Rectangle r, float& value);
     bool textField(int id, Rectangle r, std::string& value, float indent = 0);
     bool panelTextField(int id, const char* label, std::string& value);
@@ -485,7 +488,8 @@ private:
     int            m_holeActive = 0;       // of several: the one the distances and the arrow belong to
     bool           m_moveCleared = false;  // no body is picked (the feature still has the ones from before)
     int            m_moveType = 0;         // 0 free, 1 shift, 2 turn, 3 point to point
-    bool           m_moreOpen = false;     // the rest of a basic shape's dialog is folded out
+    bool           m_moreOpen = false;     // the rest of a dialog is folded out
+    int            m_moreFor = -1;         // the step it was decided for
     struct { bool set = false; Vector3 at{0, 0, 0}; } m_ptp[2];
     std::vector<FacePoint> m_toolSpots;    // corners, middles and holes of the face under the mouse
     std::vector<int> m_toolSpotTris, m_toolFace, m_holeFace;
@@ -545,10 +549,17 @@ private:
     bool    editingFaces() const;                // picking open faces for a shell
     bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
     void renameParameter(const std::string& from, const std::string& to);
-    void beginPanel(float x, float y, float w, const char* title);
+    void beginPanel(float x, float y, float w, const char* title, const std::string& name = "");  // name: of the step, at the right
+    const char* stepTypeName(const Feature& f) const;
     bool panelNumber(int id, const char* label, float& value);
     bool numberAt(int id, Rectangle r, float& value, const char* unit = "", const std::function<void(float was)>& then = {});
     void panelExtrudeMore(Feature* f);
+    bool panelMore(const Feature& f, const char* what);  // the line that folds the rest of a dialog out; true while it is open
+    Rectangle viewBar(float w, const char* title);       // a floating bar over the view toolbar; more of them stack
+    float viewMiddle(float y, float w) const;            // left edge of something `w` wide in the middle of the free view at height y
+    void endPanelScroll();
+    void clipPanel(Rectangle in);                        // only draws, and only feels the mouse, inside: for a panel that scrolls
+    void unclipPanel();
     int  dropAt(const char* name, Rectangle r, const std::vector<std::string>& options, int value);
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
     bool panelButton(const char* label, const char* why = "");  // why: the reason it is grey
@@ -815,6 +826,13 @@ private:
 
     Rectangle       m_dialogRect{};
     float           m_dialogH = 200;
+    float           m_dialogScroll = 0;      // a dialog too tall for the window: its rows scroll, title and OK stay
+    float           m_dialogOver = 0;        // how much too tall it is
+    float           m_dialogNeeds = 0;       // its height down to the buttons, if nothing scrolled
+    float           m_cancelY = -1;          // where Cancel stands beside OK
+    int             m_scrollField = -1;      // the number box it last scrolled to
+    bool            m_panelClipped = false, m_panelMouseOff = false;
+    float           m_viewBarTop = 0;        // top of the floating bars drawn so far this frame
     RenderTexture2D m_cube{};
     Texture2D m_logo{};  // the logo, drawn at the left of the app bar
     Vector3         m_cubeHover{};             // the part of the cube under the mouse: (0,1,0) = top, (1,1,0) = that edge, (1,1,1) = that corner
@@ -950,12 +968,13 @@ private:
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
     std::vector<Rectangle> m_browserRows;  // floating browser: the row labels drawn last, in screen order
     Rectangle       m_navRect{};       // floating view toolbar
+    std::string     m_ribbonOf;        // the tab m_ribbonGroups was counted on
+    std::vector<std::pair<int, float>> m_ribbonGroups;  // buttons and width of the title of every group on the ribbon
     void            drawNavBar();
     void            drawMenu();
     std::vector<float> menuRows() const;  // top of every row in the open menu (from the menu's own top), and its height last
-    float           menuRowH() const { return toolMenuOpen() ? 24.0f : 30.0f; }
+    float           menuRowH() const;     // lower rows when the list would run out of a small window
     bool            toolMenuOpen() const { return m_menuOpen > 0 && m_menuOpen < 90; }  // a tool group's list (0 = workspaces, 90+ = other menus)
-    void            rowLine();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
     // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress.
@@ -974,6 +993,7 @@ private:
     float           m_stressSpotWide = 5;    // ... this wide, mm
     int             m_stressMostOf = 0;      // "Can take": of which load, and the text worked out for it
     std::string     m_stressMost, m_stressMostKey;
+    float           m_stressShift = 0;       // how far the whole panel is scrolled in a low window
     int             m_stressScroll = 0;      // first row of the list shown
     Rectangle       m_stressRect{};          // the panel, kept out of the 3D view's clicks
     int             m_stressHover = -1;      // triangle of m_build under the mouse while picking
@@ -1406,6 +1426,7 @@ private:
     void            applyMaterial(int m);
     void            drawRenderWorkspace();
     void            drawRenderPanel();
+    float           m_renderShift = 0, m_renderTall = 0;  // how far its settings are scrolled, and how high they are
 
     // SHEET METAL tab (AppSheet.cpp): sheet from a sketch, flanges, bends, unfold, flat DXF
     struct SheetPickEdge { int owner = 0, seg = 0; Vector3 a{}, b{}; };

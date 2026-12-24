@@ -40,7 +40,38 @@ removes that face only.
 ### Fixed
 
 - **Delete face** on a flat face that runs into a rounding tilted the face a little and said it was done. Now it says that it can't.
+- In the orthographic view the ends of hidden lines no longer poke through the corners of the part.
 - Hidden sketches no longer show up while you pick an area for Extrude, as long as there is one you can see.
+
+## Unreleased: a tidier program
+
+Every screen, window, menu and message gone through in the dark and the light theme, at 100 % and 150 % size. Same look, less mess.
+
+**Windows for the tools**
+
+- All boxes in a tool's window are equally wide and stand in one column. The lines between the rows are gone.
+- The title says what the tool is, with the name of the step at the right: *EXTRUDE* and *Box*, not just *Box*.
+- **Extrude** shows what you use every time. Twist, end size, grip, edges and shell are folded away under **More**, which opens by itself
+  when one of them is in use.
+- Fillet no longer greets you with a red error before you have clicked anything.
+- `OK` or `Save` always stands left of `Cancel`, also in the questions the program asks.
+
+**Small windows and big text**
+
+- A tool's window that is taller than the screen now scrolls, and `OK` and `Cancel` stay in reach. Stress and Render scroll too.
+- The toolbar always fits. When there is no room for every button, the last ones in the biggest groups are only in the group's list.
+  Before, whole groups fell off the right edge.
+- Long menus and the list of shortcuts (`F1`) fit the window instead of running out of it.
+
+**Everything else**
+
+- The section, overhang, thin wall and exploded view bars stand over the view buttons, not over in a corner.
+- The status bar shows the shortcuts with the keys standing out, and never runs into the numbers at the right.
+- Messages stand in the free part of the view and take two lines when they are long. They used to lie across the view cube.
+- The marks for weak spots no longer lie on top of the stress window.
+- Warnings in red and orange are easier to read in the dark theme. Small text has more air between the words.
+- The numbers along the axes of a sketch no longer pile up in the distance.
+- Version history is a small window when there are no versions to show.
 
 ## v1.27.0
 

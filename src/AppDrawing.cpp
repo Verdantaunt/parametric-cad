@@ -1696,11 +1696,11 @@ void App::dwgFocus(int id, const std::string& value) {  // type into this field 
 // A text field that only changes the sheet, so the part is not built again for every letter.
 bool App::dwgText(int id, const char* label, std::string& value, const std::string& ghost) {
     text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-    Rectangle r = {m_panelX + m_panelW - 170, m_panelY, 170, 24};
+    Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
     std::string tmp = value;
     bool changed = textField(id, r, tmp);
     if (tmp.empty() && m_focusField != id && !ghost.empty()) text(ghost, r.x + 6, r.y + 4, 13, col::faint);
-    m_panelY += 30;
+    m_panelY += kRowH;
     if (changed) {
         if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
         m_dirty = true;
@@ -1720,15 +1720,15 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
     auto shows = [&](const char* label, const std::string& v) {
         text(label, m_panelX, m_panelY + 5, 13, col::subtle);
         text(v, m_panelX + m_panelW - 170, m_panelY + 5, 14, col::text, Weight::Bold);
-        m_panelY += 30;
+        m_panelY += kRowH;
     };
     auto number = [&](int id, const char* label, float& value) {
         text(label, m_panelX, m_panelY + 5, 13, col::subtle);
         float tmp = value;
         m_fieldTarget = nullptr;
-        bool changed = numberField(id, {m_panelX + m_panelW - 120, m_panelY, 120, 24}, tmp);
+        bool changed = numberField(id, {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24}, tmp);
         m_hasPendingExpr = false;
-        m_panelY += 30;
+        m_panelY += kRowH;
         if (changed && tmp != value) {
             if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
             m_dirty = true;
@@ -1834,7 +1834,7 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
             textCentered(dwg::scaleText(k), {bx + 28, m_panelY, 60, 24}, 14, col::text, Weight::Bold);
             if (button({bx + 90, m_panelY, 26, 24}, "+", false, at > 0)) { change(); v.scale = steps[at - 1]; }
             if (button({bx + 120, m_panelY, 50, 24}, "Auto", v.scale <= 0)) { change(); v.scale = 0; }
-            m_panelY += 30;
+            m_panelY += kRowH;
         }
         if (own && v.kind == 1) {
             float d = v.b.x * 2;
@@ -2203,8 +2203,7 @@ void App::drawDwgSheetSettings(const dwg::Layout& l) {
         textCentered(dwg::scaleText(l.scale), {bx + 28, m_panelY, 60, 24}, 14, col::text, Weight::Bold);
         if (button({bx + 90, m_panelY, 26, 24}, "+", false, cur > 0)) { beginChange(); sh.scaleIndex = cur - 1; m_dirty = true; }
         if (button({bx + 120, m_panelY, 50, 24}, "Auto", sh.scaleIndex < 0)) { beginChange(); sh.scaleIndex = -1; m_dirty = true; }
-        m_panelY += 30;
-        rowLine();
+        m_panelY += kRowH;
     }
     if (int v = choice("Projection", {"1st angle (ISO)", "3rd angle (US)"}, sh.projection); v >= 0) sh.projection = v;
     if (int v = choice("Units", {"mm", "inches", "mm [inches]", "inches [mm]"}, sh.units); v >= 0) sh.units = v;
@@ -2245,7 +2244,7 @@ void App::drawDwgSheetSettings(const dwg::Layout& l) {
             if (button(b, names[i], sh.generalTol == i) && sh.generalTol != i) { beginChange(); sh.generalTol = i; m_dirty = true; }
             if (CheckCollisionPointRec(GetMousePosition(), b)) setTip(1850 + i, b, "General tolerance", "Goes in the title block and counts for every size\nwithout a tolerance of its own (ISO 2768-1):\nf fine, m medium, c coarse, v very coarse.");
         }
-        m_panelY += 30;
+        m_panelY += kRowH;
     }
 }
 

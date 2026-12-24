@@ -235,7 +235,6 @@ void App::drawPicks() {
     for (const PartPick& p : m_picks)
         if (p.edges.empty() && !m_hiddenBodies.count(p.body)) faces.insert(p.key);
     const int hot = m_overFace >= 0 && m_overFace < (int)m_edgeBuild.triFace.size() ? m_edgeBuild.triFace[m_overFace] : -1;
-    const Vector3 eye = m_orbit.camera().position;
     const PickFilter seen = seenOnly();
     rlDrawRenderBatchActive();
     if (!faces.empty() || hot >= 0)
@@ -245,7 +244,7 @@ void App::drawPicks() {
             if (!picked && face != hot) continue;
             const Triangle3& t = m_edgeBuild.tris[k];
             if (seen && !(seen(0, t.a) && seen(0, t.b) && seen(0, t.c))) continue;  // the cut-away half
-            auto near = [&](Vector3 p) { return Vector3Lerp(p, eye, 0.0012f); };  // a hair in front of the part, behind its edges
+            auto near = [&](Vector3 p) { return m_orbit.nearer(p, 0.0012f); };  // a hair in front of the part, behind its edges
             DrawTriangle3D(near(t.a), near(t.b), near(t.c), Fade(Color{40, 120, 235, 255}, picked ? 0.62f : 0.28f));
         }
     rlDrawRenderBatchActive();

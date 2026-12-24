@@ -65,7 +65,7 @@ bool App::button(Rectangle r, const char* label, bool active, bool enabled) {
     bool hover = enabled && CheckCollisionPointRec(m, r);
     // Flat push button: an outline, filled when it is the chosen one
     DrawRectangleRec(r, active ? col::accentSoft : hover ? col::hover : col::panel);
-    DrawRectangleLinesEx(r, 1.0f, active ? col::accentSoft : enabled ? col::subtle : col::faint);
+    DrawRectangleLinesEx(r, 1.0f, active ? col::accentSoft : hover ? col::subtle : enabled ? col::faint : col::border);
     textCentered(label, r, 13, active ? col::onAccent : enabled ? kText : col::faint, Weight::Bold);
     // (a click on an open list is not for the button under it)
     if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
@@ -73,6 +73,16 @@ bool App::button(Rectangle r, const char* label, bool active, bool enabled) {
         return true;
     }
     return false;
+}
+
+// A cross without a frame: closes a panel, or removes the line it stands on.
+bool App::closeButton(Rectangle r, bool enabled) {
+    const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), r);
+    if (hover) DrawRectangleRec(r, col::hover);
+    cross(r, 8, hover ? col::text : enabled ? col::subtle : col::faint);
+    if (!hover || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || m_menuClickTaken) return false;
+    m_mouseUsed = true;
+    return true;
 }
 
 bool App::numberField(int id, Rectangle r, float& value) {
@@ -211,18 +221,11 @@ bool App::textField(int id, Rectangle r, std::string& value, float indent) {
     return changed;
 }
 
-// Thin separator under a dialog row (property-grid look)
-void App::rowLine() {
-    float y = m_panelY - 4;
-    DrawLine((int)m_dialogRect.x + 1, (int)y, (int)(m_dialogRect.x + m_dialogRect.width - 1), (int)y, col::ribbonLine);
-}
-
 bool App::panelTextField(int id, const char* label, std::string& value) {
     uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
     std::string tmp = value;
-    bool changed = textField(id, {m_panelX + m_panelW - 170, m_panelY, 170, 24}, tmp);
-    m_panelY += 30;
-    rowLine();
+    bool changed = textField(id, {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24}, tmp);
+    m_panelY += kRowH;
     if (changed) {
         if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
         m_dirty = true;
@@ -232,26 +235,66 @@ bool App::panelTextField(int id, const char* label, std::string& value) {
     return changed;
 }
 
-void App::beginPanel(float x, float y, float w, const char* title) {
+void App::beginPanel(float x, float y, float w, const char* title, const std::string& name) {
     (void)x; (void)y; (void)w;
-    // The card itself is drawn by drawProperties(); this fills in its header.
+    // The card itself is drawn by drawProperties(); this fills in its header: what it does, and the name of the step.
     Rectangle r = m_dialogRect;
-    titleBar({r.x + 1, r.y + 1, r.width - 2, 24}, title);
+    std::string caps = title;
+    for (char& c : caps) c = (char)std::toupper((unsigned char)c);
+    titleBar({r.x + 1, r.y + 1, r.width - 2, 24}, caps);
+    if (!name.empty()) {
+        const std::string shown = fit(name, r.width - 40 - textWidth(caps, 13, Weight::Bold), 13);
+        text(shown, r.x + r.width - 12 - textWidth(shown, 13), r.y + 6, 13, kSubtle);
+    }
     m_panelX = r.x + 12;
     m_panelW = r.width - 24;
     m_panelY = r.y + 34;
+    if (m_dialogOver <= 0) return;
+    // too tall for the window: the rows between the title and the buttons scroll
+    const Rectangle in = {r.x + 1, r.y + 26, r.width - 2, r.height - 26 - 46};
+    clipPanel(in);
+    m_panelY -= m_dialogScroll;
+}
+
+void App::clipPanel(Rectangle in) {
+    m_panelClipped = true;
+    const bool dragging = IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !IsMouseButtonPressed(MOUSE_BUTTON_LEFT);  // a slider follows the mouse outside too
+    if (!dragging && !CheckCollisionPointRec(GetMousePosition(), in) && GetMousePosition().x > -50000) { ui::hideMouse(true); m_panelMouseOff = true; }
+    BeginScissorMode((int)(in.x * ui::scale()), (int)(in.y * ui::scale()), (int)(in.width * ui::scale()), (int)(in.height * ui::scale()));
+}
+
+void App::unclipPanel() {
+    if (!m_panelClipped) return;
+    m_panelClipped = false;
+    EndScissorMode();
+    if (m_panelMouseOff) ui::hideMouse(false);
+    m_panelMouseOff = false;
+}
+
+// The rows of a scrolling dialog are done: the buttons stand still at the bottom.
+void App::endPanelScroll() {
+    if (!m_panelClipped) return;
+    unclipPanel();
+    const Rectangle r = m_dialogRect;
+    const float room = r.height - 26 - 46, all = room + m_dialogOver, h = room * room / all;
+    DrawRectangleRec({r.x + r.width - 5, r.y + 26 + (room - h) * m_dialogScroll / m_dialogOver, 3, h}, col::faint);
 }
 
 bool App::panelNumber(int id, const char* label, float& value) {
     uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
-    Rectangle r = {m_panelX + m_panelW - 120, m_panelY, 120, 24};
-    m_panelY += 30;
-    rowLine();
+    Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+    m_panelY += kRowH;
     return numberAt(id, r, value);
 }
 
 // A number of the document in a field anywhere in a dialog. `then` runs before the part is built again.
 bool App::numberAt(int id, Rectangle r, float& value, const char* unit, const std::function<void(float was)>& then) {
+    if (m_panelClipped && m_focusField == id && m_scrollField != id) {  // Tab went to a box that is scrolled away
+        m_scrollField = id;
+        const float top = m_dialogRect.y + 30, bottom = m_dialogRect.y + m_dialogRect.height - 50;
+        if (r.y < top) m_dialogScroll -= top - r.y;
+        else if (r.y + r.height > bottom) m_dialogScroll += r.y + r.height - bottom;
+    }
     float tmp = value;
     m_numbersShown.push_back({id, &value});
     m_fieldTarget = &value;  // so the field can find (and keep) a formula for this number
@@ -419,7 +462,7 @@ void App::polylineConstraints(Shape& s) {
         if (lc) {
             Rectangle ur = {bx, m_panelY, 18, 24};
             if (CheckCollisionPointRec(GetMousePosition(), ur)) setTip(760 + seg, ur, "Unlock the length", nullptr);
-            if (button(ur, "x", false, true)) {
+            if (closeButton(ur)) {
                 beginChange();
                 for (size_t i = 0; i < s.cons.size(); i++)
                     if (&s.cons[i] == lc) { s.cons.erase(s.cons.begin() + i); break; }
@@ -454,7 +497,7 @@ void App::polylineConstraints(Shape& s) {
             }
             rebuild();
         }
-        if (button({m_panelX + m_panelW - 22, m_panelY, 22, 24}, "x", false, true)) {
+        if (closeButton({m_panelX + m_panelW - 22, m_panelY, 22, 24})) {
             beginChange();
             s.cons.erase(s.cons.begin() + ci);
             s.exprs.erase("ang" + std::to_string(seg));
@@ -465,7 +508,6 @@ void App::polylineConstraints(Shape& s) {
         m_panelY += 28;
     }
     m_panelY += 2;
-    rowLine();
 }
 
 // What stands in front of a choice in a drop-down list, where a picture helps.
@@ -480,9 +522,8 @@ static Icon choiceIcon(const std::string& s, bool& has) {
 
 int App::panelDrop(const char* label, const std::vector<std::string>& options, int value) {
     uiDrawText(label, (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
-    Rectangle r = {m_panelX + m_panelW - 140, m_panelY, 140, 24};
-    m_panelY += 30;
-    rowLine();
+    Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+    m_panelY += kRowH;
     return dropAt(label, r, options, value);
 }
 
@@ -555,20 +596,84 @@ void App::panelBody(Feature& f, const char* label, int& value, bool allowAll, bo
 
 bool App::panelButton(const char* label, const char* why) {
     // OK / Apply and Cancel stand side by side at the bottom right, the rest fill the row
-    bool main = !std::strcmp(label, "OK") || !std::strcmp(label, "Apply"), cancel = !std::strcmp(label, "Cancel");
+    bool main = !std::strcmp(label, "OK") || !std::strcmp(label, "Apply"), cancel = !std::strcmp(label, "Cancel"), alone = !std::strcmp(label, "Done") || !std::strcmp(label, "Close");
+    if (m_panelClipped && (main || alone || cancel)) {
+        m_dialogNeeds = m_panelY + m_dialogScroll - m_dialogRect.y;
+        endPanelScroll();
+        m_panelY = m_dialogRect.y + m_dialogRect.height - 46 + (main ? 0 : -2);
+    }
     Rectangle at = {m_panelX, m_panelY, m_panelW, 26};
     if (main) {
         DrawLine((int)m_dialogRect.x + 1, (int)m_panelY, (int)(m_dialogRect.x + m_dialogRect.width - 1), (int)m_panelY, col::ribbonLine);
         m_panelY += 9;
         at = {m_panelX + m_panelW - 170, m_panelY, 82, 26};
+    } else if (alone) {
+        m_panelY += 2;
+        DrawLine((int)m_dialogRect.x + 1, (int)m_panelY, (int)(m_dialogRect.x + m_dialogRect.width - 1), (int)m_panelY, col::ribbonLine);
+        m_panelY += 9;
+        at = {m_panelX + m_panelW - 82, m_panelY, 82, 26};
     } else if (cancel) {
+        if (m_panelY != m_cancelY) {  // no OK beside it
+            m_panelY += 2;
+            DrawLine((int)m_dialogRect.x + 1, (int)m_panelY, (int)(m_dialogRect.x + m_dialogRect.width - 1), (int)m_panelY, col::ribbonLine);
+            m_panelY += 9;
+        }
         at = {m_panelX + m_panelW - 82, m_panelY, 82, 26};
     }
     bool on = !why[0], r = button(at, label, main && on, on);
     if (!on && CheckCollisionPointRec(GetMousePosition(), at)) setTip(960, at, label, nullptr, why);
     else if (main && on && CheckCollisionPointRec(GetMousePosition(), at)) DrawRectangleLinesEx(at, 1.0f, col::onAccent);
-    if (!main) m_panelY += 32;
+    if (main) m_cancelY = m_panelY;
+    else m_panelY += 31;
     return r;
+}
+
+// What kind of step it is, for the title of its dialog
+const char* App::stepTypeName(const Feature& f) const {
+    switch (f.type) {
+    case FeatureType::Sketch:     return "Sketch";
+    case FeatureType::Extrude:    return "Extrude";
+    case FeatureType::Revolve:    return "Revolve";
+    case FeatureType::Pattern:    return "Pattern";
+    case FeatureType::Mirror:     return "Mirror";
+    case FeatureType::Loft:       return "Loft";
+    case FeatureType::Hole:       return "Hole";
+    case FeatureType::Sweep:      return "Sweep";
+    case FeatureType::EdgeFillet: return f.edgeChamfer ? "Chamfer" : "Fillet";
+    case FeatureType::BodyShell:  return "Shell";
+    case FeatureType::Move:       return "Move / Copy";
+    case FeatureType::Thread:     return "Thread";
+    case FeatureType::Combine:    return "Combine";
+    case FeatureType::Joint:      return f.motion == 1 ? "Turn joint" : f.motion == 2 ? "Slider" : f.motion == 3 ? "Hinge" : "Joint";
+    case FeatureType::Import:     return !f.linkPath.empty() || !f.parts.empty() ? "Component" : "Imported body";
+    case FeatureType::Split:      return "Split body";
+    case FeatureType::Scale:      return "Scale body";
+    case FeatureType::LayFlat:    return "Lay flat";
+    case FeatureType::PressPull:  return "Press pull";
+    case FeatureType::Coil:       return "Coil";
+    case FeatureType::Rib:        return "Rib";
+    case FeatureType::SheetMetal: return "Sheet";
+    case FeatureType::Flange:     return "Flange";
+    case FeatureType::Bend:       return "Bend";
+    case FeatureType::Remove:     return "Remove";
+    case FeatureType::DeleteFace: return "Delete face";
+    case FeatureType::Draft:      return "Draft";
+    case FeatureType::Thicken:    return "Thicken";
+    case FeatureType::Construct:
+        switch (f.conKind) {
+        case ConKind::OffsetPlane:  return "Offset plane";
+        case ConKind::AnglePlane:   return "Plane at angle";
+        case ConKind::TangentPlane: return "Tangent plane";
+        case ConKind::MidPlane:     return "Midplane";
+        case ConKind::PointsPlane:  return "Plane through points";
+        case ConKind::CylinderAxis: return "Axis through cylinder";
+        case ConKind::PointsAxis:   return "Axis through points";
+        case ConKind::EdgeAxis:     return "Axis through edge";
+        case ConKind::VertexPoint:  return "Point at vertex";
+        case ConKind::CentrePoint:  return "Point at centre";
+        }
+    }
+    return "Step";
 }
 
 // Why the open dialog can't be finished yet ("" = it can): OK is grey and says so.
@@ -615,7 +720,7 @@ void App::panelText(const char* text, Color c) {
             std::string test = line.empty() ? word : line + " " + word;
             if (uiMeasure(test.c_str(), 16) > m_panelW && !line.empty()) {
                 uiDrawText(line.c_str(), (int)m_panelX, (int)m_panelY, 16, c);
-                m_panelY += 21;
+                m_panelY += 17;
                 line = word;
             } else {
                 line = test;
@@ -623,7 +728,7 @@ void App::panelText(const char* text, Color c) {
             word.clear();
             if (ch == '\n') {
                 uiDrawText(line.c_str(), (int)m_panelX, (int)m_panelY, 16, c);
-                m_panelY += 21;
+                m_panelY += 17;
                 line.clear();
             }
         } else {
@@ -632,7 +737,7 @@ void App::panelText(const char* text, Color c) {
     }
     if (!line.empty()) {
         uiDrawText(line.c_str(), (int)m_panelX, (int)m_panelY, 16, c);
-        m_panelY += 21;
+        m_panelY += 17;
     }
     m_panelY += 6;
 }
@@ -765,8 +870,7 @@ void App::drawCanvas(const Feature& sk, bool active) const {
 }
 
 void App::drawSketch(const Feature& sk, bool active) const {
-    Vector3 cam = m_orbit.camera().position;
-    auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.001f)); };
+    auto nudge = [&](Vector3 p) { return m_orbit.nearer(p, 0.001f); };
     const LinePen pen(m_orbit.camera(), std::max(1.1f, ui::scale()));
     // the open sketch: shapes that can't move any more (fully constrained) are drawn in the text colour
     const SketchFreedom* fr = active && m_mode == Mode::Sketch ? &freedom(sk) : nullptr;
@@ -944,8 +1048,7 @@ void App::drawPart() const {
         rlEnableBackfaceCulling();
         rlEnableDepthTest();
     }
-    Vector3 cam = m_orbit.camera().position;
-    auto nudge = [&](Vector3 p) { return Vector3Add(p, Vector3Scale(Vector3Subtract(cam, p), 0.002f)); };
+    auto nudge = [&](Vector3 p) { return m_orbit.nearer(p, 0.002f); };
     const LinePen pen(m_orbit.camera(), std::max(1.1f, ui::scale()));
     auto hidden = [&](Vector3 p) { return sectionOn() && p.x * pl.x + p.y * pl.y + p.z * pl.z > pl.w + 1e-4f; };
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }  // see every edge, front and back
@@ -1048,18 +1151,20 @@ void App::drawKeysPanel() {
         {"Shift+O", "Slot"}, {"Shift+P", "Polygon"}, {"Shift+T", "Text"}, {"Shift+I", "Mirror"}, {"Esc", "Select / move"},
         {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste shapes"}, {"Ctrl+D", "Duplicate shapes"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Tool away / finish sketch"}};
     int nm = sizeof(model) / sizeof(model[0]), ng = sizeof(general) / sizeof(general[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
-    float lh = 20, colW = 300, w = colW * 3 + 40, h = 70 + lh * std::max({nm, ng, ns});
-    float x = std::max(4.0f, (ui::screenW() - w) / 2), y = (float)kToolbarH + 10;
+    const int most = std::max({nm, ng, ns});
+    const float y = (float)kToolbarH + 8, colW = std::min(300.0f, (ui::screenW() - 36) / 3), w = colW * 3 + 28;
+    const float lh = std::clamp(std::floor((ui::screenH() - kStatusBarH - 8 - y - 72) / most), 14.0f, 20.0f), h = 72 + lh * most;
+    const float x = std::round((ui::screenW() - w) / 2);
     Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::panel);
     DrawRectangleLinesEx(r, 1.0f, col::border);
     if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    uiDrawText("Keyboard shortcuts", (int)x + 10, (int)y + 9, 16, kText);
-    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) m_keysPanel = false;
+    titleBar({x + 1, y + 1, w - 2, 30}, "Keyboard shortcuts");
+    if (closeButton({x + w - 26, y + 5, 20, 22})) m_keysPanel = false;
     auto column = [&](float cx, const char* title, const char* (*rows)[2], int n) {
-        uiDrawText(title, (int)cx, (int)y + 38, 15, kSubtle);
+        text(title, cx, y + 42, 12, col::subtle, Weight::Bold);
         for (int i = 0; i < n; i++) {
-            float ty = y + 60 + i * lh;
+            float ty = y + 62 + i * lh;
             uiDrawText(rows[i][0], (int)cx, (int)ty, 15, kHighlight);
             uiDrawText(rows[i][1], (int)(cx + 130), (int)ty, 15, kText);
         }
@@ -1086,7 +1191,7 @@ void App::drawSettingsPanel() {
     DrawRectangleLinesEx(r, 1.0f, col::border);
     titleBar({x + 1, y + 1, w - 2, 30}, "Settings");
     if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    if (button({x + w - 26, y + 5, 20, 22}, "x", false, true)) { m_settingsOpen = false; return; }
+    if (closeButton({x + w - 26, y + 5, 20, 22})) { m_settingsOpen = false; return; }
 
     // classic tabs along the top of the page
     float tx = x + 10, ty = y + 40;
@@ -1333,8 +1438,8 @@ void App::drawMassPanel() {
     DrawRectangleRec(r, col::overlay);
     DrawRectangleLinesEx(r, 1.0f, col::border);
     if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    uiDrawText("Properties", (int)x + 8, (int)y + 9, 16, kText);
-    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) m_massPanel = false;
+    titleBar({x + 1, y + 1, w - 2, 24}, "PROPERTIES");
+    if (closeButton({x + w - 24, y + 3, 20, 20})) m_massPanel = false;
     float bx = x + 10, by = y + 36;
     for (int i = 0; i < 4; i++)
         if (button({bx + i * 54, by, 50, 24}, names[i], m_material == i, true)) { m_material = i; saveSettings(); }
@@ -1364,29 +1469,41 @@ void App::drawMassPanel() {
     uiDrawText("Weight is a guess: 1.2 mm walls plus infill. Your slicer knows better.", (int)bx, (int)(ty + 4), 13, kSubtle);
 }
 
+// The left edge of something `w` wide at height y: in the middle of the view, but clear of an open dialog
+float App::viewMiddle(float y, float w) const {
+    float right = ui::screenW(), x = kViewLeft + (right - kViewLeft - w) / 2;
+    if (panelVisible() && m_dialogRect.y + m_dialogRect.height > y) right = m_dialogRect.x;
+    if (m_stressOpen && m_stressRect.y + m_stressRect.height > y) right = std::min(right, m_stressRect.x);
+    return std::round(std::max(kViewLeft + 4.0f, std::min(x, right - 6 - w)));
+}
+
+// A bar with the settings of something that is on in the view (section, overhang...), over the view toolbar. More of them stack.
+Rectangle App::viewBar(float w, const char* title) {
+    const float h = 38;
+    m_viewBarTop -= h + 6;
+    const Rectangle r = {viewMiddle(m_viewBarTop, w), m_viewBarTop, w, h};
+    DrawRectangleRec(r, col::overlay);
+    DrawRectangleLinesEx(r, 1.0f, col::border);
+    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
+    text(title, r.x + 12, r.y + 12, 13, col::text, Weight::Bold);
+    return r;
+}
+
 void App::drawOverhangPanel() {
     if (!m_overhang) return;
     // area that needs support, for the read-out
     double area = overhangArea(m_build, m_overhangAngle);
-    float w = 600, h = 40;
-    float x = kPanelLeft + 12, y = ui::screenH() - kStatusH - 46 - h - 8;
-    if (!theme.navBar) y += 46;
-    if (m_section) y -= h + 6;  // sit above the section bar
-    Rectangle r = {x, y, w, h};
-    DrawRectangleRec(r, col::overlay);
-    DrawRectangleLinesEx(r, 1.0f, col::border);
-    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    uiDrawText("Overhang", (int)x + 8, (int)y + 11, 16, kText);
+    const auto [x, y, w, h] = viewBar(560, "Overhang");
     float bx = x + 86;
-    if (button({bx, y + 8, 22, 24}, "-", false, true)) m_overhangAngle = std::max(0.0f, m_overhangAngle - 5);
-    numberField(851, {bx + 24, y + 8, 50, 24}, m_overhangAngle);
-    if (button({bx + 76, y + 8, 22, 24}, "+", false, true)) m_overhangAngle = std::min(89.0f, m_overhangAngle + 5);
+    if (button({bx, y + 7, 22, 24}, "-", false, true)) m_overhangAngle = std::max(0.0f, m_overhangAngle - 5);
+    numberField(851, {bx + 24, y + 7, 50, 24}, m_overhangAngle);
+    if (button({bx + 76, y + 7, 22, 24}, "+", false, true)) m_overhangAngle = std::min(89.0f, m_overhangAngle + 5);
     m_overhangAngle = std::clamp(m_overhangAngle, 0.0f, 89.0f);
-    uiDrawText("\xC2\xB0", (int)(bx + 100), (int)y + 11, 16, kSubtle);
+    uiDrawText("\xC2\xB0", (int)(bx + 100), (int)y + 11, 15, kSubtle);
     std::string t = area < 0.5 ? std::string("no support needed") : fmt((float)std::round(area)) + " mm\xC2\xB2 needs support";
-    uiDrawText(t.c_str(), (int)(bx + 116), (int)y + 12, 15, area < 0.5 ? kText : Color{236, 140, 40, 255});
-    if (button({x + w - 132, y + 8, 98, 24}, "Best way up", false, !m_build.empty)) bestWayUp();
-    if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_overhang = false;
+    uiDrawText(t.c_str(), (int)(bx + 116), (int)y + 11, 15, area < 0.5 ? kText : col::tooltipWarn);
+    if (button({x + w - 132, y + 7, 98, 24}, "Best way up", false, !m_build.empty)) bestWayUp();
+    if (closeButton({x + w - 27, y + 9, 20, 20})) m_overhang = false;
 }
 
 void App::drawThinPanel() {
@@ -1397,26 +1514,17 @@ void App::drawThinPanel() {
             const Triangle3& t = m_build.tris[k];
             thinArea += Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) / 2;
         }
-    float w = 520, h = 40;
-    float x = kPanelLeft + 12, y = ui::screenH() - kStatusH - 46 - h - 8;
-    if (!theme.navBar) y += 46;
-    if (m_section) y -= h + 6;
-    if (m_overhang) y -= h + 6;  // above the overhang bar
-    Rectangle r = {x, y, w, h};
-    DrawRectangleRec(r, col::overlay);
-    DrawRectangleLinesEx(r, 1.0f, col::border);
-    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    uiDrawText("Thinner than", (int)x + 8, (int)y + 11, 16, kText);
+    const auto [x, y, w, h] = viewBar(540, "Thinner than");
     float bx = x + 106;
-    if (button({bx, y + 8, 22, 24}, "-", false, true)) m_thinLimit = std::max(0.1f, m_thinLimit - 0.2f);
-    numberField(853, {bx + 24, y + 8, 50, 24}, m_thinLimit);
-    if (button({bx + 76, y + 8, 22, 24}, "+", false, true)) m_thinLimit = std::min(10.0f, m_thinLimit + 0.2f);
+    if (button({bx, y + 7, 22, 24}, "-", false, true)) m_thinLimit = std::max(0.1f, m_thinLimit - 0.2f);
+    numberField(853, {bx + 24, y + 7, 50, 24}, m_thinLimit);
+    if (button({bx + 76, y + 7, 22, 24}, "+", false, true)) m_thinLimit = std::min(10.0f, m_thinLimit + 0.2f);
     m_thinLimit = std::clamp(m_thinLimit, 0.1f, 5.0f);
-    uiDrawText("mm", (int)(bx + 102), (int)y + 11, 16, kSubtle);
+    uiDrawText("mm", (int)(bx + 102), (int)y + 11, 15, kSubtle);
     std::string t = thinArea < 0.5 ? std::string("no thin walls (yellow: under twice that)")
                                    : fmt((float)std::round(thinArea)) + " mm\xC2\xB2 too thin (red)";
-    uiDrawText(t.c_str(), (int)(bx + 134), (int)y + 12, 15, thinArea < 0.5 ? kText : Color{230, 70, 60, 255});
-    if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_thin = false;
+    uiDrawText(t.c_str(), (int)(bx + 134), (int)y + 11, 15, thinArea < 0.5 ? kText : kError);
+    if (closeButton({x + w - 27, y + 9, 20, 20})) m_thin = false;
 }
 
 // Motion study: one slider per moving joint, Play (back and forth), Gravity (let go) and Contact.
@@ -1434,8 +1542,8 @@ void App::drawMotionStudyPanel() {
         DrawRectangleRec(r, col::overlay);
         DrawRectangleLinesEx(r, 1.0f, col::border);
         if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-        uiDrawText("Motion study", (int)x + 8, (int)y + 9, 16, kText);
-        if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) { openMotionStudy(false); return; }
+        titleBar({x + 1, y + 1, w - 2, 24}, "MOTION STUDY");
+        if (closeButton({x + w - 24, y + 3, 20, 20})) { openMotionStudy(false); return; }
         bool two = m_build.bodyIds.size() > 1;
         const char* lines[] = {
             "Nothing moves yet. A simulation needs a moving joint:",
@@ -1462,8 +1570,8 @@ void App::drawMotionStudyPanel() {
     DrawRectangleLinesEx(r, 1.0f, col::border);
     Vector2 mp = GetMousePosition();
     if (CheckCollisionPointRec(mp, r)) m_mouseUsed = true;
-    uiDrawText("Motion study", (int)x + 8, (int)y + 9, 16, kText);
-    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) { openMotionStudy(false); return; }
+    titleBar({x + 1, y + 1, w - 2, 24}, "MOTION STUDY");
+    if (closeButton({x + w - 24, y + 3, 20, 20})) { openMotionStudy(false); return; }
     // buttons
     float bx = x + 8, by = y + 36;
     if (button({bx, by, 70, 24}, m_motionPlaying ? "Pause" : "Play", m_motionPlaying, !joints.empty())) {
@@ -1506,8 +1614,8 @@ void App::drawMotionStudyPanel() {
         if (std::fabs(m_studySpeed - speeds[k]) < 1e-3f) sp = k;
     if (button({bx + 306, by, 22, 24}, "-", false, sp > 0)) m_studySpeed = speeds[std::max(0, sp - 1)];
     std::string spText = sp == 0 ? "1/4x" : sp == 1 ? "1/2x" : sp == 2 ? "1x" : "2x";
-    uiDrawText(spText.c_str(), (int)(bx + 334), (int)by + 4, 15, kText);
-    if (button({bx + 380, by, 22, 24}, "+", false, sp < 3)) m_studySpeed = speeds[std::min(3, sp + 1)];
+    textCentered(spText, {bx + 328, by, 40, 24}, 14, kText);
+    if (button({bx + 368, by, 22, 24}, "+", false, sp < 3)) m_studySpeed = speeds[std::min(3, sp + 1)];
     // one row per joint
     float ry = by + 34;
     if (joints.empty()) uiDrawText("No moving joints: set Motion on a joint (Turn, Slide, Hinge).", (int)x + 10, (int)ry + 6, 15, kSubtle);
@@ -1521,20 +1629,16 @@ void App::drawMotionStudyPanel() {
         float lo = std::min(j->motionMin, j->motionMax), hi = std::max(j->motionMin, j->motionMax);
         Rectangle bar = {x + 148, ry + 12, 190, 4};
         float t = hi - lo > 1e-6f ? std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f) : 0;
-        DrawRectangleRec(bar, col::border);
+        bool linked = j->linkJoint >= 0;
+        ui::slider(bar, t, m_studyDrag == j->id, !linked);
         if (m_studyContact && j->linkJoint < 0)
             if (auto it = m_studyLimits.find(j->id); m_limitsValid && it != m_studyLimits.end() && hi - lo > 1e-6f) {
                 // the part of the range it can't reach (it would hit something) in red
                 float a = (it->second.first - lo) / (hi - lo), b = (it->second.second - lo) / (hi - lo);
-                Color red = {200, 60, 50, 255};
+                const Color red = kError;
                 if (a > 0.002f) DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * a), (int)bar.height, red);
                 if (b < 0.998f) DrawRectangle((int)(bar.x + bar.width * b), (int)bar.y, (int)(bar.width * (1 - b)) + 1, (int)bar.height, red);
             }
-        DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * t), (int)bar.height, kAccent);
-        bool linked = j->linkJoint >= 0;
-        Rectangle knob = {bar.x + bar.width * t - 5, ry + 6, 10, 16};
-        DrawRectangleRec(knob, linked ? col::subtle : m_studyDrag == j->id ? kAccent : col::text);
-        DrawRectangleLinesEx(knob, 1.0f, col::border);
         if (!linked && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, {bar.x - 6, ry + 2, bar.width + 12, 24})) {
             m_studyDrag = j->id;
             m_motionPlaying = false;
@@ -1551,36 +1655,22 @@ void App::drawMotionStudyPanel() {
         ry += rowH;
     }
     std::string note = m_studyNote.empty() ? std::string("Drag a slider to move a joint. Gravity lets hinged parts fall.") : m_studyNote;
-    uiDrawText(note.c_str(), (int)x + 10, (int)(y + h - 26), 14, m_studyNote.find("touches") != std::string::npos ? Color{236, 140, 40, 255} : kSubtle);
+    uiDrawText(note.c_str(), (int)x + 10, (int)(y + h - 26), 14, m_studyNote.find("touches") != std::string::npos ? col::tooltipWarn : kSubtle);
 }
 
 void App::drawExplodePanel() {
     if (!m_explodeOn) return;
-    float w = 420, h = 40;
-    float x = kPanelLeft + 12, y = ui::screenH() - kStatusH - 46 - h - 8;
-    if (!theme.navBar) y += 46;
-    if (m_section) y -= h + 6;
-    if (m_overhang) y -= h + 6;
-    if (m_thin) y -= h + 6;
-    Rectangle r = {x, y, w, h};
-    DrawRectangleRec(r, col::overlay);
-    DrawRectangleLinesEx(r, 1.0f, col::border);
-    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    uiDrawText("Exploded view", (int)x + 8, (int)y + 11, 16, kText);
-    Rectangle bar = {x + 130, y + 18, 220, 4};
-    DrawRectangleRec(bar, col::border);
-    DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * m_explode), (int)bar.height, kAccent);
-    Rectangle knob = {bar.x + bar.width * m_explode - 5, y + 12, 10, 16};
-    DrawRectangleRec(knob, m_explodeDrag ? kAccent : col::text);
-    DrawRectangleLinesEx(knob, 1.0f, col::border);
+    const auto [x, y, w, h] = viewBar(m_build.bodyIds.size() < 2 ? 480 : 380, "Exploded view");
+    Rectangle bar = {x + 118, y + 17, 220, 4};
+    ui::slider(bar, m_explode, m_explodeDrag);
     Vector2 mp = GetMousePosition();
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, {bar.x - 6, y + 8, bar.width + 12, 24})) m_explodeDrag = true;
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, {bar.x - 6, y + 7, bar.width + 12, 24})) m_explodeDrag = true;
     if (m_explodeDrag) {
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_explode = std::clamp((mp.x - bar.x) / bar.width, 0.0f, 1.0f);
         else m_explodeDrag = false;
     }
     if (m_build.bodyIds.size() < 2) uiDrawText("needs 2+ bodies", (int)(bar.x + bar.width + 10), (int)y + 12, 13, kSubtle);
-    if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_explodeOn = false;
+    if (closeButton({x + w - 27, y + 9, 20, 20})) m_explodeOn = false;
 }
 
 void App::drawInterferencePanel() {
@@ -1606,43 +1696,37 @@ void App::drawInterferencePanel() {
     for (const Gap& g : m_gaps)
         lines.push_back({m_doc.bodyName(g.bodyA) + " and " + m_doc.bodyName(g.bodyB) + ": " + fmt((float)g.gap) + " mm apart at the closest" +
                              (g.gap < 0.2 ? " (very tight to print)" : ""),
-                         g.gap < 0.2 ? Color{236, 140, 40, 255} : kSubtle});
-    float w = 380, lh = 22, h = 40 + lh * lines.size();
+                         g.gap < 0.2 ? col::tooltipWarn : kSubtle});
+    float w = 380, lh = 22, h = 42 + lh * lines.size();
+    for (const auto& line : lines) w = std::max(w, uiMeasure(line.first.c_str(), 15) + 20.0f);
+    w = std::min(w, ui::screenW() - kPanelLeft - 24);
     float x = kPanelLeft + 12, y = (float)kToolbarH + 12;
     Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
     DrawRectangleLinesEx(r, 1.0f, col::border);
     if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    uiDrawText("Interference", (int)x + 8, (int)y + 9, 16, kText);
-    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
+    titleBar({x + 1, y + 1, w - 2, 24}, "INTERFERENCE");
+    if (closeButton({x + w - 24, y + 3, 20, 20})) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
     for (size_t i = 0; i < lines.size(); i++) uiDrawText(lines[i].first.c_str(), (int)x + 10, (int)(y + 36 + lh * i), 15, lines[i].second);
 }
 
 void App::drawSectionPanel() {
     if (!m_section) return;
-    // a small floating box at the bottom left of the view
-    float w = 410, h = 40;
-    float x = kPanelLeft + 12, y = ui::screenH() - kStatusH - 46 - h - 8;
-    if (!theme.navBar) y += 46;
-    Rectangle r = {x, y, w, h};
-    DrawRectangleRec(r, col::overlay);
-    DrawRectangleLinesEx(r, 1.0f, col::border);
-    if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-    uiDrawText("Section", (int)x + 8, (int)y + 11, 16, kText);
+    const auto [x, y, w, h] = viewBar(416, "Section");
     float bx = x + 72;
     const char* names[3] = {"X", "Y", "Z"};
     for (int i = 0; i < 3; i++) {
-        if (button({bx, y + 8, 24, 24}, names[i], m_sectionAxis == i, true)) { m_sectionAxis = i; m_sectionOffset = 0; }
+        if (button({bx, y + 7, 24, 24}, names[i], m_sectionAxis == i, true)) { m_sectionAxis = i; m_sectionOffset = 0; }
         bx += 26;
     }
-    if (button({bx + 4, y + 8, 40, 24}, "Flip", m_sectionFlip, true)) m_sectionFlip = !m_sectionFlip;
+    if (button({bx + 4, y + 7, 40, 24}, "Flip", m_sectionFlip, true)) m_sectionFlip = !m_sectionFlip;
     bx += 50;
-    if (button({bx, y + 8, 22, 24}, "-", false, true)) m_sectionOffset -= 1;
-    numberField(850, {bx + 24, y + 8, 64, 24}, m_sectionOffset);
-    if (button({bx + 90, y + 8, 22, 24}, "+", false, true)) m_sectionOffset += 1;
-    if (button({bx + 118, y + 8, 44, 24}, "DXF", false, !m_build.empty)) exportSectionDxf("");
-    if (CheckCollisionPointRec(GetMousePosition(), {bx + 118, y + 8, 44, 24})) setTip(851, {bx + 118, y + 8, 44, 24}, "Save the cut outline as a DXF", "For a laser cutter, or to sketch on.");
-    if (button({x + w - 28, y + 8, 20, 24}, "x", false, true)) m_section = false;
+    if (button({bx, y + 7, 22, 24}, "-", false, true)) m_sectionOffset -= 1;
+    numberField(850, {bx + 24, y + 7, 64, 24}, m_sectionOffset);
+    if (button({bx + 90, y + 7, 22, 24}, "+", false, true)) m_sectionOffset += 1;
+    if (button({bx + 118, y + 7, 44, 24}, "DXF", false, !m_build.empty)) exportSectionDxf("");
+    if (CheckCollisionPointRec(GetMousePosition(), {bx + 118, y + 7, 44, 24})) setTip(851, {bx + 118, y + 7, 44, 24}, "Save the cut outline as a DXF", "For a laser cutter, or to sketch on.");
+    if (closeButton({x + w - 27, y + 9, 20, 20})) m_section = false;
 }
 
 void App::drawOriginPlanes() const {
@@ -2048,8 +2132,9 @@ void App::drawToolbar() {
             float bw = textWidth(lbl, 12, Weight::Bold) + 20;
             Rectangle r = {(float)W - brandW - 160 - bw, 7, bw, 22};
             bool hover = CheckCollisionPointRec(mouse, r);
-            DrawRectangleRounded(r, 0.5f, 6, hover ? ColorBrightness(kAccent, 0.15f) : kAccent);
-            textCentered(lbl, r, 12, WHITE, Weight::Bold);
+            DrawRectangleRec(r, col::accentSoft);
+            if (hover) hoverOutline(r);
+            textCentered(lbl, r, 12, col::onAccent, Weight::Bold);
             static std::string s_upTip;
             s_upTip = "ParametricCAD " + m_updater.release().tag + " is out (you have " + upd::currentVersion() + ")";
             if (hover) setTip(11, r, s_upTip.c_str(), "Open Settings > Updates to download it\nand restart into the new version.");
@@ -2201,10 +2286,31 @@ void App::drawToolbar() {
     x = wsW + 10;
     const float bh = 41;
     int groupIndex = 0;
+    // Too narrow for every button: the biggest groups leave their last ones to their lists. (Counted from the frame before.)
+    const std::string ribbon = std::to_string(m_drawingWs) + std::to_string(m_renderWs) + std::to_string(sketching) + std::to_string(m_designTab);
+    const float bw = W < 1270 ? 33 : W < 1430 ? 36 : 41;  // a bit tighter in small windows, so every group fits
+    std::vector<int> show;
+    if (ribbon == m_ribbonOf) {
+        auto wide = [&] {
+            float all = x;
+            for (size_t g = 0; g < show.size(); g++) all += std::max(show[g] * (bw + 1), m_ribbonGroups[g].second) + 13;
+            return all;
+        };
+        for (const auto& [buttons, title] : m_ribbonGroups) show.push_back(buttons);
+        while (!show.empty() && wide() > W + 6) {
+            int& most = *std::max_element(show.begin(), show.end());
+            if (most <= 1) break;
+            most--;
+        }
+    }
+    m_ribbonOf = ribbon;
+    m_ribbonGroups.clear();
+    int groupButtons = 0;
     std::vector<MenuItem> items;
     auto groupStart = [&]() {
         items.clear();
         groupIndex++;
+        groupButtons = 0;
         return x;
     };
     // `categories`: the tools' ids in the order the group's list shows them, with a line between the categories.
@@ -2229,6 +2335,7 @@ void App::drawToolbar() {
     };
     auto groupEnd = [&](float start, const char* title, const Categories& categories = {}) {
         float need = textWidth(title, 11) + 22;
+        m_ribbonGroups.push_back({groupButtons, need});
         if (x - start < need) x = start + need;
         Rectangle lr = {start - 4, ry + bh + 3, x - start + 4, 16};
         bool open = m_menuOpen == groupIndex;
@@ -2264,9 +2371,10 @@ void App::drawToolbar() {
         if (o != std::string::npos && c != std::string::npos && c > o) sc = first.substr(o + 1, c - o - 1);
         items.push_back({id, ic, label, sc, on.ok, active, on.why});
         recordCommand(id, ic, label, tip, sc, on, sketching);
-        const float bw = W < 1270 ? 33 : W < 1430 ? 36 : 41;  // a bit tighter in small windows, so every group fits
-        bool r = iconButton(id, {x, ry + 2, bw, bh}, (int)ic, label, tip, active, on);
-        x += bw + 1;
+        const size_t group = m_ribbonGroups.size();
+        const bool fits = ++groupButtons <= (group < show.size() ? show[group] : 99);
+        bool r = fits && iconButton(id, {x, ry + 2, bw, bh}, (int)ic, label, tip, active, on);
+        if (fits) x += bw + 1;
         if (m_menuPick == id) {
             m_menuPick = -1;
             if (on.ok) toolUsed(id);
@@ -3380,6 +3488,13 @@ static const int kMenuTip = 90000;  // tooltip ids of menu lines: the only ones 
 
 constexpr float kMenuLineH = 9;  // the line between two categories in a menu, with its space
 
+float App::menuRowH() const {
+    int lines = 0;
+    for (const MenuItem& it : m_menuItems) lines += it.line;
+    const float room = ui::screenH() - (toolMenuOpen() ? kToolbarH : kAppBarH) - 12 - lines * kMenuLineH;
+    return std::clamp(std::floor(room / std::max<size_t>(1, m_menuItems.size())), 15.0f, toolMenuOpen() ? 24.0f : 30.0f);
+}
+
 std::vector<float> App::menuRows() const {
     std::vector<float> top;
     float y = 4;
@@ -3400,14 +3515,14 @@ void App::drawMenu() {
     const std::vector<float> rows = menuRows();
     const float rowH = menuRowH(), w = drop ? m_menuRect.width : 250, h = rows.back();
     // Icon size, where it and the text start, and the text's height in the row
-    const float is = drop ? 16.0f : tools ? 15.0f : 20.0f, ix = drop ? 5.0f : 10.0f, tx = drop ? 26.0f : tools ? 34.0f : 40.0f, ty = tools ? 5.0f : 8.0f;
+    const float is = std::min(rowH - 2, drop ? 16.0f : tools ? 15.0f : 20.0f), ix = drop ? 5.0f : 10.0f, tx = drop ? 26.0f : tools ? 34.0f : 40.0f, ty = std::floor((rowH - 14) / 2);
     Rectangle r = {m_menuRect.x, m_menuOpen == 90 || m_menuOpen == 91 || m_menuOpen == 92 || m_menuOpen == 95 ? (float)kAppBarH : (float)kToolbarH - 1, w, h};
     if (m_menuOpen == 93 || m_menuOpen == 96) {  // right-click menu: at the mouse, kept on screen
         r.y = m_menuOpen == 96 ? m_menuY : m_ctxPos.y;
         if (r.y + h > ui::screenH() - 4) r.y = std::max((float)(m_menuOpen == 96 ? kAppBarH : kToolbarH), ui::screenH() - 4 - h);
     }
     if (drop) r.y = m_menuY + h > ui::screenH() - 4 ? std::max(4.0f, m_menuY - 24 - h) : m_menuY;
-    if (r.x + w > ui::screenWi() - 4 && !drop) r.x = ui::screenWi() - 4 - w;
+    if (!drop) r.x = std::max(4.0f, std::min(r.x, ui::screenWi() - 4 - w));
     m_menuRect = r;
     DrawRectangle((int)r.x + 2, (int)r.y + 3, (int)w, (int)h, col::shadow);
     DrawRectangleRec(r, col::dialog);
@@ -3448,13 +3563,15 @@ void App::drawMenu() {
 // Bottom of the 3D view: a small floating toolbar for the view
 // ---------------------------------------------------------------------------
 void App::drawNavBar() {
+    m_viewBarTop = ui::screenH() - kStatusH - (theme.navBar ? 46 : 0) - 2;
     if (!theme.navBar) { m_navRect = {}; return; }
-    int W = ui::screenWi(), H = ui::screenHi();
+    const int H = ui::screenHi();
     bool sketching = m_mode == Mode::Sketch;
     int count = sketching ? 12 : 11;
     float bs = 30, gap = 2, sep = 12;
     float w = count * (bs + gap) + 2 * sep + 12;
-    float x = kViewLeft + (W - kViewLeft - w) / 2.0f, y = (float)H - kStatusH - 46;
+    const float y = (float)H - kStatusH - 46;
+    float x = viewMiddle(y, w);
     m_navRect = {x, y, w, bs + 8};
     box({x + 1, y + 3, w, bs + 8}, 3, col::shadow);
     box(m_navRect, 3, col::overlay);
@@ -3690,16 +3807,22 @@ void App::drawProperties() {
     int W = ui::screenWi();
     // at the right edge, under the view cube; one too tall for that goes up, and the cube moves aside
     float x = (float)(W - kPanelW), under = (float)kToolbarH + 8 + kCubeSize + 6, top = (float)kToolbarH + 8;
-    float y = std::max(top, std::min(under, (float)ui::screenH() - kStatusH - 8 - m_dialogH));
+    const float bottom = (float)ui::screenH() - kStatusH - 8;
+    float y = std::max(top, std::min(under, bottom - m_dialogH));
     m_dialogBesideCube = y < under;
     if (m_dialogBesideCube) y = top;
-    m_dialogRect = {x, y, (float)kPanelW, m_dialogH};
+    m_dialogRect = {x, y, (float)kPanelW, std::min(m_dialogH, std::max(160.0f, bottom - y))};
+    m_dialogOver = std::max(0.0f, m_dialogH - m_dialogRect.height);
+    if (m_dialogOver > 0 && CheckCollisionPointRec(GetMousePosition(), m_dialogRect)) m_dialogScroll -= GetMouseWheelMove() * 44;
+    m_dialogScroll = std::clamp(m_dialogScroll, 0.0f, m_dialogOver);
+    m_dialogNeeds = 0;
     box(m_dialogRect, 3, col::dialog);
     boxLines(m_dialogRect, 3, 1.0f, col::border);
     m_panelY = y + 40;
     m_numbersShown.clear();
     const int typing = m_focusField;
     drawPropertiesBody(x);
+    if (m_panelClipped) { m_dialogNeeds = m_panelY + m_dialogScroll - y; endPanelScroll(); }
     if (m_mode == Mode::EditFeature && typing >= 0 && IsKeyPressed(KEY_TAB))  // the next number of the dialog (Shift: the one before)
         for (size_t k = 0, n = m_numbersShown.size(); k < n; k++)
             if (m_numbersShown[k].first == typing) {
@@ -3709,7 +3832,7 @@ void App::drawProperties() {
                 break;
             }
     if (m_menuPick >= 8000 && m_menuPick < 8100) m_menuPick = -1;  // its row is gone
-    float h = m_panelY - y + 6;
+    const float h = m_dialogOver > 0 ? m_dialogNeeds + 46 : m_panelY - y + 6;
     if (h > 60) m_dialogH = h;
 }
 
@@ -3744,6 +3867,7 @@ void App::panelExtrudeMore(Feature* f) {
         if (f->thin < 0.05f) f->thin = 0.05f;
     }
     panelNumber(3, "Taper (deg)", f->taper);
+    if (!f->primitive && !panelMore(*f, "More (twist, edges, shell)")) return;
     panelNumber(105, "Twist (deg)", f->twist);
     if (panelNumber(106, "End size (%)", f->endScale) && f->endScale < 0) f->endScale = 0;
     if (panelNumber(107, "Wrap round radius", f->wrapRadius) && f->wrapRadius < 0) f->wrapRadius = 0;
@@ -3847,9 +3971,8 @@ void App::drawPropertiesBody(float x) {
         Feature* f = m_doc.find(m_featureId);
         if (!f) break;
         {
-            static const char* shapes[] = {"", "BOX", "CYLINDER", "SPHERE", "TORUS", "TUBE"};
-            const ToolKind kind = toolKind(*f);
-            beginPanel(x, kToolbarH, kPanelW, kind == ToolKind::Hole ? "HOLE" : kind == ToolKind::Move ? "MOVE / COPY" : kind == ToolKind::Shape ? shapes[f->primitive] : f->name.c_str());
+            static const char* shapes[] = {"", "Box", "Cylinder", "Sphere", "Torus", "Tube"};
+            beginPanel(x, kToolbarH, kPanelW, toolKind(*f) == ToolKind::Shape ? shapes[f->primitive] : stepTypeName(*f), f->name);
         }
         if (drawToolDialog(f)) return;
         if (isSheetFeature(f->type)) {
@@ -3916,7 +4039,7 @@ void App::drawPropertiesBody(float x) {
                         int k = cur < 0 || cur + 1 >= (int)paths.size() ? 0 : cur + 1;
                         f->sketchId2 = paths[k].first; f->shapeId2 = paths[k].second; rebuild();
                     }
-                    m_panelY += 30;
+                    m_panelY += kRowH;
                     int turn = f->pathTurn ? 0 : 1;
                     if (panelToggle("Copies", "Turn along", "Keep angle", turn)) { f->pathTurn = turn == 0; rebuild(); }
                     panelText("Copies are spread evenly from the start of the curve to its end (all the way round a closed one). Hidden sketches count too.", kSubtle);
@@ -4281,8 +4404,7 @@ void App::drawPropertiesBody(float x) {
             if (panelToggle("Style", "Round", "Bevel", ch)) { f->edgeChamfer = ch == 1; rebuild(); }
             int ne = edgeCount(f->edges);
             if (auto gone = m_build.lostEdges.find(f->id); gone != m_build.lostEdges.end()) ne = std::max(0, ne - edgeCount(gone->second));
-            std::string t = std::to_string(ne) + (ne == 1 ? " edge" : " edges") +
-                            " picked. Click edges of the part to add or remove them (a curved edge is picked all the way along). Click a flat face to pick every edge around it.";
+            std::string t = ne ? std::to_string(ne) + (ne == 1 ? " edge" : " edges") + " picked. Click one again to take it out." : "Click the edges, or a flat face for every edge around it.";
             panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
             if (const float room = edgeRoom(*f); room > 0 && f->edgeSize > room * 1.001f)
                 panelText(("There is only room for about " + fmt(std::floor(room * 100) / 100) + " mm here. Bigger than that eats into the part.").c_str(), kError);
@@ -4330,15 +4452,15 @@ void App::drawPropertiesBody(float x) {
                     for (size_t k = 0; k < sk->shapes.size(); k++)
                         if (sk->shapes[k].id == f->shapeId2) label = std::string(sk->shapes[k].construction ? "Helper line " : "Line ") + std::to_string(k + 1);
                 uiDrawText("  Axis line", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
-                float bx = m_panelX + m_panelW - 170;
+                float bx = m_panelX + m_panelW - kFieldW;
                 if (button({bx, m_panelY, 24, 24}, "<", false, !lines.empty()) && !lines.empty()) {
                     f->shapeId2 = lines[cur <= 0 ? lines.size() - 1 : cur - 1]; rebuild();
                 }
-                textCentered(label.c_str(), {bx + 26, m_panelY + 4, 118, 16}, 14, kText);
-                if (button({bx + 146, m_panelY, 24, 24}, ">", false, !lines.empty()) && !lines.empty()) {
+                textCentered(label.c_str(), {bx + 24, m_panelY + 4, kFieldW - 48, 16}, 14, kText);
+                if (button({bx + kFieldW - 24, m_panelY, 24, 24}, ">", false, !lines.empty()) && !lines.empty()) {
                     f->shapeId2 = lines[cur < 0 || cur + 1 >= (int)lines.size() ? 0 : cur + 1]; rebuild();
                 }
-                m_panelY += 30;
+                m_panelY += kRowH;
                 if (lines.empty()) panelText("Draw a line in the sketch first (a helper line, X, is best).", kSubtle);
             }
         }
@@ -4354,13 +4476,12 @@ void App::drawPropertiesBody(float x) {
             if ((cuts || maxBody(f->id) > 1) && f->type != FeatureType::Split && f->type != FeatureType::Scale) panelBody(*f, "Body", f->body, cuts, false);
         }
         if (f->type == FeatureType::Extrude) {
-            DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
-            m_panelY += 8;
             panelExtrudeMore(f);
         }
         int idx = m_doc.indexOf(f->id);
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() &&
             !(m_build.lostEdges.count(f->id) && (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell)) &&
+            !(f->type == FeatureType::EdgeFillet && f->edges.empty()) &&               // the text over the button says it
             !(f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty()))  // panelLostPicks said it
             panelText(m_build.errors[idx].c_str(), kError);
         m_panelY += 8;
@@ -4371,8 +4492,7 @@ void App::drawPropertiesBody(float x) {
     case Mode::Sketch: {
         Feature* sk = currentSketch();
         if (!sk) break;
-        std::string title = sk->name + " (" + sketchOn(*sk) + ")";
-        beginPanel(x, kToolbarH, kPanelW, title.c_str());
+        beginPanel(x, kToolbarH, kPanelW, "Sketch", sk->name + " (" + sketchOn(*sk) + ")");
         Shape* s = nullptr;
         for (Shape& sh : sk->shapes)
             if (sh.id == m_selectedShape) s = &sh;
@@ -4488,12 +4608,12 @@ void App::drawPropertiesBody(float x) {
                     for (size_t k = 0; k < sk->shapes.size(); k++)
                         if (cur > 0 && sk->shapes[k].id == s->sourceShape) label = std::string(shapeTypeName(sk->shapes[k].type)) + " " + std::to_string(k + 1);
                     uiDrawText("Follow curve", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
-                    float bx = m_panelX + m_panelW - 170;
+                    float bx = m_panelX + m_panelW - kFieldW;
                     int next = cur;
                     if (button({bx, m_panelY, 24, 24}, "<")) next = (cur + (int)paths.size() - 1) % (int)paths.size();
-                    textCentered(label.c_str(), {bx + 26, m_panelY + 4, 118, 16}, 14, kText);
-                    if (button({bx + 146, m_panelY, 24, 24}, ">")) next = (cur + 1) % (int)paths.size();
-                    m_panelY += 30;
+                    textCentered(label.c_str(), {bx + 24, m_panelY + 4, kFieldW - 48, 16}, 14, kText);
+                    if (button({bx + kFieldW - 24, m_panelY, 24, 24}, ">")) next = (cur + 1) % (int)paths.size();
+                    m_panelY += kRowH;
                     if (next != cur) {
                         beginChange();
                         int id = s->id;
@@ -4561,16 +4681,15 @@ void App::drawPropertiesBody(float x) {
             if (!m_paramError.empty()) panelText(m_paramError.c_str(), kError);
             if (s->type != ShapeType::Offset) {
                 // turn or scale about the middle of the shape
-                float bw = 70;
+                float bw = 62;
                 uiDrawText("Turn by (deg)", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
-                numberField(96, {m_panelX + m_panelW - 120 - bw - 6, m_panelY, 120, 24}, m_xfAngle);
+                numberField(96, {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW - bw - 4, 24}, m_xfAngle);
                 if (button({m_panelX + m_panelW - bw, m_panelY, bw, 24}, "Turn")) { transformSelected(false); return; }
-                m_panelY += 30;
+                m_panelY += kRowH;
                 uiDrawText("Scale by", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
-                numberField(97, {m_panelX + m_panelW - 120 - bw - 6, m_panelY, 120, 24}, m_xfScale);
+                numberField(97, {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW - bw - 4, 24}, m_xfScale);
                 if (button({m_panelX + m_panelW - bw, m_panelY, bw, 24}, "Scale")) { transformSelected(true); return; }
-                m_panelY += 30;
-                rowLine();
+                m_panelY += kRowH;
             }
             if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
         } else {
@@ -4596,14 +4715,14 @@ void App::drawPropertiesBody(float x) {
                         rebuild();
                     }
                     Rectangle xr = {m_panelX + m_panelW - 20, m_panelY, 20, 24};
-                    if (button(xr, "x", false, true)) {
+                    if (closeButton(xr)) {
                         beginChange();
                         sk = currentSketch();
                         sk->dims.erase(sk->dims.begin() + i);
                         rebuild();
                         return;
                     }
-                    m_panelY += 30;
+                    m_panelY += kRowH;
                 }
                 m_panelY += 6;
             }
@@ -4626,8 +4745,8 @@ void App::drawPropertiesBody(float x) {
                 panelToggle("Pattern", "Hexagons", "Voronoi", m_hcStyle);
                 if (m_hcStyle) {
                     uiDrawText("Layout", (int)m_panelX, (int)m_panelY + 4, 16, kSubtle);
-                    if (button({m_panelX + m_panelW - 170, m_panelY, 170, 24}, ("Shuffle (" + std::to_string(m_hcSeed) + ")").c_str())) m_hcSeed++;
-                    m_panelY += 30;
+                    if (button({m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24}, ("Shuffle (" + std::to_string(m_hcSeed) + ")").c_str())) m_hcSeed++;
+                    m_panelY += kRowH;
                 }
                 panelNumber(21, "Cell size (mm)", m_hcCell);
                 panelNumber(22, "Wall (mm)", m_hcWall);
@@ -4664,14 +4783,12 @@ void App::drawPropertiesBody(float x) {
                 m_panelY += 8;
             }
             auto check = [&](const char* name, bool& on) {
-                Rectangle row = {m_panelX, m_panelY, m_panelW, 22}, b = {m_panelX + m_panelW - 18, m_panelY + 3, 16, 16};
+                Rectangle row = {m_panelX, m_panelY, m_panelW, 22}, b = {m_panelX + m_panelW - 16, m_panelY + 3, 16, 16};
                 bool hover = CheckCollisionPointRec(GetMousePosition(), row);
                 uiDrawText(name, (int)m_panelX, (int)m_panelY + 3, 16, hover ? kText : kSubtle);
-                DrawRectangleRec(b, on ? col::accent : col::field);
-                DrawRectangleLinesEx(b, 1.0f, on || hover ? col::accent : col::border);
-                if (on) { DrawLineEx({b.x + 3, b.y + 8}, {b.x + 7, b.y + 12}, 2, col::onAccent); DrawLineEx({b.x + 7, b.y + 12}, {b.x + 13, b.y + 4}, 2, col::onAccent); }
+                tickBox(b, on, hover);
                 if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { on = !on; m_mouseUsed = true; saveSettings(); }
-                m_panelY += 24;
+                m_panelY += 23;
             };
             if (m_tool == SketchTool::Select || sketchDraws()) check("Draw construction lines  (X)", m_newConstruction);
             check("Grid", m_showGrid);
@@ -4921,8 +5038,7 @@ void App::drawPropertiesBody(float x) {
         Feature* f = m_doc.find(m_selectedFeature);
         if (!f && m_bodyPanel) {
             int id = m_selectedBody;
-            std::string title = m_doc.bodyName(id);
-            beginPanel(x, kToolbarH, kPanelW, title.c_str());
+            beginPanel(x, kToolbarH, kPanelW, "Body", m_doc.bodyName(id));
             std::string name = m_doc.bodyNames.count(id) ? m_doc.bodyNames[id] : "";
             if (panelTextField(98, "Name", name)) m_doc.bodyNames[id] = name;
             bool off = m_hiddenBodies.count(id) > 0;
@@ -4941,7 +5057,7 @@ void App::drawPropertiesBody(float x) {
         }
         if (!f) break;
         m_bodyPanel = false;
-        beginPanel(x, kToolbarH, kPanelW, f->name.c_str());
+        beginPanel(x, kToolbarH, kPanelW, stepTypeName(*f), f->name);
         int idx = m_doc.indexOf(f->id);
         if (f->type == FeatureType::Sketch) {
             std::string t = "Sketch on " + sketchOn(*f) + ", " + std::to_string(f->shapes.size()) + " shape(s)";
@@ -5050,8 +5166,7 @@ void App::drawStatus() {
     std::string hint;
     switch (m_mode) {
     case Mode::Model:
-        hint = "K sketch  E extrude  F fillet  Q press pull  M move  I measure  V hide/show  S search  F6 fit  0-3 views  F1 all keys  |  Right drag orbit, middle drag pan, wheel zoom";
-        break;
+        break;  // the keys, below
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
     case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
@@ -5173,32 +5288,44 @@ void App::drawStatus() {
     if (m_renderWs) {
         hint = renderHint();
     }
-    text(hint, 12, (float)h - kStatusBarH + 5, 12, col::subtle);
-
     // Right side: read-outs in fixed cells, like an engineering status bar
-    {
-        std::vector<std::string> cells;
-        if (m_mode == Mode::Sketch && m_mouseOnPlane) {
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "X %8.2f", m_mouse2D.x); cells.push_back(buf);
-            std::snprintf(buf, sizeof(buf), "Y %8.2f", m_mouse2D.y); cells.push_back(buf);
-        }
-        if (!m_build.empty) {
-            Vector3 size = Vector3Subtract(m_build.boundsMax, m_build.boundsMin);
-            cells.push_back(fmt(size.x) + " x " + fmt(size.z) + " x " + fmt(size.y));
-        }
-        cells.push_back(m_build.empty ? "No body" : std::to_string(m_build.tris.size()) + " tri");
-        cells.push_back("mm");
-        float cx = (float)w - 4;
-        for (int i = (int)cells.size() - 1; i >= 0; i--) {
-            float cw = std::max(54.0f, textWidth(cells[i], 12) + 16);
-            cx -= cw;
-            Rectangle cr = {cx, (float)h - kStatusBarH + 3, cw - 2, (float)kStatusBarH - 6};
-            DrawRectangleRec(cr, col::panel);
-            bevel(cr, true);
-            text(cells[i], cr.x + 8, cr.y + 3, 12, col::text);
-        }
+    const float ty = (float)h - kStatusBarH + 5;
+    std::vector<std::pair<std::string, float>> cells;  // text, least width
+    if (m_mode == Mode::Sketch && m_mouseOnPlane && !m_drawingWs && !m_renderWs) {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "X  %.2f", m_mouse2D.x); cells.push_back({buf, 74});
+        std::snprintf(buf, sizeof(buf), "Y  %.2f", m_mouse2D.y); cells.push_back({buf, 74});
     }
+    if (!m_build.empty) {
+        Vector3 size = Vector3Subtract(m_build.boundsMax, m_build.boundsMin);
+        cells.push_back({fmt(size.x) + " x " + fmt(size.z) + " x " + fmt(size.y), 0});
+    }
+    cells.push_back({m_build.empty ? "No body" : std::to_string(m_build.tris.size()) + " tri", 62});
+    cells.push_back({"mm", 0});
+    float cx = (float)w - 4;
+    for (int i = (int)cells.size() - 1; i >= 0; i--) {
+        const float cw = std::max(cells[i].second, std::round(textWidth(cells[i].first, 12)) + 18);
+        cx -= cw;
+        Rectangle cr = {cx, (float)h - kStatusBarH + 3, cw - 3, (float)kStatusBarH - 6};
+        DrawRectangleRec(cr, col::panel);
+        DrawRectangleLinesEx(cr, 1.0f, col::border);
+        text(cells[i].first, std::round(cr.x + (cr.width - textWidth(cells[i].first, 12)) / 2), cr.y + 3, 12, col::text);
+    }
+
+    // Left side: what to do now, or the most used keys
+    const float room = cx - 12;
+    if (hint.empty()) {
+        static const char* keys[][2] = {{"K", "sketch"}, {"E", "extrude"}, {"F", "fillet"}, {"Q", "press pull"}, {"M", "move"}, {"I", "measure"}, {"V", "hide/show"},
+            {"S", "search"}, {"F6", "fit"}, {"0-3", "views"}, {"F1", "all keys"}, {"Right drag", "orbit"}, {"Middle drag", "pan"}, {"Wheel", "zoom"}};
+        float x = 12;
+        for (const auto& [key, what] : keys) {
+            const float kw = textWidth(key, 12, Weight::Bold), ww = textWidth(what, 12);
+            if (x + kw + 5 + ww > room) break;
+            text(key, x, ty, 12, col::text, Weight::Bold);
+            text(what, x + kw + 5, ty, 12, col::subtle);
+            x += kw + 5 + ww + 16;
+        }
+    } else text(fit(hint, room - 12, 12), 12, ty, 12, col::subtle);
 
     drawMessage();
 }
