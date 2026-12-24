@@ -63,6 +63,14 @@ void App::checkPicks() {
     dropPicks();
 }
 
+// The body under the mouse, or the one whose outline is only just missed: its outer edges are as easy to hit as the others.
+int App::bodyHere() {
+    const int body = pickBody();
+    if (body >= 0 || !facesReady()) return body;
+    const int edge = edgeUnderMouse(6);
+    return edge >= 0 && Vector3Length(m_edgeBuild.edgeNormals[edge].first) > 0.5f ? m_edgeBuild.edgeBody[edge] : -1;
+}
+
 void App::updateOver() {
     m_overFace = m_overEdge = m_overSketch = m_overArea = -1;
     const bool faces = m_hoverBody >= 0 && facesReady();
@@ -373,14 +381,17 @@ bool App::typeText(int id, std::string& buf, float textX, float size, bool any) 
     if (IsKeyPressed(KEY_HOME)) { at = 0; m_fieldFresh = false; }
     if (IsKeyPressed(KEY_END)) { at = buf.size(); m_fieldFresh = false; }
     if (textX >= 0) {  // clicked in the box while it was open already: the cursor goes there
+        const bool twice = m_boxClickOf == id && GetTime() - m_boxClickTime < 0.4;
         at = 0;
         float best = 1e30f;
         for (size_t k = 0; k <= buf.size(); k++) {
             if (inside(k)) continue;
             if (const float d = std::fabs(textWidth(buf.substr(0, k), size) - textX); d < best) { best = d; at = k; }
         }
-        m_fieldFresh = false;
+        m_fieldFresh = twice && !buf.empty();
+        if (twice) at = buf.size();
     }
+    if (textX >= 0) { m_boxClickOf = id; m_boxClickTime = GetTime(); }
     m_caretBack = (int)(buf.size() - at);
     return buf != was;
 }

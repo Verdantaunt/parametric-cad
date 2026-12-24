@@ -858,6 +858,8 @@ std::string Document::newName(FeatureType t) const {
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
+    // (after a step was deleted the next number can belong to a later one)
+    while (std::any_of(features.begin(), features.end(), [&](const Feature& f) { return f.name == base + std::to_string(n); })) n++;
     return std::string(base) + std::to_string(n);
 }
 
@@ -1326,15 +1328,27 @@ int ownSketch(const Document& doc, const Feature& f) {
     return sk->id;
 }
 
+int ownPlane(const Document& doc, int sketchId) {
+    const Feature* sk = doc.find(sketchId);
+    if (!sk || sk->planeName != kRoundPlane) return -1;
+    const Feature* plane = doc.find(sk->conId);
+    if (!plane || plane->type != FeatureType::Construct || plane->conKind != ConKind::TangentPlane || !plane->hidden) return -1;
+    for (const Feature& o : doc.features)
+        if (o.id != sketchId && o.id != plane->id && builtFrom(o, *plane)) return -1;
+    return plane->id;
+}
+
 void deleteStep(Document& doc, int id) {
     const int idx = doc.indexOf(id);
     if (idx < 0) return;
     const bool isSketch = doc.features[idx].type == FeatureType::Sketch;
     const int own = ownSketch(doc, doc.features[idx]), from = isSketch ? -1 : doc.features[idx].sketchId;
+    const int plane = ownPlane(doc, isSketch ? id : own);
     doc.features.erase(doc.features.begin() + idx);
     // the sketch it was made from shows again when nothing else uses it: otherwise there is nothing left to see
     if (Feature* sk = doc.find(from); sk && from != own && std::none_of(doc.features.begin(), doc.features.end(), [&](const Feature& o) { return o.sketchId == from || o.sketchId2 == from; })) sk->hidden = false;
-    if (int at = doc.indexOf(own); own >= 0 && at >= 0) doc.features.erase(doc.features.begin() + at);
+    for (int gone : {own, plane})
+        if (int at = doc.indexOf(gone); gone >= 0 && at >= 0) doc.features.erase(doc.features.begin() + at);
     if (!isSketch) return;
     // Features built from this sketch can't exist without it.
     for (size_t i = 0; i < doc.features.size();)

@@ -20,6 +20,7 @@ const Color kAxis[3] = {{240, 82, 60, 255}, {104, 208, 74, 255}, {66, 140, 255, 
 
 enum Field {
     HoleDia = 2260, HoleDepth, HoleD2, HoleDepth2, HoleTip, HoleSink, HoleOff1, HoleOff2, HolePitch, HoleRoom,
+    HoleAround = 2290, HoleAlong,      // in a round face: which way round it, and how far from the middle of its length
     SizeA = 2270, SizeB, SizeC, SizeAngle,  // length, width, height; or diameter, wall, height
     MoveX = 2280, MoveY, MoveZ, TurnX, TurnY, TurnZ
 };
@@ -132,6 +133,14 @@ float* App::toolNumber(int field) {
     case HoleTip: return &f->holeTip;
     case HoleSink: return &f->holeSink;
     case HoleOff1: case HoleOff2: return &holeOff(*f, m_holeActive, field - HoleOff1);
+    case HoleAround: case HoleAlong: {
+        Feature* plane = m_doc.find(ownPlane(m_doc, f->sketchId));
+        Feature* sk = plane ? m_doc.find(f->sketchId) : nullptr;
+        if (!sk) return nullptr;
+        if (field == HoleAround) return &plane->angle;
+        for (Shape& s : sk->shapes) if (s.id == f->shapeId) return &s.pos.x;
+        return nullptr;
+    }
     case HolePitch: return &f->pitch;
     case HoleRoom: return &f->clearance;
     case MoveX: case MoveY: case MoveZ: return &part(f->move, field - MoveX);
@@ -198,7 +207,7 @@ void App::focusTool(int field) {
 // Why OK is grey
 const char* App::toolUnfinished(const Feature& f) const {
     if (f.type == FeatureType::Hole) {
-        if (f.sketchId < 0) return m_holeCircle ? "Click a circle in a sketch first." : "Click a flat face of the part first.";
+        if (f.sketchId < 0) return m_holeCircle ? "Click a circle in a sketch first." : "Click a face of the part first.";
         if (f.holePlaced && f.holeDia <= 0) return "The diameter must be more than 0.";
         return !f.holeThrough && std::fabs(f.distance) < 1e-4f ? "The depth can't be 0." : "";
     }
@@ -237,6 +246,7 @@ std::string App::toolHint() const {
 void App::startHole() {
     if (m_build.empty) { message("Make a solid first, then drill it"); return; }
     const PartPick* face = flatPick();
+    if (!face && pickOwner() && m_picks[0].radius > 0) face = &m_picks[0];  // a round one is fine too
     const PartPick there = face ? *face : PartPick{};
     const Vector3  way = face ? m_edgeBuild.tris[face->tri].normal : Vector3{};
     enterModel();
@@ -261,7 +271,7 @@ void App::startHole() {
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     m_focusField      = -1;
-    if (there.tri >= 0)  // a flat face is picked: where it was clicked
+    if (there.tri >= 0)  // a face is picked: where it was clicked
         if (const TriangleHit hit = hitPart(m_edgeBuild, {Vector3Add(there.at, Vector3Scale(way, 0.05f)), Vector3Negate(way)}, seenOnly())) holeOnFace(hit.tri, hit.point);
 }
 
@@ -292,9 +302,12 @@ void App::dropHoleSketch(Feature& f) {
     f.holeRound.clear();
     m_holeActive = 0;
     if (own < 0) return;
-    const int at = m_doc.indexOf(own);
-    m_doc.features.erase(m_doc.features.begin() + at);  // (f is somewhere else now)
-    if (m_rollback > at) m_rollback--;
+    for (int gone : {ownPlane(m_doc, own), own}) {
+        const int at = m_doc.indexOf(gone);
+        if (at < 0) continue;
+        m_doc.features.erase(m_doc.features.begin() + at);  // (f is somewhere else now)
+        if (m_rollback > at) m_rollback--;
+    }
     (void)id;
 }
 
@@ -302,8 +315,13 @@ void App::holeOnFace(int tri, Vector3 point) {
     const Vector3 n = Vector3Normalize(m_edgeBuild.tris[tri].normal);
     const int body = bodyOfTri(m_edgeBuild, tri);
     Feature* f = m_doc.find(m_featureId);
-    if (con::Round r; conRound(tri, r)) { message("A hole needs a flat face"); return; }
-    if (Vector3 at, dir; f->holePlaced) {  // on the face it is on already: just another place on it
+    con::Round round;
+    const bool curved = conRound(tri, round);
+    if (curved && Vector3DotProduct(n, Vector3Subtract(point, Vector3Add(round.centre, Vector3Scale(round.dir, Vector3DotProduct(Vector3Subtract(point, round.centre), round.dir))))) < 0) {
+        message("A hole can't start on the inside of another one: click the outside");
+        return;
+    }
+    if (Vector3 at, dir; f->holePlaced && !curved && ownPlane(m_doc, f->sketchId) < 0) {  // on the face it is on already: just another place on it
         SketchPlane p;
         if (holeSpot(*f, at, dir, p) && Vector3DotProduct(p.n, n) > 0.9999f && std::fabs(Vector3DotProduct(Vector3Subtract(point, at), n)) < 1e-2f && (f->body == 0 || f->body == body)) {
             if (m_holeMany) addHole(p.to2D(point)); else holeTo(p.to2D(point));
@@ -312,7 +330,21 @@ void App::holeOnFace(int tri, Vector3 point) {
         if (!f->holeMore.empty()) { message("These holes all sit on one face. Press OK, then make a new hole for this one"); return; }
     }
     if (f->sketchId >= 0) { dropHoleSketch(*f); f = m_doc.find(m_featureId); }
-    const int at = m_doc.indexOf(f->id);
+    int at = m_doc.indexOf(f->id);
+    Feature lean;  // round: a hidden plane against it, for the sketch to lie on
+    if (curved) {
+        lean.id      = m_doc.nextId++;
+        lean.type    = FeatureType::Construct;
+        lean.conKind = ConKind::TangentPlane;
+        lean.name    = m_doc.newName(lean.conKind);
+        lean.hidden  = true;
+        lean.angle   = std::round(con::tangentAngle(round, point) / 15) * 15 + 0.0f;
+        ConRef ref;
+        ref.kind = ConRef::Round;
+        ref.body = body;
+        lean.conRefs = {ref};
+        lean.edges   = {{point, point, n, {0, 0, 0}, false}};
+    }
     int cap = 1, owner = tri < (int)m_edgeBuild.triFeature.size() ? m_edgeBuild.triFeature[tri] : -1;
     int on = findCapFace(m_doc, point, n, cap, owner);
     if (m_doc.indexOf(on) >= at) on = -1;
@@ -326,11 +358,20 @@ void App::holeOnFace(int tri, Vector3 point) {
     sk.attachFeature = on;
     sk.attachCap     = cap;
     sk.edges         = {{point, point, n, {0, 0, 0}, false}};
+    if (curved) {
+        const Vector3 axis = con::steady(round.dir), out = Vector3Normalize(Vector3Subtract(point, Vector3Add(round.centre, Vector3Scale(round.dir, Vector3DotProduct(Vector3Subtract(point, round.centre), round.dir)))));
+        sk.plane         = con::againstRound(Vector3Add(round.centre, Vector3Scale(out, round.radius)), out, axis);
+        sk.planeName     = kRoundPlane;
+        sk.conId         = lean.id;
+        sk.attachFeature = -1;
+        sk.edges.clear();
+    }
     Shape c;
     c.id       = sk.nextShapeId++;
     c.type     = ShapeType::Circle;
     c.pos      = sk.plane.to2D(point);
     c.pos      = {std::round(c.pos.x * 2) / 2, std::round(c.pos.y * 2) / 2};
+    if (curved) c.pos.y = 0;  // straight at the axis
     if (f->holeDia <= 0) f->holeDia = 6;
     c.diameter = f->holeDia;
     sk.shapes  = {c};
@@ -339,6 +380,10 @@ void App::holeOnFace(int tri, Vector3 point) {
     f->holePlaced = true;
     f->holeFlip   = false;
     if (f->body != 0 || m_featureIsNew) f->body = body;
+    if (curved) {
+        m_doc.features.insert(m_doc.features.begin() + at++, lean);
+        if (m_rollback >= 0) m_rollback++;
+    }
     m_doc.features.insert(m_doc.features.begin() + at, sk);
     if (m_rollback >= 0) m_rollback++;
     m_holeCircle = false;
@@ -385,7 +430,7 @@ void App::holeTo(Vector2 to) {
     Feature* sk = f ? m_doc.find(f->sketchId) : nullptr;
     if (!sk || !f->holePlaced) return;
     f->holeRound.erase(holeShape(*f, m_holeActive));  // (it leaves the middle it was in)
-    to = {stepped(to.x), stepped(to.y)};
+    to = {stepped(to.x), ownPlane(m_doc, sk->id) >= 0 ? 0 : stepped(to.y)};  // (in a round face it keeps pointing at the axis)
     auto now = m_build.foundEdges.find(f->id);
     for (size_t k = 0; k < f->edges.size() && k < 2; k++) {
         Vector2 on, in;
@@ -762,7 +807,7 @@ void App::toolHover() {
     }
     Vector3 at, dir;
     SketchPlane p;
-    if (f->holePlaced && holeSpot(*f, at, dir, p)) roundUnderMouse(p, hit);
+    if (f->holePlaced && ownPlane(m_doc, f->sketchId) < 0 && holeSpot(*f, at, dir, p)) roundUnderMouse(p, hit);
     if (con::Round r; m_holeRound < 0 && hit && !conRound(hit.tri, r)) roundUnderMouse(planeFromFace(hit.point, m_edgeBuild.tris[hit.tri].normal), hit);
     if (m_holeRound >= 0) {
         if (con::Round r; hit && !conRound(hit.tri, r) && Vector3DotProduct(m_edgeBuild.tris[hit.tri].normal, m_holeRoundsOn.n) > 0.9999f &&
@@ -782,8 +827,7 @@ void App::toolHover() {
         }
         if (m_hoverEdge >= 0) return;
     }
-    if (con::Round r; hit && !conRound(hit.tri, r)) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
-    m_holeOnCurve = hit && m_hoverFace < 0;
+    if (hit) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
 }
 
 void App::toolClick() {
@@ -795,7 +839,6 @@ void App::toolClick() {
         else if (m_holeRound >= 0) holeOnRound();
         else if (m_hoverEdge >= 0) holeEdgePick(m_hoverEdge);
         else if (m_hoverFace >= 0) holeOnFace(m_hoverFace, m_hoverFacePoint);
-        else if (m_holeOnCurve) message("A hole needs a flat face");
         break;
     case ToolKind::Shape: {
         if (m_toolSlot != 0 || m_hoverPlane < 0) break;
@@ -1614,7 +1657,12 @@ bool App::drawHoleDialog(Feature* f) {
                 return false;
             }
         }
-        for (int k = 0; k < 2 && f->sketchId >= 0 && !centred; k++) {
+        const bool curved = ownPlane(m_doc, f->sketchId) >= 0;
+        if (curved) {
+            toolField(HoleAround, "Angle round it");
+            toolField(HoleAlong, "From the middle");
+        }
+        for (int k = 0; k < 2 && f->sketchId >= 0 && !centred && !curved; k++) {
             const bool has = k < (int)f->edges.size();
             bool gone = false;
             if (has && lost != m_build.lostEdges.end()) for (const EdgeRef& e : lost->second) gone = gone || Vector3Distance(e.a, f->edges[k].a) < 1e-4f;

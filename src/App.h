@@ -251,6 +251,7 @@ private:
     float typed(int field, bool& has) const;
     void  message(const std::string& text);
     void  lookAt(const SketchPlane& plane);
+    bool allInView() const;  // the whole part is on the screen
     void  fitView();
     bool  pickPart(Vector3& point, Vector3& normal, float& distance, int* tri = nullptr) const;  // tri: which triangle of m_build
     bool  pickProfileUnderMouse(int& sketchId, int& shapeId) const;
@@ -322,6 +323,7 @@ private:
     void polylineConstraints(Shape& s);
     void    startEdgeFillet(bool chamfer);
     bool    editingMirror() const;
+    bool    isRoundEdge(int seg) const;  // this edge of m_edgeBuild is a circle, or a part of one
     int     edgeOfRound(int tri);    // a round edge of this round face of m_edgeBuild, -1 = it isn't round
     bool    editingPattern() const;  // in a line or a circle: an edge says which way
     int     edgeUnderMouse(float reach = 9) const;  // of m_edgeBuild, -1 = none
@@ -503,7 +505,6 @@ private:
     std::vector<PartEdge> m_holeRounds;   // the circles and arcs in the plane of the face, to put a hole in the middle of
     SketchPlane    m_holeRoundsOn;
     int            m_holeRoundsBuild = -1, m_holeRound = -1;  // m_holeRound: the one under the mouse
-    bool           m_holeOnCurve = false;  // the mouse is on a face that isn't flat
     void           roundUnderMouse(const SketchPlane& p, const TriangleHit& hit);
     size_t         m_holeRoundsFlat = 0;  // from this one on they lie below the face
     void           roundsBelow(const SketchPlane& p);
@@ -696,6 +697,7 @@ private:
     int                  m_cornerShape = -1, m_cornerVertex = -1;
     int                  m_cornerShape2 = -1, m_cornerVertex2 = -1;  // a corner where two separate lines meet  // sketch Fillet: corner under the mouse
     float                m_cornerRadius = 3.0f;
+    std::pair<int, int> m_cornerRule = {-1, 0};  // sketch id and rule of the last corner that was rounded
     int                  m_cornerChamfer = 0;  // sketch Fillet tool: 1 = cut the corner straight instead of rounding
     std::set<int>        m_mirrorShapes;             // sketch Mirror: the shapes to copy
     bool                 m_mirrorHover = false;      // ...and the line under the mouse
@@ -1101,6 +1103,7 @@ private:
     bool     facesReady();
     void     dropPicks();
     void     checkPicks();
+    int  bodyHere();   // pickBody, a few pixels wider
     void     updateOver();
     bool     pickUnderMouse(PartPick& p);
     bool     pickedAlready(const PartPick& p) const;
@@ -1128,6 +1131,9 @@ private:
     bool     m_escape = false;                // Cancel was picked in the right-click menu
     double   m_middleTime = -1;               // the last click of the wheel: two are Fit
     Vector2  m_middleAt{};
+    double   m_boxClickTime = -1;            // the last click in a number or text box: two quick ones select all of it
+    int      m_boxClickOf = -1;
+    int      m_justAdded = -1;               // the step that was added since the last rebuild
     int      m_caretBack = 0, m_caretOf = -1; // the cursor in the box being typed in: how many letters from the end, and which box
     bool     typeText(int id, std::string& buf, float textX, float size, bool any);  // any: other letters than a-z too
     float    caretX(const std::string& buf, float size) const;

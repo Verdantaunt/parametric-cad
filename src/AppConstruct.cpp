@@ -243,6 +243,14 @@ bool App::conRound(int tri, con::Round& out) {
     return con::roundAt(b.tris, b.next, tri - (int)b.first, out);
 }
 
+bool App::isRoundEdge(int seg) const {
+    if (seg < 0 || seg >= (int)m_edgeBuild.edges.size()) return false;
+    std::vector<std::pair<Vector3, Vector3>> pieces;
+    for (const EdgeRef& e : edgePick(seg)) pieces.push_back({e.a, e.b});
+    con::Circle c;
+    return con::circleOf(pieces, m_edgeBuild.edges[seg], c);
+}
+
 int App::edgeOfRound(int tri) {
     con::Round r;
     if (!conRound(tri, r)) return -1;

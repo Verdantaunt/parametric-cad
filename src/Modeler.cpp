@@ -2914,6 +2914,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (!noCon.empty()) { warn(i, noCon + ". The sketch stays where it was"); return; }
                     Feature& sk = doc.features[i];
                     SketchPlane p = sk.con;
+                    if (f.planeName == kRoundPlane) p = con::againstRound(r.construct[f.conId].centre, p.n, r.construct[f.conId].around);
                     tiltPlane(p, sk.planeTilt);
                     p.origin = Vector3Add(p.origin, Vector3Scale(p.n, sk.planeOffset));
                     float off = Vector3Distance(p.origin, sk.plane.origin) + 100 * (Vector3Distance(p.u, sk.plane.u) + Vector3Distance(p.n, sk.plane.n));

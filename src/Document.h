@@ -754,6 +754,9 @@ Vector3 turnedBy(Vector3 v, Vector3 turn);
 Vector3 turnMore(Vector3 turn, int axis, float deg);
 // Which sketch goes with this feature when it is deleted: made for it, hidden, and nothing else uses it (-1 = none).
 int ownSketch(const Document& doc, const Feature& f);
+// A hole in a round face: its sketch lies on a hidden tangent plane that was made with it. That plane goes with the sketch (-1 = none).
+constexpr const char* kRoundPlane = "Round face";
+int ownPlane(const Document& doc, int sketchId);
 // Take a step out of the timeline, with what can't be without it: its own sketch, or what was made from a sketch.
 void deleteStep(Document& doc, int id);
 // Is the later step made from the earlier one (its sketch, a face or edge it makes, a plane, the step it copies)?

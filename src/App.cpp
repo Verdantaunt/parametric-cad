@@ -842,6 +842,15 @@ void App::lookAt(const SketchPlane& p) {
     m_orbit.setView(p.origin, yaw, pitch, m_orbit.distance());
 }
 
+bool App::allInView() const {
+    for (int k = 0; k < 8; k++) {
+        const Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
+        const Vector2 p = ui::toScreen({k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z}, m_orbit.camera());
+        if (p.x < 0 || p.x > ui::screenW() || p.y < kToolbarH || p.y > ui::screenH() - kStatusH) return false;
+    }
+    return true;
+}
+
 void App::fitView() {
     Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
     if (m_build.empty) { lo = {-50, 0, -50}; hi = {50, 0, 50}; }
@@ -1134,6 +1143,7 @@ void App::keepSolid() {
 }
 
 void App::addFeature(const Feature& f) {
+    m_justAdded = f.id;
     if (m_rollback >= 0 && m_rollback < (int)m_doc.features.size()) {
         m_doc.features.insert(m_doc.features.begin() + m_rollback, f);
         m_rollback++;
@@ -1964,12 +1974,13 @@ void App::startCopy(FeatureType type) {
 // Tells about each step that got a problem, once. Not while a number is being typed: the 9 of 90 can lose what 90 has. And not
 // about the step whose dialog is open: that says so itself.
 void App::tellLost() {
+    const int justAdded = std::exchange(m_justAdded, -1);  // its dialog is about to open: it can't be whole before anything is picked
     m_lostWaits = m_focusField >= 0 && std::any_of(m_build.errors.begin(), m_build.errors.end(), [](const std::string& e) { return !e.empty(); });
     if (m_lostWaits) return;
     const int open = m_mode == Mode::EditFeature ? m_featureId : m_mode == Mode::Sketch ? m_sketchId : -1;
     std::vector<size_t> fresh;
     for (size_t i = 0; i < m_build.errors.size() && i < m_doc.features.size(); i++)
-        if (const Feature& f = m_doc.features[i]; !m_build.errors[i].empty() && f.id != open && m_lostSeen.insert(f.id).second) fresh.push_back(i);
+        if (const Feature& f = m_doc.features[i]; !m_build.errors[i].empty() && f.id != open && f.id != justAdded && m_lostSeen.insert(f.id).second) fresh.push_back(i);
     if (fresh.empty()) return;
     const std::string first = m_doc.features[fresh[0]].name + ": " + m_build.errors[fresh[0]];
     if (fresh.size() == 1) { message(first); return; }
@@ -2033,6 +2044,8 @@ void App::createFeature(int sketchId, int shapeId) {
             f.sketchId = f.sketchId2 = sketchId;
             f.shapeId = f.shapeId2 = shapeId;
             f.pipeD = 8;
+            for (int n = 1;; n++)
+                if (f.name = "Pipe" + std::to_string(n); std::none_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& o) { return o.name == f.name; })) break;
             if (Feature* s = m_doc.find(sketchId)) s->hidden = true;
             m_newPipe = false;
         }
@@ -2135,6 +2148,14 @@ void App::focusMainField(const Feature& f) {
         std::snprintf(buf, sizeof(buf), "%g", shell ? f.wall : f.edgeSize);
         m_fieldBuf   = buf;
         if (auto it = f.exprs.find(shell ? "wall" : "edgeSize"); it != f.exprs.end()) m_fieldBuf = it->second;
+        m_fieldFresh = true;
+        m_focusFrame = m_frame;
+        return;
+    }
+    if (f.type == FeatureType::Sweep && f.pipeD > 0) {
+        m_focusField = 110;
+        m_fieldBuf   = fmt(f.pipeD);
+        if (auto it = f.exprs.find("pipeD"); it != f.exprs.end()) m_fieldBuf = it->second;
         m_fieldFresh = true;
         m_focusFrame = m_frame;
         return;
@@ -2788,7 +2809,10 @@ void App::finishFeature(bool keep) {
     updateTitle();
     int id = m_featureId;
     bool wasShell = editingFaces();
+    const bool first = keep && !nothing && m_featureIsNew && !m_build.empty &&
+                       std::count_if(m_doc.features.begin(), m_doc.features.end(), [](const Feature& f) { return f.type != FeatureType::Sketch && f.type != FeatureType::Construct; }) == 1;
     enterModel();
+    if (first && !allInView()) fitView();  // the first solid is taller than the view was made for
     m_selectedFeature = m_doc.find(id) ? id : -1;
     if (keep && wasShell) rebuild();  // the shell was a rough preview while editing; build it properly
 }
@@ -3700,6 +3724,9 @@ void App::sketchCommit(bool fromEnter) {
             if (o.id == m_cornerShape2) s2 = &o;
         }
         if (!s || m_cornerVertex < 0) { message("Click a corner of a line shape"); return; }
+        if (m_cornerRule.first == sk->id && m_cornerRule.second < (int)sk->rules.size() && sk->rules[m_cornerRule.second].type == RuleType::Radius)
+            m_cornerRadius = sk->rules[m_cornerRule.second].value;  // the next corner gets the size that was typed for the last one
+        m_cornerRule = {-1, 0};
         Shape test = *s;
         int vertex = m_cornerVertex;
         if (s2) {  // two separate lines meeting: join them into one, then round the corner
@@ -3739,9 +3766,15 @@ void App::sketchCommit(bool fromEnter) {
             size.value = std::max(0.01f, m_cornerRadius);
             for (const SketchRule& r : {in, out, size}) addSketchRule(*sk, r);
         }
+        int typed = -1;
+        if (m_cornerChamfer != 1)
+            for (int k = 0; k < (int)sk->rules.size(); k++)
+                if (sk->rules[k].type == RuleType::Radius && !sk->rules[k].refs.empty() && sk->rules[k].refs[0].shape == m_cornerShape && sk->rules[k].refs[0].index == vertex) typed = k;
+        if (typed >= 0) m_cornerRule = {sk->id, typed};
         m_cornerShape = m_cornerVertex = m_cornerShape2 = m_cornerVertex2 = -1;
         m_dirty = true;
         rebuild();
+        if (typed >= 0) focusRule(typed);  // the radius can be typed right away
         return;
     }
     case SketchTool::Text: {
@@ -4192,7 +4225,7 @@ void App::updateHover() {
         Vector2 mm = GetMousePosition();
         if (mm.x != s_lastMouse.x || mm.y != s_lastMouse.y || s_lastBuild != m_buildCount || m_studyOpen || m_motionPlaying ||
             IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || GetMouseWheelMove() != 0) {
-            m_hoverBody = pickBody();
+            m_hoverBody = bodyHere();
             updateOver();
             s_lastMouse = mm;
             s_lastBuild = m_buildCount;
@@ -4490,6 +4523,7 @@ void App::handleViewportClick() {
                 f->edges    = {edgePick(m_hoverEdge).size() > 1 ? EdgeRef{a, b, n1, n2, !m_edgeBuild.edgeConvex[m_hoverEdge]} : edgeChain(m_hoverEdge)};
                 f->mirrorAt = 2;
                 f->conId    = -1;
+                if (isRoundEdge(m_hoverEdge)) f->circular = true;  // something round: go around it
                 m_dirty     = true;
                 rebuild();
                 focusMainField(*f);
@@ -5076,7 +5110,7 @@ void App::frame() {
             if (!m_rightMoved && !m_drawingWs) {
                 if (m_mode == Mode::Model) {
                     // right-clicking a body picks it first (unless it is already in the selection)
-                    int b = pickBody();
+                    int b = bodyHere();
                     bool onEdge = false;
                     updateOver();
                     if (m_overSketch >= 0 && !(m_selBodies.count(b) && m_picks.empty())) {  // a closed area of a sketch

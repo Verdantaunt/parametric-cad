@@ -638,7 +638,7 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::Mirror:     return "Mirror";
     case FeatureType::Loft:       return "Loft";
     case FeatureType::Hole:       return "Hole";
-    case FeatureType::Sweep:      return "Sweep";
+    case FeatureType::Sweep:      return f.pipeD > 0 ? "Pipe" : "Sweep";
     case FeatureType::EdgeFillet: return f.edgeChamfer ? "Chamfer" : "Fillet";
     case FeatureType::BodyShell:  return "Shell";
     case FeatureType::Move:       return "Move / Copy";
@@ -4043,8 +4043,12 @@ void App::drawPropertiesBody(float x) {
                 if (panelChoice("Type", {"Line", "Circle", "Path"}, kind)) {
                     f->circular = kind == 1;
                     f->alongPath = kind == 2;
-                    if (f->mirrorAt == 2) { f->mirrorAt = 0; f->edges.clear(); }
-                    if (f->circular && f->conId < 0) {  // around the way the hole or the cut goes, to start with
+                    bool keeps = false;  // the edge goes on meaning something: a round one to go around
+                    if (f->mirrorAt == 2 && f->circular && !f->edges.empty())
+                        for (int k = 0; k < (int)m_edgeBuild.edges.size() && !keeps; k++)
+                            keeps = Vector3Distance(m_edgeBuild.edges[k].first, f->edges[0].a) < 1e-3f && Vector3Distance(m_edgeBuild.edges[k].second, f->edges[0].b) < 1e-3f && isRoundEdge(k);
+                    if (f->mirrorAt == 2 && !keeps) { f->mirrorAt = 0; f->edges.clear(); }
+                    if (f->circular && f->conId < 0 && !keeps) {  // around the way the hole or the cut goes, to start with
                         const Feature* src = m_doc.find(f->sourceId);
                         const Feature* sk = src ? m_doc.find(src->sketchId) : nullptr;
                         const Vector3 n = sk ? sk->plane.n : Vector3{0, 1, 0};
@@ -4357,9 +4361,10 @@ void App::drawPropertiesBody(float x) {
                 if (!f->loftMore.empty() && panelButton("Remove the last shape")) { f->loftMore.pop_back(); m_dirty = true; rebuild(); }
             }
             if (f->type == FeatureType::Sweep) {
-                panelNumber(105, "Twist (deg)", f->twist);
+                const bool pipe = f->pipeD > 0;  // (a round one looks the same however it is turned)
+                if (!pipe) panelNumber(105, "Twist (deg)", f->twist);
                 panelNumber(106, "End size (%)", f->endScale);
-                panelText("Twist turns the shape along the path; end size shrinks or grows it towards the end.", kSubtle);
+                panelText(pipe ? "End size shrinks or grows it towards the end." : "Twist turns the shape along the path; end size shrinks or grows it towards the end.", kSubtle);
             }
         } else if (f->type == FeatureType::Rib) {
             panelNumber(1, "Thickness (mm)", f->distance);
@@ -5209,7 +5214,7 @@ void App::drawStatus() {
     case Mode::Model:
         break;  // the keys, below
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
-    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
+    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
@@ -5295,7 +5300,7 @@ void App::drawStatus() {
             hint = "Click the piece of a line, arc or circle to cut away (shown in red). It stops where other shapes cross it.";
             break;
         case SketchTool::Fillet:
-            hint = "Click a corner of a line shape to round it. Set the radius in the panel.";
+            hint = "Click a corner of a line shape to round it, then type the radius.";
             break;
         case SketchTool::Spline:
             hint = m_linePts.empty() ? "Click where the curve starts." : "Click more points. Click the first point to close the curve, Enter to stop.";
@@ -5599,6 +5604,15 @@ void App::draw() {
         rlEnableDepthTest();
     }
     const bool pulling = m_mode == Mode::PickProfile && m_hoverFace >= 0;  // extrude: a face instead of a sketch
+    if (const Feature* f = pickingEnd() ? m_doc.find(m_featureId) : nullptr; f && f->edges.empty())  // nothing is built yet: show what will be
+        if (const Feature* s = m_doc.find(f->sketchId)) {
+            rlDrawRenderBatchActive();
+            rlDisableDepthTest();
+            drawRegionFill(*s, f->shapeId, {40, 120, 235, 150});
+            for (int id : f->moreShapes) drawRegionFill(*s, id, {40, 120, 235, 150});
+            rlDrawRenderBatchActive();
+            rlEnableDepthTest();
+        }
     if (faceTool() || pickingEnd()) drawPickedFaces();
     else if (pickingFace() || pulling || editingMirror()) {
         // open faces in blue, the face under the mouse in orange (drawn on the part as it was before the shell)
