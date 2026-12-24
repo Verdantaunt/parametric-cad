@@ -14,6 +14,12 @@ Z points up in the whole program now, like in Fusion. Before, some tools called 
 - **Your old designs open exactly as they were.** Only the names change: what a Move called *Z distance* is now *Y distance* with the other sign, and
   formulas follow along. A new design can still be opened in an older version.
 
+Also:
+
+- **Lists in dialogs** work from the keyboard: arrow keys, `Home` and `End` move, `Enter` picks.
+- **`S` finds the sketch tools** when no sketch is open. Pick *Line* there, click a plane or a face, and draw.
+- **Drawings saved as DXF** have real circles and arcs. Before, a hole was a ring of short lines.
+
 ## Unreleased: built a mug, a pulley and a duct
 
 Four new parts and an assembly, made with real clicks from the first sketch to the exported drawing. Everything that broke or annoyed on the

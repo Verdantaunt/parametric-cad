@@ -580,6 +580,8 @@ private:
     // A row with the choice in a drop-down list. Returns the new choice.
     int  panelDrop(const char* label, const std::vector<std::string>& options, int value);
     std::string m_dropKey;              // the row whose list is open (menu 98, picks 8000 and up)
+    int         m_dropRow = 0;          // the marked line in it
+    bool dropKeys();
     std::string m_dropShut;             // ...or was closed by this click, so the same click doesn't open it again
     bool m_dialogBesideCube = false;    // a tall dialog goes up beside the view cube
     bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true, m_showConstruction = true;  // the sketch palette

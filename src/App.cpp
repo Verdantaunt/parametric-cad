@@ -4741,7 +4741,8 @@ void App::handleShortcuts() {
         else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) confirmModal();
         return;
     }
-    if (m_menuOpen >= 0 && (IsKeyPressed(KEY_ESCAPE) || (m_menuOpen == 98 && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))))) { m_menuOpen = -1; return; }  // only the list closes
+    if (m_menuOpen >= 0 && IsKeyPressed(KEY_ESCAPE)) { m_menuOpen = -1; return; }  // only the list closes
+    if (m_menuOpen == 98 && dropKeys()) return;
     if (control && alt) {  // Fusion's keys for showing and hiding the panels
         if (!fieldFocused && !m_cmdOpen && IsKeyPressed(KEY_P)) toggleDataPanel();
         if (!fieldFocused && !m_cmdOpen && IsKeyPressed(KEY_B) && !m_home) m_browserOpen = !m_browserOpen;

@@ -17,7 +17,7 @@
 | `A` | Colour |
 | `V` | Hide or show the selected. With nothing selected it shows all hidden bodies. |
 | `L` `R` `C` | New sketch, ready to draw a line, rectangle or circle |
-| `S` | Search for a tool |
+| `S` | Search for a tool, also the sketch tools |
 | `Shift+V` | Revolve |
 | `Shift+A` | Pattern |
 | `Shift+I` | Mirror |

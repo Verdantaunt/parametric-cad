@@ -2218,6 +2218,14 @@ int checkDrawing() {
          pdfText.find("/Helvetica") != std::string::npos, "PDF looks like a PDF");
     want(readFile(dxf, dxfText) && dxfText.find("HIDDEN") != std::string::npos && dxfText.find("%%c16") != std::string::npos &&
          dxfText.find("EOF") != std::string::npos, "DXF has hidden layer and diameters");
+    // round edges are real circles, at the right size: a hole must not come out as a hundred short lines
+    int rings = 0;
+    for (size_t at = 0; (at = dxfText.find("\nCIRCLE\n8\nVISIBLE\n", at)) != std::string::npos; at++) {
+        const size_t size = dxfText.find("\n40\n", at);
+        const float d = 2 * (float)std::atof(dxfText.c_str() + size + 4) / scene.l.viewScale(dwg::Top);
+        rings += std::fabs(d - 6) < 0.01f || std::fabs(d - 16) < 0.01f;
+    }
+    want(rings >= 2, "DXF has the holes as circles: " + std::to_string(rings));
     bool ok = bad.empty();
     std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing", ok ? "views, hidden lines, holes, layout, PDF, DXF" : bad[0].c_str());
     return ok ? 0 : 1;

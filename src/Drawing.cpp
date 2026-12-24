@@ -3422,13 +3422,39 @@ public:
     void layer(int l) override { m_layer = l; }
     bool hasImages() const override { return false; }  // R12 has none: a frame stands where a picture is
 
-    void polyline(const std::vector<Vector2>& pts, float, int style, Color) override {
+    void polyline(const std::vector<Vector2>& line, float, int style, Color) override {
         // the line type comes from the layer, so hidden / centre lines stay real dashed lines in CAD
         const char* lay = style == 1 ? "HIDDEN" : style == 2 ? "CENTER" : layerName();
-        for (size_t i = 0; i + 1 < pts.size(); i++) {
+        std::vector<Vector2> pts;
+        for (Vector2 p : line) pts.push_back({p.x, m_h - p.y});
+        const int n = (int)pts.size();
+        if (n > 5 && Vector2Distance(pts.front(), pts.back()) < 1e-3f) {  // closed: start after its longest piece, never inside a round corner
+            int from = 0;
+            for (int i = 1; i + 1 < n; i++) if (Vector2Distance(pts[i], pts[i + 1]) > Vector2Distance(pts[from], pts[from + 1]) * 1.001f) from = i;
+            pts.pop_back();
+            std::rotate(pts.begin(), pts.begin() + (from + 1) % (n - 1), pts.end());
+            pts.push_back(pts.front());
+        }
+        for (int i = 0; i + 1 < n;) {
+            Vector2 c{};
+            float r = 0, sweep = 0;
+            const int end = roundUntil(pts, i, c, r, sweep);
+            if (end > i) {
+                const bool whole = std::fabs(sweep) > 2 * PI - 0.01f;
+                g(0, whole ? "CIRCLE" : "ARC"); g(8, lay);
+                g(10, c.x); g(20, c.y); g(30, 0.0f); g(40, r);
+                if (!whole) {  // counterclockwise, in degrees
+                    auto angle = [&](Vector2 p) { const float a = std::atan2(p.y - c.y, p.x - c.x) * RAD2DEG; return a < 0 ? a + 360 : a; };
+                    g(50, angle(pts[sweep > 0 ? i : end]));
+                    g(51, angle(pts[sweep > 0 ? end : i]));
+                }
+                i = end;
+                continue;
+            }
             g(0, "LINE"); g(8, lay);
-            g(10, pts[i].x); g(20, m_h - pts[i].y); g(30, 0.0f);
-            g(11, pts[i + 1].x); g(21, m_h - pts[i + 1].y); g(31, 0.0f);
+            g(10, pts[i].x); g(20, pts[i].y); g(30, 0.0f);
+            g(11, pts[i + 1].x); g(21, pts[i + 1].y); g(31, 0.0f);
+            i++;
         }
     }
     void fill(const std::vector<Vector2>& pts, Color) override {
@@ -3467,6 +3493,35 @@ public:
 private:
     float m_h;
     int   m_layer = 0;
+    // Round edges come as many short lines. How far the ones from i on lie on one circle (i = they don't), with small
+    // even steps: a drawn polygon must stay a polygon.
+    static int roundUntil(const std::vector<Vector2>& pts, int i, Vector2& c, float& r, float& sweep) {
+        const int n = (int)pts.size();
+        if (i + 5 >= n || !circleThrough(pts[i], pts[i + 2], pts[i + 4], c, r) || r > 5000) return i;
+        const float step = Vector2Distance(pts[i + 1], pts[i + 2]), tol = 0.003f + r * 5e-4f;
+        int end = i;
+        sweep = 0;
+        for (int k = i; k + 1 < n && std::fabs(sweep) < 2 * PI - 0.01f; k++) {
+            if (std::fabs(Vector2Distance(pts[k], c) - r) > tol || std::fabs(Vector2Distance(pts[k + 1], c) - r) > tol) break;
+            if (Vector2Distance(pts[k], pts[k + 1]) > step * 1.6f) break;
+            const Vector2 a = Vector2Subtract(pts[k], c), b = Vector2Subtract(pts[k + 1], c);
+            const float turn = std::atan2(a.x * b.y - a.y * b.x, Vector2DotProduct(a, b));
+            if (std::fabs(turn) > 0.4f || (end > i && (turn > 0) != (sweep > 0))) break;
+            sweep += turn;
+            end = k + 1;
+        }
+        if (end - i < 5 || std::fabs(sweep) < 0.3f) return i;
+        // once more with points far apart: the first ones alone give a rough middle
+        Vector2 fine;
+        float fr;
+        const int third = (end - i) / 3;
+        if (!circleThrough(pts[i], pts[i + third], pts[i + 2 * third], fine, fr)) return i;
+        for (int k = i; k <= end; k++)
+            if (std::fabs(Vector2Distance(pts[k], fine) - fr) > tol) return i;
+        c = fine;
+        r = fr;
+        return end;
+    }
     const char* layerName() const {
         static const char* n[9] = {"VISIBLE", "HIDDEN", "CENTER", "DIMENSIONS", "FRAME", "TEXT", "HATCH", "BALLOONS", "SKETCH"};
         return n[std::clamp(m_layer, 0, 8)];

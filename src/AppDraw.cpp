@@ -551,6 +551,7 @@ int App::dropAt(const char* name, Rectangle r, const std::vector<std::string>& o
         if (m_dropShut != key) {
             m_menuOpen = 98;
             m_dropKey = key;
+            m_dropRow = value;
             m_menuItems.clear();
             for (size_t i = 0; i < options.size(); i++) {
                 bool p;
@@ -566,6 +567,24 @@ int App::dropAt(const char* name, Rectangle r, const std::vector<std::string>& o
         m_menuPick = -1;
     }
     return value;
+}
+
+// The keyboard in an open list: arrows, Home and End go through it, Enter takes the marked line.
+bool App::dropKeys() {
+    const int n = (int)m_menuItems.size();
+    auto pressed = [](int key) { return IsKeyPressed(key) || IsKeyPressedRepeat(key); };
+    int step = pressed(KEY_DOWN) ? 1 : pressed(KEY_UP) ? -1 : 0, to = m_dropRow + step;
+    if (IsKeyPressed(KEY_HOME)) { to = 0; step = 1; }
+    if (IsKeyPressed(KEY_END)) { to = n - 1; step = -1; }
+    if (step) {
+        while (to >= 0 && to < n && !m_menuItems[to].enabled) to += step;
+        if (to >= 0 && to < n) m_dropRow = to;
+        return true;
+    }
+    if (!IsKeyPressed(KEY_ENTER) && !IsKeyPressed(KEY_KP_ENTER)) return false;
+    if (m_dropRow >= 0 && m_dropRow < n && !m_menuItems[m_dropRow].active) m_menuPick = m_menuItems[m_dropRow].id;
+    m_menuOpen = -1;
+    return true;
 }
 
 bool App::panelToggle(const char* label, const char* a, const char* b, int& value) {
@@ -3593,6 +3612,11 @@ void App::drawMenu() {
         if (it.line) DrawRectangle((int)r.x + 1, (int)(y - kMenuLineH / 2), (int)w - 2, 1, col::border);
         Rectangle row = {r.x + 1, y, w - 2, rowH};
         bool over = CheckCollisionPointRec(m, row), hover = it.enabled && over;
+        if (drop) {  // one marked line, moved by the mouse and by the arrow keys
+            const int at = (int)(&it - m_menuItems.data());
+            if (hover && (GetMouseDelta().x != 0 || GetMouseDelta().y != 0 || clicked)) m_dropRow = at;
+            hover = at == m_dropRow;
+        }
         if (hover) DrawRectangleRec(row, col::accentSoft);
         else if (it.active) DrawRectangleRec(row, col::hover);
         if (const size_t nl = it.tip.find('\n'); over && ((!it.enabled && !it.why.empty()) || !it.tip.empty()))
@@ -3605,7 +3629,7 @@ void App::drawMenu() {
             float sw = textWidth(it.shortcut, 12);
             text(it.shortcut, row.x + row.width - sw - 12, y + ty + 1, 12, hover ? col::onAccent : col::subtle);
         }
-        if (hover && clicked) {  // (normally handled at the start of draw())
+        if (hover && over && clicked) {  // (normally handled at the start of draw())
             m_menuPick = it.id;
             m_menuOpen = -1;
             m_mouseUsed = true;
