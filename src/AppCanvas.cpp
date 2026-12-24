@@ -360,6 +360,12 @@ std::string App::selectionInfo() const {
         return what + "  |  Volume " + fmt((float)(volume / 1000)) + " cm\xC2\xB3";
     }
     const Feature* f = m_doc.find(m_selectedFeature);
+    if (const std::vector<int> areas = pickedAreas(); !areas.empty()) {
+        Feature all;
+        all.shapeId = areas[0];
+        all.moreShapes.assign(areas.begin() + 1, areas.end());
+        return std::to_string(areas.size()) + (areas.size() == 1 ? " profile" : " profiles") + "  |  Area " + fmt(featureArea(all, *f)) + " mm\xC2\xB2";
+    }
     return f ? f->name : "";
 }
 

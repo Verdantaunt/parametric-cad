@@ -5514,7 +5514,7 @@ void App::draw() {
         if (f.type != FeatureType::Sketch) continue;
         if (m_mode == Mode::EditFeature && m_builtUpTo >= 0 && (int)i >= m_builtUpTo) continue;  // comes later than what is edited
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
-        bool show = !f.hidden || isActive || m_mode == Mode::PickProfile || (m_holeCircle && toolOpen() == ToolKind::Hole) || f.id == m_selectedFeature ||
+        bool show = !f.hidden || isActive || (m_mode == Mode::PickProfile && offersHidden()) || (m_holeCircle && toolOpen() == ToolKind::Hole) || f.id == m_selectedFeature ||
                     (pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id);
         if (!show || isActive) continue;
         drawCanvas(f, false);
@@ -5540,7 +5540,9 @@ void App::draw() {
     }
     if (m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && m_loftFirstSketch >= 0)
         if (const Feature* f = m_doc.find(m_loftFirstSketch)) drawRegionFill(*f, m_loftFirstShape, {40, 120, 220, 110});
-    if ((m_mode == Mode::PickProfile || (m_mode == Mode::EditFeature && (m_loftAdding || pickingAreas() || toolOpen() == ToolKind::Hole))) && m_hoverSketch >= 0)
+    if (const Feature* f = m_doc.find(m_selectedFeature))
+        for (int id : pickedAreas()) drawRegionFill(*f, id, {40, 120, 235, 120});
+    if ((m_mode == Mode::Model || m_mode == Mode::PickProfile || (m_mode == Mode::EditFeature && (m_loftAdding || pickingAreas() || toolOpen() == ToolKind::Hole))) && m_hoverSketch >= 0)
         if (const Feature* f = m_doc.find(m_hoverSketch)) {
             if (pickingAreas() || m_mode == Mode::PickProfile) {  // the part made so far lies on top of the sketch
                 rlDrawRenderBatchActive();

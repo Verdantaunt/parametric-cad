@@ -525,7 +525,7 @@ private:
     bool             cutsNothing(const Feature& f);  // the open step is a cut that meets no part
     int              m_idleCutBuild = -1;    // m_buildCount that was asked at, and the answer
     bool             m_idleCut = false;
-    SketchTool       m_firstTool = SketchTool::Rect;
+    SketchTool       m_firstTool = SketchTool::Select;
     bool m_edgeChain = true;                // fillet and chamfer: an edge takes along the ones it runs smoothly into
     bool m_faceChain = false;               // the face dialogs: the same for faces
     mutable std::set<int> m_chain;          // what chainOf found last, and for what
@@ -1067,6 +1067,7 @@ private:
     int                   m_pickBuilt = -1;   // ... and the one m_edgeBuild was made for
     const Triangle3*      m_pickMesh = nullptr;
     int                   m_overFace = -1, m_overEdge = -1;  // under the mouse: triangle, edge piece of m_edgeBuild
+    int                   m_overSketch = -1, m_overArea = -1;  // ... or an area of a sketch
     int                   m_overEdgeOf = -1, m_overEdgeBuilt = -1;
     std::vector<EdgeRef>  m_overPieces;
     bool     facesReady();
@@ -1083,6 +1084,12 @@ private:
     void     deletePicked();
     std::string picksInfo() const;
     void     drawPicks();
+    // Closed areas of a visible sketch, picked the same way: then E or Shift+V uses them
+    std::vector<int> m_areas;                 // shapes of the sketch m_selectedFeature
+    int      m_areasBuilt = -1, m_areasSketch = -1;
+    std::vector<int> pickedAreas() const;     // empty when something else was selected since
+    void     areaClick(int sketch, int shape, bool add);
+    bool     offersHidden() const;            // Extrude and Revolve: hidden sketches can be picked, because no other is there
     // The tools used last, newest first: Repeat in the right-click menu, and the top of the S list
     std::vector<int> m_lastTools;
     void     toolUsed(int id);

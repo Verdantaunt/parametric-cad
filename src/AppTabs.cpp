@@ -88,7 +88,7 @@ void App::parkTab() {
     t.lastVariant = m_lastVariant;
     if (!m_picks.empty()) m_selBodies.clear();
     dropPicks();
-    m_overFace = m_overEdge = -1;
+    m_overFace = m_overEdge = m_overSketch = m_overArea = -1;
     m_pickMesh = nullptr;
     t.selBodies = m_selBodies;
     t.hiddenBodies = m_hiddenBodies;

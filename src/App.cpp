@@ -1028,10 +1028,11 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         return 1e30f;
     };
     for (const Feature& f : m_doc.features) {
-        if (f.type != FeatureType::Sketch) continue;
+        if (f.type != FeatureType::Sketch || (f.hidden && (m_mode == Mode::Model || (m_mode == Mode::PickProfile && !offersHidden())))) continue;
         Vector2 p;
         float dist;
         if (!f.plane.intersect(ray, p, &dist)) continue;
+        if (m_mode == Mode::Model && dist > wall + std::max(0.05f, dist * 2e-3f)) continue;  // behind the part
         int id = pickShape(f, p, true);
         if (id < 0) continue;
         bool closed = false;
@@ -1672,7 +1673,7 @@ void App::enterModel() {
     m_sketchImport.clear();
     m_mode = Mode::Model;
     m_autoOp = m_throughOp = -1;
-    m_firstTool = SketchTool::Rect;
+    m_firstTool = SketchTool::Select;
     m_sketchId = m_featureId = -1;
     m_selectedShape = -1;
     m_selShapes.clear();
@@ -1792,7 +1793,7 @@ void App::editSketch(int id) {
     m_mode     = Mode::Sketch;
     m_sketchId = id;
     m_selectedFeature = id;
-    m_tool     = f->shapes.empty() ? SketchTool::Rect : SketchTool::Select;
+    m_tool     = SketchTool::Select;
     m_keptSketch = *f;
     m_keptPrint  = shapesPrint(*f);
 }
@@ -1863,6 +1864,8 @@ void App::startFeature(FeatureType type) {
             for (const Shape& sh : s->shapes)
                 if (sh.id == m_selectedShape && isProfile(sh)) { sketchId = s->id; shapeId = sh.id; }
     }
+    const std::vector<int> areas = pickedAreas();
+    if (!areas.empty() && type != FeatureType::Rib && !isSheetFeature(type)) { sketchId = m_selectedFeature; shapeId = areas[0]; }
     const Feature* only = m_mode == Mode::Sketch ? currentSketch() : m_mode == Mode::Model ? m_doc.find(m_selectedFeature) : nullptr;
     if (sketchId < 0 && only && only->type == FeatureType::Sketch) {
         // The sketch that is open, or picked (it is right after Finish sketch), with exactly one shape that fits: no need to click it.
@@ -1892,7 +1895,15 @@ void App::startFeature(FeatureType type) {
         m_mode = Mode::PickProfile;
         return;
     }
-    if (sketchId >= 0) { createFeature(sketchId, shapeId); return; }
+    if (sketchId >= 0) {
+        createFeature(sketchId, shapeId);
+        Feature* f = m_doc.find(m_featureId);
+        if (areas.size() > 1 && m_mode == Mode::EditFeature && f && f->sketchId == sketchId && (type == FeatureType::Extrude || type == FeatureType::Revolve)) {
+            f->moreShapes.assign(areas.begin() + 1, areas.end());
+            rebuild();
+        }
+        return;
+    }
     m_mode = Mode::PickProfile;
 }
 
@@ -4188,9 +4199,14 @@ void App::updateHover() {
             IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || GetMouseWheelMove() != 0) {
             m_hoverBody = pickBody();
             updateOver();
+            m_overSketch = m_overArea = -1;
+            if (m_overEdge < 0 && !m_stressOpen) pickProfileUnderMouse(m_overSketch, m_overArea);
+            if (m_overSketch >= 0) m_overFace = -1;  // it lies on the face: the area is what you see
             s_lastMouse = mm;
             s_lastBuild = m_buildCount;
         }
+        m_hoverSketch  = m_doc.find(m_overSketch) ? m_overSketch : -1;
+        m_hoverProfile = m_hoverSketch >= 0 ? m_overArea : -1;
     }
     switch (m_mode) {
     case Mode::PickPlane: {
@@ -4440,7 +4456,7 @@ void App::handleViewportClick() {
         break;
     case Mode::PickProfile: {
         if (m_hoverSketch < 0 && pickFaceToPull()) break;
-        if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : "Click inside a closed shape"); break; }
+        if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : offersHidden() ? "Click inside a closed shape" : "Click inside a closed shape. A hidden sketch: click its eye in the browser first"); break; }
         bool twoPicks = (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && !m_newPipe;
         if (twoPicks && m_loftFirstSketch < 0) {
             m_loftFirstSketch = m_hoverSketch;

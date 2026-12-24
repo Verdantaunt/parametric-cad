@@ -69,18 +69,18 @@ void App::updateBoxSelect() {
     // a plain click in the model: the body under the mouse, or a sketch shape, or nothing
     bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     int body = pickBody();
-    int sk, sh;
-    bool onSketch = pickProfileUnderMouse(sk, sh);
+    updateOver();
+    int sk = -1, sh = -1;
+    const bool onSketch = m_overEdge < 0 && pickProfileUnderMouse(sk, sh);  // in front of the part or on its face
     int construct = pickConstruct(7, body >= 0 || onSketch);  // over the part only the lines of a plane count, not its inside
     m_bodyPanel = false;
     if (construct >= 0) {
         m_selectedFeature = construct;
         m_selBodies.clear();
+    } else if (onSketch) {
+        areaClick(sk, sh, add);
     } else if (body >= 0) {
         partClick(body, add);
-    } else if (onSketch) {
-        m_selectedFeature = sk;
-        if (!add) m_selBodies.clear();
     } else if (!add) {
         m_selBodies.clear();
         m_selectedFeature = -1;

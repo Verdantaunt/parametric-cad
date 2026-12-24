@@ -134,6 +134,34 @@ void App::partClick(int body, bool add) {
     pick(p, add);
 }
 
+// The same for the closed areas of a sketch. Twice at the same place opens the sketch.
+std::vector<int> App::pickedAreas() const {
+    const Feature* sk = m_mode == Mode::Model && m_areasBuilt == m_buildCount ? m_doc.find(m_selectedFeature) : nullptr;
+    return sk && sk->type == FeatureType::Sketch && sk->id == m_areasSketch ? m_areas : std::vector<int>{};
+}
+
+void App::areaClick(int sketch, int shape, bool add) {
+    const bool again = GetTime() - m_partClickTime < 0.4 && Vector2Distance(GetMousePosition(), m_partClickAt) < 5;
+    m_partClickTime = again ? -1 : GetTime();
+    m_partClickAt   = GetMousePosition();
+    if (again && !add) { openSketch(sketch); return; }
+    std::vector<int> list = pickedAreas();
+    if (!add || m_selectedFeature != sketch) list.clear();
+    if (auto it = std::find(list.begin(), list.end(), shape); it != list.end()) list.erase(it);
+    else list.push_back(shape);
+    dropPicks();
+    m_selBodies.clear();
+    m_selectedFeature = list.empty() ? -1 : sketch;
+    m_areas       = list;
+    m_areasSketch = sketch;
+    m_areasBuilt  = m_buildCount;
+}
+
+bool App::offersHidden() const {
+    if (m_newFeatureType != FeatureType::Extrude && m_newFeatureType != FeatureType::Revolve) return true;
+    return std::none_of(m_doc.features.begin(), m_doc.features.end(), [](const Feature& f) { return f.type == FeatureType::Sketch && !f.hidden && !f.shapes.empty(); });
+}
+
 // For a tool that starts now: what was picked for it, on one body. It isn't selected afterwards.
 std::vector<App::PartPick> App::takePicks(bool edges, bool faces) {
     std::vector<PartPick> out;
