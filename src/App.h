@@ -475,6 +475,12 @@ private:
     std::vector<FacePoint> m_toolSpots;    // corners, middles and holes of the face under the mouse
     std::vector<int> m_toolSpotTris, m_toolFace, m_holeFace;
     int            m_toolSpot = -1, m_toolSpotBuild = -1, m_toolFaceOf = -1, m_toolFaceBuild = -1, m_holeFaceBuild = -1, m_holeReachBuild = -1;
+    std::vector<PartEdge> m_holeRounds;   // the circles and arcs in the plane of the face, to put a hole in the middle of
+    SketchPlane    m_holeRoundsOn;
+    int            m_holeRoundsBuild = -1, m_holeRound = -1;  // m_holeRound: the one under the mouse
+    bool           m_holeOnCurve = false;  // the mouse is on a face that isn't flat
+    void           roundUnderMouse(const SketchPlane& p, const TriangleHit& hit);
+    void           holeOnRound();
     std::vector<float> m_holeReach;       // how far each hole goes, when it goes through
     std::vector<std::pair<int, Rectangle>> m_dimBoxes;  // the green numbers of a hole
     mutable std::vector<PartMesh> m_beforeParts;

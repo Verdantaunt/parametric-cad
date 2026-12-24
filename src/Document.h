@@ -300,6 +300,9 @@ struct Feature {
     // More holes of the same kind, at other circles in the same sketch, each with its own distances from the edges
     struct HoleSpot { int shapeId = -1; float off1 = 10, off2 = 10; };
     std::vector<HoleSpot> holeMore;
+    // Holes in the middle of something round: the circle in the sketch (its id), and the round edge that has its centre there.
+    // The distances from `edges` don't count for these.
+    std::map<int, EdgeRef> holeRound;
     // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
     float edgeSize = 2;         // radius (round) or distance (chamfer)

@@ -1779,6 +1779,8 @@ void rememberPicks(Document& doc, const BuildResult& r) {
         if (Feature* s = doc.find(id)) { s->shapes = drawn.shapes; s->rules = drawn.rules; }
     for (auto& [id, picks] : r.picks)
         if (Feature* f = doc.find(id)) f->edges = picks;
+    for (auto& [id, round] : r.holeRound)
+        if (Feature* f = doc.find(id)) f->holeRound = round;
     for (auto& [id, span] : r.spans)
         if (Feature* f = doc.find(id)) { f->spanSet = true; f->spanStart = span.first; f->spanEnd = span.second; }
     for (auto& [id, at] : r.holeAt) {  // the circles of holes that are placed from edges
@@ -2315,6 +2317,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (!doc.features[i].suppressed) placeCon(i);
                     if (auto s = was.movePivot.find(id); s != was.movePivot.end()) r.movePivot.insert(*s);
                     if (auto s = was.holeAt.find(id); s != was.holeAt.end()) r.holeAt.insert(*s);
+                    if (auto s = was.holeRound.find(id); s != was.holeRound.end()) r.holeRound.insert(*s);
                     if (was.timedOut.count(id)) r.timedOut.insert(id);
                     if (auto s = was.spans.find(id); s != was.spans.end()) {
                         r.spans.insert(*s);
@@ -3414,10 +3417,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 solid = makeRib(f, doc.features[si], part, error);
             } else {
                 std::vector<Vector2> at;
-                const bool placed = f.type == FeatureType::Hole && !f.edges.empty();
+                const bool placed = f.type == FeatureType::Hole && (!f.edges.empty() || !f.holeRound.empty());
                 if (placed) {
                     std::vector<EdgeRef> stored, now, lost;
-                    for (size_t k = 0; k < f.edges.size() && k < 2; k++) {
+                    bool measured = false;  // is any hole measured from the edges?
+                    for (int k = 0; k < holeCount(f); k++) measured = measured || !f.holeRound.count(holeShape(f, k));
+                    for (size_t k = 0; measured && k < f.edges.size() && k < 2; k++) {
                         refs::EdgeResult hit;
                         for (auto& [id, b] : bodies) {  // a hole through every body: any of them can have the edge
                             if ((f.body != 0 && id != partId) || blank(id)) continue;
@@ -3428,7 +3433,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         if (hit.found.empty()) lost.push_back(f.edges[k]);
                         else now.push_back(hit.found[0]);
                     }
-                    r.picks[f.id] = stored;
+                    if (measured) r.picks[f.id] = stored;
                     r.foundEdges[f.id] = now;
                     if (!lost.empty()) {
                         r.lostEdges[f.id] = lost;
@@ -3439,7 +3444,23 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         const float off[2] = {k ? f.holeMore[k - 1].off1 : f.holeOff1, k ? f.holeMore[k - 1].off2 : f.holeOff2};
                         Vector2 spot{};
                         for (const Shape& s : doc.features[si].shapes) if (s.id == holeShape(f, k)) spot = s.pos;
-                        holeFromEdges(now, off, doc.features[si].plane, spot, error);
+                        if (auto on = f.holeRound.find(holeShape(f, k)); on != f.holeRound.end()) {
+                            refs::Tracker::Bodies all;
+                            for (auto& [id, b] : bodies) if ((f.body == 0 || id == partId) && !blank(id)) all.push_back({id, &b});
+                            EdgeRef pick = on->second, is;
+                            std::vector<std::pair<Vector3, Vector3>> curve;
+                            Vector3 centre;
+                            float radius;
+                            if (!track.findEdge(pick, all, is, curve) || !circleIn(curve, {is.a, is.b}, doc.features[si].plane.n, centre, radius)) {
+                                r.lostEdges[f.id] = {pick};
+                                error = "The round edge it is in the middle of is gone (" + track.reason(pick) + "). Edit it and place it again";
+                                break;
+                            }
+                            r.holeRound[f.id][on->first] = pick;
+                            at.push_back(doc.features[si].plane.to2D(centre));
+                            continue;
+                        }
+                        if (!f.edges.empty()) holeFromEdges(now, off, doc.features[si].plane, spot, error);
                         at.push_back(spot);
                     }
                     if (!error.empty()) { r.errors[i] = error; continue; }
@@ -3528,6 +3549,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         for (auto& [id, plane] : r.sketchPlanes) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         for (auto& [id, drawn] : r.sketches) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         for (auto& [id, picks] : r.picks) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
+        for (auto& [id, round] : r.holeRound) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         for (auto& [id, at] : r.holeAt)
             if (const Feature* h = after.find(id)) if (int k = after.indexOf(h->sketchId); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
         for (auto& [id, hinge] : r.jointHinges) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);

@@ -1035,6 +1035,7 @@ void removeHole(Document& doc, Feature& f, int k) {
         f.holeOff2 = f.holeMore[0].off2;
     }
     f.holeMore.erase(f.holeMore.begin() + std::max(0, k - 1));
+    f.holeRound.erase(shape);
     if (Feature* sk = own >= 0 ? doc.find(own) : nullptr)
         sk->shapes.erase(std::remove_if(sk->shapes.begin(), sk->shapes.end(), [&](const Shape& s) { return s.id == shape; }), sk->shapes.end());
 }
@@ -1635,6 +1636,7 @@ std::string saveDocument(const Document& doc) {
                 if (!f.edges.empty()) { jf["holeOff1"] = f.holeOff1; jf["holeOff2"] = f.holeOff2; }
                 if (holeThreaded(f)) { jf["pitch"] = f.pitch; jf["clearance"] = f.clearance; }
                 for (const Feature::HoleSpot& h : f.holeMore) jf["holeMore"].push_back({{"shape", h.shapeId}, {"off1", h.off1}, {"off2", h.off2}});
+                for (const auto& [shape, edge] : f.holeRound) jf["holeRound"].push_back({{"shape", shape}, {"edge", edgesToJson({edge})}});
             }
             if (f.primitive) jf["primitive"] = f.primitive;
             if (f.holePlaced) jf["holePlaced"] = true;
@@ -2158,6 +2160,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.holeOff2 = jf.value("holeOff2", 10.0f);
                 f.primitive = jf.value("primitive", 0);
                 f.holePlaced = jf.value("holePlaced", false);
+                if (jf.contains("holeRound"))
+                    for (const json& h : jf.at("holeRound"))
+                        if (const std::vector<EdgeRef> e = edgesFromJson(h.at("edge")); !e.empty()) f.holeRound[h.value("shape", -1)] = e[0];
                 if (jf.contains("holeMore"))
                     for (const json& h : jf.at("holeMore")) f.holeMore.push_back({h.value("shape", -1), h.value("off1", 10.0f), h.value("off2", 10.0f)});
                 f.body = jf.value("body", 1);

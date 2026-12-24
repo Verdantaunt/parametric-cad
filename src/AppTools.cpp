@@ -215,7 +215,7 @@ std::string App::toolHint() const {
     if (!f) return "";
     if (f->type == FeatureType::Hole) {
         if (m_holeCircle) return f->sketchId < 0 ? "Click a circle in a sketch: the hole goes there. Esc: cancel." : "Click more circles in the same sketch, or one again to take it out. Enter: OK, Esc: cancel.";
-        if (f->sketchId < 0) return "Click the face to drill in, or a circle in a sketch. Esc: cancel.";
+        if (f->sketchId < 0) return "Click the face to drill in, something round to drill in the middle of, or a circle in a sketch. Esc: cancel.";
         if (m_holeMany) return f->edges.size() < 2 ? "Click the face for each hole, or an edge to measure from. Drag a dot to move that hole. Enter: OK, Esc: cancel."
                                                    : "Click the face for each hole. Click a dot to pick that hole, and type its distances. Enter: OK, Esc: cancel.";
         return f->edges.size() < 2 ? "Click an edge of the face to measure from, or drag the white dot. Type the size. Enter: OK, Esc: cancel."
@@ -283,6 +283,7 @@ void App::dropHoleSketch(Feature& f) {
     for (int k = 0; k < holeCount(f); k++)
         for (int e = 0; e < 2; e++) f.exprs.erase(holeOffKey(f, k, e));
     f.holeMore.clear();
+    f.holeRound.clear();
     m_holeActive = 0;
     if (own < 0) return;
     const int at = m_doc.indexOf(own);
@@ -377,6 +378,7 @@ void App::holeTo(Vector2 to) {
     Feature* f = m_doc.find(m_featureId);
     Feature* sk = f ? m_doc.find(f->sketchId) : nullptr;
     if (!sk || !f->holePlaced) return;
+    f->holeRound.erase(holeShape(*f, m_holeActive));  // (it leaves the middle it was in)
     to = {stepped(to.x), stepped(to.y)};
     auto now = m_build.foundEdges.find(f->id);
     for (size_t k = 0; k < f->edges.size() && k < 2; k++) {
@@ -447,6 +449,62 @@ void App::holeEdgePick(int seg) {
     m_dirty = true;
     rebuild();
     focusTool(slot ? HoleOff2 : HoleOff1);
+}
+
+// The circle on this face that the mouse is on, or close to the middle of (inside it, on top of a post)
+void App::roundUnderMouse(const SketchPlane& p, const TriangleHit& hit) {
+    if (m_holeRoundsBuild != m_buildCount || Vector3Distance(p.n, m_holeRoundsOn.n) > 1e-4f || std::fabs(Vector3DotProduct(Vector3Subtract(p.origin, m_holeRoundsOn.origin), p.n)) > 1e-3f) {
+        m_holeRounds = edgesIn(m_edgeBuild, p, m_hiddenBodies);
+        m_holeRounds.erase(std::remove_if(m_holeRounds.begin(), m_holeRounds.end(), [](const PartEdge& e) { return !e.round && !e.arc; }), m_holeRounds.end());
+        m_holeRoundsOn = p;
+        m_holeRoundsBuild = m_buildCount;
+    }
+    const Vector2 mouse = GetMousePosition();
+    Vector2 on;
+    if (!p.intersect(ui::toWorldRay(mouse, m_orbit.camera()), on)) return;
+    float best = 1e30f;
+    for (size_t k = 0; k < m_holeRounds.size(); k++) {
+        const PartEdge& e = m_holeRounds[k];
+        const float mm = pixelAt(e.centre), r = e.radius / mm, d = Vector2Distance(on, p.to2D(e.centre)) / mm;
+        bool rim = std::fabs(d - r) < 6 && !(hit && hit.distance < Vector3Distance(m_orbit.camera().position, p.to3D(on)) - 0.05f);  // (not behind something)
+        if (rim && e.arc) rim = fromLine(mouse, ui::toScreen(e.ref.a, m_orbit.camera()), ui::toScreen(e.ref.b, m_orbit.camera())) < 6 || Vector3Distance(p.to3D(on), Vector3Lerp(e.from, e.to, 0.5f)) < Vector3Distance(e.from, e.to) / 2 + mm * 4;
+        const bool middle = e.round && hit && std::fabs(Vector3DotProduct(Vector3Subtract(hit.point, e.centre), p.n)) < 1e-2f && d < r &&
+                            ((d < r * 0.8f && r < 45) || Vector2Distance(mouse, ui::toScreen(e.centre, m_orbit.camera())) < 14);  // (anywhere on a small post)
+        const float far = rim ? std::fabs(d - r) : d;
+        if ((rim || middle) && far < best) { best = far; m_holeRound = (int)k; }
+    }
+}
+
+// A click on it: the hole goes in the middle, and stays there when the round thing moves.
+void App::holeOnRound() {
+    const PartEdge on = m_holeRounds[m_holeRound];
+    Feature* f = m_doc.find(m_featureId);
+    Vector3 at, dir;
+    SketchPlane p;
+    auto fits = [&] { return f->holePlaced && holeSpot(*f, at, dir, p) && std::fabs(Vector3DotProduct(p.n, m_holeRoundsOn.n)) > 0.9999f && std::fabs(Vector3DotProduct(Vector3Subtract(on.centre, p.origin), p.n)) < 1e-2f; };
+    if (fits()) {
+        for (int k = 0; k < holeCount(*f) && m_holeMany; k++)  // there is one here already: that one
+            if (holeSpot(*f, at, dir, p, nullptr, k) && Vector3Distance(at, on.centre) < 1e-2f) { m_holeActive = k; return; }
+        if (m_holeMany) addHole(p.to2D(on.centre)); else holeTo(p.to2D(on.centre));
+    } else {
+        int tri = m_hoverFace;
+        for (int k = 0; k < (int)m_edgeBuild.tris.size() && tri < 0; k++) {  // clicked on its edge: a face beside it, in the same plane
+            const Triangle3& t = m_edgeBuild.tris[k];
+            if (Vector3DotProduct(t.normal, m_holeRoundsOn.n) < 0.9999f || std::fabs(Vector3DotProduct(Vector3Subtract(t.a, on.centre), t.normal)) > 1e-2f) continue;
+            for (Vector3 v : {t.a, t.b, t.c}) if (Vector3Distance(v, on.ref.a) < 1e-3f) tri = k;
+        }
+        if (tri < 0) return;
+        holeOnFace(tri, on.centre);
+    }
+    f = m_doc.find(m_featureId);
+    Feature* sk = m_doc.find(f->sketchId);
+    if (!sk || !fits()) return;
+    const int shape = holeShape(*f, m_holeActive);
+    for (Shape& s : sk->shapes) if (s.id == shape) s.pos = p.to2D(on.centre);
+    f->holeRound[shape] = on.ref;
+    m_dirty = true;
+    rebuild();
+    focusTool();
 }
 
 // How far a through hole goes: to the far side of what it cuts.
@@ -631,6 +689,7 @@ void App::toolHover() {
     const Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
     m_hoverBody = -1;
     m_toolSpot = -1;
+    m_holeRound = -1;
     if (m_toolDrag.live) return;
     for (const ToolHandle& h : toolHandles()) if ((h.boxed && CheckCollisionPointRec(mouse, h.box)) || handleGap(h, mouse) < 1) return;  // over an arrow, not the part
     if (kind == ToolKind::Move) {
@@ -671,6 +730,13 @@ void App::toolHover() {
     }
     Vector3 at, dir;
     SketchPlane p;
+    if (f->holePlaced && holeSpot(*f, at, dir, p)) roundUnderMouse(p, hit);
+    if (con::Round r; m_holeRound < 0 && hit && !conRound(hit.tri, r)) roundUnderMouse(planeFromFace(hit.point, m_edgeBuild.tris[hit.tri].normal), hit);
+    if (m_holeRound >= 0) {
+        if (con::Round r; hit && !conRound(hit.tri, r) && Vector3DotProduct(m_edgeBuild.tris[hit.tri].normal, m_holeRoundsOn.n) > 0.9999f &&
+            std::fabs(Vector3DotProduct(Vector3Subtract(hit.point, m_holeRoundsOn.origin), m_holeRoundsOn.n)) < 1e-2f) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
+        return;
+    }
     if (m_toolSlot > 0 && holeSpot(*f, at, dir, p)) {
         float best = 9;
         ui::ScreenView screen(m_orbit.camera());
@@ -685,6 +751,7 @@ void App::toolHover() {
         if (m_hoverEdge >= 0) return;
     }
     if (con::Round r; hit && !conRound(hit.tri, r)) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
+    m_holeOnCurve = hit && m_hoverFace < 0;
 }
 
 void App::toolClick() {
@@ -693,8 +760,10 @@ void App::toolClick() {
     case ToolKind::Hole:
         if (m_hoverSketch >= 0) holeOnCircle(m_hoverSketch, m_hoverProfile);
         else if (m_holeCircle) message("Click a circle: the hole goes where the circle is");
+        else if (m_holeRound >= 0) holeOnRound();
         else if (m_hoverEdge >= 0) holeEdgePick(m_hoverEdge);
         else if (m_hoverFace >= 0) holeOnFace(m_hoverFace, m_hoverFacePoint);
+        else if (m_holeOnCurve) message("A hole needs a flat face");
         break;
     case ToolKind::Shape: {
         if (m_toolSlot != 0 || m_hoverPlane < 0) break;
@@ -1155,7 +1224,7 @@ void App::drawToolOverlay() {
         Vector3 at, dir;
         SketchPlane p;
         auto now = m_build.foundEdges.find(f->id);
-        if (holeSpot(*f, at, dir, p) && now != m_build.foundEdges.end())
+        if (holeSpot(*f, at, dir, p) && now != m_build.foundEdges.end() && !f->holeRound.count(holeShape(*f, m_holeActive)))
             for (size_t k = 0; k < now->second.size() && k < 2; k++) {
                 Vector2 on, in, c = p.to2D(at);
                 if (!holeEdge(now->second[k], p, on, in)) continue;
@@ -1182,6 +1251,18 @@ void App::drawToolOverlay() {
                 }
                 m_dimBoxes.push_back({id, r});
             }
+    }
+
+    if (kind == ToolKind::Hole && inView && !m_toolDrag.live && m_holeRound >= 0 && m_holeRound < (int)m_holeRounds.size()) {  // in the middle of this
+        const PartEdge& e = m_holeRounds[m_holeRound];
+        const SketchPlane& p = m_holeRoundsOn;
+        const int n = 64;
+        const Vector3 first = e.arc ? Vector3Subtract(e.from, e.centre) : Vector3Scale(p.u, e.radius), side = Vector3CrossProduct(p.n, first);
+        auto rim = [&](int i) { const float a = (e.arc ? e.turn : 2 * PI) * i / n; return screen(Vector3Add(e.centre, Vector3Add(Vector3Scale(first, std::cos(a)), Vector3Scale(side, std::sin(a))))); };
+        for (int i = 0; i < n; i++) DrawLineEx(rim(i), rim(i + 1), 3, col::highlight);
+        const Vector2 c = screen(e.centre);
+        dot(c, 4, {30, 32, 42, 255}, col::highlight);
+        text("Middle", c.x + 12, c.y - 20, 14, col::text);
     }
 
     const std::vector<ToolHandle> list = toolHandles();
@@ -1498,7 +1579,17 @@ bool App::drawHoleDialog(Feature* f) {
             rowLine();
         }
         auto lost = m_build.lostEdges.find(f->id);
-        for (int k = 0; k < 2 && f->sketchId >= 0; k++) {
+        const bool centred = f->holeRound.count(holeShape(*f, m_holeActive)) > 0;
+        if (centred) {
+            if (panelPick("In the middle of", true, false, lost != m_build.lostEdges.end(), "Round edge") == 2) {
+                f->holeRound.erase(holeShape(*f, m_holeActive));
+                m_dirty = true;
+                rebuild();
+                return false;
+            }
+            rowLine();
+        }
+        for (int k = 0; k < 2 && f->sketchId >= 0 && !centred; k++) {
             const bool has = k < (int)f->edges.size();
             bool gone = false;
             if (has && lost != m_build.lostEdges.end()) for (const EdgeRef& e : lost->second) gone = gone || Vector3Distance(e.a, f->edges[k].a) < 1e-4f;

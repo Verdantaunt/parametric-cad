@@ -695,16 +695,19 @@ private:
 void App::drawGrid(const SketchPlane& p, float extent, bool sketchGrid) const {
     float step = pixelSize() > 0.6f ? 50.0f : 10.0f;
     float major = step * 5;
+    // A sketch on a face: the lines a little off it, on the side that is seen, or face and line take turns to show
+    const float side = Vector3DotProduct(Vector3Subtract(m_orbit.camera().position, p.origin), p.n) < 0 ? -1.0f : 1.0f;
+    const float lift = sketchGrid ? side * std::max(0.02f, pixelSize() * 0.3f) : 0;
     if (m_showGrid) for (float i = -extent; i <= extent + 0.01f; i += step) {
         bool isMajor = std::fabs(std::fmod(std::fabs(i), major)) < 0.01f;
         Color c = isMajor ? col::gridMajor : col::gridMinor;
         if (std::fabs(i) < 0.01f) continue;
-        DrawLine3D(p.to3D({i, -extent}), p.to3D({i, extent}), c);
-        DrawLine3D(p.to3D({-extent, i}), p.to3D({extent, i}), c);
+        DrawLine3D(p.to3D({i, -extent}, lift), p.to3D({i, extent}, lift), c);
+        DrawLine3D(p.to3D({-extent, i}, lift), p.to3D({extent, i}, lift), c);
     }
     if (sketchGrid) {
-        DrawLine3D(p.to3D({-extent, 0}, 0.02f), p.to3D({extent, 0}, 0.02f), {220, 120, 120, 255});
-        DrawLine3D(p.to3D({0, -extent}, 0.02f), p.to3D({0, extent}, 0.02f), {120, 180, 120, 255});
+        DrawLine3D(p.to3D({-extent, 0}, lift), p.to3D({extent, 0}, lift), {220, 120, 120, 255});
+        DrawLine3D(p.to3D({0, -extent}, lift), p.to3D({0, extent}, lift), {120, 180, 120, 255});
     } else {
         DrawLine3D({0, 0.01f, 0}, {80, 0.01f, 0}, RED);
         DrawLine3D({0, 0.01f, 0}, {0, 0.01f, 80}, BLUE);
