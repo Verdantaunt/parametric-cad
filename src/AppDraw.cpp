@@ -695,9 +695,10 @@ private:
 void App::drawGrid(const SketchPlane& p, float extent, bool sketchGrid) const {
     float step = pixelSize() > 0.6f ? 50.0f : 10.0f;
     float major = step * 5;
-    // A sketch on a face: the lines a little off it, on the side that is seen, or face and line take turns to show
+    // A sketch on a face: the lines a little off it, on the side that is seen, or face and line take turns to show.
+    // The ground grid goes the other way, so a part that stands on it hides it when seen from below.
     const float side = Vector3DotProduct(Vector3Subtract(m_orbit.camera().position, p.origin), p.n) < 0 ? -1.0f : 1.0f;
-    const float lift = sketchGrid ? side * std::max(0.02f, pixelSize() * 0.3f) : 0;
+    const float lift = (sketchGrid ? side : -side) * std::max(0.02f, pixelSize() * 0.3f);
     if (m_showGrid) for (float i = -extent; i <= extent + 0.01f; i += step) {
         bool isMajor = std::fabs(std::fmod(std::fabs(i), major)) < 0.01f;
         Color c = isMajor ? col::gridMajor : col::gridMinor;
@@ -3882,6 +3883,13 @@ void App::drawPropertiesBody(float x) {
                 if (panelChoice("Type", {"Line", "Circle", "Path"}, kind)) {
                     f->circular = kind == 1;
                     f->alongPath = kind == 2;
+                    if (f->mirrorAt == 2) { f->mirrorAt = 0; f->edges.clear(); }
+                    if (f->circular && f->conId < 0) {  // around the way the hole or the cut goes, to start with
+                        const Feature* src = m_doc.find(f->sourceId);
+                        const Feature* sk = src ? m_doc.find(src->sketchId) : nullptr;
+                        const Vector3 n = sk ? sk->plane.n : Vector3{0, 1, 0};
+                        f->direction = std::fabs(n.y) > 0.7f ? 2 : std::fabs(n.z) > 0.7f ? 1 : 0;
+                    }
                     if (f->alongPath && f->sketchId2 < 0) {  // start with the last curve drawn
                         for (const Feature& s : m_doc.features)
                             if (s.type == FeatureType::Sketch && !s.shapes.empty()) { f->sketchId2 = s.id; f->shapeId2 = s.shapes.back().id; }
@@ -3919,7 +3927,13 @@ void App::drawPropertiesBody(float x) {
                 } else {
                     if (!f->circular) panelNumber(2, "Spacing (mm)", f->spacing);
                     else panelNumber(2, "Total angle", f->angle);
-                    if (panelCon(*f, f->circular ? "Around" : "Direction", {"X", "Y", "Z"}, f->direction, f->conId, ConGeom::Axis)) rebuild();
+                    int way = f->mirrorAt == 2 ? 3 : std::clamp(f->direction, 0, 2);
+                    if (panelCon(*f, f->circular ? "Around" : "Direction", {"X", "Y", "Z", f->circular ? "Round edge" : "Edge"}, way, f->conId, ConGeom::Axis)) {
+                        f->mirrorAt = f->conId < 0 && way == 3 ? 2 : 0;
+                        if (f->mirrorAt) f->edges.clear(); else if (f->conId < 0) f->direction = way;
+                        rebuild();
+                    }
+                    if (f->mirrorAt != 2 && f->conId < 0) panelText(f->circular ? "Goes around 0,0,0. Click something round to go around the middle of that." : "Or click an edge to go along.", kSubtle);
                     if (!f->circular) {
                         // a second direction makes a grid
                         float rows = (float)f->count2;
@@ -4374,6 +4388,21 @@ void App::drawPropertiesBody(float x) {
                 s->construction = kind == 1;
                 m_dirty = true;
                 rebuild();
+            }
+            if (!s->link.empty()) {  // the part decides where it is: nothing here to type
+                panelText("Lies on the part and follows it when the part changes.", kSubtle);
+                if (panelButton("Break link")) {
+                    beginChange();
+                    s->link.clear();
+                    s->borrowed = false;
+                    rebuild();
+                    message("Free from the part now: drag it or type sizes");
+                    return;
+                }
+                if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
+                if (panelButton("Look at sketch")) lookAt(sk->plane);
+                if (panelButton("Finish sketch")) { finishSketch(); return; }
+                break;
             }
             // a size with a dimension on it: the panel changes the dimension
             auto size = [&](int id, const char* label, float& own, RuleType t, SketchRef ref) {
@@ -5033,6 +5062,8 @@ void App::drawStatus() {
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
              : editingMirror() ? "Click a flat face or a construction plane to mirror across. Enter: OK, Esc: cancel."
              : conWanted() == ConGeom::Plane ? "Click a construction plane to use it. Enter: OK, Esc: cancel."
+             : editingPattern() ? (m_doc.find(m_featureId)->circular ? "Type a number. Click something round to go around it, or a construction axis. Enter: OK, Esc: cancel."
+                                                                     : "Type a number. Click an edge or a construction axis to go along it. Enter: OK, Esc: cancel.")
              : conWanted() == ConGeom::Axis ? "Type a number, or click a construction axis to use it. Enter: OK, Esc: cancel."
              : faceTool() ? faceHint()
              : pickingEnd() ? "Click the face where the extrude should end. Enter: OK, Esc: cancel."
@@ -5435,7 +5466,7 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }
-    if (editingEdges()) {
+    if (editingEdges() || editingPattern()) {
         // picked edges in blue, the one under the mouse in orange
         rlDrawRenderBatchActive();
         rlDisableDepthTest();

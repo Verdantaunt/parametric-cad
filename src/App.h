@@ -160,6 +160,7 @@ private:
     void openExample(int n);                  // a built-in example part, as a new unsaved design
     void rememberRecent(const std::string& path);
     std::vector<std::string> m_recent;        // last opened / saved files, newest first (recent.txt next to the exe)
+    const Document& forFile();
     void saveDocument(bool saveAs);           // Ctrl+S: straight to the file; a new design asks for a name first
     bool saveTo(const std::string& path);
     // The open design is about to go away: ask about unsaved work first, then do it.
@@ -302,6 +303,9 @@ private:
     void polylineConstraints(Shape& s);
     void    startEdgeFillet(bool chamfer);
     bool    editingMirror() const;
+    int     edgeOfRound(int tri);    // a round edge of this round face of m_edgeBuild, -1 = it isn't round
+    bool    editingPattern() const;  // in a line or a circle: an edge says which way
+    int     edgeUnderMouse() const;  // of m_edgeBuild, -1 = none
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
     // The edge a click picks: one straight edge, or every piece of a smooth (curved or tangent) edge.
     std::vector<EdgeRef> edgePick(int seg) const;
@@ -480,6 +484,8 @@ private:
     int            m_holeRoundsBuild = -1, m_holeRound = -1;  // m_holeRound: the one under the mouse
     bool           m_holeOnCurve = false;  // the mouse is on a face that isn't flat
     void           roundUnderMouse(const SketchPlane& p, const TriangleHit& hit);
+    size_t         m_holeRoundsFlat = 0;  // from this one on they lie below the face
+    void           roundsBelow(const SketchPlane& p);
     void           holeOnRound();
     std::vector<float> m_holeReach;       // how far each hole goes, when it goes through
     std::vector<std::pair<int, Rectangle>> m_dimBoxes;  // the green numbers of a hole

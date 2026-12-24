@@ -7,6 +7,7 @@
 #include "raylib.h"
 #include <cstdint>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -387,7 +388,8 @@ struct Feature {
     float spacing   = 20.0f;
     int   direction = 0;      // pattern: 0 = X, 1 = Y, 2 = Z (up). Mirror: 0 = Top, 1 = Front, 2 = Right plane
     // Mirror: 0 across that origin plane (or conId), 1 across the plane beside it through the middle of the body,
-    // 2 across the flat face in edges[0]
+    // 2 across the flat face in edges[0].
+    // Pattern: 2 along the straight edge in edges[0], or round its middle when it is a round one
     int   mirrorAt  = 0;
     // Line pattern, second direction (a grid): count2 rows `spacing2` apart along direction2
     int   count2     = 1;
@@ -634,6 +636,7 @@ struct Document {
     int                  nextId = 1;
     Color                color{0, 0, 0, 0};  // the part's colour; alpha 0 = the theme's grey
     std::map<int, std::string> bodyNames;    // names given to bodies ("" / missing = BodyN)
+    std::set<int> hiddenBodies;              // bodies that were hidden when the design was saved (the app keeps its own while it is open)
     std::string bodyName(int body) const {
         auto it = bodyNames.find(body);
         return it == bodyNames.end() || it->second.empty() ? "Body" + std::to_string(body) : it->second;

@@ -240,7 +240,7 @@ std::string App::describeChange(const Document& before, const Document& after) c
             }
     }
     for (auto it = jb.begin(); it != jb.end(); ++it)
-        if (it.key() != "features" && (!ja.contains(it.key()) || ja[it.key()] != it.value())) {
+        if (it.key() != "features" && it.key() != "hiddenBodies" && (!ja.contains(it.key()) || ja[it.key()] != it.value())) {
             const std::string& k = it.key();
             if (k == "params") return "Parameters";
             if (k == "drawing") return "Drawing";

@@ -69,7 +69,7 @@ bool App::saveVersion(const std::string& msg, bool quiet) {
     vc::Repo repo(vc::Repo::folderFor(m_path));
     std::string err;
     bool same = false;
-    std::string id = repo.commit(::saveDocument(m_doc), msg, vc::defaultAuthor(), err, &same);
+    std::string id = repo.commit(::saveDocument(forFile()), msg, vc::defaultAuthor(), err, &same);
     refreshHistory();
     if (id.empty()) { message("Version not saved: " + err); return false; }
     if (!quiet) message(same ? "No changes since the last version" : "Saved version " + std::to_string(m_historyLog.size()) + " on " + repo.branch());
@@ -98,7 +98,7 @@ void App::switchBranch(std::string name) {
     if (name == repo.branch()) return;
     // unsaved work goes into a version on the branch you leave, so nothing is lost
     if (m_dirty) {
-        if (!lib::writeFile(m_path, ::saveDocument(m_doc))) { message("Could not save " + m_path); return; }
+        if (!lib::writeFile(m_path, ::saveDocument(forFile()))) { message("Could not save " + m_path); return; }
         saveVersion("Unsaved work before switching to " + name, true);
     }
     std::string err = repo.switchBranch(name);
@@ -231,7 +231,7 @@ void App::drawHistoryPanel() {
     textField(855, {rx, ry, rw - 136, 28}, m_versionMsg);
     if (m_versionMsg.empty() && (m_focusField != 855 || m_fieldBuf.empty())) text("Describe this version (optional)", rx + 7, ry + 7, 13, col::faint);
     if (button({rx + rw - 130, ry, 130, 28}, "Save version")) {
-        if (lib::writeFile(m_path, ::saveDocument(m_doc))) {
+        if (lib::writeFile(m_path, ::saveDocument(forFile()))) {
             m_dirty = false;
             updateTitle();
         }

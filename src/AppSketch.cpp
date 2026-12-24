@@ -231,7 +231,22 @@ SketchPart App::pickSketchPart(const Feature& sk) const {
     SketchEntity e;
     Vector2 on;
     auto skip = [this](const Shape& s) { return s.construction && !m_showConstruction; };
-    if (nearestPart(sk, sketchEntities(sk), m_mouseRaw2D, pixelSize() * 6, e, on, skip)) return {e.ref.shape, SketchPart::Edge, e.ref};
+    float reach = pixelSize() * 6;
+    const bool line = nearestPart(sk, sketchEntities(sk), m_mouseRaw2D, reach, e, on, skip);
+    if (line) reach = Vector2Distance(on, m_mouseRaw2D);
+    int offset = -1;  // an offset has no lines of its own, but it is picked by its line all the same
+    for (const Shape& s : sk.shapes) {
+        if (s.type != ShapeType::Offset || skip(s)) continue;
+        for (const Polygon2& l : shapeLoops(s, sk.shapes))
+            for (size_t i = 0; i < l.size(); i++) {
+                const Vector2 a = l[i], ab = Vector2Subtract(l[(i + 1) % l.size()], a);
+                const float t = Clamp(Vector2DotProduct(Vector2Subtract(m_mouseRaw2D, a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-9f), 0, 1);
+                const float d = Vector2Distance(m_mouseRaw2D, Vector2Add(a, Vector2Scale(ab, t)));
+                if (d < reach) { reach = d; offset = s.id; }
+            }
+    }
+    if (offset >= 0) return {offset, SketchPart::Whole, {}};
+    if (line) return {e.ref.shape, SketchPart::Edge, e.ref};
     if (int id = pickShape(sk, m_mouseRaw2D); id >= 0) {
         for (const Shape& s : sk.shapes)
             if (s.id == id && !skip(s)) return {id, SketchPart::Whole, {}};

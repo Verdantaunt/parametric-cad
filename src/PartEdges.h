@@ -23,7 +23,7 @@ struct PartEdge {
 // The arc that `picked` is one of the pieces of, going anticlockwise round n. False when it is straight or goes all the way round.
 bool arcOf(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair<Vector3, Vector3> picked, Vector3 n, PartEdge& out);
 
-// The whole circle that `picked` is one of the pieces of.
+// The circle that `picked` is one of the pieces of, whole or partly there.
 bool circleIn(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair<Vector3, Vector3> picked, Vector3 n, Vector3& centre, float& radius);
 
 // The straight edges, circles and arcs that lie in this plane. skip: bodies to leave out (hidden ones).

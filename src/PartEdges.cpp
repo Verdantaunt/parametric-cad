@@ -168,7 +168,36 @@ Curve arcAlong(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair
     for (const auto& side : ends)
         for (size_t k = 1; k < side.size(); k++)
             if (std::fabs(Vector3Distance(side[k - 1], side[k]) - step) > 0.002f) out.pieces = 0;
-    if (worst > 0.002f && Vector2Distance(a, b) > 0.05f) {  // not exact: its ends are, and nearly always a whole number of degrees
+    // Cut off by something halfway along a flat piece at one or both ends: those two corners lie a little inside the circle,
+    // all the others are right on it.
+    std::vector<Vector2> line;
+    for (size_t k = ends[0].size(); k-- > 0;) line.push_back(flat.to2D(ends[0][k]));
+    for (Vector3 q : ends[1]) line.push_back(flat.to2D(q));
+    bool cut = false;
+    if (worst > 0.0005f && line.size() >= 5) {
+        const std::vector<Vector2> inner(line.begin() + 1, line.end() - 1);
+        Vector2 c;
+        float r = 0;
+        if (circleThrough(inner, c, r) && r > 0.05f) {
+            const float side = Vector2Distance(inner[0], inner[1]);
+            cut = true;
+            for (size_t k = 0; k < inner.size(); k++)
+                cut = cut && std::fabs(Vector2Distance(inner[k], c) - r) < 0.0015f && (k == 0 || std::fabs(Vector2Distance(inner[k - 1], inner[k]) - side) < 0.002f);
+            const Vector2 u = Vector2Subtract(inner[0], c), v = Vector2Subtract(inner[1], c);
+            const float step2 = std::atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
+            auto onNext = [&](Vector2 from, Vector2 end, float by) {  // is it on the flat piece that would come next?
+                const Vector2 next = Vector2Add(c, Vector2Rotate(Vector2Subtract(from, c), by)), d = Vector2Subtract(next, from), e = Vector2Subtract(end, from);
+                return std::fabs(d.x * e.y - d.y * e.x) < 0.0025f * side && Vector2DotProduct(d, e) > 0 && Vector2Length(e) < side + 0.002f;
+            };
+            cut = cut && onNext(inner.front(), line.front(), -step2) && onNext(inner.back(), line.back(), step2);
+            if (cut) { centre = c; radius = r; }
+        }
+    }
+    if (cut) {
+        const Vector2 u = Vector2Subtract(a, centre), v = Vector2Subtract(b, centre);
+        out.turn = std::atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
+        if (out.turn < 0) out.turn += 2 * PI;
+    } else if (worst > 0.002f && Vector2Distance(a, b) > 0.05f) {  // not exact: its ends are, and nearly always a whole number of degrees
         float whole = std::round(out.turn * RAD2DEG) * DEG2RAD;
         if (whole > 0 && std::fabs(whole - out.turn) < 0.006f) out.turn = whole;
         Vector2 half = Vector2Scale(Vector2Subtract(b, a), 0.5f);
@@ -230,7 +259,7 @@ bool arcOf(const std::vector<std::pair<Vector3, Vector3>>& all, std::pair<Vector
 
 bool circleIn(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair<Vector3, Vector3> picked, Vector3 n, Vector3& centre, float& radius) {
     PartEdge e;
-    if (arcAlong(pieces, picked, n, e) == Curve::Circle) { centre = e.centre; radius = e.radius; return true; }
+    if (arcAlong(pieces, picked, n, e) != Curve::None) { centre = e.centre; radius = e.radius; return true; }
     con::Circle c;
     if (!con::circleOf(pieces, picked, c)) return false;
     centre = c.centre;

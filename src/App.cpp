@@ -307,6 +307,7 @@ App::App(int argc, char** argv) {
             message("Could not open " + openPath);
         } else if (loadDocument(data, m_doc, err)) {
             m_path = openPath;
+            m_hiddenBodies = m_doc.hiddenBodies;
             rememberRecent(openPath);
             std::string notes;
             if (refreshComponents(m_doc, m_path, false, notes) > 0) m_dirty = true;  // linked parts that changed meanwhile
@@ -436,7 +437,7 @@ void App::run() {
             if (m_scriptExport.size() > 4 && m_scriptExport.substr(m_scriptExport.size() - 4) == ".3mf")
                 write3mf(m_scriptExport, mfBodies());
             else if (m_scriptExport.size() > 5 && m_scriptExport.substr(m_scriptExport.size() - 5) == ".pcad")
-                std::ofstream(m_scriptExport, std::ios::binary) << ::saveDocument(m_doc);  // tests: the design file
+                std::ofstream(m_scriptExport, std::ios::binary) << ::saveDocument(forFile());  // tests: the design file
             else if (step::isStepName(m_scriptExport)) {
                 step::WriteReport rep;
                 std::string error;
@@ -955,7 +956,22 @@ int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
 bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
     float best = 1e30f;
+    const Feature* had = nullptr;
+    bool hadShown = false;
+    const TriangleHit part = hitPart(m_build, ray, seenOnly());
+    const float wall = part ? part.distance : 1e30f;  // what lies behind the part can't be seen
     sketchId = shapeId = -1;
+    auto size = [](const Feature& f, int id) {
+        for (const Shape& s : f.shapes)
+            if (s.id == id) {
+                float a = 0;
+                for (const Polygon2& l : shapeLoops(s, f.shapes)) a = std::max(a, std::fabs(signedArea(l)));
+                return a;
+            }
+        for (const SketchRegion& r : sketchRegions(f))
+            if (r.shape.id == id) return std::fabs(signedArea(r.shape.pts));
+        return 1e30f;
+    };
     for (const Feature& f : m_doc.features) {
         if (f.type != FeatureType::Sketch) continue;
         Vector2 p;
@@ -969,7 +985,11 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         if (id >= kRegionIdBase) closed = true;
         bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && (m_loftFirstSketch >= 0 || m_newPipe)) || m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Bend || m_newFeatureType == FeatureType::Extrude);
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
-        if (dist < best - 0.01f) { best = dist; sketchId = f.id; shapeId = id; }
+        // A sketch that is shown wins over a hidden one, then the nearest, then (in the same plane) the smallest area
+        const float same = std::max(0.01f, dist * 1e-4f);
+        const bool shown = !f.hidden && dist < wall + std::max(0.05f, dist * 2e-3f);
+        bool wins = !had || (shown != hadShown ? shown : dist < best - same || (dist < best + same && size(f, id) < size(*had, shapeId) * 0.999f));
+        if (wins) { best = dist; had = &f; hadShown = shown; sketchId = f.id; shapeId = id; }
     }
     return sketchId >= 0;
 }
@@ -1260,6 +1280,7 @@ void App::openPath(const std::string& path) {
     m_home = false;
     m_doc  = d;
     m_path = path;
+    m_hiddenBodies = m_doc.hiddenBodies;
     std::string linkNotes;
     int linked = refreshComponents(m_doc, m_path, false, linkNotes);  // parts that changed while this was closed
     m_lastLinkCheck = GetTime();
@@ -1282,13 +1303,19 @@ void App::saveDocument(bool saveAs) {
     saveTo(m_path);
 }
 
+// The design as it goes into a file: with what is hidden right now, so it looks the same when it is opened again.
+const Document& App::forFile() {
+    m_doc.hiddenBodies = m_hiddenBodies;
+    return m_doc;
+}
+
 bool App::saveTo(const std::string& path) {
     for (Feature& f : m_doc.features)  // components: remember where they are from this file's folder
         if (f.type == FeatureType::Import && !f.linkPath.empty()) {
             std::string file = componentFile(f, m_path);
             if (fileStamp(file)) { f.linkPath = file; f.linkRel = componentRelPath(file, path); }
         }
-    if (!lib::writeFile(path, ::saveDocument(m_doc))) { message("Could not save " + path); return false; }
+    if (!lib::writeFile(path, ::saveDocument(forFile()))) { message("Could not save " + path); return false; }
     m_path  = path;
     m_dirty = false;
     updateTitle();
@@ -1336,7 +1363,7 @@ void App::autosave() {
         t.autosaveNo = no;
         t.autosaveText = std::move(kept);
     };
-    if (m_dirty) keep(m_tabs[m_tab], m_doc, m_path);
+    if (m_dirty) keep(m_tabs[m_tab], forFile(), m_path);
     for (int i = 0; i < (int)m_tabs.size(); i++) {
         DocTab& t = m_tabs[i];
         if (i == m_tab || !t.autosaveDue) continue;
@@ -1371,6 +1398,7 @@ bool App::recoverAutosave() {
         t.autosaveNo = no;
         std::string err;
         if (!loadDocument(data, t.doc, err)) { dropAutosave(t); continue; }
+        t.hiddenBodies = t.doc.hiddenBodies;
         t.path = path;
         t.dirty = true;  // still unsaved
         found.push_back(std::move(t));
@@ -1820,7 +1848,7 @@ void App::startCopy(FeatureType type) {
         if (hi - lo >= f.spacing) f.spacing = std::ceil((hi - lo) / 5) * 5 + 5;
     }
     addFeature(f);
-    if (type == FeatureType::Mirror) m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());  // to click a face of
+    if (type == FeatureType::Mirror || type == FeatureType::Pattern) m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());  // to click a face of
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2026,6 +2054,36 @@ bool App::editingEdges() const {
 bool App::editingMirror() const {
     const Feature* f = m_doc.find(m_featureId);
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::Mirror;
+}
+
+bool App::editingPattern() const {
+    const Feature* f = m_doc.find(m_featureId);
+    return m_mode == Mode::EditFeature && f && f->type == FeatureType::Pattern && !f->alongPath;
+}
+
+int App::edgeUnderMouse() const {
+    // nearest edge on screen, within a few pixels
+    Vector2 mouse = GetMousePosition();
+    float best = 9.0f;
+    ui::ScreenView screen(m_orbit.camera());
+    PickFilter seen = seenOnly();
+    std::vector<std::pair<float, int>> near;
+    for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
+        const auto& [ea, eb] = m_edgeBuild.edges[k];
+        if (seen) {
+            int body = k < m_edgeBuild.edgeBody.size() ? m_edgeBuild.edgeBody[k] : 0;
+            if (!seen(body, ea) && !seen(body, eb)) continue;
+        }
+        Vector2 a = screen(ea), b = screen(eb);
+        Vector2 ab = Vector2Subtract(b, a);
+        float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
+        float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
+        if (d < best) near.push_back({d, (int)k});
+    }
+    std::sort(near.begin(), near.end());
+    for (const auto& [d, k] : near)  // the nearest one that isn't behind the part
+        if (edgeInSight(m_edgeBuild, k, mouse)) return k;
+    return -1;
 }
 
 bool App::editingFaces() const {
@@ -2557,7 +2615,7 @@ void App::editFeature(int id) {
         message(f->name + " takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.");
         return;
     }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || isFaceFeature(f->type) ||
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) ||
         (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
     m_pickedOf = m_roundOf = nullptr;
     m_pickOneFace = f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty();
@@ -3767,8 +3825,8 @@ void App::offsetSelectedShape() {
     const Shape* src = nullptr;
     for (const Shape& s : sk->shapes)
         if (s.id == m_selectedShape) src = &s;
-    if (!src || src->type == ShapeType::Offset || src->type == ShapeType::Text) {
-        message("Select a shape first, then Offset (an open line gets a wall around it)");
+    if (!src || src->type == ShapeType::Text) {
+        message(src ? "Text can't be offset" : "Select a shape first, then Offset (an open line gets a wall around it)");
         return;
     }
     bool open = !shapeClosed(*src);
@@ -4006,6 +4064,11 @@ void App::updateHover() {
                 const TriangleHit hit = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly());
                 if (hit && flatFace(hit.tri)) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
             }
+            if (m_hoverCon < 0 && editingPattern()) {
+                m_hoverEdge = edgeUnderMouse();
+                if (m_hoverEdge >= 0 && Vector3Length(m_edgeBuild.edgeNormals[m_hoverEdge].first) < 0.5f) m_hoverEdge = -1;
+                if (m_hoverEdge < 0) m_hoverEdge = edgeOfRound(hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()).tri);
+            }
             break;
         }
         if (m_loftAdding) { pickProfileUnderMouse(m_hoverSketch, m_hoverProfile); break; }
@@ -4017,30 +4080,9 @@ void App::updateHover() {
             updateFacePoints();
         }
         if (editingEdges() || pickingHinge()) {
-            // nearest edge on screen, within a few pixels
-            Vector2 mouse = GetMousePosition();
-            float best = 9.0f;
-            ui::ScreenView screen(m_orbit.camera());
-            PickFilter seen = seenOnly();
-            std::vector<std::pair<float, int>> near;
-            for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
-                const auto& [ea, eb] = m_edgeBuild.edges[k];
-                if (seen) {
-                    int body = k < m_edgeBuild.edgeBody.size() ? m_edgeBuild.edgeBody[k] : 0;
-                    if (!seen(body, ea) && !seen(body, eb)) continue;
-                }
-                Vector2 a = screen(ea), b = screen(eb);
-                Vector2 ab = Vector2Subtract(b, a);
-                float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
-                float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
-                if (d < best) near.push_back({d, (int)k});
-            }
-            std::sort(near.begin(), near.end());
-            for (const auto& [d, k] : near)  // the nearest one that isn't behind the part
-                if (edgeInSight(m_edgeBuild, k, mouse)) { m_hoverEdge = k; break; }
+            m_hoverEdge = edgeUnderMouse();
             if (m_hoverEdge < 0 && editingEdges()) {  // over a face instead: clicking it picks all its edges
-                Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
-                m_hoverFace = hitPart(m_edgeBuild, ray, seenOnly()).tri;
+                m_hoverFace = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()).tri;
             }
         }
         break;
@@ -4271,6 +4313,16 @@ void App::handleViewportClick() {
                 f->edges    = {{m_hoverFacePoint, m_hoverFacePoint, n, {0, 0, 0}, false}};
                 m_dirty     = true;
                 rebuild();
+            } else if (m_hoverEdge >= 0 && editingPattern()) {
+                Feature* f = m_doc.find(m_featureId);
+                const auto& [a, b] = m_edgeBuild.edges[m_hoverEdge];
+                const auto& [n1, n2] = m_edgeBuild.edgeNormals[m_hoverEdge];
+                f->edges    = {edgePick(m_hoverEdge).size() > 1 ? EdgeRef{a, b, n1, n2, !m_edgeBuild.edgeConvex[m_hoverEdge]} : edgeChain(m_hoverEdge)};
+                f->mirrorAt = 2;
+                f->conId    = -1;
+                m_dirty     = true;
+                rebuild();
+                focusMainField(*f);
             }
             break;
         }
@@ -4440,7 +4492,7 @@ void App::handleShortcuts() {
         bool enterKey = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
         if (fieldFocused && enterKey && m_focusField == 855) {
             m_focusField = -1;
-            if (!m_path.empty() && lib::writeFile(m_path, ::saveDocument(m_doc))) { m_dirty = false; updateTitle(); }
+            if (!m_path.empty() && lib::writeFile(m_path, ::saveDocument(forFile()))) { m_dirty = false; updateTitle(); }
             if (saveVersion(m_versionMsg, false)) m_versionMsg.clear();
             return;
         }
@@ -4534,7 +4586,10 @@ void App::handleShortcuts() {
     }
     if (fieldFocused) {
         if (enter && !m_fieldBad.empty()) message(m_fieldBad);
-        else if (enter || esc) m_focusField = -1;
+        else if (enter || esc) {
+            if (m_focusField == 98) m_bodyPanel = false;  // F2 on a body: the new name is in, so the panel has done its job
+            m_focusField = -1;
+        }
         return;
     }
 
@@ -4633,10 +4688,11 @@ void App::handleShortcuts() {
     if (m_mode == Mode::Model) {
         if (key(KEY_V)) {
             const Feature* f = m_doc.find(m_selectedFeature);
-            if (m_selBodies.empty() && !f && !m_hiddenBodies.empty()) {
+            const bool can = !m_selBodies.empty() || (f && (f->type == FeatureType::Sketch || f->type == FeatureType::Construct));
+            if (!can && !m_hiddenBodies.empty()) {
                 m_hiddenBodies.clear();
                 message("All bodies are shown again");
-            } else if (!m_selBodies.empty() || (f && (f->type == FeatureType::Sketch || f->type == FeatureType::Construct))) toggleShown();
+            } else if (can) toggleShown();
             else message("V hides or shows a body, a sketch or a construction plane: select one first. Revolve is on Shift+V");
         }
         // drawing tools without a sketch: first where it goes, then draw

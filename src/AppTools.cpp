@@ -451,11 +451,36 @@ void App::holeEdgePick(int seg) {
     focusTool(slot ? HoleOff2 : HoleOff1);
 }
 
+// Round things under the face: screw posts and holes in the part below, so that holes in a lid land right over them.
+// Each is moved up to the face; its `ref` stays where it is.
+void App::roundsBelow(const SketchPlane& p) {
+    std::set<int> depths;  // in 1/100 mm
+    auto depth = [&](Vector3 v) { return Vector3DotProduct(Vector3Subtract(v, p.origin), p.n); };
+    for (size_t i = 0; i < m_edgeBuild.edges.size(); i++) {
+        const auto& [a, b] = m_edgeBuild.edges[i];
+        if (const float d = depth(a); d < -0.02f && std::fabs(d - depth(b)) < 1e-3f && !m_hiddenBodies.count(m_edgeBuild.edgeBody[i])) depths.insert((int)std::round(d * 100));
+    }
+    int looked = 0;
+    for (auto it = depths.rbegin(); it != depths.rend() && looked < 40; ++it, looked++) {  // the nearest first
+        SketchPlane at = p;
+        at.origin = Vector3Add(p.origin, Vector3Scale(p.n, *it / 100.0f));
+        for (PartEdge e : edgesIn(m_edgeBuild, at, m_hiddenBodies)) {
+            if (!e.round) continue;
+            e.centre = p.to3D(p.to2D(e.centre));
+            bool there = false;
+            for (const PartEdge& o : m_holeRounds) there = there || Vector3Distance(o.centre, e.centre) < 0.02f;
+            if (!there) m_holeRounds.push_back(e);
+        }
+    }
+}
+
 // The circle on this face that the mouse is on, or close to the middle of (inside it, on top of a post)
 void App::roundUnderMouse(const SketchPlane& p, const TriangleHit& hit) {
     if (m_holeRoundsBuild != m_buildCount || Vector3Distance(p.n, m_holeRoundsOn.n) > 1e-4f || std::fabs(Vector3DotProduct(Vector3Subtract(p.origin, m_holeRoundsOn.origin), p.n)) > 1e-3f) {
         m_holeRounds = edgesIn(m_edgeBuild, p, m_hiddenBodies);
         m_holeRounds.erase(std::remove_if(m_holeRounds.begin(), m_holeRounds.end(), [](const PartEdge& e) { return !e.round && !e.arc; }), m_holeRounds.end());
+        m_holeRoundsFlat = m_holeRounds.size();
+        roundsBelow(p);
         m_holeRoundsOn = p;
         m_holeRoundsBuild = m_buildCount;
     }
@@ -466,10 +491,11 @@ void App::roundUnderMouse(const SketchPlane& p, const TriangleHit& hit) {
     for (size_t k = 0; k < m_holeRounds.size(); k++) {
         const PartEdge& e = m_holeRounds[k];
         const float mm = pixelAt(e.centre), r = e.radius / mm, d = Vector2Distance(on, p.to2D(e.centre)) / mm;
-        bool rim = std::fabs(d - r) < 6 && !(hit && hit.distance < Vector3Distance(m_orbit.camera().position, p.to3D(on)) - 0.05f);  // (not behind something)
+        const bool below = k >= m_holeRoundsFlat;
+        bool rim = !below && std::fabs(d - r) < 6 && !(hit && hit.distance < Vector3Distance(m_orbit.camera().position, p.to3D(on)) - 0.05f);  // (not behind something)
         if (rim && e.arc) rim = fromLine(mouse, ui::toScreen(e.ref.a, m_orbit.camera()), ui::toScreen(e.ref.b, m_orbit.camera())) < 6 || Vector3Distance(p.to3D(on), Vector3Lerp(e.from, e.to, 0.5f)) < Vector3Distance(e.from, e.to) / 2 + mm * 4;
         const bool middle = e.round && hit && std::fabs(Vector3DotProduct(Vector3Subtract(hit.point, e.centre), p.n)) < 1e-2f && d < r &&
-                            ((d < r * 0.8f && r < 45) || Vector2Distance(mouse, ui::toScreen(e.centre, m_orbit.camera())) < 14);  // (anywhere on a small post)
+                            ((d < r * 0.8f && r < 45 && !below) || Vector2Distance(mouse, ui::toScreen(e.centre, m_orbit.camera())) < 14);  // (anywhere on a small post)
         const float far = rim ? std::fabs(d - r) : d;
         if ((rim || middle) && far < best) { best = far; m_holeRound = (int)k; }
     }
@@ -1262,7 +1288,9 @@ void App::drawToolOverlay() {
         for (int i = 0; i < n; i++) DrawLineEx(rim(i), rim(i + 1), 3, col::highlight);
         const Vector2 c = screen(e.centre);
         dot(c, 4, {30, 32, 42, 255}, col::highlight);
-        text("Middle", c.x + 12, c.y - 20, 14, col::text);
+        const char* say = m_holeRound >= (int)m_holeRoundsFlat ? "Right over the round edge below" : "Middle";
+        DrawRectangleRec({c.x + 10, c.y - 24, textWidth(say, 14) + 10, 20}, {30, 32, 42, 220});
+        text(say, c.x + 15, c.y - 21, 14, col::text);
     }
 
     const std::vector<ToolHandle> list = toolHandles();

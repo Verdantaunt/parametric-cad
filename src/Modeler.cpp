@@ -1506,11 +1506,12 @@ static Manifold makeCopies(const Feature& f, const Manifold& src, std::string& e
     int rows = f.circular ? 1 : std::max(1, std::min(f.count2, 200));
     if (count < 2 && rows < 2) { error = "Count must be at least 2"; return Manifold(); }
     if (count * rows > 2000) { error = "Too many copies (at most 2000)"; return Manifold(); }
-    Vector3 axis = f.conId >= 0 ? f.con.n : userAxis(f.direction);
+    const bool placed = f.conId >= 0 || f.mirrorAt == 2;
+    Vector3 axis = placed ? f.con.n : userAxis(f.direction);
     if (f.circular) {
         bool full = std::fabs(std::fabs(f.angle) - 360.0f) < 0.01f;
         double deg = f.angle / (double)(full ? count : (count - 1));
-        if (f.conId >= 0) return copyRow(src, count, [&](const Manifold& m, int i) { return m.Transform(turnAbout(f.con.origin, axis, deg * i)); }, limit);
+        if (placed) return copyRow(src, count, [&](const Manifold& m, int i) { return m.Transform(turnAbout(f.con.origin, axis, deg * i)); }, limit);
         return copyRow(src, count, [&](const Manifold& m, int i) { return m.Rotate(axis.x * deg * i, axis.y * deg * i, axis.z * deg * i); }, limit);
     }
     auto along = [](Vector3 dir, float step) {
@@ -3004,6 +3005,26 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     r.picks[f.id] = {e};
                 }
             }
+            if (f.type == FeatureType::Pattern && f.mirrorAt == 2 && f.conId < 0 && !f.alongPath) {  // the line along an edge, or through the middle of a round one
+                if (f.edges.empty()) { r.errors[i] = f.circular ? "Click the round edge or face to go around" : "Click the edge to go along"; continue; }
+                EdgeRef pick = f.edges[0], is;
+                std::vector<std::pair<Vector3, Vector3>> curve;
+                if (!track.findEdge(pick, allBodies(), is, curve)) {
+                    r.errors[i] = "The edge it follows is gone (" + track.reason(pick) + "). Edit it and click another";
+                    r.lostEdges[f.id] = {pick};
+                    continue;
+                }
+                r.picks[f.id] = {pick};
+                r.foundEdges[f.id] = {is};
+                SketchPlane& line = doc.features[i].con;
+                con::Circle round;
+                if (con::circleOf(curve, {is.a, is.b}, round)) {
+                    circleIn(curve, {is.a, is.b}, round.normal, round.centre, round.radius);  // (closer, when only a part of it is there)
+                    line.origin = round.centre;
+                    line.n = con::steady(round.normal);
+                }
+                else { line.origin = is.a; line.n = con::steady(Vector3Normalize(Vector3Subtract(is.b, is.a))); }
+            }
             if (f.sourceId == 0) {  // copy the whole part built so far
                 if (blank(partId)) { r.errors[i] = "Nothing to copy yet"; continue; }
                 std::string error;
@@ -3446,7 +3467,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         for (const Shape& s : doc.features[si].shapes) if (s.id == holeShape(f, k)) spot = s.pos;
                         if (auto on = f.holeRound.find(holeShape(f, k)); on != f.holeRound.end()) {
                             refs::Tracker::Bodies all;
-                            for (auto& [id, b] : bodies) if ((f.body == 0 || id == partId) && !blank(id)) all.push_back({id, &b});
+                            for (auto& [id, b] : bodies) if (!blank(id)) all.push_back({id, &b});  // (a lid's hole can be over a post of the box)
                             EdgeRef pick = on->second, is;
                             std::vector<std::pair<Vector3, Vector3>> curve;
                             Vector3 centre;

@@ -644,7 +644,8 @@ std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) 
         const Shape* src = nullptr;
         for (const Shape& o : all)
             if (o.id == s.sourceShape) src = &o;
-        if (!src || src->type == ShapeType::Offset || src->type == ShapeType::Text) return {};
+        if (!src || src->type == ShapeType::Text) return {};
+        if (src->type == ShapeType::Offset && src->id >= s.id) return {};  // offsets of offsets only look back, so they never go in circles
         if (!shapeClosed(*src)) {
             // An open line: a wall s.w thick centred on it, flat ends, round at the bends.
             Polygon2 line = shapeOutline(*src);
@@ -1730,6 +1731,7 @@ std::string saveDocument(const Document& doc) {
     }
     if (!doc.fonts.empty()) root["fonts"] = doc.fonts;
     if (doc.color.a) root["color"] = {doc.color.r, doc.color.g, doc.color.b};
+    if (!doc.hiddenBodies.empty()) root["hiddenBodies"] = doc.hiddenBodies;
     if (!doc.bodyNames.empty()) {
         json bn = json::object();
         for (const auto& [b, n] : doc.bodyNames) bn[std::to_string(b)] = n;
@@ -1808,6 +1810,7 @@ std::string saveDocument(const Document& doc) {
 bool sameDocument(const Document& a, const Document& b) {
     if (a.features.size() != b.features.size()) return false;
     Document x = a, y = b;
+    x.hiddenBodies = y.hiddenBodies = {};  // a way of looking at it, not the design
     for (size_t i = 0; i < x.features.size(); i++) {  // the big things are shared between versions: quick to compare
         Feature &f = x.features[i], &g = y.features[i];
         if (f.canvasData != g.canvasData || f.meshVerts != g.meshVerts || f.meshTris != g.meshTris || f.meshFaces != g.meshFaces || f.meshSurfaces != g.meshSurfaces) return false;
@@ -1939,6 +1942,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             const json& c = root.at("color");
             d.color = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
         }
+        if (root.contains("hiddenBodies")) d.hiddenBodies = root.at("hiddenBodies").get<std::set<int>>();
         if (root.contains("bodyNames"))
             for (const auto& [k, n] : root.at("bodyNames").items()) d.bodyNames[std::stoi(k)] = n.get<std::string>();
         if (root.contains("components"))
