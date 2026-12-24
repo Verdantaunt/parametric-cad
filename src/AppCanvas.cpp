@@ -101,6 +101,7 @@ bool App::arrowBox(Rectangle& r) const {
 }
 
 void App::valueBox(Rectangle r, const std::string& value, const char* unit, bool focused, bool selected) const {
+    m_valueBoxes.push_back(r);
     DrawRectangleRec(r, col::field);
     DrawRectangleLinesEx(r, focused ? 2.0f : 1.0f, focused ? col::accent : col::border);
     float w = textWidth(value, 14), y = r.y + (r.height - 14) / 2 - 1;

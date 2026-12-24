@@ -652,6 +652,26 @@ void checkViews() {
     report(quiet && r.warned.count(copies), "pattern-misses", quiet ? "copies outside the part are told" : "a warning for copies that land");
 }
 
+// Deleting the cone of a countersunk hole leaves a plain hole, with nothing inside the plate where the cone was
+void checkCone() {
+    Maker m;
+    m.box(90, 90, 8);
+    Feature f;
+    f.sketchId = m.sketch(8, {{0, 0, 36, 0}}); f.shapeId = 1; f.holeType = 2; f.holeD2 = 46; f.body = 1;
+    const int hole = m.add(f, FeatureType::Hole);
+    const float c = std::sqrt(0.5f);
+    m.onFaces(FeatureType::DeleteFace, {m.face({20.5f, 5.5f, 0}, {-c, c, 0})});
+    BuildResult r = m.build();
+    int stray = 0;  // lines anywhere but at the two rims and round the plate
+    for (const auto& [a, b] : r.edges)
+        for (Vector3 p : {a, b}) stray += std::hypot(p.x, p.z) < 40 && (std::fabs(std::hypot(p.x, p.z) - 18) > 0.05f || (p.y > 0.01f && p.y < 7.99f));
+    const double want = 90 * 90 * 8 - 32 * 18 * 18 * std::sin(2 * PI / 64) * 8, got = volume(r);
+    report(r.errors.back().empty() && stray == 0 && std::fabs(got - want) < 2, "delete-cone", std::to_string(stray) + " stray lines, " + std::to_string(got) + " mm3 (want " + std::to_string(want) + ")");
+    m.at(hole).holeD2 = 30;
+    r = m.build();
+    report(r.warned.count(hole), "countersink-too-small", "told that it does nothing");
+}
+
 // Which faces a tangent chain takes: the walls and the roundings between them, not the top.
 void checkChain() {
     Maker m;
@@ -782,6 +802,7 @@ int checkFaces() {
     checkByHand();
     checkChain();
     checkViews();
+    checkCone();
     checkShell();
     checkRound();
     return s_failures;

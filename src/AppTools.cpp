@@ -1703,6 +1703,11 @@ bool App::drawHoleDialog(Feature* f) {
         if (f->holeScrew >= 0 && f->holeKind < 3) applyHolePreset(*f, f->holeScrew, type);  // the sizes of that screw's head
         else if (holeThreaded(*f)) applyHoleHead(*f, type);
         f->holeType = type;
+        const Feature* sk = m_doc.find(f->sketchId);
+        float dia = f->holeDia;
+        if (sk && dia <= 0) for (const Shape& c : sk->shapes) if (c.id == f->shapeId) dia = c.diameter;
+        if (type && f->holeD2 <= dia && !f->exprs.count("holeD2"))  // one from a smaller hole would do nothing here
+            f->holeD2 = std::round(2 * (dia + std::clamp(dia * 0.8f, 1.0f, 10.0f))) / 2;
         f->holeThrough = thrWas;
         f->distance = deep;
         m_dirty = true;

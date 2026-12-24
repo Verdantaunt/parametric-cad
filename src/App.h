@@ -282,6 +282,7 @@ private:
     bool arrowBox(Rectangle& r) const;
     void drawArrow();
     void valueBox(Rectangle r, const std::string& value, const char* unit, bool focused, bool selected) const;
+    mutable std::vector<Rectangle> m_valueBoxes;  // drawn this frame: a message keeps off them
     void drawSketchSizes();
     void drawFeatureFaces() const;
     void drawBodyGhost() const;

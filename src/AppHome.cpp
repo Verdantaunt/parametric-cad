@@ -1501,6 +1501,14 @@ void App::drawDataPanel() {
 // Messages and questions
 
 void App::drawMessage() {
+    const std::vector<Rectangle> taken = std::move(m_valueBoxes);
+    m_valueBoxes.clear();
+    auto clear = [&](Rectangle r) {  // under the number boxes in the view, never over the number you are typing
+        for (size_t tries = 0; tries <= taken.size(); tries++)
+            for (const Rectangle& b : taken)
+                if (CheckCollisionRecs({r.x - 6, r.y - 6, r.width + 12, r.height + 12}, b)) r.y = b.y + b.height + 8;
+        return r;
+    };
     if (GetTime() - m_messageTime >= 4.0) return;
     // in the middle of the free part of the view: between the browser and an open dialog or the view cube
     const float y = m_home ? ui::screenH() - kBottomH - 62 : kToolbarH + 14.0f;
@@ -1509,7 +1517,7 @@ void App::drawMessage() {
     const float cx = left + (right - left) / 2, room = std::max(200.0f, right - left - 24);
     if (m_messageDone) {
         float a = textWidth("Saved", 16, Weight::Bold), w = 50 + a + 12 + textWidth(m_message, 16) + 16;
-        Rectangle r = {std::round(cx - w / 2), y, w, 46};
+        const Rectangle r = clear({std::round(cx - w / 2), y, w, 46});
         DrawRectangleRec(r, col::strip);
         DrawRectangleLinesEx(r, 1, Color{52, 199, 89, 255});
         DrawLineEx({r.x + 17, r.y + 24}, {r.x + 24, r.y + 31}, 3.5f, Color{52, 199, 89, 255});
@@ -1527,7 +1535,7 @@ void App::drawMessage() {
     one = fit(one, room - 28, 14);
     two = fit(two, room - 28, 14);
     const float w = std::round(std::max(textWidth(one, 14), textWidth(two, 14))) + 28, h = two.empty() ? 32 : 50;
-    const Rectangle r = {std::round(cx - w / 2), y, w, h};
+    const Rectangle r = clear({std::round(cx - w / 2), y, w, h});
     DrawRectangleRec(r, col::strip);
     DrawRectangleLinesEx(r, 1, col::subtle);
     text(one, r.x + 14, r.y + 9, 14, col::text);

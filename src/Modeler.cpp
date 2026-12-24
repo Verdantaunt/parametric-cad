@@ -4072,6 +4072,11 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (cut) {
             if (f.body == 0 ? !anyBody() : blank(partId)) { r.errors[i] = noBody(i, f.body, "Nothing to cut yet"); continue; }
             cutFrom(f, solid);
+            if (f.type == FeatureType::Hole && f.holeType && r.errors[i].empty()) {
+                float dia = f.holeDia;
+                if (si >= 0 && dia <= 0) for (const Shape& c : doc.features[si].shapes) if (c.id == f.shapeId) dia = c.diameter;
+                if (f.holeD2 <= dia) warn(i, f.holeType == 1 ? "The counterbore is not wider than the hole, so it does nothing" : "The countersink is not wider than the hole, so it does nothing");
+            }
         } else {
             addTo(partId, solid);
             track.add(partId, f.id, solid);
