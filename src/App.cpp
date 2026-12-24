@@ -1028,10 +1028,11 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         return 1e30f;
     };
     for (const Feature& f : m_doc.features) {
-        if (f.type != FeatureType::Sketch) continue;
+        if (f.type != FeatureType::Sketch || (f.hidden && (m_mode == Mode::Model || (m_mode == Mode::PickProfile && !offersHidden())))) continue;
         Vector2 p;
         float dist;
         if (!f.plane.intersect(ray, p, &dist)) continue;
+        if (m_mode == Mode::Model && dist > wall + std::max(0.05f, dist * 2e-3f)) continue;  // behind the part
         int id = pickShape(f, p, true);
         if (id < 0) continue;
         bool closed = false;
@@ -1672,7 +1673,7 @@ void App::enterModel() {
     m_sketchImport.clear();
     m_mode = Mode::Model;
     m_autoOp = m_throughOp = -1;
-    m_firstTool = SketchTool::Rect;
+    m_firstTool = SketchTool::Select;
     m_sketchId = m_featureId = -1;
     m_selectedShape = -1;
     m_selShapes.clear();
@@ -1745,8 +1746,18 @@ void App::startSketch(SketchTool first) {
     const Feature* on = m_mode == Mode::Model ? m_doc.find(m_selectedFeature) : nullptr;
     const ConGeom* plane = on ? conGeom(on->id) : nullptr;
     const int before = on ? m_doc.indexOf(on->id) : -1;
+    const PartPick* face = flatPick();
+    const PartPick there = face ? *face : PartPick{};
     enterModel();
     m_firstTool = first;
+    if (there.tri >= 0) {  // a flat face is picked: on that one
+        const Vector3 n = m_edgeBuild.tris[there.tri].normal;
+        m_hoverFacePlane  = planeFromFace(there.at, n);
+        m_hoverFacePoint  = there.at;
+        m_hoverFaceAttach = findCapFace(m_doc, there.at, n, m_hoverFaceCap, there.tri < (int)m_edgeBuild.triFeature.size() ? m_edgeBuild.triFeature[there.tri] : -1);
+        placeSketch(m_hoverFacePlane, "Face");
+        return;
+    }
     if (plane && plane->type == ConGeom::Plane && (m_rollback < 0 || before < m_rollback)) {  // a construction plane is selected: on that one
         const SketchPlane p = plane->plane;
         createSketch(p, on->name, on->id);
@@ -1782,7 +1793,7 @@ void App::editSketch(int id) {
     m_mode     = Mode::Sketch;
     m_sketchId = id;
     m_selectedFeature = id;
-    m_tool     = f->shapes.empty() ? SketchTool::Rect : SketchTool::Select;
+    m_tool     = SketchTool::Select;
     m_keptSketch = *f;
     m_keptPrint  = shapesPrint(*f);
 }
@@ -1836,6 +1847,7 @@ void App::setSketchTool(SketchTool t) {
         return;
     }
     sketchCancel();
+    m_sketchWait = SketchWait::None;
     m_dimFirstShape = -1;
     m_rulePicks.clear();
     m_tool = t;
@@ -1844,6 +1856,7 @@ void App::setSketchTool(SketchTool t) {
 
 void App::startFeature(FeatureType type) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (type == FeatureType::Extrude && !takePicks(false, true).empty()) { startPressPull(); return; }  // a face is pulled out
     // If a sketch is open with a closed shape selected, use that shape directly.
     int sketchId = -1, shapeId = -1;
     if (m_mode == Mode::Sketch && m_selectedShape >= 0) {
@@ -1851,6 +1864,8 @@ void App::startFeature(FeatureType type) {
             for (const Shape& sh : s->shapes)
                 if (sh.id == m_selectedShape && isProfile(sh)) { sketchId = s->id; shapeId = sh.id; }
     }
+    const std::vector<int> areas = pickedAreas();
+    if (!areas.empty() && type != FeatureType::Rib && !isSheetFeature(type)) { sketchId = m_selectedFeature; shapeId = areas[0]; }
     const Feature* only = m_mode == Mode::Sketch ? currentSketch() : m_mode == Mode::Model ? m_doc.find(m_selectedFeature) : nullptr;
     if (sketchId < 0 && only && only->type == FeatureType::Sketch) {
         // The sketch that is open, or picked (it is right after Finish sketch), with exactly one shape that fits: no need to click it.
@@ -1880,7 +1895,15 @@ void App::startFeature(FeatureType type) {
         m_mode = Mode::PickProfile;
         return;
     }
-    if (sketchId >= 0) { createFeature(sketchId, shapeId); return; }
+    if (sketchId >= 0) {
+        createFeature(sketchId, shapeId);
+        Feature* f = m_doc.find(m_featureId);
+        if (areas.size() > 1 && m_mode == Mode::EditFeature && f && f->sketchId == sketchId && (type == FeatureType::Extrude || type == FeatureType::Revolve)) {
+            f->moreShapes.assign(areas.begin() + 1, areas.end());
+            rebuild();
+        }
+        return;
+    }
     m_mode = Mode::PickProfile;
 }
 
@@ -2142,10 +2165,10 @@ bool App::editingPattern() const {
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::Pattern && !f->alongPath;
 }
 
-int App::edgeUnderMouse() const {
+int App::edgeUnderMouse(float reach) const {
     // nearest edge on screen, within a few pixels
     Vector2 mouse = GetMousePosition();
-    float best = 9.0f;
+    float best = reach;
     ui::ScreenView screen(m_orbit.camera());
     PickFilter seen = seenOnly();
     std::vector<std::pair<float, int>> near;
@@ -2551,6 +2574,7 @@ void App::startLithophane(const std::string& given) {
 void App::startBodyShell() {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first, then hollow it out"); return; }
+    const std::vector<PartPick> given = takePicks(false, true);  // the open sides
     enterModel();
     beginChange();
     Feature f;
@@ -2558,7 +2582,9 @@ void App::startBodyShell() {
     f.type = FeatureType::BodyShell;
     f.name = m_doc.newName(f.type);
     f.wall = 2;
-    f.body = workBody();
+    f.body = given.empty() ? workBody() : given[0].body;
+    for (const PartPick& p : given)
+        if (p.flat) f.edges.push_back(faceRef(p));
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
@@ -2572,6 +2598,7 @@ void App::startBodyShell() {
 void App::startEdgeFillet(bool chamfer) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first, then round its edges"); return; }
+    const std::vector<PartPick> given = takePicks(true, true);  // edges, or all edges of a face
     enterModel();
     beginChange();
     Feature f;
@@ -2586,7 +2613,12 @@ void App::startEdgeFillet(bool chamfer) {
             if (o.type == FeatureType::EdgeFillet && o.edgeChamfer) n++;
         f.name = "Chamfer" + std::to_string(n);
     }
-    f.body = workBody();
+    f.body = given.empty() ? workBody() : given[0].body;
+    for (const PartPick& p : given) {
+        std::vector<EdgeRef> of = p.edges.empty() ? faceEdges(p.tri) : p.edges;
+        for (const EdgeRef& e : of)
+            if (std::none_of(f.edges.begin(), f.edges.end(), [&](const EdgeRef& o) { return Vector3Distance(o.a, e.a) + Vector3Distance(o.b, e.b) < 1e-3f || Vector3Distance(o.a, e.b) + Vector3Distance(o.b, e.a) < 1e-3f; })) f.edges.push_back(e);
+    }
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
@@ -2846,9 +2878,10 @@ std::string App::bodyNames(const std::vector<int>& bodies) const {
 
 void App::deleteSelected() {
     if (m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+    else if (const Component* c = m_doc.component(selectedComponent()); !m_picks.empty() && !(c && c->inserted)) deletePicked();
     else if (selectedComponent() >= 0) removeComponent(selectedComponent());
     else if (!m_selBodies.empty()) removeBodies();
-    else message("Nothing is selected. Click a body, or a step in the timeline, then press Del.");
+    else message("Nothing is selected. Click a face, double-click a body or click a step in the timeline, then press Del.");
 }
 
 // ---------------------------------------------------------------------------
@@ -2936,6 +2969,7 @@ void App::sketchClick() {
         bool again = GetTime() - m_partClickTime < 0.4 && Vector2Distance(GetMousePosition(), m_partClickAt) < 5;
         m_partClickTime = again ? -1 : GetTime();
         m_partClickAt = GetMousePosition();
+        if (m_sketchWait != SketchWait::None && m_selectedShape >= 0) { shapeArrived(); return; }
         bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
         if (m_selectedShape < 0) {
             // empty space: drag a box over several shapes
@@ -2960,35 +2994,35 @@ void App::sketchClick() {
 }
 
 void App::startSketchPattern() {
-    if (m_selectedShape < 0) { message("Select a shape first, then Pattern to copy it in a row or a circle"); return; }
-    int src = m_selectedShape;
+    const std::set<int> which = pickedShapes();
+    if (which.empty()) { waitForShape(SketchWait::Pattern); return; }
     setSketchTool(SketchTool::Pattern);
-    m_spSource = src;
+    m_spShapes = which;
 }
 
 std::vector<Shape> App::sketchPatternCopies(std::string& error) const {
     error.clear();
     const Feature* sk = m_doc.find(m_sketchId);
-    const Shape* src = nullptr;
-    if (sk)
-        for (const Shape& s : sk->shapes)
-            if (s.id == m_spSource) src = &s;
-    if (!src) { error = "The shape is gone"; return {}; }
     int count = std::clamp((int)std::lround(m_spCount), 2, 100);
     std::vector<Shape> out;
-    for (int k = 1; k < count; k++) {
-        if (m_spCircular) {
-            bool full = std::fabs(std::fabs(m_spAngle) - 360) < 1e-3f;
-            float step = full ? m_spAngle / count : m_spAngle / (count - 1);
-            Shape c = rotateShape(*src, {0, 0}, step * k, error);
-            if (!error.empty()) return {};
-            out.push_back(c);
-        } else {
-            Shape c = *src;
-            translateShape(c, {m_spDx * k, m_spDy * k});
-            out.push_back(c);
+    bool found = false;
+    for (int k = 1; sk && k < count; k++)
+        for (const Shape& src : sk->shapes) {
+            if (!m_spShapes.count(src.id)) continue;
+            found = true;
+            if (m_spCircular) {
+                bool full = std::fabs(std::fabs(m_spAngle) - 360) < 1e-3f;
+                float step = full ? m_spAngle / count : m_spAngle / (count - 1);
+                Shape c = rotateShape(src, {0, 0}, step * k, error);
+                if (!error.empty()) return {};
+                out.push_back(c);
+            } else {
+                Shape c = src;
+                translateShape(c, {m_spDx * k, m_spDy * k});
+                out.push_back(c);
+            }
         }
-    }
+    if (!found) error = "The shape is gone";
     return out;
 }
 
@@ -3004,9 +3038,9 @@ void App::applySketchPattern() {
         c.id = sk->nextShapeId++;
         sk->shapes.push_back(c);
     }
-    m_selectedShape = m_spSource;
+    m_selectedShape = m_spShapes.empty() ? -1 : *m_spShapes.begin();
     m_tool = SketchTool::Select;
-    m_spSource = -1;
+    m_spShapes.clear();
     m_dirty = true;
     message(std::to_string(copies.size()) + (copies.size() == 1 ? " copy added" : " copies added"));
     rebuild();
@@ -3034,28 +3068,31 @@ void App::applyHoneycomb() {
 }
 
 void App::startSketchMirror() {
-    if (m_selectedShape < 0) { message("Select a shape first, then Mirror and click the line to mirror across"); return; }
-    int src = m_selectedShape;
+    const std::set<int> which = pickedShapes();
+    if (which.empty()) { waitForShape(SketchWait::Mirror); return; }
     setSketchTool(SketchTool::Mirror);
-    m_mirrorSource = src;
+    m_mirrorShapes = which;
+    message("Now click the line to mirror across (or the red or green axis)");
 }
 
 void App::toggleConstruction() {
     Feature* sk = currentSketch();
     if (!sk) return;
-    if (m_selectedShape < 0) {  // nothing picked: for what is drawn from now on
+    if (pickedShapes().empty()) {  // nothing picked: for what is drawn from now on
         m_newConstruction = !m_newConstruction;
         message(m_newConstruction ? "Drawing construction lines now: helpers, never part of the solid. X again for normal lines" : "Drawing normal lines again");
         return;
     }
+    const std::set<int> which = pickedShapes();
+    beginChange();
+    sk = currentSketch();
+    bool normal = false;  // one that isn't: then all of them become helpers
+    for (const Shape& s : sk->shapes) normal = normal || (which.count(s.id) && !s.construction);
     for (Shape& s : sk->shapes)
-        if (s.id == m_selectedShape) {
-            beginChange();
-            s.construction = !s.construction;
-            m_dirty = true;
-            message(s.construction ? "Construction: a helper, never part of the solid" : "Normal shape again");
-            rebuild();
-        }
+        if (which.count(s.id)) s.construction = normal;
+    m_dirty = true;
+    message(normal ? "Construction: a helper, never part of the solid" : which.size() > 1 ? "Normal shapes again" : "Normal shape again");
+    rebuild();
 }
 
 void App::projectFace() {
@@ -3567,20 +3604,26 @@ void App::sketchCommit(bool fromEnter) {
     }
     case SketchTool::Mirror: {
         if (fromEnter) return;
-        const Shape* src = nullptr;
-        for (const Shape& o : sk->shapes)
-            if (o.id == m_mirrorSource) src = &o;
-        if (!src) { m_tool = SketchTool::Select; return; }
         if (!m_mirrorHover) { message("Click a straight line (or the red/green axis) to mirror across"); return; }
-        std::string err;
-        Shape m = mirrorShape(*src, m_mirrorA, Vector2Subtract(m_mirrorB, m_mirrorA), err);
-        if (!err.empty()) { message(err); return; }
-        beginChange();
-        m.id = sk->nextShapeId++;
-        sk->shapes.push_back(m);
-        m_selectedShape = m.id;
+        std::vector<Shape> made;
+        for (const Shape& o : sk->shapes) {
+            if (!m_mirrorShapes.count(o.id)) continue;
+            std::string err;
+            made.push_back(mirrorShape(o, m_mirrorA, Vector2Subtract(m_mirrorB, m_mirrorA), err));
+            if (!err.empty()) { message(err); return; }
+        }
         m_tool = SketchTool::Select;
-        m_mirrorSource = -1;
+        m_mirrorShapes.clear();
+        if (made.empty()) return;
+        beginChange();
+        sk = currentSketch();
+        m_selShapes.clear();
+        for (Shape& m : made) {
+            m.id = sk->nextShapeId++;
+            sk->shapes.push_back(m);
+            m_selShapes.insert(m.id);
+        }
+        m_selectedShape = *m_selShapes.begin();
         m_dirty = true;
         rebuild();
         return;
@@ -3965,10 +4008,8 @@ void App::offsetSelectedShape() {
     const Shape* src = nullptr;
     for (const Shape& s : sk->shapes)
         if (s.id == m_selectedShape) src = &s;
-    if (!src || src->type == ShapeType::Text) {
-        message(src ? "Text can't be offset" : "Select a shape first, then Offset (an open line gets a wall around it)");
-        return;
-    }
+    if (!src) { waitForShape(SketchWait::Offset); return; }
+    if (src->type == ShapeType::Text) { message("Text can't be offset"); return; }
     bool open = !shapeClosed(*src);
     int srcId = src->id;
     beginChange();
@@ -4145,6 +4186,7 @@ void App::updateHover() {
     m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = m_hoverCon = -1;
     m_conHover = {};
     m_measureHoverValid = false;
+    if (m_mode != Mode::Model || !mouseInViewport()) m_overFace = m_overEdge = -1;
     if (!mouseInViewport()) { m_hoverBody = -1; return; }
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
 
@@ -4156,9 +4198,12 @@ void App::updateHover() {
         if (mm.x != s_lastMouse.x || mm.y != s_lastMouse.y || s_lastBuild != m_buildCount || m_studyOpen || m_motionPlaying ||
             IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || GetMouseWheelMove() != 0) {
             m_hoverBody = pickBody();
+            updateOver();
             s_lastMouse = mm;
             s_lastBuild = m_buildCount;
         }
+        m_hoverSketch  = m_doc.find(m_overSketch) ? m_overSketch : -1;
+        m_hoverProfile = m_hoverSketch >= 0 ? m_overArea : -1;
     }
     switch (m_mode) {
     case Mode::PickPlane: {
@@ -4316,7 +4361,7 @@ void App::updateHover() {
                     if (dd < best) { best = dd; m_mirrorHover = true; m_mirrorA = a; m_mirrorB = b; }
                 };
                 for (const Shape& s : sk->shapes) {
-                    if (s.type != ShapeType::Polyline || s.id == m_mirrorSource) continue;
+                    if (s.type != ShapeType::Polyline || m_mirrorShapes.count(s.id)) continue;
                     int nseg = segmentCount(s);
                     for (int k = 0; k < nseg; k++)
                         if (k >= (int)s.bulges.size() || s.bulges[k] == 0.0f) consider(s.pts[k], s.pts[(k + 1) % s.pts.size()]);
@@ -4408,7 +4453,7 @@ void App::handleViewportClick() {
         break;
     case Mode::PickProfile: {
         if (m_hoverSketch < 0 && pickFaceToPull()) break;
-        if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : "Click inside a closed shape"); break; }
+        if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : offersHidden() ? "Click inside a closed shape" : "Click inside a closed shape. A hidden sketch: click its eye in the browser first"); break; }
         bool twoPicks = (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && !m_newPipe;
         if (twoPicks && m_loftFirstSketch < 0) {
             m_loftFirstSketch = m_hoverSketch;
@@ -4601,22 +4646,16 @@ void App::handleViewportClick() {
 // The letters that pick a tool in a sketch. True when one was pressed.
 bool App::sketchToolKey() {
     const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-    if (!shift && IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
-    else if (!shift && IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
-    else if (!shift && IsKeyPressed(KEY_R)) setSketchTool(SketchTool::Rect);
-    else if (!shift && IsKeyPressed(KEY_C)) setSketchTool(SketchTool::Circle);
-    else if (!shift && IsKeyPressed(KEY_D)) startRuleTool(RkDimension);
-    else if (!shift && IsKeyPressed(KEY_F)) setSketchTool(SketchTool::Fillet);
-    else if (!shift && IsKeyPressed(KEY_O)) offsetSelectedShape();
-    else if (!shift && IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Project);
-    else if (!shift && IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Trim);
-    else if (!shift && IsKeyPressed(KEY_U)) setSketchTool(SketchTool::Extend);
-    else if (!shift && IsKeyPressed(KEY_W)) setSketchTool(SketchTool::Spline);
+    struct Key { int key; bool shift; int id; SketchTool tool; };  // id: of its button
+    static const Key keys[] = {{KEY_L, false, 20, SketchTool::Line}, {KEY_A, false, 33, SketchTool::Arc}, {KEY_R, false, 21, SketchTool::Rect}, {KEY_C, false, 22, SketchTool::Circle},
+                               {KEY_F, false, 35, SketchTool::Fillet}, {KEY_P, false, 34, SketchTool::Project}, {KEY_T, false, 72, SketchTool::Trim}, {KEY_U, false, 75, SketchTool::Extend},
+                               {KEY_W, false, 39, SketchTool::Spline}, {KEY_O, true, 23, SketchTool::Slot}, {KEY_P, true, 24, SketchTool::Polygon}, {KEY_T, true, 31, SketchTool::Text}};
+    for (const Key& k : keys)
+        if (shift == k.shift && IsKeyPressed(k.key)) { setSketchTool(k.tool); toolUsed(k.id); return true; }
+    if (!shift && IsKeyPressed(KEY_D)) { startRuleTool(RkDimension); toolUsed(140); }
+    else if (!shift && IsKeyPressed(KEY_O)) { offsetSelectedShape(); toolUsed(32); }
     else if (!shift && IsKeyPressed(KEY_X)) toggleConstruction();
-    else if (shift && IsKeyPressed(KEY_O)) setSketchTool(SketchTool::Slot);
-    else if (shift && IsKeyPressed(KEY_P)) setSketchTool(SketchTool::Polygon);
-    else if (shift && IsKeyPressed(KEY_T)) setSketchTool(SketchTool::Text);
-    else if (shift && IsKeyPressed(KEY_I)) startSketchMirror();
+    else if (shift && IsKeyPressed(KEY_I)) { startSketchMirror(); toolUsed(36); }
     else return false;
     return true;
 }
@@ -4640,7 +4679,9 @@ bool App::nextDimension() {
 }
 
 void App::handleShortcuts() {
-    bool ctrl  = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    // Ctrl+Alt is something else than Ctrl: it is also what AltGr sends on Windows, to type @, { and the like
+    const bool alt = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT), control = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    bool ctrl  = control && !alt;
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     bool fieldFocused = m_focusField >= 0;
 
@@ -4651,6 +4692,11 @@ void App::handleShortcuts() {
         return;
     }
     if (m_menuOpen >= 0 && (IsKeyPressed(KEY_ESCAPE) || (m_menuOpen == 98 && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))))) { m_menuOpen = -1; return; }  // only the list closes
+    if (control && alt) {  // Fusion's keys for showing and hiding the panels
+        if (!fieldFocused && !m_cmdOpen && IsKeyPressed(KEY_P)) toggleDataPanel();
+        if (!fieldFocused && !m_cmdOpen && IsKeyPressed(KEY_B) && !m_home) m_browserOpen = !m_browserOpen;
+        if (!m_cmdOpen) return;
+    }
     if (tabKeys(ctrl, shift)) return;
     if (m_home) { homeKeys(ctrl, shift); return; }
     if (ctrl && IsKeyPressed(KEY_K)) { openCommandSearch(!m_cmdOpen); return; }
@@ -4697,10 +4743,11 @@ void App::handleShortcuts() {
         if (IsKeyPressed(KEY_P)) toggleDataPanel();
         if (IsKeyPressed(KEY_E)) openExportDialog(0);
         if (IsKeyPressed(KEY_I) && !m_drawingWs && !m_renderWs) importFile();
-        if (fieldFocused && (IsKeyPressed(KEY_A) || IsKeyPressed(KEY_C) || IsKeyPressed(KEY_V) || IsKeyPressed(KEY_D))) {
+        if (fieldFocused && (IsKeyPressed(KEY_A) || IsKeyPressed(KEY_C) || IsKeyPressed(KEY_X) || IsKeyPressed(KEY_V) || IsKeyPressed(KEY_D))) {
             // these belong to the number being typed, not to the shapes behind it
             if (IsKeyPressed(KEY_A)) m_fieldFresh = true;
-            if (IsKeyPressed(KEY_C)) SetClipboardText(m_fieldBuf.c_str());
+            if (IsKeyPressed(KEY_C) || IsKeyPressed(KEY_X)) SetClipboardText(m_fieldBuf.c_str());
+            if (IsKeyPressed(KEY_X)) { m_fieldBuf.clear(); m_fieldFresh = false; }
             if (IsKeyPressed(KEY_V))
                 if (const char* clip = GetClipboardText())
                     for (const char* c = clip; *c && *c != '\n' && *c != '\r'; c++)
@@ -4708,6 +4755,12 @@ void App::handleShortcuts() {
             return;
         }
         if (m_drawingWs || m_renderWs) return;  // the rest is about bodies and steps, which can't be seen here
+        if (IsKeyPressed(KEY_B) && m_mode == Mode::Model) {  // Compute All
+            m_buildMemory = makeBuildMemory();
+            rebuild();
+            const size_t bad = failedSteps().size();
+            message(bad ? "Everything is built again. " + std::to_string(bad) + (bad > 1 ? " steps have" : " step has") + " an error" : std::string("Everything is built again"));
+        }
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Model) runContextPick(5032);
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Sketch) runContextPick(5047);
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_C)) copyShape();
@@ -4727,7 +4780,7 @@ void App::handleShortcuts() {
     }
 
     bool enter = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-    bool esc   = IsKeyPressed(KEY_ESCAPE);
+    bool esc   = IsKeyPressed(KEY_ESCAPE) || std::exchange(m_escape, false);  // (or Cancel in the right-click menu)
 
     if (m_drawingWs) {
         if (fieldFocused) {
@@ -4797,7 +4850,7 @@ void App::handleShortcuts() {
         if (m_mode == Mode::Sketch) {
             // one step back at a time; like in Fusion it never leaves the sketch (Enter or the green tick does)
             if (m_tool == SketchTool::Rule && !m_rulePicks.empty()) m_rulePicks.clear();
-            else if (m_tool != SketchTool::Select) setSketchTool(SketchTool::Select);
+            else if (m_tool != SketchTool::Select || m_sketchWait != SketchWait::None) setSketchTool(SketchTool::Select);
             else { m_selectedShape = m_selRule = -1; m_selShapes.clear(); }
         } else if (m_mode == Mode::Model && m_stressOpen && m_stressPick) {
             m_stressPick = 0;
@@ -4806,7 +4859,11 @@ void App::handleShortcuts() {
             m_bodyPanel = false;
             m_selBodies.clear();
         } else {
+            const int back = m_mode == Mode::Measure ? std::exchange(m_measureSketch, -1) : -1;
+            const ViewBack view = m_viewBack;
+            m_viewBack.on = false;
             enterModel();
+            if (back >= 0 && m_doc.find(back)) { editSketch(back); m_tool = SketchTool::Select; m_viewBack = view; }
         }
         return;
     }
@@ -4827,6 +4884,7 @@ void App::handleShortcuts() {
         if (enter && m_tool == SketchTool::Rule) ruleClick(true);
         else if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
         else if (enter && m_tool == SketchTool::Honeycomb) applyHoneycomb();
+        else if (enter && (m_tool != SketchTool::Select || m_sketchWait != SketchWait::None)) setSketchTool(SketchTool::Select);  // the tool is done, not the sketch
         else if (enter) finishSketch();
     } else {
         if ((IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) && m_mode == Mode::Model) deleteSelected();
@@ -4834,15 +4892,16 @@ void App::handleShortcuts() {
         if (enter && m_mode == Mode::Model && m_selectedFeature >= 0) editFeature(m_selectedFeature);
     }
     if (key(KEY_S)) { openCommandSearch(true, true); return; }
-    if (key(KEY_K)) startSketch();
-    if (key(KEY_E)) startFeature(FeatureType::Extrude);
-    if (shifted(KEY_V)) startFeature(FeatureType::Revolve);
-    if (key(KEY_H)) startFeature(FeatureType::Hole);
-    if (key(KEY_Q)) startPressPull();
-    if (key(KEY_I)) { enterModel(); m_mode = Mode::Measure; }
+    if (key(KEY_K)) { startSketch(); toolUsed(40); }
+    if (key(KEY_E)) { startFeature(FeatureType::Extrude); toolUsed(41); }
+    if (shifted(KEY_V)) { startFeature(FeatureType::Revolve); toolUsed(42); }
+    if (key(KEY_H)) { startFeature(FeatureType::Hole); toolUsed(54); }
+    if (key(KEY_Q)) { startPressPull(); toolUsed(71); }
+    if (key(KEY_I)) { startMeasure(); toolUsed(45); return; }
+    if (m_mode == Mode::Sketch && key(KEY_M)) message(pickedShapes().empty() ? "Click a line or shape first, then drag it to move it. A box takes several." : "Drag it to move it. Ctrl+D makes a copy that follows the mouse.");
     if (m_mode != Mode::Sketch) {
-        if (key(KEY_M)) startMove();
-        if (key(KEY_J)) startJoint();
+        if (key(KEY_M)) { startMove(); toolUsed(56); }
+        if (key(KEY_J)) { startJoint(); toolUsed(60); }
         if (key(KEY_F)) { m_designTab = 0; m_menuPick = 49; }  // as if the button was clicked
         if (key(KEY_A)) { m_designTab = 0; m_menuPick = 47; }
     }
@@ -4865,8 +4924,8 @@ void App::handleShortcuts() {
             if (f && f->type == FeatureType::Sketch) { editFeature(f->id); startRuleTool(RkDimension); }
             else message("D puts a dimension in a sketch. Double-click a sketch to open it, or press K for a new one. To measure the part: I");
         }
-        if (shifted(KEY_A)) startCopy(FeatureType::Pattern);
-        if (shifted(KEY_I)) startCopy(FeatureType::Mirror);
+        if (shifted(KEY_A)) { startCopy(FeatureType::Pattern); toolUsed(43); }
+        if (shifted(KEY_I)) { startCopy(FeatureType::Mirror); toolUsed(44); }
     }
 }
 
@@ -4906,6 +4965,7 @@ void App::frame() {
     m_fieldOrderWas = std::move(m_fieldOrder);
     m_fieldOrder.clear();
     if (m_focusField < 0) m_fieldBad.clear();
+    checkPicks();
 
     // If something we were editing vanished (undo, delete), go back to normal.
     if (m_mode == Mode::Sketch && !currentSketch()) enterModel();
@@ -4998,6 +5058,14 @@ void App::frame() {
         else handleViewportClick();
     }
     if (m_boxPending) updateBoxSelect();
+    if (inView && IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) {  // the wheel clicked twice: fit, like in Fusion
+        const Vector2 m = GetMousePosition();
+        const bool again = GetTime() - m_middleTime < 0.4 && Vector2Distance(m, m_middleAt) < 5;
+        m_middleTime = again ? -1 : GetTime();
+        m_middleAt   = m;
+        if (again && m_drawingWs) m_dwgZoom = 0;
+        else if (again) fitView();
+    }
     updatePartDrag();
     updateClashes();
     // Right button: dragging orbits the view, a click without moving opens the menu
@@ -5014,16 +5082,39 @@ void App::frame() {
                 if (m_mode == Mode::Model) {
                     // right-clicking a body picks it first (unless it is already in the selection)
                     int b = pickBody();
-                    if (b >= 0 && !m_selBodies.count(b)) selectPart(b, false);
+                    bool onEdge = false;
+                    updateOver();
+                    if (m_overSketch >= 0 && !(m_selBodies.count(b) && m_picks.empty())) {  // a closed area of a sketch
+                        b = -1;
+                        const std::vector<int> areas = pickedAreas();
+                        if (m_selectedFeature != m_overSketch || std::find(areas.begin(), areas.end(), m_overArea) == areas.end()) {
+                            m_partClickTime = -1;
+                            areaClick(m_overSketch, m_overArea, false);
+                        }
+                        m_partClickTime = -1;
+                    }
+                    if (b >= 0 && !(m_selBodies.count(b) && m_picks.empty())) {  // (a whole body that is selected stays so)
+                        PartPick p;
+                        const Component* comp = m_doc.componentOf(b);
+                        if (comp && comp->inserted) {  // its shape can't be changed here: the menu is about the whole of it
+                            dropPicks();
+                            selectPart(b, false);
+                        } else if (pickUnderMouse(p)) {
+                            onEdge = !p.edges.empty();
+                            if (!pickedAlready(p)) pick(p, false);
+                        } else if (!m_selBodies.count(b)) selectPart(b, false);
+                    }
                     if (b >= 0) m_selectedFeature = -1;  // (on empty space the selection stays: the menu is for it)
                     const TriangleHit hit = b >= 0 ? hitPart(m_build, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()) : TriangleHit{};
-                    m_ctxOnFace = b >= 0 && hit;
+                    m_ctxOnFace = b >= 0 && hit && !onEdge;
                     if (m_ctxOnFace) m_ctxFace = {hit.point, hit.point, m_build.tris[hit.tri].normal, {0, 0, 0}, false};
                     m_ctxTri = hit.tri;
                     m_ctxFlat = false;
                     if (m_ctxOnFace) {
-                        const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
-                        m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, m_buildMemory.get());
+                        if (!facesReady()) {
+                            const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
+                            m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, m_buildMemory.get());
+                        }
                         const TriangleHit on = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly());
                         m_ctxFlat = on && flatFace(on.tri);
                     }

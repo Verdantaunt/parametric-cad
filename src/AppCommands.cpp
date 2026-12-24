@@ -111,6 +111,8 @@ std::vector<CmdEntry> App::commandMatches() const {
         }
         if (!all) continue;
         if (e.ctx == (sketching ? kCtxSketch : m_designTab)) score += 3;  // tools you can see right now first
+        if (words.empty())  // nothing typed yet: what was used last comes first
+            if (auto it = std::find(m_lastTools.begin(), m_lastTools.end(), id); it != m_lastTools.end()) score += 100 - (int)(it - m_lastTools.begin());
         if (!e.enabled) score -= 5;
         scored.push_back({score, e});
     }

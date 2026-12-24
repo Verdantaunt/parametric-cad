@@ -45,6 +45,17 @@ std::string App::sketchOn(const Feature& sk) const {
 void App::startConstruct(ConKind k) {
     // a plane or axis that is selected is the first thing it is made from
     int from = m_mode == Mode::Model ? m_selectedFeature : -1;
+    // ... or the faces and straight edges that are picked
+    std::vector<std::pair<ConRef, EdgeRef>> picked;
+    for (const PartPick& p : takePicks(true, true)) {
+        if (m_edgeBuild.bodyPose.count(p.body) || p.edges.size() > 1 || (p.edges.empty() && !p.flat)) continue;
+        ConRef ref;
+        ref.kind = p.edges.empty() ? ConRef::Face : ConRef::Edge;
+        ref.body = p.body;
+        EdgeRef e = p.edges.empty() ? faceRef(p) : p.edges[0];
+        if (p.edges.empty()) e.b = e.a;
+        picked.push_back({ref, e});
+    }
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_mode == Mode::Sketch) finishSketch();
     enterModel();
@@ -64,6 +75,13 @@ void App::startConstruct(ConKind k) {
             f.conRefs[0].kind = ConRef::Feature;
             f.conRefs[0].id   = from;
         }
+    for (const auto& [ref, e] : picked)
+        for (int i = 0; i < (int)f.conRefs.size(); i++)
+            if (f.conRefs[i].kind == ConRef::None && (con::slotFits(k, i) & (ref.kind == ConRef::Face ? con::FitPlane : con::FitLine))) {
+                f.conRefs[i] = ref;
+                f.edges[i]   = e;
+                break;
+            }
     addFeature(f);
     openConstruct(f.id);
     rebuild();
@@ -498,8 +516,8 @@ bool App::panelCon(Feature& f, const char* label, std::vector<std::string> optio
 // A selection: "Select", or how much is selected with a cross to let it go. The active one has a blue outline and takes the clicks.
 int App::panelPick(const char* label, bool filled, bool active, bool lost, const char* shown) {
     text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-    Rectangle r = {m_panelX + m_panelW - 140, m_panelY, 140, 24};
-    m_panelY += 30;
+    Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+    m_panelY += kRowH;
     Vector2 m = GetMousePosition();
     Rectangle cross = {r.x + r.width - 24, r.y, 24, r.height};
     const bool hover = CheckCollisionPointRec(m, r), onCross = filled && CheckCollisionPointRec(m, cross);
@@ -509,7 +527,7 @@ int App::panelPick(const char* label, bool filled, bool active, bool lost, const
     text(lost ? "Gone" : filled ? shown ? ui::fit(shown, r.width - 54, 13).c_str() : "1 selected" : "Select", r.x + 27, r.y + 5, 13, lost ? col::error : col::text);
     if (filled) {
         if (onCross) DrawRectangleRec({cross.x + 2, cross.y + 2, cross.width - 4, cross.height - 4}, col::hover);
-        text("x", cross.x + 9, cross.y + 4, 14, onCross ? col::text : col::subtle);
+        ui::cross(cross, 7, onCross ? col::text : col::subtle);
     }
     if (!hover || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || m_mouseUsed) return 0;
     m_mouseUsed = true;

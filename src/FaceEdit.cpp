@@ -386,6 +386,13 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
             else if (rim.count(corner) || rim.count(far)) meet[std::minmax(a->second, b->second)] += way;
         }
     }
+    // A flat face that runs smoothly into a rounding: carrying the rounding on across it only leans the face a little
+    for (int t : gone) {
+        if (m.areas[t] <= 1e-9) continue;
+        const bool flat = std::none_of(gone.begin(), gone.end(), [&](int o) { return m.face[o] == m.face[t] && m.areas[o] > 1e-9 && linalg::dot(m.normals[o], m.normals[t]) < 1 - 1e-6; });
+        for (int o : m.beside[t])
+            if (flat && o >= 0 && !picked[o] && m.areas[o] > 1e-9 && bend[number[m.face[o]]] != 0 && linalg::dot(m.normals[o], m.normals[t]) > 0.97) { error = kNo; return {}; }
+    }
     const manifold::Box box = part.BoundingBox();
     const double room = 0.5 * len(box.Size()) + 1;
     const vec3 lo = box.min - vec3(room), hi = box.max + vec3(room);
