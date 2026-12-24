@@ -18,6 +18,15 @@ If a change is **meant** to alter a part, write the new volumes down:
 ./build/ParametricCAD --check --update
 ```
 
+Before you push, run the same check in the same Ubuntu and with the same compiler as GitHub:
+
+```
+sudo scripts/check-like-github.sh
+```
+
+It finds the mistakes that only show up there, before GitHub sends a "checks failed" email. It needs Linux. The first run takes
+about four minutes, later ones less.
+
 You can check your own designs too: `--check my-part.pcad`. Files in `tests/models` are checked on every pull request.
 
 GitHub runs this on every pull request that changes code. Before a release it is also run on real Windows.
