@@ -83,8 +83,10 @@ bool App::numberField(int id, Rectangle r, float& value) {
     std::string key;
     std::map<std::string, std::string>* slot = exprSlot(m_doc, m_fieldTarget, key);
     std::string stored = (slot && slot->count(key)) ? (*slot)[key] : std::string();
+    bool again = false;  // clicked while it was open already
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
         if (hover) {
+            again = m_focusField == id && m_frame != m_focusFrame;
             if (m_focusField != id) {
                 m_focusField = id;
                 m_fieldBuf   = stored.empty() ? fmt(value) : stored;
@@ -111,16 +113,8 @@ bool App::numberField(int id, Rectangle r, float& value) {
     m_hasPendingExpr = false;
     if (focused) {
         m_fieldBad.clear();
-        if (m_frame != m_focusFrame)  // not the key that opened this field (like E for extrude)
-            for (int ch : m_chars) {
-                if (ch < 32 || ch > 126) continue;
-                if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
-                m_fieldBuf += (char)ch;
-            }
-        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE)) {
-            if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
-            else if (!m_fieldBuf.empty()) m_fieldBuf.pop_back();
-        }
+        // not the key that opened this field (like E for extrude)
+        if (m_frame != m_focusFrame) typeText(id, m_fieldBuf, again ? GetMousePosition().x - r.x - 7 : -1, 18 * kNumberText, false);
         if (!m_fieldFresh && !m_fieldBuf.empty() && m_fieldBuf != "-" && m_fieldBuf != ".") {  // (fresh: only shown so far, with fewer decimals)
             // Plain numbers and formulas: "12.5", "40/2+3", "width * 2" (names from Parameters).
             double v = 0;
@@ -182,9 +176,10 @@ bool App::numberField(int id, Rectangle r, float& value) {
 bool App::textField(int id, Rectangle r, std::string& value, float indent) {
     Vector2 m = GetMousePosition();
     bool hover = CheckCollisionPointRec(m, r);
-    bool changed = false;
+    bool changed = false, again = false;
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
         if (hover) {
+            again = m_focusField == id && m_frame != m_focusFrame;
             if (m_focusField != id) {
                 m_focusField = id;
                 m_fieldBuf = value;
@@ -198,20 +193,7 @@ bool App::textField(int id, Rectangle r, std::string& value, float indent) {
     }
     bool focused = m_focusField == id;
     if (focused) {
-        for (int ch : m_chars) {
-            if (ch < 32) continue;
-            if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
-            int len = 0;
-            const char* utf8 = CodepointToUTF8(ch, &len);
-            m_fieldBuf.append(utf8, len);
-        }
-        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE)) {
-            if (m_fieldFresh) { m_fieldBuf.clear(); m_fieldFresh = false; }
-            else {
-                while (!m_fieldBuf.empty() && (m_fieldBuf.back() & 0xC0) == 0x80) m_fieldBuf.pop_back();
-                if (!m_fieldBuf.empty()) m_fieldBuf.pop_back();
-            }
-        }
+        typeText(id, m_fieldBuf, again ? m.x - r.x - indent - 7 : -1, 14, true);
         if (m_fieldBuf != value) { value = m_fieldBuf; changed = true; }
     }
     DrawRectangleRec(r, col::field);
@@ -223,7 +205,7 @@ bool App::textField(int id, Rectangle r, std::string& value, float indent) {
     }
     text(shown, r.x + indent + 7, r.y + (r.height - 14) / 2 - 1, 14, col::text);
     if (focused && !m_fieldFresh && std::fmod(GetTime(), 1.0) < 0.5) {
-        float tw = textWidth(shown, 14);
+        float tw = caretX(shown, 14);
         DrawLine((int)(r.x + indent + 9 + tw), (int)r.y + 5, (int)(r.x + indent + 9 + tw), (int)(r.y + r.height - 5), col::text);
     }
     return changed;
@@ -900,9 +882,9 @@ void App::drawPart() const {
         Color bc = m_doc.bodyColor(id);
         Color c = bc.a ? bc : kPartColor;
         if (m_mode == Mode::Sketch) c = bc.a ? Fade(bc, 0.85f) : col::partSketch;
-        bool selected = m_mode == Mode::Model && m_selBodies.count(id);
+        bool selected = m_mode == Mode::Model && m_selBodies.count(id) && m_picks.empty();  // (a picked face lights up by itself)
         if (selected) c = ColorLerp(c, kSelectBlue, 0.6f);                       // picked: clearly blue
-        else if (m_mode == Mode::Model && id == m_hoverBody && !m_partDrag.live) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
+        else if (m_mode == Mode::Model && id == m_hoverBody && !m_partDrag.live && m_overFace < 0 && m_overEdge < 0) c = ColorLerp(c, kSelectBlue, 0.22f);  // under the mouse
         if (std::find(moving.begin(), moving.end(), id) != moving.end()) c = ColorLerp(c, Color{120, 185, 235, 255}, 0.62f);
         else if (m_mode == Mode::EditFeature && id == m_hoverBody && toolOpen() == ToolKind::Move) c = ColorLerp(c, kSelectBlue, 0.22f);
         if (m_partDrag.live && std::find(m_partDrag.hits.begin(), m_partDrag.hits.end(), id) != m_partDrag.hits.end()) c = ColorLerp(c, Color{230, 60, 45, 255}, 0.6f);  // what is dragged runs into it
@@ -990,7 +972,7 @@ void App::drawPart() const {
         }
     if (m_xray) { rlDrawRenderBatchActive(); rlEnableDepthTest(); }
     // Selected bodies: their edges in bright blue, thick, and seen through the part a little
-    if (m_mode == Mode::Model && !m_selBodies.empty()) {
+    if (m_mode == Mode::Model && !m_selBodies.empty() && m_picks.empty()) {
         rlDrawRenderBatchActive();
         const LinePen thick(m_orbit.camera(), 3.0f * std::max(1.0f, ui::scale()));
         for (int pass = 0; pass < 2; pass++) {
@@ -3035,6 +3017,7 @@ void App::drawTimeline() {
             m_mouseUsed = true;
             if (m_mode != Mode::Model) enterModel();
             if (!m_selBodies.count(id)) { m_selBodies = {id}; m_selectedFeature = -1; }
+            dropPicks();
             m_selectedBody = id;
             openContextMenu();
         }
@@ -3044,6 +3027,7 @@ void App::drawTimeline() {
                 m_mouseUsed = true;
             } else if (hover) {
                 bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+                dropPicks();
                 if (add) { if (!m_selBodies.erase(id)) m_selBodies.insert(id); }
                 else m_selBodies = {id};
                 m_selectedBody = id;
@@ -3082,6 +3066,7 @@ void App::drawTimeline() {
         else if (hover && c) setTip(7500 + id, {L + 4, y0, BW - 8, rowH}, c->fixed ? "Locked in place" : "Click to select (Shift/Ctrl: add)", c->inserted ? "An inserted design. Double-click for its exact place,\nright-click for more: lock, insert another, open it..." : "Bodies that move as one.\nRight-click for more: lock, rename, joint...");
         auto selectAll = [&](bool add) {
             bool was = selected;
+            dropPicks();
             if (!add) m_selBodies.clear();
             for (int b : bodies) if (add && was) m_selBodies.erase(b); else m_selBodies.insert(b);
             if (!bodies.empty()) m_selectedBody = bodies[0];
@@ -5358,6 +5343,7 @@ void App::draw() {
     drawPart();
     drawTool3D();
     drawFeatureFaces();
+    drawPicks();
     drawBodyGhost();
     drawClashes();
     drawDropGhost();

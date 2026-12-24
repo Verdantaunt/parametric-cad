@@ -235,6 +235,9 @@ std::string App::toolHint() const {
 // ---------------------------------------------------------------------------
 void App::startHole() {
     if (m_build.empty) { message("Make a solid first, then drill it"); return; }
+    const PartPick* face = flatPick();
+    const PartPick there = face ? *face : PartPick{};
+    const Vector3  way = face ? m_edgeBuild.tris[face->tri].normal : Vector3{};
     enterModel();
     beginChange();
     Feature f;
@@ -257,6 +260,8 @@ void App::startHole() {
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     m_focusField      = -1;
+    if (there.tri >= 0)  // a flat face is picked: where it was clicked
+        if (const TriangleHit hit = hitPart(m_edgeBuild, {Vector3Add(there.at, Vector3Scale(way, 0.05f)), Vector3Negate(way)}, seenOnly())) holeOnFace(hit.tri, hit.point);
 }
 
 // The middle of the hole on its face, the way it is drilled, and its sketch's plane

@@ -315,7 +315,7 @@ private:
     bool    editingMirror() const;
     int     edgeOfRound(int tri);    // a round edge of this round face of m_edgeBuild, -1 = it isn't round
     bool    editingPattern() const;  // in a line or a circle: an edge says which way
-    int     edgeUnderMouse() const;  // of m_edgeBuild, -1 = none
+    int     edgeUnderMouse(float reach = 9) const;  // of m_edgeBuild, -1 = none
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
     // The edge a click picks: one straight edge, or every piece of a smooth (curved or tangent) edge.
     std::vector<EdgeRef> edgePick(int seg) const;
@@ -678,7 +678,7 @@ private:
     int                  m_cornerShape2 = -1, m_cornerVertex2 = -1;  // a corner where two separate lines meet  // sketch Fillet: corner under the mouse
     float                m_cornerRadius = 3.0f;
     int                  m_cornerChamfer = 0;  // sketch Fillet tool: 1 = cut the corner straight instead of rounding
-    int                  m_mirrorSource = -1;        // sketch Mirror: the shape to copy
+    std::set<int>        m_mirrorShapes;             // sketch Mirror: the shapes to copy
     bool                 m_mirrorHover = false;      // ...and the line under the mouse
     Vector2              m_mirrorA{}, m_mirrorB{};
     void                 startSketchMirror();
@@ -687,7 +687,7 @@ private:
     int                  m_hcStyle = 0, m_hcSeed = 1;  // hexagons or Voronoi cells, and which random layout
     float                m_gearTeeth = 20, m_gearModule = 1.5f, m_gearBore = 5, m_gearPlay = 0.2f;  // sketch Gear tool
     void                 applyHoneycomb();
-    int                  m_spSource = -1;            // sketch Pattern: the shape to copy, and how
+    std::set<int>        m_spShapes;                 // sketch Pattern: the shapes to copy, and how
     int                  m_spCircular = 0;
     float                m_spCount = 4, m_spDx = 20, m_spDy = 0, m_spAngle = 360;
     void                 startSketchPattern();
@@ -1051,6 +1051,55 @@ private:
     // Selection in the 3D view: bodies picked by clicking or by dragging a box (Shift/Ctrl add)
     std::set<int>   m_selBodies;
     int             m_hoverBody = -1;
+    // Faces and edges picked before a tool is started (AppPicks.cpp). Their bodies are in m_selBodies as well.
+    struct PartPick {
+        int                  body = -1, key = -1;  // key: number of the face, or of the edge's first piece, in m_edgeBuild
+        std::vector<EdgeRef> edges;                // the pieces of an edge; none = it is a face
+        int                  tri = -1;             // face: the triangle that was clicked, and where
+        Vector3              at{0, 0, 0};
+        bool                 flat = false;
+        float                size = 0, radius = 0; // length or area; radius 0 = not round
+        bool same(const PartPick& o) const { return body == o.body && key == o.key && edges.empty() == o.edges.empty(); }
+    };
+    std::vector<PartPick> m_picks;
+    std::set<int>         m_picksBodies;      // m_selBodies as the picks left it: something else in there = they are gone
+    int                   m_picksBuilt = -1;  // the m_buildCount they belong to
+    int                   m_pickBuilt = -1;   // ... and the one m_edgeBuild was made for
+    const Triangle3*      m_pickMesh = nullptr;
+    int                   m_overFace = -1, m_overEdge = -1;  // under the mouse: triangle, edge piece of m_edgeBuild
+    int                   m_overEdgeOf = -1, m_overEdgeBuilt = -1;
+    std::vector<EdgeRef>  m_overPieces;
+    bool     facesReady();
+    void     dropPicks();
+    void     checkPicks();
+    void     updateOver();
+    bool     pickUnderMouse(PartPick& p);
+    bool     pickedAlready(const PartPick& p) const;
+    void     pick(const PartPick& p, bool add);
+    void     partClick(int body, bool add);
+    std::vector<PartPick> takePicks(bool edges, bool faces);
+    const PartPick* flatPick() const;         // the one flat face that is picked, or null
+    EdgeRef  faceRef(const PartPick& p) const;
+    void     deletePicked();
+    std::string picksInfo() const;
+    void     drawPicks();
+    // The tools used last, newest first: Repeat in the right-click menu, and the top of the S list
+    std::vector<int> m_lastTools;
+    void     toolUsed(int id);
+    const CmdEntry* toolToRepeat() const;
+    int      m_measureSketch = -1;            // Measure was started in this sketch and goes back to it
+    void     startMeasure();
+    double   m_middleTime = -1;               // the last click of the wheel: two are Fit
+    Vector2  m_middleAt{};
+    int      m_caretBack = 0, m_caretOf = -1; // the cursor in the box being typed in: how many letters from the end, and which box
+    bool     typeText(int id, std::string& buf, float textX, float size, bool any);  // any: other letters than a-z too
+    float    caretX(const std::string& buf, float size) const;
+    // Offset, Mirror and Pattern without a selection wait for a click on the shape
+    enum class SketchWait { None, Offset, Mirror, Pattern };
+    SketchWait m_sketchWait = SketchWait::None;
+    void     waitForShape(SketchWait what);
+    void     shapeArrived();
+    std::set<int> pickedShapes() const;       // every shape that is selected in the sketch
     bool            m_boxPending = false;  // left button down on empty space: a drag becomes a box
     bool            m_boxSel = false;
     Vector2         m_boxStart{};

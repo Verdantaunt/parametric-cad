@@ -350,6 +350,7 @@ std::string App::selectionInfo() const {
         return std::to_string(n) + (n == 1 ? " profile" : " profiles") + "  |  Area " + fmt(area) + " mm\xC2\xB2";
     }
     if (m_mode != Mode::Model) return "";
+    if (!m_picks.empty()) return picksInfo();
     if (!m_selBodies.empty()) {
         double volume = 0;
         for (const BodyStats& s : stats())

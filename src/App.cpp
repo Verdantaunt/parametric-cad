@@ -1745,8 +1745,18 @@ void App::startSketch(SketchTool first) {
     const Feature* on = m_mode == Mode::Model ? m_doc.find(m_selectedFeature) : nullptr;
     const ConGeom* plane = on ? conGeom(on->id) : nullptr;
     const int before = on ? m_doc.indexOf(on->id) : -1;
+    const PartPick* face = flatPick();
+    const PartPick there = face ? *face : PartPick{};
     enterModel();
     m_firstTool = first;
+    if (there.tri >= 0) {  // a flat face is picked: on that one
+        const Vector3 n = m_edgeBuild.tris[there.tri].normal;
+        m_hoverFacePlane  = planeFromFace(there.at, n);
+        m_hoverFacePoint  = there.at;
+        m_hoverFaceAttach = findCapFace(m_doc, there.at, n, m_hoverFaceCap, there.tri < (int)m_edgeBuild.triFeature.size() ? m_edgeBuild.triFeature[there.tri] : -1);
+        placeSketch(m_hoverFacePlane, "Face");
+        return;
+    }
     if (plane && plane->type == ConGeom::Plane && (m_rollback < 0 || before < m_rollback)) {  // a construction plane is selected: on that one
         const SketchPlane p = plane->plane;
         createSketch(p, on->name, on->id);
@@ -1844,6 +1854,7 @@ void App::setSketchTool(SketchTool t) {
 
 void App::startFeature(FeatureType type) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (type == FeatureType::Extrude && !takePicks(false, true).empty()) { startPressPull(); return; }  // a face is pulled out
     // If a sketch is open with a closed shape selected, use that shape directly.
     int sketchId = -1, shapeId = -1;
     if (m_mode == Mode::Sketch && m_selectedShape >= 0) {
@@ -2142,10 +2153,10 @@ bool App::editingPattern() const {
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::Pattern && !f->alongPath;
 }
 
-int App::edgeUnderMouse() const {
+int App::edgeUnderMouse(float reach) const {
     // nearest edge on screen, within a few pixels
     Vector2 mouse = GetMousePosition();
-    float best = 9.0f;
+    float best = reach;
     ui::ScreenView screen(m_orbit.camera());
     PickFilter seen = seenOnly();
     std::vector<std::pair<float, int>> near;
@@ -2551,6 +2562,7 @@ void App::startLithophane(const std::string& given) {
 void App::startBodyShell() {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first, then hollow it out"); return; }
+    const std::vector<PartPick> given = takePicks(false, true);  // the open sides
     enterModel();
     beginChange();
     Feature f;
@@ -2558,7 +2570,9 @@ void App::startBodyShell() {
     f.type = FeatureType::BodyShell;
     f.name = m_doc.newName(f.type);
     f.wall = 2;
-    f.body = workBody();
+    f.body = given.empty() ? workBody() : given[0].body;
+    for (const PartPick& p : given)
+        if (p.flat) f.edges.push_back(faceRef(p));
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
@@ -2572,6 +2586,7 @@ void App::startBodyShell() {
 void App::startEdgeFillet(bool chamfer) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first, then round its edges"); return; }
+    const std::vector<PartPick> given = takePicks(true, true);  // edges, or all edges of a face
     enterModel();
     beginChange();
     Feature f;
@@ -2586,7 +2601,12 @@ void App::startEdgeFillet(bool chamfer) {
             if (o.type == FeatureType::EdgeFillet && o.edgeChamfer) n++;
         f.name = "Chamfer" + std::to_string(n);
     }
-    f.body = workBody();
+    f.body = given.empty() ? workBody() : given[0].body;
+    for (const PartPick& p : given) {
+        std::vector<EdgeRef> of = p.edges.empty() ? faceEdges(p.tri) : p.edges;
+        for (const EdgeRef& e : of)
+            if (std::none_of(f.edges.begin(), f.edges.end(), [&](const EdgeRef& o) { return Vector3Distance(o.a, e.a) + Vector3Distance(o.b, e.b) < 1e-3f || Vector3Distance(o.a, e.b) + Vector3Distance(o.b, e.a) < 1e-3f; })) f.edges.push_back(e);
+    }
     addFeature(f);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
@@ -2846,6 +2866,7 @@ std::string App::bodyNames(const std::vector<int>& bodies) const {
 
 void App::deleteSelected() {
     if (m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+    else if (const Component* c = m_doc.component(selectedComponent()); !m_picks.empty() && !(c && c->inserted)) deletePicked();
     else if (selectedComponent() >= 0) removeComponent(selectedComponent());
     else if (!m_selBodies.empty()) removeBodies();
     else message("Nothing is selected. Click a body, or a step in the timeline, then press Del.");
@@ -4145,6 +4166,7 @@ void App::updateHover() {
     m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = m_hoverCon = -1;
     m_conHover = {};
     m_measureHoverValid = false;
+    if (m_mode != Mode::Model || !mouseInViewport()) m_overFace = m_overEdge = -1;
     if (!mouseInViewport()) { m_hoverBody = -1; return; }
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
 
@@ -4156,6 +4178,7 @@ void App::updateHover() {
         if (mm.x != s_lastMouse.x || mm.y != s_lastMouse.y || s_lastBuild != m_buildCount || m_studyOpen || m_motionPlaying ||
             IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || GetMouseWheelMove() != 0) {
             m_hoverBody = pickBody();
+            updateOver();
             s_lastMouse = mm;
             s_lastBuild = m_buildCount;
         }
@@ -4906,6 +4929,7 @@ void App::frame() {
     m_fieldOrderWas = std::move(m_fieldOrder);
     m_fieldOrder.clear();
     if (m_focusField < 0) m_fieldBad.clear();
+    checkPicks();
 
     // If something we were editing vanished (undo, delete), go back to normal.
     if (m_mode == Mode::Sketch && !currentSketch()) enterModel();

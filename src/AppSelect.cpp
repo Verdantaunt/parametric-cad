@@ -77,7 +77,7 @@ void App::updateBoxSelect() {
         m_selectedFeature = construct;
         m_selBodies.clear();
     } else if (body >= 0) {
-        selectPart(body, add);
+        partClick(body, add);
     } else if (onSketch) {
         m_selectedFeature = sk;
         if (!add) m_selBodies.clear();
