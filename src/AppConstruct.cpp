@@ -225,6 +225,24 @@ bool App::conRound(int tri, con::Round& out) {
     return con::roundAt(b.tris, b.next, tri - (int)b.first, out);
 }
 
+int App::edgeOfRound(int tri) {
+    con::Round r;
+    if (!conRound(tri, r)) return -1;
+    int best = -1;
+    float gap = 1e30f;
+    const int body = bodyOfTri(m_edgeBuild, tri);
+    for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
+        const auto& [a, b] = m_edgeBuild.edges[k];
+        if (m_edgeBuild.edgeBody[k] != body || std::fabs(Vector3DotProduct(Vector3Subtract(b, a), r.dir)) > 1e-3f) continue;
+        const Vector3 d = Vector3Subtract(a, r.centre), e = Vector3Subtract(b, r.centre);
+        const float along = Vector3DotProduct(d, r.dir), tol = 0.01f + r.radius * 0.01f;
+        if (std::fabs(Vector3Length(Vector3Subtract(d, Vector3Scale(r.dir, along))) - r.radius) > tol ||
+            std::fabs(Vector3Length(Vector3Subtract(e, Vector3Scale(r.dir, along))) - r.radius) > tol) continue;
+        if (const float far = std::fabs(std::fabs(along) - r.half); far < gap) { gap = far; best = (int)k; }
+    }
+    return best;
+}
+
 void App::conUpdateHover() {
     const Feature* f = m_doc.find(m_featureId);
     m_conHover = {};
@@ -434,6 +452,7 @@ void App::conUse(int id) {
     if (!f || !m_doc.find(id)) return;
     if (f->type == FeatureType::Split && f->conId < 0) { f->distance = 0; f->exprs.erase("distance"); }  // from now on it is measured from the plane
     if (f->type == FeatureType::Revolve) f->axis = 3;
+    if (f->type == FeatureType::Mirror || f->type == FeatureType::Pattern) { f->mirrorAt = 0; f->edges.clear(); }
     f->conId = id;
     m_dirty = true;
     rebuild();

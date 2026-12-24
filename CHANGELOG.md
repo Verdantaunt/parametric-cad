@@ -4,6 +4,99 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: built by hand
+
+A wall bracket, a box with a screwed-on lid, a knob with a thread, and an assembly of them, built from start to finish with real mouse
+clicks. This is what got in the way. Tested on Linux only, not on a real PC yet.
+
+**It was broken**
+
+- **Rounding or bevelling an edge that is only a part of a circle** never worked: it always said that the radius was too big. Think of
+  a grip cut into a knob, or half a round hole in the side of a plate.
+- **Press pull on a flat top with rounded edges** took the roundings and the sides along, and failed. The flat face is a face of its own
+  now.
+- **"Lid and knob run into each other"** showed up for parts that only stood on each other. Faces that touch are no collision, however
+  big they are.
+- **A part with a leaning side and roundings became a black smear in a drawing.** The stray lines are gone.
+- **A round hole measured in the middle of an arc** could land half a millimetre off when a flat side cut the arc short.
+- **Draft and Press pull next to a countersunk hole** work.
+- The grid no longer flickers on faces and on the bottom of the part.
+
+**It did the wrong thing**
+
+- **`F` and the Fillet, Chamfer and Shell buttons always let you click edges or faces**, also when a step is selected in the timeline.
+- **Extrude: from Through all to To a face** kept cutting, into thin air. The operation follows the part again. A cut that doesn't meet the
+  part says so.
+- **The wheel zooms to the mouse**, a pan follows it exactly, and `Shift` + middle drag orbits.
+- **Click a sketch that you can see**, and you get that one, not a hidden one in front of it.
+- **Hidden bodies are still hidden** when you open the design again.
+
+**It was missing**
+
+- **Holes in the middle of something round.** Point at a round edge, and the hole goes in its middle and stays there when the round part moves.
+  It works for posts under a lid too: that is how the screw holes in a lid end up over the holes in the box.
+- **Mirror across the middle of the body, or across a face you click.** It follows when the size changes.
+- **Patterns round a round edge you click, or along a straight one.**
+- **Offset of an offset**, for the lip of a lid.
+- **Right-click a flat face: Sketch on this face, Hole here.**
+- Shapes that follow the part say so in the sketch, with **Break link** to let go, instead of a long list of numbers you can't use.
+
+## Unreleased: more for drawings
+
+The last things Fusion's drawings had and these didn't.
+
+- **Break view** (`K`). A long, thin part no longer has to be tiny on the paper: click where the dull part begins and ends, and it is
+  left out. The rest gets bigger, views in line break in the same place, and dimensions across it still show the real size.
+- **Inches.** Sheet settings has mm, inches or both at once, `25 [.984]`, and how many decimals. The American papers ANSI A to D too.
+- **Draw on the sheet.** Line (`L`), rectangle, circle and arc. Drawn on a view they follow the part and can have dimensions, beside the
+  views they lie loose on the sheet.
+- **Pictures.** Put a logo or a photo on the sheet, or drop the file on it. They come along in the PDF. A DXF gets an empty frame.
+- **Dimension break.** Lines that cross get a gap, so it is clear which number belongs where.
+- **Numbers that don't fit** between the arrows stand beside them, not on top of the lines.
+
+No DWG files yet: the free libraries that write them don't fit in this program. Use DXF, which AutoCAD opens just as well.
+
+## Unreleased: sketch and extrude without the last gaps
+
+What was still easier in Fusion when drawing and extruding.
+
+**Constraints**
+
+- **Rules are called constraints now**, as in Fusion: in the menus, the panel, the messages and the search. Searching for *rule* still finds
+  them, and old files open as before.
+- **All constraint icons are red**, and so are their marks in the sketch. Rest the mouse on an icon to read what it does and what to click.
+  Rest it on a mark to see which constraint it is and what it holds together.
+- **Pick first, then the tool** also works with one line: select it and choose Horizontal / vertical.
+
+**Dimension with `D`, at any time**
+
+- `D` did nothing in the middle of a line, and while a number box was open. Now it always starts a dimension. The lines drawn so far
+  stay. The other tool letters work halfway through too.
+- With a line or circle selected, `D` measures that one: just click where the number goes.
+- After typing a number, `D` accepts it and starts the next dimension.
+- A number placed close to an axis measured the angle to the axis. It doesn't any more.
+
+**Sketching inside a part**
+
+- **A sketch through the middle of a part has edges to hold on to.** The outline of the cut shows in blue, the mouse snaps to it, and what you
+  draw there stays tied to the part. **Intersect** (in the CREATE list) puts it in the sketch.
+- **A rectangle keeps its hold when you type only one side.** Snap the width to an edge, type the height, and the width still follows
+  the part.
+
+**Extrude**
+
+- **Something new inside an extruded shape no longer cuts a hole in silence.** The part stays solid, and a message says how to make
+  the hole. A copy of a hole that is there already still becomes a hole.
+- **A line drawn across an extruded area** no longer breaks the extrude. Both halves are still in it.
+- **Thin rings can be clicked without zooming in**, and the area under the mouse gets a bright outline.
+- **The sketch shows through the part** the whole time you pick areas, not only when the mouse is right over one.
+- **Hovering a round face lights up all of it**, not one flat strip.
+
+**Tangent chain**
+
+- Draft, Thicken, Press pull and Delete face can take all the faces that flow into each other in one click. It is on for Draft and
+  Thicken, and a tick away in the other two. In Fillet and Chamfer it can be switched off, to take just one edge.
+
 ## v1.26.0
 
 Drawings look and work like the ones in Fusion, five new tools work straight on faces, everyday modelling has fewer traps, and the

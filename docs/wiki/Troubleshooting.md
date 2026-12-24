@@ -22,9 +22,11 @@
 
 **My lines jump to places I don't want.** Hold `Ctrl` while you draw.
 
-**A dimension is refused.** Something else in the sketch holds that size already. Remove a rule or a dimension that is in the way. See [Dimensions and rules](Dimensions-and-rules.md).
+**I drew a circle in the part, and it didn't become a hole.** What you add inside something that is already extruded leaves it solid. Press `E`, click the circle and pull it through the part.
 
-**What I drew on the part didn't follow when I changed a size.** It was drawn beside the edge, not on it. Drag it onto the edge until the yellow mark shows, or add a [rule](Dimensions-and-rules.md) between the two.
+**A dimension is refused.** Something else in the sketch holds that size already. Remove a constraint or a dimension that is in the way. See [Dimensions and constraints](Dimensions-and-constraints.md).
+
+**What I drew on the part didn't follow when I changed a size.** It was drawn beside the edge, not on it. Drag it onto the edge until the yellow mark shows, or add a [constraint](Dimensions-and-constraints.md) between the two.
 
 **`Esc` doesn't close the sketch.** It isn't meant to. Press `Enter` or the green tick.
 

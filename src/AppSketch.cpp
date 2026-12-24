@@ -31,7 +31,7 @@ float App::gridStep() const {
 bool App::sketchDraws() const {  // tools that put down points
     switch (m_tool) {
     case SketchTool::Select: case SketchTool::Project: case SketchTool::Fillet: case SketchTool::Mirror: case SketchTool::Pattern:
-    case SketchTool::Dimension: case SketchTool::Trim: case SketchTool::Extend: case SketchTool::Honeycomb: case SketchTool::Rule: return false;
+    case SketchTool::Dimension: case SketchTool::Trim: case SketchTool::Extend: case SketchTool::Honeycomb: case SketchTool::Rule: case SketchTool::Intersect: return false;
     default: return true;
     }
 }
@@ -54,8 +54,65 @@ const std::vector<PartEdge>& App::sketchEdges(const Feature& sk) const {
     // Only what is there before the sketch: it can't hang on something that is made from it.
     bool later = false;
     for (size_t i = m_doc.indexOf(sk.id) + 1; i < m_doc.features.size(); i++) later = later || !m_doc.features[i].suppressed;
-    m_partEdges = later ? edgesIn(buildModelBefore(m_doc, sk.id, m_buildMemory.get()), sk.plane, m_hiddenBodies) : edgesIn(m_build, sk.plane, m_hiddenBodies);
+    const BuildResult before = later ? buildModelBefore(m_doc, sk.id, m_buildMemory.get()) : BuildResult{};
+    const BuildResult& part = later ? before : m_build;
+    m_partEdges = edgesIn(part, sk.plane, m_hiddenBodies);
+    m_half = halfModel(part, sk.plane, m_hiddenBodies);
+    m_cutEdges = sectionEdges(m_half, sk.plane);
+    addSection(m_partEdges, m_cutEdges);
     return m_partEdges;
+}
+
+// The outline of the edge of the part under the Project or Intersect tool
+void App::showEdge(const Feature& sk, const PartEdge& p) {
+    m_projLoops = {{p.ref.a, p.ref.b}};
+    if (!p.arc && !p.round) return;
+    m_projLoops[0].clear();
+    const Vector2 c = sk.plane.to2D(p.centre);
+    if (p.arc) {
+        const Vector2 f = Vector2Subtract(sk.plane.to2D(p.from), c);
+        const float turn = p.turn * (Vector3DotProduct(p.n, sk.plane.n) < 0 ? -1.0f : 1.0f);
+        for (int k = -31; k <= 32; k++) m_projLoops[0].push_back(sk.plane.to3D(Vector2Add(c, Vector2Rotate(f, turn * std::abs(k) / 32))));  // there and back: a loop is closed
+    } else {
+        for (int k = 0; k < 64; k++) m_projLoops[0].push_back(sk.plane.to3D({c.x + p.radius * std::cos(k * PI / 32), c.y + p.radius * std::sin(k * PI / 32)}));
+    }
+}
+
+// Intersect: the whole outline of the part where the sketch plane cuts it, or one edge of that when the mouse is right on it.
+void App::sectionHover() {
+    const Feature* sk = currentSketch();
+    int tri = -1, edge = -1;
+    if (sk && m_mouseOnPlane) {
+        sketchEdges(*sk);
+        const Vector3 at = sk->plane.to3D(m_mouseRaw2D);
+        const Ray up = {Vector3Add(at, sk->plane.n), Vector3Negate(sk->plane.n)};
+        const TriangleHit hit = hitPart(m_half, up);  // the cut face is the top of what is left
+        if (hit && std::fabs(hit.distance - 1) < 0.02f && Vector3DotProduct(m_half.tris[hit.tri].normal, sk->plane.n) > 0.9999f) tri = hit.tri;
+        const Feature all = withPart(*sk, m_mouseRaw2D);
+        SketchEntity e;
+        Vector2 on;
+        auto other = [&](const Shape& s) { return s.id < kPartShape || !m_partEdges[s.id - kPartShape].section; };
+        if (nearestPart(all, sketchEntities(all), m_mouseRaw2D, pixelSize() * (tri >= 0 ? 4 : 8), e, on, other)) edge = e.ref.shape - kPartShape;
+    }
+    if (edge == m_projEdge && tri == m_projTri) return;
+    m_projEdge = edge;
+    m_projTri = tri;
+    if (edge >= 0) showEdge(*sk, m_partEdges[edge]);
+    else m_projLoops = tri >= 0 ? flatFaceLoops(m_half, tri) : std::vector<std::vector<Vector3>>{};
+}
+
+// Where the plane cuts through the part: thin lines to draw against.
+void App::drawSection(const Feature& sk) const {
+    sketchEdges(sk);
+    const Color c = Fade(col::accent, m_tool == SketchTool::Intersect ? 0.9f : 0.5f);
+    for (const PartEdge& p : m_cutEdges) {
+        if (!p.arc && !p.round) { DrawLine3D(p.ref.a, p.ref.b, c); continue; }
+        const Vector2 m = sk.plane.to2D(p.centre);
+        const Vector2 f = p.arc ? Vector2Subtract(sk.plane.to2D(p.from), m) : Vector2{p.radius, 0};
+        const float turn = !p.arc ? 2 * PI : p.turn * (Vector3DotProduct(p.n, sk.plane.n) < 0 ? -1.0f : 1.0f);
+        for (int k = 0; k < 48; k++)
+            DrawLine3D(sk.plane.to3D(Vector2Add(m, Vector2Rotate(f, turn * k / 48))), sk.plane.to3D(Vector2Add(m, Vector2Rotate(f, turn * (k + 1) / 48))), c);
+    }
 }
 
 Feature App::withPart(const Feature& sk, Vector2 at) const {
@@ -171,7 +228,7 @@ int App::addDrawn(Shape s) {
     sk->shapes.push_back(s);
     joinShape(*sk, s.id, m_snapHits, m_newRules);
     clearAids();
-    rebuild();  // a new shape inside an extruded one becomes a hole straight away
+    rebuild();
     return s.id;
 }
 
@@ -231,7 +288,22 @@ SketchPart App::pickSketchPart(const Feature& sk) const {
     SketchEntity e;
     Vector2 on;
     auto skip = [this](const Shape& s) { return s.construction && !m_showConstruction; };
-    if (nearestPart(sk, sketchEntities(sk), m_mouseRaw2D, pixelSize() * 6, e, on, skip)) return {e.ref.shape, SketchPart::Edge, e.ref};
+    float reach = pixelSize() * 6;
+    const bool line = nearestPart(sk, sketchEntities(sk), m_mouseRaw2D, reach, e, on, skip);
+    if (line) reach = Vector2Distance(on, m_mouseRaw2D);
+    int offset = -1;  // an offset has no lines of its own, but it is picked by its line all the same
+    for (const Shape& s : sk.shapes) {
+        if (s.type != ShapeType::Offset || skip(s)) continue;
+        for (const Polygon2& l : shapeLoops(s, sk.shapes))
+            for (size_t i = 0; i < l.size(); i++) {
+                const Vector2 a = l[i], ab = Vector2Subtract(l[(i + 1) % l.size()], a);
+                const float t = Clamp(Vector2DotProduct(Vector2Subtract(m_mouseRaw2D, a), ab) / std::max(Vector2DotProduct(ab, ab), 1e-9f), 0, 1);
+                const float d = Vector2Distance(m_mouseRaw2D, Vector2Add(a, Vector2Scale(ab, t)));
+                if (d < reach) { reach = d; offset = s.id; }
+            }
+    }
+    if (offset >= 0) return {offset, SketchPart::Whole, {}};
+    if (line) return {e.ref.shape, SketchPart::Edge, e.ref};
     if (int id = pickShape(sk, m_mouseRaw2D); id >= 0) {
         for (const Shape& s : sk.shapes)
             if (s.id == id && !skip(s)) return {id, SketchPart::Whole, {}};

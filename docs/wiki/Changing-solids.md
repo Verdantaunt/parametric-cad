@@ -33,7 +33,9 @@ Put fillets late in the timeline. They are the steps that break most easily when
 
 Press pull, Delete face, Draft and Thicken work the same way: click faces, click one again to take it out, and type the number. A hole, a post or a rounding counts as one face. All the faces have to be on one body.
 
-You can also right-click a face of the part and choose **Press pull this face**, **Delete this face** or **Thicken this face**.
+With **Tangent chain** on, one click takes all the faces that flow into each other, like the walls and the round corners of a box. Fillet and Chamfer have it too, for edges.
+
+You can also right-click a face of the part and choose **Sketch on this face**, **Hole here**, **Press pull this face**, **Delete this face** or **Thicken this face**.
 
 ### Press pull
 

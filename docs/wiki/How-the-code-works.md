@@ -11,7 +11,7 @@ flowchart LR
     U[Mouse and keyboard] --> A[App]
     A -->|changes a step| D[Document<br>the list of steps]
     D --> M[Modeler<br>goes through the list]
-    S[SketchSolver<br>dimensions and rules] --> M
+    S[SketchSolver<br>dimensions and constraints] --> M
     M --> R[BuildResult<br>triangles, edges, bodies]
     R --> V[The 3D view]
     R --> E[STL, 3MF, STEP, drawings, stress]
@@ -34,7 +34,7 @@ This gives a lot for free. Undo is a copy of an older list. Saving is writing th
 
 | Area | Maths | Screen |
 | --- | --- | --- |
-| Sketch rules | `SketchSolver` | `AppRules` |
+| Sketch constraints (`SketchRule` in the code) | `SketchSolver` | `AppRules` |
 | Snapping | `SketchSnap` | `AppSketch` |
 | Edges of the part in a sketch | `PartEdges` | `AppSketch` |
 | Motion | `Motion` | `AppAssembly`, `AppDraw` |
@@ -59,9 +59,9 @@ You round an edge, then make the box longer. The edge has moved, so which one wa
 
 `Modeler` keeps the stages from last time and starts at the first step that changed. A plate with 256 holes went from almost a minute to about half a second.
 
-### Rules in sketches
+### Constraints in sketches
 
-`SketchSolver` turns each rule into an equation and moves the points until they all hold, with the Levenberg-Marquardt method. It also counts how much freedom is left, which is what decides whether a line is blue or white.
+`SketchSolver` turns each constraint into an equation and moves the points until they all hold, with the Levenberg-Marquardt method. It also counts how much freedom is left, which is what decides whether a line is blue or white.
 
 ### Stress
 

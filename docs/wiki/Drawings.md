@@ -18,10 +18,19 @@ The rest of a group is in the list under it. Everything on the sheet can be clic
 | <img src="icons/ProjectedView.png" width="32" alt=""> | Projected view | `J` | Click a view, then move to a side of it. Beside, above and below you get the next side of the part, in a corner a view at an angle. Click for as many as you like, `Enter` when done. |
 | <img src="icons/Section.png" width="32" alt=""> | Section view | `C` | Click two points in a flat view, then where the section goes. |
 | <img src="icons/DetailView.png" width="32" alt=""> | Detail view | `M` | A small area, drawn bigger |
+| <img src="icons/BreakView.png" width="32" alt=""> | Break view | `K` | Makes a long view shorter by leaving out a stretch of it |
 | <img src="icons/TurnView.png" width="32" alt=""> | Rotate | `R` | Turns a view you added by a quarter |
 | <img src="icons/Explode.png" width="32" alt=""> | Pull the bodies apart | list | In the isometric view |
 
 **Style** in the card of a view: visible lines, visible and hidden lines, shaded, or shaded with hidden lines. Shaded views use the colours of the bodies.
+
+### Broken views
+
+![A long bar, broken in the middle](images/drawing-break.png)
+
+A long, thin part gets tiny on the paper. Press `K`, click where the dull part begins and where it ends, and that stretch is left out. The rest gets room to be bigger. Dimensions across the break still show the real size.
+
+Move sideways between the clicks to make the view shorter, up or down to make it lower. Views in line with it are broken in the same place, so they still match. That can be switched off in the card of the break, where the gap and the break lines (zigzag or wavy) are too. Drag a break line to leave out more or less. A view can have several breaks. Isometric views can't be broken.
 
 ## Dimensions
 
@@ -39,6 +48,7 @@ The rest of a group is in the list under it. Everything on the sheet can be clic
 | <img src="icons/DimBaseline.png" width="32" alt=""> | Baseline | list | Several, all measured from the first point |
 | <img src="icons/DimChain.png" width="32" alt=""> | Chain | list | Several, each from where the last one ended |
 | <img src="icons/DimArrange.png" width="32" alt=""> | Arrange | ribbon | Puts the dimensions in tidy rows, short ones nearest the part |
+| <img src="icons/DimGap.png" width="32" alt=""> | Dimension break | list | Click a dimension or a leader: its lines get a gap where other dimensions cross them. Click it again to undo that. Also on the right-click menu. |
 | <img src="icons/AutoDims.png" width="32" alt=""> | Automatic dimensions | list | The ones that come by themselves, on or off |
 
 Dimensions, signs and balloons hold on to the part. Make the plate wider and the number follows. When what a dimension measured is gone, it turns **red** on the screen: drag or delete it.
@@ -60,6 +70,20 @@ Click a dimension, also an automatic one, and choose ±, upper and lower, or lim
 | <img src="icons/SurfaceTexture.png" width="32" alt=""> | Surface texture | ribbon | How smooth a face must be, such as Ra 3.2 |
 | <img src="icons/FeatureFrame.png" width="32" alt=""> | Feature control frame | ribbon | Geometric tolerances: 14 kinds, with zone, condition and datums |
 | <img src="icons/DatumSign.png" width="32" alt=""> | Datum | ribbon | The letter the frames refer to |
+
+## Lines and pictures of your own
+
+|  | Tool | Key | What it does |
+| --- | --- | --- | --- |
+| <img src="icons/Line.png" width="32" alt=""> | Line | `L` | Click point after point. `Enter` when done, or click the first point to close it. |
+| <img src="icons/Rect.png" width="32" alt=""> | Rectangle | list | Two corners |
+| <img src="icons/Circle.png" width="32" alt=""> | Circle | list | The middle, then the edge |
+| <img src="icons/Arc.png" width="32" alt=""> | Arc | list | Where it starts, where it ends, then a point it goes through |
+| <img src="icons/Picture.png" width="32" alt=""> | Picture | ribbon | A logo or a photo: PNG, JPG or BMP. You can also drop the file on the sheet. |
+
+Start on a view, and what you draw belongs to it: it is measured at the size of the part, follows the part, and can have dimensions. Start beside the views, and it lies loose on the sheet. Lines snap to corners and go straight across or up when they nearly do. Hold `Alt` to turn that off. `Ctrl+Z` takes back one point at a time.
+
+The card sets the kind of line: thick, thin, dashed or centre line. Drag the shape to move it, or one of its squares to change it. Pictures lie under everything else, and a corner makes them bigger or smaller.
 
 ## Tables
 
@@ -84,9 +108,11 @@ The sheets are along the bottom. **+** makes a new, blank one: press `V` to put 
 
 | Setting | Choices |
 | --- | --- |
-| Paper | A4, A3, A2, A1 or A0, landscape or portrait |
+| Paper | A4, A3, A2, A1 or A0, or the American ANSI A, B, C or D, landscape or portrait |
 | Scale | Automatic, or from 10:1 to 1:100. A view can have its own. |
 | Projection | 1st angle (ISO, used in Europe) or 3rd angle (US) |
+| Units | mm, inches, or both: `25 [.984]`. Only what is written changes. The part and the paper stay the same. |
+| Decimals | How many the dimensions get. Automatic writes mm as they are, and inches with three. |
 | Hidden lines | Dashed, for edges behind the part |
 | Zones on the edge | The numbers and letters round the frame |
 
@@ -97,7 +123,7 @@ The sheets are along the bottom. **+** makes a new, blank one: press `V` to put 
 |  | Tool | Key | What it does |
 | --- | --- | --- | --- |
 | <img src="icons/FilePdf.png" width="32" alt=""> | Export PDF | ribbon | Every sheet, at the right size. Choose *Actual size* in the print window, not *Fit to page*. |
-| <img src="icons/FileDxf.png" width="32" alt=""> | Export DXF | ribbon | The sheet you see, in mm, with layers for visible, hidden and centre lines, dimensions and text. Shaded views are drawn with lines only. |
+| <img src="icons/FileDxf.png" width="32" alt=""> | Export DXF | ribbon | The sheet you see, in mm, with layers for visible, hidden and centre lines, dimensions and text. Shaded views are drawn with lines only, and pictures as an empty frame. AutoCAD and most other programs that open DWG open this too. |
 | <img src="icons/FileCsv.png" width="32" alt=""> | Export CSV | list | The tables on the sheet, for a spreadsheet |
 
 `F` shows the whole sheet, `S` goes back to Select.

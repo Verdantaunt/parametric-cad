@@ -47,6 +47,9 @@ struct EdgeResult {
 
 class Surface;  // one body's faces and sharp edges, worked out once
 
+// "Feature" that the cut face of a slice belongs to (Tracker::slice)
+constexpr int kCutFace = 1 << 30;
+
 class Tracker {
 public:
     explicit Tracker(const Document& doc);
@@ -64,6 +67,8 @@ public:
     void move(int body, const manifold::mat3x4& m);
     void copyTo(int from, int to, const manifold::mat3x4& m);  // `to` also gets the pieces of `from`, moved by m
     void drop(int body);
+    // `to` is body `from` with everything on one side of a plane taken off: the same faces, and a cut one (kCutFace).
+    void slice(int from, int to, const manifold::Manifold& half);
 
     // The feature that made each triangle of a mesh of this body (-1 = unknown).
     std::vector<int> owners(int body, const manifold::MeshGL& mesh) const;

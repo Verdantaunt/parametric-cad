@@ -37,7 +37,7 @@
 | `W` | Spline |
 | `R` | Rectangle |
 | `C` | Circle |
-| `D` | Dimension |
+| `D` | Dimension, also in the middle of a line |
 | `F` | Fillet |
 | `T` | Trim |
 | `U` | Extend |
@@ -80,7 +80,8 @@
 | --- | --- |
 | Right drag | Turn |
 | Middle drag | Move sideways |
-| Wheel | Zoom |
+| `Shift` and middle drag | Turn |
+| Wheel | Zoom to the mouse |
 | Right click | Menu |
 | `Shift` or `Ctrl` and click | Add to the selection |
 | Drag a part | Move it. `Shift` goes up and down, `Alt` switches off snapping. |
@@ -94,9 +95,11 @@
 | `J` | Projected view. `Enter` when done. |
 | `C` | Section view |
 | `M` | Detail view |
+| `K` | Break view |
 | `R` | Turn a view |
 | `D` | Dimension |
 | `O` | Ordinate dimension |
+| `L` | Line on the sheet. `Enter` when done. |
 | `T` | Leader: text with an arrow |
 | `P` | Parts list |
 | `H` | Hole table |

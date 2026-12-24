@@ -14,6 +14,7 @@
 #include "raymath.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <ctime>
 #include <filesystem>
@@ -402,6 +403,12 @@ void App::takeDroppedFiles() {
     const bool into = !m_home && !m_drawingWs && !m_renderWs;
     if (step::isStepName(files[0])) {  // onto the open design: into it. Onto the home screen: a new design each
         for (const std::string& f : files) if (step::isStepName(f)) { if (into) importFile(f); else openStep(f); }
+        return;
+    }
+    if (m_drawingWs && !m_home) {  // onto a drawing: a picture
+        for (const char* end : {".png", ".jpg", ".jpeg", ".bmp"})
+            if (files[0].size() > std::strlen(end) && lib::sameName(files[0].substr(files[0].size() - std::strlen(end)), end)) { dwgAddPicture(files[0]); return; }
+        message("Only pictures (PNG, JPG or BMP) can be dropped on a drawing");
         return;
     }
     if (into && canImport(files[0])) importFile(files[0]);  // a mesh or a drawing dropped on the open design goes into it

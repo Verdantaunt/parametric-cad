@@ -8,7 +8,7 @@
 | **Chamfer** | An edge that is cut off at an angle |
 | **Clearance** | The gap between two parts, so that they fit |
 | **Component** | One or more bodies that move as one, often another model you have put in |
-| **Constraint, rule** | Something that always has to be true in a sketch, such as *these lines are parallel* |
+| **Constraint** | Something that always has to be true in a sketch, such as *these lines are parallel* |
 | **Counterbore** | A wider step at the top of a hole, for the head of a screw |
 | **Countersink** | A cone at the top of a hole, for a flat screw head |
 | **Extrude** | To pull a flat shape into a solid |

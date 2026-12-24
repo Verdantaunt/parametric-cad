@@ -109,6 +109,27 @@ void Tracker::copyTo(int from, int to, const mat3x4& m) {
     }
 }
 
+void Tracker::slice(int from, int to, const Manifold& half) {
+    m_surfaces.erase(to);
+    std::vector<Piece> list = m_bodies[from];
+    const manifold::Box box = half.BoundingBox();
+    const MeshGL mesh = half.GetMeshGL();
+    for (size_t k = 0; k < mesh.runOriginalID.size(); k++) {
+        bool known = false;
+        for (const Piece& o : list) known = known || o.mark == mesh.runOriginalID[k];
+        if (known) continue;
+        Piece p;
+        p.mark = mesh.runOriginalID[k];
+        p.pose = runPose(mesh, k);
+        p.feature = p.source = kCutFace;
+        p.back = p.toSource = identity();
+        p.lo = box.min;
+        p.hi = box.max;
+        list.push_back(p);
+    }
+    m_bodies[to] = std::move(list);
+}
+
 void Tracker::drop(int body) {
     m_surfaces.erase(body);
     m_bodies.erase(body);
@@ -264,7 +285,7 @@ std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
 
 // A name that points out one flat face (or one line of the sketch), not just "somewhere on this feature".
 static bool precise(const FaceName& n) {
-    return n.role.rfind("cEnd", 0) == 0 || n.role.rfind("cStart", 0) == 0 || n.role.find('.') != std::string::npos;
+    return n.feature == kCutFace || n.role.rfind("cEnd", 0) == 0 || n.role.rfind("cStart", 0) == 0 || n.role.find('.') != std::string::npos;
 }
 
 // Same feature, and both on the same shape of its sketch (or the same kind of end): what is left of a name when lines were
@@ -287,7 +308,7 @@ std::string Tracker::reason(const EdgeRef& pick) const {
     for (const auto& [n1, n2] : pick.names)
         for (const FaceName* n : {&n1, &n2})
             for (int id : {n->feature, n->source}) {
-                if (id < 0) continue;
+                if (id < 0 || id == kCutFace) continue;
                 const Feature* f = m_doc.find(id);
                 if (!f) return "the feature that made it was deleted";
                 if (f->suppressed) return f->name + " is switched off";
@@ -316,6 +337,7 @@ public:
         float   offset = 0, area = 0;
         std::vector<int> tris;
         std::map<const Piece*, FaceName> names;  // filled in when asked for
+        std::map<const Piece*, float> shares;    // how much of its area each feature made, filled in when asked for
     };
     struct Seg {
         int     va = 0, vb = 0;
@@ -438,11 +460,21 @@ public:
         return f.names.emplace(t.piece, name).first->second;
     }
 
+    // Is the flat face this triangle lies in really a part of its feature? A rounding that runs into the top leaves slivers that
+    // lie flat in the top, and through those the top would look like a part of the rounding.
+    bool isPartOf(int tri) {
+        Face& f = faces[tris[tri].face];
+        if (f.shares.empty())
+            for (int t : f.tris) f.shares[tris[t].piece] += tris[t].area;
+        return f.shares[tris[tri].piece] > 0.05f * f.area;
+    }
+
     // Do two flat pieces beside each other belong to one curved face? They bend a little and have the same name.
     bool sameCurve(int s, int t) {
         const Tri &a = tris[s], &b = tris[t];
         // the faces' own normals: a sliver's says nothing
         if (!a.piece || a.piece != b.piece || Vector3DotProduct(faces[a.face].n, faces[b.face].n) < kTurn) return false;
+        if (!isPartOf(s) || !isPartOf(t)) return false;
         const FaceName& name = nameOf(s);
         if (name != nameOf(t) || name.role.rfind("c", 0) == 0) return false;
         const Feature* f = tracker.m_doc.find(name.source);

@@ -212,7 +212,10 @@ void App::openContextMenu() {
         }
         bool shown = false;
         for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
+        const bool flat = m_ctxOnFace && m_ctxFlat;
+        if (flat) item(5073, Icon::Sketch, "Sketch on this face", "K");
         if (m_ctxOnFace && !comp) {
+            if (flat) item(5074, Icon::Hole, "Hole here", "H");
             item(5070, Icon::PressPull, "Press pull this face", "Q");
             item(5071, Icon::DeleteFace, "Delete this face");
             item(5072, Icon::Thicken, "Thicken this face");
@@ -386,6 +389,20 @@ void App::runContextPick(int id) {
         if (const ConGeom* g = conGeom(m_selectedFeature)) startCopy(g->type == ConGeom::Plane ? FeatureType::Mirror : FeatureType::Pattern);
         break;
     case 5068: startSplitScale(FeatureType::Split); break;
+    case 5073:
+        m_selectedFeature = -1;  // (startSketch would use a plane that is selected)
+        startSketch();
+        if (m_mode != Mode::PickPlane) break;
+        m_hoverFacePlane  = planeFromFace(m_ctxFace.a, m_ctxFace.n1);
+        m_hoverFacePoint  = m_ctxFace.a;
+        m_hoverFaceAttach = findCapFace(m_doc, m_ctxFace.a, m_ctxFace.n1, m_hoverFaceCap, m_ctxTri < (int)m_build.triFeature.size() ? m_build.triFeature[m_ctxTri] : -1);
+        placeSketch(m_hoverFacePlane, "Face");
+        break;
+    case 5074:
+        startHole();
+        if (toolOpen() == ToolKind::Hole)
+            if (const TriangleHit hit = hitPart(m_edgeBuild, {Vector3Add(m_ctxFace.a, Vector3Scale(m_ctxFace.n1, 0.05f)), Vector3Negate(m_ctxFace.n1)}, seenOnly())) holeOnFace(hit.tri, hit.point);
+        break;
     case 5070: startFaceTool(FeatureType::PressPull, &m_ctxFace); break;
     case 5071: startFaceTool(FeatureType::DeleteFace, &m_ctxFace); break;
     case 5072: startFaceTool(FeatureType::Thicken, &m_ctxFace); break;

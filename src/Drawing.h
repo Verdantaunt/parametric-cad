@@ -87,6 +87,7 @@ struct ViewGeom {
     float   clipR = 0;
     mutable std::shared_ptr<const Shade> shade;  // kept until the size or the colours change
 };
+std::shared_ptr<const Shade> pictureShade(const DrawingPicture& p);  // the picture file, read (nullptr = it can't be)
 std::shared_ptr<const Shade> shadeView(const ViewGeom& g, float pxPerMm, const std::map<int, Color>& colours);
 
 // Project the part's triangles into one view: sharp edges and outlines (silhouettes), split into the
@@ -138,6 +139,12 @@ bool canProject(const DrawingSheet& sheet, int slot);
 int  styleOf(const DrawingSheet& sheet, int slot);
 // Where things can be placed exactly: corners, line ends, hole centres, and where edges were carried on to
 std::vector<Vector2> snapPoints(const DrawingSheet& sheet, const ViewGeom& g, int slot);
+bool canBreak(const DrawingSheet& sheet, int slot);  // views a stretch can be left out of
+// What was drawn by hand on a view, for the tools to pick: straight pieces, circles, corners and middles
+std::vector<std::pair<Vector2, Vector2>> shapeEdges(const DrawingSheet& sheet, int slot);
+std::vector<Circle> shapeCircles(const DrawingSheet& sheet, int slot);
+std::vector<Vector2> shapePoints(const DrawingShape& s);
+bool arcThrough(Vector2 a, Vector2 b, Vector2 by, Vector2& c, float& r, float& from, float& to);  // false = they are on a line
 bool lineCross(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Vector2& at);  // of the endless lines; false = parallel
 
 // The parts list: equal bodies share a line.
@@ -153,12 +160,29 @@ extern const float kScales[];
 extern const int   kScaleCount;
 std::string scaleText(float scale);
 const char* paperName(int paper);
-constexpr int kPaperCount = 5;
+constexpr int kPaperCount = 9;  // A4 to A0, then the American A to D
 Vector2 paperSize(int paper, bool portrait = false);  // mm
 float fitScale(float most);    // the biggest standard scale that is no bigger than this
 
+// How lengths are written
+struct Units {
+    int unit = 0, decimals = -1;  // DrawingSheet::units, ::decimals
+    bool  inch() const { return unit == 1 || unit == 3; }
+    float per() const { return inch() ? 25.4f : 1.0f; }  // mm in one of them
+};
+std::string lengthText(float mm, const Units& u, bool both = true);  // "25", ".984", "25 [.984]"
+
+// A stretch left out of a view, as it is drawn (from < to, view mm)
+struct Cutout {
+    int   index = 0;      // in sheet.breaks
+    bool  level = false;
+    float from = 0, to = 0, gap = 4;
+    int   style = 0;
+};
+
 // Where everything goes on the sheet.
 struct Layout {
+    Units units;
     Vector2 paper{297, 210};
     float   scale = 1;        // front, top and side views
     float   isoScale = 1;     // the isometric view may be smaller to fit its corner
@@ -169,6 +193,8 @@ struct Layout {
     std::vector<Vector2>   mid;     // ...and the view point that sits there
     std::vector<Rectangle> box;     // each view's outline on the sheet
     std::vector<float>     scales;
+    std::vector<std::vector<Cutout>> cuts;  // sorted, never over each other
+    std::vector<Vector2>   midRun;          // views with cuts: run() of the point in the middle
     // Parts list: blocks of partsRows lines side by side (header at the bottom, item 1 just above it)
     Rectangle parts{};
     int       partsRows = 0, partsCount = 0;
@@ -176,8 +202,18 @@ struct Layout {
     Rectangle partsRow(int i) const;     // -1 = the header of the first block
     bool    has(int view) const { return view >= 0 && view < (int)shown.size() && shown[view]; }
     float   viewScale(int view) const { return scales[view]; }
-    Vector2 toSheet(int view, Vector2 p) const { float k = viewScale(view); return {centre[view].x + (p.x - mid[view].x) * k, centre[view].y - (p.y - mid[view].y) * k}; }
-    Vector2 toView(int view, Vector2 s) const { float k = viewScale(view); return {mid[view].x + (s.x - centre[view].x) / k, mid[view].y - (s.y - centre[view].y) / k}; }
+    bool    broken(int view) const { return view >= 0 && view < (int)cuts.size() && !cuts[view].empty(); }
+    float   run(int view, bool level, float t) const;    // how far along the sheet a place in the view is (mm), the cuts taken off
+    float   place(int view, bool level, float r) const;  // ...and back
+    bool    gone(int view, Vector2 p) const;             // in a stretch that is left out
+    // A line of a view on the sheet: in pieces when a stretch of it is left out
+    std::vector<std::vector<Vector2>> trim(int view, const std::vector<Vector2>& line) const;
+    // The pieces of a view, view mm (one when nothing is left out)
+    std::vector<std::pair<Vector2, Vector2>> pieces(int view, Vector2 lo, Vector2 hi) const;
+    Vector2 toSheet(int view, Vector2 p) const { if (broken(view)) return {centre[view].x + run(view, false, p.x) - midRun[view].x, centre[view].y - (run(view, true, p.y) - midRun[view].y)};
+                                                 float k = viewScale(view); return {centre[view].x + (p.x - mid[view].x) * k, centre[view].y - (p.y - mid[view].y) * k}; }
+    Vector2 toView(int view, Vector2 s) const { if (broken(view)) return {place(view, false, s.x - centre[view].x + midRun[view].x), place(view, true, centre[view].y - s.y + midRun[view].y)};
+                                                float k = viewScale(view); return {mid[view].x + (s.x - centre[view].x) / k, mid[view].y - (s.y - centre[view].y) / k}; }
 };
 Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, int items = 0);
 
@@ -185,7 +221,7 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
 std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vector<ViewGeom>& g);
 
 // The value a dimension shows, as text (prefix, number, suffix, tolerance).
-std::string dimText(const DrawingDim& d);
+std::string dimText(const DrawingDim& d, const Units& u = {});
 std::string fmtMm(float v);
 extern const char* const kGeneralTol[5];  // "", "ISO 2768-f", ...
 using Measure = std::function<float(const std::string&, float)>;  // width of a text at a height, sheet mm
@@ -210,6 +246,11 @@ DimShape dimShape(const DrawingDim& d, const Layout& l, const Measure& width);
 DimShape noteShape(const DrawingNote& n, const Layout& l, const Measure& width);
 DimShape markShape(const DrawingMark& m, const Layout& l, const ViewGeom& g);
 extern const char* const kGeoNames[14];  // straightness, flatness, ... for feature control frames
+std::vector<std::vector<Vector2>> shapeLines(const DrawingShape& s, const Layout& l);  // on the sheet
+// The two break lines, the one at `from` first
+std::vector<std::vector<Vector2>> breakLines(const Layout& l, int slot, const Cutout& c);
+// Take pieces out of the lines of a dimension or leader where the others cross it
+void giveWay(DimShape& s, const std::vector<const DimShape*>& others);
 DimShape symbolShape(const DrawingSymbol& s, const Layout& l, const Measure& width);
 
 // Where a section is cut (line with arrows) or the circle a detail shows, on the parent view.
@@ -273,17 +314,19 @@ public:
     virtual void  fill(const std::vector<Vector2>& pts, Color c) = 0;  // a small convex shape (arrow head)
     virtual void  text(const std::string& s, Vector2 at, float h, float angleDeg, int align, Color c) = 0;  // at = baseline
     virtual float textWidth(const std::string& s, float h) = 0;
-    virtual void  image(const Shade&, Rectangle) {}
-    // which layer what is drawn next belongs to (DXF), 0 visible 1 hidden 2 centre 3 dims 4 frame 5 text 6 hatching 7 balloons
+    // part: which piece of the picture goes there, as fractions of it
+    virtual void  image(const Shade&, Rectangle, Rectangle part = {0, 0, 1, 1}) { (void)part; }
+    virtual bool  hasImages() const { return true; }
+    // which layer what is drawn next belongs to (DXF), 0 visible 1 hidden 2 centre 3 dims 4 frame 5 text 6 hatching 7 balloons 8 drawn by hand
     virtual void  layer(int) {}
 };
 // Cut a line into dashes for painters that have no dashed lines of their own.
 void dashes(const std::vector<Vector2>& pts, int style, const std::function<void(Vector2, Vector2)>& out);
 
 // Something on the sheet that can be picked. index: Dim in sheet.dims, AutoDim in the scene's dims (key says which),
-// View and Cut the slot, Balloon and Row the first body of the item, Note in sheet.notes, Mark in marks, Symbol in symbols.
+// View and Cut the slot, Break in breaks, Shape in shapes, Picture in pictures, Balloon and Row the first body of the item, Note in sheet.notes, Mark in marks, Symbol in symbols.
 struct Pick {
-    enum Kind { None, Dim, AutoDim, View, Cut, Balloon, Note, Table, Row, Mark, Symbol, Holes, Revs, Title } kind = None;
+    enum Kind { None, Dim, AutoDim, View, Cut, Balloon, Note, Table, Row, Mark, Symbol, Holes, Revs, Title, Break, Shape, Picture } kind = None;
     int index = -1;
     std::string key;
     bool operator==(const Pick& o) const { return kind == o.kind && (kind == AutoDim ? key == o.key : index == o.index); }

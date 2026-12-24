@@ -14,8 +14,9 @@ void OrbitCamera::update() {
     if (!m_enabled) { recalculatePosition(); return; }
     Vector2 mouseDelta = GetMouseDelta();  // how far the mouse moved this frame
 
-    // Orbit: right mouse button
-    if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+    // Orbit: right mouse button, or Shift and the middle one like in Fusion
+    const bool shiftMiddle = IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
+    if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || shiftMiddle) {
         const float sensitivity = 0.3f * orbitSpeed;  // degrees per pixel
         m_yaw   -= mouseDelta.x * sensitivity;
         m_pitch += mouseDelta.y * sensitivity;
@@ -24,13 +25,13 @@ void OrbitCamera::update() {
     }
 
     // Pan: middle mouse button
-    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) {
+    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) && !shiftMiddle) {
         Vector3 forward = Vector3Normalize(Vector3Subtract(m_target, m_camera.position));
         Vector3 right   = Vector3Normalize(Vector3CrossProduct(forward, m_camera.up));
         Vector3 up      = Vector3CrossProduct(right, forward);
 
-        // Pan faster when zoomed out, so it always feels the same.
-        float speed = m_distance * 0.0015f;
+        // mm in one pixel at the target, so what is there stays under the mouse
+        float speed = 2.0f * tanf(22.5f * DEG2RAD) * m_distance / (float)GetScreenHeight();
         m_target = Vector3Add(m_target, Vector3Scale(right, -mouseDelta.x * speed));
         m_target = Vector3Add(m_target, Vector3Scale(up,     mouseDelta.y * speed));
     }
@@ -39,8 +40,10 @@ void OrbitCamera::update() {
     // both close up and far away.
     float wheel = GetMouseWheelMove();
     if (wheel != 0.0f) {
-        m_distance *= ((wheel > 0.0f) != invertZoom) ? 0.9f : 1.1f;
-        m_distance = Clamp(m_distance, 5.0f, 5000.0f);
+        const float was = m_distance;
+        m_distance = Clamp(m_distance * (((wheel > 0.0f) != invertZoom) ? 0.9f : 1.0f / 0.9f), 5.0f, 5000.0f);
+        // Everything shrinks towards that point, so it stays where it is on the screen.
+        if (m_zoomTo) m_target = Vector3Add(*m_zoomTo, Vector3Scale(Vector3Subtract(m_target, *m_zoomTo), m_distance / was));
     }
 
     recalculatePosition();

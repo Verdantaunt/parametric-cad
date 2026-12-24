@@ -44,6 +44,7 @@ struct BuildResult {
     std::map<int, ConGeom>                     construct;  // construction planes, axes and points: where they are
     std::map<int, Vector3>                     movePivot;  // moves that turn around the middle of what they move: that point
     std::map<int, std::vector<Vector2>>        holeAt;     // holes placed from edges: the middle of each, in their sketch
+    std::map<int, std::map<int, EdgeRef>>      holeRound;  // ... and the round edges some of them are in the middle of (Feature::holeRound)
     std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;
@@ -61,6 +62,10 @@ BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
 
 // Square millimetres of the areas a feature uses. What two areas share counts once.
 float featureArea(const Feature& f, const Feature& sketch);
+// The sketch of an extrude or revolve was changed. A shape drawn inside what is already solid would become a hole
+// in it: it is taken in as one more area instead (`kept`), so the part stays as it was. An area between lines that
+// was split is followed too. True: f was changed.
+bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vector<int>& kept);
 // After building: put what the build learned about picked faces and edges back into the document it was built from.
 void rememberPicks(Document& doc, const BuildResult& r);
 // The bodies as solids for a STEP file, with what is known about their surfaces. which: only these (empty = all).
@@ -132,6 +137,9 @@ struct SectionCut {
     std::vector<std::pair<int, std::vector<Polygon2>>> faces;     // body, outlines (holes too: fill them even-odd)
 };
 SectionCut sectionCut(const BuildResult& r, const std::set<int>& skip, Vector3 point, Vector3 u, Vector3 v, Vector3 dir);
+// The bodies with everything above the plane taken off, so that where it cuts through them are edges (PartEdges.h).
+// Only its triangles and edges are filled in.
+BuildResult halfModel(const BuildResult& r, const SketchPlane& plane, const std::set<int>& skip = {});
 // Collisions during joint motion: each moving joint is stepped from its From to its To value and
 // its body tested against the others. One entry per joint that hits something.
 struct MotionHit {
@@ -157,4 +165,8 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges and faces).
+// Which whole faces (triFace) run smoothly into each other, like a wall and the rounding beside it. At least one of
+// the two is curved: flat faces that hardly bend are still faces of their own.
+using FaceNeighbours = std::map<int, std::vector<int>>;
+FaceNeighbours smoothNeighbours(const BuildResult& r);
 BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* memory = nullptr);

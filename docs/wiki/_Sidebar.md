@@ -12,7 +12,7 @@
 
 **Drawing**
 - [Sketching](Sketching.md)
-- [Dimensions and rules](Dimensions-and-rules.md)
+- [Dimensions and constraints](Dimensions-and-constraints.md)
 
 **Solids**
 - [Creating solids](Creating-solids.md)

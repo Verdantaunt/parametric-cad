@@ -455,7 +455,7 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     bool axisAligned = std::fabs(d.x) < 1e-5f || std::fabs(d.y) < 1e-5f;
     Shape m = s;
     m.link.clear();  // a copy is not where the part's edge is
-    m.borrowed = false;
+    m.borrowed = m.section = false;
     m.exprs.clear();  // formulas described the original's position
     switch (s.type) {
     case ShapeType::Text:   error = "Text can't be mirrored (it would read backwards)"; return s;
@@ -505,7 +505,7 @@ Shape scaleShape(const Shape& s, Vector2 c, float k, std::string& error) {
     auto S = [&](Vector2 p) { return Vector2Add(c, Vector2Scale(Vector2Subtract(p, c), k)); };
     Shape m = s;
     m.link.clear();  // a copy is not where the part's edge is
-    m.borrowed = false;
+    m.borrowed = m.section = false;
     m.exprs.clear();
     m.pos = S(s.pos);
     m.pos2 = S(s.pos2);
@@ -528,7 +528,7 @@ Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) 
     };
     Shape m = s;
     m.link.clear();  // a copy is not where the part's edge is
-    m.borrowed = false;
+    m.borrowed = m.section = false;
     m.exprs.clear();
     float quarter = std::fmod(std::fabs(degrees), 90.0f);
     bool square = quarter < 1e-3f || quarter > 90 - 1e-3f;  // a quarter turn keeps lines flat or upright
@@ -644,7 +644,8 @@ std::vector<Polygon2> shapeLoops(const Shape& s, const std::vector<Shape>& all) 
         const Shape* src = nullptr;
         for (const Shape& o : all)
             if (o.id == s.sourceShape) src = &o;
-        if (!src || src->type == ShapeType::Offset || src->type == ShapeType::Text) return {};
+        if (!src || src->type == ShapeType::Text) return {};
+        if (src->type == ShapeType::Offset && src->id >= s.id) return {};  // offsets of offsets only look back, so they never go in circles
         if (!shapeClosed(*src)) {
             // An open line: a wall s.w thick centred on it, flat ends, round at the bends.
             Polygon2 line = shapeOutline(*src);
@@ -1035,6 +1036,7 @@ void removeHole(Document& doc, Feature& f, int k) {
         f.holeOff2 = f.holeMore[0].off2;
     }
     f.holeMore.erase(f.holeMore.begin() + std::max(0, k - 1));
+    f.holeRound.erase(shape);
     if (Feature* sk = own >= 0 ? doc.find(own) : nullptr)
         sk->shapes.erase(std::remove_if(sk->shapes.begin(), sk->shapes.end(), [&](const Shape& s) { return s.id == shape; }), sk->shapes.end());
 }
@@ -1369,7 +1371,7 @@ std::string applyParameters(Document& doc) {
         if (f.type == FeatureType::Sketch && !f.dims.empty()) applySketchDims(f);
         if (f.type == FeatureType::Sketch && !f.rules.empty()) {
             for (SketchRule& r : f.rules) apply(r.exprs, "value", r.value);
-            if (!solveSketchRules(f) && first.empty()) first = f.name + ": its rules can't all be met";
+            if (!solveSketchRules(f) && first.empty()) first = f.name + ": its constraints can't all be met";
             measureDriven(f);
         }
     }
@@ -1447,7 +1449,7 @@ int Document::addSheet() {
     const DrawingSheet& o = drawing;
     n.paper = o.paper; n.portrait = o.portrait; n.zones = o.zones; n.projection = o.projection; n.generalTol = o.generalTol;
     n.title = o.title; n.partNo = o.partNo; n.material = o.material; n.drawnBy = o.drawnBy; n.date = o.date;
-    n.hidden = o.hidden; n.centreLines = o.centreLines;
+    n.hidden = o.hidden; n.centreLines = o.centreLines; n.units = o.units; n.decimals = o.decimals;
     n.made = true;
     n.iso = n.autoDims = false;  // blank: the views are put on it by hand
     n.off[0] = n.off[1] = n.off[2] = true;
@@ -1480,6 +1482,7 @@ static json sheetToJson(const DrawingSheet& dw) {
         if (!d.key.empty()) j["key"] = d.key;
         if (d.moved) j["moved"] = true;
         if (d.hide) j["hide"] = true;
+        if (d.gaps) j["gaps"] = true;
         return j;
     };
     for (const DrawingDim& d : dw.dims) dims.push_back(dimJson(d));
@@ -1495,8 +1498,21 @@ static json sheetToJson(const DrawingSheet& dw) {
     }
     for (const DrawingBalloon& b : dw.balloons)
         jd["balloons"].push_back({{"body", b.body}, {"view", b.view}, {"at", vec2(b.at)}, {"pos", vec2(b.pos)}, {"hide", b.hide}});
-    for (const DrawingNote& n : dw.notes)
+    for (const DrawingNote& n : dw.notes) {
         jd["notes"].push_back({{"text", n.text}, {"view", n.view}, {"at", vec2(n.at)}, {"pos", vec2(n.pos)}});
+        if (n.gaps) jd["notes"].back()["gaps"] = true;
+    }
+    for (const DrawingBreak& b : dw.breaks)
+        jd["breaks"].push_back({{"view", b.view}, {"level", b.level}, {"a", vec2(b.a)}, {"b", vec2(b.b)}, {"gap", b.gap}, {"style", b.style}, {"along", b.along}});
+    for (const DrawingShape& s : dw.shapes) {
+        json pts = json::array();
+        for (Vector2 p : s.pts) pts.push_back(vec2(p));
+        jd["shapes"].push_back({{"kind", s.kind}, {"view", s.view}, {"pts", pts}, {"line", s.line}, {"closed", s.closed}});
+    }
+    for (const DrawingPicture& p : dw.pictures)
+        jd["pictures"].push_back({{"data", p.data.get()}, {"ext", p.ext}, {"pos", vec2(p.pos)}, {"width", p.width}, {"ratio", p.ratio}, {"frame", p.frame}});
+    if (dw.units) jd["units"] = dw.units;
+    if (dw.decimals >= 0) jd["decimals"] = dw.decimals;
     if (dw.partsList) { jd["partsList"] = true; jd["partsMove"] = vec2(dw.partsMove); }
     if (dw.autoBalloons) jd["autoBalloons"] = true;
     if (dw.exploded) jd["exploded"] = true;
@@ -1570,6 +1586,7 @@ std::string saveDocument(const Document& doc) {
                 if (s.construction) js["construction"] = true;
                 if (s.centred) js["centred"] = true;
                 if (!s.link.empty()) js["link"] = edgesToJson(s.link);
+                if (s.section) js["section"] = true;
                 if (s.borrowed) js["borrowed"] = true;
                 if (s.spline) js["spline"] = true;
                 json pts = json::array();
@@ -1620,6 +1637,7 @@ std::string saveDocument(const Document& doc) {
             }
             if (f.conId >= 0) jf["conId"] = f.conId;
             if (f.conId2 >= 0) jf["conId2"] = f.conId2;
+            if (f.mirrorAt) jf["mirrorAt"] = f.mirrorAt;
             if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
@@ -1634,6 +1652,7 @@ std::string saveDocument(const Document& doc) {
                 if (!f.edges.empty()) { jf["holeOff1"] = f.holeOff1; jf["holeOff2"] = f.holeOff2; }
                 if (holeThreaded(f)) { jf["pitch"] = f.pitch; jf["clearance"] = f.clearance; }
                 for (const Feature::HoleSpot& h : f.holeMore) jf["holeMore"].push_back({{"shape", h.shapeId}, {"off1", h.off1}, {"off2", h.off2}});
+                for (const auto& [shape, edge] : f.holeRound) jf["holeRound"].push_back({{"shape", shape}, {"edge", edgesToJson({edge})}});
             }
             if (f.primitive) jf["primitive"] = f.primitive;
             if (f.holePlaced) jf["holePlaced"] = true;
@@ -1727,6 +1746,7 @@ std::string saveDocument(const Document& doc) {
     }
     if (!doc.fonts.empty()) root["fonts"] = doc.fonts;
     if (doc.color.a) root["color"] = {doc.color.r, doc.color.g, doc.color.b};
+    if (!doc.hiddenBodies.empty()) root["hiddenBodies"] = doc.hiddenBodies;
     if (!doc.bodyNames.empty()) {
         json bn = json::object();
         for (const auto& [b, n] : doc.bodyNames) bn[std::to_string(b)] = n;
@@ -1805,10 +1825,21 @@ std::string saveDocument(const Document& doc) {
 bool sameDocument(const Document& a, const Document& b) {
     if (a.features.size() != b.features.size()) return false;
     Document x = a, y = b;
+    x.hiddenBodies = y.hiddenBodies = {};  // a way of looking at it, not the design
     for (size_t i = 0; i < x.features.size(); i++) {  // the big things are shared between versions: quick to compare
         Feature &f = x.features[i], &g = y.features[i];
         if (f.canvasData != g.canvasData || f.meshVerts != g.meshVerts || f.meshTris != g.meshTris || f.meshFaces != g.meshFaces || f.meshSurfaces != g.meshSurfaces) return false;
         for (Feature* k : {&f, &g}) { k->canvasData.clear(); k->meshVerts.clear(); k->meshTris.clear(); k->meshFaces.clear(); k->meshSurfaces.clear(); }
+    }
+    if (x.sheetCount() != y.sheetCount() || x.sheetAt != y.sheetAt) return false;
+    for (int i = 0; i < x.sheetCount(); i++) {
+        std::vector<DrawingPicture> &p = x.sheet(i).pictures, &q = y.sheet(i).pictures;
+        if (p.size() != q.size()) return false;
+        for (size_t k = 0; k < p.size(); k++) {
+            if (p[k].data != q[k].data) return false;
+            p[k].data.clear();
+            q[k].data.clear();
+        }
     }
     return saveDocument(x) == saveDocument(y);
 }
@@ -1829,7 +1860,7 @@ static void dropNulls(json& j) {
 
 static DrawingSheet sheetFromJson(const json& jd) {
     DrawingSheet dw;
-    dw.paper = std::clamp(jd.value("paper", 0), 0, 4);
+    dw.paper = std::clamp(jd.value("paper", 0), 0, 8);
     dw.projection = jd.value("projection", 0);
     dw.scaleIndex = jd.value("scale", -1);
     dw.hidden = jd.value("hidden", true);
@@ -1863,6 +1894,7 @@ static DrawingSheet sheetFromJson(const json& jd) {
             dd.key = j.value("key", "");
             dd.moved = j.value("moved", false);
             dd.hide = j.value("hide", false);
+            dd.gaps = j.value("gaps", false);
             to.push_back(dd);
         }
     };
@@ -1889,7 +1921,34 @@ static DrawingSheet sheetFromJson(const json& jd) {
             dw.balloons.push_back({j.value("body", 1), j.value("view", 3), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("hide", false)});
     if (jd.contains("notes"))
         for (const json& j : jd.at("notes"))
-            dw.notes.push_back({j.value("text", ""), j.value("view", -1), toVec2(j.at("at")), toVec2(j.at("pos"))});
+            dw.notes.push_back({j.value("text", ""), j.value("view", -1), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("gaps", false)});
+    if (jd.contains("breaks"))
+        for (const json& j : jd.at("breaks"))
+            dw.breaks.push_back({j.value("view", 0), j.value("level", false), toVec2(j.at("a")), toVec2(j.at("b")), std::clamp(j.value("gap", 4.0f), 0.0f, 100.0f),
+                                 std::clamp(j.value("style", 0), 0, 1), j.value("along", true)});
+    if (jd.contains("shapes"))
+        for (const json& j : jd.at("shapes")) {
+            DrawingShape s;
+            s.kind = std::clamp(j.value("kind", 0), 0, 3);
+            s.view = std::max(j.value("view", -1), -1);
+            for (const json& p : j.at("pts")) s.pts.push_back(toVec2(p));
+            s.line = std::clamp(j.value("line", 0), 0, 3);
+            s.closed = j.value("closed", false);
+            if (s.kind == 0 ? s.pts.size() >= 2 : s.pts.size() == (s.kind == 3 ? 3u : 2u)) dw.shapes.push_back(s);
+        }
+    if (jd.contains("pictures"))
+        for (const json& j : jd.at("pictures")) {
+            DrawingPicture p;
+            p.data = j.value("data", std::string());
+            p.ext = j.value("ext", ".png");
+            p.pos = toVec2(j.at("pos"));
+            p.width = std::clamp(j.value("width", 60.0f), 1.0f, 2000.0f);
+            p.ratio = std::clamp(j.value("ratio", 1.0f), 0.01f, 100.0f);
+            p.frame = j.value("frame", false);
+            if (!p.data.empty()) dw.pictures.push_back(p);
+        }
+    dw.units = std::clamp(jd.value("units", 0), 0, 3);
+    dw.decimals = std::clamp(jd.value("decimals", -1), -1, 4);
     dw.partsList = jd.value("partsList", false);
     if (jd.contains("partsMove")) dw.partsMove = toVec2(jd.at("partsMove"));
     dw.autoBalloons = jd.value("autoBalloons", false);
@@ -1936,6 +1995,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             const json& c = root.at("color");
             d.color = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
         }
+        if (root.contains("hiddenBodies")) d.hiddenBodies = root.at("hiddenBodies").get<std::set<int>>();
         if (root.contains("bodyNames"))
             for (const auto& [k, n] : root.at("bodyNames").items()) d.bodyNames[std::stoi(k)] = n.get<std::string>();
         if (root.contains("components"))
@@ -2115,6 +2175,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.construction = js.value("construction", false);
                     s.centred = js.value("centred", false);
                     if (js.contains("link")) s.link = edgesFromJson(js.at("link"));
+                    s.section = js.value("section", false);
                     s.borrowed = js.value("borrowed", false);
                     s.spline = js.value("spline", false);
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
@@ -2140,6 +2201,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
                 f.conId = jf.value("conId", -1);
                 f.conId2 = jf.value("conId2", -1);
+                f.mirrorAt = std::clamp(jf.value("mirrorAt", 0), 0, 2);
                 if (jf.contains("edges")) f.edges = edgesFromJson(jf.at("edges"));
                 f.edgeSize = jf.value("edgeSize", 2.0f);
                 f.edgeChamfer = jf.value("edgeChamfer", false);
@@ -2156,6 +2218,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.holeOff2 = jf.value("holeOff2", 10.0f);
                 f.primitive = jf.value("primitive", 0);
                 f.holePlaced = jf.value("holePlaced", false);
+                if (jf.contains("holeRound"))
+                    for (const json& h : jf.at("holeRound"))
+                        if (const std::vector<EdgeRef> e = edgesFromJson(h.at("edge")); !e.empty()) f.holeRound[h.value("shape", -1)] = e[0];
                 if (jf.contains("holeMore"))
                     for (const json& h : jf.at("holeMore")) f.holeMore.push_back({h.value("shape", -1), h.value("off1", 10.0f), h.value("off2", 10.0f)});
                 f.body = jf.value("body", 1);

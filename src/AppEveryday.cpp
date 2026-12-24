@@ -55,6 +55,23 @@ void App::chooseOperation() {
     f.body = m.body ? m.body : alone.body;
 }
 
+bool App::cutsNothing(const Feature& f) {
+    if (m_idleCutBuild == m_buildCount) return m_idleCut;
+    m_idleCutBuild = m_buildCount;
+    m_idleCut = false;
+    const int at = m_doc.indexOf(f.id);
+    if (at < 0 || (at < (int)m_build.errors.size() && !m_build.errors[at].empty()) || (f.extent == 2 && f.edges.empty())) return false;
+    auto total = [](const BuildResult& r) {
+        double v = 0;
+        for (const BodyStats& b : bodyStats(r)) v += b.volume;
+        return v;
+    };
+    const double before = total(buildModelBefore(m_doc, f.id, m_buildMemory.get()));
+    if (at + 1 != (int)m_doc.features.size() && m_builtUpTo < 0) return false;  // later steps change it as well
+    m_idleCut = before > 0 && std::fabs(before - total(m_build)) < std::max(1e-3, 4e-7 * before);  // (the sums round a little differently)
+    return m_idleCut;
+}
+
 std::string App::operationName(const Feature& f) const {
     if (f.cut || f.type == FeatureType::Hole) return "cut";
     for (int i = 0; i < m_doc.indexOf(f.id); i++) {  // something is in that body before it?
@@ -132,6 +149,8 @@ void App::tellUndone(const char* what, const Document& older, const Document& ne
     Document a = older, b = newer;  // without the big things: they are slow to write out, and never the change itself
     for (Document* d : {&a, &b})
         for (Feature& f : d->features) { f.canvasData.clear(); f.meshVerts.clear(); f.meshTris.clear(); f.meshFaces.clear(); f.meshSurfaces.clear(); }
+    for (Document* d : {&a, &b})
+        for (int i = 0; i < d->sheetCount(); i++) for (DrawingPicture& p : d->sheet(i).pictures) p.data.clear();
     message(what + describeChange(a, b));
 }
 
@@ -188,7 +207,8 @@ void App::faceUnderExtrude() {
     m_hoverFace = -1;
     if (m_newFeatureType != FeatureType::Extrude || m_build.empty) return;
     if (m_pullBuild != m_buildCount) {  // the faces are looked up (and drawn) in here
-        m_edgeBuild = m_build;
+        // (with whole faces: a round one lights up all the way round)
+        m_edgeBuild = buildModelBefore(m_doc, m_builtUpTo >= 0 ? m_doc.features[m_builtUpTo].id : -1, m_buildMemory.get());
         m_pullBuild = m_buildCount;
     }
     const Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());

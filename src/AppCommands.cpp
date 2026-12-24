@@ -101,7 +101,8 @@ std::vector<CmdEntry> App::commandMatches() const {
         std::string name = lower(e.label), tip = lower(e.tip);
         int score = 0;
         bool all = true;
-        for (const std::string& w : words) {
+        for (std::string w : words) {
+            if (w == "rule" || w == "rules") w = "constraint";  // what they were called before
             size_t at = name.find(w);
             if (at == 0) score += 30;
             else if (at != std::string::npos) score += (name[at - 1] == ' ' ? 22 : 12);
@@ -240,7 +241,7 @@ std::string App::describeChange(const Document& before, const Document& after) c
             }
     }
     for (auto it = jb.begin(); it != jb.end(); ++it)
-        if (it.key() != "features" && (!ja.contains(it.key()) || ja[it.key()] != it.value())) {
+        if (it.key() != "features" && it.key() != "hiddenBodies" && (!ja.contains(it.key()) || ja[it.key()] != it.value())) {
             const std::string& k = it.key();
             if (k == "params") return "Parameters";
             if (k == "drawing") return "Drawing";

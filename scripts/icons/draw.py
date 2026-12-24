@@ -141,11 +141,11 @@ def Trim(i):
 @ico
 def Dimension(i): i.line([(4,5),(4,28)],w=1.5);i.line([(28,5),(28,28)],w=1.5);i.arrow((5.2,12),(26.8,12),'ac',1.4,4.4,both=True)
 @ico
-def Tangent(i): i.line(arc(12,19,9,0,360,50)[:-1],'rd',1.6,closed=True); i.line([(9.6,2.2),(30,18.2)],w=1.5)
+def Tangent(i): i.line([(9.6,2.2),(30,18.2)],'cp',1.7); i.line(arc(12,19,9,0,360,50)[:-1],'cr',1.9,closed=True)
 @ico
-def Parallel(i): i.line([(4,23),(20,5)],'rd',1.6); i.line([(12,27),(28,9)],w=1.6)
+def Parallel(i): i.line([(4,23),(20,5)],'cr',1.9); i.line([(12,27),(28,9)],'cr',1.9)
 @ico
-def Equal(i): i.add(rect(5,9,22,4.4),'rd'); i.add(rect(5,18.5,22,4.4),'ln')
+def Equal(i): i.add(rect(5,9,22,4.4),'cr'); i.add(rect(5,18.5,22,4.4),'cr')
 def put(i,name,x,y,z):                 # another icon, smaller, at x, y
     o=Ico(i.st); I[name](o); i.items+=[(affinity.translate(affinity.scale(g,z,z,origin=(0,0)),x,y),c) for g,c in o.items]
 def page(i,x=6,y=2.5,w=20,h=27,f=6.5,k='gT'):      # a sheet of paper with a folded corner
@@ -350,6 +350,10 @@ def Project(i):
     sheet(i,3,30,'gF',h=7,w=17); i.solid(poly((3,10.6),(20,10.6),(20,13),(3,13)),9,'b',1,dy=7.5)
     for x in(8,20.5): i.arrow((x,14.6),(x,25.4),'or',1.4,4,.7)
 @ico
+def Intersect(i):
+    i.solid(rect(4,17.5,17,11),7,'g',0); i.add(poly((1,20.5),(20.5,20.5),(31,10),(11.5,10)),'or',1); i.add(poly((4.6,18.9),(20,18.9),(26.8,12.1),(11.4,12.1)),'bF')
+    i.solid(rect(4,4.5,17,5.2),7,'g',1.1)
+@ico
 def Picture(i):
     i.add(rect(3,5,26,22),'bT'); i.dot(22.4,11,2.9,'ye'); i.add(poly((3,27),(3,21),(11,11.4),(18.4,20.6),(21.6,17),(29,24.4),(29,27)),'bS'); i.add(poly((11.6,27),(21.6,17),(29,24.4),(29,27)),mix(i.c('bS'),i.c('bF'),.45))
 @ico
@@ -378,27 +382,27 @@ def LookAt(i):
     i.add(ring(16,16,3.6,2.1),'bS')
 @ico
 def Finish(i): i.add(circ(16,16,13),'gr'); i.line([(9.4,16.6),(14.2,21.4),(23,11.4)],'wh',2.8)
-# rules: red is the rule, white is what it works on
+# sketch constraints: all red, so they stand apart from the drawing tools (pale red: what the constraint works on)
 @ico
-def Coincident(i): i.line([(4,27),(15,13)],w=1.5); i.line([(17.5,13),(28.5,27)],w=1.5); i.add(rect(12.4,6.6,7.6,7.6),'rd',1.2)
+def Coincident(i): i.line([(4,27),(15,13)],'cp',1.7); i.line([(17.5,13),(28.5,27)],'cp',1.7); i.add(rect(12.4,6.6,7.6,7.6),'cr',1.2)
 @ico
-def HorizVert(i): i.line([(6,3.5),(6,22)],'rd',1.6); i.line([(10,26),(28.5,26)],w=1.6); i.add(rect(3.7,23.7,4.6,4.6),'rd')
+def HorizVert(i): i.line([(6,3.5),(6,22)],'cr',1.9); i.line([(10,26),(28.5,26)],'cr',1.9); i.add(rect(3.7,23.7,4.6,4.6),'cp')
 @ico
-def Perpendicular(i): i.line([(3.5,27),(28.5,27)],w=1.6); i.line([(16,26),(16,4)],'rd',1.6); i.line([(16,20.5),(22.5,20.5),(22.5,26.4)],'rd',1.2)
+def Perpendicular(i): i.line([(3.5,27),(28.5,27)],'cr',1.9); i.line([(16,26),(16,4)],'cr',1.9); i.line([(16,20.5),(22.5,20.5),(22.5,26.4)],'cp',1.3)
 @ico
-def Concentric(i): i.line(arc(16,16,12.5,0,360,60)[:-1],w=1.6,closed=True); i.line(arc(16,16,6,0,360,40)[:-1],'rd',1.6,closed=True)
+def Concentric(i): i.line(arc(16,16,12.5,0,360,60)[:-1],'cr',1.9,closed=True); i.line(arc(16,16,6,0,360,40)[:-1],'cr',1.9,closed=True)
 @ico
-def Midpoint(i): i.line([(3,25),(29,25)],w=1.6); i.line([(16,8.6),(23.4,21.4),(8.6,21.4)],'rd',1.6,closed=True)
+def Midpoint(i): i.line([(3,25),(29,25)],'cp',1.7); i.line([(16,8.6),(23.4,21.4),(8.6,21.4)],'cr',1.9,closed=True)
 @ico
-def Collinear(i): i.line([(3,28.5),(12.6,18.9)],w=1.7); i.line([(19.4,12.6),(29,3)],'rd',1.7); i.dot(16,15.8,1.4,'rd')
+def Collinear(i): i.line([(3,28.5),(12.6,18.9)],'cr',2); i.line([(19.4,12.6),(29,3)],'cr',2); i.dot(16,15.8,1.5,'cp')
 @ico
 def Symmetric(i):
-    for y in(3,9.6,16.2,22.8): i.add(rect(15.3,y,1.4,4.6),'ln')
-    for m in(1,-1): i.line([(16+m*12.5,8),(16+m*5,16),(16+m*12.5,24)],'rd',1.7)
+    for y in(3,9.6,16.2,22.8): i.add(rect(15.3,y,1.4,4.6),'cp')
+    for m in(1,-1): i.line([(16+m*12.5,8),(16+m*5,16),(16+m*12.5,24)],'cr',2)
 def lock(i,k,shut=True):
-    x=0 if shut else 7.6; i.line([(9.5+x,15.4),(9.5+x,10.4)]+arc(16+x,10.4,6.5,180,360,20)+[(22.5+x,15.4 if shut else 11.4)],k if k=='rd' else 'gS',2.2); i.add(rect(5.5,15,21,14),k); i.add(unary_union([circ(16,20.4,1.9),rect(15.2,20.4,1.6,5)]),'hl')
+    x=0 if shut else 7.6; i.line([(9.5+x,15.4),(9.5+x,10.4)]+arc(16+x,10.4,6.5,180,360,20)+[(22.5+x,15.4 if shut else 11.4)],k if k=='cr' else 'gS',2.2); i.add(rect(5.5,15,21,14),k); i.add(unary_union([circ(16,20.4,1.9),rect(15.2,20.4,1.6,5)]),'hl')
 @ico
-def Fix(i): lock(i,'rd')
+def Fix(i): lock(i,'cr')
 @ico
 def Lock(i): lock(i,'ye')
 @ico
@@ -734,6 +738,18 @@ def DimBaseline(i):
 def DimChain(i):
     for x in(3.4,12,20,28.6): i.line([(x,8),(x,27)],w=1.3)
     for a,b in((3.8,11.6),(12.4,19.6),(20.4,28.2)): i.arrow((a,14),(b,14),'ac',1.3,2.9,both=True)
+@ico
+def BreakView(i):
+    i.add(poly((2,9),(12.6,9),(9.6,14),(13.6,18),(10.6,23),(2,23)),'gF'); i.add(poly((30,9),(20.6,9),(17.6,14),(21.6,18),(18.6,23),(30,23)),'gF')
+    for x in(12.6,20.6): i.line([(x+1.3,4),(x,9),(x-3,14),(x+1,18),(x-2,23),(x-3.3,28)],'or',1.6)
+@ico
+def DimGap(i):
+    i.line([(16,3),(16,29)],w=1.5); i.line([(2,16),(11.5,16)],'ac',1.8); i.line([(20.5,16),(30,16)],'ac',1.8)
+    for x in(12.2,19.8): i.line([(x,12.6),(x,19.4)],'or',1.6)
+@ico
+def MarkAll(i):
+    for x,y,r in((9.5,10,5),(23.5,8.5,3.6),(20.5,22.5,6)):
+        i.line(arc(x,y,r,0,360,40)[:-1],w=1.5,closed=True); i.line([(x-r-2.4,y),(x+r+2.4,y)],'or',1.2); i.line([(x,y-r-2.4),(x,y+r+2.4)],'or',1.2)
 @ico
 def DimArrange(i):
     i.add(rect(6,22,20,7),'gF')

@@ -50,9 +50,11 @@ You can extrude an **open line** too. It becomes a thin wall.
 
 Set **Extent** to **To a face** and click where it should end. When that face moves later, the extrude follows. The face can lean, and when you join it can be curved too. A cut can only go to a flat face.
 
-**Through all** goes through the whole part, however thick it gets.
+**Through all** goes through the whole part, however thick it gets. If a cut doesn't meet the part, the dialog says so.
 
 ### More than one area
+
+The sketch shows through the part while you pick. An area that is very thin on the screen, like the ring of a tube, can be clicked a little beside it too.
 
 Click more closed areas of the same sketch while the window is open, and they are made in one go. Click one again to take it out. Areas that touch become one piece. This is how you make a lid: draw the outside and the inside of the box, extrude both areas up as a **New body**, then extrude only the inner one a little down.
 
@@ -82,6 +84,6 @@ They stand on the ground, on a face or on a construction plane. Drag the arrows 
 |  | Tool | Key | How |
 | --- | --- | --- | --- |
 | <img src="icons/Pattern.png" width="32" alt=""> | Pattern | `Shift+A` | In a line, in rows, in a circle or along a curve. |
-| <img src="icons/Mirror.png" width="32" alt=""> | Mirror | `Shift+I` | Across an origin plane or a construction plane. |
+| <img src="icons/Mirror.png" width="32" alt=""> | Mirror | `Shift+I` | Across an origin plane, a construction plane, the middle of the body, or a flat face you click. |
 
-Choose at the top of the window what to copy: the whole part, or one step of it. A step that is selected in the timeline is filled in for you. Cuts can be copied too: a ring of holes is one hole and a circular pattern.
+Choose at the top of the window what to copy: the whole part, or one step of it. A step that is selected in the timeline is filled in for you. Cuts can be copied too: a ring of holes is one hole and a circular pattern. In a circle, click **Round edge** and then the edge it should go around. In a line, click **Edge** and then a straight edge to follow.

@@ -8,7 +8,7 @@ Open them with the **Examples** button at the top left, or from the [home screen
 | Gear train with crank | Joints that drive each other |
 | Cabinet: drawer, doors, latch | Slider, hinges, and a latch that turns on a door |
 | Tower crane | Turn, tip and slide in one design |
-| L plate held by sketch rules | [Dimensions, rules](Dimensions-and-rules.md) and [variants](Parameters-and-variants.md) S, M and L |
+| L plate held by sketch constraints | [Dimensions, constraints](Dimensions-and-constraints.md) and [variants](Parameters-and-variants.md) S, M and L |
 | Showcase: gearbox | Gears, engraved text, screw holes, a grip and a thread |
 | Showcase: rocket | Revolve, a circular pattern and text wrapped round a tube |
 | Sheet metal mounting bracket | [Flanges and lips](Sheet-metal.md) |

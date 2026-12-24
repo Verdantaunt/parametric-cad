@@ -73,7 +73,7 @@ inline Color onAccent;       // ... and the text on it
 inline Color error, ok, sketch, highlight;
 inline Color bgTop, bgBottom;
 inline Color dialog, dialogHeader, dialogTitle, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
-inline Color gridMinor, gridMajor, part, partSketch, edge, openLine, dimension;
+inline Color gridMinor, gridMajor, part, partSketch, edge, openLine, dimension, constraint;
 inline Color title, tooltipText, tooltipWarn;
 inline Color cubeFace, cubeHover, cubeEdge, cubeText, label, labelBorder;
 }  // namespace col
@@ -102,7 +102,7 @@ enum class Icon {
     AddPicture, AddModel, AddDrawing, OpenOutside,
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
     Component, MakeComponent, Lock, Unlock, Collide,
-    Rect3, Circle2, ArcCentre, Collinear, SketchFillet,
+    Rect3, Circle2, ArcCentre, Collinear, SketchFillet, Intersect,
     InsertStep, ExportStep,
     ConOffset, ConAngle, ConTangent, ConMid, ConThree, ConCylinder, ConTwoPoints, ConEdge, ConVertex, ConCentre,
     HoleSimple, HoleBore, HoleSink, TipFlat, TipAngled, MoveAlong, MoveTurn, MovePoints,
@@ -111,6 +111,7 @@ enum class Icon {
     DimOrdinate, DimLinear, DimAligned, DimAngle, DimRadius, DimDiameter, DimBaseline, DimChain, DimArrange,
     SurfaceTexture, FeatureFrame, DatumSign, HoleTable, Revisions, AlignBalloons, SheetSetup, FileCsv,
     DeleteFace, Draft, Thicken,
+    BreakView, DimGap, MarkAll,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.

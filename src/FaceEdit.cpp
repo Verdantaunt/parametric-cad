@@ -74,11 +74,12 @@ static void directions(double a[3][3], double value[3], vec3 v[3]) {
 
 struct Pull { vec3 n; double by; };  // go this far along n
 
-// Where a corner goes: as far as every moved face says. What that leaves open is used to stay in the faces beside them.
-static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still) {
+// Where a corner goes: as far as every moved face says. What that leaves open is used to stay in the faces beside them,
+// or to go this far `out` of them.
+static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still, double out = 0) {
     auto solve = [](const std::vector<Pull>& rows, double least, std::vector<vec3>* open) {
         double a[3][3] = {}, value[3];
-        vec3 b(0, 0, 0), v[3], out(0, 0, 0);
+        vec3 b(0, 0, 0), v[3], sum(0, 0, 0);
         for (const Pull& p : rows) {
             for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) a[i][j] += p.n[i] * p.n[j];
             b += p.n * p.by;
@@ -86,11 +87,23 @@ static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still
         directions(a, value, v);
         const double top = std::max({value[0], value[1], value[2]});
         for (int k = 0; k < 3; k++) {
-            if (value[k] > std::max(least, 0.004 * top)) out += v[k] * (linalg::dot(v[k], b) / value[k]);
+            if (value[k] > std::max(least, 0.004 * top)) sum += v[k] * (linalg::dot(v[k], b) / value[k]);
             else if (open) open->push_back(v[k]);
         }
-        return out;
+        return sum;
     };
+    // Between two faces beside it (the edge between two flats of a hole's wall): along that edge, exactly. Solved like
+    // the rest, two flats that nearly lie in line would count as one, and the corner would end beside the wall.
+    if (out == 0 && std::all_of(moved.begin(), moved.end(), [&](const Pull& p) { return linalg::dot(p.n, moved[0].n) > 1 - 1e-6 && std::fabs(p.by - moved[0].by) < 1e-3; })) {
+        std::vector<vec3> sides;
+        for (vec3 n : still)
+            if (std::none_of(sides.begin(), sides.end(), [&](vec3 o) { return linalg::dot(o, n) > 1 - 1e-5; })) sides.push_back(n);
+        if (sides.size() == 2) {
+            const vec3 along = linalg::cross(sides[0], sides[1]);
+            const double l = len(along), off = l > 1e-3 ? linalg::dot(along / l, moved[0].n) : 0;
+            if (std::fabs(off) > 0.25) return along / l * (moved[0].by / off);
+        }
+    }
     std::vector<vec3> open;
     const vec3 first = solve(moved, 1e-9, &open);
     if (open.empty() || still.empty()) return first;
@@ -99,7 +112,7 @@ static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still
         vec3 in(0, 0, 0);
         for (vec3 o : open) in += o * linalg::dot(o, n);
         // A face that nearly goes the same way (a rounding running into it) would send the corner far off
-        if (len(in) > 0.25) rest.push_back({in, -linalg::dot(n, first)});
+        if (len(in) > 0.25) rest.push_back({in, out - linalg::dot(n, first)});
     }
     return rest.empty() ? first : first + solve(rest, 0.02, nullptr);
 }
@@ -157,6 +170,24 @@ static bool folds(const std::vector<vec3>& verts, const std::vector<std::array<i
     return false;
 }
 
+// A layer to cut away ends exactly where the part does. Rounded numbers can then leave a film, as thin as nothing but
+// with edges that show. So its corners go a hair further, out into the air: `verts` off the old face, and both ends of
+// the layer out of the faces beside it.
+static void clear(const Mesh& m, const std::vector<char>& picked, const std::map<int, Around>& around, std::vector<vec3>& verts, std::vector<vec3>& by) {
+    const double hair = 2e-4;
+    std::map<int, vec3> off;
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (picked[t] && m.areas[t] > 1e-9) for (int v : m.tris[t]) off[v] += m.normals[t];
+    for (const auto& [v, a] : around) {
+        if (len(by[v]) < 1e-9) continue;
+        std::vector<Pull> stay = a.moved;
+        for (Pull& p : stay) p.by = 0;
+        const vec3 aside = a.still.empty() ? vec3(0, 0, 0) : slide(stay, a.still, hair), up = unit(off[v]) * hair;
+        verts[v] += aside + up;
+        by[v] -= up;
+    }
+}
+
 static const char* kTooFar = "Too far: the face would fold over itself there. Use a smaller number";
 
 static Manifold offsetLayer(const Mesh& m, const std::vector<char>& picked, double distance, bool square, std::string& error) {
@@ -178,7 +209,9 @@ static Manifold offsetLayer(const Mesh& m, const std::vector<char>& picked, doub
     std::vector<vec3> by(m.verts.size(), vec3(0, 0, 0));
     for (const auto& [v, a] : around) by[v] = slide(a.moved, a.still);
     if (folds(m.verts, tris, by)) { error = kTooFar; return Manifold(); }
-    Manifold out = layer(m.verts, tris, by, distance > 0);
+    std::vector<vec3> verts = m.verts;
+    if (distance < 0 && !square) clear(m, picked, around, verts, by);
+    Manifold out = layer(verts, tris, by, distance > 0);
     if (out.Status() != Manifold::Error::NoError || out.IsEmpty()) { error = "Can't move this face like that"; return Manifold(); }
     return out;
 }
@@ -258,7 +291,9 @@ Change draft(const Mesh& m, const std::vector<char>& picked, vec3 at, vec3 pull,
         if (half[s].empty()) continue;
         if (folds(verts, half[s], by)) { error = kTooFar; return Change(); }
         const bool outwards = (degrees < 0) != (s == 1);
-        const Manifold l = layer(verts, half[s], by, outwards);
+        std::vector<vec3> from = verts, to = by;
+        if (!outwards) clear(m, picked, around, from, to);
+        const Manifold l = layer(from, half[s], to, outwards);
         if (l.Status() != Manifold::Error::NoError) { error = "Can't lean this face over like that"; return Change(); }
         (outwards ? out.add : out.cut) = l;
     }
