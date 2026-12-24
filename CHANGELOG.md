@@ -4,69 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: stress testing several parts together
+## v1.26.0
 
-- **Several parts in one study.** Press **+ Part** in the stress panel and click the bodies, or **All**. Each part has its own material
-  and gets its own safety factor. It works for stress, vibration, buckling and heat.
-- **What the joints must carry.** You see the force through each joint, and how hard it is pulled apart, so you can compare it with your
-  screws or glue. The report has a page about it.
-- **Joined within** says how close parts must be to count as glued. A part that touches nothing is left out, and you are told how big the
-  gap is.
+Drawings look and work like the ones in Fusion, five new tools work straight on faces, everyday modelling has fewer traps, and the
+stress study takes several parts at once.
+Tested automatically on Windows before it was published. Not tried by hand on a real PC yet.
 
-Joined parts count as glued over the whole contact. Parts that only lean on or slide against each other are not worked out.
-
-## Unreleased: drawings like in Fusion
-
-The DRAWING workspace is built up again to look and work like the one in Fusion, with a lot more to put on the sheet.
-
-- **The ribbon has the same groups as Fusion**: CREATE, MODIFY, GEOMETRY, DIMENSIONS, TEXT, SYMBOLS, TABLES, SHEET, EXPORT. The views are in a
-  browser on the left, the sheets along the bottom, and what you click opens in a card on the right.
-- **Base view** (V) puts any side of the part on the sheet, **Projected view** (J) makes the ones beside it, also at an angle. **Rotate** (R)
-  turns a view.
-- **Shaded views**, with or without hidden lines, in the colours of the bodies.
-- **Several sheets** in one drawing. The PDF gets a page for each.
-- **New dimensions:** ordinate (O), linear, aligned, angular, radius, baseline and chain. **Arrange** puts them in tidy rows.
-- **Dimensions follow the part.** Before, one you had placed stayed behind when the part got a new size. When what it measured is gone, it
-  turns red.
-- **Centre lines, centre marks, a circle through a ring of holes, and edge extensions.**
-- **Surface texture, feature control frames and datums.**
-- **Hole table** (H), **revision history**, and **Align balloons**. The tables can be saved as CSV.
-- **Paper up to A0**, landscape or portrait, with zone letters and numbers round the frame.
-
-Missing from Fusion's drawings: a broken view, sketching on the sheet, a gap in a dimension line, pictures on the sheet, inches and DWG files.
-
-## Unreleased: tools that work on faces
-
-Five things Fusion has for everyday parts that were missing here. All of them are steps in the timeline and follow when an earlier size changes.
-
-- **Delete face** takes holes, posts, pockets, roundings and bevels away and closes the part again. Click their faces, or right-click one
-  and choose **Delete this face**. It works on parts from STL and STEP files too.
-- **Press pull** (Q) takes curved faces and several faces at once. Pull the wall of a hole to change its size: the window shows the
-  diameter before and after. A click on another face now adds it. Before, it replaced the one you had.
-- **Draft** leans faces over by an angle, from a flat face where the part keeps its size.
-- **Thicken** puts a plate of even thickness on faces, curved ones too: a new body, joined or cut.
-- **Extrude** can go **to a face** you click, **through all**, or a different distance on each of **two sides**, and it can start at an
-  **offset** from the sketch.
-- **A cut from a sketch on a face goes into the part** by itself when you choose Cut. Before, it went out in the air until you flipped it.
-
-Delete face, Draft and Thicken are under MODIFY. Limits: all faces of one step are on one body, a cut can only go to a flat face, and
-faces that never meet when they are carried on can't be closed. The window says so.
-
-A design that uses these needs this version or newer to open correctly.
-
-## Unreleased: reports for every study, and colours in STEP files
-
-- **Report** works for **Vibration**, **Buckling** and **Heat** too, not only Stress. Vibration shows the speeds to keep motors and fans
-  away from, and a picture of every way the part shakes. Buckling says how big the load may get, and whether the part buckles before
-  the plastic breaks. Heat shows how warm it gets outside and inside, the stress from it, and which materials stay hard.
-- **STEP files with overriding colours no longer crash the program.** Many CAD programs write a face or a copy of a part with a
-  colour of its own that way.
-- **The right colours from STEP files.** A body gets the colour that covers most of it. Before, one small red face could turn the whole
-  body red. Copies of the same part in an assembly keep a colour each.
-
-Colours in saved STEP files read back correctly in OpenCASCADE, another CAD library. That Fusion shows them is not confirmed yet.
-
-## Unreleased: less annoying every day
+### Less annoying every day
 
 Found by building small parts with the mouse and keyboard the way you do it in Fusion, and writing down every time the program was
 silent, did something else than expected, or needed one step too many.
@@ -101,6 +45,68 @@ silent, did something else than expected, or needed one step too many.
 - **F2** renames the body or step you have selected. **Backspace** deletes, like Del.
 - **Pattern** starts with room between the copies, instead of on top of each other.
 - **Esc** closes the colours.
+
+### Tools that work on faces
+
+Five things Fusion has for everyday parts that were missing here. All of them are steps in the timeline and follow when an earlier size changes.
+
+- **Delete face** takes holes, posts, pockets, roundings and bevels away and closes the part again. Click their faces, or right-click one
+  and choose **Delete this face**. It works on parts from STL and STEP files too.
+- **Press pull** (Q) takes curved faces and several faces at once. Pull the wall of a hole to change its size: the window shows the
+  diameter before and after. A click on another face now adds it. Before, it replaced the one you had.
+- **Draft** leans faces over by an angle, from a flat face where the part keeps its size.
+- **Thicken** puts a plate of even thickness on faces, curved ones too: a new body, joined or cut.
+- **Extrude** can go **to a face** you click, **through all**, or a different distance on each of **two sides**, and it can start at an
+  **offset** from the sketch.
+- **A cut from a sketch on a face goes into the part** by itself when you choose Cut. Before, it went out in the air until you flipped it.
+
+Delete face, Draft and Thicken are under MODIFY. Limits: all faces of one step are on one body, a cut can only go to a flat face, and
+faces that never meet when they are carried on can't be closed. The window says so.
+
+A design that uses these needs this version or newer to open correctly.
+
+### Drawings like in Fusion
+
+The DRAWING workspace is built up again to look and work like the one in Fusion, with a lot more to put on the sheet.
+
+- **The ribbon has the same groups as Fusion**: CREATE, MODIFY, GEOMETRY, DIMENSIONS, TEXT, SYMBOLS, TABLES, SHEET, EXPORT. The views are in a
+  browser on the left, the sheets along the bottom, and what you click opens in a card on the right.
+- **Base view** (V) puts any side of the part on the sheet, **Projected view** (J) makes the ones beside it, also at an angle. **Rotate** (R)
+  turns a view.
+- **Shaded views**, with or without hidden lines, in the colours of the bodies.
+- **Several sheets** in one drawing. The PDF gets a page for each.
+- **New dimensions:** ordinate (O), linear, aligned, angular, radius, baseline and chain. **Arrange** puts them in tidy rows.
+- **Dimensions follow the part.** Before, one you had placed stayed behind when the part got a new size. When what it measured is gone, it
+  turns red.
+- **Centre lines, centre marks, a circle through a ring of holes, and edge extensions.**
+- **Surface texture, feature control frames and datums.**
+- **Hole table** (H), **revision history**, and **Align balloons**. The tables can be saved as CSV.
+- **Paper up to A0**, landscape or portrait, with zone letters and numbers round the frame.
+
+Missing from Fusion's drawings: a broken view, sketching on the sheet, a gap in a dimension line, pictures on the sheet, inches and DWG files.
+
+### Stress testing several parts together
+
+- **Several parts in one study.** Press **+ Part** in the stress panel and click the bodies, or **All**. Each part has its own material
+  and gets its own safety factor. It works for stress, vibration, buckling and heat.
+- **What the joints must carry.** You see the force through each joint, and how hard it is pulled apart, so you can compare it with your
+  screws or glue. The report has a page about it.
+- **Joined within** says how close parts must be to count as glued. A part that touches nothing is left out, and you are told how big the
+  gap is.
+
+Joined parts count as glued over the whole contact. Parts that only lean on or slide against each other are not worked out.
+
+### Reports for every study, and colours in STEP files
+
+- **Report** works for **Vibration**, **Buckling** and **Heat** too, not only Stress. Vibration shows the speeds to keep motors and fans
+  away from, and a picture of every way the part shakes. Buckling says how big the load may get, and whether the part buckles before
+  the plastic breaks. Heat shows how warm it gets outside and inside, the stress from it, and which materials stay hard.
+- **STEP files with overriding colours no longer crash the program.** Many CAD programs write a face or a copy of a part with a
+  colour of its own that way.
+- **The right colours from STEP files.** A body gets the colour that covers most of it. Before, one small red face could turn the whole
+  body red. Copies of the same part in an assembly keep a colour each.
+
+Colours in saved STEP files read back correctly in OpenCASCADE, another CAD library. That Fusion shows them is not confirmed yet.
 
 ## v1.25.1
 

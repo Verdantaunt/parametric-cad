@@ -398,6 +398,7 @@ Two examples are under **Examples** on the tab.
 - [x] v1.23: Hole, Box and Move/Copy windows like in Fusion, with arrows on the part and a red preview of the hole; construction planes, axes and points that follow the part; follows the size set in Windows, and no lost clicks
 - [x] v1.24: stress study for 3D prints (layers, infill, more materials) with a report of several pages; new icons; one Import button for every file type; a view cube with clickable edges and corners; the program's own files in their own folder
 - [x] v1.25: sketches tied to the edges of the part, extrude and revolve of several areas, threaded holes and several holes in one step, stress study with vibration, buckling, heat, lighter shapes and loads on a point
+- [x] v1.26: drawings like in Fusion (more views and dimensions, several sheets, centre lines, tolerances, hole table); delete face, press pull on curved faces, draft, thicken, extrude to a face; New body, Join or Cut picked by itself; units in number boxes; stress study of several parts together, with a report for every study
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
