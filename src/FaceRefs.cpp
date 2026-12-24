@@ -221,8 +221,13 @@ Outline::Outline(const Feature& sketch) {
 }
 
 std::string Tracker::sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) const {
-    std::shared_ptr<const Outline>& kept = m_outlines[sketch.id];
-    if (!kept) kept = std::make_shared<const Outline>(sketch);
+    std::shared_ptr<const Outline> kept;
+    {
+        std::lock_guard<std::mutex> hold(m_outlinesLock);
+        std::shared_ptr<const Outline>& there = m_outlines[sketch.id];
+        if (!there) there = std::make_shared<const Outline>(sketch);
+        kept = there;
+    }
     const Outline::Run* best = nullptr;
     float bestD = 1e30f;
     for (const Outline::Run& r : kept->runs) {
@@ -346,6 +351,33 @@ std::string Tracker::reason(const EdgeRef& pick) const {
     return "the part has changed there";
 }
 
+std::vector<EdgeUse> edgeUses(const std::vector<uint32_t>& triVerts, size_t corners) {
+    // sorted by the lowest corner by counting, then the few at each corner among themselves
+    std::vector<uint32_t> from(corners + 1, 0);
+    for (size_t i = 0; i < triVerts.size(); i++) from[std::min(triVerts[i], triVerts[i % 3 == 2 ? i - 2 : i + 1]) + 1]++;
+    for (size_t v = 0; v < corners; v++) from[v + 1] += from[v];
+    std::vector<EdgeUse> out(triVerts.size());
+    std::vector<uint32_t> at(from.begin(), from.end() - 1);
+    for (size_t i = 0; i < triVerts.size(); i++) {
+        const uint32_t a = triVerts[i], b = triVerts[i % 3 == 2 ? i - 2 : i + 1];
+        out[at[std::min(a, b)]++] = {std::min(a, b), std::max(a, b), (uint32_t)i};
+    }
+    for (size_t v = 0; v < corners; v++)
+        std::sort(out.begin() + from[v], out.begin() + from[v + 1], [](const EdgeUse& a, const EdgeUse& b) { return a.high != b.high ? a.high < b.high : a.side < b.side; });
+    return out;
+}
+
+std::vector<std::array<int, 3>> besides(const std::vector<EdgeUse>& uses, size_t triangles) {
+    std::vector<std::array<int, 3>> out(triangles, {-1, -1, -1});
+    for (size_t at = 0, end; at < uses.size(); at = end) {
+        for (end = at + 1; end < uses.size() && uses[end].low == uses[at].low && uses[end].high == uses[at].high; end++) {}
+        for (size_t k = at; k < end; k++)
+            for (size_t o = at; o < end; o++)
+                if (uses[o].side / 3 != uses[k].side / 3) out[uses[k].side / 3][uses[k].side % 3] = (int)(uses[o].side / 3);
+    }
+    return out;
+}
+
 std::vector<int> speakers(const std::vector<std::array<int, 3>>& beside, const std::vector<Vector3>& normals, const std::vector<float>& areas,
                           const std::function<Vector3(int, int)>& corner) {
     std::vector<int> speaks(areas.size()), slivers;
@@ -427,9 +459,6 @@ public:
             const Piece* p = t.piece(body, mesh.runOriginalID[k], runPose(mesh, k));
             for (size_t i = mesh.runIndex[k] / 3; i < mesh.runIndex[k + 1] / 3; i++) tris[i].piece = p;
         }
-        std::unordered_map<uint64_t, std::pair<int, int>> sides;  // mesh edge -> its two triangles
-        sides.reserve(n * 2);
-        auto key = [](uint32_t a, uint32_t b) { return ((uint64_t)std::min(a, b) << 32) | std::max(a, b); };
         for (size_t i = 0; i < n; i++) {
             Tri& tr = tris[i];
             for (int k = 0; k < 3; k++) tr.v[k] = vert(mesh.triVerts[3 * i + k]);
@@ -443,17 +472,8 @@ public:
                     if (std::fabs(c[k]) > 1 - 1e-11) { const double way = c[k] < 0 ? -1 : 1; c = vec3(0, 0, 0); c[k] = way; }
                 tr.n = toR(c);
             }
-            for (int k = 0; k < 3; k++) {
-                auto [it, fresh] = sides.insert({key(mesh.triVerts[3 * i + k], mesh.triVerts[3 * i + (k + 1) % 3]), {(int)i, -1}});
-                if (!fresh) it->second.second = (int)i;
-            }
         }
-        beside.resize(n);
-        for (size_t i = 0; i < n; i++)
-            for (int k = 0; k < 3; k++) {
-                auto [x, y] = sides[key(mesh.triVerts[3 * i + k], mesh.triVerts[3 * i + (k + 1) % 3])];
-                beside[i][k] = x == (int)i ? y : x;
-            }
+        beside = besides(edgeUses(mesh.triVerts, mesh.vertProperties.size() / mesh.numProp), n);
         // flat faces: triangles side by side in one plane, starting from the big ones (slivers have no real normal)
         std::vector<int> order(n);
         for (size_t i = 0; i < n; i++) order[i] = (int)i;
@@ -472,8 +492,7 @@ public:
                 todo.pop_back();
                 f.tris.push_back(t0);
                 for (int k = 0; k < 3; k++) {
-                    auto [x, y] = sides[key(mesh.triVerts[3 * t0 + k], mesh.triVerts[3 * t0 + (k + 1) % 3])];
-                    int o = x == t0 ? y : x;
+                    const int o = beside[t0][k];
                     if (o < 0 || tris[o].face >= 0) continue;
                     if (tris[o].area > 1e-3f && Vector3DotProduct(tris[o].n, f.n) < 0.9999f) continue;
                     bool flat = true;
@@ -498,8 +517,8 @@ public:
         for (size_t i = 0; i < n; i++)
             for (int k = 0; k < 3; k++) {
                 uint32_t va = mesh.triVerts[3 * i + k], vb = mesh.triVerts[3 * i + (k + 1) % 3];
-                auto [x, y] = sides[key(va, vb)];
-                if (x != (int)i || y < 0) continue;
+                const int x = (int)i, y = beside[i][k];
+                if (y < x) continue;  // (each edge once)
                 const int sx = speaks[x], sy = speaks[y];
                 if (sx < 0 || sy < 0 || Vector3DotProduct(tris[sx].n, tris[sy].n) >= 0.9f) continue;
                 Seg s;
@@ -1045,6 +1064,8 @@ std::vector<std::array<Vector3, 3>> Tracker::triangles(int body, const Bodies& b
 // Faces
 // ---------------------------------------------------------------------------
 std::vector<int> Tracker::wholeFaces(int body, const Manifold& solid) const { return surface(body, solid).whole(); }
+
+std::vector<int> Tracker::facesApart(int body, const Manifold& solid) const { return Surface(*this, body, solid).whole(); }
 
 static FaceHit hitOf(const Surface& sf, const Surface::Face& f, int body) {
     FaceHit h;

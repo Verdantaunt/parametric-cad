@@ -27,6 +27,7 @@ struct SolidMark {
     std::vector<std::shared_ptr<SolidMark>>  from;        // what it was made of: kept as long as this is
     std::optional<manifold::Manifold>        done;        // the solid, once it is worked out
     std::shared_ptr<const BuildResult>       shown;       // its triangles and edges for the screen, once they were asked for
+    std::shared_ptr<const std::vector<int>>  faces;       // the face that each of those triangles is on (BuildResult::triFace), once that was asked for
     std::shared_ptr<const void>              keep;        // big data that the key only points at
     uint64_t                                 used = 0;    // the last build that asked for it
 };

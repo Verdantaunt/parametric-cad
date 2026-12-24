@@ -1498,8 +1498,6 @@ static void finish(const Manifold& part, BuildResult& r, int bodyId, const refs:
     auto middle = [&](int t) { const Triangle3& q = r.tris[from + t]; return Vector3Scale(Vector3Add(Vector3Add(q.a, q.b), q.c), 1.0f / 3); };
     std::vector<Vector3> normals(nTri);
     std::vector<float> areas(nTri);
-    std::vector<std::pair<uint64_t, uint32_t>> edgeUse;  // edge (its two corners, lowest first) and a triangle on it
-    edgeUse.reserve(nTri * 3);
     r.tris.reserve(r.tris.size() + nTri);
     for (size_t t = 0; t < nTri; t++) {
         uint32_t ia = mesh.triVerts[3 * t], ib = mesh.triVerts[3 * t + 1], ic = mesh.triVerts[3 * t + 2];
@@ -1509,29 +1507,17 @@ static void finish(const Manifold& part, BuildResult& r, int bodyId, const refs:
         normals[t] = n;
         areas[t] = Vector3Length(cr) / 2;
         r.tris.push_back({a, b, c, n});
-        uint32_t ids[3] = {ia, ib, ic};
-        for (int k = 0; k < 3; k++) {
-            uint32_t x = ids[k], y = ids[(k + 1) % 3];
-            edgeUse.push_back({(uint64_t)std::min(x, y) << 32 | std::max(x, y), (uint32_t)t});
-        }
     }
     // Sharp edges: where the two neighbouring triangles bend by more than ~25 degrees.
     std::vector<int> sharpCount(mesh.vertProperties.size() / mesh.numProp, 0);
-    std::sort(edgeUse.begin(), edgeUse.end());
-    std::vector<std::array<int, 3>> beside(nTri, {-1, -1, -1});
-    for (size_t t = 0; t < nTri; t++)
-        for (int k = 0; k < 3; k++) {
-            const uint32_t x = mesh.triVerts[3 * t + k], y = mesh.triVerts[3 * t + (k + 1) % 3];
-            const uint64_t key = (uint64_t)std::min(x, y) << 32 | std::max(x, y);
-            for (auto it = std::lower_bound(edgeUse.begin(), edgeUse.end(), std::make_pair(key, 0u)); it != edgeUse.end() && it->first == key; ++it)
-                if (it->second != t) beside[t][k] = (int)it->second;
-        }
+    const std::vector<refs::EdgeUse> edgeUse = refs::edgeUses(mesh.triVerts, sharpCount.size());
+    const std::vector<std::array<int, 3>> beside = refs::besides(edgeUse, nTri);
     const std::vector<int> speaks = refs::speakers(beside, normals, areas, [&](int t, int k) { return vert(mesh.triVerts[3 * t + k]); });
     for (size_t at = 0, end; at < edgeUse.size(); at = end) {
-        for (end = at + 1; end < edgeUse.size() && edgeUse[end].first == edgeUse[at].first; end++) {}
-        const std::pair<uint32_t, uint32_t> edge = {(uint32_t)(edgeUse[at].first >> 32), (uint32_t)edgeUse[at].first};
+        for (end = at + 1; end < edgeUse.size() && edgeUse[end].low == edgeUse[at].low && edgeUse[end].high == edgeUse[at].high; end++) {}
+        const std::pair<uint32_t, uint32_t> edge = {edgeUse[at].low, edgeUse[at].high};
         const struct { size_t n; uint32_t t[2]; size_t size() const { return n; } size_t operator[](int k) const { return t[k]; } }
-            tris = {end - at, {edgeUse[at].second, edgeUse[end - 1].second}};
+            tris = {end - at, {edgeUse[at].side / 3, edgeUse[end - 1].side / 3}};
         const int s0 = speaks[tris[0]], s1 = speaks[tris[1]];
         bool sharp = tris.size() != 2 || (s0 >= 0 && s1 >= 0 && Vector3DotProduct(normals[s0], normals[s1]) < 0.9f);
         if (!sharp) continue;
@@ -4109,16 +4095,22 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         finish(fresh[k].second->m, *one, fresh[k].first, track);
         fresh[k].second->mark->shown = one;
     });
+    if (faces) {
+        fresh.clear();
+        for (auto& [id, b] : bodies)
+            if (!b.mark->faces && !b.m.IsEmpty()) fresh.push_back({id, &b});
+        sideBySide(fresh.size(), [&](size_t k) { fresh[k].second->mark->faces = std::make_shared<std::vector<int>>(track.facesApart(fresh[k].first, fresh[k].second->m)); });
+    }
     size_t tris = 0;
+    int faceCount = 0;
     for (auto& [id, b] : bodies) tris += b.mark->shown ? b.mark->shown->tris.size() : 0;
     r.tris.reserve(tris);
     for (auto& [id, b] : bodies) {
         const size_t before = r.tris.size();
         if (b.mark->shown) addShown(*b.mark->shown, r);
         if (!faces || r.tris.size() == before) continue;
-        int next = 0;
-        for (int k : r.triFace) next = std::max(next, k + 1);
-        for (int k : track.wholeFaces(id, b)) r.triFace.push_back(k + next);
+        const int next = faceCount;
+        for (int k : *b.mark->faces) { r.triFace.push_back(k + next); faceCount = std::max(faceCount, k + next + 1); }
     }
     auto kept = std::make_shared<BodySolids>();
     for (auto& [id, b] : bodies)

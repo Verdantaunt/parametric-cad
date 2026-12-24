@@ -500,7 +500,7 @@ void App::runBench() {
     };
     for (bool last : {true, false})
         if (int at = nudge(last); at >= 0)
-            time(last ? "edit the last extrude" : "edit the first extrude", 3, [&](int i) { m_doc.features[at].distance += i % 2 ? -0.5f : 0.5f; rebuild(); });
+            time(last ? "edit the last extrude" : "edit the first extrude", 3, [&](int i) { m_doc.features[at].distance += 0.1f + 0.1f * i; rebuild(); });
     Vector2 mid = {(float)GetScreenWidth() / 2, (float)GetScreenHeight() / 2};
     int hits = 0;
     time("body under the mouse", 20, [&](int i) { SetMousePosition((int)mid.x + i, (int)mid.y); hits += pickBody() >= 0; });
