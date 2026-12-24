@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <random>
 #include <string>
 
@@ -40,6 +41,21 @@ int checkBuildMemory() {
             bool same = quick.errors == full.errors && quick.bodyIds == full.bodyIds && quick.lostEdges.size() == full.lostEdges.size();
             std::vector<BodyStats> a = bodyStats(quick), b = bodyStats(full);
             for (size_t k = 0; same && k < a.size(); k++) same = std::fabs(a[k].volume - b[k].volume) < 1e-4 * std::max(1.0, b[k].volume);
+            // the faces, and which step made what, are kept from earlier builds too
+            std::map<int, double> madeA, madeB;
+            for (const auto& [from, to] : {std::make_pair(&quick, &madeA), std::make_pair(&full, &madeB)})
+                for (size_t k = 0; k < from->tris.size(); k++) {
+                    const Triangle3& t = from->tris[k];
+                    (*to)[from->triFeature[k]] += Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) / 2;
+                }
+            for (const auto& [id, area] : madeB) same = same && std::fabs(area - madeA[id]) < 1e-3 * std::max(1.0, area);
+            const BuildResult picks = buildModelBefore(doc, -1, memory.get()), fresh = buildModelBefore(doc, -1);
+            auto faces = [](const BuildResult& r) {
+                std::map<int, double> big;
+                for (size_t k = 0; k < r.tris.size(); k++) big[r.triFace[k]] += Vector3Length(Vector3CrossProduct(Vector3Subtract(r.tris[k].b, r.tris[k].a), Vector3Subtract(r.tris[k].c, r.tris[k].a))) / 2;
+                return std::count_if(big.begin(), big.end(), [](const auto& f) { return f.second > 0.01; });
+            };
+            same = same && picks.triFace.size() == picks.tris.size() && faces(picks) == faces(fresh);
             done++;
             if (!same) { bad++; where = ", demo " + std::to_string(demo) + " step " + std::to_string(step); }
             rememberPicks(doc, full);
@@ -272,7 +288,7 @@ int timeEdits(const std::string& name, Document doc) {
     std::sort(took.rbegin(), took.rend());
     std::printf("%-18s %6zu triangles, whole %5.0f ms, change", name.c_str(), r.tris.size(), whole);
     if (!took.empty()) std::printf(" %4.0f ms on average, %4.0f at most (%s)", again / took.size(), took[0].first, took[0].second.c_str());
-    std::printf("\n%-18s in all %.6g mm3, %.6g mm2, bodies and messages %016llx\n", "", volume, area, (unsigned long long)print);
+    std::printf("\n%-18s in all %.9g mm3, %.9g mm2, bodies and messages %016llx\n", "", volume, area, (unsigned long long)print);
     return 0;
 }
 

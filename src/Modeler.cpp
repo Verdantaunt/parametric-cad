@@ -2067,16 +2067,24 @@ std::vector<BodyStats> bodyStats(const BuildResult& r) {
         s.body = r.bodyIds[b];
         s.lo = {1e30f, 1e30f, 1e30f};
         s.hi = {-1e30f, -1e30f, -1e30f};
-        for (size_t k = r.bodyTris[b].first; k < r.bodyTris[b].second; k++) {
+        // Measured from a corner of the body itself, with all decimals: from the middle of the world, a small part that stands far
+        // away is a small difference between big numbers.
+        const auto [first, end] = r.bodyTris[b];
+        const vec3 from = first < end ? v3(r.tris[first].a) : vec3(0, 0, 0);
+        vec3 centre(0, 0, 0);
+        for (size_t k = first; k < end; k++) {
             const Triangle3& t = r.tris[k];
-            double v = Vector3DotProduct(t.a, Vector3CrossProduct(t.b, t.c)) / 6.0;
+            const vec3 a = v3(t.a) - from, b = v3(t.b) - from, c = v3(t.c) - from;
+            const double v = linalg::dot(a, linalg::cross(b, c)) / 6;
             s.volume += v;
-            Vector3 c = Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), 0.25f);  // the tetrahedron with the origin
-            s.centre = Vector3Add(s.centre, Vector3Scale(c, (float)v));
-            s.area += 0.5 * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
-            for (Vector3 v : {t.a, t.b, t.c}) { s.lo = Vector3Min(s.lo, v); s.hi = Vector3Max(s.hi, v); }
+            centre += (a + b + c) * (v / 4);  // the tetrahedron with that corner
+            s.area += 0.5 * linalg::length(linalg::cross(b - a, c - a));
+            for (Vector3 q : {t.a, t.b, t.c}) { s.lo = Vector3Min(s.lo, q); s.hi = Vector3Max(s.hi, q); }
         }
-        if (std::fabs(s.volume) > 1e-9) s.centre = Vector3Scale(s.centre, (float)(1.0 / s.volume));
+        if (std::fabs(s.volume) > 1e-9) {
+            centre = centre / s.volume + from;
+            s.centre = {(float)centre.x, (float)centre.y, (float)centre.z};
+        }
         out.push_back(s);
     }
     return out;

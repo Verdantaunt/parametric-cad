@@ -4,6 +4,17 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: big designs are quicker
+
+Tried on a radial engine, a watch and a turbofan with up to half a million triangles, one change at a time.
+
+- **A change only works out what it touches.** The other parts of the design are taken as they were. A change that took half a second in the
+  engine and the watch, and almost two seconds in the turbofan, takes about a tenth of that on average. The sizes and the messages come out the same.
+- **Several cores work at the same time** on a design with many parts, so a big one is ready sooner after opening it too.
+- **No hitch when the mouse comes back over the part** after a change: the faces to point at are kept as well.
+- **Turning the view is lighter.** The graphics card draws the edges of the part now. They look the same.
+- **Weight and volume of small parts far from the middle** had a small error, a few thousandths of a percent. That is gone.
+
 ## Unreleased: change your mind
 
 Go back and change an early sketch, a number or a parameter in a finished part, and the rest follows. This was tested by changing five
