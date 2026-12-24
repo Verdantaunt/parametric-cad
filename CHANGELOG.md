@@ -4,6 +4,36 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: a tidier program
+
+Every screen, window, menu and message gone through in the dark and the light theme, at 100 % and 150 % size. Same look, less mess.
+
+**Windows for the tools**
+
+- All boxes in a tool's window are equally wide and stand in one column. The lines between the rows are gone.
+- The title says what the tool is, with the name of the step at the right: *EXTRUDE* and *Box*, not just *Box*.
+- **Extrude** shows what you use every time. Twist, end size, grip, edges and shell are folded away under **More**, which opens by itself
+  when one of them is in use.
+- Fillet no longer greets you with a red error before you have clicked anything.
+- `OK` or `Save` always stands left of `Cancel`, also in the questions the program asks.
+
+**Small windows and big text**
+
+- A tool's window that is taller than the screen now scrolls, and `OK` and `Cancel` stay in reach. Stress and Render scroll too.
+- The toolbar always fits. When there is no room for every button, the last ones in the biggest groups are only in the group's list.
+  Before, whole groups fell off the right edge.
+- Long menus and the list of shortcuts (`F1`) fit the window instead of running out of it.
+
+**Everything else**
+
+- The section, overhang, thin wall and exploded view bars stand over the view buttons, not over in a corner.
+- The status bar shows the shortcuts with the keys standing out, and never runs into the numbers at the right.
+- Messages stand in the free part of the view and take two lines when they are long. They used to lie across the view cube.
+- The marks for weak spots no longer lie on top of the stress window.
+- Warnings in red and orange are easier to read in the dark theme. Small text has more air between the words.
+- The numbers along the axes of a sketch no longer pile up in the distance.
+- Version history is a small window when there are no versions to show.
+
 ## v1.27.0
 
 `D` always starts a dimension, holes go in the middle of round edges by themselves, long parts fit on a drawing, and a pile of faults

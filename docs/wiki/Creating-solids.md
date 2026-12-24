@@ -42,6 +42,8 @@ If a cut seems to do nothing, press **Flip direction**.
 | End edges, start edges | Round or bevel the ends |
 | Shell | Hollow, with the wall you choose |
 
+Twist, end size, wrap, grip, edges and shell are folded away under **More**.
+
 You can extrude an **open line** too. It becomes a thin wall.
 
 ### Up to a face, or through everything

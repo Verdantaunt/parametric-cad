@@ -73,6 +73,8 @@ App::ToolKind App::toolOpen() const {
 
 // Before a dialog of these opens. An old move turned about one axis through the origin: the same as one of the three angles.
 void App::openTool(int id) {
+    m_moreFor = -1;
+    m_dialogScroll = 0;
     Feature* f = m_doc.find(id);
     if (!f || toolKind(*f) == ToolKind::None) return;
     m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
@@ -86,7 +88,6 @@ void App::openTool(int id) {
     m_holeMany   = f->type == FeatureType::Hole && f->holePlaced && !f->holeMore.empty();
     m_holeActive = 0;
     m_moveCleared = m_ptp[0].set = m_ptp[1].set = false;
-    m_moreFor = -1;
     m_toolActive = MoveX;
     if (f->type == FeatureType::Move) {
         m_moveType = 0;
