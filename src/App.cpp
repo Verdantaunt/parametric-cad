@@ -218,7 +218,7 @@ App::App(int argc, char** argv) {
             i += 3;
         }
         else if (!std::strcmp(argv[i], "--material") && i + 2 < argc) { materialArgs.push_back({std::atoi(argv[i + 1]), std::atoi(argv[i + 2])}); i += 2; }  // tests: body, material
-        else if (!std::strcmp(argv[i], "--drawing-export") && i + 1 < argc) m_scriptDrawing = argv[++i];  // tests: write the drawing (.pdf/.dxf)
+        else if (!std::strcmp(argv[i], "--drawing-export") && i + 1 < argc) m_scriptDrawing = argv[++i];  // tests: write the drawing (.pdf/.dxf/.csv)
         else if (!std::strcmp(argv[i], "--sheet-dxf") && i + 1 < argc) m_scriptSheetDxf = argv[++i];  // tests: write the flat pattern
         else if (!std::strcmp(argv[i], "--mesh") && i + 1 < argc) m_scriptMesh = argv[++i];
         else if (!std::strcmp(argv[i], "--variant") && i + 1 < argc) m_scriptVariant = std::atoi(argv[++i]) - 1;  // tests
@@ -467,8 +467,8 @@ void App::run() {
             if (m_screenshot.empty()) break;
         }
         if (!m_scriptDrawing.empty() && m_frame == 2) {
-            bool pdf = m_scriptDrawing.size() > 4 && m_scriptDrawing.substr(m_scriptDrawing.size() - 4) == ".pdf";
-            exportDrawing(pdf, m_scriptDrawing);
+            const std::string end = m_scriptDrawing.size() > 4 ? m_scriptDrawing.substr(m_scriptDrawing.size() - 4) : "";
+            exportDrawing(end == ".pdf" ? kDwgPdf : end == ".csv" ? kDwgCsv : kDwgDxf, m_scriptDrawing);
             std::printf("%s\n", m_message.c_str());
             if (m_screenshot.empty()) break;
         }
@@ -4447,6 +4447,7 @@ void App::handleShortcuts() {
                         if ((unsigned char)*c < 128) m_chars.push_back(*c);
             return;
         }
+        if (m_drawingWs || m_renderWs) return;  // the rest is about bodies and steps, which can't be seen here
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Model) runContextPick(5032);
         if (IsKeyPressed(KEY_A) && m_mode == Mode::Sketch) runContextPick(5047);
         if (m_mode == Mode::Sketch && IsKeyPressed(KEY_C)) copyShape();

@@ -63,19 +63,6 @@ struct Page {
     }
 };
 
-// zlib wrapping (header, check sum) round raylib's raw deflate: what PDF calls FlateDecode
-std::string deflated(const std::vector<unsigned char>& raw) {
-    int size = 0;
-    unsigned char* d = CompressData(raw.data(), (int)raw.size(), &size);
-    std::string out = "\x78\x01";
-    if (d) out.append((const char*)d, size);
-    MemFree(d);
-    unsigned a = 1, b = 0;
-    for (unsigned char c : raw) { a = (a + c) % 65521; b = (b + a) % 65521; }
-    for (unsigned v : {b >> 8, b, a >> 8, a}) out.push_back((char)(v & 255));
-    return out;
-}
-
 std::string shortened(std::string s, float h, float maxW) {
     if (dwg::helveticaWidth(s, h) <= maxW) return s;
     while (!s.empty() && dwg::helveticaWidth(s + "...", h) > maxW) {
@@ -193,7 +180,7 @@ std::string Book::file(const std::string& title) {
     obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
     obj("<< /Font << /F1 3 0 R /F2 4 0 R >> /XObject << " + images + ">> >>");
     for (const Picture* pic : pics) {
-        std::string data = deflated(pic->rgb);
+        std::string data = dwg::deflated(pic->rgb);
         obj("<< /Type /XObject /Subtype /Image /Width " + std::to_string(pic->w) + " /Height " + std::to_string(pic->h) +
             " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length " + std::to_string(data.size()) + " >>\nstream\n" + data + "\nendstream");
     }

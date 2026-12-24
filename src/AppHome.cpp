@@ -253,7 +253,7 @@ void App::openDrawingOf(const std::string& path) {
     openPath(path);
     if (!lib::samePath(path, m_path)) return;  // (it says why)
     leaveHome();
-    if (!m_doc.drawing.used()) {
+    if (!m_doc.hasDrawing()) {
         m_doc.drawing.made = true;
         m_dirty = true;
         updateTitle();
@@ -752,7 +752,7 @@ void App::runPreviewJob() {
     p.model = smallTexture(img);
     if (keep) store("thumb.png", img);
     UnloadImage(img);
-    if (!isDemo(path) && doc->drawing.used()) {
+    if (!isDemo(path) && doc->hasDrawing()) {
         img = renderDrawing(*doc, *b, lib::stem(path), 1200);
         if (img.data) {
             p.drawing = smallTexture(img);

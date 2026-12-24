@@ -14,7 +14,8 @@ It holds the **steps**, not the finished shape. That makes the files small, and 
 | `variants` | Saved sets of parameter values |
 | `bodyNames`, `bodyColors`, `color` | Names and colours |
 | `components` | Bodies that belong together |
-| `drawing` | The technical drawing |
+| `drawing` | The technical drawing: the sheet that is open |
+| `otherSheets`, `sheetAt` | The other sheets of the drawing, and which place the open one has |
 | `render` | Materials and light |
 | `stress` | The setup of the stress study |
 | `fonts` | Fonts used by text in the design |

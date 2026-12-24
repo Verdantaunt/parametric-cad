@@ -10,6 +10,7 @@
 #include "Modeler.h"
 #include "raylib.h"
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -22,10 +23,20 @@ namespace dwg {
 // Views are numbered by slot: the four below, then the section and detail views (4 + index in DrawingSheet::views).
 enum View { Front = 0, Top = 1, Side = 2, Iso = 3, FirstExtra = 4 };
 const char* viewName(int view);
+std::string slotName(const DrawingSheet& sheet, int slot);  // "Front", "Section A-A", "Base view (Back)"...
+// How a view is drawn
+enum Style { Lines = 0, WithHidden = 1, Shaded = 2, ShadedHidden = 3 };
+extern const char* const kStyleNames[4];
+// What a base view can look at: six flat sides, then four corners
+extern const char* const kOrientNames[10];
+constexpr int kFlatOrients = 6;
 
 // Screen-right (u), screen-up (v) and looking direction of a view, in model space.
 void viewAxes(int view, Vector3& u, Vector3& v, Vector3& dir);
 struct Axes { Vector3 u{1, 0, 0}, v{0, 1, 0}, dir{0, 0, -1}; };
+Axes orientAxes(int orient);
+// Seen from the side a projected view was put on: first angle draws what you see from the left on the right.
+Axes projectedAxes(const Axes& parent, Vector2 side, bool firstAngle);
 
 // Triangles and the body each one belongs to.
 struct Mesh {
@@ -37,6 +48,19 @@ struct Circle {
     Vector2 c{0, 0};
     float   r = 0;
     bool    hidden = false;  // most of it is behind the part
+    bool    hole = false;    // you look into it: the middle lies deeper than the rim
+};
+struct Arc {
+    Vector2 c{0, 0};
+    float   r = 0, a0 = 0, a1 = 0;  // from a0 counterclockwise to a1, radians (view axes, a1 > a0)
+};
+
+// A view as a picture, for the shaded styles. Rows from the top.
+struct Shade {
+    int      w = 0, h = 0;
+    std::vector<unsigned char> rgba;
+    uint64_t id = 0;   // a new one for every picture made
+    double   key = 0;  // size and colours it was made for
 };
 
 // A cut face in a section view: outlines and holes (even-odd) in view mm. Every body gets its own hatching.
@@ -49,6 +73,8 @@ struct CutFace {
 struct ViewGeom {
     std::vector<std::vector<Vector2>> visible, hidden;
     std::vector<Circle> circles;
+    std::vector<Arc>    arcs;                          // round pieces of the lines you see (fillets)
+    std::vector<std::pair<Vector2, Vector2>> straight; // and the straight ones: edges the tools can pick
     Vector2 lo{0, 0}, hi{0, 0};   // bounding box of everything (view mm)
     bool empty = true;
     std::vector<Vector2> points;  // line ends: where the dimension tool snaps
@@ -59,7 +85,9 @@ struct ViewGeom {
     bool    clipped = false;           // detail views: only what is inside this circle
     Vector2 clipC{0, 0};
     float   clipR = 0;
+    mutable std::shared_ptr<const Shade> shade;  // kept until the size or the colours change
 };
+std::shared_ptr<const Shade> shadeView(const ViewGeom& g, float pxPerMm, const std::map<int, Color>& colours);
 
 // Project the part's triangles into one view: sharp edges and outlines (silhouettes), split into the
 // parts you can see and the parts hidden behind the part.
@@ -91,11 +119,26 @@ struct Model {
 };
 void buildViews(Model& m, const BuildResult& b, const std::set<int>& hidden, bool exploded);          // slots 0..3, bodies
 void buildExtraViews(Model& m, const BuildResult& b, const std::set<int>& hidden, const DrawingSheet& sheet);  // slots 4..
-// Take a section or detail view off the sheet, with the details, dimensions, balloons and notes that sit on it.
+// The same for a sheet that is open: everything that sits on a view first moves along with the corners it was placed on,
+// so a dimension still measures the same thing when the part changed. standard = work out slots 0..3 and the bodies too.
+void refresh(Model& m, const BuildResult& b, const std::set<int>& hidden, DrawingSheet& sheet, bool standard);
+// Note where the corners are now, for every view something sits on. Call after things were added.
+void remember(DrawingSheet& sheet, const Model& m);
+// Turn a view a quarter counterclockwise on the sheet, with everything on it.
+void turnView(DrawingSheet& sheet, int slot);
+// Take a view off the sheet, with the details and sections taken from it, and what sits on it.
 void removeView(DrawingSheet& sheet, int slot);
 std::string nextLetter(const DrawingSheet& sheet);
 // Flat views can be measured in (not the isometric view, or details of it).
 bool isFlat(const DrawingSheet& sheet, int slot);
+// The circle through the middles of equal holes that `hole` is one of: at least three on it. False = there is none.
+bool holeCircle(const ViewGeom& g, const Circle& hole, Vector2& middle, float& radius);
+// Views a section can be cut through and others projected from
+bool canProject(const DrawingSheet& sheet, int slot);
+int  styleOf(const DrawingSheet& sheet, int slot);
+// Where things can be placed exactly: corners, line ends, hole centres, and where edges were carried on to
+std::vector<Vector2> snapPoints(const DrawingSheet& sheet, const ViewGeom& g, int slot);
+bool lineCross(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Vector2& at);  // of the endless lines; false = parallel
 
 // The parts list: equal bodies share a line.
 struct PartItem {
@@ -110,7 +153,9 @@ extern const float kScales[];
 extern const int   kScaleCount;
 std::string scaleText(float scale);
 const char* paperName(int paper);
-Vector2 paperSize(int paper);  // landscape, mm
+constexpr int kPaperCount = 5;
+Vector2 paperSize(int paper, bool portrait = false);  // mm
+float fitScale(float most);    // the biggest standard scale that is no bigger than this
 
 // Where everything goes on the sheet.
 struct Layout {
@@ -157,10 +202,15 @@ struct DimShape {
     std::vector<std::pair<Vector2, Vector2>> lines;  // thin lines: extension lines, dimension line, leader
     std::vector<std::vector<Vector2>> arrows;        // filled arrow heads
     std::vector<SheetText> texts;                    // the number first
+    std::vector<std::vector<Vector2>> chain;         // centre lines: long dash, dot
+    std::vector<std::vector<Vector2>> curves;        // more thin lines, in one piece each
 };
 DimShape dimShape(const DrawingDim& d, const Layout& l, const Measure& width);
 // A note: its lines of text, and the leader when it points at something.
 DimShape noteShape(const DrawingNote& n, const Layout& l, const Measure& width);
+DimShape markShape(const DrawingMark& m, const Layout& l, const ViewGeom& g);
+extern const char* const kGeoNames[14];  // straightness, flatness, ... for feature control frames
+DimShape symbolShape(const DrawingSymbol& s, const Layout& l, const Measure& width);
 
 // Where a section is cut (line with arrows) or the circle a detail shows, on the parent view.
 struct CutMark {
@@ -180,6 +230,16 @@ struct Balloon {
 constexpr float kBalloonR = 4;
 std::vector<Balloon> placeBalloons(const DrawingSheet& sheet, const Layout& l, const std::vector<ViewGeom>& g, const std::vector<PartItem>& items);
 
+// Hole table: one line per hole, named by size (A1, A2, B1), measured from the lower left corner of the view.
+struct HoleRow { std::string tag; Vector2 at{0, 0}; float x = 0, y = 0, d = 0; };
+std::vector<HoleRow> holeRows(const ViewGeom& g);
+struct Table {
+    Rectangle box{};
+    float     rowH = 6;
+    int       rows = 0;  // under the header, which is at the top
+    Rectangle row(int i) const { return {box.x, box.y + (i + 1) * rowH, box.width, rowH}; }  // -1 = the header
+};
+
 // One finished sheet, ready to paint.
 struct Scene {
     const DrawingSheet* sheet = nullptr;
@@ -190,8 +250,19 @@ struct Scene {
     int                     autoCount = 0;
     std::vector<Balloon>    balloons;
     std::string             title;     // used when the title block has none
+    std::vector<char>       loose;     // by dimension: what it measured is not there any more
+    std::vector<HoleRow>    holes;
+    Table                   holeTable, revTable;
+    std::map<int, Color>    colours;   // by body, for shaded views
+    int                     sheetNo = 1, sheetCount = 1;
 };
-Scene makeScene(const Document& doc, const Model& m, const std::string& title);
+Scene makeScene(const Document& doc, const Model& m, const std::string& title);  // the sheet that is open
+Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const Model& m, const std::string& title);
+// Any sheet of a design with all that is worked out for it. `like` = views 0..3 of another sheet, so they need not be made again.
+struct SheetWork { DrawingSheet sheet; Model model; Scene scene; };
+std::unique_ptr<SheetWork> workOut(const Document& doc, int index, const BuildResult& b, const std::set<int>& hidden, const std::string& title, const Model* like = nullptr);
+// Line the dimensions of a view up in rows outside it (-1 = every view), the longest furthest out.
+void arrangeDims(DrawingSheet& sheet, const Scene& s, int slot);
 
 // Something that can draw lines and text in sheet mm (the screen, a PDF, a DXF).
 class Painter {
@@ -202,6 +273,7 @@ public:
     virtual void  fill(const std::vector<Vector2>& pts, Color c) = 0;  // a small convex shape (arrow head)
     virtual void  text(const std::string& s, Vector2 at, float h, float angleDeg, int align, Color c) = 0;  // at = baseline
     virtual float textWidth(const std::string& s, float h) = 0;
+    virtual void  image(const Shade&, Rectangle) {}
     // which layer what is drawn next belongs to (DXF), 0 visible 1 hidden 2 centre 3 dims 4 frame 5 text 6 hatching 7 balloons
     virtual void  layer(int) {}
 };
@@ -209,9 +281,9 @@ public:
 void dashes(const std::vector<Vector2>& pts, int style, const std::function<void(Vector2, Vector2)>& out);
 
 // Something on the sheet that can be picked. index: Dim in sheet.dims, AutoDim in the scene's dims (key says which),
-// View and Cut the slot, Balloon and Row the first body of the item, Note in sheet.notes.
+// View and Cut the slot, Balloon and Row the first body of the item, Note in sheet.notes, Mark in marks, Symbol in symbols.
 struct Pick {
-    enum Kind { None, Dim, AutoDim, View, Cut, Balloon, Note, Table, Row } kind = None;
+    enum Kind { None, Dim, AutoDim, View, Cut, Balloon, Note, Table, Row, Mark, Symbol, Holes, Revs, Title } kind = None;
     int index = -1;
     std::string key;
     bool operator==(const Pick& o) const { return kind == o.kind && (kind == AutoDim ? key == o.key : index == o.index); }
@@ -219,15 +291,18 @@ struct Pick {
 struct Highlight {
     Pick  selected, hover;
     Color select{20, 110, 230, 255}, hot{230, 120, 20, 255};
+    bool  marksLoose = false;  // show dimensions that lost what they measured in red (on screen)
 };
 // The whole sheet: frame, views, centre marks, hatching, dimensions, notes, balloons, parts list, title block.
 void paintSheet(Painter& p, const Scene& s, const Highlight& hl = {});
 
 // Files. Return "" when fine, or what went wrong.
-std::string writePdf(const std::string& path, const Scene& s);
+std::string writePdf(const std::string& path, const std::vector<Scene>& sheets);  // a page for each
+std::string writeCsv(const std::string& path, const Scene& s);  // the tables of a sheet
 std::string writeDxf(const std::string& path, const Scene& s);
 
 // Helvetica letter widths (PDF): width of s at height h.
 float helveticaWidth(const std::string& s, float h);
+std::string deflated(const std::vector<unsigned char>& raw);  // packed the way PDF wants it (FlateDecode)
 
 }  // namespace dwg
