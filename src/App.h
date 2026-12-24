@@ -48,6 +48,8 @@ inline int    kDataW      = 0;    // width of the data panel when it is open (it
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 inline int    kPanelLeft  = 0;    // where small panels start: right of the browser, docked or floating
 constexpr int kPanelW     = 300;  // floating dialog
+constexpr float kFieldW   = 150;  // every box in a dialog is this wide, so they stand in one column
+constexpr float kRowH     = 28;   // from one row of a dialog to the next
 constexpr int kCubeSize   = 128;  // view cube
 
 // Switch theme (colours + layout) at runtime.
@@ -306,6 +308,7 @@ private:
 
     // ---- immediate-mode widgets (AppDraw.cpp) ----
     bool button(Rectangle r, const char* label, bool active = false, bool enabled = true);
+    bool closeButton(Rectangle r, bool enabled = true);
     bool numberField(int id, Rectangle r, float& value);
     bool textField(int id, Rectangle r, std::string& value, float indent = 0);
     bool panelTextField(int id, const char* label, std::string& value);
@@ -545,7 +548,8 @@ private:
     bool    editingFaces() const;                // picking open faces for a shell
     bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
     void renameParameter(const std::string& from, const std::string& to);
-    void beginPanel(float x, float y, float w, const char* title);
+    void beginPanel(float x, float y, float w, const char* title, const std::string& name = "");  // name: of the step, at the right
+    const char* stepTypeName(const Feature& f) const;
     bool panelNumber(int id, const char* label, float& value);
     bool numberAt(int id, Rectangle r, float& value, const char* unit = "", const std::function<void(float was)>& then = {});
     void panelExtrudeMore(Feature* f);
@@ -955,7 +959,6 @@ private:
     std::vector<float> menuRows() const;  // top of every row in the open menu (from the menu's own top), and its height last
     float           menuRowH() const { return toolMenuOpen() ? 24.0f : 30.0f; }
     bool            toolMenuOpen() const { return m_menuOpen > 0 && m_menuOpen < 90; }  // a tool group's list (0 = workspaces, 90+ = other menus)
-    void            rowLine();
     int             m_menuOpen = -1;   // 0 = workspace, 1.. = toolbar group, 90.. app bar menus, 93 right-click menu
     int             m_designTab = 0;   // DESIGN tabs: 0 SOLID, 1 ASSEMBLE, 2 SIMULATE, 3 INSPECT, 4 MAKE
     // Stress study (src/AppStress.cpp): hold some faces still, push on others, see the stress.

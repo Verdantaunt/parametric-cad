@@ -121,6 +121,8 @@ void loadFonts() {
         int px = s * g_fontOversample;
         Font r = LoadFontFromMemory(".ttf", font_ui, (int)font_ui_size, px, cps.data(), (int)cps.size());
         Font b = LoadFontFromMemory(".ttf", font_ui_bold, (int)font_ui_bold_size, px, cps.data(), (int)cps.size());
+        // The condensed font's own space is so narrow that small text runs together
+        for (Font* f : {&r, &b}) f->glyphs[GetGlyphIndex(*f, ' ')].advanceX += (int)std::lround(px * 0.055f);
         // Rendered bigger than needed and scaled down: crisp and smooth.
         SetTextureFilter(r.texture, TEXTURE_FILTER_BILINEAR);
         SetTextureFilter(b.texture, TEXTURE_FILTER_BILINEAR);
@@ -228,7 +230,7 @@ void lightColors() {
     col::cubeEdge     = {128, 134, 146, 255};
     col::cubeText     = {36, 40, 45, 255};
     col::labelBorder  = {180, 188, 198, 255};
-    col::overlay      = {250, 251, 252, 245};
+    col::overlay      = {250, 251, 252, 255};
     col::label        = {250, 251, 252, 235};
     col::dimension    = {38, 122, 50, 255};
     col::constraint   = {212, 42, 57, 255};
@@ -269,7 +271,7 @@ void darkColors() {
     col::fieldSelect  = {27, 111, 176, 255};
     col::bgTop        = {47, 51, 63, 255};
     col::bgBottom     = {41, 45, 57, 255};
-    col::error        = {226, 86, 72, 255};
+    col::error        = {255, 128, 112, 255};
     col::ok           = {96, 186, 96, 255};
     col::sketch       = {120, 180, 255, 255};
     col::highlight    = {255, 170, 40, 255};
@@ -284,7 +286,7 @@ void darkColors() {
     col::cubeEdge     = {58, 63, 69, 255};
     col::cubeText     = {36, 40, 45, 255};
     col::labelBorder  = {90, 103, 118, 255};
-    col::overlay      = {60, 70, 82, 245};
+    col::overlay      = {60, 70, 82, 255};
     col::label        = {60, 70, 82, 235};
     col::dimension    = {130, 214, 120, 255};
     col::constraint   = {250, 85, 99, 255};
@@ -329,6 +331,21 @@ void boxLines(Rectangle r, float radius, float thick, Color c) {
 void hoverOutline(Rectangle r, bool usable) { DrawRectangleLinesEx(r, 2.0f, usable ? col::accent : Fade(col::subtle, 0.5f)); }
 
 void bevel(Rectangle r, bool sunken) { DrawRectangleLinesEx(r, 1.0f, sunken ? col::faint : col::border); }
+void tickBox(Rectangle r, bool on, bool hover) {
+    DrawRectangleRec(r, on ? col::accentSoft : col::field);
+    DrawRectangleLinesEx(r, 1.0f, on || hover ? col::accent : col::faint);
+    if (!on) return;
+    const float u = r.width / 16;
+    DrawLineEx({r.x + 3 * u, r.y + 8 * u}, {r.x + 7 * u, r.y + 12 * u}, 2, col::onAccent);
+    DrawLineEx({r.x + 6.6f * u, r.y + 12 * u}, {r.x + 13 * u, r.y + 4 * u}, 2, col::onAccent);
+}
+
+void cross(Rectangle r, float size, Color c) {
+    const float x = r.x + r.width / 2, y = r.y + r.height / 2, h = size / 2;
+    DrawLineEx({x - h, y - h}, {x + h, y + h}, 1.6f, c);
+    DrawLineEx({x - h, y + h}, {x + h, y - h}, 1.6f, c);
+}
+
 void titleBar(Rectangle r, const std::string& title) {
     DrawRectangleRec(r, col::title);
     DrawRectangle((int)r.x, (int)(r.y + r.height) - 1, (int)r.width, 1, col::border);

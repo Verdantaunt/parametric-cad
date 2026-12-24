@@ -83,6 +83,9 @@ void box(Rectangle r, float radius, Color c);
 void boxLines(Rectangle r, float radius, float thick, Color c);
 // Thin flat edge round a field, check box or list (sunken fields get the lighter line).
 void bevel(Rectangle r, bool sunken);
+// The box of a choice that is on or off, and the cross that closes or removes something.
+void tickBox(Rectangle r, bool on, bool hover);
+void cross(Rectangle r, float size, Color c);
 // Flat title bar with a caption.
 void titleBar(Rectangle r, const std::string& title);
 

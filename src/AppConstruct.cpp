@@ -498,8 +498,8 @@ bool App::panelCon(Feature& f, const char* label, std::vector<std::string> optio
 // A selection: "Select", or how much is selected with a cross to let it go. The active one has a blue outline and takes the clicks.
 int App::panelPick(const char* label, bool filled, bool active, bool lost, const char* shown) {
     text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-    Rectangle r = {m_panelX + m_panelW - 140, m_panelY, 140, 24};
-    m_panelY += 30;
+    Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+    m_panelY += kRowH;
     Vector2 m = GetMousePosition();
     Rectangle cross = {r.x + r.width - 24, r.y, 24, r.height};
     const bool hover = CheckCollisionPointRec(m, r), onCross = filled && CheckCollisionPointRec(m, cross);
@@ -509,7 +509,7 @@ int App::panelPick(const char* label, bool filled, bool active, bool lost, const
     text(lost ? "Gone" : filled ? shown ? ui::fit(shown, r.width - 54, 13).c_str() : "1 selected" : "Select", r.x + 27, r.y + 5, 13, lost ? col::error : col::text);
     if (filled) {
         if (onCross) DrawRectangleRec({cross.x + 2, cross.y + 2, cross.width - 4, cross.height - 4}, col::hover);
-        text("x", cross.x + 9, cross.y + 4, 14, onCross ? col::text : col::subtle);
+        ui::cross(cross, 7, onCross ? col::text : col::subtle);
     }
     if (!hover || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || m_mouseUsed) return 0;
     m_mouseUsed = true;

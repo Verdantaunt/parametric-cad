@@ -164,9 +164,8 @@ bool App::toolField(int id, const char* label) {
     float* v = toolNumber(id);
     if (!v) return false;
     text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-    Rectangle r = {m_panelX + m_panelW - 120, m_panelY, 120, 24};
-    m_panelY += 30;
-    rowLine();
+    Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+    m_panelY += kRowH;
     return numberAt(id, r, *v, "", [&](float was) { toolChanged(id, was); });
 }
 
@@ -1360,7 +1359,7 @@ int App::panelIcons(const char* label, int tipId, const std::vector<Icon>& icons
     text(label, m_panelX, m_panelY + 8, 13, col::subtle);
     int picked = value;
     for (size_t k = 0; k < icons.size(); k++) {
-        const Rectangle r = {m_panelX + m_panelW - 36.0f * (icons.size() - k) + 4, m_panelY, 32, 28};
+        const Rectangle r = {m_panelX + m_panelW - kFieldW + 36.0f * k, m_panelY, 32, 28};
         const bool over = CheckCollisionPointRec(GetMousePosition(), r), on = (int)k == value;
         DrawRectangleRec(r, on ? col::accentSoft : over ? col::hover : col::field);
         DrawRectangleLinesEx(r, on ? 2.0f : 1.0f, on ? col::accent : col::border);
@@ -1371,22 +1370,15 @@ int App::panelIcons(const char* label, int tipId, const std::vector<Icon>& icons
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; picked = (int)k; }
     }
     m_panelY += 34;
-    rowLine();
     return picked;
 }
 
 bool App::panelCheck(const char* label, bool& value) {
     text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-    const Rectangle r = {m_panelX + m_panelW - 20, m_panelY + 2, 20, 20}, row = {m_panelX, m_panelY, m_panelW, 26};
+    const Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY + 4, 16, 16}, row = {m_panelX, m_panelY, m_panelW, 26};
     const bool over = CheckCollisionPointRec(GetMousePosition(), row);
-    DrawRectangleRec(r, value ? col::accentSoft : col::field);
-    DrawRectangleLinesEx(r, 1, over ? col::accent : value ? col::accent : col::subtle);
-    if (value) {
-        DrawLineEx({r.x + 4, r.y + 10}, {r.x + 8.5f, r.y + 14.5f}, 2.2f, col::onAccent);
-        DrawLineEx({r.x + 8, r.y + 14.5f}, {r.x + 16, r.y + 5.5f}, 2.2f, col::onAccent);
-    }
-    m_panelY += 30;
-    rowLine();
+    tickBox(r, value, over);
+    m_panelY += kRowH;
     if (!over || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || m_mouseUsed) return false;
     m_mouseUsed = true;
     value = !value;
@@ -1576,7 +1568,6 @@ bool App::drawHoleDialog(Feature* f) {
     if (m_holeCircle) {
         const std::string picked = std::to_string(holeCount(*f)) + " selected";
         if (panelPick("Circles", f->sketchId >= 0, true, f->sketchId >= 0 && !m_doc.find(f->sketchId), picked.c_str()) == 2) { dropHoleSketch(*f); m_focusField = -1; m_dirty = true; rebuild(); return false; }
-        rowLine();
         if (const Feature* sk = m_doc.find(f->sketchId)) {  // the rest of the circles as big as the first
             float size = 0;
             for (const Shape& s : sk->shapes) if (s.id == f->shapeId) size = s.diameter;
@@ -1597,7 +1588,6 @@ bool App::drawHoleDialog(Feature* f) {
             m_toolSlot = 0;
             if (did == 2) { dropHoleSketch(*f); m_focusField = -1; m_dirty = true; rebuild(); return false; }
         }
-        rowLine();
         if (m_holeMany && f->sketchId >= 0) {
             const std::string which = "Hole " + std::to_string(m_holeActive + 1) + " of " + std::to_string(holeCount(*f));
             if (int did = panelPick("Holes", true, false, false, which.c_str())) {  // a click goes on to the next one
@@ -1606,7 +1596,6 @@ bool App::drawHoleDialog(Feature* f) {
                 m_holeActive = (m_holeActive + 1) % holeCount(*f);
                 focusTool(f->edges.empty() ? -1 : (int)HoleOff1);
             }
-            rowLine();
         }
         auto lost = m_build.lostEdges.find(f->id);
         const bool centred = f->holeRound.count(holeShape(*f, m_holeActive)) > 0;
@@ -1617,7 +1606,6 @@ bool App::drawHoleDialog(Feature* f) {
                 rebuild();
                 return false;
             }
-            rowLine();
         }
         for (int k = 0; k < 2 && f->sketchId >= 0 && !centred; k++) {
             const bool has = k < (int)f->edges.size();
@@ -1644,7 +1632,6 @@ bool App::drawHoleDialog(Feature* f) {
                     return false;
                 }
             }
-            rowLine();
             if (!has) continue;
             const int id = k ? HoleOff2 : HoleOff1;
             if (tight) numberAt(id, {m_panelX + 52, y, 74, 24}, holeOff(*f, m_holeActive, k));
@@ -1672,8 +1659,7 @@ bool App::drawHoleDialog(Feature* f) {
         for (const char* n : kScrewNames) names.push_back(n);
         text("Screw", m_panelX, m_panelY + 5, 13, col::subtle);
         const float y = m_panelY;
-        m_panelY += 30;
-        rowLine();
+        m_panelY += kRowH;
         const float xr = m_panelX + m_panelW;
         const bool has = f->holeScrew >= 0;
         const int now = has ? f->holeScrew + 1 : 0;
@@ -1703,8 +1689,7 @@ bool App::drawHoleDialog(Feature* f) {
         const float y = m_panelY, xr = m_panelX + m_panelW;
         text("Pitch", m_panelX, y + 5, 13, col::subtle);
         text("Room", xr - 102, y + 5, 13, col::subtle);
-        m_panelY += 30;
-        rowLine();
+        m_panelY += kRowH;
         const Rectangle roomBox = {xr - 66, y, 66, 24};
         numberAt(HolePitch, {xr - 196, y, 80, 24}, f->pitch);
         numberAt(HoleRoom, roomBox, f->clearance);
@@ -1747,7 +1732,6 @@ bool App::drawShapeDialog(Feature* f) {
         m_focusField = -1;
         if (m_toolSlot < 0) focusTool();
     }
-    rowLine();
     switch (f->primitive) {
     case 1: toolField(SizeA, "Length"); toolField(SizeB, "Width"); toolField(SizeC, "Height"); break;
     case 2: toolField(SizeA, "Diameter"); toolField(SizeC, "Height"); break;
@@ -1766,8 +1750,7 @@ bool App::drawShapeDialog(Feature* f) {
     if (m_moreOpen) triangle({m_panelX, ty - 3}, {m_panelX + 8, ty - 3}, {m_panelX + 4, ty + 3}, col::subtle);
     else triangle({m_panelX + 1, ty - 4}, {m_panelX + 7, ty}, {m_panelX + 1, ty + 4}, col::subtle);
     text(f->type == FeatureType::Revolve ? "More (only a part of the turn)" : f->primitive == 5 ? "More (taper, rounded edges)" : "More (taper, rounded edges, shell)", m_panelX + 14, m_panelY + 4, 13, col::subtle);
-    m_panelY += 30;
-    rowLine();
+    m_panelY += kRowH;
     if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; m_moreOpen = !m_moreOpen; }
     if (m_moreOpen) {
         if (f->type == FeatureType::Revolve) toolField(SizeAngle, "Angle (deg)");
@@ -1793,7 +1776,6 @@ bool App::drawMoveDialog(Feature* f) {
         if (m_moveType == 3) m_moveType = 0;
         m_toolSlot = -1;
     }
-    rowLine();
     const int type = panelIcons("Type", 2305, {Icon::Move, Icon::MoveAlong, Icon::MoveTurn, Icon::MovePoints},
                                 {{"Free move", "Arrows, squares and rings: shift and turn it."}, {"Translate", "Only shift it."}, {"Rotate", "Only turn it."}, {"Point to point", "Click a point on the part, then where that point should go."}}, m_moveType);
     if (type != m_moveType) {
@@ -1805,9 +1787,7 @@ bool App::drawMoveDialog(Feature* f) {
     }
     if (m_moveType == 3) {
         if (int did = panelPick("Point on the part", m_ptp[0].set, !m_ptp[0].set || m_ptp[1].set, false)) { (void)did; m_ptp[0].set = m_ptp[1].set = false; }
-        rowLine();
         if (int did = panelPick("Goes to", m_ptp[1].set, m_ptp[0].set && !m_ptp[1].set, false)) { (void)did; m_ptp[1].set = false; }
-        rowLine();
     }
     if (m_moveType != 2) { toolField(MoveX, "X distance"); toolField(MoveY, "Y distance (up)"); toolField(MoveZ, "Z distance"); }
     if (m_moveType == 0 || m_moveType == 2) {
@@ -1823,9 +1803,8 @@ bool App::drawMoveDialog(Feature* f) {
     }
     if (bool copy = f->copyBody > 0 || !f->copyBodies.empty(); panelCheck("Create copy", copy)) { setMoved(*f, moved, copy); return false; }
     text("Drop onto the ground", m_panelX, m_panelY + 5, 13, col::subtle);
-    const Rectangle drop = {m_panelX + m_panelW - 140, m_panelY, 140, 24};
-    m_panelY += 30;
-    rowLine();
+    const Rectangle drop = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+    m_panelY += kRowH;
     if (button(drop, "Drop", false, !m_moveCleared)) {
         float low = 1e30f;
         const std::vector<int> out = moveResult(*f);

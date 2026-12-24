@@ -161,7 +161,7 @@ void App::drawHistoryPanel() {
     DrawRectangleLinesEx(r, 1.0f, col::border);
     titleBar({x + 1, y + 1, w - 2, 30}, m_path.empty() ? "Version history" : "Version history  -  " + fileName(m_path));
     if (CheckCollisionPointRec(mouse, r)) m_mouseUsed = true;
-    if (button({x + w - 26, y + 5, 20, 22}, "x", false, true)) { m_historyOpen = false; return; }
+    if (closeButton({x + w - 26, y + 5, 20, 22})) { m_historyOpen = false; return; }
 
     if (m_path.empty()) {
         text("This design has not been saved yet.", x + 24, y + 56, 15, col::text);

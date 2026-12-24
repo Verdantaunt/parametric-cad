@@ -672,7 +672,7 @@ void App::drawStressPanel() {
             return;
         }
     }
-    if (button({x + w - 28, y + 6, 20, 24}, "x", false, true)) { openStress(false); return; }
+    if (closeButton({x + w - 28, y + 6, 20, 24})) { openStress(false); return; }
     Rectangle rep = {x + w - 110, y + 6, 76, 24};
     if (button(rep, "Report...", false, solved && kind != 4)) exportStressReport();
     static const char* const about[] = {
@@ -735,7 +735,7 @@ void App::drawStressPanel() {
         txt("mm", lx + 356, ly + 4, 14, col::subtle);
         ly += rowH;
     };
-    auto removeButton = [&] { return button({x + w - 28, ly, 20, 24}, "x", false, edit); };
+    auto removeButton = [&] { return closeButton({x + w - 28, ly, 20, 24}, edit); };
     auto header = [&](const char* name) { txt(name, lx, ly + 4, 14, col::subtle, Weight::Bold); };
     auto empty = [&](int which, const char* text) {
         if (!visible()) return;
