@@ -106,7 +106,7 @@ void App::valueBox(Rectangle r, const std::string& value, const char* unit, bool
     float w = textWidth(value, 14), y = r.y + (r.height - 14) / 2 - 1;
     if (focused && selected) DrawRectangleRec({r.x + 6, r.y + 4, w + 4, r.height - 8}, col::fieldSelect);
     text(value, r.x + 8, y, 14, col::text);
-    if (focused && !selected && std::fmod(GetTime(), 1.0) < 0.5) DrawRectangleRec({r.x + 10 + w, r.y + 5, 1, r.height - 10}, col::text);
+    if (focused && !selected && std::fmod(GetTime(), 1.0) < 0.5) DrawRectangleRec({r.x + 10 + (m_focusField >= 0 ? caretX(value, 14) : w), r.y + 5, 1, r.height - 10}, col::text);
     text(unit, r.x + 14 + w, y, 14, col::subtle);
 }
 

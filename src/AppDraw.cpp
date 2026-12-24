@@ -114,7 +114,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
     if (focused) {
         m_fieldBad.clear();
         // not the key that opened this field (like E for extrude)
-        if (m_frame != m_focusFrame) typeText(id, m_fieldBuf, again ? GetMousePosition().x - r.x - 7 : -1, 18 * kNumberText, false);
+        if (m_frame != m_focusFrame) typeText(id, m_fieldBuf, again ? GetMousePosition().x - r.x - 7 : -1, 15, false);
         if (!m_fieldFresh && !m_fieldBuf.empty() && m_fieldBuf != "-" && m_fieldBuf != ".") {  // (fresh: only shown so far, with fewer decimals)
             // Plain numbers and formulas: "12.5", "40/2+3", "width * 2" (names from Parameters).
             double v = 0;
@@ -167,7 +167,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
         if (hover) { s_formula = stored; setTip(id + 5000, r, s_formula.c_str(), "Comes from this formula. Click to change it."); }
     }
     if (focused && !m_fieldFresh && std::fmod(GetTime(), 1.0) < 0.5) {
-        int tw = uiMeasure(text.c_str(), 18);
+        int tw = (int)caretX(text, 15);
         DrawLine((int)r.x + 9 + tw, (int)r.y + 5, (int)r.x + 9 + tw, (int)(r.y + r.height - 5), col::text);
     }
     return changed;
@@ -2269,9 +2269,11 @@ void App::drawToolbar() {
         x += bw + 1;
         if (m_menuPick == id) {
             m_menuPick = -1;
+            if (on.ok) toolUsed(id);
             if (!on.ok) message(std::string(label) + ": " + on.why);  // picked in the command search
             return on.ok;
         }
+        if (r) toolUsed(id);
         return r;
     };
     // A tool that is only in its group's drop-down list (no button on the ribbon).
@@ -2287,6 +2289,7 @@ void App::drawToolbar() {
         recordCommand(id, ic, label, tip, sc, on, sketching);
         if (m_menuPick == id) {
             m_menuPick = -1;
+            if (on.ok) toolUsed(id);
             if (!on.ok) message(std::string(label) + ": " + on.why);  // picked in the command search
             return on.ok;
         }
@@ -2476,10 +2479,10 @@ void App::drawToolbar() {
         g = groupStart();
         const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (Esc).");
         if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
-        if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nAn outline at a distance around the selected shape,\nor a wall of that thickness round an open line.", false, shape)) offsetSelectedShape();
-        if (tool(36, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nSelect a shape, then click a straight line\n(or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror, orOn(m_tool == SketchTool::Mirror, shape)))
+        if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nClick a shape: an outline at a distance around it,\nor a wall of that thickness round an open line.", m_sketchWait == SketchWait::Offset)) offsetSelectedShape();
+        if (tool(36, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nClick a shape or drag a box over several, then click\na straight line (or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror || m_sketchWait == SketchWait::Mirror))
             startSketchMirror();
-        if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nSelect a shape, then copy it in a row\nor in a circle around the sketch origin.", m_tool == SketchTool::Pattern, orOn(m_tool == SketchTool::Pattern, shape)))
+        if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nClick a shape or drag a box over several, then copy\nthem in a row or in a circle around the sketch origin.", m_tool == SketchTool::Pattern || m_sketchWait == SketchWait::Pattern))
             startSketchPattern();
         bool closedSel = false;
         if (const Feature* csk = m_doc.find(m_sketchId))
@@ -2606,7 +2609,7 @@ void App::drawToolbar() {
         jointTools(true);
         groupEnd(g, "JOINTS", {{60, 120, 121, 122}, {103}});
         g = groupStart();
-        if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nDistance between two points.", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
+        if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nDistance between two points.", m_mode == Mode::Measure)) startMeasure();
         float colorX = x;
         if (tool(47, Icon::Paint, "Colour", "Colour  (A)\nPick a colour for the part, or for the body\nselected in the browser (saved in the file).", m_colorPicker))
             m_colorPicker = !m_colorPicker;
@@ -2728,7 +2731,7 @@ void App::drawToolbar() {
     } else if (m_designTab == 3) {
         // INSPECT: measure and check the part
         float g = groupStart();
-        if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nDistance, angle and area.", m_mode == Mode::Measure)) { enterModel(); m_mode = Mode::Measure; }
+        if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nDistance, angle and area.", m_mode == Mode::Measure)) startMeasure();
         if (tool(69, Icon::Mass, "Properties", "Properties\nSize, volume, weight and centre of mass.", m_massPanel, part)) m_massPanel = !m_massPanel;
         groupEnd(g, "MEASURE");
         g = groupStart();
@@ -4650,7 +4653,7 @@ void App::drawPropertiesBody(float x) {
                     panelText("Copies go around the sketch origin (where the red and green axes cross). 360 spreads them evenly.", kSubtle);
                 }
                 if (panelButton("Apply")) { applySketchPattern(); return; }
-                if (panelButton("Cancel")) { m_tool = SketchTool::Select; m_spSource = -1; return; }
+                if (panelButton("Cancel")) { m_tool = SketchTool::Select; m_spShapes.clear(); return; }
                 m_panelY += 8;
             }
             if (m_tool == SketchTool::Fillet) {
@@ -5073,7 +5076,9 @@ void App::drawStatus() {
     case Mode::Parameters:  hint = "Name = value or formula. Use the names in any number box. Esc: done."; break;
     case Mode::Sketch:
         switch (m_tool) {
-        case SketchTool::Select: hint = "Drag a point, line or circle edge to change it, the inside to move it. Double-click a line: all that is joined. D: dimension. L/R/C: draw. Enter: finish sketch."; break;
+        case SketchTool::Select:
+            if (m_sketchWait != SketchWait::None) { hint = m_sketchWait == SketchWait::Offset ? "Offset: click the line or shape to go around. Esc: stop." : "Click the shape to copy, or drag a box over several. Esc: stop."; break; }
+            hint = "Drag a point, line or circle edge to change it, the inside to move it. Double-click a line: all that is joined. D: dimension. L/R/C: draw. Enter: finish sketch."; break;
         case SketchTool::Arc:
             hint = m_linePts.empty() ? "Click where the arc starts (or keep going from a line)."
                  : m_arcPending ? "Click a point the arc should pass through."
@@ -5401,7 +5406,7 @@ void App::draw() {
             DrawCylinderEx(sk->plane.to3D(a), sk->plane.to3D(b), pixelSize() * 1.5f, pixelSize() * 1.5f, 4, kHighlight);
             // a preview of the copy
             for (const Shape& s : sk->shapes)
-                if (s.id == m_mirrorSource) {
+                if (m_mirrorShapes.count(s.id)) {
                     std::string err;
                     Shape m = mirrorShape(s, m_mirrorA, Vector2Subtract(m_mirrorB, m_mirrorA), err);
                     if (err.empty())

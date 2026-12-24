@@ -116,6 +116,7 @@ void App::finishBoxSelect(Vector2 end) {
             if (pick(pts)) m_selShapes.insert(s.id);
         }
         m_selectedShape = m_selShapes.empty() ? -1 : *m_selShapes.begin();
+        if (m_sketchWait != SketchWait::None) { shapeArrived(); return; }
         if (!m_selShapes.empty()) message(std::to_string(m_selShapes.size()) + " shape(s) selected: Del deletes them, drag one to move them all");
         return;
     }
@@ -172,6 +173,18 @@ void App::openContextMenu() {
     const Avail two = needTwoBodies(), one(m_selectedShape >= 0, "Works on one shape: click it first."),
                 hidden(!m_hiddenBodies.empty(), "Every body is showing already.");
     if (m_mode == Mode::Sketch) {
+        if (m_started || !m_linePts.empty() || !m_c3Pts.empty()) {  // in the middle of drawing: like Enter, Esc and Ctrl+Z
+            const bool chain = m_linePts.size() >= 2;
+            item(5080, chain ? Icon::Finish : Icon::Delete, chain ? "OK, keep the lines" : "Cancel", "Esc");
+            if (!m_linePts.empty()) item(5082, Icon::Undo, "Undo the last point", "Ctrl+Z");
+            item(5046, Icon::LookAt, "Look at the sketch");
+            m_menuOpen = 93;
+            m_ctxPos = GetMousePosition();
+            m_menuRect.x = m_ctxPos.x;
+            return;
+        }
+        if (m_tool != SketchTool::Select || m_sketchWait != SketchWait::None) item(5080, Icon::Select, "Done with this tool", "Esc");
+        else if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
         bool any = m_selectedShape >= 0 || !m_selShapes.empty();
         const Feature* sk = m_doc.find(m_sketchId);
         if (m_hoverRule >= 0) { m_selRule = m_hoverRule; m_selectedShape = -1; m_selShapes.clear(); any = false; }  // the click was on it
@@ -188,14 +201,42 @@ void App::openContextMenu() {
         int n = (int)m_selShapes.size();
         if (any) {
             item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
-            item(5041, Icon::Offset, "Copy", "Ctrl+C", one);
+            item(5041, Icon::Offset, "Copy", "Ctrl+C");
             item(5042, Icon::Offset, "Offset", "O", one);
-            item(5043, Icon::Mirror, "Mirror", "Shift+I", one);
-            item(5044, Icon::Line, "Construction on / off", "X", one);
+            item(5043, Icon::Mirror, "Mirror", "Shift+I");
+            item(5044, Icon::Line, "Construction on / off", "X");
         }
         item(5047, Icon::Select, "Select all shapes", "Ctrl+A");
         item(5046, Icon::LookAt, "Look at the sketch");
         item(5045, Icon::Finish, "Finish sketch", "Enter");
+    } else if (m_mode == Mode::Model && !m_picks.empty()) {
+        size_t faces = 0, edges = 0;
+        for (const PartPick& p : m_picks) (p.edges.empty() ? faces : edges)++;
+        const Component* comp = m_doc.component(selectedComponent());
+        const Avail own(!comp || !comp->inserted, "This component is another design. Open that one to change its shape.");
+        const std::string these = faces > 1 ? "these faces" : "this face";
+        item(-5, Icon::Body, (comp ? comp->name : m_doc.bodyName(m_picks[0].body)) + ": " + (faces ? std::to_string(faces) + (faces > 1 ? " faces" : " face") : "") + (faces && edges ? ", " : "") +
+             (edges ? std::to_string(edges) + (edges > 1 ? " edges" : " edge") : ""), "", Avail(false, ""));
+        if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        if (flatPick()) {
+            item(5073, Icon::Sketch, "Sketch on this face", "K");
+            item(5074, Icon::Hole, "Hole here", "H", own);
+        }
+        if (faces) {
+            item(5070, Icon::PressPull, "Press pull " + these, "Q", own);
+            item(5072, Icon::Thicken, "Thicken " + these, "", own);
+        }
+        item(5084, Icon::Fillet, edges ? "Fillet" : "Fillet the edges around", "F", own);
+        item(5085, Icon::Chamfer, edges ? "Chamfer" : "Chamfer the edges around", "", own);
+        if (faces) item(5071, Icon::DeleteFace, "Delete " + these, "Del", own);
+        if (flatPick()) item(5087, Icon::LookAt, "Look at this face");
+        item(5086, Icon::Select, comp ? "Select the whole component" : "Select the whole body", "Double-click");
+        item(5056, Icon::Move, "Move/Copy", "M");
+        item(5006, Icon::Paint, "Colour...", "A");
+        item(5001, Icon::EyeOff, "Hide", "V");
+        item(5002, Icon::Eye, "Show only this");
+        item(5003, Icon::Eye, "Show all bodies", "", hidden);
+        item(5013, Icon::Select, "Clear selection", "Esc");
     } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
         int n = (int)m_selBodies.size();
         const Component* comp = m_doc.component(selectedComponent());
@@ -210,6 +251,8 @@ void App::openContextMenu() {
             }
             item(5053, Icon::Rename, "Rename...");
         }
+        if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        item(5056, Icon::Move, "Move/Copy", "M");
         bool shown = false;
         for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
         const bool flat = m_ctxOnFace && m_ctxFlat;
@@ -272,6 +315,7 @@ void App::openContextMenu() {
         if (f->type != FeatureType::Remove) item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
     } else if (m_mode == Mode::Model) {
+        if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
         item(5032, Icon::Select, "Select all bodies", "Ctrl+A", needPart());
         item(5033, Icon::Eye, "Show all bodies", "", hidden);
         item(5030, Icon::Fit, "Fit view", "F6");
@@ -281,7 +325,11 @@ void App::openContextMenu() {
         item(5036, Icon::XRay, m_xray ? "Solid view" : "See-through (X-ray)", "", {}, m_xray);
         item(5037, Icon::Sketch, "New sketch", "K");
     } else {
-        item(5038, Icon::Finish, m_mode == Mode::EditFeature ? "OK (finish editing)" : "Done", "Enter");
+        const bool dialog = m_mode == Mode::EditFeature;
+        const char* why = dialog ? cantFinish() : "";
+        if (dialog) item(5038, Icon::Finish, "OK", "Enter", Avail(!why[0], why));
+        item(5083, Icon::Delete, dialog ? "Cancel" : "Done", "Esc");
+        item(5030, Icon::Fit, "Fit view", "F6");
     }
     m_menuOpen = 93;
     m_ctxPos = GetMousePosition();
@@ -301,6 +349,23 @@ void App::runContextPick(int id) {
     case 5043: startSketchMirror(); break;
     case 5044: toggleConstruction(); break;
     case 5060: case 5061: case 5062: case 5063: ruleMenuPick(id); break;
+    case 5080:
+        sketchCancel();
+        setSketchTool(SketchTool::Select);
+        break;
+    case 5081: if (const CmdEntry* e = toolToRepeat()) runCommand(CmdEntry(*e)); break;
+    case 5082: undoChainPoint(); break;
+    case 5083: m_escape = true; break;
+    case 5084: startEdgeFillet(false); toolUsed(49); break;
+    case 5085: startEdgeFillet(true); toolUsed(50); break;
+    case 5086: {
+        const int body = m_picks.empty() ? -1 : m_picks[0].body;
+        dropPicks();
+        if (body >= 0) selectPart(body, false);
+        break;
+    }
+    case 5087: if (const PartPick* p = flatPick()) lookAt(planeFromFace(p->at, m_edgeBuild.tris[p->tri].normal)); break;
+    case 5056: startMove(); toolUsed(56); break;
     case 5045: finishSketch(); break;
     case 5046: if (Feature* sk = currentSketch()) lookAt(sk->plane); break;
     case 5047:
@@ -332,7 +397,7 @@ void App::runContextPick(int id) {
     case 5008: startJoint(3); break;
     case 5009: startJoint(1); break;
     case 5010: startJoint(2); break;
-    case 5013: m_selBodies.clear(); break;
+    case 5013: dropPicks(); m_selBodies.clear(); break;
     case 5050: lockComponent(selectedComponent()); break;
     case 5051: insertAgain(selectedComponent()); break;
     case 5052:
@@ -403,9 +468,9 @@ void App::runContextPick(int id) {
         if (toolOpen() == ToolKind::Hole)
             if (const TriangleHit hit = hitPart(m_edgeBuild, {Vector3Add(m_ctxFace.a, Vector3Scale(m_ctxFace.n1, 0.05f)), Vector3Negate(m_ctxFace.n1)}, seenOnly())) holeOnFace(hit.tri, hit.point);
         break;
-    case 5070: startFaceTool(FeatureType::PressPull, &m_ctxFace); break;
-    case 5071: startFaceTool(FeatureType::DeleteFace, &m_ctxFace); break;
-    case 5072: startFaceTool(FeatureType::Thicken, &m_ctxFace); break;
+    case 5070: startFaceTool(FeatureType::PressPull, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(71); break;
+    case 5071: if (m_picks.empty()) startFaceTool(FeatureType::DeleteFace, &m_ctxFace); else deletePicked(); break;
+    case 5072: startFaceTool(FeatureType::Thicken, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(352); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {

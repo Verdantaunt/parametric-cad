@@ -1089,6 +1089,7 @@ private:
     const CmdEntry* toolToRepeat() const;
     int      m_measureSketch = -1;            // Measure was started in this sketch and goes back to it
     void     startMeasure();
+    bool     m_escape = false;                // Cancel was picked in the right-click menu
     double   m_middleTime = -1;               // the last click of the wheel: two are Fit
     Vector2  m_middleAt{};
     int      m_caretBack = 0, m_caretOf = -1; // the cursor in the box being typed in: how many letters from the end, and which box
