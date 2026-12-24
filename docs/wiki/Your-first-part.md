@@ -9,10 +9,10 @@ Everything is in millimetres. If you get lost, `Ctrl+Z` takes back one step and 
 ## 1. Draw the plate
 
 1. Press `K` for a new sketch. Click the blue **Top** plane, or **Top (ground)** in the panel. You now look straight down at the ground.
-2. The rectangle tool is already on (`R`). Click a corner a bit down and to the left of the middle, so that the middle ends up inside. Type `90`, press `Tab`, type `60`, press `Enter`.
+2. Press `R` for rectangle. Click a corner a bit down and to the left of the middle, so that the middle ends up inside. Type `90`, press `Tab`, type `60`, press `Enter`.
 3. Press `C` for circle. Click near the left side of the plate, type `6`, press `Enter`.
 4. Click near the right side, type `6`, press `Enter`.
-5. Press `Enter` once more to finish the sketch.
+5. Press `Enter` twice: once to put the circle tool away, once to finish the sketch.
 
 ## 2. Make it solid
 
@@ -34,7 +34,7 @@ The circles became holes on their own. A shape drawn inside another one always d
    ![Two circles on the face of the plate](images/first-ring.png)
 
    The circles are white and the panel says *Fully constrained*. Nothing in this sketch can move by accident.
-4. Press `Enter` to finish, then `E`. Click **between** the two circles, type `14`, press `Enter`.
+4. Press `Enter` twice to finish, then `E`. Click **between** the two circles, type `14`, press `Enter`.
 5. Press `0` to see it from the side again.
 
 ## 4. Round the edges

@@ -48,6 +48,7 @@ Press `S` (or `Ctrl+K`), type part of a name and press `Enter`. It finds every t
 | Drag with the middle button | Move sideways |
 | `Shift` and drag with the middle button | Turn |
 | Wheel | Zoom to where the mouse is |
+| Double-click the wheel | Fit everything in the view |
 | `F6` | Fit everything in the view |
 | `0` `1` `2` `3` | Home (shows the whole part), front, top, right |
 | Click a side, edge or corner of the cube | Look from there |
@@ -55,9 +56,12 @@ Press `S` (or `Ctrl+K`), type part of a name and press `Enter`. It finds every t
 
 ## Selecting
 
-- **Click** a body to select it. `Shift` or `Ctrl` adds more.
+- **Click** a face or an edge to pick it. `Shift` or `Ctrl` adds more. Then start a tool, and it works on what you picked: `F` rounds the edges, `Q` or `E` pulls the face, `H` puts a hole on it, `K` starts a sketch on it, `Del` removes it and closes the gap.
+- **Click a closed area** of a sketch to pick it, then press `E`. `Shift` adds more areas. Double-click opens the sketch.
+- **Double-click** a part to select all of it. Hide, colour and move work after a single click too.
+- The timeline lights up the step that made the face you picked. Right-click the face to edit that step.
 - **Drag a box** over empty space. From left to right it takes what is completely inside, from right to left also what it touches.
-- **Right-click** for a menu that fits what is under the mouse. This works in the view, the browser and the timeline.
+- **Right-click** for a menu that fits what is under the mouse. This works in the view, the browser and the timeline. The first line repeats the last tool, and while a dialog is open the menu has OK and Cancel.
 - `Esc` clears, `Ctrl+A` selects everything, `V` hides or shows what is selected.
 
 ## The browser

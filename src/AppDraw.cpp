@@ -1037,16 +1037,16 @@ void App::drawKeysPanel() {
         {"K", "New sketch"}, {"E", "Extrude"}, {"F", "Fillet"}, {"H", "Hole"}, {"Q", "Press pull face"}, {"M", "Move/Copy"}, {"J", "Joint"},
         {"I", "Measure"}, {"A", "Colour"}, {"V", "Hide / show, or show all"}, {"L / R / C", "Sketch line, rectangle, circle"}, {"S", "Search commands at the mouse"}, {"F6", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Shift+V", "Revolve"}, {"Shift+A", "Pattern"}, {"Shift+I", "Mirror"},
-        {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate the selected"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
+        {"Click", "Pick a face, edge or area"}, {"Double-click", "All of the part"}, {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate the selected"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
     static const char* general[][2] = {
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
-        {"Ctrl+I", "Import a file"}, {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom"}, {"F1", "This list"},
-        {"Ctrl+K", "Search commands"}, {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
+        {"Ctrl+I", "Import a file"}, {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom (double-click: fit)"}, {"F1", "This list"},
+        {"Ctrl+K", "Search commands"}, {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"Ctrl+B", "Build everything again"}, {"Ctrl+Alt+B", "Browser on / off"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"D", "Dimension (drives the sketch)"},
-        {"F", "Fillet a corner"}, {"T", "Trim"}, {"U", "Extend"}, {"O", "Offset"}, {"P", "Project a face"}, {"X", "Construction on/off"}, {"S", "Search commands at the mouse"},
+        {"F", "Fillet a corner"}, {"T", "Trim"}, {"U", "Extend"}, {"O", "Offset"}, {"P", "Project a face"}, {"X", "Construction on/off"}, {"I", "Measure, Esc: back"}, {"S", "Search commands at the mouse"},
         {"Shift+O", "Slot"}, {"Shift+P", "Polygon"}, {"Shift+T", "Text"}, {"Shift+I", "Mirror"}, {"Esc", "Select / move"},
-        {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste shapes"}, {"Ctrl+D", "Duplicate shapes"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Finish sketch"}};
+        {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste shapes"}, {"Ctrl+D", "Duplicate shapes"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Tool away / finish sketch"}};
     int nm = sizeof(model) / sizeof(model[0]), ng = sizeof(general) / sizeof(general[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
     float lh = 20, colW = 300, w = colW * 3 + 40, h = 70 + lh * std::max({nm, ng, ns});
     float x = std::max(4.0f, (ui::screenW() - w) / 2), y = (float)kToolbarH + 10;

@@ -8,7 +8,7 @@
 | --- | --- |
 | `K` | New sketch |
 | `E` | Extrude |
-| `F` | Fillet |
+| `F` | Fillet, on the picked edges or faces |
 | `H` | Hole |
 | `Q` | Press pull |
 | `M` | Move/Copy |
@@ -26,7 +26,7 @@
 | `F2` | Rename the selected step, body or component |
 | `Enter` | Edit the selected step, or OK |
 | `Esc` | Cancel |
-| `Del` or `Backspace` | Delete the selected step, component or bodies |
+| `Del` or `Backspace` | Delete the picked faces, or the selected step, component or bodies |
 
 ## Sketch
 
@@ -41,9 +41,10 @@
 | `F` | Fillet |
 | `T` | Trim |
 | `U` | Extend |
-| `O` | Offset |
+| `O` | Offset. With nothing selected it waits for a click, and so does Mirror. |
 | `P` | Project a face |
-| `X` | Construction line on or off |
+| `X` | Construction on or off, for everything selected |
+| `I` | Measure. `Esc` goes back to the sketch. |
 | `Shift+O` | Slot |
 | `Shift+P` | Polygon |
 | `Shift+T` | Text |
@@ -51,7 +52,7 @@
 | `Tab` | Next number while drawing |
 | `Ctrl+C`, `Ctrl+V`, `Ctrl+D` | Copy, paste, duplicate |
 | `Esc` | Select. It does not leave the sketch. |
-| `Enter` | Finish the sketch |
+| `Enter` | Put the tool away. With no tool: finish the sketch |
 
 ## Everywhere
 
@@ -64,7 +65,9 @@
 | `Ctrl+A` | Select all |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next tab, previous tab |
 | `Ctrl+W` | Close the tab |
-| `Ctrl+P` | Data panel |
+| `Ctrl+P` or `Ctrl+Alt+P` | Data panel |
+| `Ctrl+Alt+B` | Browser on or off |
+| `Ctrl+B` | Build everything again |
 | `Ctrl+H` | Version history |
 | `Ctrl+K` | Search |
 | `Ctrl+,` | Settings |
@@ -82,6 +85,9 @@
 | Middle drag | Move sideways |
 | `Shift` and middle drag | Turn |
 | Wheel | Zoom to the mouse |
+| Double-click the wheel | Fit in the view |
+| Click | Pick a face, an edge or a closed area |
+| Double-click | Select the whole part, or open the sketch |
 | Right click | Menu |
 | `Shift` or `Ctrl` and click | Add to the selection |
 | Drag a part | Move it. `Shift` goes up and down, `Alt` switches off snapping. |

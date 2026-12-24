@@ -4,6 +4,44 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: your hands already know this
+
+Things a Fusion user does without thinking, and that didn't work here.
+
+**Worth knowing:** a click on the part now picks the face or edge, not the whole body. Double-click for the whole body. `Del` on a picked face
+removes that face only.
+
+### Pick first, then the tool
+
+- **Click a face or an edge**, `Shift` adds more, and then `F`, `Q`, `E`, `H`, `K`, `Del`, Shell, Thicken and the construction planes use what you
+  picked. The bottom line shows the area, length or radius.
+- **Click a closed area of a sketch** in the model and press `E`. `Shift` adds more areas, and double-click opens the sketch.
+- **The timeline lights up the step that made the face**, and a right-click on the face has "Edit" for that step and for its sketch.
+
+### Right-click
+
+- **Repeat** the last tool is the first line, and the tools you used last are on top in `S`.
+- While a dialog is open the menu has **OK** and **Cancel**. While you draw lines it has OK and Undo the last point.
+
+### In a sketch
+
+- A new sketch starts with no tool on, so the first click doesn't draw a rectangle you never asked for.
+- `Enter` puts the tool away. `Enter` once more finishes the sketch.
+- **Offset, Mirror and Pattern without a selection** wait for you to click a shape. Mirror, Pattern and `X` take several shapes at once.
+- `I` measures, and `Esc` brings you back to the sketch.
+
+### Keys, mouse and number boxes
+
+- **Double-click the wheel** fits everything in the view.
+- `Ctrl+B` builds everything again, `Ctrl+Alt+B` hides the browser, `Ctrl+Alt+P` opens the data panel.
+- **Number and text boxes have a real cursor**: arrows, `Home`, `End`, `Del`, `Ctrl+X` and a click between two letters.
+- `AltGr` on a Norwegian keyboard no longer sets off `Ctrl` shortcuts.
+
+### Fixed
+
+- **Delete face** on a flat face that runs into a rounding tilted the face a little and said it was done. Now it says that it can't.
+- Hidden sketches no longer show up while you pick an area for Extrude, as long as there is one you can see.
+
 ## v1.27.0
 
 `D` always starts a dimension, holes go in the middle of round edges by themselves, long parts fit on a drawing, and a pile of faults

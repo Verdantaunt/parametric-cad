@@ -264,6 +264,16 @@ void checkDelete() {
         expect("delete-fillet-loop", m, 12000);
     }
     {
+        Maker m;  // a flat face that runs smoothly into a rounding can't go on its own: it says so, and the part stays as it is
+        m.box(40, 30, 10);
+        m.extrude(m.sketch(10, {{-15, 0, 10, 30}}), 20);
+        m.fillet(4, [](Vector3 p) { return is(p.x, -10) && is(p.y, 10); });
+        const double was = volume(m.build());
+        m.onFaces(FeatureType::DeleteFace, {m.face({5, 10, 0}, kUp)});
+        const BuildResult r = m.build();
+        report(!r.errors.back().empty() && std::fabs(volume(r) - was) < was * 1e-6, "delete-beside-fillet", r.errors.back());
+    }
+    {
         Maker m;  // the rounding in the inside corner of an L
         m.box(40, 30, 10);
         m.extrude(m.sketch(10, {{-15, 0, 10, 30}}), 20);
