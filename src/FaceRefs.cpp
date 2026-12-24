@@ -316,6 +316,7 @@ public:
         float   offset = 0, area = 0;
         std::vector<int> tris;
         std::map<const Piece*, FaceName> names;  // filled in when asked for
+        std::map<const Piece*, float> shares;    // how much of its area each feature made, filled in when asked for
     };
     struct Seg {
         int     va = 0, vb = 0;
@@ -438,11 +439,21 @@ public:
         return f.names.emplace(t.piece, name).first->second;
     }
 
+    // Is the flat face this triangle lies in really a part of its feature? A rounding that runs into the top leaves slivers that
+    // lie flat in the top, and through those the top would look like a part of the rounding.
+    bool isPartOf(int tri) {
+        Face& f = faces[tris[tri].face];
+        if (f.shares.empty())
+            for (int t : f.tris) f.shares[tris[t].piece] += tris[t].area;
+        return f.shares[tris[tri].piece] > 0.05f * f.area;
+    }
+
     // Do two flat pieces beside each other belong to one curved face? They bend a little and have the same name.
     bool sameCurve(int s, int t) {
         const Tri &a = tris[s], &b = tris[t];
         // the faces' own normals: a sliver's says nothing
         if (!a.piece || a.piece != b.piece || Vector3DotProduct(faces[a.face].n, faces[b.face].n) < kTurn) return false;
+        if (!isPartOf(s) || !isPartOf(t)) return false;
         const FaceName& name = nameOf(s);
         if (name != nameOf(t) || name.role.rfind("c", 0) == 0) return false;
         const Feature* f = tracker.m_doc.find(name.source);

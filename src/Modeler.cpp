@@ -918,8 +918,8 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
         for (size_t k = 0; k < K; k++) {
             size_t k2 = (k + 1) % K;
             if (k == 1 || k2 == 1) continue;
-            mg.triVerts.insert(mg.triVerts.end(), {id(0, 1), id(0, k2), id(0, k)});
-            mg.triVerts.insert(mg.triVerts.end(), {id(S - 1, 1), id(S - 1, k), id(S - 1, k2)});
+            mg.triVerts.insert(mg.triVerts.end(), {id(0, 1), id(0, k), id(0, k2)});
+            mg.triVerts.insert(mg.triVerts.end(), {id(S - 1, 1), id(S - 1, k2), id(S - 1, k)});
         }
     }
     Manifold m(mg);
