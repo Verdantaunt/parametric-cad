@@ -43,7 +43,7 @@ If a coloured plane is in front of the face you want, turn the view first, or pr
 | --- | --- | --- | --- |
 | <img src="icons/Select.png" width="32" alt=""> | Select | `Esc` | Drag a point, a line or the edge of a circle. What is joined to it follows. |
 | <img src="icons/SketchFillet.png" width="32" alt=""> | Fillet or chamfer | `F` | Click corners to round them or cut them off. |
-| <img src="icons/Offset.png" width="32" alt=""> | Offset | `O` | An outline at a distance from the shape. On an open line it makes a wall. |
+| <img src="icons/Offset.png" width="32" alt=""> | Offset | `O` | An outline at a distance from the shape. On an open line it makes a wall. An offset can be offset again. |
 | <img src="icons/Trim.png" width="32" alt=""> | Trim | `T` | Click a piece to cut it back to where it crosses something. |
 | <img src="icons/Extend.png" width="32" alt=""> | Extend | `U` | Click near the end of a line to make it reach the next shape. |
 | <img src="icons/Mirror.png" width="32" alt=""> | Mirror | `Shift+I` | Select a shape, then click a straight line or an axis. |

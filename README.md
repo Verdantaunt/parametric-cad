@@ -111,7 +111,7 @@ Blue lines can still move, white (dark in the light theme) ones are fully decide
 | --- | --- | --- |
 | Extrude | `E` | Click a closed shape, type a distance, `Enter`. Shapes drawn inside it become holes. Choose **Join** or **Cut**, one side or both. |
 | Revolve | `Shift+V` | Click a closed shape; it spins around the sketch's X or Y axis (the red/green line). Great for round things. |
-| Fillet / Chamfer / Shell | ribbon, MODIFY | With nothing selected, Fillet/Chamfer lets you click any straight edge of the part (inside or outside) and type a radius, and Shell hollows the whole part (click faces to leave them open). With an extrude selected, rounds or bevels its end/start edges, or hollows it out with a wall thickness (open or closed). The extrude dialog also has **Taper** (draft angle). |
+| Fillet / Chamfer / Shell | ribbon, MODIFY | Fillet/Chamfer lets you click edges of the part, straight or curved, inside or outside, and type a radius. Shell hollows the whole part (click faces to leave them open). An extrude can also round or bevel its own end/start edges, or be hollow, from its dialog. The extrude dialog also has **Taper** (draft angle). |
 | Loft | ribbon, CREATE | Click one shape, then a shape in another sketch: makes a smooth skin between them (square base to round top, and so on). To get a sketch above another one, set **Plane offset** in the sketch dialog. |
 | Sweep | ribbon, CREATE | Click a closed shape, then a path (line, arcs, outline) in another sketch: the shape slides along it. Pipes, handles, rails. |
 | Hole | `H` | Click the face, then one or two edges to measure from, and type the distances. Several holes in one go: click the face once for each. Or click circles in a sketch. Through or to a depth; simple, counterbore or countersink; sizes for common screws; printable threads (M2 to M20). |
@@ -138,7 +138,7 @@ Blue lines can still move, white (dark in the light theme) ones are fully decide
 | Select all bodies (or all shapes in a sketch) | `Ctrl+A` |
 | Version history: old versions and branches | `Ctrl+H` (every save is a version) |
 
-**Camera:** right drag = orbit, middle drag = pan, wheel = zoom.
+**Camera:** right drag = orbit, middle drag = pan, Shift + middle drag = orbit, wheel = zoom to the mouse.
 **Snapping:** to a grid, corners, circle centres and the part's corners. Hold `Alt` to turn it off.
 
 ### Example: a bracket with a boss

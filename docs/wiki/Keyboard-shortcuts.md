@@ -80,7 +80,8 @@
 | --- | --- |
 | Right drag | Turn |
 | Middle drag | Move sideways |
-| Wheel | Zoom |
+| `Shift` and middle drag | Turn |
+| Wheel | Zoom to the mouse |
 | Right click | Menu |
 | `Shift` or `Ctrl` and click | Add to the selection |
 | Drag a part | Move it. `Shift` goes up and down, `Alt` switches off snapping. |

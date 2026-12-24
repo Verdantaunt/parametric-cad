@@ -4,6 +4,43 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: built by hand
+
+A wall bracket, a box with a screwed-on lid, a knob with a thread, and an assembly of them, built from start to finish with real mouse
+clicks. This is what got in the way. Tested on Linux only, not on a real PC yet.
+
+**It was broken**
+
+- **Rounding or bevelling an edge that is only a part of a circle** never worked: it always said that the radius was too big. Think of
+  a grip cut into a knob, or half a round hole in the side of a plate.
+- **Press pull on a flat top with rounded edges** took the roundings and the sides along, and failed. The flat face is a face of its own
+  now.
+- **"Lid and knob run into each other"** showed up for parts that only stood on each other. Faces that touch are no collision, however
+  big they are.
+- **A part with a leaning side and roundings became a black smear in a drawing.** The stray lines are gone.
+- **A round hole measured in the middle of an arc** could land half a millimetre off when a flat side cut the arc short.
+- **Draft and Press pull next to a countersunk hole** work.
+- The grid no longer flickers on faces and on the bottom of the part.
+
+**It did the wrong thing**
+
+- **`F` and the Fillet, Chamfer and Shell buttons always let you click edges or faces**, also when a step is selected in the timeline.
+- **Extrude: from Through all to To a face** kept cutting, into thin air. The operation follows the part again. A cut that doesn't meet the
+  part says so.
+- **The wheel zooms to the mouse**, a pan follows it exactly, and `Shift` + middle drag orbits.
+- **Click a sketch that you can see**, and you get that one, not a hidden one in front of it.
+- **Hidden bodies are still hidden** when you open the design again.
+
+**It was missing**
+
+- **Holes in the middle of something round.** Point at a round edge, and the hole goes in its middle and stays there when the round part moves.
+  It works for posts under a lid too: that is how the screw holes in a lid end up over the holes in the box.
+- **Mirror across the middle of the body, or across a face you click.** It follows when the size changes.
+- **Patterns round a round edge you click, or along a straight one.**
+- **Offset of an offset**, for the lip of a lid.
+- **Right-click a flat face: Sketch on this face, Hole here.**
+- Shapes that follow the part say so in the sketch, with **Break link** to let go, instead of a long list of numbers you can't use.
+
 ## v1.26.0
 
 Drawings look and work like the ones in Fusion, five new tools work straight on faces, everyday modelling has fewer traps, and the

@@ -11,6 +11,8 @@
 
 The hole keeps its distance to those edges when the part changes size.
 
+For a hole in the **middle of something round**, such as a post, point at the round edge and click when the middle lights up. The hole stays in the middle when the post moves. This works through a lid too: the hole lands right over the post or hole in the part below.
+
 ### Several holes in one go
 
 Set **Placement** to **Several holes** and click the face once for each hole. They all get the same size and type.

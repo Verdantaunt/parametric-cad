@@ -46,7 +46,8 @@ Press `S` (or `Ctrl+K`), type part of a name and press `Enter`. It finds every t
 | --- | --- |
 | Drag with the right button | Turn |
 | Drag with the middle button | Move sideways |
-| Wheel | Zoom |
+| `Shift` and drag with the middle button | Turn |
+| Wheel | Zoom to where the mouse is |
 | `F6` | Fit everything in the view |
 | `0` `1` `2` `3` | Home (shows the whole part), front, top, right |
 | Click a side, edge or corner of the cube | Look from there |
