@@ -4,7 +4,16 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: Z is up everywhere
+## v1.28.0
+
+Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early
+step without the rest falling apart.
+Tested automatically on Windows before it was published. Not tried by hand on a real PC yet.
+
+**Worth knowing:** a click on the part now picks a face or an edge. Double-click for the whole body. What a Move called *Z distance* is now
+*Y distance* with the other sign. Your old designs open exactly as they were.
+
+### Z is up everywhere
 
 Z points up in the whole program now, like in Fusion. Before, some tools called up Y and others called it Z.
 
@@ -20,12 +29,12 @@ Also:
 - **`S` finds the sketch tools** when no sketch is open. Pick *Line* there, click a plane or a face, and draw.
 - **Drawings saved as DXF** have real circles and arcs. Before, a hole was a ring of short lines.
 
-## Unreleased: built a mug, a pulley and a duct
+### Built a mug, a pulley and a duct
 
 Four new parts and an assembly, made with real clicks from the first sketch to the exported drawing. Everything that broke or annoyed on the
 way is fixed.
 
-### Solids
+#### Solids
 
 - **Fillet and chamfer where round faces meet**, such as a handle on a mug.
 - **Hole in a round face.** Click the side of a cylinder with `H`. You set where it sits around and along.
@@ -34,29 +43,29 @@ way is fixed.
 - **Counterbore and countersink** start out wider than the hole. If the hole outgrows them, the step turns yellow and says so.
 - **Patterns** have **Flip direction**, and a cut pattern that misses the part turns yellow.
 
-### Section view
+#### Section view
 
 - The cut is a real face with an outline, and each body has its own shade. No more stripes where two bodies touch.
 
-### Joints
+#### Joints
 
 - **Click the edge of a hole or a duct** and the joint takes its middle.
 
-### Drawings
+#### Drawings
 
 - **Hidden lines are cleaned up.** Thin walls gave bundles of dashes on top of each other. Now it is one line.
 - **Every hole gets its centre mark**, also in a pattern and behind another part. Small dashed circles look round, on paper too.
 - **Turning on the parts list** no longer shrinks the views when there is room for both.
 - A component is called "plate" in the parts list, not "plate:1".
 
-### Small things
+#### Small things
 
 - Type the **radius** when you round a corner in a sketch, and click the outline of a face to use its edges.
 - No perspective while you look straight at a side or a sketch.
 - Double-click a number box to select all of it.
 - A message never covers the number you are typing.
 
-## Unreleased: big designs are quicker
+### Big designs are quicker
 
 Tried on a radial engine, a watch and a turbofan with up to half a million triangles, one change at a time.
 
@@ -69,12 +78,12 @@ Tried on a radial engine, a watch and a turbofan with up to half a million trian
 - **A fillet beside a draft you delete or make smaller** kept the shape it had for the leaning side, until the file was opened again. It fits the
   straight side at once now.
 
-## Unreleased: change your mind
+### Change your mind
 
 Go back and change an early sketch, a number or a parameter in a finished part, and the rest follows. This was tested by changing five
 realistic parts 600 times at random and comparing each one with the same part made at that size from the start.
 
-### What used to go wrong
+#### What used to go wrong
 
 - **Fillets and chamfers jumped or vanished** after a press pull or a draft further up, or when an edge got longer. They stay on their edges.
 - **A boss or a hole on a face that moved** could be left floating a hair above the part, or leave a thin film over the hole.
@@ -82,7 +91,7 @@ realistic parts 600 times at random and comparing each one with the same part ma
 - **Rounded corners could be taken away** without a complaint about the bevel that ran around them.
 - **A fillet that is too big** could eat the whole part without a word. Now it says how much room there is.
 
-### When something really is gone
+#### When something really is gone
 
 - **Yellow** in the timeline is a warning: the step is still built. **Red** is a problem: it is not. Point at the step to read what is wrong
   and what to do.
@@ -90,53 +99,52 @@ realistic parts 600 times at random and comparing each one with the same part ma
 - The texts say which step is the cause, such as "Body2 isn't there: Extrude3, which makes it, is switched off".
 - You are told as soon as a change breaks a later step, whatever the reason.
 
-### The timeline
+#### The timeline
 
 - **Drag a step** to another place. A line shows where it goes in, and if it can't go there you read why. A hole takes its sketch along.
 - Moving a step that would break something else puts everything back, also what `Ctrl+Y` had.
 
 Parts with gears and many picked edges rebuild faster. Models saved with v1.24 and v1.27 open the same as before.
 
-## Unreleased: your hands already know this
+### Your hands already know this
 
 Things a Fusion user does without thinking, and that didn't work here.
 
-**Worth knowing:** a click on the part now picks the face or edge, not the whole body. Double-click for the whole body. `Del` on a picked face
-removes that face only.
+`Del` on a picked face removes that face only. With the whole body picked it removes the body.
 
-### Pick first, then the tool
+#### Pick first, then the tool
 
 - **Click a face or an edge**, `Shift` adds more, and then `F`, `Q`, `E`, `H`, `K`, `Del`, Shell, Thicken and the construction planes use what you
   picked. The bottom line shows the area, length or radius.
 - **Click a closed area of a sketch** in the model and press `E`. `Shift` adds more areas, and double-click opens the sketch.
 - **The timeline lights up the step that made the face**, and a right-click on the face has "Edit" for that step and for its sketch.
 
-### Right-click
+#### Right-click
 
 - **Repeat** the last tool is the first line, and the tools you used last are on top in `S`.
 - While a dialog is open the menu has **OK** and **Cancel**. While you draw lines it has OK and Undo the last point.
 
-### In a sketch
+#### In a sketch
 
 - A new sketch starts with no tool on, so the first click doesn't draw a rectangle you never asked for.
 - `Enter` puts the tool away. `Enter` once more finishes the sketch.
 - **Offset, Mirror and Pattern without a selection** wait for you to click a shape. Mirror, Pattern and `X` take several shapes at once.
 - `I` measures, and `Esc` brings you back to the sketch.
 
-### Keys, mouse and number boxes
+#### Keys, mouse and number boxes
 
 - **Double-click the wheel** fits everything in the view.
 - `Ctrl+B` builds everything again, `Ctrl+Alt+B` hides the browser, `Ctrl+Alt+P` opens the data panel.
 - **Number and text boxes have a real cursor**: arrows, `Home`, `End`, `Del`, `Ctrl+X` and a click between two letters.
 - `AltGr` on a Norwegian keyboard no longer sets off `Ctrl` shortcuts.
 
-### Fixed
+#### Fixed
 
 - **Delete face** on a flat face that runs into a rounding tilted the face a little and said it was done. Now it says that it can't.
 - In the orthographic view the ends of hidden lines no longer poke through the corners of the part.
 - Hidden sketches no longer show up while you pick an area for Extrude, as long as there is one you can see.
 
-## Unreleased: a tidier program
+### A tidier program
 
 Every screen, window, menu and message gone through in the dark and the light theme, at 100 % and 150 % size. Same look, less mess.
 
