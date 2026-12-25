@@ -4,6 +4,168 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: Z is up everywhere
+
+Z points up in the whole program now, like in Fusion. Before, some tools called up Y and others called it Z.
+
+- **Move, placing an inserted design, Split, Section and dragging parts** use the same X, Y and Z as patterns, construction axes and exported files.
+- **Colours:** X is red, Y is green and Z is blue, on the ground, on the arrows and on the view cube. The cube has the letters too.
+- **The stress study and its report** give places, directions and layers with Z up.
+- **Your old designs open exactly as they were.** Only the names change: what a Move called *Z distance* is now *Y distance* with the other sign, and
+  formulas follow along. A new design can still be opened in an older version.
+
+Also:
+
+- **Lists in dialogs** work from the keyboard: arrow keys, `Home` and `End` move, `Enter` picks.
+- **`S` finds the sketch tools** when no sketch is open. Pick *Line* there, click a plane or a face, and draw.
+- **Drawings saved as DXF** have real circles and arcs. Before, a hole was a ring of short lines.
+
+## Unreleased: built a mug, a pulley and a duct
+
+Four new parts and an assembly, made with real clicks from the first sketch to the exported drawing. Everything that broke or annoyed on the
+way is fixed.
+
+### Solids
+
+- **Fillet and chamfer where round faces meet**, such as a handle on a mug.
+- **Hole in a round face.** Click the side of a cylinder with `H`. You set where it sits around and along.
+- **Shell** opens faces properly on parts that get narrower, such as a duct, and the walls of slanted faces have the right thickness.
+- **Delete the cone of a countersunk hole** and a plain hole is left. Before, a film with no thickness stayed inside the part.
+- **Counterbore and countersink** start out wider than the hole. If the hole outgrows them, the step turns yellow and says so.
+- **Patterns** have **Flip direction**, and a cut pattern that misses the part turns yellow.
+
+### Section view
+
+- The cut is a real face with an outline, and each body has its own shade. No more stripes where two bodies touch.
+
+### Joints
+
+- **Click the edge of a hole or a duct** and the joint takes its middle.
+
+### Drawings
+
+- **Hidden lines are cleaned up.** Thin walls gave bundles of dashes on top of each other. Now it is one line.
+- **Every hole gets its centre mark**, also in a pattern and behind another part. Small dashed circles look round, on paper too.
+- **Turning on the parts list** no longer shrinks the views when there is room for both.
+- A component is called "plate" in the parts list, not "plate:1".
+
+### Small things
+
+- Type the **radius** when you round a corner in a sketch, and click the outline of a face to use its edges.
+- No perspective while you look straight at a side or a sketch.
+- Double-click a number box to select all of it.
+- A message never covers the number you are typing.
+
+## Unreleased: big designs are quicker
+
+Tried on a radial engine, a watch and a turbofan with up to half a million triangles, one change at a time.
+
+- **A change only works out what it touches.** The other parts of the design are taken as they were. A change that took half a second in the
+  engine and the watch, and almost two seconds in the turbofan, takes about a tenth of that on average. The sizes and the messages come out the same.
+- **Several cores work at the same time** on a design with many parts, so a big one is ready sooner after opening it too.
+- **No hitch when the mouse comes back over the part** after a change: the faces to point at are kept as well.
+- **Turning the view is lighter.** The graphics card draws the edges of the part now. They look the same.
+- **Weight and volume of small parts far from the middle** had a small error, a few thousandths of a percent. That is gone.
+- **A fillet beside a draft you delete or make smaller** kept the shape it had for the leaning side, until the file was opened again. It fits the
+  straight side at once now.
+
+## Unreleased: change your mind
+
+Go back and change an early sketch, a number or a parameter in a finished part, and the rest follows. This was tested by changing five
+realistic parts 600 times at random and comparing each one with the same part made at that size from the start.
+
+### What used to go wrong
+
+- **Fillets and chamfers jumped or vanished** after a press pull or a draft further up, or when an edge got longer. They stay on their edges.
+- **A boss or a hole on a face that moved** could be left floating a hair above the part, or leave a thin film over the hole.
+- **A sketch on top of an extrude lagged behind** when that extrude changed. It moves in the same rebuild.
+- **Rounded corners could be taken away** without a complaint about the bevel that ran around them.
+- **A fillet that is too big** could eat the whole part without a word. Now it says how much room there is.
+
+### When something really is gone
+
+- **Yellow** in the timeline is a warning: the step is still built. **Red** is a problem: it is not. Point at the step to read what is wrong
+  and what to do.
+- Holes, mirrors, joints and extrudes to a face **stay where they last were** when their edge or face goes away, instead of dropping out.
+- The texts say which step is the cause, such as "Body2 isn't there: Extrude3, which makes it, is switched off".
+- You are told as soon as a change breaks a later step, whatever the reason.
+
+### The timeline
+
+- **Drag a step** to another place. A line shows where it goes in, and if it can't go there you read why. A hole takes its sketch along.
+- Moving a step that would break something else puts everything back, also what `Ctrl+Y` had.
+
+Parts with gears and many picked edges rebuild faster. Models saved with v1.24 and v1.27 open the same as before.
+
+## Unreleased: your hands already know this
+
+Things a Fusion user does without thinking, and that didn't work here.
+
+**Worth knowing:** a click on the part now picks the face or edge, not the whole body. Double-click for the whole body. `Del` on a picked face
+removes that face only.
+
+### Pick first, then the tool
+
+- **Click a face or an edge**, `Shift` adds more, and then `F`, `Q`, `E`, `H`, `K`, `Del`, Shell, Thicken and the construction planes use what you
+  picked. The bottom line shows the area, length or radius.
+- **Click a closed area of a sketch** in the model and press `E`. `Shift` adds more areas, and double-click opens the sketch.
+- **The timeline lights up the step that made the face**, and a right-click on the face has "Edit" for that step and for its sketch.
+
+### Right-click
+
+- **Repeat** the last tool is the first line, and the tools you used last are on top in `S`.
+- While a dialog is open the menu has **OK** and **Cancel**. While you draw lines it has OK and Undo the last point.
+
+### In a sketch
+
+- A new sketch starts with no tool on, so the first click doesn't draw a rectangle you never asked for.
+- `Enter` puts the tool away. `Enter` once more finishes the sketch.
+- **Offset, Mirror and Pattern without a selection** wait for you to click a shape. Mirror, Pattern and `X` take several shapes at once.
+- `I` measures, and `Esc` brings you back to the sketch.
+
+### Keys, mouse and number boxes
+
+- **Double-click the wheel** fits everything in the view.
+- `Ctrl+B` builds everything again, `Ctrl+Alt+B` hides the browser, `Ctrl+Alt+P` opens the data panel.
+- **Number and text boxes have a real cursor**: arrows, `Home`, `End`, `Del`, `Ctrl+X` and a click between two letters.
+- `AltGr` on a Norwegian keyboard no longer sets off `Ctrl` shortcuts.
+
+### Fixed
+
+- **Delete face** on a flat face that runs into a rounding tilted the face a little and said it was done. Now it says that it can't.
+- In the orthographic view the ends of hidden lines no longer poke through the corners of the part.
+- Hidden sketches no longer show up while you pick an area for Extrude, as long as there is one you can see.
+
+## Unreleased: a tidier program
+
+Every screen, window, menu and message gone through in the dark and the light theme, at 100 % and 150 % size. Same look, less mess.
+
+**Windows for the tools**
+
+- All boxes in a tool's window are equally wide and stand in one column. The lines between the rows are gone.
+- The title says what the tool is, with the name of the step at the right: *EXTRUDE* and *Box*, not just *Box*.
+- **Extrude** shows what you use every time. Twist, end size, grip, edges and shell are folded away under **More**, which opens by itself
+  when one of them is in use.
+- Fillet no longer greets you with a red error before you have clicked anything.
+- `OK` or `Save` always stands left of `Cancel`, also in the questions the program asks.
+
+**Small windows and big text**
+
+- A tool's window that is taller than the screen now scrolls, and `OK` and `Cancel` stay in reach. Stress and Render scroll too.
+- The toolbar always fits. When there is no room for every button, the last ones in the biggest groups are only in the group's list.
+  Before, whole groups fell off the right edge.
+- Long menus and the list of shortcuts (`F1`) fit the window instead of running out of it.
+
+**Everything else**
+
+- The section, overhang, thin wall and exploded view bars stand over the view buttons, not over in a corner.
+- The status bar shows the shortcuts with the keys standing out, and never runs into the numbers at the right.
+- Messages stand in the free part of the view and take two lines when they are long. They used to lie across the view cube.
+- The marks for weak spots no longer lie on top of the stress window.
+- Warnings in red and orange are easier to read in the dark theme. Small text has more air between the words.
+- The numbers along the axes of a sketch no longer pile up in the distance.
+- Version history is a small window when there are no versions to show.
+
 ## v1.27.0
 
 `D` always starts a dimension, holes go in the middle of round edges by themselves, long parts fit on a drawing, and a pile of faults

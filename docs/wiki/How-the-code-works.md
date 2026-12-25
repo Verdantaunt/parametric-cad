@@ -59,6 +59,8 @@ You round an edge, then make the box longer. The edge has moved, so which one wa
 
 `Modeler` keeps the stages from last time and starts at the first step that changed. A plate with 256 holes went from almost a minute to about half a second.
 
+`BuildCache` marks every solid with what it was made of. A body that comes out with the same mark as last time is taken as it was, so a change to one part of an engine leaves the other parts alone. What is left is worked out on several cores at once. `EdgeLines` lets the graphics card draw the edges.
+
 ### Constraints in sketches
 
 `SketchSolver` turns each constraint into an equation and moves the points until they all hold, with the Levenberg-Marquardt method. It also counts how much freedom is left, which is what decides whether a line is blue or white.
@@ -73,7 +75,7 @@ The program works with triangles, but a STEP file should say *cylinder*. `StepWr
 
 ## Good to know before you change something
 
-- The world is **Y up** inside the program. STL files are turned so that Z is up, because slicers want that.
+- The world is **Y up** inside the program and in `.pcad` files. Everything the user sees has **Z up**. `toUser()` and `fromUser()` turn a point from one to the other, and `shownFlipped()` says which numbers are shown with the other sign. STL, 3MF and STEP files have Z up.
 - Sizes are in millimetres.
 - What affects the part has to be saved in the `.pcad` file. The quick rebuild compares saved text to see what has changed.
 - Write in *UI pixels*: use `ui::screenW()`, not `GetScreenWidth()`. Otherwise it goes wrong when the UI is scaled.

@@ -716,6 +716,9 @@ Vector3 userAxis(int axis) {
     return {0, 1, 0};
 }
 
+Vector3 toUser(Vector3 w)   { return {w.x, flipped(w.z), w.y}; }
+Vector3 fromUser(Vector3 u) { return {u.x, u.z, flipped(u.y)}; }
+
 bool dimPoint(const Feature& sketch, int shapeId, int pt, Vector2& out) {
     if (shapeId == 0) { out = {0, 0}; return true; }
     for (const Shape& s : sketch.shapes)
@@ -858,6 +861,8 @@ std::string Document::newName(FeatureType t) const {
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
+    // (after a step was deleted the next number can belong to a later one)
+    while (std::any_of(features.begin(), features.end(), [&](const Feature& f) { return f.name == base + std::to_string(n); })) n++;
     return std::string(base) + std::to_string(n);
 }
 
@@ -897,18 +902,21 @@ int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, in
     return -1;
 }
 
+void attachPlane(const Document& doc, Feature& s) {
+    if (s.type != FeatureType::Sketch || s.attachFeature < 0 || s.planeTilt != 0) return;
+    const Feature* f = doc.find(s.attachFeature);
+    if (!f || f->type != FeatureType::Extrude || f->extent) return;  // (one without a fixed length: buildModel finds its end)
+    const Feature* base = doc.find(f->sketchId);
+    if (!base) return;
+    float lo, hi;
+    capRange(*f, lo, hi);
+    Vector3 point = Vector3Add(base->plane.origin, Vector3Scale(base->plane.n, s.attachCap ? hi : lo));
+    s.plane.origin = Vector3Scale(s.plane.n, Vector3DotProduct(point, s.plane.n) + s.planeOffset);
+}
+
 void updateAttachedPlanes(Document& doc) {
-    for (Feature& s : doc.features) {
-        if (s.type != FeatureType::Sketch || s.attachFeature < 0 || s.planeTilt != 0) continue;
-        const Feature* f = doc.find(s.attachFeature);
-        if (!f || f->type != FeatureType::Extrude || f->extent) continue;  // (one without a fixed length: buildModel finds its end)
-        const Feature* base = doc.find(f->sketchId);
-        if (!base) continue;
-        float lo, hi;
-        capRange(*f, lo, hi);
-        Vector3 point = Vector3Add(base->plane.origin, Vector3Scale(base->plane.n, s.attachCap ? hi : lo));
-        s.plane.origin = Vector3Scale(s.plane.n, Vector3DotProduct(point, s.plane.n) + s.planeOffset);
-    }
+    for (Feature& s : doc.features)
+        if (s.edges.empty() || s.edges[0].names.empty()) attachPlane(doc, s);
 }
 
 // Inside and not touching: every point of `inner` is inside `outer` and clear of its sides.
@@ -1210,9 +1218,7 @@ bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std
 // ---------------------------------------------------------------------------
 // Parameters and formulas
 // ---------------------------------------------------------------------------
-using NumberVisitor = std::function<void(const std::string& key, float& v)>;
-
-static void visitNumbers(Feature& f, const NumberVisitor& fn) {
+void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
@@ -1227,7 +1233,7 @@ static void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale);
 }
 
-static void visitNumbers(Shape& s, const NumberVisitor& fn) {
+void visitNumbers(Shape& s, const NumberVisitor& fn) {
     fn("x", s.pos.x); fn("y", s.pos.y); fn("x2", s.pos2.x); fn("y2", s.pos2.y);
     fn("w", s.w); fn("h", s.h); fn("starInner", s.starInner); fn("diameter", s.diameter); fn("radius", s.radius); fn("rotation", s.rotation);
     for (SketchConstraint& c : s.cons)
@@ -1325,6 +1331,82 @@ int ownSketch(const Document& doc, const Feature& f) {
     return sk->id;
 }
 
+int ownPlane(const Document& doc, int sketchId) {
+    const Feature* sk = doc.find(sketchId);
+    if (!sk || sk->planeName != kRoundPlane) return -1;
+    const Feature* plane = doc.find(sk->conId);
+    if (!plane || plane->type != FeatureType::Construct || plane->conKind != ConKind::TangentPlane || !plane->hidden) return -1;
+    for (const Feature& o : doc.features)
+        if (o.id != sketchId && o.id != plane->id && builtFrom(o, *plane)) return -1;
+    return plane->id;
+}
+
+void deleteStep(Document& doc, int id) {
+    const int idx = doc.indexOf(id);
+    if (idx < 0) return;
+    const bool isSketch = doc.features[idx].type == FeatureType::Sketch;
+    const int own = ownSketch(doc, doc.features[idx]), from = isSketch ? -1 : doc.features[idx].sketchId;
+    const int plane = ownPlane(doc, isSketch ? id : own);
+    doc.features.erase(doc.features.begin() + idx);
+    // the sketch it was made from shows again when nothing else uses it: otherwise there is nothing left to see
+    if (Feature* sk = doc.find(from); sk && from != own && std::none_of(doc.features.begin(), doc.features.end(), [&](const Feature& o) { return o.sketchId == from || o.sketchId2 == from; })) sk->hidden = false;
+    for (int gone : {own, plane})
+        if (int at = doc.indexOf(gone); gone >= 0 && at >= 0) doc.features.erase(doc.features.begin() + at);
+    if (!isSketch) return;
+    // Features built from this sketch can't exist without it.
+    for (size_t i = 0; i < doc.features.size();)
+        if (doc.features[i].sketchId == id || doc.features[i].sketchId2 == id) doc.features.erase(doc.features.begin() + i);
+        else {
+            auto& lm = doc.features[i].loftMore;  // a loft just loses that one shape
+            lm.erase(std::remove_if(lm.begin(), lm.end(), [id](const std::pair<int, int>& p) { return p.first == id; }), lm.end());
+            i++;
+        }
+}
+
+bool builtFrom(const Feature& late, const Feature& early) {
+    const int id = early.id;
+    auto named = [&](const std::vector<EdgeRef>& picks) {
+        for (const EdgeRef& e : picks)
+            for (const auto& [f1, f2] : e.names)
+                if (f1.feature == id || f2.feature == id || f1.source == id || f2.source == id) return true;
+        return false;
+    };
+    if (late.sketchId == id || late.sketchId2 == id || late.attachFeature == id || late.conId == id || late.conId2 == id) return true;
+    if (std::any_of(late.loftMore.begin(), late.loftMore.end(), [&](const std::pair<int, int>& p) { return p.first == id; })) return true;
+    if (std::any_of(late.conRefs.begin(), late.conRefs.end(), [&](const ConRef& r) { return (r.id == id && r.kind != ConRef::Origin && r.kind != ConRef::None); })) return true;
+    // (for these, sourceId is a step; for others it is a body)
+    if ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror || late.type == FeatureType::Flange || late.type == FeatureType::Bend) && late.sourceId == id) return true;
+    if (named(late.edges)) return true;
+    for (const auto& [shape, pick] : late.holeRound) if (named({pick})) return true;
+    for (const Shape& s : late.shapes) if (named(s.link)) return true;
+    return false;
+}
+
+std::string moveStep(Document& doc, int id, int to) {
+    const int from = doc.indexOf(id);
+    if (from < 0 || to < 0 || to >= (int)doc.features.size() || to == from) return "";
+    std::vector<Feature> list = doc.features;
+    const int own = ownSketch(doc, list[from]), ownAt = doc.indexOf(own);
+    const Feature step = list[from];
+    if (own >= 0 && ownAt >= 0 && ownAt < from) {  // goes along, right before it
+        const Feature sketch = list[ownAt];
+        list.erase(list.begin() + from);
+        list.erase(list.begin() + ownAt);
+        const int at = std::clamp(to > from ? to - 1 : to > ownAt ? to - 1 : to, 0, (int)list.size());
+        list.insert(list.begin() + at, step);
+        list.insert(list.begin() + at, sketch);
+    } else {
+        list.erase(list.begin() + from);
+        list.insert(list.begin() + to, step);
+    }
+    for (size_t late = 0; late < list.size(); late++)  // everything still comes after what it is made from
+        for (size_t k = late + 1; k < list.size(); k++)
+            if (builtFrom(list[late], list[k]) && doc.indexOf(list[k].id) < doc.indexOf(list[late].id))
+                return list[late].name + " is made from " + list[k].name + ", so it has to come after it";
+    doc.features = std::move(list);
+    return "";
+}
+
 std::string applyParameters(Document& doc) {
     std::string first;
     // Params can use params listed above them.
@@ -1394,6 +1476,56 @@ std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std:
     return nullptr;
 }
 
+bool shownFlipped(const Feature& f, const std::string& key) {
+    const bool placed = f.type == FeatureType::Move || f.type == FeatureType::Import;
+    if (key == "moveZ" || key == "turnZ") return placed;
+    if (key == "angle") return placed && f.moveAxis == 2;
+    return key == "distance" && f.type == FeatureType::Split && f.moveAxis == 2 && f.conId < 0;  // (from a plane: along its normal)
+}
+
+bool shownFlipped(const Document& doc, const float* p) {
+    if (!p) return false;
+    for (const Feature& f : doc.features) {
+        if (f.type != FeatureType::Move && f.type != FeatureType::Import && f.type != FeatureType::Split) continue;
+        if (p == &f.move.z) return shownFlipped(f, "moveZ");
+        if (p == &f.turn.z) return shownFlipped(f, "turnZ");
+        if (p == &f.angle) return shownFlipped(f, "angle");
+        if (p == &f.distance) return shownFlipped(f, "distance");
+    }
+    return false;
+}
+
+std::string flippedFormula(const std::string& e) {
+    if (e.empty()) return e;
+    if (isValidName(e)) return "-" + e;
+    if (e[0] == '-' && isValidName(e.substr(1))) return e.substr(1);
+    if (e.size() > 3 && e[0] == '-' && e[1] == '(' && e.back() == ')') {  // -( ... ), when those two belong together
+        int depth = 0;
+        size_t i = 1;
+        for (; i < e.size(); i++) {
+            depth += e[i] == '(' ? 1 : e[i] == ')' ? -1 : 0;
+            if (depth == 0) break;
+        }
+        if (i + 1 == e.size()) return e.substr(2, e.size() - 3);
+    }
+    return "-(" + e + ")";
+}
+
+void flipNumber(Feature& f, const std::string& key, float& value) {
+    value = flipped(value);
+    if (auto it = f.exprs.find(key); it != f.exprs.end()) it->second = flippedFormula(it->second);
+}
+
+void setUserAxis(Feature& f, int axis) {
+    const bool split = f.type == FeatureType::Split;
+    const char* key = split ? "distance" : "angle";
+    const bool was = shownFlipped(f, key);
+    f.moveAxis = swapUpAxis(axis);
+    if (shownFlipped(f, key) == was) return;
+    flipNumber(f, key, split ? f.distance : f.angle);
+    if (split) f.holeFlip = !f.holeFlip;  // the half on the plus side of the axis stays, whichever axis it is
+}
+
 // ---------------------------------------------------------------------------
 // Saving / loading (JSON)
 // ---------------------------------------------------------------------------
@@ -1412,6 +1544,7 @@ static json edgesToJson(const std::vector<EdgeRef>& edges) {
             json names = json::array();
             for (const auto& [p, q] : e.names) names.push_back({p.feature, p.source, p.role, q.feature, q.source, q.role});
             je.push_back({{"names", names}, {"rel", {vec3(e.relA), vec3(e.relB), vec3(e.relN1), vec3(e.relN2)}}});
+            if (e.alone) je.back()["alone"] = true;
         }
         es.push_back(je);
     }
@@ -1427,6 +1560,7 @@ static std::vector<EdgeRef> edgesFromJson(const json& es) {
                 e.names.push_back({{n.at(0).get<int>(), n.at(1).get<int>(), n.at(2).get<std::string>()}, {n.at(3).get<int>(), n.at(4).get<int>(), n.at(5).get<std::string>()}});
             const json& r = je[5].at("rel");
             e.relA = toVec3(r.at(0)); e.relB = toVec3(r.at(1)); e.relN1 = toVec3(r.at(2)); e.relN2 = toVec3(r.at(3));
+            e.alone = je[5].value("alone", false);
         }
         out.push_back(e);
     }

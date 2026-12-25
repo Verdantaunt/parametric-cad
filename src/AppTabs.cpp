@@ -86,6 +86,10 @@ void App::parkTab() {
     t.selectedFeature = m_selectedFeature;
     t.selectedBody = m_selectedBody;
     t.lastVariant = m_lastVariant;
+    if (!m_picks.empty()) m_selBodies.clear();
+    dropPicks();
+    m_overFace = m_overEdge = m_overSketch = m_overArea = -1;
+    m_pickMesh = nullptr;
     t.selBodies = m_selBodies;
     t.hiddenBodies = m_hiddenBodies;
     t.viewTarget = m_orbit.target();
@@ -117,7 +121,7 @@ void App::loadTab(int i) {
     enterDrawing(false);
     enterRender(false);
     for (PartMesh& p : m_parts)
-        if (p.loaded) UnloadModel(p.model);
+        dropPart(p);
 
     m_tab = i;
     DocTab& t = m_tabs[i];
@@ -144,7 +148,7 @@ void App::loadTab(int i) {
     m_rollback = t.rollback;
     m_builtUpTo = buildLimit();
     m_lostSeen.clear();
-    for (auto& [id, list] : m_build.lostEdges) m_lostSeen.insert(id);
+    m_lostSeen = failedSteps();
     m_stripHover = m_browserBody = -1;
     m_browserGroup.clear();
     m_partDrag = PartDrag{};
@@ -196,6 +200,7 @@ void App::loadTab(int i) {
     m_dwgCard = false;
     m_dwgMore = 0;
     dwgForgetThumbs();
+    m_dragStep = -1;
     m_dragging = m_dragMarker = m_arrowDrag = m_boxPending = m_boxSel = false;
     m_lastClickFeature = -1;
     m_bodyPanel = m_exportOpen = m_colorPicker = m_branchNaming = m_cmdOpen = false;
@@ -286,7 +291,7 @@ void App::dropTab(int id) {
     dropAutosave(m_tabs[i]);
     if (i != m_tab) {
         for (PartMesh& p : m_tabs[i].parts)
-            if (p.loaded) UnloadModel(p.model);
+            dropPart(p);
         m_tabs.erase(m_tabs.begin() + i);
         if (i < m_tab) m_tab--;
         return;

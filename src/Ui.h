@@ -70,7 +70,7 @@ inline Color text, subtle, faint;
 inline Color accent, hover;
 inline Color accentSoft;     // solid fill of a chosen or hovered row / dialog button ...
 inline Color onAccent;       // ... and the text on it
-inline Color error, ok, sketch, highlight;
+inline Color error, warning, ok, sketch, highlight;
 inline Color bgTop, bgBottom;
 inline Color dialog, dialogHeader, dialogTitle, field, fieldSelect, tooltip, strip, chip, overlay, shadow;
 inline Color gridMinor, gridMajor, part, partSketch, edge, openLine, dimension, constraint;
@@ -83,6 +83,10 @@ void box(Rectangle r, float radius, Color c);
 void boxLines(Rectangle r, float radius, float thick, Color c);
 // Thin flat edge round a field, check box or list (sunken fields get the lighter line).
 void bevel(Rectangle r, bool sunken);
+// The box of a choice that is on or off, and the cross that closes or removes something.
+void tickBox(Rectangle r, bool on, bool hover);
+void    slider(Rectangle track, float t, bool held, bool usable = true);  // t = 0..1; the caller handles the mouse
+void    cross(Rectangle r, float size, Color c);
 // Flat title bar with a caption.
 void titleBar(Rectangle r, const std::string& title);
 

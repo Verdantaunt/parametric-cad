@@ -635,6 +635,15 @@ void App::drawRuleOverlay(const Feature& sk) const {
         if (!find(r, e)) return;
         if (e.ref.kind == RefKind::Point || e.ref.kind == RefKind::Origin) DrawCircleV(scr(e.a), w + 2.5f, c);
         else if (e.ref.kind == RefKind::Circle) {
+            for (const Shape& s : sk.shapes)  // an arc: only what is drawn of it
+                if (s.id == e.ref.shape && s.type == ShapeType::Polyline && e.ref.index < (int)s.bulges.size() && e.ref.index < (int)s.pts.size()) {
+                    const Vector2 from = s.pts[e.ref.index], to = s.pts[(e.ref.index + 1) % s.pts.size()];
+                    Vector2 last = scr(from);
+                    Polygon2 arc = arcPoints(from, to, s.bulges[e.ref.index]);
+                    arc.push_back(to);
+                    for (Vector2 p : arc) { DrawLineEx(last, scr(p), w, c); last = scr(p); }
+                    return;
+                }
             Vector2 last{};
             for (int k = 0; k <= 64; k++) {
                 float t = k * 2 * PI / 64;
@@ -879,9 +888,9 @@ void App::rulePanel(Feature* sk) {
             std::string shortWords = words.size() > 46 ? words.substr(0, 44) + "..." : words;
             text(shortWords, m_panelX, m_panelY + 5, 12, col::text);
         }
-        if (button(xr, "x", false, true)) { deleteRule((int)i); return; }
+        if (closeButton(xr)) { deleteRule((int)i); return; }
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && GetMousePosition().x < xr.x - 100) m_selRule = (int)i;
-        m_panelY += 30;
+        m_panelY += kRowH;
     }
     if (sk->rules.size() > 40) panelText("(more constraints not shown)", col::subtle);
     m_panelY += 6;

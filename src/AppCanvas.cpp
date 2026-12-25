@@ -101,12 +101,13 @@ bool App::arrowBox(Rectangle& r) const {
 }
 
 void App::valueBox(Rectangle r, const std::string& value, const char* unit, bool focused, bool selected) const {
+    m_valueBoxes.push_back(r);
     DrawRectangleRec(r, col::field);
     DrawRectangleLinesEx(r, focused ? 2.0f : 1.0f, focused ? col::accent : col::border);
     float w = textWidth(value, 14), y = r.y + (r.height - 14) / 2 - 1;
     if (focused && selected) DrawRectangleRec({r.x + 6, r.y + 4, w + 4, r.height - 8}, col::fieldSelect);
     text(value, r.x + 8, y, 14, col::text);
-    if (focused && !selected && std::fmod(GetTime(), 1.0) < 0.5) DrawRectangleRec({r.x + 10 + w, r.y + 5, 1, r.height - 10}, col::text);
+    if (focused && !selected && std::fmod(GetTime(), 1.0) < 0.5) DrawRectangleRec({r.x + 10 + (m_focusField >= 0 ? caretX(value, 14) : w), r.y + 5, 1, r.height - 10}, col::text);
     text(unit, r.x + 14 + w, y, 14, col::subtle);
 }
 
@@ -247,7 +248,6 @@ void App::drawFeatureFaces() const {
     const Feature* f = m_doc.find(id);
     if (!f || f->type == FeatureType::Sketch || f->type == FeatureType::Construct) return;
     Vector4 pl = sectionPlane();
-    Vector3 eye = m_orbit.camera().position;
     Color c = Fade(Color{40, 120, 235, 255}, id == m_stripHover ? 0.62f : 0.45f);
     size_t drawn = 0;
     rlDrawRenderBatchActive();
@@ -259,7 +259,7 @@ void App::drawFeatureFaces() const {
             if (m_build.triFeature[k] != id) continue;
             const Triangle3& t = m_build.tris[k];
             Vector3 p[3] = {Vector3Transform(t.a, mm), Vector3Transform(t.b, mm), Vector3Transform(t.c, mm)};
-            for (Vector3& q : p) q = Vector3Lerp(q, eye, 0.0012f);  // a hair in front of the part, behind its edges
+            for (Vector3& q : p) q = m_orbit.nearer(q, 0.0012f);  // a hair in front of the part, behind its edges
             if (sectionOn()) {
                 bool cut = false;
                 for (Vector3 q : p) cut = cut || q.x * pl.x + q.y * pl.y + q.z * pl.z > pl.w;
@@ -350,6 +350,7 @@ std::string App::selectionInfo() const {
         return std::to_string(n) + (n == 1 ? " profile" : " profiles") + "  |  Area " + fmt(area) + " mm\xC2\xB2";
     }
     if (m_mode != Mode::Model) return "";
+    if (!m_picks.empty()) return picksInfo();
     if (!m_selBodies.empty()) {
         double volume = 0;
         for (const BodyStats& s : stats())
@@ -359,13 +360,23 @@ std::string App::selectionInfo() const {
         return what + "  |  Volume " + fmt((float)(volume / 1000)) + " cm\xC2\xB3";
     }
     const Feature* f = m_doc.find(m_selectedFeature);
+    if (const std::vector<int> areas = pickedAreas(); !areas.empty()) {
+        Feature all;
+        all.shapeId = areas[0];
+        all.moreShapes.assign(areas.begin() + 1, areas.end());
+        return std::to_string(areas.size()) + (areas.size() == 1 ? " profile" : " profiles") + "  |  Area " + fmt(featureArea(all, *f)) + " mm\xC2\xB2";
+    }
     return f ? f->name : "";
 }
 
 void App::drawSelectionInfo() const {
     std::string s = selectionInfo();
     if (s.empty()) return;
-    text(s, ui::screenW() - textWidth(s, 13) - 14, (float)ui::screenH() - kStatusH - 24, 13, col::text);
+    float y = (float)ui::screenH() - kStatusH - 24;
+    const bool under = panelVisible() && m_dialogRect.y + m_dialogRect.height > y;  // a tall dialog stands there: beside it
+    const float x = (under ? m_dialogRect.x : ui::screenW()) - textWidth(s, 13) - 14;
+    if (x < m_navRect.x + m_navRect.width + 8) y = m_navRect.y - 22;  // no room beside the view toolbar
+    text(s, x, y, 13, col::text);
 }
 
 // ---------------------------------------------------------------------------
@@ -378,13 +389,18 @@ void App::drawSketchMarks(const Feature& sk) const {
         float step = 1000;
         for (float s : {1.0f, 2.0f, 5.0f, 10.0f, 25.0f, 50.0f, 100.0f, 250.0f, 500.0f})
             if (s / pixelSize() > 55) { step = s; break; }
-        for (int i = -40; i <= 40; i++) {
-            float v = i * step;
-            if (!i || std::fabs(v) > 200) continue;  // as far as the grid goes
-            Vector2 x = at({v, 0}), y = at({0, v});
-            text(fmt(v), x.x + 3, x.y + 3, 11, {225, 130, 120, 255});
-            text(fmt(v), y.x + 4, y.y - 14, 11, theme.dark ? Color{140, 205, 130, 255} : Color{50, 130, 60, 255});
-        }
+        for (int axis = 0; axis < 2; axis++)
+            for (int side : {-1, 1}) {
+                Vector2 last = at({0, 0});
+                for (int i = 1; i * step <= 200; i++) {  // as far as the grid goes
+                    const float v = side * i * step;
+                    const Vector2 p = at(axis ? Vector2{0, v} : Vector2{v, 0});
+                    if (Vector2Distance(p, last) < 34) continue;  // far away the numbers would stand on each other
+                    last = p;
+                    if (axis) text(fmt(v), p.x + 4, p.y - 14, 11, theme.dark ? Color{140, 205, 130, 255} : Color{50, 130, 60, 255});
+                    else text(fmt(v), p.x + 3, p.y + 3, 11, theme.dark ? Color{235, 140, 130, 255} : Color{190, 70, 60, 255});
+                }
+            }
     }
     if (!m_showPoints) return;
     size_t drawn = 0;

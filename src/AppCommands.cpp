@@ -34,6 +34,7 @@ const char* ctxName(int ctx) {
 void App::recordCommand(int id, Icon ic, const char* label, const char* tip, const std::string& shortcut, const Avail& on, bool sketching) {
     int ctx = sketching ? kCtxSketch : m_drawingWs ? kCtxDrawing : m_designTab;
     auto it = m_cmdIndex.find(id);
+    if (sketching && m_cmdIndexing && it != m_cmdIndex.end() && it->second.ctx != kCtxSketch) return;  // it has its own button outside a sketch
     if (it != m_cmdIndex.end() && it->second.ctx != ctx && it->second.ctx == m_designTab) return;  // keep the first tab it was seen on
     CmdEntry& e = m_cmdIndex[id];
     e.id = id;
@@ -72,12 +73,32 @@ void App::indexCommands() {
         m_designTab = t;
         drawToolbar();
     }
+    // and the tools you get inside a sketch, as if one was open
+    const Mode mode = m_mode;
+    const int sketch = m_sketchId;
+    m_mode = Mode::Sketch;
+    m_sketchId = -1;
+    drawToolbar();
+    m_mode = mode;
+    m_sketchId = sketch;
     EndScissorMode();
     m_cmdIndexing = false;
     m_designTab = tab; m_menuPick = pick; m_menuOpen = menu; m_mouseUsed = used;
     m_tipId = tipId; m_tipTitle = tipTitle; m_tipBody = tipBody; m_tipRect = tipRect;
     m_menuItems = items;
     m_cmdIndexedAll = true;
+}
+
+// The tools that draw something: chosen outside a sketch, they start one.
+static SketchTool drawingTool(int id) {
+    static const std::map<int, SketchTool> tools = {
+        {20, SketchTool::Line}, {39, SketchTool::Spline}, {33, SketchTool::Arc}, {282, SketchTool::ArcCentre},
+        {21, SketchTool::Rect}, {81, SketchTool::RectCenter}, {280, SketchTool::Rect3},
+        {22, SketchTool::Circle}, {80, SketchTool::Circle3}, {281, SketchTool::Circle2}, {82, SketchTool::Ellipse},
+        {23, SketchTool::Slot}, {24, SketchTool::Polygon}, {90, SketchTool::Gear}, {31, SketchTool::Text},
+        {34, SketchTool::Project}, {284, SketchTool::Intersect}};
+    const auto it = tools.find(id);
+    return it == tools.end() ? SketchTool::Select : it->second;
 }
 
 std::vector<CmdEntry> App::commandMatches() const {
@@ -94,10 +115,17 @@ std::vector<CmdEntry> App::commandMatches() const {
     }
     bool sketching = m_mode == Mode::Sketch;
     std::vector<std::pair<int, CmdEntry>> scored;
-    for (const auto& [id, e] : m_cmdIndex) {
+    for (const auto& [id, known] : m_cmdIndex) {
+        CmdEntry e = known;
         if (e.ctx == kCtxDrawing && !m_drawingWs) continue;
-        if (e.ctx == kCtxSketch && !sketching) continue;
         if (m_drawingWs && e.ctx != kCtxDrawing) continue;
+        const bool startsSketch = e.ctx == kCtxSketch && !sketching;
+        if (startsSketch) {
+            if (id >= 25 && id <= 30) continue;  // Select, Delete, Extrude, Finish...: nothing to look for out here
+            const bool draws = drawingTool(id) != SketchTool::Select;
+            e.enabled = draws && (e.enabled || (id != 34 && id != 284));
+            if (!draws) e.why = "Open or start a sketch first (K).";
+        }
         std::string name = lower(e.label), tip = lower(e.tip);
         int score = 0;
         bool all = true;
@@ -110,7 +138,10 @@ std::vector<CmdEntry> App::commandMatches() const {
             else { all = false; break; }
         }
         if (!all) continue;
+        if (startsSketch) score -= 4;  // "Fillet" means the one for solids first
         if (e.ctx == (sketching ? kCtxSketch : m_designTab)) score += 3;  // tools you can see right now first
+        if (words.empty())  // nothing typed yet: what was used last comes first
+            if (auto it = std::find(m_lastTools.begin(), m_lastTools.end(), id); it != m_lastTools.end()) score += 100 - (int)(it - m_lastTools.begin());
         if (!e.enabled) score -= 5;
         scored.push_back({score, e});
     }
@@ -125,6 +156,12 @@ std::vector<CmdEntry> App::commandMatches() const {
 
 void App::runCommand(const CmdEntry& e) {
     openCommandSearch(false);
+    if (e.ctx == kCtxSketch && m_mode != Mode::Sketch) {
+        if (!e.enabled) { message(e.label + ": " + e.why); return; }
+        startSketch(drawingTool(e.id));
+        toolUsed(e.id);
+        return;
+    }
     if (e.ctx >= 0 && e.ctx < 6) {
         if (m_mode == Mode::Sketch) finishSketch();
         m_designTab = e.ctx;

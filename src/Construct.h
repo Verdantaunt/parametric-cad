@@ -23,6 +23,7 @@ struct ConGeom {
     bool        sized = false;
     Vector3     centre{0, 0, 0};
     float       halfU = 0, halfV = 0;  // Axis: halfU is half its length
+    Vector3     around{0, 0, 0};       // Tangent plane: the way the axis of its round face goes
     bool        twoWays = false;       // Midplane: there is another one (Feature::holeFlip)
 };
 
@@ -45,6 +46,8 @@ struct Round {
 using Tri = std::array<Vector3, 3>;
 // The triangles beside each triangle (-1 = none). Corners in the same place count as one.
 std::vector<std::array<int, 3>> neighbours(const std::vector<Tri>& tris);
+// Lies against a round face where it touches it at `n`, with x along its axis: the plane of a hole drilled straight in
+SketchPlane againstRound(Vector3 touch, Vector3 n, Vector3 axis);
 // The cylinder that triangle `seed` is on. False when it is on a flat face or something else.
 bool roundAt(const std::vector<Tri>& tris, const std::vector<std::array<int, 3>>& next, int seed, Round& out);
 

@@ -6,6 +6,7 @@
 #include "Geometry.h"
 #include "raylib.h"
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <memory>
@@ -115,6 +116,7 @@ struct EdgeRef {
     // the feature itself, to tell faces with the same name apart.
     std::vector<std::pair<FaceName, FaceName>> names{};
     Vector3 relA{}, relB{}, relN1{}, relN2{};
+    bool    alone = false;  // picked without the edges that it runs smoothly into
 };
 
 struct Shape {
@@ -180,6 +182,13 @@ void                 translateShape(Shape& s, Vector2 d);
 
 // World direction of user axis 0 = X, 1 = Y, 2 = Z (up). (The 3D world is Y-up internally.)
 Vector3 userAxis(int axis);
+// The design is kept and built with Y up, files too, but everything the user reads, types or drags has Z up like Fusion.
+// All turning between the two is here. A point or a direction of the world, as the user sees it, and back:
+Vector3 toUser(Vector3 world);
+Vector3 fromUser(Vector3 user);
+// Which world axis lies along user axis 0..2, and the other way round. (User Y runs against world Z.)
+inline int swapUpAxis(int axis) { return axis == 1 ? 2 : axis == 2 ? 1 : 0; }
+inline float flipped(float v) { return 0.0f - v; }  // (never -0)
 
 // One body of a component's file, and the body it became in this design.
 struct LinkPart {
@@ -310,7 +319,7 @@ struct Feature {
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
     // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z) through the origin, then turn
-    // it by `turn` (degrees about X, then Y, then Z) around the pivot, then shift it
+    // it by `turn` (degrees about the axes of the world: X, then Y, then Z) around the pivot, then shift it
     Vector3 move{0, 0, 0};
     Vector3 turn{0, 0, 0};
     int     pivotKind = 0;       // 0 the origin, 1 the middle of what is moved, 2 the point `pivot`
@@ -417,6 +426,7 @@ struct Feature {
     // Split: the plane it cuts along, `distance` from it. Revolve: the axis (with axis = 3). Pattern: the axis it goes
     // around or along, and conId2 for the second direction.
     int   conId = -1, conId2 = -1;
+    bool grip = false;       // sketch on a face that isn't exactly on it (rounding), so what is made from it has to start a hair behind (not saved)
     SketchPlane con, con2;  // where those are, while building (not saved)
 };
 // Features that change picked faces of a body: edges[...] holds a point and the normal of each of them. (Draft: the
@@ -710,7 +720,9 @@ struct Document {
 // Keep the list of components in step with the features: inserted designs are on it, deleted ones are not.
 void syncComponents(Document& doc);
 // Move sketches that sit on an extrude's end face to where that face is now.
+// (Those that know their face by name are moved while the part is built, see buildModel.)
 void updateAttachedPlanes(Document& doc);
+void attachPlane(const Document& doc, Feature& sketch);
 // If (point, normal) is an end face of an extrude, return that extrude's id (and which end).
 // owner: the feature known to have made that face (-1 = not known): only that one will do.
 int findCapFace(const Document& doc, Vector3 point, Vector3 normal, int& cap, int owner = -1);
@@ -739,12 +751,25 @@ std::string fromBase64(const std::string& text);
 // feature was changed into something else: then it is an ordinary extrude or revolve.
 Shape* primitiveShape(Document& doc, const Feature& f);
 void   sizeSphere(Shape& s, float diameter);   // the half circle a sphere is spun from; it stays on its lowest point
+// Every number of a feature or a shape that can be typed, with its name in `exprs`.
+using NumberVisitor = std::function<void(const std::string& key, float& v)>;
+void   visitNumbers(Feature& f, const NumberVisitor& fn);
+void   visitNumbers(Shape& s, const NumberVisitor& fn);
 void   sizeChanged(Shape& s, float w, float h, float diameter);  // these were its sizes: keep what `centred` says
 // A vector turned like a Move does it (degrees about X, then Y, then Z), and such angles turned `deg` more about a world axis
 Vector3 turnedBy(Vector3 v, Vector3 turn);
 Vector3 turnMore(Vector3 turn, int axis, float deg);
 // Which sketch goes with this feature when it is deleted: made for it, hidden, and nothing else uses it (-1 = none).
 int ownSketch(const Document& doc, const Feature& f);
+// A hole in a round face: its sketch lies on a hidden tangent plane that was made with it. That plane goes with the sketch (-1 = none).
+constexpr const char* kRoundPlane = "Round face";
+int ownPlane(const Document& doc, int sketchId);
+// Take a step out of the timeline, with what can't be without it: its own sketch, or what was made from a sketch.
+void deleteStep(Document& doc, int id);
+// Is the later step made from the earlier one (its sketch, a face or edge it makes, a plane, the step it copies)?
+bool builtFrom(const Feature& late, const Feature& early);
+// Put a step at another place in the timeline, with its own sketch. "" when done, otherwise why it can't go there.
+std::string moveStep(Document& doc, int id, int to);
 constexpr int kScrewCount = 11;
 extern const char* const kScrewNames[kScrewCount];
 void applyHolePreset(Feature& f, int screw, int kind);
@@ -771,6 +796,14 @@ int     currentVariant(const Document& doc);
 bool        evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error);
 // Find which formula slot a number field edits (owner's formula map + key), by the number's address.
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);
+// Numbers measured along world Z are shown as user Y, with the sign turned over (see toUser). Is this one of them?
+// `key` as in visitNumbers.
+bool        shownFlipped(const Feature& f, const std::string& key);
+bool        shownFlipped(const Document& doc, const float* p);
+std::string flippedFormula(const std::string& expr);  // "width / 2" <-> "-(width / 2)"
+void        flipNumber(Feature& f, const std::string& key, float& value);  // the number and its formula
+// Move, inserted design, Split: another user axis (0 X, 1 Y, 2 Z). The number shown stays the same.
+void        setUserAxis(Feature& f, int axis);
 
 std::string saveDocument(const Document& doc);
 bool        sameDocument(const Document& a, const Document& b);  // would they be saved as the same file?

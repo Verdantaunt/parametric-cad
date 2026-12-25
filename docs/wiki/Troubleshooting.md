@@ -34,9 +34,9 @@
 
 **The cut does nothing.** It goes the wrong way. Press *Flip direction*, or put a minus in front of the distance. Also check which body it cuts.
 
-**A fillet fails.** Try a smaller radius, or take fewer edges at a time.
+**A fillet fails or turns yellow.** Try a smaller radius, or take fewer edges at a time. The warning says how much room there is.
 
-**A red sign in the timeline.** Something the step was built on is gone. Point at it to read what, then right-click and pick again. See [The timeline](The-timeline.md).
+**A yellow or red step in the timeline.** Something the step was built on is gone. Yellow is still built, red is not. Point at it to read what, then right-click and pick again. See [The timeline](The-timeline.md).
 
 **A step was stopped after 30 seconds.** Right-click it and choose *Let it run to the end*. If it is a pattern or shell of a part with threads or lots of small detail, put those details after it instead.
 

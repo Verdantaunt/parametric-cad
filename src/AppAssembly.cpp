@@ -278,8 +278,7 @@ void App::drawDropGhost() {
     Vector3 at;
     if (!m_dragLive || m_home || m_dragModel.empty() || !dropSpot(at)) return;
     if (m_dropPath != m_dragModel) {
-        if (m_dropMesh.loaded) UnloadModel(m_dropMesh.model);
-        m_dropMesh = PartMesh{};
+        dropPart(m_dropMesh);
         m_dropPath = m_dragModel;
         ComponentData data;
         std::string err;
@@ -506,7 +505,8 @@ void App::drawPartDrag() const {
             if (d.value <= std::min(j->motionMin, j->motionMax) || d.value >= std::max(j->motionMin, j->motionMax)) s += "   the joint's limit";
         }
     } else {
-        s = "X " + fmt(d.by.x) + "   Y " + fmt(d.by.y) + "   Z " + fmt(d.by.z) + " mm";
+        const Vector3 by = toUser(d.by);
+        s = "X " + fmt(by.x) + "   Y " + fmt(by.y) + "   Z " + fmt(by.z) + " mm";
         if (d.flush) s += "   level with its neighbour";
     }
     std::string hit;
@@ -561,7 +561,8 @@ bool App::roundWall(Vector3& on) {
             } else if (std::fabs(turn) < 0.05f) ends.push_back({(int)k, shared[0], shared[1]});
         }
     }
-    if (!curved || ends.empty()) return false;
+    if (!curved) return false;
+    if (ends.empty()) return roundEnd(on);
     const Camera& cam = m_orbit.camera();
     const Vector2 mouse = GetMousePosition();
     float best = 1e30f;
@@ -574,6 +575,46 @@ bool App::roundWall(Vector3& on) {
     }
     m_hoverFace = at;
     return true;
+}
+
+// The same on any other round shape, a cone or a loft: the nearest round edge of the part with a flat face on it.
+bool App::roundEnd(Vector3& on) {
+    const auto& T = m_edgeBuild.tris;
+    const auto& E = m_edgeBuild.edges;
+    const Camera& cam = m_orbit.camera();
+    const Vector2 mouse = GetMousePosition();
+    const int body = bodyOfTri(m_edgeBuild, m_hoverFace);
+    std::vector<std::pair<float, int>> near;
+    for (size_t k = 0; k < E.size(); k++) {
+        if (m_edgeBuild.edgeBody[k] != body) continue;
+        const Vector3 mid = Vector3Lerp(E[k].first, E[k].second, 0.5f);
+        near.push_back({Vector2Distance(ui::toScreen(mid, cam), mouse), (int)k});
+    }
+    std::sort(near.begin(), near.end());
+    auto same = [](Vector3 a, Vector3 b) { return Vector3Distance(a, b) < 1e-3f; };
+    std::set<int> tried;
+    for (size_t i = 0, tries = 0; i < near.size() && tries < 8; i++) {
+        const int seg = near[i].second;
+        if (tried.count(seg)) continue;
+        tries++;
+        std::vector<std::pair<Vector3, Vector3>> pieces;
+        for (const EdgeRef& e : edgePick(seg)) {
+            pieces.push_back({e.a, e.b});
+            for (const auto& [d, k] : near) if (same(E[k].first, e.a) && same(E[k].second, e.b)) tried.insert(k);
+        }
+        con::Circle c;
+        if (!con::circleOf(pieces, E[seg], c)) continue;
+        for (size_t t = 0; t < T.size(); t++) {
+            if (std::fabs(Vector3DotProduct(T[t].normal, c.normal)) < 0.9999f) continue;
+            int on1 = 0, on2 = 0;
+            for (Vector3 v : {T[t].a, T[t].b, T[t].c}) { on1 += same(v, E[seg].first); on2 += same(v, E[seg].second); }
+            if (!on1 || !on2) continue;
+            m_hoverFace = (int)t;
+            on = Vector3Lerp(E[seg].first, E[seg].second, 0.5f);
+            return true;
+        }
+    }
+    return false;
 }
 
 void App::updateFacePoints() {
@@ -626,8 +667,21 @@ void App::updateFacePoints() {
         return;
     }
     m_facePointSel = nearest(false);
-    if (m_facePointSel >= 0 && Vector2Distance(ui::toScreen(m_facePointCentre, cam), mouse) < Vector2Distance(ui::toScreen(m_facePoints[m_facePointSel].at, cam), mouse))
-        m_facePointSel = -1;  // the middle of the face is nearer
+    if (m_facePointSel < 0) {  // on the edge of a hole or a round end: its middle. Or that is as good as in the middle of the face
+        const Vector3 n = T[m_hoverFace].normal;
+        const Ray ray = ui::toWorldRay(mouse, cam);
+        const float down = Vector3DotProduct(ray.direction, n);
+        const Vector3 at = std::fabs(down) < 1e-4f ? m_facePointCentre : Vector3Add(ray.position, Vector3Scale(ray.direction, Vector3DotProduct(Vector3Subtract(m_facePointCentre, ray.position), n) / down));
+        float best = 9 * pixelSize();
+        for (size_t k = 0; k < m_facePoints.size(); k++)
+            if (const float off = std::fabs(Vector3Distance(m_facePoints[k].at, at) - m_facePoints[k].radius); m_facePoints[k].kind == 1 && off < best) { best = off; m_facePointSel = (int)k; }
+        for (size_t k = 0; k < m_facePoints.size() && m_facePointSel < 0; k++)
+            if (m_facePoints[k].kind == 1 && Vector3Distance(m_facePoints[k].at, m_facePointCentre) < 0.02f * m_facePoints[k].radius) m_facePointSel = (int)k;
+        return;
+    }
+    // The middle of the face has to be clearly nearer: with a hole in about the same place, the hole is what is meant
+    if (m_facePointSel >= 0 && Vector2Distance(ui::toScreen(m_facePointCentre, cam), mouse) + 5 < Vector2Distance(ui::toScreen(m_facePoints[m_facePointSel].at, cam), mouse))
+        m_facePointSel = -1;
 }
 
 bool App::jointPick(EdgeRef& face, JointSnap& snap, int& body) const {

@@ -1202,7 +1202,7 @@ int checkStress() {
     ok = err.empty() && res.ok && pdf.compare(0, 5, "%PDF-") == 0 && xref != std::string::npos &&
          pdf.compare((size_t)std::atol(pdf.c_str() + xref + 10), 4, "xref") == 0 && pdf.find("Force 1: 25 N, down, 1 face") != std::string::npos &&
          pdf.find("Bj\xF8rn \\(1\\)") != std::string::npos && pdf.find("The weakest spots") != std::string::npos &&
-         pdf.find("Force 2: 5 N, along \\(1, -2, 0\\)") != std::string::npos && pdf.find("Page 2 of") != std::string::npos;
+         pdf.find("Force 2: 5 N, along \\(1, 0, -2\\)") != std::string::npos && pdf.find("Page 2 of") != std::string::npos;
     std::snprintf(buf, sizeof buf, "%zu bytes, safety factor %.1f %s%s", pdf.size(), res.safety, err.c_str(), res.error.c_str());
     report(ok, "stress-report", buf);
     return fails;
@@ -2218,6 +2218,14 @@ int checkDrawing() {
          pdfText.find("/Helvetica") != std::string::npos, "PDF looks like a PDF");
     want(readFile(dxf, dxfText) && dxfText.find("HIDDEN") != std::string::npos && dxfText.find("%%c16") != std::string::npos &&
          dxfText.find("EOF") != std::string::npos, "DXF has hidden layer and diameters");
+    // round edges are real circles, at the right size: a hole must not come out as a hundred short lines
+    int rings = 0;
+    for (size_t at = 0; (at = dxfText.find("\nCIRCLE\n8\nVISIBLE\n", at)) != std::string::npos; at++) {
+        const size_t size = dxfText.find("\n40\n", at);
+        const float d = 2 * (float)std::atof(dxfText.c_str() + size + 4) / scene.l.viewScale(dwg::Top);
+        rings += std::fabs(d - 6) < 0.01f || std::fabs(d - 16) < 0.01f;
+    }
+    want(rings >= 2, "DXF has the holes as circles: " + std::to_string(rings));
     bool ok = bad.empty();
     std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", "drawing", ok ? "views, hidden lines, holes, layout, PDF, DXF" : bad[0].c_str());
     return ok ? 0 : 1;
@@ -3581,11 +3589,22 @@ int runCheck(int argc, char** argv) {
     }
     if (!check) return -1;
     attachParentConsole();
+    if ((only == "edits" || only == "time") && !files.empty()) {  // every change there is to these designs (demo12 = a built-in one)
+        int failed = 0;
+        for (const std::string& f : files) {
+            std::string text, err;
+            Document d;
+            if (f.rfind("demo", 0) == 0) d = makeDemo(std::atoi(f.c_str() + 4));
+            else if (!readFile(f, text) || !loadDocument(text, d, err)) { std::printf("could not open %s: %s\n", f.c_str(), err.c_str()); failed++; continue; }
+            failed += (only == "time" ? timeEdits : checkEditsOf)(f.substr(f.find_last_of("/\\") + 1), d);
+        }
+        return failed ? 1 : 0;
+    }
     if (!only.empty()) {  // one group of checks, while working on what it is about
-        const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"faces", checkFaces}, {"construct", checkConstruct}, {"tools", checkTools},
+        const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"construct", checkConstruct}, {"tools", checkTools},
                                                          {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, faces, construct, tools, assembly, studies or speed\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, construct, tools, assembly, studies or speed\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3666,6 +3685,7 @@ int runCheck(int argc, char** argv) {
     failures += checkOwnFiles();
     failures += checkJointFollows();
     failures += checkFaceRefs();
+    failures += checkEdits();
     failures += checkFaces();
     failures += checkStress();
     failures += checkSketchFollows();

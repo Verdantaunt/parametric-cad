@@ -60,7 +60,7 @@ A very small place gives very high stress right under it. Make it about as wide 
 
 A print comes apart between the layers before the plastic itself breaks. It isn't solid either. So the study asks:
 
-- **Layers along X, Y or Z.** Y is up in the design. *Ignore* treats the part as one solid block.
+- **Layers along X, Y or Z.** Z is up. *Ignore* treats the part as one solid block.
 - **Infill** in %, the same number as in your slicer.
 - **Wall** thickness. Three walls with a 0.4 mm nozzle is about 1.2 mm.
 

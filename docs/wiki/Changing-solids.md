@@ -65,7 +65,7 @@ The plate is a new body to begin with. Choose **Join** or **Cut** under **Operat
 
 ![The move tool](images/move.png)
 
-Arrows shift, squares slide in a plane and rings turn. Click more bodies to take them along.
+Arrows shift, squares slide in a plane and rings turn. X is red, Y is green, and Z is blue and points up. Click more bodies to take them along.
 
 - **Point to point** takes a corner to another corner.
 - **Create copy** leaves the original where it is.
@@ -75,4 +75,4 @@ A part in an assembly can also be [dragged straight in the view](Bodies-and-comp
 
 ## Edges and faces that disappear
 
-Picked faces and edges are found again when you change an earlier step. When one is really gone, the step gets a red warning sign in the timeline and says why. Right-click it and choose **Pick its edges again** or **Pick its face again**. The rest of the part is still built.
+Picked faces and edges are found again when you change an earlier step. When one is really gone, the step turns yellow or red in the timeline and says why. Yellow means that it is still built, with what it had left. Right-click it and choose **Pick its edges again** or **Pick its face again**. The rest of the part is still built.

@@ -329,6 +329,15 @@ static Vector3 tangentZero(Vector3 dir) {
     return Vector3Normalize(z);
 }
 
+SketchPlane againstRound(Vector3 touch, Vector3 n, Vector3 axis) {
+    SketchPlane p;
+    p.origin = touch;
+    p.n = Vector3Normalize(n);
+    p.u = Vector3Normalize(Vector3Subtract(axis, Vector3Scale(p.n, Vector3DotProduct(axis, p.n))));
+    p.v = Vector3CrossProduct(p.n, p.u);
+    return p;
+}
+
 float tangentAngle(const Round& r, Vector3 point) {
     Vector3 d = Vector3Subtract(point, r.centre), z = tangentZero(r.dir), side = Vector3CrossProduct(r.dir, z);
     return std::atan2(Vector3DotProduct(d, side), Vector3DotProduct(d, z)) * RAD2DEG;
@@ -515,6 +524,7 @@ bool resolve(const Document& doc, const Feature& f, const std::map<int, ConGeom>
         Vector3 n = Vector3Normalize(Vector3RotateByAxisAngle(tangentZero(w.round.dir), w.round.dir, f.angle * DEG2RAD));
         Vector3 touch = Vector3Add(w.round.centre, Vector3Scale(n, w.round.radius));
         plane(touch, n);
+        out.around = steady(w.round.dir);
         bool along = std::fabs(Vector3DotProduct(out.plane.u, w.round.dir)) > 0.7f;
         size(touch, along ? w.round.half : w.round.radius, along ? w.round.radius : w.round.half);
         break;

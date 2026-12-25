@@ -24,9 +24,13 @@ struct BuildResult {
     std::vector<Vector3>                      vertices; // corner points (for measuring/snapping)
     std::vector<int>                          vertexBody; // the body each of them belongs to
     std::vector<std::string>                  errors;   // one per feature, "" when fine
+    std::map<int, std::string>                warned;   // feature id -> its text in `errors` when that is only a warning: the step was built, with what it had left
+    // Is what `errors` says about feature i (with this id) only a warning?
+    bool warning(size_t i, int id) const { auto w = warned.find(id); return w != warned.end() && i < errors.size() && errors[i] == w->second; }
     std::vector<int>                          bodyIds;  // the bodies that have material, in number order
     std::vector<std::pair<size_t, size_t>>    bodyTris; // each body's range in tris [first, end)
     std::map<int, SketchPlane>                 sketchPlanes; // sketches on faces that moved with their face
+    std::set<int>                              grip;         // sketches that aren't exactly on their face (Feature::grip)
     std::map<int, std::pair<Vector3, Vector3>> jointFaces; // joint id -> where its two face centres are now
     struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
     std::map<int, Matrix>                      jointCarried; // joints whose bodies were moved on afterwards, both together: by how much
@@ -58,6 +62,7 @@ struct BuildResult {
 // feature that is different (Modeler.cpp). Give the same one to every build of a design being edited.
 struct BuildMemory;
 std::shared_ptr<BuildMemory> makeBuildMemory();
+std::shared_ptr<BuildMemory> copyBuildMemory(const BuildMemory& m);
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
 
 // Square millimetres of the areas a feature uses. What two areas share counts once.
@@ -128,6 +133,12 @@ std::vector<Gap> findGaps(const BuildResult& r, double searchLength = 5.0);
 // The outline where a plane cuts all bodies, in that plane's 2D coordinates.
 // axis 0/1/2 = X/Y/Z (plane at `offset` along it, seen like the Right / Top / Front origin plane).
 std::vector<Polygon2> sectionLoops(const BuildResult& r, int axis, float offset);
+// The cut face of one body where the plane dot(n, p) = at goes through it, and the lines round it.
+struct CutFace {
+    std::vector<Vector3>                     tris;  // three corners each, both ways round
+    std::vector<std::pair<Vector3, Vector3>> lines;
+};
+CutFace cutFace(const BuildResult& r, int body, Vector3 n, float at);
 // The part cut by any plane through `point`, for section drawings: what lies on the far side along `dir`, closed
 // where it was cut, and the cut faces themselves in (u, v) coordinates. u, v, dir are unit vectors with
 // dir = v x u (dir points away from the viewer). Bodies in `skip` are left out.

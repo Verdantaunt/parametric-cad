@@ -264,6 +264,16 @@ void checkDelete() {
         expect("delete-fillet-loop", m, 12000);
     }
     {
+        Maker m;  // a flat face that runs smoothly into a rounding can't go on its own: it says so, and the part stays as it is
+        m.box(40, 30, 10);
+        m.extrude(m.sketch(10, {{-15, 0, 10, 30}}), 20);
+        m.fillet(4, [](Vector3 p) { return is(p.x, -10) && is(p.y, 10); });
+        const double was = volume(m.build());
+        m.onFaces(FeatureType::DeleteFace, {m.face({5, 10, 0}, kUp)});
+        const BuildResult r = m.build();
+        report(!r.errors.back().empty() && std::fabs(volume(r) - was) < was * 1e-6, "delete-beside-fillet", r.errors.back());
+    }
+    {
         Maker m;  // the rounding in the inside corner of an L
         m.box(40, 30, 10);
         m.extrude(m.sketch(10, {{-15, 0, 10, 30}}), 20);
@@ -352,6 +362,20 @@ void checkDraft() {
         expect("draft-both-ways", m, 12000 - 10 * 30 * 5);
         const BuildResult r = m.build();
         report(std::fabs(r.boundsMax.x - (20 + 5 * t)) < 1e-3, "draft-hinge", std::to_string(r.boundsMax.x) + " mm at the widest");
+    }
+    {
+        // the top stays, so its edges do too when the draft goes: the fillet there must see the sides standing straight again
+        auto rounded = [](bool draft) {
+            Maker m;
+            m.box(40, 30, 10);
+            if (draft) m.onFaces(FeatureType::Draft, {m.face({0, 10, 0}, kUp), m.face({20, 5, 0}, kX), m.face({-20, 5, 0}, {-1, 0, 0}), m.face({0, 5, 15}, {0, 0, 1}), m.face({0, 5, -15}, {0, 0, -1})}, 4);
+            m.fillet(3, [](Vector3 p) { return is(p.y, 10); });
+            m.build();
+            return m;
+        };
+        Maker m = rounded(true), straight = rounded(false);
+        for (Feature& f : m.doc.features) if (f.type == FeatureType::Draft) f.suppressed = true;
+        expect("draft-gone-under-fillet", m, volume(straight.build()), 1e-6);
     }
     {
         Maker m;
@@ -605,6 +629,63 @@ void checkByHand() {
     }
 }
 
+// A plate with four copied holes under another plate: every hole keeps its centre mark, small dashed circles stay round, and
+// one line is drawn once. A cut face knows its body, and copies that miss the part say so.
+void checkViews() {
+    Maker m;
+    m.box(90, 90, 4);
+    const int hole = m.extrude(m.sketch(0, {{-29, -29, 4.5f, 0}}), 4, true);
+    Feature f;
+    f.sourceId = hole; f.count = 2; f.spacing = 58; f.direction = 0; f.count2 = 2; f.spacing2 = 58; f.direction2 = 1;
+    const int copies = m.add(f, FeatureType::Pattern);
+    m.extrude(m.sketch(20, {{0, 0, 90, 90}}), 5, false, 2);
+    BuildResult r = m.build();
+    dwg::Model view;
+    dwg::buildViews(view, r, {}, false);
+    int marks = 0;
+    for (const dwg::Circle& c : view.views[dwg::Top].circles) marks += c.hidden && std::fabs(c.r - 2.25f) < 0.02f;
+    int n = 0;
+    std::vector<Vector2> ring;
+    for (int i = 0; i <= 64; i++) ring.push_back({1.1f * std::cos(i * PI / 32), 1.1f * std::sin(i * PI / 32)});
+    ring.back() = ring.front();
+    Vector2 end{1e9f, 0};
+    dwg::dashes(ring, 1, [&](Vector2 a, Vector2 b) { n += Vector2Distance(end, a) > 1e-4f; end = b; });
+    report(marks == 4 && n >= 5 && n <= 7, "drawing-hidden-holes", std::to_string(marks) + " of 4 holes, " + std::to_string(n) + " dashes round a small one");
+
+    double cut[2] = {0, 0};
+    for (int b = 0; b < 2; b++) {
+        const std::vector<Vector3> t = cutFace(r, b + 1, {1, 0, 0}, 0).tris;
+        for (size_t k = 0; k + 2 < t.size(); k += 3)  // every triangle is there from both sides
+            cut[b] += Vector3Length(Vector3CrossProduct(Vector3Subtract(t[k + 1], t[k]), Vector3Subtract(t[k + 2], t[k]))) / 4;
+    }
+    report(std::fabs(cut[0] - 360) < 0.1 && std::fabs(cut[1] - 450) < 0.1, "section-cut-faces", std::to_string(cut[0]) + " and " + std::to_string(cut[1]) + " mm2 (want 360 and 450)");
+
+    const bool quiet = !r.warned.count(copies);
+    m.at(copies).spacing = m.at(copies).spacing2 = -58;
+    r = m.build();
+    report(quiet && r.warned.count(copies), "pattern-misses", quiet ? "copies outside the part are told" : "a warning for copies that land");
+}
+
+// Deleting the cone of a countersunk hole leaves a plain hole, with nothing inside the plate where the cone was
+void checkCone() {
+    Maker m;
+    m.box(90, 90, 8);
+    Feature f;
+    f.sketchId = m.sketch(8, {{0, 0, 36, 0}}); f.shapeId = 1; f.holeType = 2; f.holeD2 = 46; f.body = 1;
+    const int hole = m.add(f, FeatureType::Hole);
+    const float c = std::sqrt(0.5f);
+    m.onFaces(FeatureType::DeleteFace, {m.face({20.5f, 5.5f, 0}, {-c, c, 0})});
+    BuildResult r = m.build();
+    int stray = 0;  // lines anywhere but at the two rims and round the plate
+    for (const auto& [a, b] : r.edges)
+        for (Vector3 p : {a, b}) stray += std::hypot(p.x, p.z) < 40 && (std::fabs(std::hypot(p.x, p.z) - 18) > 0.05f || (p.y > 0.01f && p.y < 7.99f));
+    const double want = 90 * 90 * 8 - 32 * 18 * 18 * std::sin(2 * PI / 64) * 8, got = volume(r);
+    report(r.errors.back().empty() && stray == 0 && std::fabs(got - want) < 2, "delete-cone", std::to_string(stray) + " stray lines, " + std::to_string(got) + " mm3 (want " + std::to_string(want) + ")");
+    m.at(hole).holeD2 = 30;
+    r = m.build();
+    report(r.warned.count(hole), "countersink-too-small", "told that it does nothing");
+}
+
 // Which faces a tangent chain takes: the walls and the roundings between them, not the top.
 void checkChain() {
     Maker m;
@@ -624,6 +705,104 @@ void checkChain() {
     report(sharp == "7 faces, beside: " && rounded == "11 faces, beside: 22222222", "tangent-chain", sharp + "; " + rounded);
 }
 
+// Shell with open faces: on a part that narrows towards the opening, with two of them side by side, and beside a tower.
+void checkShell() {
+    auto opened = [](Maker& m, std::vector<EdgeRef> faces, float wall) {
+        Feature f;
+        f.wall = wall; f.edges = std::move(faces);
+        m.add(f, FeatureType::BodyShell);
+    };
+    {
+        Maker m;  // 60 x 60 at the bottom, narrowing to a point 150 higher, cut off at 50 like a duct
+        const float lean = std::atan(30.0f / 150) * RAD2DEG;
+        m.at(m.box(60, 60, 50)).taper = lean;
+        auto block = [](double low, double high, double in) {  // of that pyramid, with its sides moved in
+            auto part = [&](double y) { const double w = 60 - 2 * in - y * 0.4; return -w * w * w / 1.2; };
+            return part(high) - part(low);
+        };
+        const double outside = block(0, 50, 0), in = 2 / std::cos(lean * DEG2RAD);
+        Maker both = m;
+        both.memory = makeBuildMemory();
+        opened(m, {m.face({0, 50, 0}, kUp)}, 2);
+        expect("shell-narrow", m, outside - block(2, 50, in), 2e-3);
+        opened(both, {both.face({0, 50, 0}, kUp), both.face({0, 0, 0}, kDown)}, 2);
+        expect("shell-duct", both, outside - block(0, 50, in), 2e-3);
+    }
+    {
+        Maker m;  // top and front open: nothing may be left standing where the two meet
+        m.box(40, 30, 20);
+        opened(m, {m.face({0, 20, 0}, kUp), m.face({0, 10, 15}, {0, 0, 1})}, 2);
+        expect("shell-corner", m, 40 * 30 * 20 - 36 * 28 * 18);
+    }
+    {
+        Maker m;  // a low half that is open, beside a tower that keeps all its walls
+        m.box(40, 30, 10);
+        m.extrude(m.sketch(0, {{10, 0, 20, 30}}), 30);
+        opened(m, {m.face({-10, 10, 0}, kUp)}, 2);
+        const double round = 4 - PI;  // (the hollow turns the corner under the foot of the tower)
+        expect("shell-ledge", m, (40 * 10 + 20 * 20) * 30 - 26 * (36 * 6 + 16 * 20 + round + 18 * 2), 2e-3);
+    }
+}
+
+// Round faces that meet: a peg out of the side of a drum, rounded where it leaves it, and a hole into the side of the drum.
+void checkRound() {
+    auto drum = [](float d) {
+        Maker m;
+        m.extrude(m.sketch(0, {{0, 0, d, 0}}), 60);
+        return m;
+    };
+    {
+        Maker m = drum(50);
+        const SketchPlane right{{0, 0, 0}, {0, 0, -1}, {0, 1, 0}, {1, 0, 0}};
+        m.extrude(m.sketch(0, {{0, 30, 12, 0}}, right), 45);
+        const double sharp = volume(m.build());
+        const int f = m.fillet(3, [](Vector3 v) { return v.x > 20 && v.x < 30 && v.y > 20 && v.y < 40; });
+        // The bit between the rounding and the two faces, taken round the peg: the drum falls away from it at the sides, so there is less there
+        double want = 0;
+        for (int k = 0; k < 90; k++) {
+            const double between = PI / 2 + std::asin(6 * std::sin((k + 0.5) * PI / 180) / 25);
+            want += 2 * PI * 6.6 / 90 * 9 * (1 / std::tan(between / 2) - (PI - between) / 2);
+        }
+        const BuildResult r = m.build();
+        const double got = volume(r) - sharp;
+        int stray = 0;
+        for (auto [a, b] : r.edges) if (a.x > 20 && a.x < 40 && a.y > 15 && a.y < 45) stray++;
+        report(r.errors[m.doc.indexOf(f)].empty() && std::fabs(got - want) < 0.12 * want && stray == 0 && openEdges(m.doc) == 0, "fillet-round-faces",
+               std::to_string(got) + " mm3 more (about " + std::to_string(want) + "), " + std::to_string(stray) + " stray lines " + r.errors[m.doc.indexOf(f)]);
+    }
+    {
+        Maker m = drum(50);  // the hole lies on a hidden plane of its own, turned 90 degrees
+        Feature lean;
+        lean.conKind = ConKind::TangentPlane; lean.hidden = true; lean.angle = 90;
+        ConRef ref;
+        ref.kind = ConRef::Round; ref.body = 1;
+        lean.conRefs = {ref};
+        const EdgeRef side = m.face({25, 30, 0}, kX);
+        lean.edges = {side};
+        const int plane = m.add(lean, FeatureType::Construct);
+        const int sk = m.sketch(0, {{0, 0, 6, 0}});
+        m.at(sk).planeName = kRoundPlane; m.at(sk).conId = plane;
+        Feature hole;
+        hole.sketchId = sk; hole.shapeId = 1; hole.cut = true; hole.holeDia = 6; hole.distance = 10; hole.holePlaced = true; hole.body = 1;
+        hole.holeThrough = false;
+        const int id = m.add(hole, FeatureType::Hole);
+        auto depth = [&](float radius) {  // what the hole took, and how far out its plane lies
+            m.at(id).suppressed = true;
+            const double full = volume(m.build());
+            m.at(id).suppressed = false;
+            const BuildResult r = m.build();
+            const double took = full - volume(r);
+            const SketchPlane& p = m.at(sk).plane;
+            return r.errors[m.doc.indexOf(id)].empty() && took > 265 && took < 284 && std::fabs(std::hypot(p.origin.x, p.origin.z) - radius) < 0.05f;
+        };
+        const bool first = depth(25);
+        m.doc.features[0].shapes[0].diameter = 70;
+        const bool wider = depth(35);
+        deleteStep(m.doc, id);
+        report(first && wider && !m.doc.find(sk) && !m.doc.find(plane), "hole-in-round-face", std::string(first ? "" : "wrong place ") + (wider ? "" : "doesn't follow ") + (m.doc.find(sk) || m.doc.find(plane) ? "left something behind" : ""));
+    }
+}
+
 }  // namespace
 
 int checkFaces() {
@@ -636,5 +815,9 @@ int checkFaces() {
     checkExtent();
     checkByHand();
     checkChain();
+    checkViews();
+    checkCone();
+    checkShell();
+    checkRound();
     return s_failures;
 }

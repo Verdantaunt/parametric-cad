@@ -32,13 +32,18 @@ bool App::pickingEnd() const {
 void App::startFaceTool(FeatureType type, const EdgeRef* face) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first"); return; }
+    std::vector<EdgeRef> given;  // picked before the tool was started
+    int on = -1;
+    if (face) given = {*face};
+    else if (type != FeatureType::Draft)  // (that one asks for the face that stays first)
+        for (const PartPick& p : takePicks(false, true)) { given.push_back(faceRef(p)); on = p.body; }
     enterModel();
     beginChange();
     Feature f;
     f.id   = m_doc.nextId++;
     f.type = type;
     f.name = m_doc.newName(f.type);
-    f.body = workBody();
+    f.body = on >= 0 ? on : workBody();
     if (type == FeatureType::PressPull) f.distance = 5;
     if (type == FeatureType::Draft) f.angle = 3;
     if (type == FeatureType::Thicken) {
@@ -55,15 +60,23 @@ void App::startFaceTool(FeatureType type, const EdgeRef* face) {
     m_fieldUndoTaken  = true;
     m_pickOneFace     = false;
     m_faceChain       = type == FeatureType::Draft || type == FeatureType::Thicken;
-    if (face) {  // it was started from a face
-        const int tri = faceTri(*face, -1);
-        if (tri >= 0) { m_hoverFace = tri; faceClick(); }
+    const bool chain = m_faceChain;
+    if (given.size() > 1) m_faceChain = false;  // these ones and no others
+    for (const EdgeRef& e : given) {
+        const int tri = faceTri(e, on);
+        const Feature* now = m_doc.find(f.id);
+        const bool has = std::any_of(now->edges.begin(), now->edges.end(), [&](const EdgeRef& o) { return tri >= 0 && wholeFace(faceTri(o, on)) == wholeFace(tri); });
+        if (tri >= 0 && !has) { m_hoverFace = tri; faceClick(); }
     }
+    m_faceChain = chain;
     rebuild();
     if (Feature* made = m_doc.find(f.id)) focusMainField(*made);
 }
 
-void App::startPressPull() { startFaceTool(FeatureType::PressPull); }
+void App::startPressPull() {
+    if (takePicks(false, true).empty() && !takePicks(true, false).empty()) { startEdgeFillet(false); return; }  // on an edge it rounds, like in Fusion
+    startFaceTool(FeatureType::PressPull);
+}
 
 // ---------------------------------------------------------------------------
 // Which triangles are picked
@@ -292,7 +305,7 @@ bool App::drawFaceDialog(Feature* f) {
     panelText(hint, col::subtle);
     panelLostPicks(*f);
     const int idx = m_doc.indexOf(f->id);
-    if (n && idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !m_build.lostEdges.count(f->id)) panelText(m_build.errors[idx].c_str(), col::error);
+    if (n && idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !m_build.lostEdges.count(f->id)) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     m_panelY += 8;
     if (panelButton("OK", cantFinish())) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }

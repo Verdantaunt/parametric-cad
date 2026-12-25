@@ -13,12 +13,23 @@
 #include <manifold/manifold.h>
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace refs {
+
+// A face that a step put in the place of another one: the top after a Press pull is still the top, and a side that was given
+// a draft is still that side. It keeps the name, so what was made on it before or after follows it.
+struct Stand {
+    FaceName       name;
+    manifold::vec3 normal{0, 0, 0};
+    double         offset = 0;       // of its plane, along the normal
+    double         lean = 0;         // more than 0: the face leans up to this many degrees from `normal`, and `offset` says nothing
+};
 
 // One feature's solid (or one copy of it) inside a body.
 struct Piece {
@@ -29,6 +40,7 @@ struct Piece {
     manifold::mat3x4 back;        // from now to where the feature made it (undoes later moves)
     manifold::mat3x4 toSource;    // from there to where the source feature made the first one
     manifold::vec3   lo, hi;      // the feature's solid: positions are remembered relative to this box
+    std::vector<Stand> stands;    // as the feature made it
 };
 
 struct FaceHit {
@@ -63,7 +75,7 @@ public:
     State state() const { return {m_bodies, m_first}; }
     void  restore(const State& s);
     // Keep these in step with the bodies while the model is built: call one of them after every change to a body.
-    void add(int body, int feature, const manifold::Manifold& solid);
+    void add(int body, int feature, const manifold::Manifold& solid, const std::vector<Stand>& stands = {});
     void move(int body, const manifold::mat3x4& m);
     void copyTo(int from, int to, const manifold::mat3x4& m);  // `to` also gets the pieces of `from`, moved by m
     void drop(int body);
@@ -89,6 +101,13 @@ public:
     // rounding, is one face here, where findFace only knows its flat pieces.
     std::vector<int> wholeFaces(int body, const manifold::Manifold& solid) const;
 
+    // The same, but nothing is kept for later: for several bodies at the same time.
+    std::vector<int> facesApart(int body, const manifold::Manifold& solid) const;
+
+    // How big a rounding (or bevel) these edges have room for: past the far side of a flat face beside one of them, or into the
+    // rounding of the edge across from it, it would eat up what isn't there. A big number when nothing is in the way.
+    float roomFor(const std::vector<EdgeRef>& edges, bool bevel, int body, const manifold::Manifold& solid) const;
+
     // Why a pick can't be found: "Extrude2 is switched off", "it was made by a feature that is deleted"...
     std::string reason(const EdgeRef& pick) const;
 
@@ -96,13 +115,33 @@ private:
     friend class Surface;
     Surface&     surface(int body, const manifold::Manifold& solid) const;  // kept until the body changes
     const Piece* piece(int body, uint32_t mark, const manifold::mat3x4& pose) const;
+    const Piece* pieceOf(int body, const FaceName& name) const;  // the piece that a face with this name is on
     std::string  role(const Piece& p, manifold::vec3 at, manifold::vec3 normal) const;
+    std::string  sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) const;
 
     const Document&                   m_doc;
     std::map<int, std::vector<Piece>> m_bodies;
     mutable std::map<int, std::unique_ptr<Surface>> m_surfaces;
     std::map<uint32_t, First>         m_first;  // where each original was first used
+    mutable std::map<int, std::shared_ptr<const struct Outline>> m_outlines;  // by sketch
+    mutable std::mutex m_outlinesLock;
 };
+
+// Every side of every triangle: its two corners, the lowest first, and 3 * triangle + side. In order of those corners, so
+// that the triangles that share an edge are next to each other.
+struct EdgeUse { uint32_t low, high, side; };
+std::vector<EdgeUse> edgeUses(const std::vector<uint32_t>& triVerts, size_t corners);
+// The triangle across each side (-1 = none)
+std::vector<std::array<int, 3>> besides(const std::vector<EdgeUse>& uses, size_t triangles);
+
+// Which triangle speaks for each one when it comes to which way the part faces there. A sliver's own normal is mostly rounding
+// noise: it lies in the plane of a real triangle beside it (maybe with other slivers in between), and that one speaks for it.
+// Otherwise an edge that a sliver runs along would have a gap there. -1 = nobody. `corner(t, k)` is a corner of a triangle.
+std::vector<int> speakers(const std::vector<std::array<int, 3>>& beside, const std::vector<Vector3>& normals, const std::vector<float>& areas,
+                          const std::function<Vector3(int, int)>& corner);
+
+// A name that points out one flat face (or one line of the sketch), not just "somewhere on this feature".
+bool precise(const FaceName& n);
 
 // The transform that `op` does to a solid (for operations made of several turns and shifts).
 template <class Op>

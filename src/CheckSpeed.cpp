@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <random>
 #include <string>
 
@@ -40,6 +41,21 @@ int checkBuildMemory() {
             bool same = quick.errors == full.errors && quick.bodyIds == full.bodyIds && quick.lostEdges.size() == full.lostEdges.size();
             std::vector<BodyStats> a = bodyStats(quick), b = bodyStats(full);
             for (size_t k = 0; same && k < a.size(); k++) same = std::fabs(a[k].volume - b[k].volume) < 1e-4 * std::max(1.0, b[k].volume);
+            // the faces, and which step made what, are kept from earlier builds too
+            std::map<int, double> madeA, madeB;
+            for (const auto& [from, to] : {std::make_pair(&quick, &madeA), std::make_pair(&full, &madeB)})
+                for (size_t k = 0; k < from->tris.size(); k++) {
+                    const Triangle3& t = from->tris[k];
+                    (*to)[from->triFeature[k]] += Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a))) / 2;
+                }
+            for (const auto& [id, area] : madeB) same = same && std::fabs(area - madeA[id]) < 1e-3 * std::max(1.0, area);
+            const BuildResult picks = buildModelBefore(doc, -1, memory.get()), fresh = buildModelBefore(doc, -1);
+            auto faces = [](const BuildResult& r) {
+                std::map<int, double> big;
+                for (size_t k = 0; k < r.tris.size(); k++) big[r.triFace[k]] += Vector3Length(Vector3CrossProduct(Vector3Subtract(r.tris[k].b, r.tris[k].a), Vector3Subtract(r.tris[k].c, r.tris[k].a))) / 2;
+                return std::count_if(big.begin(), big.end(), [](const auto& f) { return f.second > 0.01; });
+            };
+            same = same && picks.triFace.size() == picks.tris.size() && faces(picks) == faces(fresh);
             done++;
             if (!same) { bad++; where = ", demo " + std::to_string(demo) + " step " + std::to_string(step); }
             rememberPicks(doc, full);
@@ -224,5 +240,56 @@ int checkBrokenFiles() {
 }
 
 }  // namespace
+
+// How long one design takes to build, whole and after a change to a step, and how much there was of all parts made: two versions
+// of the program that make the same parts print the same second line. (--check --only time part.pcad)
+int timeEdits(const std::string& name, Document doc) {
+    using Clock = std::chrono::steady_clock;
+    double volume = 0, area = 0;  // of all parts that were made
+    uint64_t print = 1469598103934665603ull;
+    auto add = [&](const void* data, size_t bytes) {
+        for (size_t i = 0; i < bytes; i++) print = (print ^ static_cast<const unsigned char*>(data)[i]) * 1099511628211ull;
+    };
+    auto build = [&](Document& d, BuildMemory* memory, BuildResult& r) {
+        applyParameters(d);
+        updateAttachedPlanes(d);
+        const auto t0 = Clock::now();
+        r = buildModel(d, memory);
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        rememberPicks(d, r);
+        for (const BodyStats& b : bodyStats(r)) { volume += b.volume; area += b.area; add(&b.body, sizeof b.body); }
+        for (const std::string& e : r.errors) add(e.data(), e.size() + 1);
+        return ms;
+    };
+    auto memory = makeBuildMemory();
+    BuildResult r;
+    const double whole = build(doc, memory.get(), r);
+    build(doc, memory.get(), r);
+    std::vector<std::pair<double, std::string>> took;
+    double again = 0;
+    std::vector<size_t> steps;
+    for (size_t i = 0; i < doc.features.size(); i++)
+        if (const FeatureType t = doc.features[i].type; t == FeatureType::Extrude || t == FeatureType::Revolve || t == FeatureType::EdgeFillet) steps.push_back(i);
+    const size_t apart = std::max<size_t>(1, (steps.size() + 11) / 12);  // a dozen of them, all through the timeline
+    for (size_t n = 0; n < steps.size(); n += apart) {
+        const size_t i = steps[n];
+        const FeatureType type = doc.features[i].type;
+        double ms = 0;
+        for (int k = 0; k < 3; k++) {  // as the arrow is pulled
+            Feature& f = doc.features[i];  // (never back to a size it had: that would be known already)
+            float& size = type == FeatureType::EdgeFillet ? f.edgeSize : type == FeatureType::Revolve ? f.angle : f.distance;
+            size *= 0.99f;
+            const double one = build(doc, memory.get(), r);
+            if (k) ms += one / 2;
+        }
+        took.push_back({ms, doc.features[i].name});
+        again += ms;
+    }
+    std::sort(took.rbegin(), took.rend());
+    std::printf("%-18s %6zu triangles, whole %5.0f ms, change", name.c_str(), r.tris.size(), whole);
+    if (!took.empty()) std::printf(" %4.0f ms on average, %4.0f at most (%s)", again / took.size(), took[0].first, took[0].second.c_str());
+    std::printf("\n%-18s in all %.9g mm3, %.9g mm2, bodies and messages %016llx\n", "", volume, area, (unsigned long long)print);
+    return 0;
+}
 
 int checkSpeed() { return checkBuildMemory() + checkCopies() + checkTimeLimit() + checkStoppedStep() + checkPicking() + checkFill() + checkBrokenFiles(); }

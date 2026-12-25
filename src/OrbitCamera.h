@@ -44,7 +44,12 @@ public:
 
     // Orthographic: no perspective, parallel lines stay parallel (like a drawing).
     void setOrtho(bool on) { m_ortho = on; recalculatePosition(); }
-    bool ortho() const { return m_ortho; }
+    bool orthoChosen() const { return m_ortho; }
+    // What is on the screen now. The perspective is also left out while looking straight at a side of the part or at a sketch, as in
+    // Fusion: a sketch at the bottom of a tall part would otherwise look smaller than the part drawn from it.
+    bool ortho() const;
+    void faceOn(float yawDeg, float pitchDeg) { m_faceYaw = yawDeg; m_facePitch = pitchDeg; recalculatePosition(); }  // this direction is straight at something
+    Vector3 nearer(Vector3 p, float part) const;  // p moved this part of the viewing distance towards the eye: a line drawn there isn't lost in the face it lies on
 
     // Settings: how fast a right drag turns the view, and which way the wheel zooms.
     float orbitSpeed = 1.0f;
@@ -60,5 +65,6 @@ private:
     float    m_pitch    = 35.0f;   // degrees, how far above the ground we look from
     bool     m_enabled  = true;
     bool     m_ortho    = false;
+    float    m_faceYaw = 0, m_facePitch = 0;
     std::optional<Vector3> m_zoomTo;
 };

@@ -2,7 +2,7 @@
 
 A sketch is a flat drawing. Solids are made from it.
 
-Press `K` and click where it should lie: one of the three coloured planes, a flat face of the part, or a [construction plane](Construction-planes.md). `Enter` or the green tick finishes it. `Esc` only steps back.
+Press `K` and click where it should lie: one of the three coloured planes, a flat face of the part, or a [construction plane](Construction-planes.md). A new sketch waits for you to pick a tool: `L`, `R` or `C`. `Enter` puts the tool away, and `Enter` once more or the green tick finishes the sketch. `Esc` only steps back.
 
 If a coloured plane is in front of the face you want, turn the view first, or press `2` to look from above.
 

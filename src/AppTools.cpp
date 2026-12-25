@@ -20,9 +20,13 @@ const Color kAxis[3] = {{240, 82, 60, 255}, {104, 208, 74, 255}, {66, 140, 255, 
 
 enum Field {
     HoleDia = 2260, HoleDepth, HoleD2, HoleDepth2, HoleTip, HoleSink, HoleOff1, HoleOff2, HolePitch, HoleRoom,
+    HoleAround = 2290, HoleAlong,      // in a round face: which way round it, and how far from the middle of its length
     SizeA = 2270, SizeB, SizeC, SizeAngle,  // length, width, height; or diameter, wall, height
-    MoveX = 2280, MoveY, MoveZ, TurnX, TurnY, TurnZ
+    MoveX = 2280, MoveUp, MoveBack, TurnX, TurnUp, TurnBack  // along and about the axes of the world. The user's Y is Back, with the other sign
 };
+// The field for user axis 0..2 (X, Y, Z)
+int moveField(int axis) { return MoveX + swapUpAxis(axis); }
+int turnField(int axis) { return TurnX + swapUpAxis(axis); }
 
 void triangle(Vector2 a, Vector2 b, Vector2 c, Color col) { DrawTriangle(a, b, c, col); DrawTriangle(a, c, b, col); }
 
@@ -32,7 +36,6 @@ void arrowTo(Vector2 from, Vector2 tip, Color c, float wide) {
     triangle(tip, Vector2Add(back, Vector2Scale(n, 7)), Vector2Subtract(back, Vector2Scale(n, 7)), c);
 }
 
-Vector3 unit(int axis) { return {axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f}; }
 float& part(Vector3& v, int axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
 
 float fromLine(Vector2 p, Vector2 a, Vector2 b) {
@@ -73,6 +76,8 @@ App::ToolKind App::toolOpen() const {
 
 // Before a dialog of these opens. An old move turned about one axis through the origin: the same as one of the three angles.
 void App::openTool(int id) {
+    m_moreFor = -1;
+    m_dialogScroll = 0;
     Feature* f = m_doc.find(id);
     if (!f || toolKind(*f) == ToolKind::None) return;
     m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
@@ -86,7 +91,6 @@ void App::openTool(int id) {
     m_holeMany   = f->type == FeatureType::Hole && f->holePlaced && !f->holeMore.empty();
     m_holeActive = 0;
     m_moveCleared = m_ptp[0].set = m_ptp[1].set = false;
-    m_moreOpen = false;
     m_toolActive = MoveX;
     if (f->type == FeatureType::Move) {
         m_moveType = 0;
@@ -113,6 +117,7 @@ bool App::toolStays() {
     m_holeActive = std::min(active, (int)f->holeMore.size());
     m_moveType = type;
     m_moreOpen = more;
+    m_moreFor = m_featureId;
     m_focusField = -1;
     m_fieldUndoTaken = false;
     m_selectedFeature = m_featureId;
@@ -130,10 +135,18 @@ float* App::toolNumber(int field) {
     case HoleTip: return &f->holeTip;
     case HoleSink: return &f->holeSink;
     case HoleOff1: case HoleOff2: return &holeOff(*f, m_holeActive, field - HoleOff1);
+    case HoleAround: case HoleAlong: {
+        Feature* plane = m_doc.find(ownPlane(m_doc, f->sketchId));
+        Feature* sk = plane ? m_doc.find(f->sketchId) : nullptr;
+        if (!sk) return nullptr;
+        if (field == HoleAround) return &plane->angle;
+        for (Shape& s : sk->shapes) if (s.id == f->shapeId) return &s.pos.x;
+        return nullptr;
+    }
     case HolePitch: return &f->pitch;
     case HoleRoom: return &f->clearance;
-    case MoveX: case MoveY: case MoveZ: return &part(f->move, field - MoveX);
-    case TurnX: case TurnY: case TurnZ: return &part(f->turn, field - TurnX);
+    case MoveX: case MoveUp: case MoveBack: return &part(f->move, field - MoveX);
+    case TurnX: case TurnUp: case TurnBack: return &part(f->turn, field - TurnX);
     case SizeAngle: return &f->angle;
     default: break;
     }
@@ -164,9 +177,8 @@ bool App::toolField(int id, const char* label) {
     float* v = toolNumber(id);
     if (!v) return false;
     text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-    Rectangle r = {m_panelX + m_panelW - 120, m_panelY, 120, 24};
-    m_panelY += 30;
-    rowLine();
+    Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+    m_panelY += kRowH;
     return numberAt(id, r, *v, "", [&](float was) { toolChanged(id, was); });
 }
 
@@ -176,8 +188,8 @@ void App::focusNumber(int id, float& value) {
     m_focusFrame = m_frame;
     std::string key;
     auto* slot = exprSlot(m_doc, &value, key);
-    if (slot && slot->count(key)) m_fieldBuf = (*slot)[key];
-    else m_fieldBuf = TextFormat("%g", value);
+    if (slot && slot->count(key)) m_fieldBuf = shownFlipped(m_doc, &value) ? flippedFormula((*slot)[key]) : (*slot)[key];
+    else m_fieldBuf = TextFormat("%g", shownNumber(value));
 }
 
 void App::focusTool(int field) {
@@ -190,14 +202,14 @@ void App::focusTool(int field) {
         else field = SizeA;
     }
     if (field < 0) return;
-    if (field >= MoveX && field <= TurnZ) m_toolActive = field;
+    if (field >= MoveX && field <= TurnBack) m_toolActive = field;
     if (float* v = toolNumber(field)) focusNumber(field, *v);
 }
 
 // Why OK is grey
 const char* App::toolUnfinished(const Feature& f) const {
     if (f.type == FeatureType::Hole) {
-        if (f.sketchId < 0) return m_holeCircle ? "Click a circle in a sketch first." : "Click a flat face of the part first.";
+        if (f.sketchId < 0) return m_holeCircle ? "Click a circle in a sketch first." : "Click a face of the part first.";
         if (f.holePlaced && f.holeDia <= 0) return "The diameter must be more than 0.";
         return !f.holeThrough && std::fabs(f.distance) < 1e-4f ? "The depth can't be 0." : "";
     }
@@ -235,6 +247,10 @@ std::string App::toolHint() const {
 // ---------------------------------------------------------------------------
 void App::startHole() {
     if (m_build.empty) { message("Make a solid first, then drill it"); return; }
+    const PartPick* face = flatPick();
+    if (!face && pickOwner() && m_picks[0].radius > 0) face = &m_picks[0];  // a round one is fine too
+    const PartPick there = face ? *face : PartPick{};
+    const Vector3  way = face ? m_edgeBuild.tris[face->tri].normal : Vector3{};
     enterModel();
     beginChange();
     Feature f;
@@ -257,6 +273,8 @@ void App::startHole() {
     m_selectedFeature = f.id;
     m_fieldUndoTaken  = true;
     m_focusField      = -1;
+    if (there.tri >= 0)  // a face is picked: where it was clicked
+        if (const TriangleHit hit = hitPart(m_edgeBuild, {Vector3Add(there.at, Vector3Scale(way, 0.05f)), Vector3Negate(way)}, seenOnly())) holeOnFace(hit.tri, hit.point);
 }
 
 // The middle of the hole on its face, the way it is drilled, and its sketch's plane
@@ -286,9 +304,12 @@ void App::dropHoleSketch(Feature& f) {
     f.holeRound.clear();
     m_holeActive = 0;
     if (own < 0) return;
-    const int at = m_doc.indexOf(own);
-    m_doc.features.erase(m_doc.features.begin() + at);  // (f is somewhere else now)
-    if (m_rollback > at) m_rollback--;
+    for (int gone : {ownPlane(m_doc, own), own}) {
+        const int at = m_doc.indexOf(gone);
+        if (at < 0) continue;
+        m_doc.features.erase(m_doc.features.begin() + at);  // (f is somewhere else now)
+        if (m_rollback > at) m_rollback--;
+    }
     (void)id;
 }
 
@@ -296,8 +317,13 @@ void App::holeOnFace(int tri, Vector3 point) {
     const Vector3 n = Vector3Normalize(m_edgeBuild.tris[tri].normal);
     const int body = bodyOfTri(m_edgeBuild, tri);
     Feature* f = m_doc.find(m_featureId);
-    if (con::Round r; conRound(tri, r)) { message("A hole needs a flat face"); return; }
-    if (Vector3 at, dir; f->holePlaced) {  // on the face it is on already: just another place on it
+    con::Round round;
+    const bool curved = conRound(tri, round);
+    if (curved && Vector3DotProduct(n, Vector3Subtract(point, Vector3Add(round.centre, Vector3Scale(round.dir, Vector3DotProduct(Vector3Subtract(point, round.centre), round.dir))))) < 0) {
+        message("A hole can't start on the inside of another one: click the outside");
+        return;
+    }
+    if (Vector3 at, dir; f->holePlaced && !curved && ownPlane(m_doc, f->sketchId) < 0) {  // on the face it is on already: just another place on it
         SketchPlane p;
         if (holeSpot(*f, at, dir, p) && Vector3DotProduct(p.n, n) > 0.9999f && std::fabs(Vector3DotProduct(Vector3Subtract(point, at), n)) < 1e-2f && (f->body == 0 || f->body == body)) {
             if (m_holeMany) addHole(p.to2D(point)); else holeTo(p.to2D(point));
@@ -306,7 +332,21 @@ void App::holeOnFace(int tri, Vector3 point) {
         if (!f->holeMore.empty()) { message("These holes all sit on one face. Press OK, then make a new hole for this one"); return; }
     }
     if (f->sketchId >= 0) { dropHoleSketch(*f); f = m_doc.find(m_featureId); }
-    const int at = m_doc.indexOf(f->id);
+    int at = m_doc.indexOf(f->id);
+    Feature lean;  // round: a hidden plane against it, for the sketch to lie on
+    if (curved) {
+        lean.id      = m_doc.nextId++;
+        lean.type    = FeatureType::Construct;
+        lean.conKind = ConKind::TangentPlane;
+        lean.name    = m_doc.newName(lean.conKind);
+        lean.hidden  = true;
+        lean.angle   = std::round(con::tangentAngle(round, point) / 15) * 15 + 0.0f;
+        ConRef ref;
+        ref.kind = ConRef::Round;
+        ref.body = body;
+        lean.conRefs = {ref};
+        lean.edges   = {{point, point, n, {0, 0, 0}, false}};
+    }
     int cap = 1, owner = tri < (int)m_edgeBuild.triFeature.size() ? m_edgeBuild.triFeature[tri] : -1;
     int on = findCapFace(m_doc, point, n, cap, owner);
     if (m_doc.indexOf(on) >= at) on = -1;
@@ -320,11 +360,20 @@ void App::holeOnFace(int tri, Vector3 point) {
     sk.attachFeature = on;
     sk.attachCap     = cap;
     sk.edges         = {{point, point, n, {0, 0, 0}, false}};
+    if (curved) {
+        const Vector3 axis = con::steady(round.dir), out = Vector3Normalize(Vector3Subtract(point, Vector3Add(round.centre, Vector3Scale(round.dir, Vector3DotProduct(Vector3Subtract(point, round.centre), round.dir)))));
+        sk.plane         = con::againstRound(Vector3Add(round.centre, Vector3Scale(out, round.radius)), out, axis);
+        sk.planeName     = kRoundPlane;
+        sk.conId         = lean.id;
+        sk.attachFeature = -1;
+        sk.edges.clear();
+    }
     Shape c;
     c.id       = sk.nextShapeId++;
     c.type     = ShapeType::Circle;
     c.pos      = sk.plane.to2D(point);
     c.pos      = {std::round(c.pos.x * 2) / 2, std::round(c.pos.y * 2) / 2};
+    if (curved) c.pos.y = 0;  // straight at the axis
     if (f->holeDia <= 0) f->holeDia = 6;
     c.diameter = f->holeDia;
     sk.shapes  = {c};
@@ -333,6 +382,10 @@ void App::holeOnFace(int tri, Vector3 point) {
     f->holePlaced = true;
     f->holeFlip   = false;
     if (f->body != 0 || m_featureIsNew) f->body = body;
+    if (curved) {
+        m_doc.features.insert(m_doc.features.begin() + at++, lean);
+        if (m_rollback >= 0) m_rollback++;
+    }
     m_doc.features.insert(m_doc.features.begin() + at, sk);
     if (m_rollback >= 0) m_rollback++;
     m_holeCircle = false;
@@ -379,7 +432,7 @@ void App::holeTo(Vector2 to) {
     Feature* sk = f ? m_doc.find(f->sketchId) : nullptr;
     if (!sk || !f->holePlaced) return;
     f->holeRound.erase(holeShape(*f, m_holeActive));  // (it leaves the middle it was in)
-    to = {stepped(to.x), stepped(to.y)};
+    to = {stepped(to.x), ownPlane(m_doc, sk->id) >= 0 ? 0 : stepped(to.y)};  // (in a round face it keeps pointing at the axis)
     auto now = m_build.foundEdges.find(f->id);
     for (size_t k = 0; k < f->edges.size() && k < 2; k++) {
         Vector2 on, in;
@@ -551,12 +604,13 @@ const std::vector<PartMesh>& App::beforeParts() const {
             auto [a, b] = m_edgeBuild.bodyTris[i];
             m_beforeParts.emplace_back();
             uploadPart(m_beforeParts.back(), std::vector<Triangle3>(m_edgeBuild.tris.begin() + a, m_edgeBuild.tris.begin() + b), m_shader);
+            uploadEdgesOf(m_beforeParts.back(), m_edgeBuild, m_edgeBuild.bodyIds[i]);
         }
     return m_beforeParts;
 }
 
 void App::dropBefore() {
-    for (PartMesh& p : m_beforeParts) if (p.loaded) UnloadModel(p.model);
+    for (PartMesh& p : m_beforeParts) dropPart(p);
     m_beforeParts.clear();
 }
 
@@ -756,7 +810,7 @@ void App::toolHover() {
     }
     Vector3 at, dir;
     SketchPlane p;
-    if (f->holePlaced && holeSpot(*f, at, dir, p)) roundUnderMouse(p, hit);
+    if (f->holePlaced && ownPlane(m_doc, f->sketchId) < 0 && holeSpot(*f, at, dir, p)) roundUnderMouse(p, hit);
     if (con::Round r; m_holeRound < 0 && hit && !conRound(hit.tri, r)) roundUnderMouse(planeFromFace(hit.point, m_edgeBuild.tris[hit.tri].normal), hit);
     if (m_holeRound >= 0) {
         if (con::Round r; hit && !conRound(hit.tri, r) && Vector3DotProduct(m_edgeBuild.tris[hit.tri].normal, m_holeRoundsOn.n) > 0.9999f &&
@@ -776,8 +830,7 @@ void App::toolHover() {
         }
         if (m_hoverEdge >= 0) return;
     }
-    if (con::Round r; hit && !conRound(hit.tri, r)) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
-    m_holeOnCurve = hit && m_hoverFace < 0;
+    if (hit) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
 }
 
 void App::toolClick() {
@@ -789,7 +842,6 @@ void App::toolClick() {
         else if (m_holeRound >= 0) holeOnRound();
         else if (m_hoverEdge >= 0) holeEdgePick(m_hoverEdge);
         else if (m_hoverFace >= 0) holeOnFace(m_hoverFace, m_hoverFacePoint);
-        else if (m_holeOnCurve) message("A hole needs a flat face");
         break;
     case ToolKind::Shape: {
         if (m_toolSlot != 0 || m_hoverPlane < 0) break;
@@ -965,15 +1017,15 @@ std::vector<App::ToolHandle> App::toolHandles() const {
     if (m_moveType < 2)
         for (int k = 0; k < 3; k++) {
             const size_t had = out.size();
-            arrow(MoveX + k, c, unit(k), 1, 145, kAxis[k]);
+            arrow(moveField(k), c, userAxis(k), k == 1 ? -1.0f : 1.0f, 145, kAxis[k]);
             if (out.size() > had) { out.back().axis = k; keepBox(out.back()); }
         }
     if (m_moveType < 2)
         for (int k = 0; k < 3; k++) {
-            if (std::fabs(Vector3DotProduct(eye, unit(k))) < 0.12f) continue;  // seen from the side
+            if (std::fabs(Vector3DotProduct(eye, userAxis(k))) < 0.12f) continue;  // seen from the side
             ToolHandle h;
-            h.kind = ToolHandle::Square; h.axis = k; h.at = c; h.dir = unit(k); h.color = kAxis[k];
-            const Vector3 u = unit((k + 1) % 3), v = unit((k + 2) % 3);
+            h.kind = ToolHandle::Square; h.axis = k; h.at = c; h.dir = userAxis(k); h.color = kAxis[k];
+            const Vector3 u = userAxis((k + 1) % 3), v = userAxis((k + 2) % 3);
             for (Vector2 q : {Vector2{44, 44}, Vector2{72, 44}, Vector2{72, 72}, Vector2{44, 72}})
                 h.line.push_back(screen(Vector3Add(c, Vector3Add(Vector3Scale(u, q.x * mm), Vector3Scale(v, q.y * mm)))));
             h.tip = Vector2Scale(Vector2Add(h.line[0], h.line[2]), 0.5f);
@@ -982,15 +1034,15 @@ std::vector<App::ToolHandle> App::toolHandles() const {
     if (m_moveType == 0 || m_moveType == 2)
         for (int k = 0; k < 3; k++) {
             ToolHandle h;
-            h.kind = ToolHandle::Ring; h.field = TurnX + k; h.axis = k; h.at = c; h.dir = unit(k); h.color = kAxis[k];
-            const Vector3 u = unit((k + 1) % 3), v = unit((k + 2) % 3);
+            h.kind = ToolHandle::Ring; h.field = turnField(k); h.axis = k; h.at = c; h.dir = userAxis(k); h.color = kAxis[k];
+            const Vector3 u = userAxis((k + 1) % 3), v = userAxis((k + 2) % 3);
             const float r = 118 * mm;
             auto on = [&](float t) { return Vector3Add(c, Vector3Add(Vector3Scale(u, r * std::cos(t)), Vector3Scale(v, r * std::sin(t)))); };
             for (int i = 0; i <= 24; i++) h.line.push_back(screen(on(PI / 2 * i / 24)));
             h.tip = h.line[12];
             h.way = Vector2Normalize(Vector2Subtract(h.line[13], h.line[11]));
             h.perMm = Vector2Distance(h.line[13], h.line[11]) / (PI / 2 / 12 * RAD2DEG);  // pixels per degree
-            h.gain = std::fabs(Vector3DotProduct(eye, unit(k)));
+            h.gain = std::fabs(Vector3DotProduct(eye, userAxis(k)));
             h.box = boxBeside(h.tip, {1, 0});
             h.angle = true;
             keepBox(h);
@@ -1024,7 +1076,7 @@ bool App::updateToolDrag(bool inView) {
     if (m_toolDrag.live) {
         const ToolHandle& h = m_toolDrag.h;
         if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-            const int field = h.kind == ToolHandle::Dot ? (m_holeMany && !m_toolDrag.moved && !m_doc.find(m_featureId)->edges.empty() ? (int)HoleOff1 : -1) : h.kind == ToolHandle::Square ? MoveX + (h.axis + 1) % 3 : h.field;
+            const int field = h.kind == ToolHandle::Dot ? (m_holeMany && !m_toolDrag.moved && !m_doc.find(m_featureId)->edges.empty() ? (int)HoleOff1 : -1) : h.kind == ToolHandle::Square ? moveField((h.axis + 1) % 3) : h.field;
             m_toolDrag.live = false;
             focusTool(field);  // let go: the number is ready to be typed over
         } else dragTool();
@@ -1058,7 +1110,7 @@ bool App::updateToolDrag(bool inView) {
     }
     onPlane(ui::toWorldRay(mouse, m_orbit.camera()), best->at, best->dir, m_toolDrag.grab);
     m_focusField = -1;  // the typed field would fight the drag
-    if (best->field >= MoveX && best->field <= TurnZ) m_toolActive = best->field;
+    if (best->field >= MoveX && best->field <= TurnBack) m_toolActive = best->field;
     if (best->kind == ToolHandle::Dot && f->type == FeatureType::Hole) m_holeActive = best->axis;
     return true;
 }
@@ -1098,7 +1150,7 @@ void App::dragTool() {
         if (!onPlane(ray, h.at, h.dir, at)) return;
         const Vector3 d = Vector3Subtract(at, m_toolDrag.grab);
         Vector3 to = m_toolDrag.move, way = d;
-        for (int k : {(h.axis + 1) % 3, (h.axis + 2) % 3}) {
+        for (int k : {swapUpAxis((h.axis + 1) % 3), swapUpAxis((h.axis + 2) % 3)}) {
             part(to, k) = stepped(part(to, k) + part(way, k));
             f->exprs.erase(k == 0 ? "moveX" : k == 1 ? "moveY" : "moveZ");
         }
@@ -1108,12 +1160,12 @@ void App::dragTool() {
         float deg = 0;
         Vector3 at;
         if (h.gain > 0.2f && onPlane(ray, h.at, h.dir, at)) {  // round the axis, from where it was grabbed
-            const Vector3 u = unit((h.axis + 1) % 3), v = unit((h.axis + 2) % 3), a = Vector3Subtract(m_toolDrag.grab, h.at), b = Vector3Subtract(at, h.at);
+            const Vector3 u = userAxis((h.axis + 1) % 3), v = userAxis((h.axis + 2) % 3), a = Vector3Subtract(m_toolDrag.grab, h.at), b = Vector3Subtract(at, h.at);
             deg = (std::atan2(Vector3DotProduct(b, v), Vector3DotProduct(b, u)) - std::atan2(Vector3DotProduct(a, v), Vector3DotProduct(a, u))) * RAD2DEG;
         } else if (h.perMm > 1e-3f) deg = Vector2DotProduct(by, h.way) / h.perMm;
         const bool fine = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
         deg = fine ? std::round(deg * 10) / 10 : std::round(deg);
-        const Vector3 to = turnMore(m_toolDrag.turn, h.axis, deg);
+        const Vector3 to = turnMore(m_toolDrag.turn, swapUpAxis(h.axis), h.axis == 1 ? -deg : deg);
         if (Vector3Distance(to, f->turn) < 1e-5f) return;
         f->turn = to;
         for (const char* k : {"turnX", "turnY", "turnZ"}) f->exprs.erase(k);
@@ -1340,7 +1392,7 @@ void App::drawToolOverlay() {
         float* v = toolNumber(h.field);
         if (!v) continue;
         const bool typing = m_focusField == h.field;
-        const std::string shown = typing ? m_fieldBuf : fmt(*v);
+        const std::string shown = typing ? m_fieldBuf : fmt(shownNumber(*v));
         Rectangle box = h.box;
         box.width = std::max(box.width, textWidth(shown, 14) + 46);
         valueBox(box, shown, h.angle ? "\xC2\xB0" : "mm", typing, m_fieldFresh);
@@ -1360,7 +1412,7 @@ int App::panelIcons(const char* label, int tipId, const std::vector<Icon>& icons
     text(label, m_panelX, m_panelY + 8, 13, col::subtle);
     int picked = value;
     for (size_t k = 0; k < icons.size(); k++) {
-        const Rectangle r = {m_panelX + m_panelW - 36.0f * (icons.size() - k) + 4, m_panelY, 32, 28};
+        const Rectangle r = {m_panelX + m_panelW - kFieldW + 36.0f * k, m_panelY, 32, 28};
         const bool over = CheckCollisionPointRec(GetMousePosition(), r), on = (int)k == value;
         DrawRectangleRec(r, on ? col::accentSoft : over ? col::hover : col::field);
         DrawRectangleLinesEx(r, on ? 2.0f : 1.0f, on ? col::accent : col::border);
@@ -1371,22 +1423,15 @@ int App::panelIcons(const char* label, int tipId, const std::vector<Icon>& icons
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; picked = (int)k; }
     }
     m_panelY += 34;
-    rowLine();
     return picked;
 }
 
 bool App::panelCheck(const char* label, bool& value) {
     text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-    const Rectangle r = {m_panelX + m_panelW - 20, m_panelY + 2, 20, 20}, row = {m_panelX, m_panelY, m_panelW, 26};
+    const Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY + 4, 16, 16}, row = {m_panelX, m_panelY, m_panelW, 26};
     const bool over = CheckCollisionPointRec(GetMousePosition(), row);
-    DrawRectangleRec(r, value ? col::accentSoft : col::field);
-    DrawRectangleLinesEx(r, 1, over ? col::accent : value ? col::accent : col::subtle);
-    if (value) {
-        DrawLineEx({r.x + 4, r.y + 10}, {r.x + 8.5f, r.y + 14.5f}, 2.2f, col::onAccent);
-        DrawLineEx({r.x + 8, r.y + 14.5f}, {r.x + 16, r.y + 5.5f}, 2.2f, col::onAccent);
-    }
-    m_panelY += 30;
-    rowLine();
+    tickBox(r, value, over);
+    m_panelY += kRowH;
     if (!over || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || m_mouseUsed) return false;
     m_mouseUsed = true;
     value = !value;
@@ -1576,7 +1621,6 @@ bool App::drawHoleDialog(Feature* f) {
     if (m_holeCircle) {
         const std::string picked = std::to_string(holeCount(*f)) + " selected";
         if (panelPick("Circles", f->sketchId >= 0, true, f->sketchId >= 0 && !m_doc.find(f->sketchId), picked.c_str()) == 2) { dropHoleSketch(*f); m_focusField = -1; m_dirty = true; rebuild(); return false; }
-        rowLine();
         if (const Feature* sk = m_doc.find(f->sketchId)) {  // the rest of the circles as big as the first
             float size = 0;
             for (const Shape& s : sk->shapes) if (s.id == f->shapeId) size = s.diameter;
@@ -1597,7 +1641,6 @@ bool App::drawHoleDialog(Feature* f) {
             m_toolSlot = 0;
             if (did == 2) { dropHoleSketch(*f); m_focusField = -1; m_dirty = true; rebuild(); return false; }
         }
-        rowLine();
         if (m_holeMany && f->sketchId >= 0) {
             const std::string which = "Hole " + std::to_string(m_holeActive + 1) + " of " + std::to_string(holeCount(*f));
             if (int did = panelPick("Holes", true, false, false, which.c_str())) {  // a click goes on to the next one
@@ -1606,7 +1649,6 @@ bool App::drawHoleDialog(Feature* f) {
                 m_holeActive = (m_holeActive + 1) % holeCount(*f);
                 focusTool(f->edges.empty() ? -1 : (int)HoleOff1);
             }
-            rowLine();
         }
         auto lost = m_build.lostEdges.find(f->id);
         const bool centred = f->holeRound.count(holeShape(*f, m_holeActive)) > 0;
@@ -1617,9 +1659,13 @@ bool App::drawHoleDialog(Feature* f) {
                 rebuild();
                 return false;
             }
-            rowLine();
         }
-        for (int k = 0; k < 2 && f->sketchId >= 0 && !centred; k++) {
+        const bool curved = ownPlane(m_doc, f->sketchId) >= 0;
+        if (curved) {
+            toolField(HoleAround, "Angle round it");
+            toolField(HoleAlong, "From the middle");
+        }
+        for (int k = 0; k < 2 && f->sketchId >= 0 && !centred && !curved; k++) {
             const bool has = k < (int)f->edges.size();
             bool gone = false;
             if (has && lost != m_build.lostEdges.end()) for (const EdgeRef& e : lost->second) gone = gone || Vector3Distance(e.a, f->edges[k].a) < 1e-4f;
@@ -1644,7 +1690,6 @@ bool App::drawHoleDialog(Feature* f) {
                     return false;
                 }
             }
-            rowLine();
             if (!has) continue;
             const int id = k ? HoleOff2 : HoleOff1;
             if (tight) numberAt(id, {m_panelX + 52, y, 74, 24}, holeOff(*f, m_holeActive, k));
@@ -1661,6 +1706,11 @@ bool App::drawHoleDialog(Feature* f) {
         if (f->holeScrew >= 0 && f->holeKind < 3) applyHolePreset(*f, f->holeScrew, type);  // the sizes of that screw's head
         else if (holeThreaded(*f)) applyHoleHead(*f, type);
         f->holeType = type;
+        const Feature* sk = m_doc.find(f->sketchId);
+        float dia = f->holeDia;
+        if (sk && dia <= 0) for (const Shape& c : sk->shapes) if (c.id == f->shapeId) dia = c.diameter;
+        if (type && f->holeD2 <= dia && !f->exprs.count("holeD2"))  // one from a smaller hole would do nothing here
+            f->holeD2 = std::round(2 * (dia + std::clamp(dia * 0.8f, 1.0f, 10.0f))) / 2;
         f->holeThrough = thrWas;
         f->distance = deep;
         m_dirty = true;
@@ -1672,14 +1722,13 @@ bool App::drawHoleDialog(Feature* f) {
         for (const char* n : kScrewNames) names.push_back(n);
         text("Screw", m_panelX, m_panelY + 5, 13, col::subtle);
         const float y = m_panelY;
-        m_panelY += 30;
-        rowLine();
+        m_panelY += kRowH;
         const float xr = m_panelX + m_panelW;
         const bool has = f->holeScrew >= 0;
         const int now = has ? f->holeScrew + 1 : 0;
-        const int next = dropAt("Screw", {xr - 196, y, has ? 80.0f : 196.0f, 24}, names, now);
+        const int next = dropAt("Screw", {xr - kFieldW, y, has ? 56.0f : (float)kFieldW, 24}, names, now);
         const int fitNow = f->holeKind >= 3 ? f->holeKind - 2 : 0;  // free fit, heat insert, tap, threaded
-        const int fit = has ? dropAt("Fit", {xr - 110, y, 110, 24}, {"Free fit", "Heat insert", "Tap", "Threaded"}, fitNow) : 0;
+        const int fit = has ? dropAt("Fit", {xr - 90, y, 90, 24}, {"Free fit", "Heat insert", "Tap", "Threaded"}, fitNow) : 0;
         if (has && fit == 1 && fitNow != 1 && !screwHasInsert(f->holeScrew)) message("Heat inserts go up to M8 here");
         if (next != now || (has && fit != fitNow)) {
             if (next == 0) {
@@ -1703,8 +1752,7 @@ bool App::drawHoleDialog(Feature* f) {
         const float y = m_panelY, xr = m_panelX + m_panelW;
         text("Pitch", m_panelX, y + 5, 13, col::subtle);
         text("Room", xr - 102, y + 5, 13, col::subtle);
-        m_panelY += 30;
-        rowLine();
+        m_panelY += kRowH;
         const Rectangle roomBox = {xr - 66, y, 66, 24};
         numberAt(HolePitch, {xr - 196, y, 80, 24}, f->pitch);
         numberAt(HoleRoom, roomBox, f->clearance);
@@ -1724,7 +1772,7 @@ bool App::drawHoleDialog(Feature* f) {
         if (maxBody(f->id) > 1) panelBody(*f, "Cuts", f->body, true, false);
         if (m_holeCircle && panelButton("Drill the other way")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
         const int idx = m_doc.indexOf(f->id);
-        if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), col::error);
+        if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), problemColor(idx));
         m_panelY += 4;
         const float used = m_panelY - m_dialogRect.y + 47;
         drawHoleSection(f, std::clamp(room - used, 132.0f, 212.0f));
@@ -1747,7 +1795,6 @@ bool App::drawShapeDialog(Feature* f) {
         m_focusField = -1;
         if (m_toolSlot < 0) focusTool();
     }
-    rowLine();
     switch (f->primitive) {
     case 1: toolField(SizeA, "Length"); toolField(SizeB, "Width"); toolField(SizeC, "Height"); break;
     case 2: toolField(SizeA, "Diameter"); toolField(SizeC, "Height"); break;
@@ -1759,17 +1806,7 @@ bool App::drawShapeDialog(Feature* f) {
         if (int from = panelDrop("Grows from", {"Middle", "Corner"}, s->centred ? 0 : 1); (from == 0) != s->centred) { s->centred = from == 0; m_dirty = true; rebuild(); }
     panelOperation(f);
     // the rest, folded away
-    const Rectangle row = {m_dialogRect.x + 1, m_panelY - 3, m_dialogRect.width - 2, 28};
-    const bool over = CheckCollisionPointRec(GetMousePosition(), row);
-    if (over) DrawRectangleRec(row, col::hover);
-    const float ty = m_panelY + 11;
-    if (m_moreOpen) triangle({m_panelX, ty - 3}, {m_panelX + 8, ty - 3}, {m_panelX + 4, ty + 3}, col::subtle);
-    else triangle({m_panelX + 1, ty - 4}, {m_panelX + 7, ty}, {m_panelX + 1, ty + 4}, col::subtle);
-    text(f->type == FeatureType::Revolve ? "More (only a part of the turn)" : f->primitive == 5 ? "More (taper, rounded edges)" : "More (taper, rounded edges, shell)", m_panelX + 14, m_panelY + 4, 13, col::subtle);
-    m_panelY += 30;
-    rowLine();
-    if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; m_moreOpen = !m_moreOpen; }
-    if (m_moreOpen) {
+    if (panelMore(*f, f->type == FeatureType::Revolve ? "More (only a part of the turn)" : f->primitive == 5 ? "More (taper, rounded edges)" : "More (taper, rounded edges, shell)")) {
         if (f->type == FeatureType::Revolve) toolField(SizeAngle, "Angle (deg)");
         else {
             const int sym = panelDrop("Height goes", {"One way", "Both ways"}, f->symmetric ? 1 : 0);
@@ -1778,11 +1815,31 @@ bool App::drawShapeDialog(Feature* f) {
         }
     }
     const int idx = m_doc.indexOf(f->id);
-    if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), col::error);
+    if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     m_panelY += 8;
     if (panelButton("OK", cantFinish())) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }
     return false;
+}
+
+// The line that folds the rest of a dialog out. It starts open when something in there is in use.
+bool App::panelMore(const Feature& f, const char* what) {
+    if (m_moreFor != f.id) {
+        m_moreFor = f.id;
+        if (f.type == FeatureType::Revolve) m_moreOpen = std::fabs(f.angle) < 359.99f;
+        else m_moreOpen = f.twist != 0 || f.endScale != 100 || f.wrapRadius > 0 || f.knurl > 0 || f.endEdge || f.startEdge || f.shell ||
+                          (f.primitive && (f.taper != 0 || f.symmetric));
+    }
+    const Rectangle row = {m_dialogRect.x + 1, m_panelY - 1, m_dialogRect.width - 2, 26};
+    const bool over = CheckCollisionPointRec(GetMousePosition(), row);
+    if (over) DrawRectangleRec(row, col::hover);
+    const float ty = m_panelY + 12;
+    if (m_moreOpen) triangle({m_panelX, ty - 3}, {m_panelX + 8, ty - 3}, {m_panelX + 4, ty + 3}, col::subtle);
+    else triangle({m_panelX + 1, ty - 4}, {m_panelX + 7, ty}, {m_panelX + 1, ty + 4}, col::subtle);
+    text(what, m_panelX + 14, m_panelY + 5, 13, over ? col::text : col::subtle);
+    m_panelY += kRowH;
+    if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; m_moreOpen = !m_moreOpen; }
+    return m_moreOpen;
 }
 
 bool App::drawMoveDialog(Feature* f) {
@@ -1793,7 +1850,6 @@ bool App::drawMoveDialog(Feature* f) {
         if (m_moveType == 3) m_moveType = 0;
         m_toolSlot = -1;
     }
-    rowLine();
     const int type = panelIcons("Type", 2305, {Icon::Move, Icon::MoveAlong, Icon::MoveTurn, Icon::MovePoints},
                                 {{"Free move", "Arrows, squares and rings: shift and turn it."}, {"Translate", "Only shift it."}, {"Rotate", "Only turn it."}, {"Point to point", "Click a point on the part, then where that point should go."}}, m_moveType);
     if (type != m_moveType) {
@@ -1805,13 +1861,11 @@ bool App::drawMoveDialog(Feature* f) {
     }
     if (m_moveType == 3) {
         if (int did = panelPick("Point on the part", m_ptp[0].set, !m_ptp[0].set || m_ptp[1].set, false)) { (void)did; m_ptp[0].set = m_ptp[1].set = false; }
-        rowLine();
         if (int did = panelPick("Goes to", m_ptp[1].set, m_ptp[0].set && !m_ptp[1].set, false)) { (void)did; m_ptp[1].set = false; }
-        rowLine();
     }
-    if (m_moveType != 2) { toolField(MoveX, "X distance"); toolField(MoveY, "Y distance (up)"); toolField(MoveZ, "Z distance"); }
+    if (m_moveType != 2) { toolField(MoveX, "X distance"); toolField(MoveBack, "Y distance"); toolField(MoveUp, "Z distance (up)"); }
     if (m_moveType == 0 || m_moveType == 2) {
-        toolField(TurnX, "X angle"); toolField(TurnY, "Y angle"); toolField(TurnZ, "Z angle");
+        toolField(TurnX, "X angle"); toolField(TurnBack, "Y angle"); toolField(TurnUp, "Z angle");
         const int kind = f->pivotKind == 1 ? 0 : f->pivotKind == 0 ? 1 : 2, shownKind = m_toolSlot == 2 ? 2 : kind;
         const int next = panelDrop("Turn around", {moved.size() > 1 ? "Middle of them" : "Middle of body", "Origin", "A point"}, shownKind);
         if (next != shownKind) {
@@ -1823,9 +1877,8 @@ bool App::drawMoveDialog(Feature* f) {
     }
     if (bool copy = f->copyBody > 0 || !f->copyBodies.empty(); panelCheck("Create copy", copy)) { setMoved(*f, moved, copy); return false; }
     text("Drop onto the ground", m_panelX, m_panelY + 5, 13, col::subtle);
-    const Rectangle drop = {m_panelX + m_panelW - 140, m_panelY, 140, 24};
-    m_panelY += 30;
-    rowLine();
+    const Rectangle drop = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+    m_panelY += kRowH;
     if (button(drop, "Drop", false, !m_moveCleared)) {
         float low = 1e30f;
         const std::vector<int> out = moveResult(*f);
@@ -1838,11 +1891,11 @@ bool App::drawMoveDialog(Feature* f) {
             f->exprs.erase("moveY");
             m_dirty = true;
             rebuild();
-            focusTool(m_moveType == 2 ? -1 : (int)MoveY);
+            focusTool(m_moveType == 2 ? -1 : (int)MoveUp);
         }
     }
     const int idx = m_doc.indexOf(f->id);
-    if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), col::error);
+    if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty()) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     m_panelY += 8;
     if (panelButton("OK", cantFinish())) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }

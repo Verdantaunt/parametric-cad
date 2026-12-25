@@ -68,19 +68,18 @@ void App::updateBoxSelect() {
     if (!wasPending || m_mode != Mode::Model) return;
     // a plain click in the model: the body under the mouse, or a sketch shape, or nothing
     bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-    int body = pickBody();
-    int sk, sh;
-    bool onSketch = pickProfileUnderMouse(sk, sh);
+    int body = bodyHere();
+    updateOver();
+    const bool onSketch = m_overSketch >= 0;  // in front of the part or on its face
     int construct = pickConstruct(7, body >= 0 || onSketch);  // over the part only the lines of a plane count, not its inside
     m_bodyPanel = false;
     if (construct >= 0) {
         m_selectedFeature = construct;
         m_selBodies.clear();
-    } else if (body >= 0) {
-        selectPart(body, add);
     } else if (onSketch) {
-        m_selectedFeature = sk;
-        if (!add) m_selBodies.clear();
+        areaClick(m_overSketch, m_overArea, add);
+    } else if (body >= 0) {
+        partClick(body, add);
     } else if (!add) {
         m_selBodies.clear();
         m_selectedFeature = -1;
@@ -116,6 +115,7 @@ void App::finishBoxSelect(Vector2 end) {
             if (pick(pts)) m_selShapes.insert(s.id);
         }
         m_selectedShape = m_selShapes.empty() ? -1 : *m_selShapes.begin();
+        if (m_sketchWait != SketchWait::None) { shapeArrived(); return; }
         if (!m_selShapes.empty()) message(std::to_string(m_selShapes.size()) + " shape(s) selected: Del deletes them, drag one to move them all");
         return;
     }
@@ -172,6 +172,18 @@ void App::openContextMenu() {
     const Avail two = needTwoBodies(), one(m_selectedShape >= 0, "Works on one shape: click it first."),
                 hidden(!m_hiddenBodies.empty(), "Every body is showing already.");
     if (m_mode == Mode::Sketch) {
+        if (m_started || !m_linePts.empty() || !m_c3Pts.empty()) {  // in the middle of drawing: like Enter, Esc and Ctrl+Z
+            const bool chain = m_linePts.size() >= 2;
+            item(5080, chain ? Icon::Finish : Icon::Delete, chain ? "OK, keep the lines" : "Cancel", "Esc");
+            if (!m_linePts.empty()) item(5082, Icon::Undo, "Undo the last point", "Ctrl+Z");
+            item(5046, Icon::LookAt, "Look at the sketch");
+            m_menuOpen = 93;
+            m_ctxPos = GetMousePosition();
+            m_menuRect.x = m_ctxPos.x;
+            return;
+        }
+        if (m_tool != SketchTool::Select || m_sketchWait != SketchWait::None) item(5080, Icon::Select, "Done with this tool", "Esc");
+        else if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
         bool any = m_selectedShape >= 0 || !m_selShapes.empty();
         const Feature* sk = m_doc.find(m_sketchId);
         if (m_hoverRule >= 0) { m_selRule = m_hoverRule; m_selectedShape = -1; m_selShapes.clear(); any = false; }  // the click was on it
@@ -188,14 +200,47 @@ void App::openContextMenu() {
         int n = (int)m_selShapes.size();
         if (any) {
             item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
-            item(5041, Icon::Offset, "Copy", "Ctrl+C", one);
+            item(5041, Icon::Offset, "Copy", "Ctrl+C");
             item(5042, Icon::Offset, "Offset", "O", one);
-            item(5043, Icon::Mirror, "Mirror", "Shift+I", one);
-            item(5044, Icon::Line, "Construction on / off", "X", one);
+            item(5043, Icon::Mirror, "Mirror", "Shift+I");
+            item(5044, Icon::Line, "Construction on / off", "X");
         }
         item(5047, Icon::Select, "Select all shapes", "Ctrl+A");
         item(5046, Icon::LookAt, "Look at the sketch");
         item(5045, Icon::Finish, "Finish sketch", "Enter");
+    } else if (m_mode == Mode::Model && !m_picks.empty()) {
+        size_t faces = 0, edges = 0;
+        for (const PartPick& p : m_picks) (p.edges.empty() ? faces : edges)++;
+        const Component* comp = m_doc.component(selectedComponent());
+        const Avail own(!comp || !comp->inserted, "This component is another design. Open that one to change its shape.");
+        const std::string these = faces > 1 ? "these faces" : "this face";
+        item(-5, Icon::Body, (comp ? comp->name : m_doc.bodyName(m_picks[0].body)) + ": " + (faces ? std::to_string(faces) + (faces > 1 ? " faces" : " face") : "") + (faces && edges ? ", " : "") +
+             (edges ? std::to_string(edges) + (edges > 1 ? " edges" : " edge") : ""), "", Avail(false, ""));
+        if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        if (const Feature* f = pickOwner()) {
+            item(5090, Icon::Params, "Edit " + f->name);
+            if (m_doc.find(f->sketchId)) item(5091, Icon::Sketch, "Edit its sketch");
+        }
+        if (flatPick()) {
+            item(5073, Icon::Sketch, "Sketch on this face", "K");
+            item(5074, Icon::Hole, "Hole here", "H", own);
+        }
+        if (faces) {
+            item(5070, Icon::PressPull, "Press pull " + these, "Q", own);
+            item(5072, Icon::Thicken, "Thicken " + these, "", own);
+        }
+        item(5084, Icon::Fillet, edges ? "Fillet" : "Fillet the edges around", "F", own);
+        item(5085, Icon::Chamfer, edges ? "Chamfer" : "Chamfer the edges around", "", own);
+        if (faces) item(5071, Icon::DeleteFace, "Delete " + these, "Del", own);
+        if (flatPick()) item(5066, Icon::ConOffset, "Offset plane from this face");
+        if (flatPick()) item(5087, Icon::LookAt, "Look at this face");
+        item(5086, Icon::Select, comp ? "Select the whole component" : "Select the whole body", "Double-click");
+        item(5056, Icon::Move, "Move/Copy", "M");
+        item(5006, Icon::Paint, "Colour...", "A");
+        item(5001, Icon::EyeOff, "Hide", "V");
+        item(5002, Icon::Eye, "Show only this");
+        item(5003, Icon::Eye, "Show all bodies", "", hidden);
+        item(5013, Icon::Select, "Clear selection", "Esc");
     } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
         int n = (int)m_selBodies.size();
         const Component* comp = m_doc.component(selectedComponent());
@@ -210,6 +255,8 @@ void App::openContextMenu() {
             }
             item(5053, Icon::Rename, "Rename...");
         }
+        if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        item(5056, Icon::Move, "Move/Copy", "M");
         bool shown = false;
         for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
         const bool flat = m_ctxOnFace && m_ctxFlat;
@@ -241,6 +288,11 @@ void App::openContextMenu() {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
         item(-5, f->type == FeatureType::Joint ? Icon::Joint : f->type == FeatureType::Sketch ? Icon::Sketch : f->type == FeatureType::Construct ? conIcon(f->conKind) : f->type == FeatureType::Remove ? Icon::Bin : Icon::Extrude, f->name, "", Avail(false, ""));
+        if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        if (f->type == FeatureType::Sketch && !f->shapes.empty()) {
+            item(5088, Icon::Extrude, "Extrude", "E");
+            item(5089, Icon::Revolve, "Revolve");
+        }
         bool lost = m_build.lostEdges.count(f->id) > 0;
         if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::Construct ? "Pick again what it is made from" : f->type == FeatureType::EdgeFillet ? "Pick its edges again" : f->edges.size() > 1 ? "Pick its faces again" : "Pick its face again");
         if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
@@ -272,6 +324,7 @@ void App::openContextMenu() {
         if (f->type != FeatureType::Remove) item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
     } else if (m_mode == Mode::Model) {
+        if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
         item(5032, Icon::Select, "Select all bodies", "Ctrl+A", needPart());
         item(5033, Icon::Eye, "Show all bodies", "", hidden);
         item(5030, Icon::Fit, "Fit view", "F6");
@@ -281,7 +334,11 @@ void App::openContextMenu() {
         item(5036, Icon::XRay, m_xray ? "Solid view" : "See-through (X-ray)", "", {}, m_xray);
         item(5037, Icon::Sketch, "New sketch", "K");
     } else {
-        item(5038, Icon::Finish, m_mode == Mode::EditFeature ? "OK (finish editing)" : "Done", "Enter");
+        const bool dialog = m_mode == Mode::EditFeature;
+        const char* why = dialog ? cantFinish() : "";
+        if (dialog) item(5038, Icon::Finish, "OK", "Enter", Avail(!why[0], why));
+        item(5083, Icon::Delete, dialog ? "Cancel" : "Done", "Esc");
+        item(5030, Icon::Fit, "Fit view", "F6");
     }
     m_menuOpen = 93;
     m_ctxPos = GetMousePosition();
@@ -301,6 +358,27 @@ void App::runContextPick(int id) {
     case 5043: startSketchMirror(); break;
     case 5044: toggleConstruction(); break;
     case 5060: case 5061: case 5062: case 5063: ruleMenuPick(id); break;
+    case 5080:
+        sketchCancel();
+        setSketchTool(SketchTool::Select);
+        break;
+    case 5081: if (const CmdEntry* e = toolToRepeat()) runCommand(CmdEntry(*e)); break;
+    case 5082: undoChainPoint(); break;
+    case 5083: m_escape = true; break;
+    case 5084: startEdgeFillet(false); toolUsed(49); break;
+    case 5085: startEdgeFillet(true); toolUsed(50); break;
+    case 5086: {
+        const int body = m_picks.empty() ? -1 : m_picks[0].body;
+        dropPicks();
+        if (body >= 0) selectPart(body, false);
+        break;
+    }
+    case 5088: startFeature(FeatureType::Extrude); break;
+    case 5089: startFeature(FeatureType::Revolve); break;
+    case 5090: if (const Feature* f = pickOwner()) editFeature(f->id); break;
+    case 5091: if (const Feature* f = pickOwner()) openSketch(f->sketchId); break;
+    case 5087: if (const PartPick* p = flatPick()) lookAt(planeFromFace(p->at, m_edgeBuild.tris[p->tri].normal)); break;
+    case 5056: startMove(); toolUsed(56); break;
     case 5045: finishSketch(); break;
     case 5046: if (Feature* sk = currentSketch()) lookAt(sk->plane); break;
     case 5047:
@@ -332,7 +410,7 @@ void App::runContextPick(int id) {
     case 5008: startJoint(3); break;
     case 5009: startJoint(1); break;
     case 5010: startJoint(2); break;
-    case 5013: m_selBodies.clear(); break;
+    case 5013: dropPicks(); m_selBodies.clear(); break;
     case 5050: lockComponent(selectedComponent()); break;
     case 5051: insertAgain(selectedComponent()); break;
     case 5052:
@@ -403,9 +481,9 @@ void App::runContextPick(int id) {
         if (toolOpen() == ToolKind::Hole)
             if (const TriangleHit hit = hitPart(m_edgeBuild, {Vector3Add(m_ctxFace.a, Vector3Scale(m_ctxFace.n1, 0.05f)), Vector3Negate(m_ctxFace.n1)}, seenOnly())) holeOnFace(hit.tri, hit.point);
         break;
-    case 5070: startFaceTool(FeatureType::PressPull, &m_ctxFace); break;
-    case 5071: startFaceTool(FeatureType::DeleteFace, &m_ctxFace); break;
-    case 5072: startFaceTool(FeatureType::Thicken, &m_ctxFace); break;
+    case 5070: startFaceTool(FeatureType::PressPull, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(71); break;
+    case 5071: if (m_picks.empty()) startFaceTool(FeatureType::DeleteFace, &m_ctxFace); else deletePicked(); break;
+    case 5072: startFaceTool(FeatureType::Thicken, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(352); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {
@@ -468,7 +546,7 @@ void App::drawExportDialog() {
     DrawRectangle((int)x + 3, (int)y + 4, (int)w, (int)h, col::shadow);
     DrawRectangleRec(r, col::dialog);
     DrawRectangleLinesEx(r, 1.0f, col::border);
-    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "Export STL" : m_exportFormat == 1 ? "Export 3MF" : "Export STEP");
+    titleBar({x + 1, y + 1, w - 2, 26}, m_exportFormat == 0 ? "EXPORT STL" : m_exportFormat == 1 ? "EXPORT 3MF" : "EXPORT STEP");
     Vector2 m = GetMousePosition();
     if (CheckCollisionPointRec(m, r) && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) m_mouseUsed = true;
     float cy = y + 34;
@@ -485,23 +563,17 @@ void App::drawExportDialog() {
         bool hover = CheckCollisionPointRec(m, row);
         bool on = m_exportBodies.count(id) > 0;
         if (hover) DrawRectangleRec(row, col::hover);
-        Rectangle cb = {row.x + 6, row.y + 6, 13, 13};
-        DrawRectangleRec(cb, col::dialog);
-        bevel(cb, true);
-        if (on) {
-            DrawLineEx({cb.x + 3, cb.y + 6.5f}, {cb.x + 5.5f, cb.y + 9.5f}, 1.8f, col::text);
-            DrawLineEx({cb.x + 5.5f, cb.y + 9.5f}, {cb.x + 10, cb.y + 3}, 1.8f, col::text);
-        }
+        tickBox({row.x + 5, row.y + 4, 16, 16}, on, hover);
         Color bc = m_doc.bodyColor(id);
         DrawRectangleRec({row.x + 26, row.y + 6, 13, 13}, bc.a ? bc : col::part);
         DrawRectangleLinesEx({row.x + 26, row.y + 6, 13, 13}, 1.0f, col::border);
         text(m_doc.bodyName(id), row.x + 46, row.y + 5, 13, on ? col::text : col::subtle);
         std::string info = std::to_string(m_build.bodyTris[i].second - m_build.bodyTris[i].first) + " tri" + (m_hiddenBodies.count(id) ? ", hidden" : "");
-        text(info, row.x + row.width - textWidth(info, 12) - 8, row.y + 6, 12, col::faint);
+        text(info, row.x + row.width - textWidth(info, 12) - 8, row.y + 6, 12, col::subtle);
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { if (on) m_exportBodies.erase(id); else m_exportBodies.insert(id); }
         cy += rowH;
     }
-    if (n > 10) text("(first 10 bodies shown)", x + 12, cy - 2, 11, col::faint);
+    if (n > 10) text("(first 10 bodies shown)", x + 12, cy - 2, 11, col::subtle);
     cy = list.y + listH + 12;
     if (m_exportFormat == 0) {
         static const char* modes[3] = {"One STL file with all ticked bodies", "One STL file per body", "One file, laid out side by side for printing"};
@@ -515,22 +587,22 @@ void App::drawExportDialog() {
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_exportSplit = k;
             cy += 26;
         }
-        text("STL has no units or colours: slicers read it as mm.", x + 12, cy + 4, 12, col::faint);
+        text("STL has no units or colours: slicers read it as mm.", x + 12, cy + 4, 12, col::subtle);
         cy += 30;
     } else if (m_exportFormat == 2) {
         const char* lines[5] = {"For Fusion and other CAD programs. Sizes are in mm.", "Exact: flat faces, holes, cylinders, cones, balls and rings.",
                                 "Close: other smooth curves, such as splines and ellipses.", "Not smooth: threads, twists and lofts become small flat pieces.",
                                 "The sketches and steps behind the part are not in the file."};
-        for (int k = 0; k < 5; k++) text(lines[k], x + 12, cy + 2 + 16 * k, 12, col::faint);
+        for (int k = 0; k < 5; k++) text(lines[k], x + 12, cy + 2 + 16 * k, 12, col::subtle);
         cy += 88;
     } else {
-        text("Each body becomes its own object with its colour,", x + 12, cy + 2, 12, col::faint);
-        text("so the slicer can set them up one by one.", x + 12, cy + 18, 12, col::faint);
+        text("Each body becomes its own object with its colour,", x + 12, cy + 2, 12, col::subtle);
+        text("so the slicer can set them up one by one.", x + 12, cy + 18, 12, col::subtle);
         cy += 40;
     }
     int count = (int)m_exportBodies.size();
     std::string go = count ? "Export " + std::to_string(count) + " bod" + (count == 1 ? "y..." : "ies...") : "Tick a body first";
-    if (button({x + w - 230, y + h - 38, 130, 28}, go.c_str(), false, count > 0) || (enter && count > 0)) { runExport(); return; }
+    if (button({x + w - 230, y + h - 38, 130, 28}, go.c_str(), count > 0, count > 0) || (enter && count > 0)) { runExport(); return; }
     if (button({x + w - 92, y + h - 38, 80, 28}, "Cancel")) m_exportOpen = false;
 }
 

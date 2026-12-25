@@ -317,10 +317,10 @@ struct Writer {
     b.heading("Held", kLeft, kWide);
     {
         const std::vector<float> ends = {80, 104, 128, 152, kWide};
-        b.row({"What", "Along X", "Up (Y)", "Along Z", "It holds back"}, ends, kLeft, true);
+        b.row({"What", "Along X", "Along Y", "Up (Z)", "It holds back"}, ends, kLeft, true);
         auto n = [](float f) { return num3(std::fabs(f) < 5e-4f ? 0.0f : f); };
         for (size_t i = 0; i < s.holds.size() && i < res.reactions.size(); i++) {
-            const Vector3 q = res.reactions[i];
+            const Vector3 q = toUser(res.reactions[i]);
             b.row({holdText(s, (int)i), n(q.x), n(q.y), n(q.z), num3(Vector3Length(q)) + " N"}, ends, kLeft);
         }
     }
@@ -459,8 +459,9 @@ struct Writer {
             if (std::fabs(d[1]) > std::fabs(most.y)) most.y = d[1];
             if (std::fabs(d[2]) > std::fabs(most.z)) most.z = d[2];
         }
+        most = toUser(most);
         const std::vector<float> ends = {60, 90, 120, 150, kWide};
-        b.row({"", "Along X", "Up (Y)", "Along Z", "In all"}, ends, kLeft, true);
+        b.row({"", "Along X", "Along Y", "Up (Z)", "In all"}, ends, kLeft, true);
         b.row({"The most anywhere, mm", num3(most.x), num3(most.y), num3(most.z), num3(res.maxDisp)}, ends, kLeft);
     }
     }
@@ -494,7 +495,8 @@ struct Writer {
         if (many) pair("In", shortened(partText(h.part), kText, 60));
         pair("Stress", num3(h.stress) + " of " + num3(P.yield) + " MPa");
         if (P.layerYield > 0) pair("Pull between layers", num3(h.layer) + " of " + num3(P.layerYield) + " MPa");
-        std::snprintf(buf, sizeof buf, "X %.1f, Y %.1f, Z %.1f mm", h.at.x, h.at.y, h.at.z);
+        const Vector3 at = toUser(h.at);
+        std::snprintf(buf, sizeof buf, "X %.1f, Y %.1f, Z %.1f mm", at.x, at.y, at.z);
         pair("Where", buf);
         if (res.units.size() > 1 && h.load >= 0) pair("Mostly from", solvedName(s, h.load));
         b.y += 1.5f;
@@ -560,7 +562,8 @@ struct Writer {
         b.row({"Where", "Stress", "Movement", "Safety factor"}, ends, kLeft, true);
         for (size_t i = 0; i < s.probes.size(); i++) {
             const fea::Sample q = fea::sampleAt(res, s.probes[i].p, s.probes[i].n);
-            std::snprintf(buf, sizeof buf, "%c: X %.1f, Y %.1f, Z %.1f", (char)('A' + i), s.probes[i].p.x, s.probes[i].p.y, s.probes[i].p.z);
+            const Vector3 at = toUser(s.probes[i].p);
+            std::snprintf(buf, sizeof buf, "%c: X %.1f, Y %.1f, Z %.1f", (char)('A' + i), at.x, at.y, at.z);
             b.row({buf, num3(q.stress) + " MPa", num3(Vector3Length(q.disp)) + " mm", factorText(q.safety)}, ends, kLeft);
         }
     }
@@ -632,7 +635,8 @@ void Writer::stress() {
         std::vector<std::string> points;
         if (!res.spots.empty()) {
             const fea::HotSpot& h = res.spots[0];
-            std::snprintf(buf, sizeof buf, "The weakest spot is at X %.1f, Y %.1f (up), Z %.1f mm", h.at.x, h.at.y, h.at.z);
+            const Vector3 at = toUser(h.at);
+            std::snprintf(buf, sizeof buf, "The weakest spot is at X %.1f, Y %.1f, Z %.1f (up) mm", at.x, at.y, at.z);
             points.push_back(std::string(buf) + (many ? ", in " + partText(h.part) : "") + (res.units.size() > 1 && h.load >= 0 ? ", mostly because of " + solvedName(s, h.load) + "." : "."));
         }
         if (s.loads.size() == 1) points.push_back("It takes " + mostText(s, res, 0, 2) + " with a safety factor of 2, and gives way at about " + mostText(s, res, 0, 1) + ".");
@@ -707,12 +711,12 @@ void Writer::vibration() {
     b.page("The ways it shakes", "From the slowest up. Stay 20% away from each of them. The shapes are drawn much bigger than they are.");
     {
         const std::vector<float> ends = {8, 36, 64, 104, 126, 150, kWide};
-        b.row({"", "Speed", "Turns", "Stay away from", "Along X", "Up (Y)", "Along Z"}, ends, kLeft, true);
+        b.row({"", "Speed", "Turns", "Stay away from", "Along X", "Along Y", "Up (Z)"}, ends, kLeft, true);
         auto share = [&](float f) { std::snprintf(buf, sizeof buf, "%.0f%%", f * 100); return std::string(buf); };
         for (size_t i = 0; i < modes.size(); i++) {
             const float rpm = modes[i].hz * 60;
             b.row({std::to_string(i + 1), num3(modes[i].hz) + " Hz", whole(rpm) + " rpm", whole(rpm * (1 - kApart)) + " - " + whole(rpm * (1 + kApart)) + " rpm",
-                   share(modes[i].share[0]), share(modes[i].share[1]), share(modes[i].share[2])}, ends, kLeft);
+                   share(modes[i].share[0]), share(modes[i].share[2]), share(modes[i].share[1])}, ends, kLeft);
         }
         b.words("The last three columns: how much of the part's weight swings that way. Little in all three means that it twists or ripples.", kLeft, kWide, kSmall, kGrey);
         b.y += 3;
@@ -862,8 +866,8 @@ void Writer::heat() {
         size_t hot = 0;
         for (size_t n = 1; n < h.temp.size(); n++) if (h.temp[n] > h.temp[hot]) hot = n;
         if (hot < res.nodeAt.size()) {
-            const Vector3 at = res.nodeAt[hot];
-            std::snprintf(buf, sizeof buf, "The warmest place is at X %.1f, Y %.1f (up), Z %.1f mm.", at.x, at.y, at.z);
+            const Vector3 at = toUser(res.nodeAt[hot]);
+            std::snprintf(buf, sizeof buf, "The warmest place is at X %.1f, Y %.1f, Z %.1f (up) mm.", at.x, at.y, at.z);
             say.push_back(buf);
         }
         const int heatLoad = (int)size.size() - 1;

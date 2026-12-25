@@ -1,4 +1,5 @@
 #include "OrbitCamera.h"
+#include <cmath>
 #include "raymath.h"   // Vector3 maths helpers (add, scale, cross product...)
 
 const float kSteepest = 89.95f;  // straight down as far as the eye can tell, but "up" still has a direction
@@ -49,6 +50,12 @@ void OrbitCamera::update() {
     recalculatePosition();
 }
 
+bool OrbitCamera::ortho() const {
+    const float turn = std::fabs(std::remainder(m_yaw, 90.0f));
+    return m_ortho || std::fabs(m_pitch) >= kSteepest - 0.001f || (std::fabs(m_pitch) < 0.001f && turn < 0.001f) ||
+           (std::fabs(m_pitch - m_facePitch) < 0.001f && std::fabs(std::remainder(m_yaw - m_faceYaw, 360.0f)) < 0.001f);
+}
+
 void OrbitCamera::recalculatePosition() {
     // Turn (yaw, pitch, distance) into an x/y/z position.
     // This is "spherical coordinates": imagine standing on a ball around the target.
@@ -62,7 +69,7 @@ void OrbitCamera::recalculatePosition() {
     };
 
     m_camera.target   = m_target;
-    if (m_ortho) {
+    if (ortho()) {
         // same framing as the 45 degree perspective view at this distance; the eye sits far back so nothing is clipped
         m_camera.projection = CAMERA_ORTHOGRAPHIC;
         m_camera.fovy       = 2.0f * m_distance * tanf(22.5f * DEG2RAD);
@@ -72,6 +79,12 @@ void OrbitCamera::recalculatePosition() {
         m_camera.fovy       = 45.0f;
         m_camera.position   = Vector3Add(m_target, offset);
     }
+}
+
+Vector3 OrbitCamera::nearer(Vector3 p, float part) const {
+    const Vector3 to = Vector3Subtract(m_camera.position, p);
+    // the eye of the orthographic view is far behind where it seems to be
+    return Vector3Add(p, Vector3Scale(to, ortho() ? part * m_distance / std::max(Vector3Length(to), 1e-6f) : part));
 }
 
 void OrbitCamera::setView(Vector3 target, float yawDeg, float pitchDeg, float distance) {

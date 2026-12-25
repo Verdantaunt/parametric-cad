@@ -143,7 +143,7 @@ Blue lines can still move, white (dark in the light theme) ones are fully decide
 
 ### Example: a bracket with a boss
 
-1. `K`, click the blue Top plane. `R`, click, type `90` `Tab` `60` `Enter`. `C`, click inside, `6` `Enter` (twice, for two holes). `Enter` to finish.
+1. `K`, click the blue Top plane. `R`, click, type `90` `Tab` `60` `Enter`. `C`, click inside, `6` `Enter` (twice, for two holes). `Enter` twice to finish.
 2. `E`, click the rectangle, `6` `Enter`.
 3. `K`, click the top face. `C`, click the middle, `30` `Enter`. `Enter`. `E`, click the circle, `14` `Enter`.
 4. `K`, click the top of the boss. `C`, `16` `Enter`, `Enter`. `E`, click it, type `-12`, click **Cut**, `Enter`.

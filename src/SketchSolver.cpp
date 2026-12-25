@@ -720,8 +720,37 @@ bool solveSketchRules(Feature& sk, int dragShape, int dragPoint, Vector2 dragTo)
     return solveSketchRules(sk, pulls);
 }
 
+// A new radius on a rounded corner: the two lines stay where they are, and the arc slides along them. Left to the solver alone,
+// the lines would give way as much as the arc does.
+static void slideCorners(Feature& sk) {
+    for (const SketchRule& rule : sk.rules) {
+        if (rule.driven || (rule.type != RuleType::Radius && rule.type != RuleType::Diameter) || rule.refs.empty() || rule.refs[0].kind != RefKind::Circle) continue;
+        const double want = std::fabs(rule.value) / (rule.type == RuleType::Diameter ? 2 : 1);
+        for (Shape& s : sk.shapes) {
+            const int n = (int)s.pts.size(), segs = segmentCount(s), i = rule.refs[0].index;
+            if (s.id != rule.refs[0].shape || s.type != ShapeType::Polyline || s.spline || segs < 3 || i < 0 || i >= segs || (!s.closed && (i == 0 || i == segs - 1))) continue;
+            const int before = (i + segs - 1) % segs, after = (i + 1) % segs;
+            auto bulge = [&](int k) { return k < (int)s.bulges.size() ? (double)s.bulges[k] : 0.0; };
+            if (bulge(i) == 0 || bulge(before) != 0 || bulge(after) != 0) continue;
+            auto at = [&](int k) { const Vector2 p = s.pts[k % n]; return V2{p.x, p.y}; };
+            const V2 from = at(before), t1 = at(i), t2 = at(i + 1), to = at(after + 1);
+            const V2 in = unit(t1 - from), out = unit(to - t2);
+            const double chord = len(t2 - t1), sweep = 4 * std::atan(bulge(i)), now = chord / 2 / std::fabs(std::sin(sweep / 2)), turn = cross(in, out);
+            if (std::fabs(now - want) < 1e-4 || want < 1e-3 || std::fabs(turn) < 1e-3) continue;
+            if (std::fabs(wrapPi(std::atan2(turn, dot(in, out)) - sweep)) > 1e-2) continue;  // the arc isn't smooth with its lines
+            const V2 corner = t1 + in * (cross(t2 - t1, out) / turn);
+            const double gap = want * std::tan(std::fabs(sweep) / 2);
+            if (std::fabs(len(corner - t1) - len(corner - t2)) > 1e-2 || gap > len(corner - from) - 1e-3 || gap > len(to - corner) - 1e-3) continue;
+            const V2 a = corner - in * gap, b = corner + out * gap;
+            s.pts[i] = {(float)a.x, (float)a.y};
+            s.pts[(i + 1) % n] = {(float)b.x, (float)b.y};
+        }
+    }
+}
+
 bool solveSketchRules(Feature& sk, const std::vector<SketchPull>& pulls) {
     if (sk.rules.empty() && pulls.empty()) return true;
+    if (pulls.empty()) slideCorners(sk);
     Work w;
     loadWork(w, sk);
     // the variables: params the rules (and the involved shapes' own rules) reach

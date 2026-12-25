@@ -1,6 +1,7 @@
 #include "FaceEdit.h"
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <cmath>
 #include <map>
@@ -350,6 +351,29 @@ struct Carried {
 };
 constexpr double kHair = 1e-4;  // mm
 
+// Two sides of nothing inside the body: what is left when a fill only touches the part. There more than two triangles meet
+// at an edge.
+static bool hasFilm(const Manifold& m) {
+    const manifold::MeshGL mesh = m.GetMeshGL();
+    std::map<std::array<float, 3>, uint32_t> ids;
+    std::vector<uint32_t> at(mesh.vertProperties.size() / mesh.numProp);
+    for (size_t v = 0; v < at.size(); v++) {
+        const float* p = &mesh.vertProperties[v * mesh.numProp];
+        at[v] = ids.insert({{p[0], p[1], p[2]}, (uint32_t)ids.size()}).first->second;
+    }
+    std::vector<uint64_t> edges;
+    edges.reserve(mesh.triVerts.size());
+    for (size_t t = 0; t + 2 < mesh.triVerts.size(); t += 3)
+        for (int k = 0; k < 3; k++) {
+            const uint32_t a = at[mesh.triVerts[t + k]], b = at[mesh.triVerts[t + (k + 1) % 3]];
+            if (a != b) edges.push_back((uint64_t)std::min(a, b) << 32 | std::max(a, b));
+        }
+    std::sort(edges.begin(), edges.end());
+    int doubled = 0;
+    for (size_t k = 2; k < edges.size(); k++) doubled += edges[k] == edges[k - 2] && (k < 3 || edges[k] != edges[k - 3]);
+    return doubled > 2;
+}
+
 static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<char>& picked, const std::vector<int>& gone, std::string& error) {
     static const char* kNo = "The faces around it don't meet when it is taken away. Click the faces beside it too, or fewer";
     std::vector<Carried> around;
@@ -385,6 +409,13 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
             if (a == b) bend[a->second] += way;
             else if (rim.count(corner) || rim.count(far)) meet[std::minmax(a->second, b->second)] += way;
         }
+    }
+    // A flat face that runs smoothly into a rounding: carrying the rounding on across it only leans the face a little
+    for (int t : gone) {
+        if (m.areas[t] <= 1e-9) continue;
+        const bool flat = std::none_of(gone.begin(), gone.end(), [&](int o) { return m.face[o] == m.face[t] && m.areas[o] > 1e-9 && linalg::dot(m.normals[o], m.normals[t]) < 1 - 1e-6; });
+        for (int o : m.beside[t])
+            if (flat && o >= 0 && !picked[o] && m.areas[o] > 1e-9 && bend[number[m.face[o]]] != 0 && linalg::dot(m.normals[o], m.normals[t]) > 0.97) { error = kNo; return {}; }
     }
     const manifold::Box box = part.BoundingBox();
     const double room = 0.5 * len(box.Size()) + 1;
@@ -436,12 +467,14 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
         return true;
     };
     // Try one way for the faces around to meet: fill what is missing, or cut what is too much, or both.
-    auto attempt = [&](const Manifold (&want)[3], Change& c) {
+    // overlap: let the fill go into the part wherever nothing else is really there, also where the boxes say something may be.
+    auto attemptOnce = [&](const Manifold (&want)[3], Change& c, bool overlap) {
         // Which lumps belong to what goes. Two faces in one plane are never exactly in it, so the lumps would hang together by films
         // of no thickness. The hair takes those away, and shows where to look in the real thing.
         // `apart`: the lumps, `real`: the same without the hair, `solid`: all that is there, also where the part is already.
         auto lumps = [&](const Manifold& apart, const Manifold& real, const std::function<Manifold(const Manifold&)>& solid, bool outside, Manifold& into) {
-            std::vector<manifold::Box> mine, others;
+            std::vector<manifold::Box> mine;
+            std::vector<Manifold> others;
             for (const Manifold& lump : apart.Decompose()) {
                 if (lump.IsEmpty() || lump.Volume() <= 0) continue;  // (a hollow in another lump comes as one of its own)
                 const Inside in(lump);
@@ -450,12 +483,16 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
                 const manifold::Box b = lump.BoundingBox();
                 if (touches) for (int k = 0; k < 3; k++) if (b.min[k] < lo[k] + 0.1 * room || b.max[k] > hi[k] - 0.1 * room) return false;  // never closes
                 // (it runs thin where a rounding starts, and the hair cuts that off: look a little further)
-                (touches ? mine : others).push_back({b.min - vec3(0.05), b.max + vec3(0.05)});
+                if (touches) mine.push_back({b.min - vec3(0.05), b.max + vec3(0.05)});
+                else others.push_back(lump);
             }
             for (const manifold::Box& b : mine) {
                 const Manifold here = Manifold::Cube(b.Size()).Translate(b.min);
-                const bool alone = std::none_of(others.begin(), others.end(), [&](const manifold::Box& o) { return o.DoesOverlap(b); });
-                into = into + (alone ? solid(here) : real ^ here);  // overlapping the part leaves no seam
+                const bool alone = std::none_of(others.begin(), others.end(), [&](const Manifold& o) {
+                    const manifold::Box near = {o.BoundingBox().min - vec3(0.05), o.BoundingBox().max + vec3(0.05)};
+                    return near.DoesOverlap(b) && !(overlap && (o ^ here).IsEmpty());
+                });
+                into = into + (alone ? solid(here) : real ^ here);  // overlapping the part leaves no seam; only touching it leaves a film inside
             }
             return true;
         };
@@ -465,6 +502,13 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
         if (fills && works(c = Change{both.add, Manifold()})) return true;
         if (cuts && works(c = Change{Manifold(), both.cut})) return true;
         return fills && cuts && !both.add.IsEmpty() && !both.cut.IsEmpty() && works(c = both);
+    };
+    auto attempt = [&](const Manifold (&want)[3], Change& c) {
+        if (!attemptOnce(want, c, false)) return false;
+        if (!hasFilm(c.on(part)) || hasFilm(part)) return true;
+        Change wide;
+        if (attemptOnce(want, wide, true) && !hasFilm(wide.on(part))) c = wide;
+        return true;
     };
     // Outside corners: what is inside all of the faces. Inside corners: inside any of them. A mix has a group of
     // one kind among the other; the corners that are still there rule most of those out.
