@@ -403,6 +403,7 @@ Two examples are under **Examples** on the tab.
 - [x] v1.25: sketches tied to the edges of the part, extrude and revolve of several areas, threaded holes and several holes in one step, stress study with vibration, buckling, heat, lighter shapes and loads on a point
 - [x] v1.26: drawings like in Fusion (more views and dimensions, several sheets, centre lines, tolerances, hole table); delete face, press pull on curved faces, draft, thicken, extrude to a face; New body, Join or Cut picked by itself; units in number boxes; stress study of several parts together, with a report for every study
 - [x] v1.27: `D` for a dimension at any time, red constraint icons with explanations, Intersect, tangent chain; holes in the middle of round edges, mirror and patterns from a clicked face or edge; drawings with broken views, inches, lines and pictures; fixes from building real parts by hand
+- [x] v1.28: Z is up everywhere, as in Fusion; a click picks faces, edges and sketch areas, then the tool; quick rebuilds of big designs; later steps follow when an early one changes, and steps can be dragged in the timeline; tidier dialogs that fit small windows; real cut faces in the section view
 - [ ] Version history in the cloud (share and sync designs; the storage is already built for it, see docs/version-history.md and docs/library.md)
 - [ ] Slicer
 
