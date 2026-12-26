@@ -133,7 +133,8 @@ struct Layout::Impl {
     // folded along a straight line between where its two ends go.
     vec3 foldPiece(const Bend& b, vec3 p, double from, double to) const {
         const D2 q = D2{p.x, p.y} - b.o, side = b.o + b.a * dot(q, b.a);
-        const double x = std::clamp((dot(q, b.d) / b.W - from) / (to - from), 0.0, 1.0);
+        double x = std::clamp((dot(q, b.d) / b.W - from) / (to - from), 0.0, 1.0);
+        x = x < 1e-5 ? 0 : x > 1 - 1e-5 ? 1 : x;  // on the line where two pieces meet
         const D2 e0 = side + b.d * (from * b.W), e1 = side + b.d * (to * b.W);
         const vec3 p0 = fold(b, {e0.x, e0.y, p.z}, true), p1 = fold(b, {e1.x, e1.y, p.z}, true);
         return p0 * (1 - x) + p1 * x;
@@ -692,7 +693,7 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
         }
     }
 
-    I.flat = flatNow();
+    I.flat = I.bends.empty() ? I.regions[0].area : closed(flatNow());  // (without the seams between the faces and the bends)
     outlineOf(I.flat, L);
     for (const auto& b : I.bends) {
         double umin = 1e30, umax = -1e30;
@@ -715,6 +716,11 @@ struct World {
     bool below = false;
     double t = 0;
 };
+// To steps of a millionth of a mm. Pieces of a sheet that meet come out at the very same corners then, and grow together.
+vec3 snapped(vec3 p) {
+    const double grid = 1048576;
+    return {std::round(p.x * grid) / grid, std::round(p.y * grid) / grid, std::round(p.z * grid) / grid};
+}
 vec3 toWorld(const World& L, vec3 p) {
     const SketchPlane& pl = L.plane;
     double z = p.z - (L.below ? L.t : 0);
@@ -749,7 +755,7 @@ Manifold solid(const Layout& L, bool flat) {
         const Aff M = r.M;
         const CrossSection area = I.hasCuts ? r.area - I.through : r.area;
         if (area.IsEmpty()) continue;
-        pieces.push_back(cutBy(k, Manifold::Extrude(area.ToPolygons(), L.t)).Warp([w, M](vec3& v) { v = toWorld(w, M(v)); }));
+        pieces.push_back(cutBy(k, Manifold::Extrude(area.ToPolygons(), L.t)).Warp([w, M](vec3& v) { v = snapped(toWorld(w, M(v))); }));
     }
     for (const auto& b : I.bends) {
         const auto& parent = I.regions[b.parent];
@@ -759,7 +765,7 @@ Manifold solid(const Layout& L, bool flat) {
         const int n = stepsOf(b.theta);
         for (int j = 0; j < n; j++) {
             Manifold piece = bentPiece(I, b, strip, (double)j / n, (double)(j + 1) / n);
-            if (!piece.IsEmpty()) pieces.push_back(piece.Warp([w, M](vec3& v) { v = toWorld(w, M(v)); }));
+            if (!piece.IsEmpty()) pieces.push_back(piece.Warp([w, M](vec3& v) { v = snapped(toWorld(w, M(v))); }));
         }
     }
     if (pieces.empty()) return Manifold();
