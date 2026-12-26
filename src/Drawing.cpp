@@ -1,5 +1,6 @@
 #include "Drawing.h"
 #include "Render.h"
+#include "SheetMetal.h"
 
 #include "raymath.h"
 
@@ -32,6 +33,7 @@ std::string slotName(const DrawingSheet& sheet, int slot) {
     const DrawingView& v = sheet.views[slot - FirstExtra];
     if (v.kind == 0) return "Section " + v.letter + "-" + v.letter;
     if (v.kind == 1) return "Detail " + v.letter;
+    if (v.kind == 2 && v.sheet > 0) return "Flat pattern";
     if (v.kind == 2) return kOrientNames[std::clamp(v.orient, 0, 9)] + std::string(" view");
     return std::string("Projected view, ") + (v.b.y > 0 ? "above" : v.b.y < 0 ? "below" : "") + (v.b.x && v.b.y ? " " : "") + (v.b.x > 0 ? "right" : v.b.x < 0 ? "left" : "");
 }
@@ -846,7 +848,7 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
             r /= n;
             bool round = r > diag * 1e-3f;
             for (int i = 0; i < n && round; i++)
-                if (std::fabs(Vector2Distance(c, loop[i]) - r) > r * 0.02f + 1e-3f) round = false;
+                if (std::fabs(Vector2Distance(c, loop[i]) - r) > r * 0.02f + 1e-3f || Vector2Distance(c, Vector2Scale(Vector2Add(loop[i], loop[i + 1]), 0.5f)) < r * 0.94f) round = false;  // (all corners of a long box are as far out)
             if (!round) continue;
             // seen or hidden: test points around it
             Circle ci{c, r, false};
@@ -1056,6 +1058,10 @@ ViewGeom clipView(const ViewGeom& g, Vector2 c, float radius) {
         float t0, t1;
         if (insideCircle(a, b, c, radius, t0, t1)) out.straight.push_back({Vector2Lerp(a, b, t0), Vector2Lerp(a, b, t1)});
     }
+    for (const BendMark& b : g.bends) {
+        float t0, t1;
+        if (insideCircle(b.a, b.b, c, radius, t0, t1)) out.bends.push_back({Vector2Lerp(b.a, b.b, t0), Vector2Lerp(b.a, b.b, t1), b.note});
+    }
     for (Vector2 p : g.points)
         if (Vector2Distance(p, c) <= radius) out.points.push_back(p);
     for (const auto& [b, p] : g.anchors)
@@ -1159,16 +1165,49 @@ Axes projectedAxes(const Axes& parent, Vector2 side, bool firstAngle) {
     return a;
 }
 
+void readFlats(Model& m, const Document& doc, const BuildResult& b, const DrawingSheet& sheet) {
+    for (const DrawingView& v : sheet.views) {
+        if (v.kind != 2 || v.sheet <= 0 || m.flats.count(v.sheet)) continue;
+        FlatSheet& f = m.flats[v.sheet];  // stays empty when there is no such sheet any more
+        sheet::Layout L;
+        std::string error, note;
+        const Feature* step = doc.find(v.sheet);
+        if (!step || step->type != FeatureType::SheetMetal || step->suppressed || !flatPattern(doc, b, v.sheet, L, error, note)) continue;
+        const manifold::MeshGL mesh = sheet::solid(L, true).GetMeshGL();
+        auto at = b.sheets.find(v.sheet);
+        const int body = at != b.sheets.end() ? at->second.body : 1;
+        auto flat = std::make_shared<Mesh>();
+        auto corner = [&](size_t k) { const auto p = mesh.GetVertPos(mesh.triVerts[k]); return Vector3{p.x, p.y, p.z}; };
+        for (size_t t = 0; t < mesh.NumTri(); t++) flat->tris.push_back({corner(t * 3), corner(t * 3 + 1), corner(t * 3 + 2)});
+        flat->body.assign(flat->tris.size(), body);
+        f.mesh = flat;
+        f.axes = {L.plane.u, L.plane.v, Vector3CrossProduct(L.plane.v, L.plane.u)};
+        for (const sheet::BendLine& line : L.bendLines) f.bends.push_back({L.plane.to3D(line.a), L.plane.to3D(line.b), sheet::bendNote(line)});
+    }
+}
+
 // One of the views added by hand; the ones before it are ready.
 static ViewGeom buildExtra(const Model& m, const BuildResult& b, const std::set<int>& hidden, const DrawingSheet& sheet, const DrawingView& v) {
     const ViewGeom from = v.parent >= 0 && v.parent < (int)m.views.size() ? m.views[v.parent] : ViewGeom{};
     if (v.kind == 1) return clipView(from, v.a, std::max(v.b.x, 0.01f));
-    Axes a = v.kind == 2 ? orientAxes(v.orient) : v.kind == 3 ? projectedAxes(from.axes, v.b, sheet.projection == 0) : sectionAxes(from.axes, v);
+    auto flat = v.kind == 2 && v.sheet > 0 ? m.flats.find(v.sheet) : m.flats.end();
+    if (v.kind == 2 && v.sheet > 0 && (flat == m.flats.end() || !flat->second.mesh)) return ViewGeom{};
+    Axes a = flat != m.flats.end() ? flat->second.axes : v.kind == 2 ? orientAxes(v.orient) : v.kind == 3 ? projectedAxes(from.axes, v.b, sheet.projection == 0) : sectionAxes(from.axes, v);
     if (v.turn != 0) {
         float c = std::cos(v.turn * DEG2RAD), s = std::sin(v.turn * DEG2RAD);
         Vector3 u = a.u;
         a.u = Vector3Subtract(Vector3Scale(u, c), Vector3Scale(a.v, s));
         a.v = Vector3Add(Vector3Scale(u, s), Vector3Scale(a.v, c));
+    }
+    if (flat != m.flats.end()) {
+        ViewGeom g = projectMesh(flat->second.mesh, a);
+        for (const FlatSheet::Bend& b : flat->second.bends) {
+            BendMark k{{Vector3DotProduct(b.a, a.u), Vector3DotProduct(b.a, a.v)}, {Vector3DotProduct(b.b, a.u), Vector3DotProduct(b.b, a.v)}, b.note};
+            g.straight.push_back({k.a, k.b});  // dimensions can go to a bend
+            g.points.insert(g.points.end(), {k.a, k.b});
+            g.bends.push_back(std::move(k));
+        }
+        return g;
     }
     if (v.kind >= 2) {
         auto mesh = v.kind == 2 ? m.views[v.orient >= kFlatOrients ? Iso : Front].mesh : from.mesh;  // (corners show it pulled apart)
@@ -1435,7 +1474,7 @@ bool holeCircle(const ViewGeom& g, const Circle& hole, Vector2& middle, float& r
 
 bool canProject(const DrawingSheet& sheet, int slot) {
     if (slot < FirstExtra) return slot >= 0 && slot != Iso;
-    return slot - FirstExtra < (int)sheet.views.size() && sheet.views[slot - FirstExtra].kind >= 2 && isFlat(sheet, slot);
+    return slot - FirstExtra < (int)sheet.views.size() && sheet.views[slot - FirstExtra].kind >= 2 && !sheet.views[slot - FirstExtra].sheet && isFlat(sheet, slot);
 }
 
 bool canBreak(const DrawingSheet& sheet, int slot) {
@@ -1466,7 +1505,7 @@ bool isFlat(const DrawingSheet& sheet, int slot) {
     const DrawingView& v = sheet.views[slot - FirstExtra];
     switch (v.kind) {
     case 1: return isFlat(sheet, v.parent);
-    case 2: return v.orient < kFlatOrients;
+    case 2: return v.sheet > 0 || v.orient < kFlatOrients;
     case 3: return (v.b.x == 0 || v.b.y == 0) && isFlat(sheet, v.parent);
     default: return true;
     }
@@ -1934,6 +1973,7 @@ std::unique_ptr<SheetWork> workOut(const Document& doc, int index, const BuildRe
         w->model.bodies = like->bodies;
         w->model.views.assign(like->views.begin(), like->views.begin() + std::min<size_t>(FirstExtra, like->views.size()));
     }
+    readFlats(w->model, doc, b, w->sheet);
     refresh(w->model, b, hidden, w->sheet, !like);
     w->scene = makeScene(doc, w->sheet, index, w->model, title);
     return w;
@@ -2993,6 +3033,17 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
                 p.polyline({{m.x - r, m.y}, {m.x + r, m.y}}, 0.18f, 2, c);
                 p.polyline({{m.x, m.y - r}, {m.x, m.y + r}}, 0.18f, 2, c);
             }
+        }
+        for (const BendMark& b : g[i].bends) {  // where to bend, and which way
+            p.layer(2);
+            lines({b.a, b.b}, 0.18f, 2);
+            const Vector2 at = Vector2Scale(Vector2Add(b.a, b.b), 0.5f);
+            if (l.gone(i, at)) continue;
+            const Vector2 from = l.toSheet(i, b.a), to = l.toSheet(i, b.b);
+            Vector2 t = Vector2Normalize(Vector2Subtract(to, from));
+            if (t.x < -1e-3f || (std::fabs(t.x) <= 1e-3f && t.y > 0)) t = Vector2Negate(t);  // to be read from below or from the right
+            p.layer(5);
+            p.text(b.note, Vector2Add(l.toSheet(i, at), Vector2{t.y, -t.x}), 2.5f, std::atan2(t.y, t.x) * RAD2DEG, 1, c);
         }
         p.layer(5);
         float middle = l.box[i].x + l.box[i].width / 2;

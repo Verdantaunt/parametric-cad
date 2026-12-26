@@ -495,6 +495,7 @@ struct DrawingView {
     // Projected: b = which side of the parent it was put on (-1, 0 or 1 to the right and up; both = seen from the corner)
     Vector2 a{0, 0}, b{0, 0};
     int     orient = 0;      // base view: dwg::kOrientNames
+    int     sheet = 0;       // base view: the flat pattern of the sheet metal step with this id instead, 0 = the part
     float   turn = 0;        // turned on the sheet, degrees counterclockwise (not details)
     int     style = -1;      // dwg::Style, -1 = like the sheet
     bool    flip = false;    // section: look the other way

@@ -2,6 +2,7 @@
 // part that have to be in the right place in the flat pattern. With K-factor 0.5 bending keeps the volume, so the folded part
 // must weigh what its flat pattern does.
 #include "Check.h"
+#include "Drawing.h"
 #include "Demos.h"
 #include "DxfIO.h"
 #include "Modeler.h"
@@ -317,6 +318,34 @@ int checkSheet() {
         // and the flange between two rounded corners gets slots
         s.flange({{30, 0}}, 20);
         sheetCheck("sheet-round-corners", s, {60, 20, 40}, 0);
+    }
+    {   // the flat pattern as a view on a drawing: right size, bend lines on it, kept in the file, and it follows the K factor
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        s.hole(topPlane(), 30, 25, 4);
+        DrawingView v;
+        v.kind = 2;
+        v.parent = -1;
+        v.sheet = s.sheet;
+        s.doc.drawing.views.push_back(v);
+        Document back;
+        std::string err;
+        const bool kept = loadDocument(saveDocument(s.doc), back, err) && back.drawing.views.size() == 1 && back.drawing.views[0].sheet == s.sheet;
+        auto drawn = [&](const Document& doc) { return dwg::workOut(doc, 0, buildModel(doc), {}, "")->model.views.at(dwg::FirstExtra); };
+        const dwg::ViewGeom g = drawn(back);
+        sheet::Layout L;
+        sheet::layout(s.doc, s.sheet, L, err);
+        const float w = g.hi.x - g.lo.x, h = g.hi.y - g.lo.y;
+        const bool size = std::fabs(w - L.flatW) < 0.01f && std::fabs(h - L.flatH) < 0.01f;
+        const bool bends = g.bends.size() == 1 && g.bends[0].note == sheet::bendNote(L.bendLines[0]) && std::fabs(Vector2Distance(g.bends[0].a, g.bends[0].b) - 60) < 0.01f;
+        back.find(s.sheet)->kFactor = 0.2f;
+        const dwg::ViewGeom other = drawn(back);
+        const bool follows = other.hi.y - other.lo.y < h - 0.1f;
+        back.drawing.views[0].sheet = 999;  // that step is gone: an empty view, no crash
+        const bool gone = drawn(back).empty;
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "%.2f x %.2f (want %.2f x %.2f), %zu bends, %zu holes, file %d, follows %d, gone %d", w, h, L.flatW, L.flatH, g.bends.size(), dwg::holeRows(g).size(), kept, follows, gone);
+        say(kept && size && bends && follows && gone && dwg::holeRows(g).size() == 1, "sheet-on-a-drawing", buf);
     }
     return s_failures;
 }

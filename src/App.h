@@ -1477,6 +1477,7 @@ private:
     void            toggleSheetEdge(Feature& f, const SheetPickEdge& e);
     bool            inFlange(const Feature& f, const SheetPickEdge& e) const;
     void            drawBendLines();
+    void            dwgAddFlat();  // a flat pattern on the drawing: a base view that looks at the unfolded sheet
     void            refreshSheetPick();
     void            sheetHover();
     void            sheetClick();

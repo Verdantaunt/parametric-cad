@@ -2522,9 +2522,12 @@ void App::drawToolbar() {
         pick(250, Icon::Section, "Section view", "Section view  (C)\nCut the part open along a line: click two points in a\nview, then where the section goes. The side you put\nit on decides which way it looks.", kDwgSection);
         pick(251, Icon::DetailView, "Detail view", "Detail view  (M)\nA small area drawn bigger: click its middle, then\nhow big the circle is, then where the view goes.", kDwgDetail);
         pick(728, Icon::BreakView, "Break view", "Break view  (K)\nMakes a long view shorter by leaving out a stretch of it:\nclick where that begins and where it ends. The sizes\nstay the real ones.", kDwgBreak);
+        const bool sheetPart = std::any_of(m_doc.features.begin(), m_doc.features.end(), [](const Feature& f) { return f.type == FeatureType::SheetMetal && !f.suppressed; });
+        const bool placesFlat = m_dwgTool == kDwgBase && !sh.views.empty() && sh.views.back().sheet > 0;
+        if (sheetPart && tool(9503, Icon::FlatPattern, "Flat pattern", "Flat pattern\nThe sheet as it is cut before bending, with the bend lines\nand which way each one goes. Click where it goes.", placesFlat, part)) dwgAddFlat();
         if (listTool(114, Icon::Body, "Isometric view", sh.iso)) { beginChange(); sh.iso = !sh.iso; m_dirty = true; }
         if (listTool(256, Icon::Explode, "Pull the bodies apart in it", sh.exploded, two)) { beginChange(); sh.exploded = !sh.exploded; if (sh.exploded) sh.iso = true; }
-        groupEnd(g, "CREATE", {{700, 701, 250, 251, 728}, {114, 256}});
+        groupEnd(g, "CREATE", {{700, 701, 250, 251, 728, 9503}, {114, 256}});
         g = groupStart();
         if (tool(110, Icon::Select, "Select", "Select / move  (S)\nClick anything to change it, drag to move it,\nDel deletes it. Projected views stay lined up\nwith the view they come from.", m_dwgTool == kDwgSelect)) setDwgTool(kDwgSelect);
         if (tool(702, Icon::TurnView, "Rotate", "Rotate  (R)\nA quarter turn of the picked view,\nwith the dimensions on it.", false, dwgNeedsTurnable())) dwgTurn();

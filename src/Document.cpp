@@ -1632,6 +1632,7 @@ static json sheetToJson(const DrawingSheet& dw) {
         json j = {{"kind", v.kind}, {"parent", v.parent}, {"a", vec2(v.a)}, {"b", vec2(v.b)}, {"flip", v.flip},
                   {"scale", v.scale}, {"pos", vec2(v.pos)}, {"letter", v.letter}};
         if (v.kind == 2) j["orient"] = v.orient;
+        if (v.kind == 2 && v.sheet > 0) j["sheet"] = v.sheet;
         if (v.turn != 0) j["turn"] = v.turn;
         if (v.style >= 0) j["style"] = v.style;
         jd["views"].push_back(j);
@@ -2061,6 +2062,7 @@ static DrawingSheet sheetFromJson(const json& jd) {
             v.kind = std::clamp(j.value("kind", 0), 0, 3);
             v.parent = v.kind == 2 ? -1 : std::clamp(j.value("parent", 0), 0, 3 + (int)dw.views.size());  // only views before it
             v.orient = std::clamp(j.value("orient", 0), 0, 9);
+            if (v.kind == 2) v.sheet = std::max(j.value("sheet", 0), 0);
             v.turn = j.value("turn", 0.0f);
             v.style = std::clamp(j.value("style", -1), -1, 3);
             v.a = toVec2(j.at("a"));
