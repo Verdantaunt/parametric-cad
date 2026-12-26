@@ -13,7 +13,9 @@
 //
 // Several parts at once (Setup::parts): each is filled with cubes of its own material. Where two surfaces
 // are closer than Setup::join the cubes share corners there, as if the parts were glued; elsewhere they
-// move freely, and can even pass through each other: parts that only press on each other are not worked out.
+// move freely. Parts can also only lean on each other (Setup::meet), lean on something solid (Support::lean) and be
+// held by screws (Setup::screws). Then what presses where depends on the loads, so there is one answer for just these
+// sizes of the loads (Result::whole), found by trying (Contact.h).
 //
 // Units: millimetres, newtons, megapascals (N/mm^2). This is a quick estimate, not a certified
 // analysis: printed parts are weaker across their layers than the material numbers say.
@@ -44,6 +46,25 @@ const std::vector<Material>& materials();  // printed plastics, then metals
 struct Support {
     std::vector<int> tris;       // indices into Setup::tris, and past its end into Setup::spots
     bool             slide = false;
+    bool             lean = false;   // only leans on something solid: it can lift off, and slide as far as the grip lets it
+    float            grip = 0;       // ... friction, 0 = slides freely
+};
+
+// How two parts meet where they touch.
+enum class Meet { Glued, Leans, Slides };  // Leans: with friction (Setup::grip)
+struct Pair { int a = 0, b = 0; Meet how = Meet::Glued; };
+
+// A screw through a hole: its head presses on one part, its thread sits in another, or in something solid.
+struct Screw {
+    std::string name;
+    Vector3 head{0, 0, 0};      // the middle of the hole where the head sits
+    Vector3 dir{0, -1, 0};      // from the head towards the thread
+    float   length = 5;         // how thick the part under the head is there, mm
+    float   radius = 1.5f;      // of the hole, mm
+    float   tight = 0;          // N
+    int     part = 0, into = -1;  // the part under the head, and the one with the thread (-1 = something solid)
+    int     support = -1;       // one that stands for it: what it holds back is counted there
+    bool    bothWays = false;   // it can't be told which end the head is: holds both ways
 };
 
 enum class LoadKind {
@@ -79,12 +100,20 @@ struct Setup {
     Material               material = {"PLA", 3500, 0.36f, 45, 1.24f};
     int                    targetElements = 15000;
     bool                   noLoads = false;   // fine without loads: only the grid is wanted (vibration, heat)
+    bool                   free = false;      // nothing holds it: only the grid of the biggest piece (drop test)
     Vector3                layers{0, 0, 0};   // which way the layers are stacked; zero = the same strength every way
     float                  infill = 1;        // share of plastic inside the walls, 0..1
     float                  walls = 1.2f;      // thickness of walls, floors and roofs, mm (only used with infill < 1)
     std::vector<Part>      parts;             // empty: all of `tris` is one part of `material`
     std::vector<int>       spotPart;          // which part each of `spots` lies on (may be empty)
     float                  join = 0.05f;      // parts closer than this are joined, mm
+    Meet                   meet = Meet::Glued;  // how parts meet ...
+    std::vector<Pair>      pairs;             // ... but these
+    float                  grip = 0.3f;       // friction where they lean
+    std::vector<Screw>     screws;
+    std::string            wrong;             // something that was set up can't be: the reason
+    std::vector<std::vector<float>> cases;    // other sizes of the loads to try as well, when they can't be added up
+    Meet meets(int a, int b) const { for (const Pair& p : pairs) if ((p.a == a && p.b == b) || (p.a == b && p.b == a)) return p.how; return meet; }
 };
 
 // A place where the stress peaks.
@@ -119,7 +148,18 @@ struct Joint {
     float   worst = 0;                 // the hardest pull and slide at one place, added up like layerPull, MPa
     struct Bit { int a, b; Vector3 n; };   // corners in each part, and the way out of a
     std::vector<Bit> bits;
+    // parts that only lean: `worst` is the highest pressure, and `force` what b pushes a with
+    Meet    how = Meet::Glued;
+    float   open = 0;                  // share of it that has come apart
 };
+// What a screw has to hold.
+struct ScrewAnswer {
+    float   pull = 0;                  // N, tightening included
+    Vector3 side{0, 0, 0};             // what pushes it sideways, N
+    float   takes = 0;                 // about where the thread is torn out of the plastic, N (0 = not known)
+};
+// The answer for other load sizes in short, without showing it.
+struct Tried { float stress = 0, disp = 0, safety = 999; int load = -1, part = 0; bool byLayers = false; Vector3 at{0, 0, 0}; std::string error; };
 
 // Triangles with the answer painted on their corners (3 per triangle).
 struct Skin {
@@ -182,10 +222,19 @@ struct Result {
     std::shared_ptr<const Grid> grid;
     std::vector<float>   nodeTemp;        // degrees C (heat study)
     std::vector<float>   plastic;         // share of plastic in each cube
+    std::vector<float>   fill;            // how much of each cube is inside the part: less than 1 where a slanted or round surface cuts it
+    // Corners a bit outside the real surface: their stress is read at the closest place on it.
+    struct Pull { int corner; int from[8]; float w[8]; };
+    std::vector<Pull>    pulls;
     float                volume = 0;      // of the part, mm3
     float                density = 1;     // g/cm3
     std::vector<PartAnswer> parts;        // at least one
     std::vector<Joint>   joints;
+    bool                 whole = false;   // one unit, for all loads together at the sizes they had: they can't be added up
+    std::vector<ScrewAnswer> screws;
+    std::vector<std::string> screwNames;
+    std::vector<float>   lifted;          // per support that only leans: the share that has lifted off
+    std::vector<Tried>   tried;           // Setup::cases
     std::vector<int>     trisPart;        // part of each of Setup::tris and Setup::spots (-1 = not known)
     float yieldAt(size_t corner) const { return parts[cornerPart[corner]].yield; }
     float layerYieldAt(size_t corner) const { return parts[cornerPart[corner]].layerYield; }
@@ -194,6 +243,9 @@ struct Result {
 
 // Runs the whole study. `progress` (0..1) and `cancel` may be watched/set from another thread.
 Result solve(const Setup& s, std::atomic<float>* progress = nullptr, std::atomic<bool>* cancel = nullptr);
+
+// Stress at the corners, 6 numbers each, taken to the real surface (Result::pulls).
+void pullIn(const Result& r, std::vector<float>& tensor);
 
 // Fills in what follows from the movement u (3 per corner of the grid): movement, stress and what goes through
 // the joints. pushed: 3 per corner, what works on the part itself there. press: per cube, the stress that would
@@ -224,6 +276,7 @@ float safetyStacked(const Result& r, Vector3 d, const std::vector<Material>& of)
 // One load by itself: the highest stress and movement it makes.
 struct Alone { float stress = 0, disp = 0; };
 Alone loadAlone(const Result& r, int l, float amount);
+Tried tryAmounts(const Result& r, const std::vector<float>& amounts);
 // How much of the part has a safety factor under each limit (rising), then over the last. Adds up to 1.
 std::vector<float> useShares(const Result& r, const std::vector<float>& limits);
 // How big load l may get, the others as they are, before the safety factor drops to `target`.

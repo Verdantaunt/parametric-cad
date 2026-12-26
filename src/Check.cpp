@@ -1161,7 +1161,7 @@ int checkStress() {
     s.loads = {{LoadKind::Twist, faceTo(rod, {0, 1, 0}), {}, 1000, "Twist 1"}};
     r = fea::solve(s);
     const double J = PI * 1e4 / 2, G = 3500 / (2 * 1.36);
-    ok = r.ok && about(r.maxDisp, 1000 * 60 / (G * J) * 10, 0.2) && about(r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, 0.3);
+    ok = r.ok && about(r.maxDisp, 1000 * 60 / (G * J) * 10, 0.2) && about(r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, 0.12);
     std::snprintf(buf, sizeof buf, "edge moves %.4f mm (want %.4f), %.2f MPa (want %.2f) %s", r.maxDisp, 1000 * 60 / (G * J) * 10, r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, r.error.c_str());
     report(ok, "stress-twist", buf);
     s.supports = {{wall, true}};  // in a bearing it can turn
@@ -3663,10 +3663,10 @@ int runCheck(int argc, char** argv) {
     }
     if (!only.empty()) {  // one group of checks, while working on what it is about
         const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"mend", checkMend}, {"together", checkTogether}, {"solids", checkSolids}, {"construct", checkConstruct}, {"tools", checkTools},
-                                                         {"assembly", checkAssembly}, {"joints", checkJoints}, {"studies", checkStudies}, {"render", checkRenderScene}, {"speed", checkSpeed},
+                                                         {"assembly", checkAssembly}, {"joints", checkJoints}, {"studies", checkStudies}, {"parts", checkParts}, {"loads", checkLoads}, {"render", checkRenderScene}, {"speed", checkSpeed},
                                                          {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines(); }}, {"sheet", checkSheet}, {"params", checkParams}, {"import", checkImport}, {"damaged", [] { return checkDamagedFiles(); }}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, edits, faces, mend, together, solids, construct, tools, assembly, joints, studies, render, speed, sketch, sheet, params, import or damaged\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, mend, together, solids, construct, tools, assembly, joints, studies, parts, loads, render, speed, sketch, sheet, params, import or damaged\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3843,6 +3843,7 @@ int runCheck(int argc, char** argv) {
     failures += checkStudies();
     failures += checkParts();
     failures += checkDamagedFiles();
+    failures += checkLoads();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

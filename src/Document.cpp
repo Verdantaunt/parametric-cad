@@ -2134,20 +2134,45 @@ std::string saveDocument(const Document& doc) {
         json js = {{"body", st.body}, {"weight", st.weight}, {"material", fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].name}, {"detail", st.detail},
                    {"layers", st.layers}, {"infill", st.infill}, {"walls", st.walls}};
         json holds = json::array(), loads = json::array();
-        for (const StressHold& h : st.holds) holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
+        for (const StressHold& h : st.holds) {
+            holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
+            if (h.tight != 0) holds.back()["tight"] = h.tight;
+            if (h.turned) holds.back()["turned"] = true;
+        }
         for (const StressLoad& l : st.loads) {
             loads.push_back({{"kind", l.kind}, {"amount", l.amount}, {"dir", l.dir}, {"faces", faces(l.faces)}});
             if (l.kind == 0 && l.dir == 8) loads.back()["way"] = {l.way.x, l.way.y, l.way.z};
+            if (!st.cases.empty()) {
+                std::vector<float> sizes = l.sizes;
+                sizes.resize(st.cases.size(), 0.0f);
+                sizes[std::clamp(st.caseAt, 0, (int)sizes.size() - 1)] = l.amount;
+                loads.back()["sizes"] = sizes;
+            }
         }
         if (!st.probes.empty()) js["probes"] = faces(st.probes);
-        if (st.kind) js["kind"] = st.kind;
+        if (st.kind && st.kind != 5) js["kind"] = st.kind;  // (older versions don't know the drop test: they open it as a stress study)
+        if (!st.cases.empty()) {
+            js["cases"] = json::array();
+            for (size_t c = 0; c < st.cases.size(); c++) js["cases"].push_back({{"name", st.cases[c].name}, {"weight", (int)c == st.caseAt ? st.weight : st.cases[c].weight}});
+            js["caseAt"] = st.caseAt;
+        }
         if (st.bothWays) js["bothWays"] = true;
         if (!st.more.empty()) {
             js["more"] = json::array();
             for (const StressPart& p : st.more) js["more"].push_back({{"body", p.body}, {"material", fea::materials()[std::clamp(p.material, 0, (int)fea::materials().size() - 1)].name}});
         }
         if (st.join != 0.05f) js["join"] = st.join;
+        if (st.touch) js["touch"] = st.touch;
+        if (st.grip != 0.3f) js["grip"] = st.grip;
+        if (!st.touches.empty()) {
+            js["touches"] = json::array();
+            for (const StressTouch& t : st.touches) js["touches"].push_back({t.a, t.b, t.how});
+        }
         if (st.keep != 50) js["keep"] = st.keep;
+        if (st.kind == 5 || st.dropHigh != 1000 || st.dropOn) {
+            js["drop"] = {{"open", st.kind == 5}, {"high", st.dropHigh}, {"on", st.dropOn}};
+            if (st.dropOn == 6) js["drop"]["spot"] = faces({st.dropSpot});
+        }
         if (!st.warm.empty() || st.air != 20 || st.cooling != 10) {
             json warm = json::array();
             for (const StressHeat& w : st.warm) warm.push_back({{"fixed", w.fixed}, {"amount", w.amount}, {"faces", faces(w.faces)}});
@@ -2464,6 +2489,15 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             st.kind = std::clamp(js.value("kind", 0), 0, 4);
             st.bothWays = js.value("bothWays", false);
             st.keep = std::clamp(js.value("keep", 50.0f), 10.0f, 95.0f);
+            if (js.contains("drop")) {
+                const json& d = js.at("drop");
+                if (d.value("open", false)) st.kind = 5;
+                st.dropHigh = std::clamp(d.value("high", 1000.0f), 1.0f, 1e6f);
+                st.dropOn = std::clamp(d.value("on", 0), 0, 6);
+                const std::vector<StressFace> spot = faces(d, "spot");
+                if (!spot.empty()) st.dropSpot = spot[0];
+                else if (st.dropOn == 6) st.dropOn = 0;
+            }
             st.air = std::clamp(js.value("air", 20.0f), -273.0f, 5000.0f);
             st.cooling = std::clamp(js.value("cooling", 10.0f), 0.0f, 1e5f);
             if (js.contains("warm"))
@@ -2481,11 +2515,19 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             if (js.contains("more"))
                 for (const json& j : js.at("more"))
                     if (st.more.size() < 19) st.more.push_back({j.value("body", 0), material(j)});
+            st.touch = std::clamp(js.value("touch", 0), 0, 2);
+            st.grip = std::clamp(js.value("grip", 0.3f), 0.0f, 2.0f);
+            if (js.contains("touches"))
+                for (const json& j : js.at("touches")) st.touches.push_back({j.at(0).get<int>(), j.at(1).get<int>(), std::clamp(j.at(2).get<int>(), 0, 2)});
             if (js.contains("holds"))
                 for (const json& j : js.at("holds")) {
-                    StressHold h{std::clamp(j.value("kind", 0), 0, 1), faces(j)};
+                    StressHold h{std::clamp(j.value("kind", 0), 0, 3), faces(j), std::clamp(j.value("tight", 0.0f), 0.0f, 1e6f), j.value("turned", false)};
                     if (!h.faces.empty()) st.holds.push_back(h);
                 }
+            if (js.contains("cases"))
+                for (const json& j : js.at("cases"))
+                    if (st.cases.size() < 6) st.cases.push_back({j.value("name", ""), j.value("weight", false)});
+            st.caseAt = std::clamp(js.value("caseAt", 0), 0, std::max(0, (int)st.cases.size() - 1));
             if (js.contains("loads"))
                 for (const json& j : js.at("loads")) {
                     StressLoad l;
@@ -2493,6 +2535,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     l.faces = faces(j);
                     l.amount = std::clamp(j.value("amount", 100.0f), 0.0f, 1e7f);
                     l.dir = std::clamp(j.value("dir", 0), 0, l.kind == 0 ? 8 : 1);
+                    if (j.contains("sizes"))
+                        for (const json& v : j.at("sizes")) if (l.sizes.size() < st.cases.size()) l.sizes.push_back(std::clamp(v.get<float>(), 0.0f, 1e7f));
                     if (j.contains("way")) l.way = {j.at("way").at(0).get<float>(), j.at("way").at(1).get<float>(), j.at("way").at(2).get<float>()};
                     if (!l.faces.empty()) st.loads.push_back(l);
                 }

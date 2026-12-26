@@ -29,6 +29,16 @@ std::string num3(float v);                   // about 3 digits: "0.0123", "4.56"
 struct Body { int id = -1; std::string name; int material = 0; size_t first = 0, end = 0; };
 using Bodies = std::vector<Body>;
 
+// Load cases (StressStudy::cases): the same loads with other sizes. All answers are about the open one.
+constexpr int kMostCases = 6;
+StressStudy openCase(StressStudy s, int at);  // s with that case open
+void addCase(StressStudy& s);                 // a copy of the open case, and opens it (the first time: two cases)
+void removeCase(StressStudy& s, int at);
+bool anyWeight(const StressStudy& s);         // own weight counts in at least one case
+// How the part does in each case.
+std::vector<fea::Tried> tryCases(const StressStudy& s, const fea::Result& r);
+int  worstCase(const std::vector<fea::Tried>& tried);  // -1 = none
+
 // The triangles of tris[first, end) that belong to each picked face; empty = the face is gone.
 struct Found {
     std::vector<std::vector<std::vector<int>>> holds, loads, warm;  // [item][face] -> triangles
@@ -60,9 +70,23 @@ Vector3 faceMiddle(const std::vector<Triangle3>& tris, const std::vector<int>& f
 // The way the layers are stacked for StressStudy::layers (zero = not counted)
 Vector3 layerDir(int layers);
 
+// Does anything in it lean, slide or hang in a screw? Then the loads can't be added up afterwards.
+bool touching(const StressStudy& s);
+int  meets(const StressStudy& s, int bodyA, int bodyB);           // 0 glued, 1 leans, 2 slides
+void setMeet(StressStudy& s, int bodyA, int bodyB, int how);
+// The screw through a round hole: which end its head is at, and what it is screwed into. "" when fine.
+std::string findScrew(const std::vector<Triangle3>& tris, const Bodies& bodies, int body, const std::vector<int>& hole, const StressHold& h, fea::Screw& out);
+float startTight(float radius);                                   // what a screw in such a hole is usually tightened with, N
+std::string screwText(const fea::Result& r, int screw);           // "120 N, sideways 35 N"
+
 // The whole study as something fea::solve can run (only the triangles of the bodies, one after the other).
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies);
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);
+// Drop test: down, as the part lies when it lands, and what that is called ("on its bottom").
+Vector3 dropWay(const StressStudy& s, Vector3 weightMiddle);
+std::string dropText(const StressStudy& s);
+extern const std::vector<std::string> dropSides;
+std::string metres(float mm);                                     // "1.5 m", "80 cm"
 // Everything a heat study needs beside that; the same triangles.
 fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies);
 fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);
@@ -105,6 +129,7 @@ struct Report {
     const fea::Modes*   modes = nullptr;                  // vibration
     const fea::Buckles* buckles = nullptr;                // buckling
     const fea::Heat*    heat = nullptr;                   // heat
+    const fea::Drop*    drop = nullptr;                   // drop test
     std::vector<Picture> shapes;                          // how it moves, one per way of shaking or buckling
     Picture warm;                                         // the temperatures ...
     std::vector<std::pair<std::string, Picture>> warmSides;  // ... from all round and cut open, with captions
