@@ -107,7 +107,8 @@ void App::finishBoxSelect(Vector2 end) {
     if (m_mode == Mode::Sketch) {
         Feature* sk = currentSketch();
         if (!sk) return;
-        if (!add) m_selShapes.clear();
+        if (!add) clearPicked();
+        else if (m_selShapes.empty() && m_selectedShape >= 0) m_selShapes.insert(m_selectedShape);
         for (const Shape& s : sk->shapes) {
             std::vector<Vector3> pts;
             for (const Polygon2& l : shapeLoops(s, sk->shapes))
@@ -186,7 +187,7 @@ void App::openContextMenu() {
         else if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
         bool any = m_selectedShape >= 0 || !m_selShapes.empty();
         const Feature* sk = m_doc.find(m_sketchId);
-        if (m_hoverRule >= 0) { m_selRule = m_hoverRule; m_selectedShape = -1; m_selShapes.clear(); any = false; }  // the click was on it
+        if (m_hoverRule >= 0) { m_selRule = m_hoverRule; clearPicked(); any = false; }  // the click was on it
         else if (any) m_selRule = -1;
         if (sk && m_selRule >= 0) {
             const SketchRule* r = m_selRule < (int)sk->rules.size() ? &sk->rules[m_selRule] : nullptr;
@@ -199,7 +200,8 @@ void App::openContextMenu() {
         }
         int n = (int)m_selShapes.size();
         if (any) {
-            item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
+            const size_t parts = m_selParts.size();
+            item(5040, Icon::Delete, parts > 1 ? "Delete these lines" : n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
             item(5041, Icon::Offset, "Copy", "Ctrl+C");
             item(5042, Icon::Offset, "Offset", "O", one);
             item(5043, Icon::Mirror, "Mirror", "Shift+I");
@@ -350,7 +352,6 @@ void App::runContextPick(int id) {
     switch (id) {
     // sketch
     case 5040:
-        if (!m_selShapes.empty()) m_selShapes.insert(m_selectedShape >= 0 ? m_selectedShape : *m_selShapes.begin());
         deleteSelectedShape();
         break;
     case 5041: copyShape(); break;
@@ -383,7 +384,7 @@ void App::runContextPick(int id) {
     case 5046: if (Feature* sk = currentSketch()) lookAt(sk->plane); break;
     case 5047:
         if (Feature* sk = currentSketch()) {
-            m_selShapes.clear();
+            clearPicked();
             for (const Shape& s : sk->shapes) m_selShapes.insert(s.id);
             m_selectedShape = m_selShapes.empty() ? -1 : *m_selShapes.begin();
         }

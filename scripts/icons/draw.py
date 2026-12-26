@@ -337,6 +337,21 @@ def Ellipse(i): i.line(arc(16,16,13,0,360,60,ry=8)[:-1],w=1.5,closed=True); node
 @ico
 def Slot(i): i.line(arc(10,16,7,90,270,20)+arc(22,16,7,-90,90,20),w=1.5,closed=True); nodes(i,(10,16),(22,16))
 @ico
+def SlotOverall(i): i.line(arc(10,16,7,90,270,20)+arc(22,16,7,-90,90,20),w=1.5,closed=True); i.line([(6,16),(26,16)],'ac',1.3); nodes(i,(3,16),(29,16))
+@ico
+def SlotCentre(i): i.line(arc(10,16,7,90,270,20)+arc(22,16,7,-90,90,20),w=1.5,closed=True); i.line([(16,16),(22,16)],'ac',1.3); nodes(i,(16,16),(23,16))
+@ico
+def SlotArc(i):
+    i.line(list(LineString(arc(16,25,11.5,-150,-30,40)).buffer(4.8).exterior.coords)[:-1],w=1.5,closed=True); nodes(i,*[arc(16,25,11.5,a,a+1,1)[0] for a in(-150,-90,-30)])
+@ico
+def MidLine(i): i.line([(5,27),(27,5)],w=1.5); nodes(i,(16,16),(27,5)); i.arrow((18,22),(9.5,30.5),'ac',1.3,3.8)
+@ico
+def TanCircle(i): i.line([(3,28.5),(29,28.5)],w=1.5); i.line([(3,28.5),(16,3)],w=1.5); i.line(arc(17.4,19.6,8,0,360,50)[:-1],'ac',1.7,closed=True)
+@ico
+def SketchPoint(i): i.line([(16,6),(16,26)],w=1.5); i.line([(6,16),(26,16)],w=1.5); i.dot(16,16,3.4,'ac',1.1)
+@ico
+def Break(i): i.line([(3,24),(13.4,18.2)],w=1.6); i.line([(18.6,13.8),(29,8)],w=1.6); i.line([(12,10.5),(20,21.5)],'rd',1.6)
+@ico
 def Polygon_(i): i.line(arc(16,16,13,30,390,6)[:-1],w=1.5,closed=True); nodes(i,(16,16),(16,29))
 I['Polygon']=I.pop('Polygon_')
 @ico

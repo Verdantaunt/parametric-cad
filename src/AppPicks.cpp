@@ -312,9 +312,9 @@ std::set<int> App::pickedShapes() const {
 
 void App::waitForShape(SketchWait what) {
     setSketchTool(SketchTool::Select);
-    m_selShapes.clear();
+    clearPicked();
     m_sketchWait = what;
-    message(what == SketchWait::Offset ? "Offset: click the line or shape to go around" : what == SketchWait::Mirror ? "Mirror: click the shape to copy, or drag a box over several" : "Pattern: click the shape to copy, or drag a box over several");
+    message(what == SketchWait::Offset ? "Offset: click the line or shape to go around" : what == SketchWait::Mirror ? "Mirror: click the shape to copy, or drag a box over several" : what == SketchWait::Move ? "Move: click the line or shape to move, or drag a box over several" : "Pattern: click the shape to copy, or drag a box over several");
 }
 
 // Something was selected while a tool waited for it.
@@ -323,6 +323,7 @@ void App::shapeArrived() {
     const SketchWait what = std::exchange(m_sketchWait, SketchWait::None);
     if (what == SketchWait::Offset) offsetSelectedShape();
     else if (what == SketchWait::Mirror) startSketchMirror();
+    else if (what == SketchWait::Move) startSketchMove();
     else startSketchPattern();
 }
 

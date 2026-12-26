@@ -895,6 +895,14 @@ SketchFreedom sketchFreedom(const Feature& sk) {
     return out;
 }
 
+bool ruleHolds(const Feature& sk, const SketchRule& rule) {
+    Work w;
+    loadWork(w, sk);
+    std::vector<double> r;
+    ruleResiduals(w, rule, r);
+    return !r.empty() && worstOf(r, r.size()) < 2e-3;
+}
+
 bool refPoint(const Feature& sk, const SketchRef& r, Vector2& out) {
     Work w;
     loadWork(w, sk);

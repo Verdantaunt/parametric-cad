@@ -4,6 +4,29 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: sketching
+
+### Every line is its own
+
+- **Click one side** of a rectangle, a polygon or a chain of lines and you have that side. `Del` removes only it, `X` makes only it a helper line,
+  and the length shows at the bottom right. Double-click takes the whole shape. `Ctrl` + click takes several and shows the angle or distance between them.
+- **Pick first, then the constraint:** select any number of lines and points, then click Equal, Parallel, Fix and so on. Fix and Symmetric work on lines and circles too.
+
+### Copies that follow
+
+- **Mirror** keeps the copy tied to the original: change one side and the other changes too.
+- **Pattern** copies get the size of the original, and a circular pattern goes around any point you click.
+- **Move / Copy** (`M`): type distances, an angle or a scale, or click a point and then where it should go.
+- **Copy and paste** keeps the constraints and dimensions inside what you copied.
+
+### Drawing
+
+- **Fillet** rounds the corners of rectangles and polygons, and two lines that don't meet: click one, then the other. The next corners follow the first size.
+- **Trim** cuts everything you run over while you hold the button down. A trimmed rectangle stays straight.
+- **Slots** get their width from the mouse. New: tip to tip, from the middle, and curved.
+- **Polygon:** `Tab` for the number of sides while you draw, and a size across the flats.
+- **New:** a line from the middle, a point, a circle that touches two or three lines, and Break in two.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

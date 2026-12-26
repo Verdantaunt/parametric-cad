@@ -904,7 +904,7 @@ void App::drawSketch(const Feature& sk, bool active) const {
     // the open sketch: shapes that can't move any more (fully constrained) are drawn in the text colour
     const SketchFreedom* fr = active && m_mode == Mode::Sketch ? &freedom(sk) : nullptr;
     for (const Shape& s : sk.shapes) {
-        bool sel = active && (s.id == m_selectedShape || s.id == m_hoverShape || m_selShapes.count(s.id));
+        bool sel = active && (s.id == m_hoverShape || ((s.id == m_selectedShape || m_selShapes.count(s.id)) && pickedLines(s.id).empty() && !onlyPoints(s.id)));
         bool fixed = fr && fr->valid && fr->shapeFixed(s.id);
         if (active && s.construction && !m_showConstruction) continue;
         Color c = sel ? kHighlight : s.construction ? kConstruction : fixed ? kText : active || shapeClosed(s) ? kSketch : kOpenLine;
@@ -948,7 +948,7 @@ void App::drawSketch(const Feature& sk, bool active) const {
     }
     if (active && m_selectedShape >= 0) {
         for (const Shape& s : sk.shapes)
-            if ((s.id == m_selectedShape || m_selShapes.count(s.id)) && isProfile(s) && !isMultiLoop(s)) drawRegionFill(sk, s.id, {235, 120, 20, 50});
+            if ((s.id == m_selectedShape || m_selShapes.count(s.id)) && isProfile(s) && !isMultiLoop(s) && pickedLines(s.id).empty() && !onlyPoints(s.id)) drawRegionFill(sk, s.id, {235, 120, 20, 50});
     }
 }
 
@@ -1178,7 +1178,7 @@ void App::drawKeysPanel() {
         {"Ctrl+K", "Search commands"}, {"Ctrl+,", "Settings"}, {"Ctrl+H", "Version history"}, {"Ctrl+B", "Build everything again"}, {"Ctrl+Alt+B", "Browser on / off"}, {"F11", "Fullscreen on / off"}, {"Ctrl + / Ctrl -", "Bigger / smaller UI"}, {"Ctrl+0", "Automatic UI size"}};
     static const char* sketch[][2] = {
         {"L", "Line"}, {"A", "Arc"}, {"W", "Spline"}, {"R", "Rectangle"}, {"C", "Circle"}, {"D", "Dimension (drives the sketch)"},
-        {"F", "Fillet a corner"}, {"T", "Trim"}, {"U", "Extend"}, {"O", "Offset"}, {"P", "Project a face"}, {"X", "Construction on/off"}, {"I", "Measure, Esc: back"}, {"S", "Search commands at the mouse"},
+        {"F", "Fillet a corner"}, {"T", "Trim"}, {"U", "Extend"}, {"O", "Offset"}, {"P", "Project a face"}, {"X", "Construction on/off"}, {"M", "Move/Copy"}, {"I", "Measure, Esc: back"}, {"S", "Search commands at the mouse"},
         {"Shift+O", "Slot"}, {"Shift+P", "Polygon"}, {"Shift+T", "Text"}, {"Shift+I", "Mirror"}, {"Esc", "Select / move"},
         {"Del", "Delete selected shape"}, {"Ctrl+C / Ctrl+V", "Copy / paste shapes"}, {"Ctrl+D", "Duplicate shapes"}, {"Tab", "Next number while drawing"}, {"Alt", "Hold: no snapping"}, {"Enter", "Tool away / finish sketch"}};
     int nm = sizeof(model) / sizeof(model[0]), ng = sizeof(general) / sizeof(general[0]), ns = sizeof(sketch) / sizeof(sketch[0]);
@@ -1815,25 +1815,8 @@ void App::drawInProgress() {
         Vector2 q[4] = {m_start, {m_start.x + w, m_start.y}, {m_start.x + w, m_start.y + h}, {m_start.x, m_start.y + h}};
         for (int i = 0; i < 4; i++) DrawLine3D(p.to3D(q[i], 0.05f), p.to3D(q[(i + 1) % 4], 0.05f), kHighlight);
     }
-    if ((m_tool == SketchTool::Slot || m_tool == SketchTool::Polygon) && m_started) {
-        Shape s;
-        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
-        if (m_tool == SketchTool::Slot) {
-            float len = hasA ? std::fabs(a) : Vector2Length(d);
-            Vector2 dir = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
-            s.type = ShapeType::Slot;
-            s.pos = m_start;
-            s.pos2 = Vector2Add(m_start, Vector2Scale(dir, len));
-            s.diameter = hasB ? std::fabs(b) : std::max(len * 0.3f, 2.0f);
-        } else {
-            s.type = ShapeType::Polygon;
-            s.pos = m_start;
-            s.diameter = hasA ? std::fabs(a) : 2 * Vector2Length(d);
-            if (!hasA && Vector2Length(d) > 1e-4f) s.rotation = std::atan2(d.y, d.x) * RAD2DEG - 90.0f;
-        }
-        Polygon2 o = shapeOutline(s);
-        for (size_t i = 0; i < o.size(); i++) DrawLine3D(p.to3D(o[i], 0.05f), p.to3D(o[(i + 1) % o.size()], 0.05f), kHighlight);
-    }
+    drawNewShape(*currentSketch());
+    if (m_tool == SketchTool::Move) drawSketchMove(*currentSketch());
     if (m_tool == SketchTool::Gear) {
         for (const Shape& s : gearShapes(m_mouse2D, (int)std::lround(m_gearTeeth), m_gearModule, m_gearBore, m_gearPlay)) {
             Polygon2 o = shapeOutline(s);
@@ -2613,16 +2596,22 @@ void App::drawToolbar() {
         if (listTool(282, Icon::ArcCentre, "Arc round a centre", m_tool == SketchTool::ArcCentre)) setSketchTool(SketchTool::ArcCentre);
         if (listTool(82, Icon::Ellipse, "Ellipse", m_tool == SketchTool::Ellipse)) setSketchTool(SketchTool::Ellipse);
         if (listTool(90, Icon::Gear, "Gear", m_tool == SketchTool::Gear)) setSketchTool(SketchTool::Gear);
-        if (tool(23, Icon::Slot, "Slot", "Slot  (Shift+O)\nTwo ends, type length Tab width.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
-        if (tool(24, Icon::Polygon, "Polygon", "Polygon  (Shift+P)\nCentre, then size. Sides in the dialog.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
+        if (tool(23, Icon::Slot, "Slot", "Slot  (Shift+O)\nThe middle of both ends, then how wide.", m_tool == SketchTool::Slot)) setSketchTool(SketchTool::Slot);
+        if (listTool(9200, Icon::SlotOverall, "Slot from tip to tip", m_tool == SketchTool::SlotOverall)) setSketchTool(SketchTool::SlotOverall);
+        if (listTool(9201, Icon::SlotCentre, "Slot from the middle", m_tool == SketchTool::SlotCentre)) setSketchTool(SketchTool::SlotCentre);
+        if (listTool(9202, Icon::SlotArc, "Curved slot", m_tool == SketchTool::SlotArc)) setSketchTool(SketchTool::SlotArc);
+        if (listTool(9203, Icon::MidLine, "Line from the middle", m_tool == SketchTool::MidLine)) setSketchTool(SketchTool::MidLine);
+        if (listTool(9204, Icon::TanCircle, "Circle that touches lines", m_tool == SketchTool::TanCircle)) setSketchTool(SketchTool::TanCircle);
+        if (listTool(9205, Icon::SketchPoint, "Point", m_tool == SketchTool::Point)) setSketchTool(SketchTool::Point);
+        if (tool(24, Icon::Polygon, "Polygon", "Polygon  (Shift+P)\nCentre, then size. Tab: number of sides.", m_tool == SketchTool::Polygon)) setSketchTool(SketchTool::Polygon);
         if (tool(31, Icon::Text, "Text", "Text  (Shift+T)\nClick where the text starts, then type.", m_tool == SketchTool::Text)) setSketchTool(SketchTool::Text);
         if (listTool(74, Icon::FileDxf, "Export sketch as DXF", false)) exportDxf("");
         if (listTool(34, Icon::Project, "Project a face  (P)", m_tool == SketchTool::Project, part)) setSketchTool(SketchTool::Project);
         if (listTool(284, Icon::Intersect, "Intersect the part", m_tool == SketchTool::Intersect, part, "Intersect\nBrings in the outline where the sketch plane cuts through\nthe part. It follows when the part changes.\nClick inside the outline, or one of its edges.")) setSketchTool(SketchTool::Intersect);
-        if (tool(35, Icon::SketchFillet, "Fillet", "Sketch fillet / chamfer  (F)\nClick a corner of a line shape to round it\n(or cut it straight). Set the size in the panel.", m_tool == SketchTool::Fillet))
+        if (tool(35, Icon::SketchFillet, "Fillet", "Sketch fillet / chamfer  (F)\nClick a corner to round it (or cut it straight). Or click two lines that don't meet.\nSet the size in the panel.", m_tool == SketchTool::Fillet))
             setSketchTool(SketchTool::Fillet);
-        groupEnd(g, "CREATE", {{20, 39, 33, 282},                                  // lines
-                               {21, 81, 280, 22, 80, 281, 82, 23, 24, 90, 31},   // shapes
+        groupEnd(g, "CREATE", {{20, 9203, 39, 33, 282, 9205},                      // lines
+                               {21, 81, 280, 22, 80, 281, 9204, 82, 23, 9200, 9201, 9202, 24, 90, 31},   // shapes
                                {35, 34, 284},                                         // corners and edges
                                {74}});
         g = groupStart();
@@ -2631,7 +2620,7 @@ void App::drawToolbar() {
         if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nClick a shape: an outline at a distance around it,\nor a wall of that thickness round an open line.", m_sketchWait == SketchWait::Offset)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nClick a shape or drag a box over several, then click\na straight line (or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror || m_sketchWait == SketchWait::Mirror))
             startSketchMirror();
-        if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nClick a shape or drag a box over several, then copy\nthem in a row or in a circle around the sketch origin.", m_tool == SketchTool::Pattern || m_sketchWait == SketchWait::Pattern))
+        if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nClick a shape or drag a box over several, then copy\nthem in a row or in a circle around any point.", m_tool == SketchTool::Pattern || m_sketchWait == SketchWait::Pattern))
             startSketchPattern();
         bool closedSel = false;
         if (const Feature* csk = m_doc.find(m_sketchId))
@@ -2647,11 +2636,14 @@ void App::drawToolbar() {
             if (m_selRule >= 0) deleteRule(m_selRule);
             else deleteSelectedShape();
         }
-        if (tool(72, Icon::Trim, "Trim", "Trim  (T)\nClick a piece of a line, arc or circle to cut it\nback to where it crosses other shapes.\nAreas closed by separate lines can be extruded.", m_tool == SketchTool::Trim))
+        if (tool(72, Icon::Trim, "Trim", "Trim  (T)\nClick a piece of a line, arc or circle to cut it\nback to where it crosses other shapes. Hold the\nbutton down to cut everything you run over.\nAreas closed by separate lines can be extruded.", m_tool == SketchTool::Trim))
             setSketchTool(SketchTool::Trim);
         if (tool(75, Icon::Extend, "Extend", "Extend  (U)\nClick near the end of a line to lengthen it\nuntil it meets the next shape.", m_tool == SketchTool::Extend))
             setSketchTool(SketchTool::Extend);
-        groupEnd(g, "MODIFY", {{25, 26}, {32, 72, 75}, {36, 37, 83, 84, 76}});
+        if (listTool(9206, Icon::Break, "Break in two", m_tool == SketchTool::Break)) setSketchTool(SketchTool::Break);
+        if (listTool(9207, Icon::Move, "Move / Copy  (M)", m_tool == SketchTool::Move || m_sketchWait == SketchWait::Move, {}, "Move / Copy  (M)\nMove, turn or scale what is selected, with numbers or\nfrom one point to another. Tick Copy to keep the original."))
+            startSketchMove();
+        groupEnd(g, "MODIFY", {{25, 26, 9207}, {32, 72, 75, 9206}, {36, 37, 83, 84, 76}});
         g = groupStart();
         {
             bool rt = m_tool == SketchTool::Rule;
@@ -4609,6 +4601,35 @@ void App::drawPropertiesBody(float x) {
     case Mode::Sketch: {
         Feature* sk = currentSketch();
         if (!sk) break;
+        if (m_tool == SketchTool::Pattern) {
+            beginPanel(x, kToolbarH, kPanelW, "Pattern", "copies of what is selected");
+            if (panelToggle("Type", "Row", "Circle", m_spCircular)) {}
+            panelNumber(17, "Count (with original)", m_spCount);
+            m_spCount = std::clamp(std::round(m_spCount), 2.0f, 100.0f);
+            if (!m_spCircular) {
+                panelNumber(18, "Step X (mm)", m_spDx);
+                panelNumber(19, "Step Y (mm)", m_spDy);
+            } else {
+                panelNumber(20, "Total angle", m_spAngle);
+                panelText("Click the centre they go around (it starts at the origin). 360 spreads them evenly.", kSubtle);
+            }
+            if (panelButton("Apply")) { applySketchPattern(); return; }
+            if (panelButton("Cancel")) { m_tool = SketchTool::Select; m_spWhat.clear(); return; }
+            break;
+        }
+        if (m_tool == SketchTool::Move) {  // a small dialog of its own
+            beginPanel(x, kToolbarH, kPanelW, "Move / Copy", std::to_string(m_mvShapes.size()) + (m_mvShapes.size() == 1 ? " shape" : " shapes"));
+            panelNumber(9210, "X distance (mm)", m_mvX);
+            panelNumber(9211, "Y distance (mm)", m_mvY);
+            panelNumber(9212, "Angle (deg)", m_mvTurn);
+            panelNumber(9213, "Scale (%)", m_mvSize);
+            m_mvSize = std::clamp(m_mvSize, 0.1f, 100000.0f);
+            panelToggle("Result", "Move", "Copy", m_mvCopy);
+            panelText("It turns and grows about its middle.", kSubtle);
+            if (panelButton("OK")) { applySketchMove(); return; }
+            if (panelButton("Cancel")) { setSketchTool(SketchTool::Select); return; }
+            break;
+        }
         beginPanel(x, kToolbarH, kPanelW, "Sketch", sk->name + " (" + sketchOn(*sk) + ")");
         Shape* s = nullptr;
         for (Shape& sh : sk->shapes)
@@ -4617,7 +4638,9 @@ void App::drawPropertiesBody(float x) {
             std::string head = std::string(shapeTypeName(s->type)) + (s->type == ShapeType::Polyline && s->closed ? " (closed)" : "");
             panelText(head.c_str(), kText);
             int kind = s->construction ? 1 : 0;
+            const bool lines = !pickedLines(s->id).empty();  // only some of its lines are picked
             if (panelToggle("Use  (X)", "Normal", "Construction", kind)) {
+                if (lines) { toggleConstruction(); return; }
                 beginChange();
                 s->construction = kind == 1;
                 m_dirty = true;
@@ -4808,7 +4831,7 @@ void App::drawPropertiesBody(float x) {
                 if (button({m_panelX + m_panelW - bw, m_panelY, bw, 24}, "Scale")) { transformSelected(true); return; }
                 m_panelY += kRowH;
             }
-            if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
+            if (panelButton(lines ? "Delete line" : "Delete shape")) { deleteSelectedShape(); return; }
         } else {
             rulePanel(sk);
             sk = currentSketch();
@@ -4875,28 +4898,18 @@ void App::drawPropertiesBody(float x) {
                 panelText("Light, stiff panels: the wall is what is left between cells, the margin a solid rim around the edge and any holes.", kSubtle);
                 if (panelButton("Apply")) { applyHoneycomb(); return; }
                 if (panelButton("Cancel")) { m_tool = SketchTool::Select; m_hcSource = -1; return; }
-                m_panelY += 8;
+                break;
             }
-            if (m_tool == SketchTool::Pattern) {
-                panelText("Pattern copies of the selected shape", kText);
-                if (panelToggle("Type", "Row", "Circle", m_spCircular)) {}
-                panelNumber(17, "Count (with original)", m_spCount);
-                m_spCount = std::clamp(std::round(m_spCount), 2.0f, 100.0f);
-                if (!m_spCircular) {
-                    panelNumber(18, "Step X (mm)", m_spDx);
-                    panelNumber(19, "Step Y (mm)", m_spDy);
-                } else {
-                    panelNumber(20, "Total angle", m_spAngle);
-                    panelText("Copies go around the sketch origin (where the red and green axes cross). 360 spreads them evenly.", kSubtle);
-                }
-                if (panelButton("Apply")) { applySketchPattern(); return; }
-                if (panelButton("Cancel")) { m_tool = SketchTool::Select; m_spShapes.clear(); return; }
+            if (m_tool == SketchTool::Polygon) {
+                panelNumber(9214, "Sides", m_polySides);
+                m_polySides = std::clamp(std::round(m_polySides), 3.0f, 64.0f);
+                panelToggle("Size is", "Corners", "Flats", m_polyFlats);
                 m_panelY += 8;
             }
             if (m_tool == SketchTool::Fillet) {
                 panelToggle("Corner", "Round", "Chamfer", m_cornerChamfer);
                 panelNumber(16, m_cornerChamfer ? "Chamfer size (mm)" : "Corner radius (mm)", m_cornerRadius);
-                panelText("Click corners of line shapes, or where the ends of two separate lines meet, to round them. Both sides of a corner must be straight.", kSubtle);
+                panelText("Click a corner of a line shape, a rectangle or a polygon, or two lines that don't meet. The next corners follow the size of the first one.", kSubtle);
                 m_panelY += 8;
             }
             auto check = [&](const char* name, bool& on) {
@@ -5355,7 +5368,7 @@ void App::drawStatus() {
             hint = m_started ? "Click to set the size, or type a diameter + Enter." : "Click the centre.";
             break;
         case SketchTool::Slot:
-            hint = m_started ? "Click the other end, or type length, Tab, width, Enter." : "Click the first end of the slot.";
+            hint = !m_started ? "Click the middle of the first end." : m_c3Pts.empty() ? "Click the middle of the other end, or type a length and Enter." : "Click how wide it gets, or type the width and Enter.";
             break;
         case SketchTool::Text:
             hint = "Click where the text should start (bottom left).";
@@ -5370,10 +5383,10 @@ void App::drawStatus() {
             hint = "Click near the straight end of a line: it grows (shown in green) until it meets the next shape.";
             break;
         case SketchTool::Trim:
-            hint = "Click the piece of a line, arc or circle to cut away (shown in red). It stops where other shapes cross it.";
+            hint = "Click the piece to cut away (shown in red), or hold the button down and run over everything that should go.";
             break;
         case SketchTool::Fillet:
-            hint = "Click a corner of a line shape to round it, then type the radius.";
+            hint = m_filletFirst >= 0 ? "Click the line it should meet: both are cut or made longer to the corner." : "Click a corner to round it, then type the radius. Or click two lines that don't meet.";
             break;
         case SketchTool::Spline:
             hint = m_linePts.empty() ? "Click where the curve starts." : "Click more points. Click the first point to close the curve, Enter to stop.";
@@ -5389,13 +5402,37 @@ void App::drawStatus() {
             hint = "Set the cell size, wall and margin, then Apply (or Enter).";
             break;
         case SketchTool::Pattern:
-            hint = "Set the count and spacing in the panel, then Apply (or Enter). Esc: cancel.";
+            hint = m_spCircular ? "Click the centre to go around, set the count in the panel, then Apply (or Enter). Esc: cancel." : "Set the count and spacing in the panel, then Apply (or Enter). Esc: cancel.";
             break;
         case SketchTool::Mirror:
             hint = "Click a straight line, or the red or green axis, to mirror the shape across it. Esc: cancel.";
             break;
         case SketchTool::Polygon:
-            hint = m_started ? "Click to set size and rotation, or type a diameter + Enter. Change sides in the panel." : "Click the centre.";
+            hint = m_started ? "Click to set size and rotation, or type the size, Tab, number of sides, Enter." : "Click the centre.";
+            break;
+        case SketchTool::SlotOverall:
+            hint = !m_started ? "Click one end of the slot, right at the tip." : m_c3Pts.empty() ? "Click the other tip, or type the whole length and Enter." : "Click how wide it gets, or type the width and Enter.";
+            break;
+        case SketchTool::SlotCentre:
+            hint = !m_started ? "Click the middle of the slot." : m_c3Pts.empty() ? "Click the middle of one end, or type a length and Enter." : "Click how wide it gets, or type the width and Enter.";
+            break;
+        case SketchTool::SlotArc:
+            hint = !m_started ? "Click the middle of the first end." : m_c3Pts.empty() ? "Click the middle of the other end." : m_c3Pts.size() == 1 ? "Click a point the slot bends through." : "Click how wide it gets, or type the width and Enter.";
+            break;
+        case SketchTool::MidLine:
+            hint = m_started ? "Click one end: the other goes as far the other way. Or type the whole length and Enter." : "Click the middle of the line.";
+            break;
+        case SketchTool::Point:
+            hint = "Click where the point goes: constraints and dimensions can hold on to it. Esc: done.";
+            break;
+        case SketchTool::TanCircle:
+            hint = m_tanLines.empty() ? "Click a straight line that the circle should touch." : m_tanLines.size() == 1 ? "Click the next line it should touch." : "Click a third line, or click (or type) how big it gets.";
+            break;
+        case SketchTool::Break:
+            hint = "Click a line or an arc where it should be broken in two. Near a crossing it breaks right there.";
+            break;
+        case SketchTool::Move:
+            hint = m_mvFrom ? "Click where that point should go. Esc: not that point." : "Click a point on it, then where that should go. Or type numbers in the panel. Enter: OK, Esc: cancel.";
             break;
         }
         break;
@@ -5612,10 +5649,10 @@ void App::draw() {
     if (m_mode == Mode::Sketch && m_tool == SketchTool::Fillet && m_cornerShape >= 0)
         if (const Feature* sk = currentSketch())
             for (const Shape& s : sk->shapes)
-                if (s.id == m_cornerShape && m_cornerVertex < (int)s.pts.size()) {
+                if (s.id == m_cornerShape) {
                     rlDrawRenderBatchActive();
                     rlDisableDepthTest();
-                    DrawSphere(sk->plane.to3D(s.pts[m_cornerVertex]), pixelSize() * 5, kHighlight);
+                    DrawSphere(sk->plane.to3D(m_cornerAt), pixelSize() * 5, kHighlight);
                     rlDrawRenderBatchActive();
                     rlEnableDepthTest();
                 }
@@ -5653,8 +5690,7 @@ void App::draw() {
             
             DrawCylinderEx(sk->plane.to3D(a), sk->plane.to3D(b), pixelSize() * 1.5f, pixelSize() * 1.5f, 4, kHighlight);
             // a preview of the copy
-            for (const Shape& s : sk->shapes)
-                if (m_mirrorShapes.count(s.id)) {
+            for (const Shape& s : copiesOf(*sk, m_mirrorWhat)) {
                     std::string err;
                     Shape m = mirrorShape(s, m_mirrorA, Vector2Subtract(m_mirrorB, m_mirrorA), err);
                     if (err.empty())
@@ -5885,6 +5921,7 @@ void App::draw() {
         drawSketchSizes();
     }
     if (m_mode == Mode::Sketch && active) drawSketchMarks(*active);
+    if (m_mode == Mode::Sketch && active) { drawPickedParts(*active); drawLineTools(*active); }
     if (m_mode == Mode::Sketch && active) drawSketchDrag(*active);
     if (m_mode == Mode::Sketch && active) drawRuleOverlay(*active);
     if (m_mode == Mode::Sketch && active) {
@@ -5911,7 +5948,8 @@ void App::draw() {
     }
     if (m_mode == Mode::Sketch && active && m_selectedShape >= 0) {
         for (const Shape& s : active->shapes) {
-            if (s.id != m_selectedShape) continue;
+            if (s.id != m_selectedShape || onlyPoints(s.id)) continue;
+            const std::set<int> lines = pickedLines(s.id);
             const SketchPlane& p = active->plane;
             auto has = [&](RuleType t, RefKind k, int i) {  // a dimension shows this size already
                 for (const SketchRule& r : active->rules)
@@ -5922,8 +5960,8 @@ void App::draw() {
             switch (s.type) {
             case ShapeType::Rect: {
                 float x0 = std::min(s.pos.x, s.pos.x + s.w), x1 = std::max(s.pos.x, s.pos.x + s.w), y0 = std::min(s.pos.y, s.pos.y + s.h), y1 = std::max(s.pos.y, s.pos.y + s.h);
-                if (!has(RuleType::Distance, RefKind::Line, 0)) drawSizeLine(p, {x0, y0}, {x1, y0}, {0, -1}, fmt(x1 - x0));
-                if (!has(RuleType::Distance, RefKind::Line, 1)) drawSizeLine(p, {x1, y0}, {x1, y1}, {1, 0}, fmt(y1 - y0));
+                if (!has(RuleType::Distance, RefKind::Line, 0) && (lines.empty() || lines.count(0) || lines.count(2))) drawSizeLine(p, {x0, y0}, {x1, y0}, {0, -1}, fmt(x1 - x0));
+                if (!has(RuleType::Distance, RefKind::Line, 1) && (lines.empty() || lines.count(1) || lines.count(3))) drawSizeLine(p, {x1, y0}, {x1, y1}, {1, 0}, fmt(y1 - y0));
                 break;
             }
             case ShapeType::Circle:
@@ -5945,6 +5983,7 @@ void App::draw() {
                 break;
             case ShapeType::Polyline:
                 for (size_t i = 0; i + 1 < s.pts.size() + (s.closed ? 1 : 0); i++) {
+                    if (!lines.empty() && !lines.count((int)i)) continue;
                     Vector2 a = s.pts[i], b = s.pts[(i + 1) % s.pts.size()];
                     float bulge = i < s.bulges.size() ? s.bulges[i] : 0.0f;
                     if (std::fabs(bulge) > 1e-5f) {

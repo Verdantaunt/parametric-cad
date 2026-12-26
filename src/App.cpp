@@ -1306,7 +1306,7 @@ void App::undo() {
     m_undo.pop_back();
     const bool tell = m_mode == Mode::Model;
     if ((m_mode == Mode::EditFeature && !toolStays()) || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
-    m_selectedShape = -1;
+    clearPicked();
     m_dirty = true;
     rebuild();
     updateTitle();
@@ -1321,7 +1321,7 @@ void App::redo() {
     m_redo.pop_back();
     const bool tell = m_mode == Mode::Model;
     if ((m_mode == Mode::EditFeature && !toolStays()) || (m_mode == Mode::Sketch && !currentSketch())) enterModel();
-    m_selectedShape = -1;
+    clearPicked();
     m_dirty = true;
     rebuild();
     updateTitle();
@@ -1700,8 +1700,7 @@ void App::enterModel() {
     m_autoOp = m_throughOp = -1;
     m_firstTool = SketchTool::Select;
     m_sketchId = m_featureId = -1;
-    m_selectedShape = -1;
-    m_selShapes.clear();
+    clearPicked();
     m_focusField = -1;
     m_measurePts.clear();
     if (m_replaceSketch >= 0) {  // done with (or gave up) picking a new face for a sketch
@@ -1876,7 +1875,8 @@ void App::setSketchTool(SketchTool t) {
     m_dimFirstShape = -1;
     m_rulePicks.clear();
     m_tool = t;
-    if (t != SketchTool::Select) m_selectedShape = -1;
+    m_cornerRule = {-1, 0};
+    if (t != SketchTool::Select) clearPicked();
 }
 
 void App::startFeature(FeatureType type) {
@@ -2990,6 +2990,10 @@ void App::sketchCancel() {
     m_fields[0].clear();
     m_fields[1].clear();
     m_activeField = 0;
+    m_tanLines.clear();
+    m_tanAt.clear();
+    m_mvFrom = m_trimHold = false;
+    m_filletFirst = -1;
 }
 
 void App::sketchClick() {
@@ -2999,29 +3003,29 @@ void App::sketchClick() {
     if (m_tool == SketchTool::Select) {
         Feature* sk = currentSketch();
         SketchPart part = sk ? pickSketchPart(*sk) : SketchPart{};
-        m_selectedShape = part.shape;
         m_focusField = -1;
         bool again = GetTime() - m_partClickTime < 0.4 && Vector2Distance(GetMousePosition(), m_partClickAt) < 5;
         m_partClickTime = again ? -1 : GetTime();
         m_partClickAt = GetMousePosition();
-        if (m_sketchWait != SketchWait::None && m_selectedShape >= 0) { shapeArrived(); return; }
         bool add = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-        if (m_selectedShape < 0) {
+        if (part.shape < 0) {
             // empty space: drag a box over several shapes
-            if (!add) m_selShapes.clear();
+            if (!add) clearPicked();
             m_boxPending = true;
             m_boxStart = GetMousePosition();
             return;
         }
         if (again && !add) {  // double click: everything joined to it, as one group
-            for (int id : connectedShapes(*sk, m_selectedShape)) m_selShapes.insert(id);
+            clearPicked();
+            m_pickLater = false;
+            m_selectedShape = part.shape;
+            for (int id : connectedShapes(*sk, part.shape)) m_selShapes.insert(id);
             message(m_selShapes.size() > 1 ? "The whole chain is selected: drag it to move all of it" : "The whole shape is selected: drag it to move it");
-        } else if (add) {  // Shift/Ctrl click: add to (or take out of) the group
-            if (m_selShapes.empty() && m_selectedShape >= 0) m_selShapes.insert(m_selectedShape);
-            else if (!m_selShapes.erase(m_selectedShape)) m_selShapes.insert(m_selectedShape);
-        } else if (!m_selShapes.count(m_selectedShape)) {
-            m_selShapes.clear();
+        } else {
+            pickPart(part, add);
         }
+        if (m_sketchWait != SketchWait::None) { shapeArrived(); return; }
+        if (!pickedShapes().count(part.shape)) return;  // taken out of the group
         beginSketchDrag(*sk, part);  // (undo is recorded once it actually moves)
         return;
     }
@@ -3029,26 +3033,27 @@ void App::sketchClick() {
 }
 
 void App::startSketchPattern() {
-    const std::set<int> which = pickedShapes();
+    const std::vector<CopyOf> which = pickedToCopy();
     if (which.empty()) { waitForShape(SketchWait::Pattern); return; }
     setSketchTool(SketchTool::Pattern);
-    m_spShapes = which;
+    m_spWhat = which;
+    m_spCentre = {0, 0};
 }
 
-std::vector<Shape> App::sketchPatternCopies(std::string& error) const {
+std::vector<Shape> App::sketchPatternCopies(std::string& error, std::vector<int>* from) const {
     error.clear();
     const Feature* sk = m_doc.find(m_sketchId);
     int count = std::clamp((int)std::lround(m_spCount), 2, 100);
     std::vector<Shape> out;
     bool found = false;
     for (int k = 1; sk && k < count; k++)
-        for (const Shape& src : sk->shapes) {
-            if (!m_spShapes.count(src.id)) continue;
+        for (const Shape& src : copiesOf(*sk, m_spWhat)) {
             found = true;
+            if (from) from->push_back(src.id);
             if (m_spCircular) {
                 bool full = std::fabs(std::fabs(m_spAngle) - 360) < 1e-3f;
                 float step = full ? m_spAngle / count : m_spAngle / (count - 1);
-                Shape c = rotateShape(src, {0, 0}, step * k, error);
+                Shape c = rotateShape(src, m_spCentre, step * k, error);
                 if (!error.empty()) return {};
                 out.push_back(c);
             } else {
@@ -3065,17 +3070,20 @@ void App::applySketchPattern() {
     Feature* sk = currentSketch();
     if (!sk) return;
     std::string err;
-    std::vector<Shape> copies = sketchPatternCopies(err);
+    std::vector<int> from;
+    std::vector<Shape> copies = sketchPatternCopies(err, &from);
     if (!err.empty()) { message(err); return; }
     beginChange();
     sk = currentSketch();
-    for (Shape c : copies) {
+    for (size_t k = 0; k < copies.size(); k++) {
+        Shape c = copies[k];
         c.id = sk->nextShapeId++;
         sk->shapes.push_back(c);
+        if (copies.size() <= 40) tieSizes(*sk, from[k], c.id);  // change one hole, and all of them follow
     }
-    m_selectedShape = m_spShapes.empty() ? -1 : *m_spShapes.begin();
+    m_selectedShape = m_spWhat.empty() ? -1 : m_spWhat[0].shape;
     m_tool = SketchTool::Select;
-    m_spShapes.clear();
+    m_spWhat.clear();
     m_dirty = true;
     message(std::to_string(copies.size()) + (copies.size() == 1 ? " copy added" : " copies added"));
     rebuild();
@@ -3103,31 +3111,11 @@ void App::applyHoneycomb() {
 }
 
 void App::startSketchMirror() {
-    const std::set<int> which = pickedShapes();
+    const std::vector<CopyOf> which = pickedToCopy();
     if (which.empty()) { waitForShape(SketchWait::Mirror); return; }
     setSketchTool(SketchTool::Mirror);
-    m_mirrorShapes = which;
+    m_mirrorWhat = which;
     message("Now click the line to mirror across (or the red or green axis)");
-}
-
-void App::toggleConstruction() {
-    Feature* sk = currentSketch();
-    if (!sk) return;
-    if (pickedShapes().empty()) {  // nothing picked: for what is drawn from now on
-        m_newConstruction = !m_newConstruction;
-        message(m_newConstruction ? "Drawing construction lines now: helpers, never part of the solid. X again for normal lines" : "Drawing normal lines again");
-        return;
-    }
-    const std::set<int> which = pickedShapes();
-    beginChange();
-    sk = currentSketch();
-    bool normal = false;  // one that isn't: then all of them become helpers
-    for (const Shape& s : sk->shapes) normal = normal || (which.count(s.id) && !s.construction);
-    for (Shape& s : sk->shapes)
-        if (which.count(s.id)) s.construction = normal;
-    m_dirty = true;
-    message(normal ? "Construction: a helper, never part of the solid" : which.size() > 1 ? "Normal shapes again" : "Normal shape again");
-    rebuild();
 }
 
 void App::projectFace() {
@@ -3396,14 +3384,15 @@ void App::sketchCommit(bool fromEnter) {
     case SketchTool::Paste: {
         if (fromEnter || !m_hasClip) return;
         bool helper = std::exchange(m_newConstruction, false);  // a copy is what it was
-        const size_t undone = m_undo.size();
-        std::set<int> made;
-        const Vector2 by = Vector2Subtract(m_mouse2D, m_clipAnchor);  // (the first one makes the snapping forget its place)
-        for (Shape s : m_clip) {
-            translateShape(s, by);
-            made.insert(addDrawn(s));
-        }
-        if (m_undo.size() > undone + 1) m_undo.resize(undone + 1);  // all of them are one step
+        std::vector<Shape> now = m_clip;
+        for (Shape& s : now) translateShape(s, Vector2Subtract(m_mouse2D, m_clipAnchor));
+        beginChange();
+        sk = currentSketch();
+        const std::vector<int> ids = addCopies(*sk, now, m_clipRules);  // with the constraints and dimensions between them
+        for (int id : ids) joinShape(*sk, id, {}, {});
+        const std::set<int> made(ids.begin(), ids.end());
+        clearAids();
+        rebuild();
         m_newConstruction = helper;
         setSketchTool(SketchTool::Select);
         m_selectedShape = *made.begin();
@@ -3557,54 +3546,23 @@ void App::sketchCommit(bool fromEnter) {
         addShape(makeCircle(0, m_start, dia));
         return;
     }
-    case SketchTool::Slot: {
-        if (!m_started) {
-            if (!fromEnter) { m_start = m_mouse2D; m_started = true; keepHit(); }
-            return;
-        }
-        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
-        float len = hasA ? std::fabs(a) : Vector2Length(d);
-        Vector2 dir = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
-        float width = hasB ? std::fabs(b) : std::max(len * 0.3f, 2.0f);
-        if (len < 1e-4f) return;
-        Shape s;
-        s.type = ShapeType::Slot;
-        s.pos = m_start;
-        s.pos2 = Vector2Add(m_start, Vector2Scale(dir, len));
-        s.diameter = width;
-        m_started = false;
-        if (!hasA) keepHit();
-        sized(hasA, RuleType::Distance, side0, len);
-        sized(hasB, RuleType::Diameter, round0, width);
-        m_fields[0].clear(); m_fields[1].clear(); m_activeField = 0;
-        addShape(s);
+    case SketchTool::Slot: case SketchTool::SlotOverall: case SketchTool::SlotCentre: case SketchTool::SlotArc:
+    case SketchTool::Polygon: case SketchTool::MidLine: case SketchTool::Point: case SketchTool::TanCircle:
+        commitNewShape(fromEnter);
         return;
-    }
-    case SketchTool::Polygon: {
-        if (!m_started) {
-            if (!fromEnter) { m_start = m_mouse2D; m_started = true; keepHit(); }
-            return;
-        }
-        float dia = hasA ? std::fabs(a) : 2 * Vector2Distance(m_start, m_mouse2D);
-        if (dia < 1e-4f) return;
-        Shape s;
-        s.type = ShapeType::Polygon;
-        s.pos = m_start;
-        s.diameter = dia;
-        s.sides = 6;
-        Vector2 d = Vector2Subtract(m_mouse2D, m_start);
-        if (!hasA && Vector2Length(d) > 1e-4f) s.rotation = std::atan2(d.y, d.x) * RAD2DEG - 90.0f;
-        m_started = false;
-        m_fields[0].clear();
-        addShape(s);
+    case SketchTool::Break:
+        if (!fromEnter) breakClick();
         return;
-    }
+    case SketchTool::Move:
+        if (!fromEnter) moveClick();
+        return;
     case SketchTool::Project:
     case SketchTool::Intersect:
         if (!fromEnter) projectFace();
         return;
-    case SketchTool::Pattern:
-        return;  // set up in the panel, applied with its button or Enter
+    case SketchTool::Pattern:  // set up in the panel, applied with its button or Enter
+        if (!fromEnter && m_spCircular) m_spCentre = m_mouse2D;
+        return;
     case SketchTool::Rule:
         ruleClick(fromEnter);
         return;
@@ -3640,27 +3598,24 @@ void App::sketchCommit(bool fromEnter) {
     case SketchTool::Mirror: {
         if (fromEnter) return;
         if (!m_mirrorHover) { message("Click a straight line (or the red/green axis) to mirror across"); return; }
-        std::vector<Shape> made;
-        for (const Shape& o : sk->shapes) {
-            if (!m_mirrorShapes.count(o.id)) continue;
-            std::string err;
-            made.push_back(mirrorShape(o, m_mirrorA, Vector2Subtract(m_mirrorB, m_mirrorA), err));
-            if (!err.empty()) { message(err); return; }
-        }
+        Feature test = *sk;
+        SketchRef axis = m_mirrorAxis;
+        tie(test, axis);
+        std::string err;
+        const std::vector<int> made = mirrorTied(test, m_mirrorWhat, axis, err);
+        if (!err.empty()) { message(err); return; }
         m_tool = SketchTool::Select;
-        m_mirrorShapes.clear();
+        m_mirrorWhat.clear();
         if (made.empty()) return;
         beginChange();
-        sk = currentSketch();
-        m_selShapes.clear();
-        for (Shape& m : made) {
-            m.id = sk->nextShapeId++;
-            sk->shapes.push_back(m);
-            m_selShapes.insert(m.id);
-        }
-        m_selectedShape = *m_selShapes.begin();
+        *currentSketch() = test;
+        clearPicked();
+        m_selShapes.insert(made.begin(), made.end());
+        m_selectedShape = made[0];
+        if (made.size() == 1) m_selShapes.clear();
         m_dirty = true;
         rebuild();
+        message("Mirrored. The copy follows the original from now on");
         return;
     }
     case SketchTool::Extend: {
@@ -3687,10 +3642,17 @@ void App::sketchCommit(bool fromEnter) {
     }
     case SketchTool::Trim: {
         if (fromEnter) return;
-        if (m_trimShape < 0) { message("Click the piece of a line, arc or circle to cut away"); return; }
-        TrimResult t = trimAt(*sk, m_trimShape, m_mouseRaw2D);
+        m_trimFrom = GetMousePosition();
+        if (!m_trimHold && m_trimShape < 0) message("Click the piece of a line, arc or circle to cut away, or hold the button down and run over several");
+        m_trimHold = true;
+        m_trimWas = m_mouseRaw2D;
+        if (m_trimShape < 0) return;
+        Feature loose = *sk;  // the sides of a rectangle stay flat and upright when one of them is cut
+        loosen(loose, m_trimShape);
+        TrimResult t = trimAt(loose, m_trimShape, m_mouseRaw2D);
         if (!t.ok) { message("That shape can't be trimmed"); return; }
         beginChange();
+        *currentSketch() = loose;
         sk = currentSketch();
         int id = m_trimShape;
         Feature before = *sk;
@@ -3736,68 +3698,9 @@ void App::sketchCommit(bool fromEnter) {
         message(t.keep.empty() ? "Removed the whole shape (nothing crosses it)" : "Trimmed");
         return;
     }
-    case SketchTool::Fillet: {
-        if (fromEnter) return;
-        Shape* s = nullptr;
-        const Shape* s2 = nullptr;
-        for (Shape& o : sk->shapes) {
-            if (o.id == m_cornerShape) s = &o;
-            if (o.id == m_cornerShape2) s2 = &o;
-        }
-        if (!s || m_cornerVertex < 0) { message("Click a corner of a line shape"); return; }
-        if (m_cornerRule.first == sk->id && m_cornerRule.second < (int)sk->rules.size() && sk->rules[m_cornerRule.second].type == RuleType::Radius)
-            m_cornerRadius = sk->rules[m_cornerRule.second].value;  // the next corner gets the size that was typed for the last one
-        m_cornerRule = {-1, 0};
-        Shape test = *s;
-        int vertex = m_cornerVertex;
-        if (s2) {  // two separate lines meeting: join them into one, then round the corner
-            vertex = joinLines(*s, m_cornerVertex == 0 ? 0 : 1, *s2, m_cornerVertex2 == 0 ? 0 : 1, test);
-            if (vertex < 0) { message("Those lines can't be joined"); return; }
-        }
-        std::string err = filletCorner(test, vertex, std::max(0.01f, m_cornerRadius), m_cornerChamfer == 1);
-        if (!err.empty()) { message(err); return; }
-        beginChange();
-        sk = currentSketch();
-        Feature before = *sk;
-        int removeId = s2 ? m_cornerShape2 : -1;
-        for (Shape& o : sk->shapes)
-            if (o.id == m_cornerShape) o = test;
-        if (removeId >= 0) {
-            for (size_t i = 0; i < sk->shapes.size(); i++)
-                if (sk->shapes[i].id == removeId) { sk->shapes.erase(sk->shapes.begin() + i); break; }
-            for (size_t i = 0; i < sk->dims.size();)
-                if (sk->dims[i].shapeA == removeId || sk->dims[i].shapeB == removeId || sk->dims[i].shapeA == m_cornerShape || sk->dims[i].shapeB == m_cornerShape) sk->dims.erase(sk->dims.begin() + i);
-                else i++;
-        }
-        // rules on the lines stay (the corner itself is gone); a round corner stays smooth and gets its radius
-        carryRules(before, *sk, m_cornerShape, {m_cornerShape});
-        if (removeId >= 0) {
-            before.rules = sk->rules;
-            carryRules(before, *sk, removeId, {m_cornerShape});
-        }
-        if (m_cornerChamfer != 1) {
-            int segs = segmentCount(test);
-            SketchRef arc{m_cornerShape, RefKind::Circle, vertex};
-            SketchRule in, out, size;
-            in.type = out.type = RuleType::Tangent;
-            in.refs = {{m_cornerShape, RefKind::Line, (vertex + segs - 1) % segs}, arc};
-            out.refs = {{m_cornerShape, RefKind::Line, (vertex + 1) % segs}, arc};
-            size.type = RuleType::Radius;
-            size.refs = {arc};
-            size.value = std::max(0.01f, m_cornerRadius);
-            for (const SketchRule& r : {in, out, size}) addSketchRule(*sk, r);
-        }
-        int typed = -1;
-        if (m_cornerChamfer != 1)
-            for (int k = 0; k < (int)sk->rules.size(); k++)
-                if (sk->rules[k].type == RuleType::Radius && !sk->rules[k].refs.empty() && sk->rules[k].refs[0].shape == m_cornerShape && sk->rules[k].refs[0].index == vertex) typed = k;
-        if (typed >= 0) m_cornerRule = {sk->id, typed};
-        m_cornerShape = m_cornerVertex = m_cornerShape2 = m_cornerVertex2 = -1;
-        m_dirty = true;
-        rebuild();
-        if (typed >= 0) focusRule(typed);  // the radius can be typed right away
+    case SketchTool::Fillet:
+        if (!fromEnter) filletClick();
         return;
-    }
     case SketchTool::Text: {
         if (fromEnter) return;
         Shape s;
@@ -4170,14 +4073,12 @@ void App::transformSelected(bool scale) {
 
 void App::copyShape() {
     Feature* sk = currentSketch();
-    std::set<int> which = m_selShapes;
-    if (m_selectedShape >= 0) which.insert(m_selectedShape);
+    const std::vector<CopyOf> which = pickedToCopy();
     if (!sk || which.empty()) { message("Select a shape first, then Ctrl+C to copy it"); return; }
     std::vector<Shape> clip;
     Vector2 lo = {1e30f, 1e30f}, hi = {-1e30f, -1e30f};
     bool offset = false;
-    for (Shape s : sk->shapes) {
-        if (!which.count(s.id)) continue;
+    for (Shape s : copiesOf(*sk, which)) {
         if (s.type == ShapeType::Offset) { offset = true; continue; }
         Polygon2 o = shapeOutline(s);
         if (s.type == ShapeType::Text || o.empty()) o = {s.pos};
@@ -4190,6 +4091,15 @@ void App::copyShape() {
     const char* noOffset = "An offset can't be copied: copy the original and offset the copy";
     if (clip.empty()) { message(noOffset); return; }
     m_clip = clip;
+    m_clipRules.clear();
+    std::set<int> whole;
+    for (const CopyOf& c : which)
+        if (c.lines.empty()) whole.insert(c.shape);
+    for (const SketchRule& r : sk->rules)
+        if (std::all_of(r.refs.begin(), r.refs.end(), [&](const SketchRef& f) { return whole.count(f.shape) > 0; })) {
+            m_clipRules.push_back(r);
+            m_clipRules.back().exprs.clear();  // (it can land in a design without those parameters)
+        }
     m_hasClip = true;
     m_clipAnchor = Vector2Scale(Vector2Add(lo, hi), 0.5f);
     message(offset ? noOffset : clip.size() > 1 ? "Copied " + std::to_string(clip.size()) + " shapes. Ctrl+V places them, here or in another sketch"
@@ -4200,32 +4110,6 @@ void App::startPaste() {
     if (!currentSketch()) return;
     if (!m_hasClip) { message("Nothing copied yet: select a shape and press Ctrl+C"); return; }
     setSketchTool(SketchTool::Paste);
-}
-
-void App::deleteSelectedShape() {
-    Feature* sk = currentSketch();
-    std::set<int> gone = m_selShapes;
-    if (m_selectedShape >= 0) gone.insert(m_selectedShape);
-    if (!sk) return;
-    if (gone.empty()) {
-        message(m_tool == SketchTool::Select ? "Nothing is selected. Click a line or a dimension, then press Del."
-                                             : "Nothing is selected. Press Esc to put the tool away, click a line or a dimension, then press Del.");
-        return;
-    }
-    beginChange();
-    sk = currentSketch();
-    for (size_t i = 0; i < sk->shapes.size();)
-        if (gone.count(sk->shapes[i].id)) sk->shapes.erase(sk->shapes.begin() + i);
-        else i++;
-    for (int id : gone) dropRulesFor(*sk, id);  // rules on them go too
-    m_selRule = -1;
-    for (size_t i = 0; i < sk->dims.size();)  // dimensions to or from them go too
-        if (gone.count(sk->dims[i].shapeA) || gone.count(sk->dims[i].shapeB)) sk->dims.erase(sk->dims.begin() + i);
-        else i++;
-    if (gone.size() > 1) message("Deleted " + std::to_string(gone.size()) + " shapes");
-    m_selectedShape = -1;
-    m_selShapes.clear();
-    rebuild();
 }
 
 // ---------------------------------------------------------------------------
@@ -4346,17 +4230,19 @@ void App::updateHover() {
             }
         }
         if (m_tool == SketchTool::Fillet) {
-            m_cornerShape = m_cornerVertex = m_cornerShape2 = m_cornerVertex2 = -1;
+            m_cornerShape = m_cornerVertex = m_cornerShape2 = m_cornerVertex2 = m_filletOver = -1;
             if (Feature* sk = currentSketch()) {
                 Vector2 mouse = GetMousePosition();
                 float best = 14.0f;
                 for (const Shape& s : sk->shapes) {
-                    if (s.type != ShapeType::Polyline) continue;
-                    int n = (int)s.pts.size();
+                    const bool sides = s.type == ShapeType::Rect || s.type == ShapeType::Polygon;
+                    if ((!sides && s.type != ShapeType::Polyline) || s.radius > 0) continue;
+                    const Polygon2 corners = sides ? shapeOutline(s) : s.pts;
+                    int n = (int)corners.size();
                     for (int i = 0; i < n; i++) {
-                        if (!s.closed && (i == 0 || i == n - 1)) continue;
-                        float d = Vector2Distance(ui::toScreen(sk->plane.to3D(s.pts[i]), m_orbit.camera()), mouse);
-                        if (d < best) { best = d; m_cornerShape = s.id; m_cornerVertex = i; m_cornerShape2 = m_cornerVertex2 = -1; }
+                        if (!sides && !s.closed && (i == 0 || i == n - 1)) continue;
+                        float d = Vector2Distance(ui::toScreen(sk->plane.to3D(corners[i]), m_orbit.camera()), mouse);
+                        if (d < best) { best = d; m_cornerAt = corners[i]; m_cornerShape = s.id; m_cornerVertex = i; m_cornerShape2 = m_cornerVertex2 = -1; }
                     }
                 }
                 // corners where the ends of two separate lines meet
@@ -4371,6 +4257,7 @@ void App::updateHover() {
                                 float d = Vector2Distance(ui::toScreen(sk->plane.to3D(pa), m_orbit.camera()), mouse);
                                 if (d < best) {
                                     best = d;
+                                    m_cornerAt = pa;
                                     m_cornerShape = a.id; m_cornerVertex = ea ? (int)a.pts.size() - 1 : 0;
                                     m_cornerShape2 = b.id; m_cornerVertex2 = eb ? (int)b.pts.size() - 1 : 0;
                                 }
@@ -4379,6 +4266,18 @@ void App::updateHover() {
                 }
             }
         }
+        if (m_tool == SketchTool::Fillet && m_cornerShape < 0 && m_mouseOnPlane)  // no corner here: a line of two that don't meet
+            if (const Feature* sk = currentSketch()) {
+                std::vector<SketchEntity> lines;
+                for (const SketchEntity& e : sketchEntities(*sk))
+                    for (const Shape& s : sk->shapes)
+                        if (s.id == e.ref.shape && e.ref.kind == RefKind::Line && s.type == ShapeType::Polyline && segmentCount(s) == 1 && s.link.empty()) lines.push_back(e);
+                SketchEntity e;
+                Vector2 on;
+                if (nearestPart(*sk, lines, m_mouseRaw2D, pixelSize() * 8, e, on)) m_filletOver = e.ref.shape;
+            }
+        if (m_tool == SketchTool::TanCircle || m_tool == SketchTool::Break)
+            if (const Feature* sk = currentSketch()) lineToolHover(*sk);
         if (m_tool == SketchTool::Dimension) {
             m_dimHoverShape = -1;
             if (Feature* sk = currentSketch()) {
@@ -4399,24 +4298,23 @@ void App::updateHover() {
         if (m_tool == SketchTool::Mirror) {
             m_mirrorHover = false;
             if (Feature* sk = currentSketch()) {
-                Vector2 mouse = GetMousePosition();
-                float best = 10.0f;
-                auto consider = [&](Vector2 a, Vector2 b) {
-                    Vector2 sa = ui::toScreen(sk->plane.to3D(a), m_orbit.camera());
-                    Vector2 sb = ui::toScreen(sk->plane.to3D(b), m_orbit.camera());
-                    Vector2 ab = Vector2Subtract(sb, sa);
-                    float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, sa), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
-                    float dd = Vector2Distance(mouse, Vector2Add(sa, Vector2Scale(ab, t)));
-                    if (dd < best) { best = dd; m_mirrorHover = true; m_mirrorA = a; m_mirrorB = b; }
-                };
-                for (const Shape& s : sk->shapes) {
-                    if (s.type != ShapeType::Polyline || m_mirrorShapes.count(s.id)) continue;
-                    int nseg = segmentCount(s);
-                    for (int k = 0; k < nseg; k++)
-                        if (k >= (int)s.bulges.size() || s.bulges[k] == 0.0f) consider(s.pts[k], s.pts[(k + 1) % s.pts.size()]);
+                const Feature all = withPart(*sk, m_mouseRaw2D);
+                std::vector<SketchEntity> lines;
+                for (const SketchEntity& e : sketchEntities(all))
+                    if (e.ref.kind == RefKind::Line && std::none_of(m_mirrorWhat.begin(), m_mirrorWhat.end(), [&](const CopyOf& c) { return c.shape == e.ref.shape && (c.lines.empty() || c.lines.count(e.ref.index)); })) lines.push_back(e);
+                SketchEntity e;
+                Vector2 on;
+                const float px = pixelSize();
+                if (m_mouseOnPlane && nearestPart(all, lines, m_mouseRaw2D, px * 10, e, on)) {
+                    m_mirrorHover = true;
+                    m_mirrorAxis = e.ref; m_mirrorA = e.a; m_mirrorB = e.b;
+                } else if (m_mouseOnPlane && std::min(std::fabs(m_mouseRaw2D.x), std::fabs(m_mouseRaw2D.y)) < px * 10) {  // the sketch's own axes
+                    const bool flat = std::fabs(m_mouseRaw2D.y) < std::fabs(m_mouseRaw2D.x);
+                    m_mirrorHover = true;
+                    m_mirrorAxis = {0, flat ? RefKind::AxisX : RefKind::AxisY, 0};
+                    m_mirrorA = flat ? Vector2{-100, 0} : Vector2{0, -100};
+                    m_mirrorB = flat ? Vector2{100, 0} : Vector2{0, 100};
                 }
-                consider({-100, 0}, {100, 0});  // the sketch's own X and Y axes (short: far points can land behind the camera)
-                consider({0, -100}, {0, 100});
             }
         }
         if (m_tool == SketchTool::Intersect) sectionHover();
@@ -4705,6 +4603,7 @@ bool App::sketchToolKey() {
     if (!shift && IsKeyPressed(KEY_D)) { startRuleTool(RkDimension); toolUsed(140); }
     else if (!shift && IsKeyPressed(KEY_O)) { offsetSelectedShape(); toolUsed(32); }
     else if (!shift && IsKeyPressed(KEY_X)) toggleConstruction();
+    else if (!shift && IsKeyPressed(KEY_M)) { startSketchMove(); toolUsed(9207); }
     else if (shift && IsKeyPressed(KEY_I)) { startSketchMirror(); toolUsed(36); }
     else return false;
     return true;
@@ -4864,7 +4763,9 @@ void App::handleShortcuts() {
         if (enter && !m_fieldBad.empty()) message(m_fieldBad);
         else if (enter || esc) {
             if (m_focusField == 98) m_bodyPanel = false;  // F2 on a body: the new name is in, so the panel has done its job
+            const bool move = enter && m_focusField >= 9210 && m_focusField <= 9213 && m_mode == Mode::Sketch && m_tool == SketchTool::Move;
             m_focusField = -1;
+            if (move) applySketchMove();
         }
         return;
     }
@@ -4880,7 +4781,7 @@ void App::handleShortcuts() {
         }
         if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_fields[m_activeField].empty())
             m_fields[m_activeField].pop_back();
-        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Line || m_tool == SketchTool::Rect || m_tool == SketchTool::RectCenter || m_tool == SketchTool::Slot || m_tool == SketchTool::Ellipse)) m_activeField = 1 - m_activeField;
+        if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Line || m_tool == SketchTool::Rect || m_tool == SketchTool::RectCenter || (slotTool() && m_tool != SketchTool::SlotArc) || m_tool == SketchTool::Polygon || m_tool == SketchTool::Ellipse)) m_activeField = 1 - m_activeField;
         if (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) {
             // Switch between straight and curved without breaking the chain.
             if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
@@ -4901,8 +4802,11 @@ void App::handleShortcuts() {
         if (m_mode == Mode::Sketch) {
             // one step back at a time; like in Fusion it never leaves the sketch (Enter or the green tick does)
             if (m_tool == SketchTool::Rule && !m_rulePicks.empty()) m_rulePicks.clear();
+            else if (m_tool == SketchTool::Move && m_mvFrom) m_mvFrom = false;
+            else if (m_tool == SketchTool::Fillet && m_filletFirst >= 0) m_filletFirst = -1;
+            else if (m_tool == SketchTool::TanCircle && !m_tanLines.empty()) sketchCancel();
             else if (m_tool != SketchTool::Select || m_sketchWait != SketchWait::None) setSketchTool(SketchTool::Select);
-            else { m_selectedShape = m_selRule = -1; m_selShapes.clear(); }
+            else { clearPicked(); m_selRule = -1; }
         } else if (m_mode == Mode::Model && m_stressOpen && m_stressPick) {
             m_stressPick = 0;
         } else if (m_mode == Mode::Model) {
@@ -4934,6 +4838,7 @@ void App::handleShortcuts() {
         else if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE)) deleteSelectedShape();
         if (enter && m_tool == SketchTool::Rule) ruleClick(true);
         else if (enter && m_tool == SketchTool::Pattern) applySketchPattern();
+        else if (enter && m_tool == SketchTool::Move) applySketchMove();
         else if (enter && m_tool == SketchTool::Honeycomb) applyHoneycomb();
         else if (enter && (m_tool != SketchTool::Select || m_sketchWait != SketchWait::None)) setSketchTool(SketchTool::Select);  // the tool is done, not the sketch
         else if (enter) finishSketch();
@@ -4949,7 +4854,6 @@ void App::handleShortcuts() {
     if (key(KEY_H)) { startFeature(FeatureType::Hole); toolUsed(54); }
     if (key(KEY_Q)) { startPressPull(); toolUsed(71); }
     if (key(KEY_I)) { startMeasure(); toolUsed(45); return; }
-    if (m_mode == Mode::Sketch && key(KEY_M)) message(pickedShapes().empty() ? "Click a line or shape first, then drag it to move it. A box takes several." : "Drag it to move it. Ctrl+D makes a copy that follows the mouse.");
     if (m_mode != Mode::Sketch) {
         if (key(KEY_M)) { startMove(); toolUsed(56); }
         if (key(KEY_J)) { startJoint(); toolUsed(60); }
@@ -5052,6 +4956,7 @@ void App::frame() {
     updateSketchDrag();  // points, lines and shapes dragged in a sketch
     updateLabelDrag();
     updateArcHold();
+    updateTrimHold();
 
     handleShortcuts();
     updateHover();
@@ -5171,9 +5076,8 @@ void App::frame() {
                     }
                     if (int c = pickConstruct(7, b >= 0); c >= 0) { m_selectedFeature = c; m_selBodies.clear(); }
                 } else if (m_mode == Mode::Sketch && m_tool == SketchTool::Select && m_hoverPart.shape >= 0 && m_hoverRule < 0 &&
-                           m_hoverPart.shape != m_selectedShape && !m_selShapes.count(m_hoverPart.shape)) {
-                    m_selectedShape = m_hoverPart.shape;
-                    m_selShapes.clear();
+                           !(pickedShapes().size() > 1 && pickedShapes().count(m_hoverPart.shape))) {
+                    pickPart(m_hoverPart, false);
                 }
                 openContextMenu();
             }
