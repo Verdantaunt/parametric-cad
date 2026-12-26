@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "CrashSave.h"
 #include "Desktop.h"
 #include "TimeLimit.h"
 #include "Render.h"
@@ -27,6 +28,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -306,6 +308,7 @@ App::App(int argc, char** argv) {
             if (!line.empty() && m_recent.size() < 8) m_recent.push_back(line);
     }
     // Unsaved work from a crash comes first, also when the program was started by double-clicking a design
+    if (m_autosaveOn) crash::onCrash([this] { autosave(true); });
     bool recovered = m_autosaveOn && !demoNo && recoverAutosave();
     if (!openPath.empty() && !recovered && step::isStepName(openPath)) {
         insertStep(openPath);
@@ -394,7 +397,25 @@ App::~App() {
     CloseWindow();
 }
 
+// One frame. An error in it (no memory left for a pattern of a million copies) shouldn't take the unsaved work with it.
+void App::safeFrame() {
+    try {
+        frame();
+        m_failedFrames = 0;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
+        m_building = false;
+        if (++m_failedFrames > 5 || m_monkeyCount > 0) throw;  // it doesn't get better: stop, with the work saved (CrashSave.h)
+        if (m_autosaveOn) autosave();
+        EndScissorMode();
+        EndTextureMode();
+        EndDrawing();  // (reads the next input, or the same click would do it again)
+        message("Something went wrong in that step. Take it back with Ctrl+Z. Your work so far is kept.");
+    }
+}
+
 void App::run() {
+    struct Off { ~Off() { crash::onCrash(nullptr); } } off;
     while (true) {
         if (WindowShouldClose()) guardAllTabs([this] { m_quitRequested = true; });
         if (m_quitRequested) {
@@ -439,7 +460,7 @@ void App::run() {
         if (m_monkeyCount > 0 && m_frame > 2) monkeyStep();
         if (m_monkeyCount > 0 && m_frame == 2) monkeyStart();
         if (m_stressAutoPending) m_stressOpen = true;  // (opening a file closes the panel)
-        frame();
+        safeFrame();
         m_frame++;
         if (m_bench && m_frame == 3) { runBench(); break; }
         if (!m_scriptExport.empty() && m_frame == 2) {
@@ -1189,6 +1210,7 @@ void App::rebuild() {
         return;
     }
     m_rebuildAt = 0;
+    m_building = true;
     double started = GetTime();
     m_buildCount++;
     m_paramError = applyParameters(m_doc);
@@ -1209,6 +1231,7 @@ void App::rebuild() {
         next = buildModel(m_doc, m_buildMemory.get());
         if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && g_previewShell < 0) started += monkeyCompare(m_doc, next);
     }
+    m_building = false;
     std::vector<PartMesh> meshes = keepMeshes(next);
     m_build = std::move(next);
     if (m_interference) runInterference();  // keep the interference results up to date
@@ -1443,7 +1466,8 @@ bool App::saveTo(const std::string& path) {
 }
 
 // Each design with unsaved work has its own copy: autosave.pcad, autosave-2.pcad, ... and beside it a small file with
-// the path the design was opened from.
+// the path the design was opened from, which program has it open, and how often it was brought back only for the
+// program to stop again.
 static std::string autosavePath(int no) {
     return files::path("autosave" + (no > 1 ? "-" + std::to_string(no) : "") + ".pcad");
 }
@@ -1452,18 +1476,22 @@ static std::string autosaveNamePath(int no) {
 }
 constexpr int kMaxAutosaves = 99;
 
-void App::autosave() {
+// crashing: the program is going down (CrashSave.h). Nothing but writing files then.
+void App::autosave(bool crashing) {
     m_lastAutosave = GetTime();
     auto keep = [&](DocTab& t, const Document& doc, const std::string& path) {
+        if (!crashing) t.autosaveTries = 0;  // it has been open for a while: the design is all right
+        else if (doc.features.empty() && t.autosaveNo) return;  // (it was just being moved to its tab)
+        else if (m_building && &t == &m_tabs[m_tab]) t.autosaveTries++;  // working out the part is what failed
         std::string text = ::saveDocument(doc);
-        std::string kept = path + "\n" + text;  // (a renamed model needs a new name file)
+        std::string kept = (t.autosaveTries ? std::to_string(t.autosaveTries) : "") + path + "\n" + text;  // (a renamed model needs a new name file)
         if (t.autosaveNo && kept == t.autosaveText) return;
         int no = t.autosaveNo;
         for (int k = 1; !no && k <= kMaxAutosaves; k++)
             if (!lib::exists(autosavePath(k))) no = k;  // (a file nobody here made is from a crash: leave it)
         if (!no) return;
         // the name file first: it says that this copy belongs to a program that is running
-        if (!lib::writeFile(autosaveNamePath(no), path + "\n" + runningMark() + "\n")) return;  // a read-only folder: just no autosave
+        if (!lib::writeFile(autosaveNamePath(no), path + "\n" + runningMark() + "\n" + (t.autosaveTries ? std::to_string(t.autosaveTries) + "\n" : ""))) return;  // a read-only folder: just no autosave
         if (!lib::writeFile(autosavePath(no), text)) return;  // (whole or not at all: a crash halfway leaves the last one)
         t.autosaveNo = no;
         t.autosaveText = std::move(kept);
@@ -1491,18 +1519,30 @@ void App::clearAutosave() { dropAutosave(m_tabs[m_tab]); }
 
 bool App::recoverAutosave() {
     std::vector<DocTab> found;
+    int left = 0;  // steps switched off
     for (int no = 1; no <= kMaxAutosaves; no++) {
-        std::string data, names, path, mark;
+        std::string data, names, path, mark, tries;
         if (!lib::readFile(autosavePath(no), data)) continue;
         lib::readFile(autosaveNamePath(no), names);
         std::stringstream lines(names);
         std::getline(lines, path);
         std::getline(lines, mark);
+        std::getline(lines, tries);
         if (markRuns(mark)) continue;  // another ParametricCAD is open with this one: not a crash
         DocTab t;
         t.autosaveNo = no;
         std::string err;
-        if (!loadDocument(data, t.doc, err)) { dropAutosave(t); continue; }
+        if (!loadDocument(data, t.doc, err)) {  // out of the way, but not gone: somebody may still get something out of it
+            std::error_code ec;
+            std::filesystem::rename(std::filesystem::u8path(autosavePath(no)), std::filesystem::u8path(files::path("damaged-autosave-" + std::to_string(std::time(nullptr)) + "-" + std::to_string(no) + ".pcad")), ec);
+            if (!ec) dropAutosave(t);
+            continue;
+        }
+        // The program stopped again right after bringing it back: leave out one more of the last steps each time
+        t.autosaveTries = std::clamp(std::atoi(tries.c_str()), 0, 1000);
+        int leave = t.autosaveTries;
+        for (size_t k = t.doc.features.size(); k-- > 0 && leave > 0;)
+            if (Feature& f = t.doc.features[k]; f.type != FeatureType::Sketch && !f.suppressed) { f.suppressed = true; leave--; left++; }
         t.hiddenBodies = t.doc.hiddenBodies;
         t.path = path;
         t.dirty = true;  // still unsaved
@@ -1514,11 +1554,17 @@ bool App::recoverAutosave() {
         return false;
     }
     size_t n = found.size();
+    // From now on they belong to this program. The first one is built now: if the program stops while it does, that is one more try.
+    for (DocTab& t : found)
+        lib::writeFile(autosaveNamePath(t.autosaveNo), t.path + "\n" + runningMark() + "\n" + std::to_string(t.autosaveTries + (&t == &found[0])) + "\n");
+    m_lastAutosave = GetTime() - 60.0 * std::max(1, m_autosaveMinutes) + 10;  // it is all right when it still runs in a few seconds
     m_tabs = std::move(found);
     for (DocTab& t : m_tabs) t.id = m_nextTabId++;
     loadTab(0);  // (the others are built when they are looked at)
     message(n == 1 ? std::string("Brought back the unsaved work from last time. Save it with Ctrl+S.")
                    : "Brought back " + std::to_string(n) + " designs with unsaved work from last time. Save each with Ctrl+S.");
+    if (left) message("Brought back the unsaved work. The last " + (left == 1 ? std::string("step is") : std::to_string(left) + " steps are") +
+                      " switched off, because the program stopped while building it. Right-click a step to switch it on.");
     return true;
 }
 

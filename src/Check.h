@@ -19,3 +19,4 @@ int checkFaces();     // tools on picked faces, and how far an extrude goes (Che
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)
+int checkDamagedFiles(unsigned seed = 1, int count = 150, bool tell = false);  // spoiled files don't crash or hang it (CheckFuzz.cpp)

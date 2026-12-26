@@ -20,6 +20,9 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <new>
+#include <stdexcept>
+#include <cstdio>
 #include <climits>
 #include <numeric>
 #include <tuple>
@@ -2104,7 +2107,7 @@ void rememberPicks(Document& doc, const BuildResult& r) {
 
 static Manifold below(const Manifold& body, const SketchPlane& p);  // what lies under a sketch plane
 
-static BuildResult buildSteps(const Document& original, BuildMemory* memory, bool careful, bool faces);
+static BuildResult buildSafely(const Document& doc, BuildMemory* memory, bool faces);
 
 FaceNeighbours smoothNeighbours(const BuildResult& r) {
     FaceNeighbours out;
@@ -2147,10 +2150,11 @@ BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* mem
     Document d = doc;
     int idx = d.indexOf(beforeId);
     if (idx >= 0) d.features.resize(idx);
-    return buildSteps(d, memory, false, true);
+    return buildSafely(d, memory, true);
 }
 
 int g_previewShell = -1;
+static thread_local int g_step = 0;  // the step being built (as many as there are steps = after the last one)
 
 // The hollow to cut out of `part` for a shell. Shrinking a whole part takes seconds on bigger parts, so the last few results are kept and reused while the part
 // in front of the shell stays the same.
@@ -2493,7 +2497,8 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
     for (int b : r.bodyIds) {
         if (std::find(carried.begin(), carried.end(), b) != carried.end()) continue;
         bool driven = false;
-        for (const Feature* j = placingJoint(doc, r, b); j && !driven; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
+        int hops = 0;  // (joints in a ring have no end)
+        for (const Feature* j = placingJoint(doc, r, b); j && !driven && hops++ < 256; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
             const Feature* k = j;
             for (int depth = 0; depth < 8 && k && !driven; depth++) {
                 if (k->id == joint.id) driven = true;
@@ -2623,6 +2628,26 @@ static Manifold gripped(const Feature& f, const Feature& sketch, std::string& er
     Feature g = f, sk = sketch;
     behind(g, sk);
     return makeSolid(g, sk, error);
+}
+
+// Is a number in this step so large that nothing useful can come of it? A part the size of a country has corners the
+// solid modeller can't tell apart, and it can crash on them. 1e7 mm is 10 km.
+static bool farTooLarge(const Feature& f) {
+    auto bad = [](float v) { return !(std::fabs(v) < 1e7f); };  // (also "not a number")
+    auto bad2 = [&](Vector2 v) { return bad(v.x) || bad(v.y); };
+    auto bad3 = [&](Vector3 v) { return bad(v.x) || bad(v.y) || bad(v.z); };
+    if (f.type == FeatureType::Sketch) {
+        if (bad(f.planeOffset) || bad3(f.plane.origin)) return true;
+        for (const Shape& s : f.shapes) {
+            if (bad2(s.pos) || bad2(s.pos2) || bad(s.w) || bad(s.h) || bad(s.diameter) || bad(s.radius)) return true;
+            if (std::any_of(s.pts.begin(), s.pts.end(), bad2)) return true;
+        }
+        return false;
+    }
+    for (float v : {f.distance, f.distance2, f.startOffset, f.endScale, f.twist, f.pipeD, f.wrapRadius, f.wall, f.thin, f.holeD2, f.holeDepth2, f.holeDia, f.holeOff1, f.holeOff2,
+                    f.edgeSize, f.endSize, f.startSize, f.pitch, f.coilTurns, f.coilWire, f.scale, f.hingeAngle, f.offX, f.offY, f.angle, f.spacing, f.spacing2, f.sheetThickness, f.bendRadius})
+        if (bad(v)) return true;
+    return bad3(f.move) || bad3(f.turn) || bad3(f.pivot);
 }
 
 static BuildResult buildSteps(const Document& original, BuildMemory* memory, bool careful, bool faces) {
@@ -3124,8 +3149,11 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             settled();
             keepStage(i);
         }
+        g_step = (int)i;
         const Feature& f = doc.features[i];
         if (f.suppressed) continue;  // switched off in the timeline
+        if (farTooLarge(f)) { r.errors[i] = "A number here is far too large (more than 10 km). Make it smaller"; continue; }
+        if (const Feature* on = f.type != FeatureType::Sketch && f.sketchId >= 0 ? doc.find(f.sketchId) : nullptr; on && farTooLarge(*on)) { r.errors[i] = "Its sketch, " + on->name + ", has a number that is far too large"; continue; }
         switch (f.type) {
         case FeatureType::Sketch: case FeatureType::Extrude: case FeatureType::Revolve: case FeatureType::Loft: case FeatureType::Sweep:
         case FeatureType::Hole: case FeatureType::Coil: case FeatureType::Rib: case FeatureType::Import: case FeatureType::Construct: break;
@@ -4240,6 +4268,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             track.add(partId, f.id, solid);
         }
     }
+    g_step = (int)count;
     if (memory) {
         keepStage(count);
         // The program now puts what was found out about picked faces into the document (rememberPicks). That
@@ -4341,7 +4370,54 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     return r;
 }
 
-BuildResult buildModel(const Document& doc, BuildMemory* memory) { return buildSteps(doc, memory, false, false); }
+// A step can be more than the libraries below can take: numbers that are far too large, or not enough memory for all its
+// copies. Then it gets an error like any other step that can't be made, and the part is built without it.
+static BuildResult buildSafely(const Document& doc, BuildMemory* memory, bool faces) {
+    std::string why;
+    // The step that failed when only the first `count` are there (-1 = none, `count` = found out after the last one)
+    auto attempt = [&](const Document& d, BuildMemory* mem, BuildResult& r) {
+        g_step = 0;
+        try {
+            r = buildSteps(d, mem, false, faces);
+            return -1;
+        } catch (const std::bad_alloc&) {
+            why = "There isn't enough memory for this step. Try fewer copies or less detail";
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "step %d: %s\n", g_step + 1, e.what());
+            why = "This step can't be worked out. Its numbers may be far too large";
+        }
+        return g_step;
+    };
+    BuildResult r;
+    int at = attempt(doc, memory, r);
+    if (at < 0) return r;
+    std::map<int, std::string> failed;
+    Document rest = doc;
+    const int count = (int)doc.features.size();
+    while (at >= 0) {
+        if (at >= count) {  // much is worked out later than its step: find the shortest part that goes wrong
+            int good = 0, bad = count;
+            while (bad - good > 1) {
+                const int n = (good + bad) / 2;
+                Document some = rest;
+                some.features.resize(n);
+                const int k = attempt(some, nullptr, r);
+                if (k < 0) good = n;
+                else bad = n;
+            }
+            at = bad - 1;
+        }
+        if (at < 0 || rest.features[at].suppressed) throw std::runtime_error("the part can't be built");
+        rest.features[at].suppressed = true;
+        failed[at] = why;
+        r = BuildResult{};
+        at = attempt(rest, memory, r);
+    }
+    for (const auto& [i, text] : failed) r.errors[i] = text;
+    return r;
+}
+
+BuildResult buildModel(const Document& doc, BuildMemory* memory) { return buildSafely(doc, memory, false); }
 
 Feature stepFeature(const step::Solid& s, const std::string& file) {
     Feature f;

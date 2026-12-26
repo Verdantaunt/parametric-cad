@@ -47,6 +47,7 @@ embed_file(${CMAKE_SOURCE_DIR}/assets/logo/logo-256.png        logo_png      ${C
 add_executable(ParametricCAD
     src/main.cpp
     src/Desktop.cpp
+    src/CrashSave.cpp
     src/App.cpp
     src/AppConstruct.cpp
     src/AppTools.cpp
@@ -58,6 +59,7 @@ add_executable(ParametricCAD
     src/CheckEdits.cpp
     src/CheckFaces.cpp
     src/CheckSpeed.cpp
+    src/CheckFuzz.cpp
     src/CheckAssembly.cpp
     src/CheckTools.cpp
     src/MeshImport.cpp src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp

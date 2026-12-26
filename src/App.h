@@ -616,7 +616,10 @@ private:
     // Autosave: a copy of unsaved work every minute, offered back after a crash
     bool                  m_autosaveOn = false;
     double                m_lastAutosave = 0;
-    void                  autosave();
+    void                  autosave(bool crashing = false);
+    bool                  m_building = false;    // inside rebuild()
+    int                   m_failedFrames = 0;    // frames in a row that ended in an error
+    void                  safeFrame();
     void                  clearAutosave();       // of the open design: it was saved
     bool                  recoverAutosave();  // true when there was something
 
@@ -626,6 +629,7 @@ private:
         int                   autosaveNo = 0;     // its autosave file (0 = none), also while it is shown ...
         std::string           autosaveText;       // ... and what is in it
         bool                  autosaveDue = false;
+        int                   autosaveTries = 0;  // brought back after a crash this many times, and the program stopped again
         int                   shownAt = 0;        // higher = shown later
         // from here on: only right while the tab is waiting
         Document              doc;

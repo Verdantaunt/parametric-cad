@@ -1531,8 +1531,9 @@ void setUserAxis(Feature& f, int axis) {
 // ---------------------------------------------------------------------------
 static json vec3(Vector3 v) { return {v.x, v.y, v.z}; }
 static json vec2(Vector2 v) { return {v.x, v.y}; }
-static Vector3 toVec3(const json& j) { return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>()}; }
-static Vector2 toVec2(const json& j) { return {j[0].get<float>(), j[1].get<float>()}; }
+static Vector3 toVec3(const json& j) { return {j.at(0).get<float>(), j.at(1).get<float>(), j.at(2).get<float>()}; }  // (at: a list that is too short is an error, with [] it reads what lies behind it)
+static Vector2 toVec2(const json& j) { return {j.at(0).get<float>(), j.at(1).get<float>()}; }
+static Color toColor(const json& j) { return {j.at(0).get<unsigned char>(), j.at(1).get<unsigned char>(), j.at(2).get<unsigned char>(), 255}; }
 
 // Picked edges and faces: [a, b, n1, n2, concave, {names, rel}]. Programs from before names read the first five.
 static json edgesToJson(const std::vector<EdgeRef>& edges) {
@@ -1554,7 +1555,7 @@ static json edgesToJson(const std::vector<EdgeRef>& edges) {
 static std::vector<EdgeRef> edgesFromJson(const json& es) {
     std::vector<EdgeRef> out;
     for (const json& je : es) {
-        EdgeRef e{toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()};
+        EdgeRef e{toVec3(je.at(0)), toVec3(je.at(1)), toVec3(je.at(2)), toVec3(je.at(3)), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()};
         if (je.size() > 5 && je[5].is_object() && je[5].contains("names") && je[5].contains("rel")) {
             for (const json& n : je[5].at("names"))
                 e.names.push_back({{n.at(0).get<int>(), n.at(1).get<int>(), n.at(2).get<std::string>()}, {n.at(3).get<int>(), n.at(4).get<int>(), n.at(5).get<std::string>()}});
@@ -2126,8 +2127,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         Document d;
         d.nextId = root.value("nextId", 1);
         if (root.contains("color")) {
-            const json& c = root.at("color");
-            d.color = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
+            d.color = toColor(root.at("color"));
         }
         if (root.contains("hiddenBodies")) d.hiddenBodies = root.at("hiddenBodies").get<std::set<int>>();
         if (root.contains("bodyNames"))
@@ -2226,7 +2226,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         d.sheetAt = std::clamp(root.value("sheetAt", 0), 0, (int)d.otherSheets.size());
         if (root.contains("bodyColors"))
             for (const auto& [k, c] : root.at("bodyColors").items())
-                d.bodyColors[std::stoi(k)] = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
+                d.bodyColors[std::stoi(k)] = toColor(c);
         if (root.contains("fonts"))
             for (const auto& [name, data] : root.at("fonts").items()) {
                 d.fonts[name] = data.get<std::string>();
@@ -2273,13 +2273,13 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.attachCap = jf.value("attachCap", 1);
                 if (jf.contains("dims"))
                     for (const json& jd : jf.at("dims"))
-                        f.dims.push_back({jd[0].get<int>(), jd[1].get<int>(), jd[2].get<int>(), jd[3].get<int>(), jd[4].get<float>(), jd[5].get<float>()});
+                        f.dims.push_back({jd.at(0).get<int>(), jd.at(1).get<int>(), jd.at(2).get<int>(), jd.at(3).get<int>(), jd.at(4).get<float>(), jd.at(5).get<float>()});
                 if (jf.contains("face")) f.edges = edgesFromJson(jf.at("face"));
                 if (jf.contains("rules"))
                     for (const json& jr : jf.at("rules")) {
                         SketchRule r;
                         r.type = (RuleType)jr.value("t", 0);
-                        for (const json& ref : jr.at("r")) r.refs.push_back({ref[0].get<int>(), (RefKind)ref[1].get<int>(), ref[2].get<int>()});
+                        for (const json& ref : jr.at("r")) r.refs.push_back({ref.at(0).get<int>(), (RefKind)std::clamp(ref.at(1).get<int>(), 0, (int)RefKind::AxisY), ref.at(2).get<int>()});
                         r.value = jr.value("v", 0.0f);
                         r.flag = jr.value("f", 0);
                         if (jr.contains("at")) r.at = toVec2(jr.at("at"));
@@ -2295,6 +2295,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.type = st == "rect" ? ShapeType::Rect : st == "circle" ? ShapeType::Circle
                            : st == "slot" ? ShapeType::Slot : st == "polygon" ? ShapeType::Polygon
                            : st == "text" ? ShapeType::Text : st == "offset" ? ShapeType::Offset : st == "ellipse" ? ShapeType::Ellipse : st == "gear" ? ShapeType::Gear : ShapeType::Polyline;
+                    if (s.type == ShapeType::Polyline && st != "polyline") { error = "This design was made with a newer version of ParametricCAD (it has a shape called \"" + st + "\"). Update the program to open it."; return false; }
                     s.text = js.value("text", "");
                     s.font = js.value("font", "");
                     s.sourceShape = js.value("sourceShape", -1);
@@ -2323,6 +2324,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
                             : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : FeatureType::Extrude;
+                // Not a step this version knows: opened as something else, the next save would destroy it
+                if (f.type == FeatureType::Extrude && type != "extrude") { error = "This design was made with a newer version of ParametricCAD (it has a step called \"" + type + "\"). Update the program to open it."; return false; }
                 if (f.type == FeatureType::Construct) {
                     f.conKind = (ConKind)std::clamp(jf.value("conKind", 0), 0, kConKinds - 1);
                     if (jf.contains("conRefs"))
@@ -2485,6 +2488,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             }
             d.features.push_back(f);
         }
+        for (const Feature& f : d.features) d.nextId = std::max(d.nextId, f.id < 2147483647 ? f.id + 1 : f.id);  // a new step never gets a number that is taken
         syncComponents(d);
         doc = d;
         return true;

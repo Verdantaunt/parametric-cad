@@ -15,6 +15,12 @@
 
 #include <nlohmann/json.hpp>
 
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
@@ -152,19 +158,28 @@ bool readFile(const std::string& path, std::string& data) {
     return true;
 }
 
+// Puts a file in place whole or not at all: a full disk, a crash or a power cut halfway leaves the old one as it was.
 bool writeFile(const std::string& path, const std::string& data) {
     std::error_code ec;
     fs::path p = P(path);
     if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
     fs::path tmp = p;
     tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary);
-        if (out) out << data;
-        out.close();
-        if (!out) { fs::remove(tmp, ec); tmp.clear(); }
-    }
-    if (!tmp.empty()) {
+#ifdef _WIN32
+    std::FILE* f = _wfopen(tmp.c_str(), L"wb");
+#else
+    std::FILE* f = std::fopen(tmp.c_str(), "wb");
+#endif
+    if (f) {
+        bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size() && std::fflush(f) == 0;
+        // on the disk itself before it takes the old one's place, or a power cut can leave an empty file under the right name
+#ifdef _WIN32
+        if (ok) _commit(_fileno(f));
+#else
+        if (ok) fsync(fileno(f));
+#endif
+        ok = std::fclose(f) == 0 && ok;
+        if (!ok) { fs::remove(tmp, ec); return false; }  // the disk is full: writing into the old file would only destroy that too
         fs::rename(tmp, p, ec);
         if (!ec) return true;
         fs::remove(tmp, ec);
