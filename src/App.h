@@ -247,6 +247,7 @@ private:
 
     // ---- helpers ----
     bool  mouseInViewport() const;
+    bool  onViewTools(Vector2 m) const;
     bool browserHit(Vector2 m) const;  // on the browser? (floating: only its header and row labels count)
     bool  panelVisible() const;
     float floatRight() const;  // where floating cards end: the edge of the view, or beside the dialog

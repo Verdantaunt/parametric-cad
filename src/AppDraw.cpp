@@ -108,7 +108,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
                 if (m_mode != Mode::EditFeature) m_fieldUndoTaken = false;
             }
             m_mouseUsed = true;
-        } else if (m_focusField == id && m_frame != m_focusFrame) {
+        } else if (m_focusField == id && m_frame != m_focusFrame && !onViewTools(m)) {
             m_focusField = -1;
             if (!m_fieldBad.empty()) message(m_fieldBad + ". It is still " + fmt(value) + ".");  // (OK waits for one more click)
         }
@@ -203,7 +203,7 @@ bool App::textField(int id, Rectangle r, std::string& value, float indent) {
                 m_fieldUndoTaken = false;
             }
             m_mouseUsed = true;
-        } else if (m_focusField == id && m_frame != m_focusFrame) {
+        } else if (m_focusField == id && m_frame != m_focusFrame && !onViewTools(m)) {
             m_focusField = -1;
         }
     }

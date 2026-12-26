@@ -814,6 +814,14 @@ bool App::mouseInViewport() const {
     return !CheckCollisionPointRec(m, cube);
 }
 
+// The view toolbar and the cube only turn the view: a click there doesn't end the number being typed.
+bool App::onViewTools(Vector2 m) const {
+    if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return true;
+    Rectangle cube = cubeRect();
+    cube.height += 22;
+    return !m_home && !m_drawingWs && !m_renderWs && CheckCollisionPointRec(m, cube);
+}
+
 float App::floatRight() const { return ui::screenW() - (panelVisible() ? kPanelW + 8.0f : 14.0f); }
 
 Rectangle App::cubeRect() const {
@@ -857,7 +865,7 @@ bool App::allInView() const {
     for (int k = 0; k < 8; k++) {
         const Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
         const Vector2 p = ui::toScreen({k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z}, m_orbit.camera());
-        if (p.x < 0 || p.x > ui::screenW() || p.y < kToolbarH || p.y > ui::screenH() - kStatusH) return false;
+        if (p.x < 0 || p.x > ui::screenW() - kPanelW || p.y < kToolbarH || p.y > ui::screenH() - kStatusH) return false;
     }
     return true;
 }
@@ -4850,6 +4858,10 @@ void App::handleShortcuts() {
         return;
     }
 
+    // these two never type anything, so they also work in the middle of a number
+    if (IsKeyPressed(KEY_F6)) fitView();
+    if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
+
     if (m_mode == Mode::EditFeature) {
         if (esc && m_loftAdding) m_loftAdding = false;  // stop picking, keep the loft
         else if (enter) {
@@ -4860,6 +4872,8 @@ void App::handleShortcuts() {
         return;
     }
     if (fieldFocused) {
+        // A click on a dimension opens its number. Nothing typed yet, so Del is for the dimension itself, as the panel says.
+        if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Sketch && m_fieldFresh && m_selRule >= 0 && !CheckCollisionPointRec(GetMousePosition(), m_dialogRect)) { deleteRule(m_selRule); return; }
         if (nextDimension()) return;
         if (enter && !m_fieldBad.empty()) message(m_fieldBad);
         else if (enter || esc) {
@@ -4921,8 +4935,6 @@ void App::handleShortcuts() {
     // The letters are Fusion's. What Fusion has no letter for, and used to have one here, is on Shift + that letter.
     auto key = [&](int k) { return !shift && IsKeyPressed(k); };
     auto shifted = [&](int k) { return shift && IsKeyPressed(k); };
-    if (IsKeyPressed(KEY_F6)) fitView();
-    if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
     if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0, true);
     if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
     if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) setStandardView(2);

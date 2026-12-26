@@ -568,6 +568,9 @@ void placeDimension(const Feature& sk, SketchRule& r, Vector2 mouse) {
             bool inX = mouse.x > x0 && mouse.x < x1, inY = mouse.y > y0 && mouse.y < y1;
             if (inX && !inY) r.type = RuleType::HDistance;
             if (inY && !inX) r.type = RuleType::VDistance;
+        } else if (!lines && r.refs.size() == 2 && std::min(x1 - x0, y1 - y0) > 1e-3f) {
+            // Almost on a line across or up: they are meant to be. Straight across, a new number would swing one round the other.
+            r.type = x1 - x0 > y1 - y0 ? RuleType::HDistance : RuleType::VDistance;
         }
         r.labelOffset = sub(mouse, mul(add(a, b), 0.5f));
     } else if (r.type == RuleType::Angle) {

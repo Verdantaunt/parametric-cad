@@ -870,6 +870,8 @@ void App::rulePanel(Feature* sk) {
             m_fieldTarget = nullptr;
             if (ch) {
                 if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; sk = currentSketch(); }
+                // Always from the sketch as it was before the first digit: "2" on the way to "27.9" must not leave its mark.
+                if (m_editRule == (int)i && m_editShapesWas.size() == sk->shapes.size()) sk->shapes = m_editShapesWas;
                 SketchRule& rr = sk->rules[i];
                 rr.value = std::max(0.0f, tmp);
                 if (m_hasPendingExpr) {

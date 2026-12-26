@@ -211,6 +211,7 @@ const char* App::toolUnfinished(const Feature& f) const {
     if (f.type == FeatureType::Hole) {
         if (f.sketchId < 0) return m_holeCircle ? "Click a circle in a sketch first." : "Click a face of the part first.";
         if (f.holePlaced && f.holeDia <= 0) return "The diameter must be more than 0.";
+        if (!f.holeThrough && f.holeTip != 0 && (f.holeTip < 10 || f.holeTip > 179)) return "The drill point must be between 10 and 179 degrees.";
         return !f.holeThrough && std::fabs(f.distance) < 1e-4f ? "The depth can't be 0." : "";
     }
     if (f.type == FeatureType::Move) return m_moveCleared ? "Click the body to move first." : "";
@@ -558,6 +559,11 @@ void App::roundUnderMouse(const SketchPlane& p, const TriangleHit& hit) {
 void App::holeOnRound() {
     const PartEdge on = m_holeRounds[m_holeRound];
     Feature* f = m_doc.find(m_featureId);
+    bool pin = false;  // clicked on top of a pin, not beside a hole
+    if (m_hoverFace >= 0 && m_hoverFace < (int)m_edgeBuild.tris.size()) {
+        const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
+        pin = Vector3Distance(Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), 1.0f / 3), on.centre) < on.radius;
+    }
     Vector3 at, dir;
     SketchPlane p;
     auto fits = [&] { return f->holePlaced && holeSpot(*f, at, dir, p) && std::fabs(Vector3DotProduct(p.n, m_holeRoundsOn.n)) > 0.9999f && std::fabs(Vector3DotProduct(Vector3Subtract(on.centre, p.origin), p.n)) < 1e-2f; };
@@ -581,6 +587,8 @@ void App::holeOnRound() {
     const int shape = holeShape(*f, m_holeActive);
     for (Shape& s : sk->shapes) if (s.id == shape) s.pos = p.to2D(on.centre);
     f->holeRound[shape] = on.ref;
+    // On top of a pin: the size it starts out with would drill the whole pin away. Half the pin is a hole you can see and change.
+    if (pin && m_featureIsNew && f->holeScrew < 0 && f->holeKind == 0 && f->holeDia >= on.radius * 1.8f) f->holeDia = std::max(0.5f, std::round(on.radius * 2) / 2);
     m_dirty = true;
     rebuild();
     focusTool();
@@ -1529,6 +1537,7 @@ void App::drawHoleSection(Feature* f, float height) {
     // sizes
     const Color c = col::dimension;
     const float fw = 60, left = m_dialogRect.x + 8, right = m_dialogRect.x + m_dialogRect.width - fw - 8;
+    const size_t firstNumber = m_numbersShown.size();
     auto field = [&](int id, float x, float y, const char* unitText) {
         if (float* v = toolNumber(id)) numberAt(id, {x, y, fw, 24}, *v, unitText, [&](float was) { toolChanged(id, was); });
     };
@@ -1583,6 +1592,8 @@ void App::drawHoleSection(Feature* f, float height) {
         }
     }
     if (tip) field(HoleTip, cx - fw / 2, top + end + 4, "\xC2\xB0");
+    // Tab goes from the width to the depth to the cone, whatever order they are drawn in
+    std::sort(m_numbersShown.begin() + std::min(firstNumber, m_numbersShown.size()), m_numbersShown.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     m_panelY = y0 + height;
 }
 
