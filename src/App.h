@@ -980,6 +980,8 @@ private:
     bool            renderMotion(const std::string& path);
     bool            drawJointDialog(Feature* f);  // true: the dialog was closed or starts over
     std::string     jointSummary(const Feature& f) const;
+    const Feature*  jointToRepeat(int id) const;
+    void            insertJoined(int id);
     bool            canClose(const Feature& f) const;
     void            markBuilt(Feature& f) const;
     // Working on one part of an assembly (AppMotion.cpp). A component made here is active: the rest is faded and new bodies

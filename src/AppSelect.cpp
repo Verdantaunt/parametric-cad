@@ -256,6 +256,7 @@ void App::openContextMenu() {
             item(5050, comp->fixed ? Icon::Unlock : Icon::Lock, comp->fixed ? "Unlock" : "Lock in place");
             if (comp->inserted) {
                 item(5051, Icon::Insert, "Insert another one");
+                if (jointToRepeat(comp->id)) item(9416, Icon::Joint, "Insert another, joined the same way");
                 item(9414, Icon::Extrude, "Edit in place");
                 item(5052, Icon::OpenOutside, "Open its design");
                 item(5058, Icon::Move, "Position...");
@@ -357,6 +358,7 @@ void App::openContextMenu() {
 
 void App::runContextPick(int id) {
     if (id == 9413) { makeRigidGroup(); return; }
+    if (id == 9416) { insertJoined(selectedComponent()); return; }
     if (id == 9414) { editInPlace(selectedComponent()); return; }
     if (id == 9415) { activate(activeComponent() == selectedComponent() ? -1 : selectedComponent()); return; }
     if (id >= 9410) { groupPick(id); return; }

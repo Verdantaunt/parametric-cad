@@ -473,6 +473,59 @@ void App::startJoint(int motion, bool asBuilt) {
     m_fieldUndoTaken  = true;
 }
 
+// The joint that placed an inserted design, when it was picked on that design
+const Feature* App::jointToRepeat(int id) const {
+    const Component* c = m_doc.component(id);
+    if (!c || !c->inserted || !m_doc.find(id)) return nullptr;
+    const Feature* out = nullptr;
+    for (int b : c->bodies)
+        if (const Feature* j = placingJoint(m_doc, m_build, b); j && !j->asBuilt && std::find(c->bodies.begin(), c->bodies.end(), std::max(1, j->body)) != c->bodies.end()) out = j;
+    return out;
+}
+
+// One more of an inserted design with the same joint (a screw in the next hole): only the place it goes is left to click.
+void App::insertJoined(int id) {
+    const Feature* found = jointToRepeat(id);
+    if (!found) { insertAgain(id); return; }
+    Feature j = *found;
+    const Feature from = *m_doc.find(id);
+    const int next = m_doc.nextId;
+    insertAgain(id);
+    Feature* made = m_doc.find(next);
+    if (!made || made->type != FeatureType::Import) return;
+    made->move = from.move;  // where the first one was before its joint: the picked face is there on this one too
+    made->angle = from.angle;
+    made->moveAxis = from.moveAxis;
+    made->scale = from.scale;
+    int source = 0;
+    for (const LinkPart& p : from.parts) if (p.body == std::max(1, j.body)) source = p.source;
+    for (const LinkPart& p : made->parts) if (p.source == source) j.body = p.body;
+    rebuild();
+    beginChange();
+    j.id = m_doc.nextId++;
+    j.name = m_doc.newName(FeatureType::Joint);
+    j.sourceId = -1;
+    j.closes = false;
+    j.linkJoint = -1;
+    j.edges.resize(1);
+    for (auto& [a, b] : j.edges[0].names)
+        for (FaceName* n : {&a, &b}) {
+            if (n->feature == id) n->feature = next;
+            if (n->source == id) n->source = next;
+        }
+    j.snaps[1] = {};
+    j.hingeA = j.hingeB = {0, 0, 0};
+    j.offX = j.offY = 0;
+    for (const char* k : {"offX", "offY"}) j.exprs.erase(k);
+    addFeature(j);
+    m_edgeBuild = buildModelBefore(m_doc, j.id, m_buildMemory.get());
+    rebuild();
+    beginEdit(true);
+    m_featureId = m_selectedFeature = j.id;
+    m_fieldUndoTaken = true;
+    message("Click where this one goes");
+}
+
 // Are the two parts of this joint held to each other already, by joints that can move? Then a new one closes a ring.
 bool App::canClose(const Feature& f) const {
     if (f.edges.size() < 2) return false;
@@ -858,13 +911,13 @@ void App::drawInPlaceBar() {
     const auto it = m_around.find(tab);
     if (it == m_around.end() || m_mode != Mode::Model) return;
     const std::string title = it->second.what + " in " + it->second.where;
-    const auto [x, y, w, h] = viewBar(textWidth(title, 13, Weight::Bold) + 250, title.c_str());
-    if (button({x + w - 212, y + 7, 100, 24}, "Hide the rest", false, true)) {
+    const auto [x, y, w, h] = viewBar(textWidth(title, 13, Weight::Bold) + 280, title.c_str());
+    if (button({x + w - 238, y + 7, 100, 24}, "Hide the rest", false, true)) {
         for (PartMesh& p : it->second.parts) dropPart(p);
         m_around.erase(it);
         return;
     }
-    if (button({x + w - 106, y + 7, 94, 24}, "Save, back", false, true)) {
+    if (button({x + w - 132, y + 7, 120, 24}, "Save and return", false, true)) {
         const int home = it->second.home;
         later([this, home] {
             if (m_dirty) saveDocument(false);

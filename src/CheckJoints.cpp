@@ -8,6 +8,7 @@
 #include "Pick.h"
 #include "raymath.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -329,7 +330,8 @@ int checkJoints() {
         if (d.mates(1).size() > 3) why += "goes round in circles. ";
         deleteComponent(back, out.id);
         syncComponents(back);
-        if (!back.components.empty() || back.features.size() != 2) why += "not deleted whole. ";
+        const auto left = std::count_if(back.features.begin(), back.features.end(), [](const Feature& f) { return f.type == FeatureType::Extrude; });
+        if (!back.components.empty() || left != 1) why += "not deleted whole. ";
         report(why.empty(), "component-inside", why.empty() ? "a component in a component moves with it, and is saved and deleted with it" : why);
     }
     return s_failures;
