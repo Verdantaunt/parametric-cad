@@ -59,11 +59,70 @@ std::vector<Curve> regionCurves(const Feature& sk) {
     return out;
 }
 
+// Do two closed outlines divide each other: they cross, or one lies in the other and shares a piece of its side?
+// One clear inside the other, side by side, or touching in a single point is not that: each is an area of its own (or a hole).
+bool divide(const Curve& a, const Curve& b, float tol) {
+    struct Side { bool in = false, out = false, along = false; };
+    auto look = [&](const Curve& x, const Curve& y) {
+        const Polygon2 ring(y.pts.begin(), y.pts.end() - 1);
+        Side r;
+        for (size_t i = 0; i + 1 < x.pts.size() && !(r.in && r.out && r.along); i++) {
+            const Vector2 p = x.pts[i], q = x.pts[i + 1];
+            std::vector<float> cuts = {0, 1};
+            for (size_t k = 0; k + 1 < y.pts.size(); k++) {
+                float t, u;
+                if (segCross(p, q, y.pts[k], y.pts[k + 1], t, u)) cuts.push_back(t);
+                const Vector2 d = Vector2Subtract(q, p);  // a corner of y on this side of x
+                t = Vector2DotProduct(Vector2Subtract(y.pts[k], p), d) / std::max(Vector2DotProduct(d, d), 1e-12f);
+                if (t > 0 && t < 1 && Vector2Distance(y.pts[k], Vector2Lerp(p, q, t)) < tol) cuts.push_back(t);
+            }
+            std::sort(cuts.begin(), cuts.end());
+            const float length = Vector2Distance(p, q);
+            for (size_t c = 0; c + 1 < cuts.size(); c++) {
+                if ((cuts[c + 1] - cuts[c]) * length < 2 * tol && cuts.size() > 2) continue;
+                const Vector2 m = Vector2Lerp(p, q, (cuts[c] + cuts[c + 1]) / 2);
+                float off = 1e30f;
+                for (size_t k = 0; k + 1 < y.pts.size(); k++) {
+                    const Vector2 d = Vector2Subtract(y.pts[k + 1], y.pts[k]);
+                    const float t = Clamp(Vector2DotProduct(Vector2Subtract(m, y.pts[k]), d) / std::max(Vector2DotProduct(d, d), 1e-12f), 0, 1);
+                    off = std::min(off, Vector2Distance(m, Vector2Add(y.pts[k], Vector2Scale(d, t))));
+                }
+                if (off < tol / 2) r.along = true;
+                else if (off > tol) (pointInPolygon(m, ring) ? r.in : r.out) = true;
+            }
+        }
+        return r;
+    };
+    const Side x = look(a, b);
+    if (x.in && x.out) return true;
+    if (x.along && x.in) return true;
+    const Side y = look(b, a);
+    return y.in && (y.out || y.along);
+}
+
 std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
     std::vector<SketchRegion> result;
+    const float tol = 0.02f;
     bool anyOpen = false;
     for (const Curve& c : curves) anyOpen |= c.open;
-    if (!anyOpen) return result;
+    // closed shapes that divide each other, like in Fusion: two circles that overlap are three areas
+    std::vector<std::pair<Vector2, Vector2>> box;
+    for (const Curve& c : curves) {
+        Vector2 lo = c.pts[0], hi = c.pts[0];
+        for (Vector2 p : c.pts) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
+        box.push_back({lo, hi});
+    }
+    std::set<std::pair<int, int>> divided;
+    std::vector<char> parted(curves.size(), 0);
+    for (size_t i = 0; i < curves.size(); i++)
+        for (size_t j = i + 1; j < curves.size(); j++) {
+            if (curves[i].open || curves[j].open) continue;
+            if (box[i].first.x > box[j].second.x || box[j].first.x > box[i].second.x || box[i].first.y > box[j].second.y || box[j].first.y > box[i].second.y) continue;
+            if (!divide(curves[i], curves[j], tol)) continue;
+            divided.insert({(int)i, (int)j});
+            parted[i] = parted[j] = 1;
+        }
+    if (!anyOpen && divided.empty()) return result;
 
     struct Seg { Vector2 a, b; int curve; int index; std::vector<float> cuts; };
     std::vector<Seg> segs;
@@ -71,13 +130,14 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
         for (size_t k = 0; k + 1 < curves[c].pts.size(); k++)
             if (Vector2Distance(curves[c].pts[k], curves[c].pts[k + 1]) > 1e-6f)
                 segs.push_back({curves[c].pts[k], curves[c].pts[k + 1], (int)c, (int)k, {0.0f, 1.0f}});
-    // only segments near an open curve can make a region: skip closed-with-closed pairs
+    // only segments near an open curve can make a region, and closed shapes that divide each other: skip the other pairs
     for (size_t i = 0; i < segs.size(); i++) {
         Vector2 lo = Vector2Min(segs[i].a, segs[i].b), hi = Vector2Max(segs[i].a, segs[i].b);
         for (size_t j = i + 1; j < segs.size(); j++) {
             const Seg& o = segs[j];
             if (o.curve == segs[i].curve && std::abs(o.index - segs[i].index) <= 1) continue;
-            if (!curves[segs[i].curve].open && !curves[o.curve].open) continue;
+            if (!curves[segs[i].curve].open && !curves[o.curve].open &&
+                !divided.count({std::min(segs[i].curve, o.curve), std::max(segs[i].curve, o.curve)})) continue;
             Vector2 lo2 = Vector2Min(o.a, o.b), hi2 = Vector2Max(o.a, o.b);
             if (lo2.x > hi.x + 1e-3f || hi2.x < lo.x - 1e-3f || lo2.y > hi.y + 1e-3f || hi2.y < lo.y - 1e-3f) continue;
             float t, u;
@@ -88,7 +148,6 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
         }
     }
     // the loose ends of open curves that stop on another curve (a T, or a trimmed end): split that curve there
-    const float tol = 0.02f;
     for (const Curve& cv : curves) {
         if (!cv.open) continue;
         for (Vector2 end : {cv.pts.front(), cv.pts.back()})
@@ -98,6 +157,15 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
                 if (Vector2Distance(end, Vector2Add(sg.a, Vector2Scale(ab, t))) < tol) sg.cuts.push_back(t);
             }
     }
+    for (auto [i, k] : divided)  // and corners that lie on the side of the other shape
+        for (int way = 0; way < 2; way++, std::swap(i, k))
+            for (Vector2 corner : curves[i].pts)
+                for (Seg& sg : segs) {
+                    if (sg.curve != k) continue;
+                    const Vector2 ab = Vector2Subtract(sg.b, sg.a);
+                    const float t = Clamp(Vector2DotProduct(Vector2Subtract(corner, sg.a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-12f), 0, 1);
+                    if (Vector2Distance(corner, Vector2Add(sg.a, Vector2Scale(ab, t))) < tol) sg.cuts.push_back(t);
+                }
     // nodes: points closer than tol are one node
     std::vector<Vector2> nodes;
     std::map<std::pair<long, long>, std::vector<int>> grid;
@@ -190,7 +258,20 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
         bool open = false, openOnly = true;
         for (const Curve& c : curves)
             if (owners.count(c.owner)) { open |= c.open; openOnly &= c.open; }
-        if (!open) continue;  // just a closed shape (or closed shapes crossing): they are profiles already
+        if (!open) {
+            // Closed shapes only. An area that is just one of them is a profile already; what they divide each other into is new.
+            bool part = false;
+            for (size_t c = 0; c < curves.size(); c++) part = part || (parted[c] && owners.count(curves[c].owner));
+            if (!part) continue;
+            const float area = signedArea(loop);
+            Vector2 lo = loop[0], hi = loop[0];
+            for (Vector2 p : loop) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
+            for (size_t c = 0; c < curves.size() && part; c++)
+                if (!curves[c].open && Vector2Distance(lo, box[c].first) < 2 * tol && Vector2Distance(hi, box[c].second) < 2 * tol &&
+                    std::fabs(std::fabs(signedArea(Polygon2(curves[c].pts.begin(), curves[c].pts.end() - 1))) - area) < 1e-3f * area + 1e-3f) part = false;
+            if (!part) continue;
+            openOnly = false;
+        }
         // drop points in the middle of straight runs
         for (size_t i = 0; loop.size() > 3 && i < loop.size();) {
             Vector2 a = loop[(i + loop.size() - 1) % loop.size()], b = loop[i], c = loop[(i + 1) % loop.size()];

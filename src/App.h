@@ -34,6 +34,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <array>
 #include <vector>
 
 // Screen layout (pixels). Some of these depend on the theme: see applyLayout().
@@ -586,6 +587,7 @@ private:
     bool dropKeys();
     std::string m_dropShut;             // ...or was closed by this click, so the same click doesn't open it again
     bool m_dialogBesideCube = false;    // a tall dialog goes up beside the view cube
+    std::array<int, 3>   m_dialogWas{};               // which window the dialog was for, to keep it in its place
     bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true, m_showConstruction = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);

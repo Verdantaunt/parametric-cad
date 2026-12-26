@@ -872,7 +872,19 @@ bool App::allInView() const {
 
 void App::fitView() {
     Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
-    if (m_build.empty) { lo = {-50, 0, -50}; hi = {50, 0, 50}; }
+    bool any = !m_build.empty;
+    for (const Feature& f : m_doc.features) {  // what is drawn too: the open sketch and the ones that show
+        if (f.type != FeatureType::Sketch || !(m_mode == Mode::Sketch ? f.id == m_sketchId : !f.hidden)) continue;
+        for (const Shape& s : f.shapes)
+            for (const Polygon2& loop : shapeLoops(s, f.shapes))
+                for (Vector2 q : loop) {
+                    const Vector3 p = f.plane.to3D(q);
+                    lo = any ? Vector3Min(lo, p) : p;
+                    hi = any ? Vector3Max(hi, p) : p;
+                    any = true;
+                }
+    }
+    if (!any) { lo = {-50, 0, -50}; hi = {50, 0, 50}; }
     Vector3 c = Vector3Scale(Vector3Add(lo, hi), 0.5f);
     float size = Vector3Length(Vector3Subtract(hi, lo));
     m_orbit.setView(c, m_orbit.yaw(), m_orbit.pitch(), std::max(size * 1.6f, 40.0f));

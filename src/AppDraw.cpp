@@ -3898,7 +3898,10 @@ void App::drawProperties() {
     float x = (float)(W - kPanelW), under = (float)kToolbarH + 8 + kCubeSize + 6, top = (float)kToolbarH + 8;
     const float bottom = (float)ui::screenH() - kStatusH - 8;
     float y = std::max(top, std::min(under, bottom - m_dialogH));
-    m_dialogBesideCube = y < under;
+    // Once it had to go up it stays there while it is open, so that its boxes don't jump away from the mouse when a row comes or goes.
+    const std::array<int, 3> which = {(int)m_mode, m_mode == Mode::EditFeature ? m_featureId : m_mode == Mode::Sketch ? m_sketchId : m_selectedFeature, (int)ui::screenH()};
+    m_dialogBesideCube = y < under || (m_dialogBesideCube && which == m_dialogWas);
+    m_dialogWas = which;
     if (m_dialogBesideCube) y = top;
     m_dialogRect = {x, y, (float)kPanelW, std::min(m_dialogH, std::max(160.0f, bottom - y))};
     m_dialogOver = std::max(0.0f, m_dialogH - m_dialogRect.height);
