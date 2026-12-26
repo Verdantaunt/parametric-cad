@@ -14,7 +14,7 @@ so **add a section here before releasing a new version**.
   like something that stands on a floor.
 - **Drop test.** Choose *Drop* in the list at the top: how high it falls from and what it lands on. You get the safety factor, how high it takes,
   and how hard it is hit. It has a report as well.
-- **Round and slanted parts are more exact.** A twisted rod used to show 20 to 60 % too much stress, now it is 5 to 15 %. So a study you had from
+- **Round and slanted parts are more exact.** A twisted rod used to show 20 to 90 % too much stress, now it is 5 to 20 %. So a study you had from
   before can show slightly other numbers.
 - **Fixed:** the click after the first held face became a force. Now it is another held face, until you press Done.
 
