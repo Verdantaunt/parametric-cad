@@ -678,7 +678,9 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::Coil:       return "Coil";
     case FeatureType::Rib:        return "Rib";
     case FeatureType::SheetMetal: return "Sheet";
-    case FeatureType::Flange:     return "Flange";
+    case FeatureType::Flange:     return f.hem ? "Hem" : "Flange";
+    case FeatureType::Unfold:     return "Unfold";
+    case FeatureType::Refold:     return "Refold";
     case FeatureType::Bend:       return "Bend";
     case FeatureType::Remove:     return "Remove";
     case FeatureType::DeleteFace: return "Delete face";
@@ -720,6 +722,7 @@ const char* App::cantFinish() const {
     case FeatureType::Thicken:
         if (f->edges.empty()) return "Click a face of the part first.";
         return std::fabs(f->distance) > 1e-4f ? "" : "The thickness can't be 0.";
+    case FeatureType::Flange: return f->edgeSeg < 0 ? "Click an edge of the sheet first." : "";
     case FeatureType::Hole: case FeatureType::Move: return toolUnfinished(*f);
     case FeatureType::Revolve: return toolKind(*f) != ToolKind::None ? toolUnfinished(*f) : "";
     case FeatureType::Extrude: if (toolKind(*f) != ToolKind::None) return toolUnfinished(*f);
@@ -2899,19 +2902,28 @@ void App::drawToolbar() {
     } else if (m_designTab == 5) {
         // SHEET METAL (AppSheet.cpp): plates, flanges, bends, flat pattern
         float g = groupStart();
-        if (tool(40, Icon::Sketch, "Sketch", "Create Sketch  (K)\nDraw the plate's outline (its flat shape),\nor lines to bend along.", m_mode == Mode::PickPlane)) startSketch();
+        if (tool(40, Icon::Sketch, "Sketch", "Create Sketch  (K)\nDraw the plate's outline, the profile of a bent\nsheet, or lines to bend along.", m_mode == Mode::PickPlane)) startSketch();
         groupEnd(g, "SKETCH");
         g = groupStart();
-        const Avail hasSheet(currentSheet() >= 0, "Needs a sheet metal plate. Make one with Sheet first.");
+        const int sheetId = currentSheet();
+        const Feature* cs = m_doc.find(sheetId);
+        const bool shownFlat = cs && (cs->flatView || cs->sheetFlat), unfolded = sheetIsFlat(sheetId);
+        const Avail hasSheet(cs != nullptr, "Needs a sheet metal plate. Make one with Sheet first.");
+        const Avail folded(cs && !unfolded, cs ? "The sheet is unfolded here. Use Refold first." : "Needs a sheet metal plate. Make one with Sheet first.");
         bool sheetOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::SheetMetal;
         bool bendOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Bend;
-        if (tool(180, Icon::Sheet, "Sheet", "Sheet\nA flat plate of sheet metal from a closed sketch shape.\nSet thickness, bend radius and K-factor.", sheetOn)) startSheet();
-        if (tool(181, Icon::Flange, "Flange", "Flange\nBend a strip up from an edge of the sheet:\nclick the edge, set length and angle.", editingFlange(), hasSheet)) startFlange();
-        if (tool(182, Icon::Bend, "Bend", "Bend\nFold the sheet along a sketch line\ndrawn across a flat face.", bendOn, hasSheet)) startBend();
-        groupEnd(g, "CREATE");
+        const Feature* open = editingFlange() ? m_doc.find(m_featureId) : nullptr;
+        if (tool(180, Icon::Sheet, "Sheet", "Sheet\nA plate from a closed sketch shape, or a bent profile\nfrom an open line, with a bend at every corner.", sheetOn)) startSheet();
+        if (tool(181, Icon::Flange, "Flange", "Flange\nBend a wall up from one or more edges of the sheet.\nWalls that meet are fitted to each other.", open && !open->hem, folded)) startFlange();
+        if (tool(9500, Icon::Hem, "Hem", "Hem\nFold an edge back over itself: closed, open,\nteardrop or rolled. No sharp edge, and stiffer.", open && open->hem, folded)) startHem();
+        if (tool(182, Icon::Bend, "Bend", "Bend\nFold the sheet along a sketch line\ndrawn across a flat face.", bendOn, folded)) startBend();
+        groupEnd(g, "CREATE", {{180, 181, 9500}, {182}});
         g = groupStart();
-        const Feature* cs = m_doc.find(currentSheet());
-        if (tool(183, Icon::Unfold, cs && cs->sheetFlat ? "Refold" : "Unfold", "Unfold / refold\nShow the sheet flat, as it is cut before bending,\nor folded again.", cs && cs->sheetFlat, hasSheet)) toggleUnfold();
+        if (tool(9501, Icon::Unfold, "Unfold", "Unfold\nLays the sheet flat in the timeline, so you can cut\nacross its bends. Refold bends it again.", false, folded)) addUnfold(true);
+        if (tool(9502, Icon::Refold, "Refold", "Refold\nBends the sheet again after Unfold,\nwith the cuts you made while it was flat.", false, Avail(unfolded, cs ? "The sheet is folded already. Use Unfold first." : "Needs a sheet metal plate. Make one with Sheet first."))) addUnfold(false);
+        groupEnd(g, "MODIFY");
+        g = groupStart();
+        if (tool(183, Icon::FlatPattern, "Flat pattern", "Flat pattern\nLook at the sheet as it is cut before bending, with all\nholes and the bend lines. Click again to fold it.", shownFlat, hasSheet)) toggleUnfold();
         if (tool(184, Icon::FileDxf, "Flat DXF", "Flat pattern as DXF\nThe outline to cut (layer CUT) and the bend lines\nwith UP/DOWN, angle and radius (layer BEND).", false, hasSheet)) exportFlatDxf("");
         groupEnd(g, "FLAT PATTERN");
         g = groupStart();
@@ -3459,7 +3471,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::DeleteFace ? Icon::DeleteFace : f.type == FeatureType::Draft ? Icon::Draft : f.type == FeatureType::Thicken ? Icon::Thicken : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : f.type == FeatureType::Remove ? Icon::Bin : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::DeleteFace ? Icon::DeleteFace : f.type == FeatureType::Draft ? Icon::Draft : f.type == FeatureType::Thicken ? Icon::Thicken : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? (f.hem ? Icon::Hem : Icon::Flange) : f.type == FeatureType::Unfold ? Icon::Unfold : f.type == FeatureType::Refold ? Icon::Refold : f.type == FeatureType::Bend ? Icon::Bend : f.type == FeatureType::Remove ? Icon::Bin : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err && !m_build.warning(i, f.id) ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
         if (err && (m_build.warning(i, f.id) || m_build.lostEdges.count(f.id))) {  // it lost a face or edge it was made on: a warning sign on the icon
             float wx = r.x + r.width - 7, wy = r.y + 1;
@@ -5303,7 +5315,7 @@ void App::drawStatus() {
              : editingJoint() ? "Click a flat face of the part to move, then the face it should sit on. The dots are holes, corners and edges it can hold on to."
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click edges to round them, or a flat face for all of its edges (click again to remove). Type the size. Enter: OK, Esc: cancel."
-             : editingFlange() ? "Click an edge of the sheet for the flange. Type its length. Enter: OK, Esc: cancel."
+             : editingFlange() ? "Click edges of the sheet (click again to take one out). Type a number. Enter: OK, Esc: cancel."
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
         break;
@@ -6008,6 +6020,7 @@ void App::draw() {
         drawToolOverlay();
         drawArrow();  // extrude, press pull, fillet: the arrow to drag, with its number
     }
+    drawBendLines();
     drawSelectionInfo();
     drawClashBar();
     drawPartDrag();
@@ -6030,6 +6043,7 @@ void App::draw() {
     drawSectionPanel();
     drawInterferencePanel();
     drawOverhangPanel();
+    drawFlatBar();
     drawThinPanel();
     drawExplodePanel();
     drawMotionStudyPanel();

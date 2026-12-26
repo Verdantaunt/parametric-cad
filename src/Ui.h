@@ -109,6 +109,7 @@ enum class Icon {
     Rect3, Circle2, ArcCentre, Collinear, SketchFillet, Intersect,
     InsertStep, ExportStep,
     ConOffset, ConAngle, ConTangent, ConMid, ConThree, ConCylinder, ConTwoPoints, ConEdge, ConVertex, ConCentre,
+    Hem, Refold, FlatPattern,
     HoleSimple, HoleBore, HoleSink, TipFlat, TipAngled, MoveAlong, MoveTurn, MovePoints,
     Import,
     BaseView, ProjectedView, TurnView, CentreLine, CentreMark, MarkPattern, EdgeExtend,

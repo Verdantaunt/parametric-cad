@@ -763,7 +763,7 @@ Manifold solid(const Layout& L, bool flat) {
         }
     }
     if (pieces.empty()) return Manifold();
-    return Manifold::BatchBoolean(pieces, manifold::OpType::Add);
+    return Manifold::BatchBoolean(pieces, manifold::OpType::Add).AsOriginal();  // one thing: no lines where the pieces of a bend meet
 }
 
 bool readCuts(Layout& L, const Manifold& body, bool bodyFlat) {
@@ -844,7 +844,7 @@ bool readCuts(Layout& L, const Manifold& body, bool bodyFlat) {
     return !more;
 }
 
-bool edgeInWorld(const Layout& L, const Edge& e, Vector3& a, Vector3& b) {
+bool edgeInWorld(const Layout& L, const Edge& e, Vector3& a, Vector3& b, Vector3* out) {
     if (!L.impl) return false;
     const Layout::Impl& I = *L.impl;
     D2 pa = d2(e.a), pb = d2(e.b);
@@ -856,6 +856,10 @@ bool edgeInWorld(const Layout& L, const Edge& e, Vector3& a, Vector3& b) {
     vec3 wa = toWorld(w, M({pa.x, pa.y, L.t / 2})), wb = toWorld(w, M({pb.x, pb.y, L.t / 2}));
     a = {(float)wa.x, (float)wa.y, (float)wa.z};
     b = {(float)wb.x, (float)wb.y, (float)wb.z};
+    if (out) {
+        const vec3 o = toWorld(w, M({pa.x + dir.y, pa.y - dir.x, L.t / 2})) - wa;
+        *out = {(float)o.x, (float)o.y, (float)o.z};
+    }
     return true;
 }
 

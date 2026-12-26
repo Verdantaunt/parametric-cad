@@ -1827,6 +1827,7 @@ bool App::panelMore(const Feature& f, const char* what) {
     if (m_moreFor != f.id) {
         m_moreFor = f.id;
         if (f.type == FeatureType::Revolve) m_moreOpen = std::fabs(f.angle) < 359.99f;
+        else if (f.type == FeatureType::SheetMetal) m_moreOpen = f.cornerKind != 0;
         else m_moreOpen = f.twist != 0 || f.endScale != 100 || f.wrapRadius > 0 || f.knurl > 0 || f.endEdge || f.startEdge || f.shell ||
                           (f.primitive && (f.taper != 0 || f.symmetric));
     }

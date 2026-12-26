@@ -74,6 +74,8 @@ bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm)
         a = sk->plane.to3D(c, f->startOffset + d);
         b = sk->plane.to3D(c, f->startOffset + d + grow);
         side = d >= 0 ? 1.0f : -1.0f;  // the arrow points the way the extrude grows (towards the far end)
+    } else if (Vector3 out; f->type == FeatureType::Flange && flangeArrow(*f, a, out)) {
+        b = Vector3Add(a, out);
     } else {
         return false;
     }
@@ -124,7 +126,7 @@ void App::drawArrow() {
         float d = f->symmetric ? std::fabs(value) : value;
         Vector2 from = Vector2Subtract(tip, Vector2Scale(dir, d * ppm));
         if (isFaceFeature(f->type)) from = ui::toScreen(f->edges[0].a, cam);
-        if (Vector2Distance(from, tip) > 4) {
+        if (Vector2Distance(from, tip) > 4 && f->type != FeatureType::Flange) {
             Vector2 n = {-dir.y, dir.x};
             DrawLineEx(from, tip, 1.0f, col::text);
             for (Vector2 p : {from, tip}) DrawLineEx(Vector2Subtract(p, Vector2Scale(n, 5)), Vector2Add(p, Vector2Scale(n, 5)), 1.0f, col::text);

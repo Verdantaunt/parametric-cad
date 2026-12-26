@@ -68,7 +68,8 @@ bool readCuts(Layout& L, const manifold::Manifold& body, bool bodyFlat);
 manifold::Manifold solid(const Layout& L, bool flat);
 
 // Where an edge is in the world (folded), along the middle of the sheet's thickness.
-bool edgeInWorld(const Layout& L, const Edge& e, Vector3& a, Vector3& b);
+// `out`: the way the sheet would go on there.
+bool edgeInWorld(const Layout& L, const Edge& e, Vector3& a, Vector3& b, Vector3* out = nullptr);
 
 // The outlines of the flat pattern with their round parts as real arcs: pts[i] to pts[i + 1], bulges[i] = tan(turn / 4) as in
 // DXF (0 = straight). Or a whole circle.
