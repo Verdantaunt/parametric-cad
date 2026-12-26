@@ -1482,13 +1482,13 @@ bool shownFlipped(const Feature& f, const std::string& key) {
     const bool placed = f.type == FeatureType::Move || f.type == FeatureType::Import;
     if (key == "moveZ" || key == "turnZ") return placed;
     if (key == "angle") return placed && f.moveAxis == 2;
-    return key == "distance" && f.type == FeatureType::Split && f.moveAxis == 2 && f.conId < 0;  // (from a plane: along its normal)
+    return key == "distance" && (f.type == FeatureType::Split || f.type == FeatureType::SplitFace) && f.moveAxis == 2 && f.conId < 0 && f.splitBy == 0;  // (from a plane: along its normal)
 }
 
 bool shownFlipped(const Document& doc, const float* p) {
     if (!p) return false;
     for (const Feature& f : doc.features) {
-        if (f.type != FeatureType::Move && f.type != FeatureType::Import && f.type != FeatureType::Split) continue;
+        if (f.type != FeatureType::Move && f.type != FeatureType::Import && f.type != FeatureType::Split && f.type != FeatureType::SplitFace) continue;
         if (p == &f.move.z) return shownFlipped(f, "moveZ");
         if (p == &f.turn.z) return shownFlipped(f, "turnZ");
         if (p == &f.angle) return shownFlipped(f, "angle");
@@ -1519,7 +1519,7 @@ void flipNumber(Feature& f, const std::string& key, float& value) {
 }
 
 void setUserAxis(Feature& f, int axis) {
-    const bool split = f.type == FeatureType::Split;
+    const bool split = f.type == FeatureType::Split || f.type == FeatureType::SplitFace;
     const char* key = split ? "distance" : "angle";
     const bool was = shownFlipped(f, key);
     f.moveAxis = swapUpAxis(axis);

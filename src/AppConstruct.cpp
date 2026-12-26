@@ -468,7 +468,8 @@ int App::conWanted() const {
     if (m_mode != Mode::EditFeature) return -1;
     const Feature* f = m_doc.find(m_featureId);
     if (!f) return -1;
-    if (f->type == FeatureType::Mirror || f->type == FeatureType::Split) return ConGeom::Plane;
+    if (f->type == FeatureType::Mirror || (f->type == FeatureType::Split && !pickingDrawing()) || (f->type == FeatureType::SplitFace && !f->edges.empty() && !m_drawPick) ||
+        (f->type == FeatureType::ReplaceFace && m_pickOneFace)) return ConGeom::Plane;
     if (f->type == FeatureType::Revolve || (f->type == FeatureType::Pattern && !f->alongPath)) return ConGeom::Axis;
     return -1;
 }
@@ -476,7 +477,16 @@ int App::conWanted() const {
 void App::conUse(int id) {
     Feature* f = m_doc.find(m_featureId);
     if (!f || !m_doc.find(id)) return;
-    if (f->type == FeatureType::Split && f->conId < 0) { setUserAxis(*f, 2); f->distance = 0; f->exprs.erase("distance"); }  // from now on it is measured from the plane
+    if (f->type == FeatureType::Split || f->type == FeatureType::SplitFace) {  // from now on it is measured from the plane
+        if (f->conId < 0) splitAnew(*f);
+        f->splitBy = 0;
+        m_drawPick = false;
+        if (f->type == FeatureType::Split) f->edges.clear();
+    }
+    if (f->type == FeatureType::ReplaceFace) {
+        if (firstFace(*f) && !f->edges.empty()) f->edges.erase(f->edges.begin());
+        m_pickOneFace = false;
+    }
     if (f->type == FeatureType::Revolve) f->axis = 3;
     if (f->type == FeatureType::Mirror || f->type == FeatureType::Pattern) { f->mirrorAt = 0; f->edges.clear(); }
     f->conId = id;

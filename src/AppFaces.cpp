@@ -34,6 +34,7 @@ void App::startFaceTool(FeatureType type, const EdgeRef* face) {
     if (m_build.empty) { message("Make a solid first"); return; }
     std::vector<EdgeRef> given;  // picked before the tool was started
     int on = -1;
+    const Drawn drawn = type == FeatureType::Emboss || type == FeatureType::SplitFace ? takeDrawing(type) : Drawn{};
     if (face) given = {*face};
     else if (type != FeatureType::Draft)  // (that one asks for the face that stays first)
         for (const PartPick& p : takePicks(false, true)) { given.push_back(faceRef(p)); on = p.body; }
@@ -51,7 +52,13 @@ void App::startFaceTool(FeatureType type, const EdgeRef* face) {
         f.sourceId = f.body;
         f.body     = maxBody(-1) + 1;
     }
+    if (type == FeatureType::Emboss) f.distance = 1;
+    if (type == FeatureType::SplitFace) { f.splitBy = 2; f.moveAxis = 1; f.distance = 0; }
+    if (type == FeatureType::ReplaceFace) { f.distance = 0; f.edges = {EdgeRef{}}; }  // [0]: where they go, not picked yet
+    m_drawPick = false;
+    m_drawHid  = -1;
     addFeature(f);
+    if (drawn.sketch >= 0) useDrawing(*m_doc.find(f.id), drawn.sketch, drawn.shapes);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     beginEdit(true);
@@ -66,7 +73,7 @@ void App::startFaceTool(FeatureType type, const EdgeRef* face) {
         const int tri = faceTri(e, on);
         const Feature* now = m_doc.find(f.id);
         const bool has = std::any_of(now->edges.begin(), now->edges.end(), [&](const EdgeRef& o) { return tri >= 0 && wholeFace(faceTri(o, on)) == wholeFace(tri); });
-        if (tri >= 0 && !has) { m_hoverFace = tri; faceClick(); }
+        if (tri >= 0 && !has) { m_hoverFace = tri; m_pickOneFace = false; faceClick(); }
     }
     m_faceChain = chain;
     rebuild();
@@ -168,10 +175,22 @@ void App::faceClick() {
         m_pickOneFace = false;
     } else {
         int& on = faceBody(*f);
+        const bool replace = f->type == FeatureType::ReplaceFace;
+        const size_t first = firstFace(*f);
         dropLostPicks(*f);
-        if (std::max(1, on) != body) f->edges.clear();  // one body at a time: start over on this one
+        if (replace && m_pickOneFace && first) {  // where the faces go: a face of any body
+            if (!flat) { message("That face is curved. They can only go to a flat one"); return; }
+            for (size_t i = first; i < f->edges.size(); i++)
+                if (wholeFace(faceTri(f->edges[i], std::max(1, on))) == face) { message("That is one of the faces to move. Click the flat face they should go to"); return; }
+            f->edges[0]   = pick;
+            m_pickOneFace = false;
+            m_dirty = true;
+            rebuild();
+            focusMainField(*m_doc.find(m_featureId));
+            return;
+        }
+        if (std::max(1, on) != body) f->edges.resize(replace ? std::min(first, f->edges.size()) : 0);  // one body at a time: start over on this one
         on = body;
-        const size_t first = f->type == FeatureType::Draft ? 1 : 0;
         if (f->edges.size() < first || (first && m_pickOneFace)) {
             if (!flat) { message("That face is curved. The one that stays has to be flat"); return; }
             if (f->edges.empty()) f->edges.push_back(pick);
@@ -180,7 +199,7 @@ void App::faceClick() {
                 if (wholeFace(faceTri(f->edges[i], body)) == face) f->edges.erase(f->edges.begin() + i);
             m_pickOneFace = false;
         } else {
-            if (first && wholeFace(faceTri(f->edges[0], body)) == face) { message("That is the face that stays. Click the ones that should lean"); return; }
+            if (first && wholeFace(faceTri(f->edges[0], replace ? -1 : body)) == face) { message(replace ? "That is the face they go to. Click the ones to move" : "That is the face that stays. Click the ones that should lean"); return; }
             bool out = false;
             for (size_t i = f->edges.size(); i-- > first;)
                 if (wholeFace(faceTri(f->edges[i], body)) == face) { f->edges.erase(f->edges.begin() + i); out = true; }
@@ -198,7 +217,7 @@ void App::faceClick() {
                 if (big < 0) continue;
                 const Triangle3& o = m_edgeBuild.tris[big];
                 const bool level = flatFace(big);
-                if (first && level && std::fabs(Vector3DotProduct(o.normal, f->edges[0].n1)) > 0.999f) continue;  // lies like the one that stays: can't lean
+                if (first && !replace && level && std::fabs(Vector3DotProduct(o.normal, f->edges[0].n1)) > 0.999f) continue;  // lies like the one that stays: can't lean
                 bool had = false;
                 for (size_t i = f->edges.size(); i-- > first;)
                     if (wholeFace(faceTri(f->edges[i], body)) == other) { had = true; if (out) f->edges.erase(f->edges.begin() + i); }
@@ -209,6 +228,7 @@ void App::faceClick() {
                 f->edges.push_back(also);
             }
             if (!out) f->edges.push_back(pick);
+            if (replace && first && Vector3Length(f->edges[0].n1) < 0.5f) m_pickOneFace = true;  // the next one is where it goes
         }
     }
     m_dirty = true;
@@ -221,9 +241,9 @@ void App::faceClick() {
 void App::drawPickedFaces() {
     const Feature* f = m_doc.find(m_featureId);
     if (!f || m_edgeBuild.triFace.size() != m_edgeBuild.tris.size()) return;
-    const bool draft = f->type == FeatureType::Draft;
+    const bool draft = firstFace(*f) > 0, any = f->type == FeatureType::Extrude || f->type == FeatureType::Split;
     std::vector<EdgeRef> key = f->edges;
-    const int on = f->type == FeatureType::Extrude ? -1 : std::max(1, f->type == FeatureType::Thicken ? f->sourceId : f->body);
+    const int on = any ? -1 : std::max(1, f->type == FeatureType::Thicken ? f->sourceId : f->body);
     bool same = m_pickedOf == m_edgeBuild.tris.data() && key.size() == m_pickedKey.size();
     for (size_t k = 0; same && k < key.size(); k++) same = Vector3Equals(key[k].a, m_pickedKey[k].a) && Vector3Equals(key[k].n1, m_pickedKey[k].n1);
     if (!same) {
@@ -234,14 +254,14 @@ void App::drawPickedFaces() {
             bool lost = false;
             if (gone != m_build.lostEdges.end())
                 for (const EdgeRef& g : gone->second) lost = lost || (Vector3Distance(g.a, key[k].a) < 1e-4f && Vector3Distance(g.n1, key[k].n1) < 1e-4f);
-            const int face = lost ? -1 : wholeFace(faceTri(key[k], on));
+            const int face = lost ? -1 : wholeFace(faceTri(key[k], draft && !k && f->type == FeatureType::ReplaceFace ? -1 : on));
             if (draft && !k) m_pickedStay = face;
             else if (face >= 0) m_pickedFaces.insert(face);
         }
         m_pickedOf  = m_edgeBuild.tris.data();
         m_pickedKey = key;
     }
-    const bool one = f->type == FeatureType::Extrude || m_pickOneFace || (draft && f->edges.empty());
+    const bool one = any || m_pickOneFace || (draft && f->edges.empty());
     const std::set<int> hover = m_hoverFace < 0 ? std::set<int>{} : one ? std::set<int>{wholeFace(m_hoverFace)} : chainOf(m_hoverFace);
     const Vector3 eye = m_orbit.camera().position;
     rlDrawRenderBatchActive();
@@ -263,19 +283,21 @@ void App::drawPickedFaces() {
 // The dialogs
 // ---------------------------------------------------------------------------
 bool App::drawFaceDialog(Feature* f) {
-    const size_t first = f->type == FeatureType::Draft ? 1 : 0, n = f->edges.size() > first ? f->edges.size() - first : 0;
+    const bool replace = f->type == FeatureType::ReplaceFace;
+    const size_t first = firstFace(*f), n = f->edges.size() > first ? f->edges.size() - first : 0;
     const std::string shown = count(n, "face");
     auto facesSlot = [&](const char* label) {
-        const int hit = panelPick(label, n > 0, !m_pickOneFace && f->edges.size() >= first, false, shown.c_str());
-        if (hit) m_pickOneFace = false;
+        const int hit = panelPick(label, n > 0, !m_pickOneFace && !(pickingDrawing() && (m_drawPick || n)) && f->edges.size() >= first, false, shown.c_str());
+        if (hit) m_pickOneFace = m_drawPick = false;
         if (hit == 2) { f->edges.resize(first); m_dirty = true; rebuild(); }
     };
-    if (first) {
+    if (f->type == FeatureType::Emboss) panelDrawing(f, "Drawing");
+    if (first && !replace) {
         const int hit = panelPick("Face that stays", !f->edges.empty(), f->edges.empty() || m_pickOneFace, false, "1 face");
         if (hit == 1) m_pickOneFace = true;
         if (hit == 2) { f->edges.clear(); m_pickOneFace = false; m_dirty = true; rebuild(); }
     }
-    facesSlot(first ? "Faces that lean" : "Faces");
+    facesSlot(replace ? "Faces to move" : first ? "Faces that lean" : "Faces");
     panelCheck("Tangent chain", m_faceChain);
     const char* hint = "";
     switch (f->type) {
@@ -294,6 +316,39 @@ bool App::drawFaceDialog(Feature* f) {
         panelOperation(f);
         hint = "A plate of even thickness on the faces, curved ones too. Less than 0 goes into the part.";
         break;
+    case FeatureType::Emboss: {
+        panelNumber(1, f->cut ? "Depth (mm)" : "Height (mm)", f->distance);
+        int sunk = f->cut ? 1 : 0;
+        if (panelToggle("Kind", "Raised", "Sunk", sunk)) { f->cut = sunk == 1; m_dirty = true; rebuild(); }
+        bool wound = !f->straight;
+        if (panelCheck("Wrap round curves", wound); wound == f->straight) { f->straight = !wound; m_dirty = true; rebuild(); }
+        hint = f->straight ? "The drawing goes straight onto the face, so on a round one it gets longer towards the sides."
+                           : "On a round face the drawing is wrapped like a label and keeps its lengths. Draw it on a plane beside the part.";
+        break;
+    }
+    case FeatureType::SplitFace:
+        panelSplitWith(f);
+        hint = "Puts a line on the faces, so that each side can be pulled, coloured or leaned on its own. The shape stays the same.";
+        break;
+    case FeatureType::ReplaceFace: {
+        int way = 0;
+        const int was = f->conId;
+        if (panelCon(*f, "Go to", {"A flat face"}, way, f->conId, ConGeom::Plane)) {
+            if (was < 0 && f->conId >= 0 && !f->edges.empty()) f->edges.erase(f->edges.begin());
+            if (was >= 0 && f->conId < 0) f->edges.insert(f->edges.begin(), EdgeRef{});
+            m_pickOneFace = f->conId < 0;
+            rebuild();
+        }
+        if (firstFace(*f)) {
+            const bool there = !f->edges.empty() && Vector3Length(f->edges[0].n1) > 0.5f;
+            const int hit = panelPick("Face", there, m_pickOneFace, false, "1 face");
+            if (hit) m_pickOneFace = true;
+            if (hit == 2) { f->edges[0] = EdgeRef{}; m_dirty = true; rebuild(); }
+        }
+        panelNumber(1, "Offset (mm)", f->distance);
+        hint = "The faces are moved until they lie in the plane of the green face, or a construction plane, and the part is filled or cut on the way.";
+        break;
+    }
     default:
         hint = "Holes, pockets, posts, roundings and bevels: click all their faces. The faces around them are carried on until they meet.";
         break;
@@ -305,7 +360,7 @@ bool App::drawFaceDialog(Feature* f) {
     panelText(hint, col::subtle);
     panelLostPicks(*f);
     const int idx = m_doc.indexOf(f->id);
-    if (n && idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !m_build.lostEdges.count(f->id)) panelText(m_build.errors[idx].c_str(), problemColor(idx));
+    if ((n || (f->type == FeatureType::Emboss && f->sketchId >= 0)) && idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !m_build.lostEdges.count(f->id)) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     m_panelY += 8;
     if (panelButton("OK", cantFinish())) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }
@@ -396,6 +451,15 @@ std::string App::faceSummary(const Feature& f) const {
     case FeatureType::DeleteFace: return "Takes " + count(n, "face") + of + " away and closes the part";
     case FeatureType::Draft: return "Leans " + count(n ? n - 1 : 0, "face") + of + " by " + fmtAngle(f.angle);
     case FeatureType::Thicken: return "A " + fmt(std::fabs(f.distance)) + " mm plate on " + count(n, "face") + of + (f.cut ? " (cut)" : "");
+    case FeatureType::Emboss: {
+        const Feature* sk = m_doc.find(f.sketchId);
+        return (sk ? sk->name : std::string("?")) + (f.cut ? " sunk " : " raised ") + fmt(f.distance) + " mm on " + count(n, "face") + of;
+    }
+    case FeatureType::SplitFace: return "Splits " + count(n, "face") + of;
+    case FeatureType::ReplaceFace: {
+        const Feature* plane = m_doc.find(f.conId);
+        return "Moves " + count(n > firstFace(f) ? n - firstFace(f) : 0, "face") + of + " to " + (f.conId < 0 ? "another face" : plane ? plane->name : "a deleted plane") + (f.distance ? ", " + fmt(f.distance) + " mm off" : "");
+    }
     default: return "";
     }
 }

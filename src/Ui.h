@@ -114,7 +114,7 @@ enum class Icon {
     BaseView, ProjectedView, TurnView, CentreLine, CentreMark, MarkPattern, EdgeExtend,
     DimOrdinate, DimLinear, DimAligned, DimAngle, DimRadius, DimDiameter, DimBaseline, DimChain, DimArrange,
     SurfaceTexture, FeatureFrame, DatumSign, HoleTable, Revisions, AlignBalloons, SheetSetup, FileCsv,
-    DeleteFace, Draft, Thicken,
+    DeleteFace, Draft, Thicken, Emboss, SplitFace, ReplaceFace, Web, Bounding,
     BreakView, DimGap, MarkAll,
 };
 

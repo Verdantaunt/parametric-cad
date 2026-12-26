@@ -3924,8 +3924,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::ReplaceFace) {
             if (blank(partId)) { r.errors[i] = noBody(i, partId, "The body it works on isn't there"); continue; }
             const size_t first = firstFace(f);
-            if (first && f.edges.empty()) { r.errors[i] = "Click the flat face or the plane to go to"; continue; }
-            if (f.edges.size() <= first) { r.errors[i] = "Now click the faces that should go there"; continue; }
+            if (f.edges.size() <= first) { r.errors[i] = "Click the faces to move"; continue; }
+            if (first && Vector3Length(f.edges[0].n1) < 0.5f) { r.errors[i] = "Now click the flat face or the plane they should go to"; continue; }
             Vector3 n = f.con.n, at = f.con.origin;
             EdgeRef target;
             if (first) {

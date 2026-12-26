@@ -1045,6 +1045,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         return 1e30f;
     };
     for (const Feature& f : m_doc.features) {
+        if (f.type == FeatureType::Sketch && pickingDrawing() && !offersDrawing(f)) continue;
         if (f.type != FeatureType::Sketch || (f.hidden && (m_mode == Mode::Model || (m_mode == Mode::PickProfile && !offersHidden())))) continue;
         Vector2 p;
         float dist;
@@ -1057,6 +1058,10 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
             if (s.id == id) closed = isProfile(s);
         if (id >= kRegionIdBase) closed = true;
         bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && (m_loftFirstSketch >= 0 || m_newPipe)) || m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Bend || m_newFeatureType == FeatureType::Extrude);
+        if (const Feature* tool = pickingDrawing() ? drawnTool() : nullptr) {
+            if (closed ? tool->type == FeatureType::Web : tool->type == FeatureType::Emboss) continue;
+            pathPick = true;
+        }
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         // A sketch that is shown wins over a hidden one, then the nearest, then (in the same plane) the smallest area
         const float same = std::max(0.01f, dist * 1e-4f);
@@ -1760,6 +1765,9 @@ void App::placeSketch(const SketchPlane& plane, const std::string& planeName, in
 void App::dropLostPicks(Feature& f) {
     auto it = m_build.lostEdges.find(f.id);
     if (it == m_build.lostEdges.end()) return;
+    if (f.type == FeatureType::ReplaceFace && firstFace(f) && !f.edges.empty())  // where the faces go: its place in the list stays
+        for (const EdgeRef& gone : it->second)
+            if (Vector3Distance(f.edges[0].a, gone.a) < 1e-4f && Vector3Distance(f.edges[0].n1, gone.n1) < 1e-4f) { f.edges[0] = EdgeRef{}; m_pickOneFace = true; }
     for (const EdgeRef& gone : it->second)
         f.edges.erase(std::remove_if(f.edges.begin(), f.edges.end(), [&](const EdgeRef& e) {
             return Vector3Distance(e.a, gone.a) < 1e-4f && Vector3Distance(e.b, gone.b) < 1e-4f && Vector3Distance(e.n1, gone.n1) < 1e-4f;
@@ -2177,7 +2185,7 @@ void App::focusMainField(const Feature& f) {
         m_focusFrame = m_frame;
         return;
     }
-    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft || f.type == FeatureType::Sweep || f.type == FeatureType::DeleteFace || (f.type == FeatureType::Extrude && f.extent) || (f.type == FeatureType::Hole && f.holeThrough)) {
+    if (f.type == FeatureType::Mirror || f.type == FeatureType::Loft || f.type == FeatureType::Sweep || f.type == FeatureType::DeleteFace || (f.type == FeatureType::SplitFace && f.splitBy == 2 && f.conId < 0) || (f.type == FeatureType::Extrude && f.extent) || (f.type == FeatureType::Hole && f.holeThrough)) {
         m_focusField = -1;
         return;
     }
@@ -2185,7 +2193,8 @@ void App::focusMainField(const Feature& f) {
         m_focusField = -1;
         return;
     }
-    if (f.type == FeatureType::Split) {
+    if (f.type == FeatureType::Split && f.splitBy == 2) { m_focusField = -1; return; }
+    if (f.type == FeatureType::Split || f.type == FeatureType::SplitFace || f.type == FeatureType::Emboss || f.type == FeatureType::ReplaceFace || f.type == FeatureType::Web || f.type == FeatureType::Bounding) {
         if (Feature* s = m_doc.find(f.id)) focusNumber(1, s->distance);
         return;
     }
@@ -2480,6 +2489,9 @@ void App::startSplitScale(FeatureType type) {
     if (m_build.empty) { message(type == FeatureType::Split ? "Make a solid first, then split it" : "Make a solid first, then scale it"); return; }
     const ConGeom* g = conGeom(m_selectedFeature);  // a selected plane is where to split
     const int along = type == FeatureType::Split && g && g->type == ConGeom::Plane ? m_selectedFeature : -1;
+    const Drawn drawn = type == FeatureType::Split && along < 0 ? takeDrawing(type) : Drawn{};
+    m_drawPick = false;
+    m_drawHid  = -1;
     enterModel();
     beginChange();
     Feature f;
@@ -2501,10 +2513,13 @@ void App::startSplitScale(FeatureType type) {
             f.distance = std::round((lo + hi) / 2 * 100) / 100;
         }
         if (along >= 0) f.distance = 0;
+        if (drawn.sketch >= 0) { f.splitBy = 2; f.distance = 0; }
     } else {
         f.scale = 1;
     }
     addFeature(f);
+    if (drawn.sketch >= 0) useDrawing(*m_doc.find(f.id), drawn.sketch, drawn.shapes);
+    if (type == FeatureType::Split) m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2783,11 +2798,13 @@ void App::editFeature(int id) {
         message(f->name + " takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.");
         return;
     }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) ||
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) || f->type == FeatureType::Split ||
         (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
     m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     m_pickOneFace = f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty();
     m_faceChain   = f->type == FeatureType::Draft || f->type == FeatureType::Thicken;
+    m_drawPick    = false;
+    m_drawHid     = -1;
     if (f->type == FeatureType::Construct) openConstruct(id);
     enterModel();
     openTool(id);
@@ -2807,7 +2824,7 @@ void App::editFeature(int id) {
 }
 
 void App::finishFeature(bool keep) {
-    m_loftAdding = false;
+    m_loftAdding = m_drawPick = false;
     if (m_motionOnly >= 0) { m_motionPlaying = false; m_motionOnly = -1; m_jointValues.clear(); }  // the joint dialog's Play ends with the dialog
     bool known = m_mode == Mode::EditFeature && m_editBase >= 0 && m_editBase < (int)m_undo.size();
     bool unchanged = keep && known && !m_featureIsNew && sameDocument(m_doc, m_undo[m_editBase]);
@@ -4292,6 +4309,7 @@ void App::updateHover() {
         if (editingFlange()) { sheetHover(); break; }
         if (editingConstruct()) { conUpdateHover(); break; }
         if (toolOpen() != ToolKind::None) { toolHover(); break; }
+        if (solidPicks()) { solidHover(); break; }
         if (int type = conWanted(); type >= 0) {
             m_hoverCon = pickConstruct(1 << type, false);
             if (m_hoverCon < 0 && editingMirror()) {
@@ -4527,6 +4545,7 @@ void App::handleViewportClick() {
         if (editingFlange()) { sheetClick(); break; }
         if (editingConstruct()) { conClick(); break; }
         if (toolOpen() != ToolKind::None) { toolClick(); break; }
+        if (solidPicks()) { solidClick(); break; }
         if (conWanted() >= 0) {
             if (m_hoverCon >= 0) conUse(m_hoverCon);
             else if (m_hoverFace >= 0 && editingMirror()) {
@@ -4851,7 +4870,7 @@ void App::handleShortcuts() {
     }
 
     if (m_mode == Mode::EditFeature) {
-        if (esc && m_loftAdding) m_loftAdding = false;  // stop picking, keep the loft
+        if (esc && (m_loftAdding || m_drawPick)) m_loftAdding = m_drawPick = false;  // stop picking, keep the rest
         else if (enter) {
             if (const char* why = cantFinish(); why[0]) message(why);
             else finishFeature(true);
