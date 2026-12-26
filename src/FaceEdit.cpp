@@ -514,7 +514,7 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
     // one kind among the other; the corners that are still there rule most of those out.
     auto fits = [&](unsigned group, bool all) {
         for (const auto& [pair, way] : meet) {
-            const bool both = (group >> pair.first & 1) && (group >> pair.second & 1);
+            const bool both = pair.first < 8 && pair.second < 8 && (group >> pair.first & 1) && (group >> pair.second & 1);  // (only the first 8 are ever in a group)
             if (way != 0 && (way > 0) != (both ? !all : all)) return false;
         }
         return true;
