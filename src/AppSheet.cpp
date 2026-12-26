@@ -52,6 +52,7 @@ void App::startBend() {
     enterModel();
     m_newFeatureType = FeatureType::Bend;
     m_loftFirstSketch = m_loftFirstShape = -1;
+    m_pickSketch = -1;
     m_newPipe = false;
     m_mode = Mode::PickProfile;
 }

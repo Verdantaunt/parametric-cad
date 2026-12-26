@@ -102,7 +102,11 @@ int checkEditsOf(const std::string& name, Document doc) {
             whole.build();
             const std::string d = differs(there, whole.size());
             if (!d.empty()) say(what, "built again: " + d);
-            else if (whole.errors() != errors) say(what, "built again: other errors");
+            else if (const auto again = whole.errors(); again != errors) {
+                say(what, "built again: other errors");
+                for (const auto& [list, when] : {std::pair{&errors, "quick"}, std::pair{&again, "whole"}})
+                    for (const auto& [id, e] : *list) std::printf("        %s: %s: %s\n", when, direct.doc.find(id)->name.c_str(), e.c_str());
+            }
         }
         Desk again;  // through a file
         std::string err;

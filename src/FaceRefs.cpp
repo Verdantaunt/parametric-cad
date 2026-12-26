@@ -531,9 +531,9 @@ public:
                 s.a = tris[i].v[k]; s.b = tris[i].v[(k + 1) % 3];
                 s.n1 = tris[sx].n; s.n2 = tris[sy].n;
                 s.t1 = sx; s.t2 = sy;
-                for (const Vector3& v : tris[sy].v)
-                    if (Vector3DotProduct(s.n1, Vector3Subtract(v, s.a)) > 1e-5f) s.concave = true;
-                if (sy != y) s.concave = Vector3DotProduct(s.n1, Vector3Subtract(faces[tris[sy].face].centre, s.a)) > 0;  // (roughly: that one may be further along the face)
+                // Triangle x has its corners the same way round as seen from outside, so the edge itself says which way it folds.
+                // (Comparing with where the other face lies goes wrong when that is a ring, or a sliver is in between.)
+                s.concave = Vector3DotProduct(Vector3CrossProduct(s.n1, s.n2), Vector3Subtract(s.b, s.a)) < 0;
                 segs.push_back(s);
             }
         for (size_t k = 0; k < segs.size(); k++) { m_at[segs[k].va].push_back((int)k); m_at[segs[k].vb].push_back((int)k); }

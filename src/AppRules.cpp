@@ -4,6 +4,7 @@
 #include "App.h"
 #include "raymath.h"
 
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -862,7 +863,14 @@ void App::rulePanel(Feature* sk) {
         } else if (ruleHasValue(r.type)) {
             // name on the left, value (a number or a formula) on the right, x to delete
             float fieldW = 92;
-            std::string shortWords = words.size() > 34 ? words.substr(0, 32) + "..." : words;
+            const float wide = m_panelW - 26 - fieldW - 6;
+            std::string shortWords = words;
+            for (const char* drop : {" centre", " distance"})  // what goes without saying makes way for the second thing it measures to
+                for (size_t at; textWidth(shortWords, 12) > wide && (at = shortWords.find(drop)) != std::string::npos;) shortWords.erase(at, std::strlen(drop));
+            if (textWidth(shortWords, 12) > wide) {
+                while (shortWords.size() > 3 && textWidth(shortWords + "...", 12) > wide) shortWords.pop_back();
+                shortWords += "...";
+            }
             text(shortWords, m_panelX, m_panelY + 5, 12, col::text);
             float tmp = r.value;
             m_fieldTarget = &r.value;

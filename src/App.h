@@ -332,6 +332,7 @@ private:
     bool    isRoundEdge(int seg) const;  // this edge of m_edgeBuild is a circle, or a part of one
     int     edgeOfRound(int tri);    // a round edge of this round face of m_edgeBuild, -1 = it isn't round
     bool    editingPattern() const;  // in a line or a circle: an edge says which way
+    bool    inThinFace(int edge) const;
     int     edgeUnderMouse(float reach = 9) const;  // of m_edgeBuild, -1 = none
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
     // The edge a click picks: one straight edge, or every piece of a smooth (curved or tangent) edge.
@@ -698,6 +699,7 @@ private:
     std::string          m_pendingExpr;
     std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
+    int                  m_pickSketch = -1;   // the sketch that was selected when the tool started: offered through the part, also when it is hidden
     std::vector<float>   m_lineBulges;      // one per finished segment
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;

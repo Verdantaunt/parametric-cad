@@ -5771,12 +5771,12 @@ void App::draw() {
         if (f.type != FeatureType::Sketch) continue;
         if (m_mode == Mode::EditFeature && m_builtUpTo >= 0 && (int)i >= m_builtUpTo) continue;  // comes later than what is edited
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
-        bool show = !f.hidden || isActive || (m_mode == Mode::PickProfile && offersHidden()) || (m_holeCircle && toolOpen() == ToolKind::Hole) || f.id == m_selectedFeature ||
+        bool show = !f.hidden || isActive || (m_mode == Mode::PickProfile && (offersHidden() || f.id == m_pickSketch)) || (m_holeCircle && toolOpen() == ToolKind::Hole) || f.id == m_selectedFeature ||
                     (pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id);
         if (!show || isActive) continue;
         drawCanvas(f, false);
         // while areas are picked it shows through the part: what can be clicked can be seen
-        const bool through = m_mode == Mode::PickProfile ? !f.hidden : pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id;
+        const bool through = m_mode == Mode::PickProfile ? !f.hidden || f.id == m_pickSketch : pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id;
         if (through) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }
         drawSketch(f, false);
         if (through) { rlDrawRenderBatchActive(); rlEnableDepthTest(); }

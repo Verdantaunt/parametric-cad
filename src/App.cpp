@@ -1053,7 +1053,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         return 1e30f;
     };
     for (const Feature& f : m_doc.features) {
-        if (f.type != FeatureType::Sketch || (f.hidden && (m_mode == Mode::Model || (m_mode == Mode::PickProfile && !offersHidden())))) continue;
+        if (f.type != FeatureType::Sketch || (f.hidden && (m_mode == Mode::Model || (m_mode == Mode::PickProfile && !offersHidden() && f.id != m_pickSketch)))) continue;
         Vector2 p;
         float dist;
         if (!f.plane.intersect(ray, p, &dist)) continue;
@@ -1068,7 +1068,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         // A sketch that is shown wins over a hidden one, then the nearest, then (in the same plane) the smallest area
         const float same = std::max(0.01f, dist * 1e-4f);
-        const bool shown = !f.hidden && dist < wall + std::max(0.05f, dist * 2e-3f);
+        const bool shown = f.id == m_pickSketch || (!f.hidden && dist < wall + std::max(0.05f, dist * 2e-3f));
         bool wins = !had || (shown != hadShown ? shown : dist < best - same || (dist < best + same && size(f, id) < size(*had, shapeId) * 0.999f));
         if (wins) { best = dist; had = &f; hadShown = shown; sketchId = f.id; shapeId = id; }
     }
@@ -1917,8 +1917,10 @@ void App::startFeature(FeatureType type) {
             for (const Shape& sh : s->shapes) if (sh.id == shapeId && sh.type == ShapeType::Circle) circle = &sh;
         if (!circle) { startHole(); return; }
     }
+    const int from = only && only->type == FeatureType::Sketch ? only->id : -1;
     enterModel();
     m_newFeatureType = type;
+    m_pickSketch = from;
     m_pullBuild = -1;
     m_loftFirstSketch = m_loftFirstShape = -1;
     m_newPipe = false;

@@ -218,7 +218,7 @@ void App::faceUnderExtrude() {
         Vector2 p;
         float dist;
         // a sketch that is used up and hidden doesn't shine through the part
-        if (!sk->hidden || !sk->plane.intersect(ray, p, &dist) || dist <= hit.distance + 0.01f) return;
+        if (sk->id == m_pickSketch || !sk->hidden || !sk->plane.intersect(ray, p, &dist) || dist <= hit.distance + 0.01f) return;
         m_hoverSketch = m_hoverProfile = -1;
     }
     m_hoverFace = hit.tri;
