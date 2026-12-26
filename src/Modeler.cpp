@@ -3129,6 +3129,21 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         for (size_t t = 0; t < whole.size() && t < picked.size(); t++) picked[t] = take.count(whole[t]) > 0;
         return !take.empty();
     };
+    // The part after a change to its faces. When that leaves a film somewhere (thin lines across the part), the change is made
+    // again so that it goes a bit further past the faces beside it.
+    auto cleanest = [](const Manifold& part, faces::Change& c, const std::function<bool(double hair, faces::Change& next)>& make) {
+        Manifold best = c.on(part);
+        if (best.IsEmpty() || best.Volume() < 1e-6 * part.Volume()) return Manifold();  // (nothing but a film left)
+        int least = faces::films(best);
+        if (least) least -= std::min(least, faces::films(part));
+        for (const double hair : {1e-3, 4e-3}) {
+            faces::Change next;
+            if (!least || !make(hair, next)) break;
+            const Manifold after = next.on(part);
+            if (const int left = faces::films(after); left < least) { least = left; best = after; c = next; }
+        }
+        return best;
+    };
     // What a step makes of these faces is still the same faces: moved out by `by`, or leaning up to `lean` degrees more.
     auto standsFor = [](const std::vector<EdgeRef>& picks, size_t from, float by, float lean) {
         std::vector<refs::Stand> out;
@@ -4120,9 +4135,13 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (first) r.picks[f.id][0] = target;
             if (!any) continue;
             std::string error;
-            const faces::Change c = faces::replace(mesh, picked, v3(n), Vector3DotProduct(at, n) + f.distance, error);
+            faces::Change c = faces::replace(mesh, picked, v3(n), Vector3DotProduct(at, n) + f.distance, faces::kHair, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
-            const Manifold after = c.on(part);
+            const Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) {
+                std::string bad;
+                next = faces::replace(mesh, picked, v3(n), Vector3DotProduct(at, n) + f.distance, hair, bad);
+                return bad.empty();
+            });
             if (after.IsEmpty()) { r.errors[i] = "Nothing would be left of the body"; continue; }
             part = after;
             made.erase(partId);
@@ -4251,10 +4270,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 for (size_t t = 0; t < mesh.tris.size(); t++)
                     if (picked[t]) side += mesh.areas[t] * linalg::dot((mesh.verts[mesh.tris[t][0]] + mesh.verts[mesh.tris[t][1]] + mesh.verts[mesh.tris[t][2]]) / 3.0 - manifold::vec3(v3(stay.centre)), manifold::vec3(v3(stay.normal)));
             const Vector3 pull = side > 0 ? stay.normal : Vector3Negate(stay.normal);
-            const faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, error)
-                                          : faces::remove(on, mesh, picked, error);
+            faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, faces::kHair, error)
+                                    : faces::remove(on, mesh, picked, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
-            const Manifold after = c.on(on);
+            const Manifold after = !first ? c.on(on) : cleanest(on, c, [&](double hair, faces::Change& next) {
+                std::string bad;
+                next = faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, hair, bad);
+                return bad.empty();
+            });
             if (after.IsEmpty()) { r.errors[i] = "Nothing would be left of the body"; continue; }
             part = after;
             made.erase(partId);
@@ -4266,7 +4289,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::PressPull) {
             // Several faces, or a curved one: move them as they are (FaceEdit.cpp).
             if (!part.empty() && !f.edges.empty()) {
-                bool several = f.edges.size() > 1;
+                bool several = f.edges.size() > 1, carried = false;
+                if (several && f.pullRound) carried = true;
                 if (!several) {
                     const refs::Tracker::Bodies mine = {{partId, &part.m}};
                     EdgeRef e = f.edges[0];
@@ -4275,7 +4299,44 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (track.findFace(e, mine, hit)) {
                         const std::vector<int> whole = track.wholeFaces(partId, part);
                         several = (size_t)std::count(whole.begin(), whole.end(), whole[hit.tri]) > hit.tris.size() && faceBends(part, whole, whole[hit.tri], hit);
+                        carried = f.pullRound && !several;
+                        std::string thread;
+                        if (several && !e.names.empty())
+                            if (const Feature* by = doc.find(e.names[0].first.source); by && (by->type == FeatureType::Thread || holeThreaded(*by))) thread = by->name;
+                        if (!thread.empty()) { r.errors[i] = "That is a thread, made by " + thread + ". Change the size there instead"; r.picks[f.id] = {e}; continue; }
                     }
+                }
+                if (carried && std::fabs(f.distance) > 1e-6f) {  // the roundings beside flat faces go with them
+                    faces::Mesh mesh;
+                    std::vector<char> picked;
+                    faces::Change c;
+                    if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+                    std::vector<char> bevel(mesh.tris.size());
+                    const std::vector<int> owner = track.owners(partId, part.m.GetMeshGL());
+                    bool bevels = false;  // (a layer pulled out earlier has the bevels that came along then)
+                    for (size_t k = 0; k < i; k++) bevels = bevels || (doc.features[k].type == FeatureType::EdgeFillet && doc.features[k].edgeChamfer);
+                    for (size_t t = 0; bevels && t < bevel.size() && t < owner.size(); t++)
+                        if (const Feature* by = doc.find(owner[t]); by) bevel[t] = by->type == FeatureType::EdgeFillet ? by->edgeChamfer : by->type == FeatureType::PressPull && by->pullRound;
+                    if (faces::carry(mesh, picked, bevel, f.distance, faces::kHair, c)) {
+                        const Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, f.distance, hair, next); });
+                        if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
+                        r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
+                        const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
+                        part = after;
+                        made.erase(partId);
+                        track.add(partId, f.id, c.add, moved);
+                        track.add(partId, f.id, c.cut, moved);
+                        continue;
+                    }
+                }
+                // One flat face: what is beside it is carried on until it meets the face again, or, in files from before
+                // v1.29, the face grows straight out (the same thing when all of that is square to it).
+                bool single = false;
+                if (!several && std::fabs(f.distance) > 1e-6f) {
+                    faces::Mesh mesh;
+                    std::vector<char> picked;
+                    if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+                    single = several = f.pullRound || faces::upright(mesh, picked);
                 }
                 if (several) {
                     faces::Mesh mesh;
@@ -4283,16 +4344,22 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (!pickedFaces(i, partId, 0, mesh, picked) || std::fabs(f.distance) < 1e-6f) continue;
                     r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};  // follow the face as earlier features change
                     std::string error;
-                    const faces::Change c = faces::offset(mesh, picked, f.distance, error);
-                    if (!error.empty()) { r.errors[i] = error; continue; }
-                    const Manifold after = c.on(part);
-                    if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
-                    part = after;
-                    made.erase(partId);
-                    const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
-                    track.add(partId, f.id, c.add, moved);
-                    track.add(partId, f.id, c.cut, moved);
-                    continue;
+                    faces::Change c = faces::offset(mesh, picked, f.distance, faces::kHair, error);
+                    if (!error.empty() && !single) { r.errors[i] = error; continue; }
+                    const Manifold after = !error.empty() ? Manifold() : cleanest(part, c, [&](double hair, faces::Change& next) {
+                        std::string bad;
+                        next = faces::offset(mesh, picked, f.distance, hair, bad);
+                        return bad.empty();
+                    });
+                    if (error.empty() && after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
+                    if (error.empty()) {
+                        part = after;
+                        made.erase(partId);
+                        const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
+                        track.add(partId, f.id, c.add, moved);
+                        track.add(partId, f.id, c.cut, moved);
+                        continue;
+                    }
                 }
             }
             // Push or pull one flat face: grow a prism out of it (adds) or sink one into it (cuts).

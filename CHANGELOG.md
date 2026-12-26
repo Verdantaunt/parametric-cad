@@ -130,6 +130,22 @@ Your old designs open as before.
 - **Make each a body** in the Import window splits a file with several loose pieces.
 - **`Ctrl+O` and dropping on the home screen** open STL, 3MF and OBJ as a new design.
 
+## Unreleased: changing a finished part
+
+- **Press pull takes the rounded and bevelled edges along.** Pull the top of a rounded box 5 mm up and you get the same part as a box that was 5 mm
+  taller from the start. Untick *Edges follow* for the old way. Press pulls in designs you already have stay as they were.
+- **Press pull works on curved faces that other faces cut into**, and says so when the face is a thread: change the size in the thread instead.
+- **No thin lines left inside holes** after a plate is pushed thinner, and far fewer after a draft.
+- **One rounding out of a ring** can be deleted with Delete face. Doing it on a hollow part no longer fills in its holes.
+- **A rounding gets its edge back** when the part has been too small for it and is made bigger again.
+- **OK is grey while a step can't be made**, and says why. A step that was already broken when you opened it can still be closed.
+- **Holes at sketch circles always go into the part**, also from a plane in the middle of it or under a roof.
+- **Extrude, Revolve and the others show only the sketches nothing is made from yet**, plus the one under the mouse. The rest can still be clicked.
+- **Inside a shelled part a whole face lights up**, not one small triangle.
+- **A warning when a radius is bigger than the rounded corner it goes around**, with the biggest one that fits.
+
+Not solved: a tapered knob with grips can get short stray lines at the sharp edges when its rounded top is pulled.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

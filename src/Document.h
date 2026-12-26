@@ -323,6 +323,7 @@ struct Feature {
     std::map<int, EdgeRef> holeRound;
     // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
+    bool  pullRound = false;    // Press pull: the roundings beside a flat face go along with it (false in files from before v1.29)
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
     // edgeTwo: a second size. Chamfer: the distance on the other face. Fillet: the radius at the other end of the edge,

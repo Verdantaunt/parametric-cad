@@ -172,6 +172,29 @@ bool App::offersHidden() const {
     return std::none_of(m_doc.features.begin(), m_doc.features.end(), [](const Feature& f) { return f.type == FeatureType::Sketch && !f.hidden && !f.shapes.empty(); });
 }
 
+// All of them can be clicked, but twenty old sketches on top of each other hide the one that is meant. So only the ones that
+// nothing is made from yet are drawn, and the one under the mouse.
+bool App::sketchWaits(const Feature& sketch) {
+    if (sketch.id == m_hoverSketch || sketch.id == m_loftFirstSketch) return true;
+    const Feature* open = m_mode == Mode::EditFeature ? m_doc.find(m_featureId) : nullptr;
+    if (open && open->sketchId == sketch.id) return true;
+    const FeatureType tool = open ? open->type : m_newFeatureType;
+    const bool circles = tool == FeatureType::Hole || tool == FeatureType::Thread || tool == FeatureType::Coil;
+    if (m_waitingBuilt != m_buildCount || m_waitingFor != (int)tool) {
+        m_waitingBuilt = m_buildCount;
+        m_waitingFor   = (int)tool;
+        m_waiting.clear();
+        int last = -1;
+        for (const Feature& f : m_doc.features) {
+            if (f.type != FeatureType::Sketch || std::none_of(f.shapes.begin(), f.shapes.end(), [&](const Shape& s) { return !circles || s.type == ShapeType::Circle; })) continue;
+            last = f.id;
+            if (std::none_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& o) { return &o != open && o.type != FeatureType::Sketch && builtFrom(o, f); })) m_waiting.insert(f.id);
+        }
+        if (m_waiting.empty() && last >= 0) m_waiting.insert(last);
+    }
+    return m_waiting.count(sketch.id) > 0;
+}
+
 // For a tool that starts now: what was picked for it, on one body. It isn't selected afterwards.
 std::vector<App::PartPick> App::takePicks(bool edges, bool faces) {
     std::vector<PartPick> out;
