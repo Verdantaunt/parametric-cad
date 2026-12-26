@@ -1,4 +1,5 @@
 #include "Check.h"
+#include "Parameters.h"
 #include "AppFiles.h"
 #include "FileDialog.h"
 #include "Components.h"
@@ -3603,9 +3604,9 @@ int runCheck(int argc, char** argv) {
     if (!only.empty()) {  // one group of checks, while working on what it is about
         const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"solids", checkSolids}, {"construct", checkConstruct}, {"tools", checkTools},
                                                          {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed},
-                                                         {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines(); }}, {"sheet", checkSheet}};
+                                                         {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines(); }}, {"sheet", checkSheet}, {"params", checkParams}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, edits, faces, solids, construct, tools, assembly, studies, speed, sketch or sheet\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, solids, construct, tools, assembly, studies, speed, sketch, sheet or params\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3773,6 +3774,7 @@ int runCheck(int argc, char** argv) {
     failures += checkConstruct();
     failures += checkTools();
     failures += checkSheet();
+    failures += checkParams();
     failures += checkStudies();
     failures += checkParts();
     std::printf("%d of %zu parts failed\n", failures, parts.size());

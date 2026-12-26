@@ -2,6 +2,7 @@
 // What a click does with them is here, and so is what they show while the mouse moves.
 
 #include "App.h"
+#include "Parameters.h"
 #include "SketchEdit.h"
 #include "raymath.h"
 
@@ -393,6 +394,7 @@ void App::breakClick() {
     *currentSketch() = test;
     m_breakShape = -1;
     m_dirty = true;
+    dropGoneNumbers(m_undo.back(), m_doc);
     rebuild();
     message("Broken in two there: each piece can be picked, moved and deleted on its own");
 }
@@ -497,6 +499,7 @@ void App::applySketchMove() {
     m_selectedShape = m_selShapes.empty() ? -1 : *m_selShapes.begin();
     if (m_selShapes.size() == 1) m_selShapes.clear();
     m_dirty = true;
+    dropGoneNumbers(m_undo.back(), m_doc);
     rebuild();
     message(m_mvCopy ? "Copied" : lost ? "Moved. " + std::to_string(lost) + (lost == 1 ? " constraint that held it in place is gone" : " constraints that held it in place are gone") : "Moved");
 }
@@ -623,6 +626,7 @@ void App::filletClick() {
     m_cornerSet = m_cornerRadius;
     m_cornerShape = m_cornerVertex = m_cornerShape2 = m_cornerVertex2 = m_filletFirst = m_filletOver = -1;
     m_dirty = true;
+    dropGoneNumbers(m_undo.back(), m_doc);
     rebuild();
     if (typed >= 0) focusRule(typed);  // the radius can be typed right away
 }

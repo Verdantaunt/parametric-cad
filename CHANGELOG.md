@@ -61,6 +61,42 @@ Designs with sheet metal from before open exactly as they were.
 - **Fixed:** a lip could say that it *runs into the sheet* for some lengths of the flange it sits on, when nothing was in the way.
 - **Fixed:** a long box seen from above could get the diameter of a circle that isn't there in a drawing.
 
+## Unreleased: timeline, parameters and measuring
+
+### Every dimension has a name
+
+- **Use one dimension in another.** Type `Extrude1_distance / 2` in any number box. Names come up while you type, `Tab` or `Enter` takes one.
+  When the first one changes, the other follows. In a sketch you can also click a dimension after typing `+` or `*`.
+- **The Parameters window shows every number in the design**, step by step: change it, write a formula, or give it a name of your own.
+  `name = 40` in a number box gives it a name straight away.
+- **Units and comments** on your own parameters: mm, cm, m, inches, feet, degrees or just a number. The order they stand in doesn't matter.
+- **How many copies** a pattern makes can be a formula too. New functions: `min(a; b)`, `max(a; b)`, `asin`, `acos`, `atan`.
+- **Two that need each other** are refused, with the reason. When you delete a dimension that others use, they keep the size they had.
+
+### Timeline
+
+- **Groups.** Shift+click several steps and press `Ctrl+G`. A group folds up to one box with a name, and is moved, switched off or deleted as one.
+- **The buttons at the left move the marker**, like in Fusion, and *Play* shows how the part was made, one step at a time.
+  Before, they only selected steps.
+- **It scrolls** when there are more steps than there is room for: turn the wheel over it or click the arrows.
+- **"2 problems" at the right end** lists what is wrong. A click takes you to the next one.
+- Drag, switch off or delete several steps at once. Right-click has *Rename* and *Its numbers in Parameters*.
+
+### Measure
+
+- **Between any two things:** faces, edges, corners, whole bodies, sketch lines, construction planes and axes. You see the answer before the second click.
+- It gives the shortest distance, the distance between centres of holes, the angle, and how far it is along X, Y and Z.
+- One click gives diameter, length, area or volume. Click a number in the box to copy it. Three corners still give an angle.
+- Faces and edges that are picked when you press `I` are measured at once.
+
+### Browser
+
+- **`F2` renames right in the list.** Sketches have a right-click menu there now.
+- **An eye on each folder** hides or shows all of its sketches, bodies or construction.
+- **Save a view:** right-click beside the part, *Save this view*. It gets its own line in the browser.
+
+Your old designs open as before.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

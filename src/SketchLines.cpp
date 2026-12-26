@@ -43,7 +43,18 @@ bool chainOf(const Shape& s, Shape& out) {
     out.bulges.clear();
     out.cons.clear();
     out.exprs.clear();
+    out.numberNames.clear();
     return true;
+}
+
+// A number that is called something else now keeps its formula and the name that other formulas use for it.
+void keepNumber(const Shape& from, const std::string& was, Shape& to, const std::string& now) {
+    if (auto e = from.exprs.find(was); e != from.exprs.end()) to.exprs[now] = e->second;
+    if (auto e = from.numberNames.find(was); e != from.numberNames.end()) to.numberNames[now] = e->second;
+}
+void keepNumber(const Shape& from, const std::string& was, SketchRule& to) {
+    if (auto e = from.exprs.find(was); e != from.exprs.end()) to.exprs["value"] = e->second;
+    if (auto e = from.numberNames.find(was); e != from.numberNames.end()) to.name = e->second;
 }
 
 // The lines `run` (numbers that follow each other) of a chain, as an open chain. from: which point of the chain each point was.
@@ -54,6 +65,7 @@ Shape pieceOf(const Shape& s, const std::vector<int>& run, std::vector<int>* fro
     p.bulges.clear();
     p.cons.clear();
     p.exprs.clear();
+    p.numberNames.clear();
     p.link.clear();
     p.arcPieces.clear();
     p.closed = false;
@@ -65,7 +77,7 @@ Shape pieceOf(const Shape& s, const std::vector<int>& run, std::vector<int>* fro
         if (from) from->push_back(at);
         if (k < run.size()) { p.bulges.push_back(bulgeOf(s, at)); arcs = arcs || bent(s, at); }
         for (const char* axis : {"x", "y"})
-            if (auto e = s.exprs.find("p" + std::to_string(at) + axis); e != s.exprs.end()) p.exprs["p" + std::to_string(k) + axis] = e->second;
+            keepNumber(s, "p" + std::to_string(at) + axis, p, "p" + std::to_string(k) + axis);
     }
     if (!arcs) p.bulges.clear();
     // the chain's own constraints between lines that are still together
@@ -82,8 +94,7 @@ Shape pieceOf(const Shape& s, const std::vector<int>& run, std::vector<int>* fro
         c.seg = now;
         p.cons.push_back(c);
         const char* key = c.type == ConstraintType::Length ? "len" : c.type == ConstraintType::Angle ? "ang" : nullptr;
-        if (key)
-            if (auto e = s.exprs.find(key + std::to_string(was)); e != s.exprs.end()) p.exprs[key + std::to_string(now)] = e->second;
+        if (key) keepNumber(s, key + std::to_string(was), p, key + std::to_string(now));
     }
     return p;
 }
@@ -179,16 +190,16 @@ bool loosen(Feature& sk, int id) {
         if (k > 0) { add(RuleType::Equal, {circle(id, arcs[0]), circle(id, a)}); continue; }
         SketchRule size = makeRule(RuleType::Radius, {circle(id, a)});
         size.value = radius;
-        if (auto e = was.exprs.find("radius"); e != was.exprs.end()) size.exprs["value"] = e->second;
+        keepNumber(was, "radius", size);
         addSketchRule(sk, size);
     }
-    // sizes that were formulas
+    // sizes that were formulas, or that formulas use
     if (was.type == ShapeType::Rect && radius <= 0)
         for (auto [key, i] : {std::pair<const char*, int>{"w", 0}, {"h", 1}})
-            if (auto e = was.exprs.find(key); e != was.exprs.end()) {
+            if (was.exprs.count(key) || was.numberNames.count(key)) {
                 SketchRule size = makeRule(RuleType::Distance, {line(id, i)});
                 size.value = std::fabs(i ? was.h : was.w);
-                size.exprs["value"] = e->second;
+                keepNumber(was, key, size);
                 addSketchRule(sk, size);
             }
     // What held the middle holds the middle of a diagonal now: a helper line whose ends lie on two sides each
@@ -331,7 +342,7 @@ std::string breakLine(Feature& sk, int id, int which, Vector2 p) {
     // what is numbered after the new point
     auto moved = [&](int i) { return i > which ? i + 1 : i; };
     std::vector<SketchConstraint> cons;
-    std::map<std::string, std::string> exprs;
+    Shape renamed;  // (only its formulas and names)
     for (SketchConstraint c : s->cons) {
         const bool here = c.seg == which || c.seg2 == which;
         if (here && (c.type == ConstraintType::Length || c.type == ConstraintType::Equal)) continue;
@@ -340,16 +351,13 @@ std::string breakLine(Feature& sk, int id, int which, Vector2 p) {
         c.seg = moved(c.seg);
         if (c.seg2 >= 0) c.seg2 = moved(c.seg2);
         cons.push_back(c);
-        if (key)
-            if (auto e = s->exprs.find(key + std::to_string(was)); e != s->exprs.end()) exprs[key + std::to_string(c.seg)] = e->second;
+        if (key) keepNumber(*s, key + std::to_string(was), renamed, key + std::to_string(c.seg));
     }
-    for (const auto& [key, e] : s->exprs) {
-        int i;
-        char axis;
-        if (std::sscanf(key.c_str(), "p%d%c", &i, &axis) == 2) exprs["p" + std::to_string(moved(i)) + axis] = e;
-    }
+    for (int i = 0; i < (int)before.shapes[s - sk.shapes.data()].pts.size(); i++)
+        for (const char* axis : {"x", "y"}) keepNumber(*s, "p" + std::to_string(i) + axis, renamed, "p" + std::to_string(moved(i)) + axis);
     s->cons = cons;
-    s->exprs = exprs;
+    s->exprs = renamed.exprs;
+    s->numberNames = renamed.numberNames;
     carryRules(before, sk, id, {id});
     joinShape(sk, id, {}, {});
     return "";
@@ -502,6 +510,7 @@ std::vector<int> addCopies(Feature& sk, const std::vector<Shape>& shapes, std::v
         s.link.clear();
         s.borrowed = s.section = false;
         s.exprs.clear();
+        s.numberNames.clear();  // those are the original's
         to[was] = s.id;
         from.insert(was);
         made.push_back(s.id);
@@ -510,6 +519,7 @@ std::vector<int> addCopies(Feature& sk, const std::vector<Shape>& shapes, std::v
     for (SketchRule r : rules) {
         if (r.type == RuleType::Fix || !between(r, from)) continue;
         for (SketchRef& f : r.refs) f.shape = to[f.shape];
+        r.name.clear();
         fitRule(sk, r, grown);
         if (r.driven || ruleHolds(sk, r)) sk.rules.push_back(r);
     }

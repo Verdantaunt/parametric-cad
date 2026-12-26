@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <utility>
+#include <cstdlib>
 
 namespace {
 bool hasOperation(FeatureType t) {
@@ -119,16 +121,72 @@ void App::pasteBodies(const std::vector<int>& bodies) {
     message("Here is the copy. Drag an arrow or type where it goes, then press Enter.");
 }
 
+bool App::startRename(const std::string& key, const std::string& name) {
+    if (!m_browserKeys.count(key)) return false;
+    m_renameKey      = key;
+    m_renameWas      = m_renameText = m_fieldBuf = name;
+    m_focusField     = kRenameField;
+    m_fieldFresh     = true;
+    m_fieldUndoTaken = false;
+    m_focusFrame     = m_frame;
+    return true;
+}
+
+void App::finishRename() {
+    const std::string key = std::exchange(m_renameKey, ""), name = m_renameText;
+    if (IsKeyPressed(KEY_ESCAPE) || name == m_renameWas) return;
+    const int id = std::atoi(key.c_str() + 5);
+    if (key.rfind("body", 0) != 0 && name.empty()) return;
+    beginChange();
+    if (Feature* f = key.rfind("step", 0) == 0 ? m_doc.find(id) : nullptr) f->name = name;
+    if (key.rfind("body", 0) == 0) m_doc.bodyNames[id] = name;  // ("" = its number again)
+    if (key.rfind("view", 0) == 0 && id < (int)m_doc.views.size()) m_doc.views[id].name = name;
+    m_dirty = true;
+    updateTitle();
+}
+
+// ---------------------------------------------------------------------------
+// Views with a name
+// ---------------------------------------------------------------------------
+void App::saveView() {
+    int number = 1;
+    while (std::any_of(m_doc.views.begin(), m_doc.views.end(), [&](const SavedView& v) { return v.name == "View" + std::to_string(number); })) number++;
+    askName("Save this view", "View" + std::to_string(number), [this](const std::string& name) -> std::string {
+        if (name.empty()) return "Type a name";
+        beginChange();
+        m_doc.views.push_back({name, m_orbit.target(), m_orbit.yaw(), m_orbit.pitch(), m_orbit.distance()});
+        m_browserFolded["Views"] = false;
+        m_dirty = true;
+        updateTitle();
+        message("Saved " + name + ". It is under Views in the browser");
+        return "";
+    });
+}
+
+void App::viewMenu(int index) {
+    m_ctxView  = index;
+    m_ctxGroup = -1;
+    m_menuItems.clear();
+    m_menuItems.push_back({9866, ui::Icon::Rename, "Rename", "", true, false, ""});
+    m_menuItems.push_back({9867, ui::Icon::LookAt, "Change it to how it looks now", "", true, false, ""});
+    m_menuItems.push_back({9868, ui::Icon::Delete, "Delete", "", true, false, ""});
+    m_menuOpen = 93;
+    m_ctxPos = GetMousePosition();
+    m_menuRect.x = m_ctxPos.x;
+}
+
 void App::renameSelected() {
     std::string name;
     if (Feature* f = m_doc.find(m_selectedFeature)) {
         name = f->name;
+        if (startRename("step " + std::to_string(f->id), name)) return;
         m_focusField = 95;
     } else if (selectedComponent() >= 0) {
         renameComponent(selectedComponent());
         return;
     } else if (m_selBodies.size() == 1) {
         m_selectedBody = *m_selBodies.begin();
+        if (startRename("body " + std::to_string(m_selectedBody), m_doc.bodyName(m_selectedBody))) return;
         m_bodyPanel = true;
         name = m_doc.bodyName(m_selectedBody);
         m_focusField = 98;
@@ -162,7 +220,7 @@ std::set<int> App::failedSteps() const {
 }
 
 // After a delete: what went along with it, and what no longer works without it.
-void App::tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name) {
+void App::tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name, const std::set<int>& asked) {
     auto list = [](const std::vector<std::string>& names) {
         std::string out;
         for (size_t i = 0; i < names.size() && i < 3; i++) out += (i ? ", " : "") + names[i];
@@ -170,7 +228,7 @@ void App::tellDeleted(const Document& before, const std::set<int>& failedBefore,
     };
     std::vector<std::string> gone, broken;
     for (const Feature& f : before.features)
-        if (!m_doc.find(f.id) && f.name != name) gone.push_back(f.name);
+        if (!m_doc.find(f.id) && f.name != name && !asked.count(f.id)) gone.push_back(f.name);
     for (int id : failedSteps())
         if (!failedBefore.count(id)) broken.push_back(m_doc.find(id)->name);
     std::string text = "Deleted " + name;

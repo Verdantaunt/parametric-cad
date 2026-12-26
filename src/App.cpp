@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "Parameters.h"
 #include "Desktop.h"
 #include "TimeLimit.h"
 #include "Render.h"
@@ -782,7 +783,7 @@ void App::resetSettings() {
 }
 
 bool App::panelVisible() const {
-    return m_mode != Mode::Model || m_selectedFeature >= 0 || m_bodyPanel;
+    return (m_mode != Mode::Model && m_mode != Mode::Parameters) || (m_mode == Mode::Model && (m_selectedFeature >= 0 || m_bodyPanel));
 }
 
 bool App::browserHit(Vector2 m) const {
@@ -807,6 +808,8 @@ bool App::mouseInViewport() const {
     if (m_exportOpen) return false;     // the export dialog waits for an answer
     if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
     if (m_historyOpen && CheckCollisionPointRec(m, m_historyRect)) return false;
+    if (m_mode == Mode::Parameters && CheckCollisionPointRec(m, m_paramsRect)) return false;
+    if (m_help.frame >= m_frame - 1 && CheckCollisionPointRec(m, m_help.box)) return false;
     if (m_stressOpen && CheckCollisionPointRec(m, m_stressRect)) return false;
     if (CheckCollisionPointRec(m, m_clashBar)) return false;
     Rectangle cube = cubeRect();
@@ -1117,6 +1120,14 @@ void App::beginChange() {
     updateTitle();
 }
 
+void App::takeBack() {
+    m_doc = m_undo.back();
+    m_undo.pop_back();
+    m_redo  = std::move(m_oldRedo);
+    m_dirty = m_wasDirty;
+    updateTitle();
+}
+
 // A feature's dialog opens. Whatever is changed until it closes (typing, dragging the arrow, picking edges)
 // is one thing: Cancel goes back to how the design is in m_undo[m_editBase].
 void App::beginEdit(bool isNew) {
@@ -1209,6 +1220,7 @@ void App::rebuild() {
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
     syncComponents(m_doc);
+    tidyGroups(m_doc);
     BuildResult next;
     m_builtUpTo = buildLimit();
     if (m_builtUpTo >= 0) {  // rolled back: build as if the later features weren't there yet
@@ -1242,8 +1254,7 @@ void App::rebuild() {
         else ++it;
     m_projTri = m_projEdge = -1;  // triangle numbers change with the mesh
     m_projLoops.clear();
-    m_measureFace = -1;
-    m_measureFaceLoops.clear();
+    forgetMeasure();
     for (PartMesh& p : m_parts)
         dropPart(p);
     m_parts = std::move(meshes);
@@ -1713,7 +1724,7 @@ void App::enterModel() {
     m_sketchId = m_featureId = -1;
     clearPicked();
     m_focusField = -1;
-    m_measurePts.clear();
+    forgetMeasure();
     if (m_replaceSketch >= 0) {  // done with (or gave up) picking a new face for a sketch
         m_replaceSketch = -1;
         m_rollback = m_replaceRollback;
@@ -2894,20 +2905,24 @@ void App::duplicateFeature(int id) {
     message(std::string("Copied ") + m_doc.features[idx].name + ". Double-click the copy to change it (a Move after it shifts it)");
 }
 
-void App::deleteFeature(int id) {
-    int idx = m_doc.indexOf(id);
-    if (idx < 0) return;
+void App::deleteFeature(int id) { deleteSteps({id}); }
+
+void App::deleteSteps(const std::vector<int>& ids) {
+    if (ids.empty() || m_doc.indexOf(ids[0]) < 0) return;
     const std::set<int> failed = failedSteps();
-    const std::string name = m_doc.features[idx].name;
+    const std::string name = ids.size() == 1 ? m_doc.find(ids[0])->name : std::to_string(ids.size()) + " steps";
     beginChange();
     Document next = m_doc;
-    if (const Component* c = next.component(id); c && c->inserted) deleteComponent(next, id);  // with its joints, names and colours
-    else deleteStep(next, id);
+    for (auto it = ids.rbegin(); it != ids.rend(); ++it) {  // (the last first: what is made from the others)
+        if (next.indexOf(*it) < 0) continue;  // it went along with another one
+        if (const Component* c = next.component(*it); c && c->inserted) deleteComponent(next, *it);  // with its joints, names and colours
+        else deleteStep(next, *it);
+    }
     showVersion(std::move(next));
     m_selectedFeature = -1;
     enterModel();
     rebuild();
-    tellDeleted(m_undo.back(), failed, name);
+    tellDeleted(m_undo.back(), failed, name, std::set<int>(ids.begin(), ids.end()));
 }
 
 // Delete on bodies: a step in the timeline that takes them away. What they were made from stays, so other bodies
@@ -2939,7 +2954,7 @@ std::string App::bodyNames(const std::vector<int>& bodies) const {
 }
 
 void App::deleteSelected() {
-    if (m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+    if (m_selectedFeature >= 0) deleteSteps(pickedSteps());
     else if (const Component* c = m_doc.component(selectedComponent()); !m_picks.empty() && !(c && c->inserted)) deletePicked();
     else if (selectedComponent() >= 0) removeComponent(selectedComponent());
     else if (!m_selBodies.empty()) removeBodies();
@@ -3721,6 +3736,7 @@ void App::sketchCommit(bool fromEnter) {
         m_trimShape = -1;
         m_trimPreview.clear();
         m_dirty = true;
+        dropGoneNumbers(m_undo.back(), m_doc);
         rebuild();
         message(t.keep.empty() ? "Removed the whole shape (nothing crosses it)" : "Trimmed");
         return;
@@ -3748,39 +3764,6 @@ void App::sketchCommit(bool fromEnter) {
     }
     case SketchTool::Select:
         return;
-    }
-}
-
-// Swap a parameter name inside every formula (whole words only).
-static std::string replaceName(const std::string& text, const std::string& from, const std::string& to) {
-    std::string out;
-    size_t i = 0;
-    auto isWord = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
-    while (i < text.size()) {
-        if (text.compare(i, from.size(), from) == 0 && (i == 0 || !isWord(text[i - 1])) &&
-            (i + from.size() >= text.size() || !isWord(text[i + from.size()]))) {
-            out += to;
-            i += from.size();
-        } else {
-            out += text[i++];
-        }
-    }
-    return out;
-}
-
-void App::renameParameter(const std::string& from, const std::string& to) {
-    for (Param& p : m_doc.params) p.expr = replaceName(p.expr, from, to);
-    for (Feature& f : m_doc.features) {
-        for (auto& [k, e] : f.exprs) e = replaceName(e, from, to);
-        for (Shape& s : f.shapes)
-            for (auto& [k, e] : s.exprs) e = replaceName(e, from, to);
-        for (SketchRule& r : f.rules)
-            for (auto& [k, e] : r.exprs) e = replaceName(e, from, to);
-    }
-    for (Variant& v : m_doc.variants) {  // the design table: same column under its new name
-        for (auto& [k, e] : v.values) e = replaceName(e, from, to);
-        auto it = v.values.find(from);
-        if (it != v.values.end()) { std::string e = it->second; v.values.erase(it); v.values[to] = e; }
     }
 }
 
@@ -4016,10 +3999,18 @@ void App::moveFeature(int id, int dir) {
 void App::moveFeatureTo(int id, int to) {
     const int i = m_doc.indexOf(id);
     if (i < 0 || to < 0 || to >= (int)m_doc.features.size() || to == i) return;
+    moveStepsTo({id}, to > i ? to + 1 : to);
+}
+
+// Steps go in before step number `gap`. Not when something would break there.
+void App::moveStepsTo(const std::vector<int>& ids, int gap) {
+    if (ids.empty() || !m_doc.find(ids[0])) return;
     if (m_rollback >= 0) { message("Drag the timeline marker back to the end first"); return; }
     Document next = m_doc;
-    if (const std::string why = moveStep(next, id, to); !why.empty()) { message(why); return; }
-    if (next.indexOf(id) == i) return;
+    if (const std::string why = moveSteps(next, ids, gap); !why.empty()) { message(why); return; }
+    bool same = true;
+    for (size_t i = 0; i < next.features.size() && same; i++) same = next.features[i].id == m_doc.features[i].id && groupOf(next, next.features[i].id) == groupOf(m_doc, next.features[i].id);
+    if (same) return;
     const std::set<int> before = failedSteps();
     beginChange();
     m_doc = std::move(next);
@@ -4027,19 +4018,16 @@ void App::moveFeatureTo(int id, int to) {
     const std::set<int> after = failedSteps();
     const auto broken = std::find_if(after.begin(), after.end(), [&](int k) { return !before.count(k); });
     if (broken != after.end()) {  // put it back, and say what would have gone wrong
-        const std::string name = m_doc.find(id)->name, other = m_doc.find(*broken)->name, why = m_build.errors[m_doc.indexOf(*broken)];
-        m_doc = m_undo.back();
-        m_undo.pop_back();
-        m_redo = std::move(m_oldRedo);
-        m_dirty = m_wasDirty;
+        const bool one = ids.size() == 1, own = std::find(ids.begin(), ids.end(), *broken) != ids.end();
+        const std::string name = one ? m_doc.find(ids[0])->name : std::to_string(ids.size()) + " steps", other = m_doc.find(*broken)->name, why = m_build.errors[m_doc.indexOf(*broken)];
+        takeBack();
         rebuild();
-        updateTitle();
-        message(name + " stays where it was. There, " + (*broken == id ? "it" : other) + " would have a problem: " + why);
+        message(name + (one ? " stays where it was. There, " : " stay where they were. There, ") + (one && own ? "it" : other) + " would have a problem: " + why);
         return;
     }
     m_dirty = true;
     updateTitle();
-    m_selectedFeature = id;
+    if (std::find(ids.begin(), ids.end(), m_selectedFeature) == ids.end()) m_selectedFeature = ids[0];
 }
 
 void App::addPrimitive(int kind) {
@@ -4111,6 +4099,7 @@ void App::copyShape() {
         if (s.type == ShapeType::Text || o.empty()) o = {s.pos};
         for (Vector2 p : o) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
         s.exprs.clear();  // formulas belonged to the original
+        s.numberNames.clear();
         s.link = {};      // and so did its place on the part
         s.borrowed = s.section = false;
         clip.push_back(s);
@@ -4145,7 +4134,6 @@ void App::startPaste() {
 void App::updateHover() {
     m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = m_hoverCon = -1;
     m_conHover = {};
-    m_measureHoverValid = false;
     if (m_mode != Mode::Model || !mouseInViewport()) m_overFace = m_overEdge = -1;
     if (!mouseInViewport()) { m_hoverBody = -1; return; }
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
@@ -4365,42 +4353,7 @@ void App::updateHover() {
             }
         }
         break;
-    case Mode::Measure: {
-        Vector2 mouse = GetMousePosition();
-        float best = 14.0f;
-        ui::ScreenView screen(m_orbit.camera());
-        auto consider = [&](Vector3 p) {
-            Vector2 s = screen(p);
-            float d = Vector2Distance(s, mouse);
-            if (d < best) { best = d; m_measureHover = p; m_measureHoverValid = true; }
-        };
-        PickFilter seen = seenOnly();
-        for (size_t k = 0; k < m_build.vertices.size(); k++)
-            if (!seen || seen(m_build.vertexBody[k], m_build.vertices[k])) consider(m_build.vertices[k]);
-        for (const Feature& f : m_doc.features)
-            if (f.type == FeatureType::Sketch && !f.hidden)
-                for (const Shape& s : f.shapes)
-                    for (Vector2 p : shapeKeyPoints(s)) consider(f.plane.to3D(p));
-        // flat face under the cursor: area and edge length
-        Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
-        TriangleHit hit = hitPart(m_build, ray, seenOnly());
-        int face = hit.tri;
-        if (face >= 0) {
-            // another triangle of the same face changes nothing
-            if (m_measureFace < 0 || !std::binary_search(m_measureFaceTris.begin(), m_measureFaceTris.end(), face)) {
-                m_measureFace = face;
-                m_measureFaceLoops = flatFaceLoops(m_build, face, &m_measureFaceArea, &m_measureFaceTris);
-                m_measureFacePerim = 0;
-                for (const auto& L : m_measureFaceLoops)
-                    for (size_t i = 0; i < L.size(); i++) m_measureFacePerim += Vector3Distance(L[i], L[(i + 1) % L.size()]);
-            }
-        } else {
-            m_measureFace = -1;
-            m_measureFaceLoops.clear();
-        }
-        if (!m_measureHoverValid && face >= 0) { m_measureHover = hit.point; m_measureHoverValid = true; }
-        break;
-    }
+    case Mode::Measure: updateMeasure(); break;
     default:
         break;
     }
@@ -4444,11 +4397,7 @@ void App::handleViewportClick() {
     }
     case Mode::Parameters:
         break;
-    case Mode::Measure:
-        if (!m_measureHoverValid) break;
-        if (m_measurePts.size() >= 3) m_measurePts.clear();
-        m_measurePts.push_back(m_measureHover);
-        break;
+    case Mode::Measure: measureClick(); break;
     case Mode::EditFeature: {
         if (editingFlange()) { sheetClick(); break; }
         if (editingConstruct()) { conClick(); break; }
@@ -4683,6 +4632,7 @@ void App::handleShortcuts() {
     if (commandKeys()) return;  // the search box takes the keyboard while it's open
     if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; m_historyOpen = false; return; }
     if (ctrl && IsKeyPressed(KEY_H)) { toggleHistory(); return; }
+    if (ctrl && IsKeyPressed(KEY_G) && m_mode == Mode::Model && !m_drawingWs) { groupSteps(); return; }
     if (m_historyOpen) {
         // the Version history window takes the keyboard: Enter saves / creates, Esc closes
         bool enterKey = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
@@ -4759,6 +4709,7 @@ void App::handleShortcuts() {
     }
 
     bool enter = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+    if (enter && fieldFocused && m_help.frame >= m_frame - 1 && m_help.field == m_focusField && m_help.sel >= 0) { takeHelp(m_help.sel); return; }  // the marked name
     bool esc   = IsKeyPressed(KEY_ESCAPE) || std::exchange(m_escape, false);  // (or Cancel in the right-click menu)
 
     if (m_drawingWs) {
@@ -4945,7 +4896,7 @@ void App::frame() {
     for (int ch = GetCharPressed(); ch != 0; ch = GetCharPressed()) m_chars.push_back(ch);
     m_chars.insert(m_chars.end(), m_monkeyChars.begin(), m_monkeyChars.end());
     m_monkeyChars.clear();
-    m_mouseUsed = false;
+    m_mouseUsed = m_formulaPick = false;
     m_fieldOrderWas = std::move(m_fieldOrder);
     m_fieldOrder.clear();
     if (m_focusField < 0) m_fieldBad.clear();
@@ -5036,6 +4987,12 @@ void App::frame() {
     } else {
         m_arrowDrag = false;
     }
+    if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !onArrow)
+        if (const std::string name = dimensionUnderMouse(); !name.empty()) {  // "20 + " and then a click on a dimension: its name
+            m_fieldBuf += name;
+            m_caretBack = 0;
+            m_formulaPick = onArrow = true;
+        }
     if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !onArrow) {
         if (m_focusField >= 0 && m_mode != Mode::EditFeature) m_focusField = -1;
         if (m_mode == Mode::EditFeature && m_focusField >= 0) m_focusFrame = m_frame;  // a click in the view doesn't take the number box away: carry on typing

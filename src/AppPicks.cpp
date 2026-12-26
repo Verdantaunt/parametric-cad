@@ -36,7 +36,7 @@ static float circleRadius(const std::vector<EdgeRef>& pieces) {
 // The faces and edges of the part as it is shown. False while the parts are somewhere else than they were built
 // (motion study, exploded view, a part being dragged): then a click picks the whole body.
 bool App::facesReady() {
-    if (m_mode != Mode::Model || m_build.empty || m_drawingWs || m_renderWs || m_stressOpen) return false;
+    if ((m_mode != Mode::Model && m_mode != Mode::Measure) || m_build.empty || m_drawingWs || m_renderWs || m_stressOpen) return false;
     if (m_motionPlaying || m_studyOpen || m_explodeOn || m_partDrag.live) return false;
     if (m_pickBuilt != m_buildCount || m_pickMesh != m_edgeBuild.tris.data()) {
         const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
@@ -289,16 +289,6 @@ const CmdEntry* App::toolToRepeat() const {
     for (int id : m_lastTools)
         if (auto it = m_cmdIndex.find(id); it != m_cmdIndex.end() && it->second.ctx != kCtxDrawing && (it->second.ctx == kCtxSketch) == (m_mode == Mode::Sketch) && id != 27 && id != 28) return &it->second;
     return nullptr;
-}
-
-void App::startMeasure() {
-    const int sketch = m_mode == Mode::Sketch ? m_sketchId : -1;
-    const ViewBack view = m_viewBack;
-    if (sketch >= 0) m_viewBack.on = false;  // the view stays on the sketch
-    enterModel();
-    if (sketch >= 0) m_viewBack = view;
-    m_measureSketch = sketch;
-    m_mode = Mode::Measure;
 }
 
 // ---------------------------------------------------------------------------

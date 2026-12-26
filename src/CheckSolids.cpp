@@ -2,6 +2,7 @@
 // body along a drawing and Loft with rails (SolidTools.cpp): the volume is compared with what it should be, also after a size
 // earlier in the timeline has changed.
 #include "Check.h"
+#include "Parameters.h"
 #include "Modeler.h"
 #include "raymath.h"
 

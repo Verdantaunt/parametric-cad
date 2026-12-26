@@ -2,6 +2,7 @@
 // a shortcut must give exactly what doing it the long way gives.
 
 #include "Check.h"
+#include "Parameters.h"
 #include "Demos.h"
 #include "Document.h"
 #include "Expr.h"

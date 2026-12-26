@@ -1,6 +1,7 @@
 // Self-checks (--check) for putting parts together: inserted designs with several bodies, placing them, joints between
 // them, and finding what runs into what.
 #include "Check.h"
+#include "Parameters.h"
 #include "Components.h"
 #include "Expr.h"
 #include "Modeler.h"

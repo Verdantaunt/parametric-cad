@@ -2,6 +2,7 @@
 // without taking the rest along. The shapes themselves are cut up in SketchLines.cpp.
 
 #include "App.h"
+#include "Parameters.h"
 #include "raymath.h"
 
 #include <algorithm>
@@ -123,7 +124,7 @@ void App::deleteSelectedShape() {
     for (const auto& [id, at] : knots) {
         const Feature before = *sk;
         for (Shape& s : sk->shapes)
-            if (s.id == id) { s.pts.erase(s.pts.begin() + at); s.exprs.clear(); }
+            if (s.id == id) { s.pts.erase(s.pts.begin() + at); s.exprs.clear(); s.numberNames.clear(); }
         carryRules(before, *sk, id, {id});
     }
     sk->shapes.erase(std::remove_if(sk->shapes.begin(), sk->shapes.end(), [&](const Shape& s) { return whole.count(s.id) > 0; }), sk->shapes.end());
@@ -133,6 +134,7 @@ void App::deleteSelectedShape() {
     if (count > 1) message("Deleted " + std::to_string(count) + (lines.empty() ? " shapes" : " lines"));
     clearPicked();
     m_dirty = true;
+    dropGoneNumbers(m_undo.back(), m_doc);
     rebuild();
 }
 
@@ -166,6 +168,7 @@ void App::toggleConstruction() {
     }
     m_dirty = true;
     message(normal ? "Construction: a helper, never part of the solid" : change.size() > 1 ? "Normal lines again" : "Normal line again");
+    dropGoneNumbers(m_undo.back(), m_doc);
     rebuild();
 }
 

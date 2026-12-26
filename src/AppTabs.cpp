@@ -178,10 +178,9 @@ void App::loadTab(int i) {
     m_overlaps.clear();
     m_gaps.clear();
     m_motionHits.clear();
-    m_projTri = m_projEdge = m_measureFace = m_hoverEdge = m_hoverFace = m_hoverBody = -1;
+    m_projTri = m_projEdge = m_hoverEdge = m_hoverFace = m_hoverBody = -1;
     m_projLoops.clear();
-    m_measureFaceLoops.clear();
-    m_measureHoverValid = false;
+    forgetMeasure();
     m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = -1;
     m_loftFirstSketch = m_loftFirstShape = m_relShape = m_dimFirstShape = -1;
     m_loftAdding = m_newPipe = m_drawPick = false;
@@ -201,7 +200,11 @@ void App::loadTab(int i) {
     m_dwgCard = false;
     m_dwgMore = 0;
     dwgForgetThumbs();
-    m_dragStep = -1;
+    m_dragSteps.clear();
+    m_selSteps.clear();
+    m_stripScroll = 0;
+    m_stripSeen = m_stripCount = -1;
+    m_playMarker = 0;
     m_dragging = m_dragMarker = m_arrowDrag = m_boxPending = m_boxSel = false;
     m_lastClickFeature = -1;
     m_bodyPanel = m_exportOpen = m_colorPicker = m_branchNaming = m_cmdOpen = false;

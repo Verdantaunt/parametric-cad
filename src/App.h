@@ -7,6 +7,7 @@
 #include "Drawing.h"
 #include "SheetMetal.h"
 #include "Expr.h"
+#include "Measure.h"
 #include "Modeler.h"
 #include "Motion.h"
 #include "PartEdges.h"
@@ -42,6 +43,7 @@ constexpr int kAppBarH    = 36;   // dark bar: quick-access icons + file name
 constexpr int kTabH       = 28;   // SOLID / SKETCH tabs
 inline int    kRibbonH    = 64;   // grouped tool icons
 inline int    kToolbarH   = kAppBarH + kTabH + kRibbonH;
+constexpr int kRenameField = 9805;  // the name that is typed in a row of the browser
 constexpr int kStripH     = 40;   // timeline strip at the bottom
 constexpr int kStatusBarH = 24;
 constexpr int kStatusH    = kStripH + kStatusBarH;
@@ -69,6 +71,9 @@ struct Avail {
 };
 
 // One entry of a toolbar drop-down menu.
+// What stands in the timeline: a step, or the head of a group (which is all there is of a folded one)
+struct StripCell { int step = -1, group = -1; int from = 0, to = 0; float x = 0, w = 31; };
+
 struct MenuItem {
     int         id;
     ui::Icon    icon;
@@ -164,12 +169,31 @@ private:
     int  m_runToEnd = -1, m_runToEndFrame = 0;
     bool m_exportAnyway = false;
     void needWholePart();               // before exports and studies: closes a dialog that hides later features
-    int   m_dragStep = -1;      // the step in the timeline that the mouse went down on
+    // ---- timeline (AppTimeline.cpp) ----
+    std::vector<StripCell> stripCells(int marker) const;  // x from the start of the strip
+    std::vector<int> pickedSteps() const;   // the selected step, or all of them, in the order of the timeline
+    std::set<int>    m_selSteps;            // several are selected (only when m_selectedFeature is one of them)
+    float m_stripScroll = 0;
+    int   m_stripSeen = -1, m_stripCount = -1;  // what was selected and how many there were: a new one is scrolled into view
+    void  drawStripCell(const StripCell& c, float x0, float y, bool under, int marker);
+    bool  pressStripCell(const StripCell& c, Vector2 m);  // true: something else is on the screen now
+    void  leaveTool();                      // finishes the dialog or sketch that is open
+    void  setMarker(int to);                // rolls the timeline back to right before step `to`, or forward again
+    double m_playMarker = 0;                // the marker walks through the timeline: when it takes the next step (0 = it doesn't)
+    void  nextProblem();                    // select the next step that has one
+    void  switchSteps(const std::vector<int>& ids, bool off);
+    void  groupSteps();
+    int   m_ctxGroup = -1;                  // the group (id) whose menu is open
+    void  runTimelinePick(int id);          // 9850 to 9899 of the right-click menu
+    void  stepMenu();                       // the menu for several steps or for a group
+    std::vector<int> m_dragSteps;  // the steps that the mouse went down on
     float m_dragStepX = 0;
-    bool  m_dragStepOn = false; // it is on its way to another place
-    int   m_dragStepTo = -1;    // where it would go, and why it can't
+    bool  m_dragStepOn = false; // they are on their way to another place
+    int   m_dragStepTo = -1;    // before which step they would go, and why they can't
     std::string m_dragStepWhy;
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
+    void takeBack();            // the change that beginChange() began didn't work out
+    static ui::Icon stepIcon(const Feature& f);
     void rebuild();
     void keepSolid();
     void undo();
@@ -233,6 +257,8 @@ private:
     void duplicateFeature(int featureId);  // a copy right after it (with its own copy of the sketch it uses)
     void moveFeature(int featureId, int dir);  // one step earlier (-1) or later (+1) in the timeline
     void moveFeatureTo(int id, int to);
+    void moveStepsTo(const std::vector<int>& ids, int gap);
+    void deleteSteps(const std::vector<int>& ids);
     void setSketchTool(SketchTool t);
 
     // ---- sketch drawing ----
@@ -547,7 +573,8 @@ private:
     std::vector<float> m_holeReach;       // how far each hole goes, when it goes through
     std::vector<std::pair<int, Rectangle>> m_dimBoxes;  // the green numbers of a hole
     mutable std::vector<PartMesh> m_beforeParts;
-    std::vector<std::pair<int, float*>> m_numbersShown;  // the numbers of the dialog in order, for Tab
+    struct NumberShown { int id; float* value; std::string count; };  // (a count has no number, only its text)
+    std::vector<NumberShown> m_numbersShown;  // the numbers of the dialog in order, for Tab
     void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
     int     currentBody() const;
@@ -559,7 +586,7 @@ private:
     void    pasteBodies(const std::vector<int>& bodies);
     void    renameSelected();
     void    tellUndone(const char* what, const Document& older, const Document& newer);
-    void    tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name);
+    void    tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name, const std::set<int>& asked = {});
     std::set<int> failedSteps() const;
     std::string openingIn(const Feature& sketch) const;  // why a sketch has no closed area ("" = it has one)
     bool    pickFaceToPull();   // extrude: a face of the part instead of a sketch
@@ -590,7 +617,6 @@ private:
     void    panelBody(Feature& f, const char* label, int& value, bool allowAll, bool allowNew);
     bool    editingFaces() const;                // picking open faces for a shell
     bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
-    void renameParameter(const std::string& from, const std::string& to);
     void beginPanel(float x, float y, float w, const char* title, const std::string& name = "");  // name: of the step, at the right
     const char* stepTypeName(const Feature& f) const;
     bool panelNumber(int id, const char* label, float& value);
@@ -616,7 +642,7 @@ private:
     bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true, m_showConstruction = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
-    void dragStep(float x0, float y, Vector2 mouse);
+    void    dragSteps(const std::vector<StripCell>& cells, float x0, float y, Vector2 m);
     Color problemColor(int idx) const;  // yellow when the step was built all the same, red when it wasn't
 
     // ---- state ----
@@ -724,6 +750,36 @@ private:
     int                  m_fieldNext = -1;  // Tab: the box to go to
     bool                 m_hasPendingExpr = false;  // the field's formula changed (empty = plain number)
     std::string          m_pendingExpr;
+    std::string          m_pendingName;             // "width = 40" was typed: the number is called width from now on
+    std::map<std::string, std::string>* m_fieldFormulas = nullptr;  // the focused field edits a count: where its formula is kept
+    std::string          m_fieldKey;                // ... and under which name
+    bool                 keepTyped(const float* number);     // the formula and name that were typed go with this number
+    bool                 panelCount(int id, const char* label, Feature& f, const char* key, int& value, int most);
+    // Names that fit what is being typed in a number box, under the box (AppParams.cpp)
+    struct FormulaHelp {
+        int       field = -1, sel = -1, frame = -1, took = -1;  // took: the frame that Tab took a name in
+        size_t    from = 0;                         // where the word that is being typed starts
+        Rectangle box{};
+        std::vector<std::pair<std::string, std::string>> list;  // the name, and what it is
+    } m_help;
+    void                 formulaHelp(int id, Rectangle r);
+    void                 takeHelp(int row);
+    void                 drawFormulaHelp();
+    // The Parameters window
+    std::string          dimensionUnderMouse();     // the name of the sketch dimension there, when a formula could use it
+    bool                 m_formulaPick = false;     // that is what the click is for
+    void                 drawParameters();
+    void                 openParameters(int step = -1);
+    bool                 paramCell(int id, Rectangle r, const std::string& value, std::string& typed, bool bad = false);
+    struct ParamCell { int id = -1; std::string was, text; } m_cell, m_cellLeft;  // the box that is being typed in, and the one before
+    std::vector<int>     m_cells, m_cellsWas;       // the boxes from left to right, for Tab
+    int                  m_cellNext = -1;
+    Rectangle            m_paramsRect{};
+    Vector2              m_paramsAt{-1, -1}, m_paramsGrab{};  // where it was dragged to
+    bool                 m_paramsDrag = false, m_paramsOnlyFormulas = false;
+    float                m_paramsScroll = 0, m_paramsLong = 0;
+    std::string          m_paramsFind;
+    std::map<int, bool>  m_paramsFolded;            // steps, by id
     std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment
@@ -852,13 +908,22 @@ private:
     bool                 sectionOn() const { return m_section || (m_slice && m_mode == Mode::Sketch); }
 
     // measure
-    std::vector<Vector3> m_measurePts;
-    bool                 m_measureHoverValid = false;
-    Vector3              m_measureHover{};
-    int                  m_measureFace = -1;   // flat face under the cursor
-    std::vector<int>     m_measureFaceTris;    // its triangles, in number order
-    float                m_measureFaceArea = 0, m_measureFacePerim = 0;
-    std::vector<std::vector<Vector3>> m_measureFaceLoops;
+    std::vector<MeasureThing> m_measured;     // what was clicked: up to two things, or three points
+    MeasureThing         m_measureOver;       // what is under the mouse
+    MeasureResult        m_measureNow, m_measureLive;  // between the two; between the first and what is under the mouse
+    std::string          m_measureRaw;        // m_measureOver was made from this
+    std::vector<int>     m_measureCorners;    // places in m_build.vertices
+    int                  m_measureCornersOf = -1;
+    int                  m_measureBuilt = -1; // ... and from this m_buildCount
+    bool                 m_measureBodies = false;  // a click takes the whole body
+    void         updateMeasure();
+    void         measureClick();
+    void         forgetMeasure();
+    void         measurePanel();
+    void         drawMeasureLabels();
+    MeasureThing measureEdge(int piece) const;
+    MeasureThing measureFace(int tri);
+    MeasureThing measureBody(int body) const;
 
     // widgets
     std::vector<int> m_chars;          // characters typed this frame
@@ -1018,6 +1083,14 @@ private:
     float           m_browserH = 400;
     Vector2         m_cmdPos{-1, -1};   // where the command search opens (-1 = top middle)
     float           m_browserScroll = 0, m_browserContentH = 0;
+    // A name that is being typed in its row: "step 12", "body 3", "view 0" ("" = none), what it was and what it is now
+    std::string m_renameKey, m_renameWas, m_renameText;
+    std::set<std::string> m_browserKeys;  // the rows that can be seen
+    bool startRename(const std::string& key, const std::string& name);  // false: that row isn't on the screen
+    void finishRename();
+    void saveView();
+    void viewMenu(int index);
+    int  m_ctxView = -1;                  // the saved view whose menu is open
     std::map<std::string, bool> m_browserFolded;  // folder rows folded away (by label)
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
     std::vector<Rectangle> m_browserRows;  // floating browser: the row labels drawn last, in screen order
@@ -1379,7 +1452,7 @@ private:
     bool            m_rightMoved = false;
     bool            m_rightArmed = false;   // right button went down in the 3D view: a click (not a drag) opens the menu
     Vector2         m_ctxPos{};
-    void            openContextMenu();
+    void            openContextMenu(int group = -1);
     void            runContextPick(int id);
     // Export dialog: which bodies go into the STL / 3MF, and how
     bool            m_exportOpen = false;

@@ -1,6 +1,7 @@
 // Drawing: the 3D view, the toolbar, the timeline, the properties panel and small widgets.
 
 #include "App.h"
+#include "Parameters.h"
 #include "Desktop.h"
 #include "Render.h"
 #include "GifWriter.h"
@@ -91,7 +92,8 @@ bool App::numberField(int id, Rectangle r, float& value) {
     bool changed = false;
     // A formula stored for this number (typed earlier, like "width / 2"), if any.
     std::string key;
-    std::map<std::string, std::string>* slot = exprSlot(m_doc, m_fieldTarget, key);
+    std::map<std::string, std::string>* slot = m_fieldFormulas ? m_fieldFormulas : exprSlot(m_doc, m_fieldTarget, key);
+    if (m_fieldFormulas) key = m_fieldKey;
     const std::string kept = (slot && slot->count(key)) ? (*slot)[key] : std::string();
     const bool flip = shownFlipped(m_doc, m_fieldTarget);  // along user Y: shown with the other sign
     const std::string stored = flip ? flippedFormula(kept) : kept;
@@ -108,7 +110,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
                 if (m_mode != Mode::EditFeature) m_fieldUndoTaken = false;
             }
             m_mouseUsed = true;
-        } else if (m_focusField == id && m_frame != m_focusFrame) {
+        } else if (m_focusField == id && m_frame != m_focusFrame && !m_formulaPick) {
             m_focusField = -1;
             if (!m_fieldBad.empty()) message(m_fieldBad + ". It is still " + fmt(value) + ".");  // (OK waits for one more click)
         }
@@ -128,25 +130,37 @@ bool App::numberField(int id, Rectangle r, float& value) {
     if (focused) {
         m_fieldBad.clear();
         // not the key that opened this field (like E for extrude)
-        if (m_frame != m_focusFrame) typeText(id, m_fieldBuf, again ? GetMousePosition().x - r.x - 7 : -1, 15, false);
+        if (m_frame != m_focusFrame) typeText(id, m_fieldBuf, again ? GetMousePosition().x - r.x - 7 : -1, 15, true);
         if (!m_fieldFresh && !m_fieldBuf.empty() && m_fieldBuf != "-" && m_fieldBuf != ".") {  // (fresh: only shown so far, with fewer decimals)
             // Plain numbers and formulas: "12.5", "40/2+3", "width * 2" (names from Parameters).
             double v = 0;
-            std::string err, expr;
+            std::string err, expr, typed = m_fieldBuf, called;
             bool ok;
-            if (isPlainNumber(m_fieldBuf)) {
-                std::string t = m_fieldBuf;
+            if (const size_t eq = typed.find('='); eq != std::string::npos && m_fieldTarget && slot) {  // "width = 40" also gives it a name
+                called = typed.substr(0, eq);
+                while (!called.empty() && called.back() == ' ') called.pop_back();
+                while (!called.empty() && called.front() == ' ') called.erase(0, 1);
+                typed = typed.substr(eq + 1);
+                while (!typed.empty() && typed.front() == ' ') typed.erase(0, 1);
+            }
+            if (isPlainNumber(typed)) {
+                std::string t = typed;
                 for (char& c : t) if (c == ',') c = '.';
                 v = std::atof(t.c_str());
                 ok = true;
             } else {
-                ok = evalWithParams(m_doc, m_fieldBuf, v, err);
+                ok = evalWithParams(m_doc, typed, v, err, slot ? m_fieldTarget : nullptr);
                 // Only keep it as a formula if it uses a parameter; plain maths just gives a number.
                 bool usesName = false;
                 double alone;
                 std::string no;
-                if (ok) usesName = !evalExpr(m_fieldBuf, {}, alone, no);  // ("2 cm" is just a number)
-                if (ok && usesName) expr = m_fieldBuf;
+                if (ok) usesName = !evalExpr(typed, NameLookup{}, alone, no);  // ("2 cm" is just a number)
+                if (ok && usesName) expr = typed;
+            }
+            if (ok && !called.empty() && called != numberName(m_doc, m_fieldTarget)) {
+                ok = isValidName(called) && !nameTaken(m_doc, called);
+                if (ok) { m_pendingName = called; m_hasPendingExpr = changed = true; m_pendingExpr = flip ? flippedFormula(expr) : expr; }
+                else err = isValidName(called) ? "something else is called " + called + " already" : "a name starts with a letter and has only letters, digits and _";
             }
             if (ok && !(std::fabs(v) <= kMaxNumber)) ok = false;  // (also when it isn't a number at all)
             bad = !ok;
@@ -157,7 +171,8 @@ bool App::numberField(int id, Rectangle r, float& value) {
                 if (changed) m_typedFrame = m_frame;
             }
         }
-        if (IsKeyPressed(KEY_TAB) && !tabbedHere && !bad) {  // on to the next box, or with Shift the one before
+        if (!m_fieldFresh && (slot || m_fieldTarget)) formulaHelp(id, r);
+        if (IsKeyPressed(KEY_TAB) && !tabbedHere && !bad && m_help.took != m_frame) {  // on to the next box, or with Shift the one before
             m_focusField = -1;
             const std::vector<int>& all = m_fieldOrderWas;
             if (auto it = std::find(all.begin(), all.end(), id); it != all.end() && all.size() > 1) {
@@ -302,7 +317,7 @@ bool App::numberAt(int id, Rectangle r, float& value, const char* unit, const st
         else if (r.y + r.height > bottom) m_dialogScroll += r.y + r.height - bottom;
     }
     float tmp = value;
-    m_numbersShown.push_back({id, &value});
+    m_numbersShown.push_back({id, &value, ""});
     m_fieldTarget = &value;  // so the field can find (and keep) a formula for this number
     bool changed = numberField(id, r, tmp);
     m_fieldTarget = nullptr;
@@ -318,14 +333,7 @@ bool App::numberAt(int id, Rectangle r, float& value, const char* unit, const st
         m_dirty = true;
         const float was = value;
         value = tmp;  // still valid: beginChange copies the document, it doesn't move it
-        if (m_hasPendingExpr) {
-            std::string key;
-            if (auto* slot = exprSlot(m_doc, &value, key)) {
-                if (m_pendingExpr.empty()) slot->erase(key);
-                else (*slot)[key] = m_pendingExpr;
-            }
-            m_hasPendingExpr = false;
-        }
+        keepTyped(&value);
         if (then) then(was);
         rebuild();
     }
@@ -363,23 +371,13 @@ void App::polylineConstraints(Shape& s) {
             m_dirty = true;
             if (dim) {
                 *dim = std::max(0.01f, tmp);
-                if (std::string key; m_hasPendingExpr)
-                    if (auto* slot = exprSlot(m_doc, dim, key)) {
-                        if (m_pendingExpr.empty()) slot->erase(key);
-                        else (*slot)[key] = m_pendingExpr;
-                    }
-                m_hasPendingExpr = false;
+                keepTyped(dim);
                 rebuild();
                 return;
             }
             if (!lc) { s.cons.push_back({ConstraintType::Length, seg, tmp}); lc = &s.cons.back(); }
             lc->value = tmp;
-            if (m_hasPendingExpr) {
-                std::string key = "len" + std::to_string(seg);
-                if (m_pendingExpr.empty()) s.exprs.erase(key);
-                else s.exprs[key] = m_pendingExpr;
-                m_hasPendingExpr = false;
-            }
+            keepTyped(&lc->value);
             rebuild();
         }
         float bx = fr.x + fr.width + 4;
@@ -495,12 +493,7 @@ void App::polylineConstraints(Shape& s) {
             if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
             m_dirty = true;
             s.cons[ci].value = std::clamp(tmp, 0.5f, 179.5f);
-            if (m_hasPendingExpr) {
-                std::string key = "ang" + std::to_string(seg);
-                if (m_pendingExpr.empty()) s.exprs.erase(key);
-                else s.exprs[key] = m_pendingExpr;
-                m_hasPendingExpr = false;
-            }
+            keepTyped(&s.cons[ci].value);
             rebuild();
         }
         if (closeButton({m_panelX + m_panelW - 22, m_panelY, 22, 24})) {
@@ -1195,7 +1188,7 @@ void App::drawKeysPanel() {
         {"K", "New sketch"}, {"E", "Extrude"}, {"F", "Fillet"}, {"H", "Hole"}, {"Q", "Press pull face"}, {"M", "Move/Copy"}, {"J", "Joint"},
         {"I", "Measure"}, {"A", "Colour"}, {"V", "Hide / show, or show all"}, {"L / R / C", "Sketch line, rectangle, circle"}, {"S", "Search commands at the mouse"}, {"F6", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Shift+V", "Revolve"}, {"Shift+A", "Pattern"}, {"Shift+I", "Mirror"},
-        {"Click", "Pick a face, edge or area"}, {"Double-click", "All of the part"}, {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate the selected"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
+        {"Click", "Pick a face, edge or area"}, {"Double-click", "All of the part"}, {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate the selected"}, {"Ctrl+G", "Group steps in the timeline"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
     static const char* general[][2] = {
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
         {"Ctrl+I", "Import a file"}, {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom (double-click: fit)"}, {"F1", "This list"},
@@ -1931,22 +1924,6 @@ void App::drawInProgress() {
     }
 }
 
-void App::drawMeasure() {
-    float rad = pixelSize() * 4;
-    for (Vector3 p : m_measurePts) DrawSphere(p, rad, kHighlight);
-    if (m_measureHoverValid) DrawSphereWires(m_measureHover, rad * 1.4f, 6, 6, kHighlight);
-    if (m_measurePts.size() == 1 && m_measureHoverValid) DrawLine3D(m_measurePts[0], m_measureHover, Fade(kHighlight, 0.6f));
-    for (size_t i = 1; i < m_measurePts.size(); i++) DrawLine3D(m_measurePts[i - 1], m_measurePts[i], kHighlight);
-    if (m_measurePts.size() == 2 && m_measureHoverValid) DrawLine3D(m_measurePts[1], m_measureHover, Fade(kHighlight, 0.6f));
-    // outline of the flat face under the cursor
-    if (m_measureFace >= 0 && m_measureFace < (int)m_build.tris.size()) {
-        Vector3 lift = Vector3Scale(m_build.tris[m_measureFace].normal, pixelSize() * 1.5f);
-        for (const auto& L : m_measureFaceLoops)
-            for (size_t i = 0; i < L.size(); i++)
-                DrawLine3D(Vector3Add(L[i], lift), Vector3Add(L[(i + 1) % L.size()], lift), Fade(kHighlight, 0.8f));
-    }
-}
-
 // ---------------------------------------------------------------------------
 // 2D UI
 // ---------------------------------------------------------------------------
@@ -2236,7 +2213,7 @@ void App::drawToolbar() {
             }
         }
     }
-    if (m_menuPick >= 5000 && m_menuPick < 5200) {  // right-click menu
+    if (((m_menuPick >= 5000 && m_menuPick < 5200) || (m_menuPick >= 9850 && m_menuPick < 9900))) {  // right-click menu
         int id = m_menuPick;
         m_menuPick = -1;
         runContextPick(id);
@@ -2766,9 +2743,7 @@ void App::drawToolbar() {
         if (listTool(9302, Icon::SplitFace, "Split face", editing(FeatureType::SplitFace), part)) startFaceTool(FeatureType::SplitFace);
         if (listTool(70, Icon::LayFlat, "Lay flat on face", editing(FeatureType::LayFlat), part)) startLayFlat();
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
-            if (m_mode == Mode::EditFeature) finishFeature(true);
-            enterModel();
-            m_mode = Mode::Parameters;
+            if (m_mode == Mode::Parameters) enterModel(); else openParameters();
         }
         groupEnd(g, "MODIFY", {{49, 50, 51}, {71, 350, 9303, 351, 352}, {56, 59, 64, 9302, 65, 70}, {53}});
         g = groupStart();
@@ -2782,7 +2757,7 @@ void App::drawToolbar() {
         jointTools(true);
         groupEnd(g, "JOINTS", {{60, 120, 121, 122}, {103}});
         g = groupStart();
-        if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nDistance between two points.", m_mode == Mode::Measure)) startMeasure();
+        if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nDistance and angle between any two things.", m_mode == Mode::Measure)) startMeasure();
         float colorX = x;
         if (tool(47, Icon::Paint, "Colour", "Colour  (A)\nPick a colour for the part, or for the body\nselected in the browser (saved in the file).", m_colorPicker))
             m_colorPicker = !m_colorPicker;
@@ -2904,7 +2879,7 @@ void App::drawToolbar() {
     } else if (m_designTab == 3) {
         // INSPECT: measure and check the part
         float g = groupStart();
-        if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nDistance, angle and area.", m_mode == Mode::Measure)) startMeasure();
+        if (tool(45, Icon::Measure, "Measure", "Measure  (I)\nThe size of anything you click, and the distance\nand angle between any two things.", m_mode == Mode::Measure)) startMeasure();
         if (tool(69, Icon::Mass, "Properties", "Properties\nSize, volume, weight and centre of mass.", m_massPanel, part)) m_massPanel = !m_massPanel;
         groupEnd(g, "MEASURE");
         g = groupStart();
@@ -3016,6 +2991,7 @@ void App::drawTimeline() {
             m_mouseUsed = true;
         }
         if (!m_browserOpen) {
+            m_browserKeys.clear();
             if (!floating) m_browserRect.height = headH;
             return;
         }
@@ -3039,6 +3015,9 @@ void App::drawTimeline() {
     const float indent = 18, arrowW = 11;
     auto rowX = [&](int depth) { return L + 12 + depth * indent; };
     Rectangle eyeRect{};
+    std::string rowKey;  // what the next row can be renamed as
+    std::set<std::string> keys;
+    bool renamed = false;
     auto eyeBox = [&](float x, int on) {
         icon(on ? Icon::Eye : Icon::EyeOff, {x - 2, y + 2, 17, 17}, on ? col::text : col::faint);
         return Rectangle{x - 3, y + 2, 17, 17};
@@ -3058,27 +3037,45 @@ void App::drawTimeline() {
         float ix = x + 3;
         if (shown >= 0) { eyeRect = eyeBox(ix, shown); ix += 18; }
         icon(ic, {ix, y + 2, 17, 17}, col::subtle);
-        text(label, ix + 21, y + 4, 13, selected ? col::onAccent : tc);
+        const std::string key = std::exchange(rowKey, "");
+        if (!key.empty() && y >= clipTop && y + rowH <= clipBottom) keys.insert(key);
+        if (!key.empty() && key == m_renameKey) {  // its name is being typed
+            renamed = true;
+            std::string typing = m_renameText;
+            textField(kRenameField, {ix + 18, y - 1, std::max(90.0f, L + BW - 12 - ix - 18), rowH}, typing);
+            if (m_focusField == kRenameField) m_renameText = m_fieldBuf;
+            else finishRename();
+            hover = false;
+        } else text(label, ix + 21, y + 4, 13, selected ? col::onAccent : tc);
         y += rowH;
         return hover;
     };
     // A folder row; click it (or its box) to fold it away. Returns whether it is open.
-    auto header = [&](int depth, const std::string& label, Icon ic = Icon::Folder, bool foldedFirst = false) {
+    // `shown`: it has an eye for everything in it (clicked: `eye` is set).
+    auto header = [&](int depth, const std::string& label, Icon ic = Icon::Folder, bool foldedFirst = false, int shown = -1, bool* eye = nullptr) {
         float x = rowX(depth);
         std::string key = label.substr(0, label.find(" ("));  // "Sketches (12)" folds as "Sketches"
         auto it = m_browserFolded.find(key);
         bool folded = depth > 0 && (it != m_browserFolded.end() ? it->second : foldedFirst);
         Rectangle eb = {x, y + (rowH - 9) / 2, 9, 9};
         Weight weight = depth == 0 ? Weight::Bold : Weight::Regular;
-        Rectangle chip = {x + arrowW, y, 30 + textWidth(label, 13, weight), rowH - 2};
+        const float in = shown >= 0 ? 18 : 0;  // room for the eye
+        Rectangle chip = {x + arrowW, y, 30 + in + textWidth(label, 13, weight), rowH - 2};
         Rectangle hit = {x - 4, y, chip.width + 15, rowH - 2};  // the triangle counts too
         m_browserRows.push_back(hit);
         bool hover = depth > 0 && CheckCollisionPointRec(m, hit);
         DrawRectangleRec(chip, depth == 0 || hover ? col::hover : col::panel);
         if (folded) DrawTriangle({eb.x + 2, eb.y}, {eb.x + 2, eb.y + 9}, {eb.x + 7, eb.y + 4.5f}, col::text);
         else DrawTriangle({eb.x, eb.y + 2}, {eb.x + 4.5f, eb.y + 7}, {eb.x + 9, eb.y + 2}, col::text);
-        icon(ic, {x + 14, y + 2, 17, 17}, col::subtle);
-        text(label, x + 35, y + 4, 13, col::text, weight);
+        icon(ic, {x + 14 + in, y + 2, 17, 17}, col::subtle);
+        text(label, x + 35 + in, y + 4, 13, col::text, weight);
+        if (shown >= 0) {
+            const Rectangle eyes = eyeBox(x + 14, shown);
+            if (CheckCollisionPointRec(m, eyes)) {
+                setTip(2240 + (int)(label.size() + label[0]) % 50, eyes, shown ? "Hide all of them" : "Show all of them", nullptr);
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; if (eye) *eye = true; }
+            }
+        }
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
             m_browserFolded[key] = !folded;
@@ -3112,16 +3109,47 @@ void App::drawTimeline() {
             return;
         }
     }
+    // Views that were saved: a click looks at the part that way again
+    if (!m_doc.views.empty() && header(1, "Views (" + std::to_string(m_doc.views.size()) + ")"))
+        for (size_t i = 0; i < m_doc.views.size(); i++) {
+            const SavedView v = m_doc.views[i];
+            rowKey = "view " + std::to_string(i);
+            const bool hover = row(2, Icon::LookAt, v.name, false, col::text);
+            if (hover) setTip(2300 + (int)i % 90, {L + 4, y - rowH, BW - 8, rowH}, v.name.c_str(), "Click to look at the part this way, right-click for a menu.");
+            if (!hover || m_mouseUsed) continue;
+            if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) { m_mouseUsed = true; viewMenu((int)i); }
+            else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_mouseUsed = true; m_orbit.setView(v.target, v.yaw, v.pitch, v.distance); }
+        }
+    // The eye of a folder: when one of them can be seen all are hidden, otherwise all are shown
+    auto stepsShown = [&](FeatureType t) { return std::any_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& f) { return f.type == t && !f.hidden; }); };
+    auto showSteps = [&](FeatureType t, bool on) {
+        for (Feature& f : m_doc.features) if (f.type == t) f.hidden = !on;
+        m_dirty = true;
+        updateTitle();
+    };
     int sketchCount = 0;
+    bool eyeHit = false;
     for (const Feature& f : m_doc.features) sketchCount += f.type == FeatureType::Sketch;
-    bool sketchesOpen = header(1, "Sketches (" + std::to_string(sketchCount) + ")", Icon::Folder, sketchCount > 6);
+    bool sketchesOpen = header(1, "Sketches (" + std::to_string(sketchCount) + ")", Icon::Folder, sketchCount > 6, sketchCount ? stepsShown(FeatureType::Sketch) : -1, &eyeHit);
+    if (std::exchange(eyeHit, false)) showSteps(FeatureType::Sketch, !stepsShown(FeatureType::Sketch));
     for (Feature& f : m_doc.features) {
         if (f.type != FeatureType::Sketch || !sketchesOpen) continue;
         bool sel = f.id == m_selectedFeature || f.id == m_sketchId;
+        rowKey = "step " + std::to_string(f.id);
         bool hover = row(2, Icon::Sketch, f.name + "  (" + sketchOn(f) + ")", sel, f.hidden ? col::subtle : col::text, f.hidden ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
         if (eh) setTip(300 + f.id, eye, f.hidden ? "Show sketch" : "Hide sketch", nullptr);
+        if (hover && !eh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            const int id = f.id;
+            leaveTool();
+            m_selectedFeature = id;
+            m_selBodies.clear();
+            m_selSteps.clear();
+            openContextMenu();
+            return;
+        }
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             if (eh) {
                 f.hidden = !f.hidden;
@@ -3146,10 +3174,12 @@ void App::drawTimeline() {
     // Construction planes, axes and points: only there when the design has some
     int conCount = 0;
     for (const Feature& f : m_doc.features) conCount += f.type == FeatureType::Construct;
-    bool conOpen = conCount > 0 && header(1, "Construction (" + std::to_string(conCount) + ")", Icon::Folder, conCount > 8);
+    bool conOpen = conCount > 0 && header(1, "Construction (" + std::to_string(conCount) + ")", Icon::Folder, conCount > 8, stepsShown(FeatureType::Construct), &eyeHit);
+    if (std::exchange(eyeHit, false)) showSteps(FeatureType::Construct, !stepsShown(FeatureType::Construct));
     for (Feature& f : m_doc.features) {
         if (f.type != FeatureType::Construct || !conOpen) continue;
         const bool sel = f.id == m_selectedFeature || f.id == m_featureId, there = conGeom(f.id) != nullptr;
+        rowKey = "step " + std::to_string(f.id);
         bool hover = row(2, conIcon(f.conKind), f.name, sel, f.hidden || !there ? col::subtle : col::text, f.hidden ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
@@ -3195,6 +3225,7 @@ void App::drawTimeline() {
     const bool many = m_build.bodyIds.size() > 1;
     auto bodyRow = [&](int depth, int id, const std::string& label) {
         bool off = m_hiddenBodies.count(id) > 0;
+        rowKey = "body " + std::to_string(id);
         bool hover = row(depth, Icon::Body, label, m_selBodies.count(id) > 0 || (many && m_bodyPanel && id == m_selectedBody), off ? col::subtle : col::text, off ? 0 : 1);
         if (hover) m_browserBody = id;
         Rectangle eye = eyeRect;
@@ -3228,7 +3259,10 @@ void App::drawTimeline() {
     };
     std::vector<int> loose;  // bodies that are in no component
     for (int id : m_build.bodyIds) if (!m_doc.componentOf(id)) loose.push_back(id);
-    if ((!loose.empty() || m_doc.components.empty()) && header(1, "Bodies")) {
+    const bool looseShown = std::any_of(loose.begin(), loose.end(), [&](int b) { return !m_hiddenBodies.count(b); });
+    const bool bodiesOpen = (!loose.empty() || m_doc.components.empty()) && header(1, "Bodies", Icon::Folder, false, loose.empty() ? -1 : looseShown, &eyeHit);
+    if (std::exchange(eyeHit, false)) for (int b : loose) { if (looseShown) m_hiddenBodies.insert(b); else m_hiddenBodies.erase(b); }
+    if (bodiesOpen) {
         for (int id : loose) bodyRow(2, id, m_doc.bodyName(id));
         if (loose.empty()) {
             text("(nothing yet)", rowX(2) + arrowW + 3, y + 4, 13, col::faint);
@@ -3354,6 +3388,7 @@ void App::drawTimeline() {
         Feature& f = *jf;
         int k = std::clamp(f.motion, 0, 3);
         std::string label = f.name + "  (" + kindName[k] + ")";
+        rowKey = "step " + std::to_string(f.id);
         bool hover = row(2, kindIcon[k], label, f.id == m_selectedFeature || f.id == m_featureId, f.suppressed ? col::subtle : col::text, f.suppressed ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
@@ -3398,6 +3433,8 @@ void App::drawTimeline() {
     scissor.on = false;
     EndScissorMode();
     m_browserContentH = y + m_browserScroll - yStart;
+    m_browserKeys = std::move(keys);
+    if (!renamed && !m_renameKey.empty()) { if (m_focusField == kRenameField) m_focusField = -1; m_renameKey.clear(); }  // its row is gone
     if (m_browserScroll > 0 || m_browserContentH > clipBottom - clipTop - 6) {
         // a thin scroll bar on the right
         float viewH = clipBottom - clipTop, frac = std::min(1.0f, viewH / std::max(1.0f, m_browserContentH + 6));
@@ -3412,187 +3449,46 @@ void App::drawTimeline() {
 // ---------------------------------------------------------------------------
 // Bottom: timeline strip
 // ---------------------------------------------------------------------------
-void App::drawTimelineStrip() {
-    m_stripHover = -1;
-    int W = ui::screenWi(), H = ui::screenHi();
-    float y = (float)H - kStatusH;
-    DrawRectangle(0, (int)y, W, kStripH, col::strip);
-    DrawLine(0, (int)y, W, (int)y, col::border);
-    Vector2 m = GetMousePosition();
-
-    // Step buttons: jump to the first / previous / next / last feature
-    float x = 10;
-    int selIndex = -1;
-    for (size_t i = 0; i < m_doc.features.size(); i++)
-        if (m_doc.features[i].id == m_selectedFeature) selIndex = (int)i;
-    int n = (int)m_doc.features.size();
-    for (int b = 0; b < 4; b++) {
-        Rectangle r = {x, y + 8, 24, 24};
-        int target = b == 0 ? 0 : b == 1 ? (selIndex < 0 ? n - 1 : selIndex - 1) : b == 2 ? (selIndex < 0 ? 0 : selIndex + 1) : n - 1;
-        bool enabled = n > 0 && target >= 0 && target < n;
-        bool over = CheckCollisionPointRec(m, r), hover = enabled && over;
-        if (hover) box(r, 3, col::hover);
-        if (over) hoverOutline(r, enabled);
-        Color c = enabled ? (hover ? col::accent : col::subtle) : col::faint;
-        float cx = r.x + 12, cy = r.y + 12;
-        bool left = b < 2;
-        float d = left ? -1.0f : 1.0f;
-        if (b == 0 || b == 3) DrawRectangleV({cx + d * 5 - (left ? 1.5f : 0), cy - 5}, {1.6f, 10}, c);
-        Vector2 t1 = {cx - d * 4, cy - 5}, t2 = {cx - d * 4, cy + 5}, t3 = {cx + d * 4, cy};
-        DrawTriangle(t1, t2, t3, c);
-        DrawTriangle(t1, t3, t2, c);
-        static const char* tips[4] = {"First feature", "Previous feature", "Next feature", "Last feature"};
-        if (over) setTip(900 + b, r, tips[b], nullptr, enabled ? "" : n == 0 ? "There are no features yet." : b == 1 ? "The first one is selected already." : "The last one is selected already.");
-        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
-            m_mouseUsed = true;
-            if (m_mode == Mode::EditFeature) finishFeature(true);
-            if (m_mode == Mode::Sketch) finishSketch();
-            if (m_mode != Mode::Model) enterModel();
-            m_selectedFeature = m_doc.features[target].id;
-            return;
-        }
-        x += 26;
+Icon App::stepIcon(const Feature& f) {
+    switch (f.type) {
+    case FeatureType::Sketch:     return Icon::Sketch;
+    case FeatureType::Construct:  return conIcon(f.conKind);
+    case FeatureType::Extrude:    return f.cut ? Icon::Cut : Icon::Extrude;
+    case FeatureType::Revolve:    return Icon::Revolve;
+    case FeatureType::Pattern:    return Icon::Pattern;
+    case FeatureType::Mirror:     return Icon::Mirror;
+    case FeatureType::Loft:       return Icon::Loft;
+    case FeatureType::Hole:       return Icon::Hole;
+    case FeatureType::Sweep:      return Icon::Sweep;
+    case FeatureType::EdgeFillet: return f.edgeChamfer ? Icon::Chamfer : Icon::Fillet;
+    case FeatureType::BodyShell:  return Icon::Shell;
+    case FeatureType::Move:       return Icon::Move;
+    case FeatureType::Thread:     return Icon::Thread;
+    case FeatureType::Combine:    return Icon::Combine;
+    case FeatureType::Joint:      return Icon::Joint;
+    case FeatureType::Import:     return !f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep;
+    case FeatureType::Split:      return Icon::Split;
+    case FeatureType::Scale:      return Icon::Scale;
+    case FeatureType::LayFlat:    return Icon::LayFlat;
+    case FeatureType::PressPull:  return Icon::PressPull;
+    case FeatureType::Coil:       return Icon::Coil;
+    case FeatureType::Rib:        return Icon::Rib;
+    case FeatureType::SheetMetal: return Icon::Sheet;
+    case FeatureType::Flange:     return f.hem ? Icon::Hem : Icon::Flange;
+    case FeatureType::Bend:       return Icon::Bend;
+    case FeatureType::Remove:     return Icon::Bin;
+    case FeatureType::DeleteFace: return Icon::DeleteFace;
+    case FeatureType::Draft:      return Icon::Draft;
+    case FeatureType::Thicken:    return Icon::Thicken;
+    case FeatureType::Emboss:     return Icon::Emboss;
+    case FeatureType::SplitFace:  return Icon::SplitFace;
+    case FeatureType::ReplaceFace: return Icon::ReplaceFace;
+    case FeatureType::Web:        return Icon::Web;
+    case FeatureType::Bounding:   return Icon::Bounding;
+    case FeatureType::Unfold:     return Icon::Unfold;
+    case FeatureType::Refold:     return Icon::Refold;
     }
-    x += 16;
-    DrawLine((int)x - 10, (int)y + 8, (int)x - 10, (int)y + kStripH - 8, col::border);
-    float x0 = x;
-    int marker = m_rollback >= 0 && m_rollback < n ? m_rollback : n;  // features from here on are rolled back
-    int built = m_mode == Mode::EditFeature && m_builtUpTo >= 0 ? m_builtUpTo : n;  // and these are left out while one is edited
-    // Dragging the end-of-history marker rolls the timeline back (or forward again)
-    if (m_dragMarker) {
-        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_dragMarker = false;
-        else {
-            int want = std::clamp((int)std::lround((m.x - x0) / 31.0f), 0, n);
-            int now = want >= n ? -1 : want;
-            if (now != m_rollback) {
-                if (m_mode == Mode::EditFeature) finishFeature(true);
-                if (m_mode == Mode::Sketch) finishSketch();
-                if (m_mode != Mode::Model) enterModel();
-                m_rollback = now;
-                rebuild();
-                message(now < 0 ? "Timeline back at the end: everything is built" : "Rolled back: new features go in at the marker. Drag it to the end to see everything again.");
-            }
-            marker = m_rollback >= 0 ? m_rollback : n;
-        }
-    }
-    const Feature* owner = pickOwner();
-    for (size_t i = 0; i < m_doc.features.size(); i++) {
-        const Feature& f = m_doc.features[i];
-        if ((int)i == marker) x += 10;  // room for the marker
-        // the icons stand on a track with a tick each
-        DrawRectangle((int)x, (int)y + 37, 31, 1, col::subtle);
-        DrawRectangle((int)x + 15, (int)y + 34, 1, 3, col::subtle);
-        Rectangle r = {x, y + 3, 30, 29};
-        bool hover = CheckCollisionPointRec(m, r) && !m_dragStepOn;
-        bool sel = f.id == m_selectedFeature || f.id == m_featureId || f.id == m_sketchId || &f == owner;  // (a picked face shows the step that made it)
-        bool err = i < m_build.errors.size() && !m_build.errors[i].empty();
-        if (sel) { DrawRectangleRec(r, Fade(col::accent, 0.28f)); DrawRectangleLinesEx(r, 1.0f, col::accent); }
-        else if (hover) DrawRectangleRec(r, col::hover);
-        if (hover) { hoverOutline(r); m_stripHover = f.id; }
-        const Color bad = problemColor((int)i);
-        if (err) DrawRectangle((int)r.x + 3, (int)(r.y + r.height - 3), (int)r.width - 6, 3, bad);
-        Icon ic = f.type == FeatureType::Sketch ? Icon::Sketch : f.type == FeatureType::Construct ? conIcon(f.conKind) : f.type == FeatureType::Extrude ? (f.cut ? Icon::Cut : Icon::Extrude)
-                : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
-                : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
-                : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::DeleteFace ? Icon::DeleteFace : f.type == FeatureType::Draft ? Icon::Draft : f.type == FeatureType::Thicken ? Icon::Thicken : f.type == FeatureType::Emboss ? Icon::Emboss : f.type == FeatureType::SplitFace ? Icon::SplitFace : f.type == FeatureType::ReplaceFace ? Icon::ReplaceFace : f.type == FeatureType::Web ? Icon::Web : f.type == FeatureType::Bounding ? Icon::Bounding : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? (f.hem ? Icon::Hem : Icon::Flange) : f.type == FeatureType::Unfold ? Icon::Unfold : f.type == FeatureType::Refold ? Icon::Refold : f.type == FeatureType::Bend ? Icon::Bend : f.type == FeatureType::Remove ? Icon::Bin : Icon::Mirror;
-        icon(ic, {r.x + 4, r.y + 4, 22, 22}, err && !m_build.warning(i, f.id) ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
-        if (err && (m_build.warning(i, f.id) || m_build.lostEdges.count(f.id))) {  // it lost a face or edge it was made on: a warning sign on the icon
-            float wx = r.x + r.width - 7, wy = r.y + 1;
-            DrawTriangle({wx, wy}, {wx - 7, wy + 12}, {wx + 7, wy + 12}, bad);
-            DrawRectangle((int)wx, (int)wy + 4, 1, 4, WHITE);
-            DrawRectangle((int)wx, (int)wy + 9, 1, 1, WHITE);
-        }
-        if (f.suppressed) DrawLineEx({r.x + 4, r.y + r.height - 5}, {r.x + r.width - 4, r.y + 5}, 2.0f, col::error);  // crossed out
-        if (hover) {
-            std::string tipBody;
-            if (f.type == FeatureType::Extrude) {
-                tipBody = operationName(f) + ", " + fmt(f.distance) + " mm";
-                tipBody[0] = (char)std::toupper((unsigned char)tipBody[0]);
-            }
-            if (f.type == FeatureType::Revolve) tipBody = fmt(f.angle) + " deg";
-            if (f.type == FeatureType::Pattern) tipBody = std::to_string(f.count) + " copies";
-            if (f.type == FeatureType::Construct) tipBody = con::toolName(f.conKind);
-            if (f.type == FeatureType::Remove) tipBody = "Takes " + bodyNames(f.moveBodies) + " away. Delete this step to get it back";
-            if (err) tipBody += (tipBody.empty() ? "" : "\n") + std::string(m_build.warning(i, f.id) ? "Warning: " : "Problem: ") + m_build.errors[i];
-            if (f.suppressed) tipBody += (tipBody.empty() ? "" : "\n") + std::string("Suppressed: switched off, the part is built without it");
-            tipBody += (tipBody.empty() ? "" : "\n") + std::string(f.type == FeatureType::Remove ? "Right-click for a menu (switch off, delete...)" : "Double-click to edit, right-click for a menu (edit, switch off, delete...)");
-            setTip(1000 + f.id, r, f.name.c_str(), tipBody.c_str(), (int)i >= marker ? "Not built now: it comes after the timeline marker. Drag the marker past it."
-                                                                    : (int)i >= built ? "Not shown while you edit an earlier step. It comes back when you press OK." : "");
-        }
-        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
-            m_mouseUsed = true;
-            if (m_mode == Mode::EditFeature) finishFeature(true);
-            if (m_mode == Mode::Sketch) finishSketch();
-            if (m_mode != Mode::Model) enterModel();
-            m_selectedFeature = f.id;
-            m_selBodies.clear();
-            openContextMenu();
-            return;
-        }
-        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
-            m_mouseUsed = true;
-            double now = GetTime();
-            bool dbl = (now - m_lastClickTime < 0.4 && m_lastClickFeature == f.id);
-            m_lastClickTime = now;
-            m_lastClickFeature = f.id;
-            if (dbl) { editFeature(f.id); return; }
-            if (m_mode == Mode::EditFeature) finishFeature(true);
-            if (m_mode == Mode::Sketch) finishSketch();
-            if (m_mode != Mode::Model) enterModel();
-            m_selectedFeature = f.id;
-            m_dragStep = f.id;
-            m_dragStepX = m.x;
-            m_dragStepOn = false;
-            m_dragStepTo = -1;
-            return;
-        }
-        x += 31;
-    }
-    if (m_dragStep >= 0) dragStep(x0, y, m);
-    if (m_doc.features.empty()) text("Your features will line up here.", x, y + 13, 13, col::faint);
-    else {
-        // End-of-history marker: drag it left to roll the timeline back
-        float mx = marker >= n ? x + 3 : x0 + marker * 31 + 3;
-        Rectangle grab = {mx - 6, y + 2, 15, (float)kStripH - 4};
-        bool hover = CheckCollisionPointRec(m, grab);
-        Color mc = m_dragMarker || hover ? col::accent : (marker < n ? col::accent : col::subtle);
-        DrawRectangle((int)mx, (int)y + 6, 3, kStripH - 12, mc);
-        DrawTriangle({mx - 4, y + 4}, {mx + 1.5f, y + 10}, {mx + 7, y + 4}, mc);
-        if (hover) setTip(950, grab, "Timeline marker", "Drag left to roll back: the part is shown as it was at that point,\nand new features go in there. Drag to the end to see everything.");
-        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; m_dragMarker = true; }
-    }
-}
-
-// A step in the timeline is dragged to another place: a line shows where it goes in.
-void App::dragStep(float x0, float y, Vector2 m) {
-    const int at = m_doc.indexOf(m_dragStep), n = (int)m_doc.features.size();
-    if (at < 0 || IsKeyPressed(KEY_ESCAPE)) { m_dragStep = -1; return; }
-    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-        if (std::fabs(m.x - m_dragStepX) > 8) m_dragStepOn = true;
-        if (!m_dragStepOn) return;
-        const int gap = std::clamp((int)std::lround((m.x - x0) / 31.0f), 0, n);  // between which two
-        const int to = gap > at ? gap - 1 : gap;
-        if (to != m_dragStepTo) {
-            m_dragStepTo = to;
-            Document probe = m_doc;
-            m_dragStepWhy = m_rollback >= 0 ? "Drag the timeline marker back to the end first" : moveStep(probe, m_dragStep, to);
-        }
-        if (to == at) return;
-        const Color c = m_dragStepWhy.empty() ? col::accent : col::error;
-        const float x = x0 + gap * 31 - 1;
-        DrawRectangle((int)x, (int)y + 2, 3, 32, c);
-        const std::string t = m_dragStepWhy.empty() ? "Move " + m_doc.features[at].name + " here" : m_dragStepWhy;
-        const float w = textWidth(t, 13) + 16, bx = std::clamp(m.x - w / 2, 4.0f, std::max(4.0f, ui::screenW() - w - 4));
-        DrawRectangleRec({bx, y - 30, w, 24}, col::tooltip);
-        text(t, bx + 8, y - 25, 13, m_dragStepWhy.empty() ? col::tooltipText : col::tooltipWarn);
-        return;
-    }
-    const int id = m_dragStep, to = m_dragStepTo;
-    const bool on = m_dragStepOn;
-    m_dragStep = -1;
-    m_dragStepOn = false;
-    if (on && to >= 0 && to != at) moveFeatureTo(id, to);
+    return Icon::Body;
 }
 
 // ---------------------------------------------------------------------------
@@ -3948,11 +3844,12 @@ void App::drawProperties() {
     const int typing = m_focusField;
     drawPropertiesBody(x);
     if (m_panelClipped) { m_dialogNeeds = m_panelY + m_dialogScroll - y; endPanelScroll(); }
-    if (m_mode == Mode::EditFeature && typing >= 0 && IsKeyPressed(KEY_TAB))  // the next number of the dialog (Shift: the one before)
+    if (m_mode == Mode::EditFeature && typing >= 0 && IsKeyPressed(KEY_TAB) && m_help.took != m_frame)  // the next number of the dialog (Shift: the one before)
         for (size_t k = 0, n = m_numbersShown.size(); k < n; k++)
-            if (m_numbersShown[k].first == typing) {
-                const auto& [id, value] = m_numbersShown[(k + (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) ? n - 1 : 1)) % n];
-                focusNumber(id, *value);
+            if (m_numbersShown[k].id == typing) {
+                const auto& [id, value, count] = m_numbersShown[(k + (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) ? n - 1 : 1)) % n];
+                if (value) focusNumber(id, *value);
+                else m_focusField = id, m_fieldBuf = count, m_fieldFresh = true, m_focusFrame = m_frame;
                 if (toolOpen() == ToolKind::Move) m_toolActive = id;
                 break;
             }
@@ -4121,8 +4018,7 @@ void App::drawPropertiesBody(float x) {
                 rebuild();
             }
             if (f->type == FeatureType::Pattern) {
-                float cnt = (float)f->count;
-                if (panelNumber(1, "Count", cnt)) { f->count = std::max(1, (int)std::lround(cnt)); rebuild(); }
+                panelCount(1, "Count", *f, "count", f->count, 1000);
                 int kind = f->alongPath ? 2 : f->circular ? 1 : 0;
                 if (panelChoice("Type", {"Line", "Circle", "Path"}, kind)) {
                     f->circular = kind == 1;
@@ -4189,10 +4085,8 @@ void App::drawPropertiesBody(float x) {
                     if (!f->circular && panelButton("Flip direction")) { turnRound(f->spacing, "spacing"); m_dirty = true; rebuild(); }
                     if (!f->circular) {
                         // a second direction makes a grid
-                        float rows = (float)f->count2;
-                        if (panelNumber(103, "Rows", rows)) {
-                            const bool first = f->count2 < 2;
-                            f->count2 = std::max(1, std::min(200, (int)std::lround(rows)));
+                        const bool first = f->count2 < 2;
+                        if (panelCount(103, "Rows", *f, "count2", f->count2, 200)) {
                             if (first && f->count2 > 1 && f->conId2 < 0) {  // the rows lie in the face it is drawn on too, not straight into it
                                 const Feature* src = m_doc.find(f->sourceId);
                                 const Feature* sk = src ? m_doc.find(src->sketchId) : nullptr;
@@ -4982,208 +4876,10 @@ void App::drawPropertiesBody(float x) {
         if (panelButton("Finish sketch")) { finishSketch(); return; }
         break;
     }
-    case Mode::Parameters: {
-        beginPanel(x, kToolbarH, kPanelW, "Parameters");
-        panelText("Type a name in any number box, like width / 2. When you change a parameter, everything using it follows.", kSubtle);
-        int remove = -1;
-        for (size_t i = 0; i < m_doc.params.size(); i++) {
-            Param& p = m_doc.params[i];
-            float nameW = 92, exprW = m_panelW - nameW - 46;
-            std::string name = p.name, expr = p.expr;
-            bool ch = textField(200 + (int)i, {m_panelX, m_panelY, nameW, 24}, name);
-            uiDrawText("=", (int)(m_panelX + nameW + 6), (int)m_panelY + 3, 18, kSubtle);
-            ch |= textField(300 + (int)i, {m_panelX + nameW + 20, m_panelY, exprW, 24}, expr);
-            Rectangle del = {m_panelX + m_panelW - 20, m_panelY + 2, 20, 20};
-            bool hv = CheckCollisionPointRec(GetMousePosition(), del);
-            icon(Icon::Delete, del, hv ? col::error : col::subtle);
-            if (hv) setTip(400 + (int)i, del, "Delete parameter", nullptr);
-            if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { remove = (int)i; m_mouseUsed = true; }
-            m_panelY += 28;
-            if (ch) {
-                if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
-                // Renaming: formulas that used the old name keep working with the new one.
-                if (name != m_doc.params[i].name && isValidName(m_doc.params[i].name) && isValidName(name))
-                    renameParameter(m_doc.params[i].name, name);
-                m_doc.params[i].name = name;
-                m_doc.params[i].expr = expr;
-                m_dirty = true;
-                rebuild();
-            }
-            const Param& q = m_doc.params[i];
-            // A plain number gets a slider: drag it and watch the part change.
-            char* endp = nullptr;
-            double num = q.expr.empty() ? 0 : std::strtod(q.expr.c_str(), &endp);
-            bool plain = !q.expr.empty() && endp && *endp == 0 && q.error.empty();
-            if (!plain) {
-                std::string info = q.error.empty() ? "  = " + fmt((float)q.value) : "  " + q.error;
-                panelText(info.c_str(), q.error.empty() ? kSubtle : kError);
-                if (m_sliderParam == (int)i) m_sliderParam = -1;
-                continue;
-            }
-            bool dragging = m_sliderParam == (int)i;
-            float lo = dragging ? m_sliderLo : (num >= 0 ? 0.0f : (float)(2 * num));
-            float hi = dragging ? m_sliderHi : (num > 0 ? (float)(2 * num) : num < 0 ? 0.0f : 10.0f);
-            Rectangle bar = {m_panelX + 8, m_panelY + 6, m_panelW - 70, 4};
-            DrawRectangleRec(bar, col::border);
-            float t = hi > lo ? std::clamp((float)((num - lo) / (hi - lo)), 0.0f, 1.0f) : 0.5f;
-            DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * t), (int)bar.height, kAccent);
-            Rectangle knob = {bar.x + bar.width * t - 5, m_panelY, 10, 16};
-            DrawRectangleRec(knob, dragging ? kAccent : col::text);
-            DrawRectangleLinesEx(knob, 1.0f, col::border);
-            std::string range = fmt(lo) + " - " + fmt(hi);
-            uiDrawText(range.c_str(), (int)(bar.x + bar.width + 10), (int)m_panelY, 13, kSubtle);
-            Rectangle hit = {bar.x - 6, m_panelY - 2, bar.width + 12, 20};
-            Vector2 mp = GetMousePosition();
-            if (!dragging && CheckCollisionPointRec(mp, hit) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
-                m_sliderParam = (int)i;
-                m_sliderLo = lo;
-                m_sliderHi = hi;
-                beginChange();
-                dragging = true;
-            }
-            if (dragging) {
-                m_mouseUsed = true;
-                if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-                    float u = std::clamp((mp.x - bar.x) / bar.width, 0.0f, 1.0f);
-                    double v = lo + u * (hi - lo);
-                    // round to a tidy step: 1, 2 or 5 times a power of ten, about 1/100 of the range
-                    double raw = std::max(1e-6, (double)(hi - lo) / 100.0), p10 = std::pow(10.0, std::floor(std::log10(raw)));
-                    double step = raw / p10 < 2 ? p10 : raw / p10 < 5 ? 2 * p10 : 5 * p10;
-                    v = std::round(v / step) * step;
-                    if (std::fabs(v - num) > step * 0.01) {
-                        m_doc.params[i].expr = fmt((float)v);
-                        m_dirty = true;
-                        rebuild();
-                    }
-                } else {
-                    m_sliderParam = -1;
-                }
-            }
-            m_panelY += 22;
-        }
-        if (remove >= 0) {
-            beginChange();
-            m_doc.params.erase(m_doc.params.begin() + remove);
-            m_focusField = -1;
-            rebuild();
-        }
-        if (panelButton("Add parameter")) {
-            beginChange();
-            Param p;
-            int n = (int)m_doc.params.size() + 1;
-            auto taken = [&](const std::string& nm) {
-                for (const Param& o : m_doc.params) if (o.name == nm) return true;
-                return false;
-            };
-            while (taken("p" + std::to_string(n))) n++;
-            p.name = "p" + std::to_string(n);
-            p.expr = "10";
-            m_doc.params.push_back(p);
-            rebuild();
-            m_focusField = 200 + (int)m_doc.params.size() - 1;
-            m_fieldBuf = p.name;
-            m_fieldFresh = true;
-            m_focusFrame = m_frame;
-            m_fieldUndoTaken = true;
-        }
-        if (!m_paramError.empty()) panelText(("Problem: " + m_paramError).c_str(), kError);
-        // Variants: the design table. Each row is a named set of these values (S / M / L...).
-        m_panelY += 6;
-        DrawLine((int)m_panelX, (int)m_panelY, (int)(m_panelX + m_panelW), (int)m_panelY, col::border);
-        m_panelY += 6;
-        panelText("VARIANTS (design table)", kText);
-        int cur = currentVariant(m_doc);
-        int dropVar = -1;
-        for (size_t i = 0; i < m_doc.variants.size(); i++) {
-            Variant& v = m_doc.variants[i];
-            bool on = cur == (int)i;
-            Rectangle mark = {m_panelX, m_panelY + 2, 4, 20};
-            if (on) DrawRectangleRec(mark, kAccent);
-            std::string name = v.name;
-            float useW = 46, nameW = m_panelW - useW - 40;
-            if (textField(1200 + (int)i, {m_panelX + 8, m_panelY, nameW, 24}, name) && name != v.name) {
-                if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
-                v.name = name;
-                m_dirty = true;
-            }
-            std::string sum;  // what it sets, for the tip
-            for (const Param& p : m_doc.params) {
-                auto it = v.values.find(p.name);
-                if (it != v.values.end()) sum += (sum.empty() ? "" : "\n") + p.name + " = " + it->second;
-            }
-            Rectangle useR = {m_panelX + 12 + nameW, m_panelY, useW, 24};
-            if (button(useR, on ? "On" : "Use", on)) switchVariant((int)i);
-            if (CheckCollisionPointRec(GetMousePosition(), useR)) setTip(1400 + (int)i, useR, ("Variant " + v.name).c_str(), sum.c_str());
-            Rectangle del = {m_panelX + m_panelW - 20, m_panelY + 2, 20, 20};
-            bool hv = CheckCollisionPointRec(GetMousePosition(), del);
-            icon(Icon::Delete, del, hv ? col::error : col::subtle);
-            if (hv) setTip(1300 + (int)i, del, "Delete variant", nullptr);
-            if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { dropVar = (int)i; m_mouseUsed = true; }
-            m_panelY += 28;
-        }
-        if (dropVar >= 0) {
-            beginChange();
-            m_doc.variants.erase(m_doc.variants.begin() + dropVar);
-            if (m_lastVariant >= dropVar) m_lastVariant--;
-            m_focusField = -1;
-            m_dirty = true;
-        }
-        if (m_doc.variants.empty())
-            panelText("Save the values above as a variant, change them, save again: then switch between sizes with one click and export them all.", kSubtle);
-        if (!m_doc.params.empty() && panelButton("Save values as new variant")) {
-            beginChange();
-            static const char* sizes[] = {"S", "M", "L", "XL"};
-            size_t n = m_doc.variants.size();
-            std::string nm = n < 4 ? sizes[n] : "Variant " + std::to_string(n + 1);
-            m_doc.variants.push_back(captureVariant(m_doc, nm));
-            m_lastVariant = (int)n;
-            m_dirty = true;
-            message("Saved the parameters as variant " + nm + " (click its name to rename it)");
-        }
-        if (cur < 0 && m_lastVariant >= 0 && m_lastVariant < (int)m_doc.variants.size()) {
-            std::string up = "Update " + m_doc.variants[m_lastVariant].name + " with these values";
-            if (panelButton(up.c_str())) {
-                beginChange();
-                std::string nm = m_doc.variants[m_lastVariant].name;
-                m_doc.variants[m_lastVariant] = captureVariant(m_doc, nm);
-                m_dirty = true;
-            }
-        }
-        if (m_doc.variants.size() > 1 && panelButton("Export STL of every variant")) exportVariants();
-        if (panelButton("Done")) enterModel();
-        break;
-    }
+    case Mode::Parameters: break;  // (a window: AppParams.cpp)
     case Mode::Measure: {
         beginPanel(x, kToolbarH, kPanelW, "Measure");
-        panelText("Click two points for a distance, a third for the angle at the middle one. Corners and sketch points snap. Esc when done.", kSubtle);
-        if (m_measurePts.size() >= 2) {
-            Vector3 d = Vector3Subtract(m_measurePts[1], m_measurePts[0]);
-            std::string dist = "Distance: " + fmt(Vector3Length(d)) + " mm";
-            panelText(dist.c_str(), kText);
-            std::string dx = "X: " + fmt(std::fabs(d.x)) + "   Y: " + fmt(std::fabs(d.z)) + "   Z: " + fmt(std::fabs(d.y));
-            panelText(dx.c_str(), kSubtle);
-            if (m_measurePts.size() == 3) {
-                Vector3 a = Vector3Subtract(m_measurePts[0], m_measurePts[1]);
-                Vector3 b = Vector3Subtract(m_measurePts[2], m_measurePts[1]);
-                float la = Vector3Length(a), lb = Vector3Length(b);
-                float ang = (la > 1e-6f && lb > 1e-6f) ? std::acos(std::clamp(Vector3DotProduct(a, b) / (la * lb), -1.0f, 1.0f)) * RAD2DEG : 0;
-                std::string t = "Angle at point 2: " + fmt(ang) + " deg";
-                panelText(t.c_str(), kText);
-                std::string d2 = "Second leg: " + fmt(lb) + " mm";
-                panelText(d2.c_str(), kSubtle);
-            } else {
-                panelText("Click a third point to get an angle.", kSubtle);
-            }
-        } else if (m_measurePts.size() == 1) {
-            panelText("Now click the second point.", kText);
-        }
-        if (m_measureFace >= 0) {
-            std::string a = "Face under cursor: " + fmt(m_measureFaceArea) + " mm2";
-            panelText(a.c_str(), kText);
-            std::string pr = "Edge length around it: " + fmt(m_measureFacePerim) + " mm";
-            panelText(pr.c_str(), kSubtle);
-        }
-        if (panelButton("Done")) enterModel();
+        measurePanel();
         break;
     }
     case Mode::Model: {
@@ -5345,8 +5041,8 @@ void App::drawStatus() {
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
         break;
-    case Mode::Measure:     hint = "Click points: 2 for distance, 3 for angle. Hover a face for its area. Esc: done."; break;
-    case Mode::Parameters:  hint = "Name = value or formula. Use the names in any number box. Esc: done."; break;
+    case Mode::Measure:     hint = "Click a face, edge or corner, then another one. Three corners give an angle. Esc: done."; break;
+    case Mode::Parameters:  hint = "Type a number or a formula. The names work in every number box. Tab: next box. Esc: done."; break;
     case Mode::Sketch:
         switch (m_tool) {
         case SketchTool::Select:
@@ -5598,6 +5294,10 @@ void App::draw() {
         }
         m_mouseUsed = true;
         m_menuClickTaken = true;
+    }
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && m_help.frame == m_frame - 1 && m_focusField == m_help.field && CheckCollisionPointRec(GetMousePosition(), m_help.box)) {
+        takeHelp((int)((GetMousePosition().y - m_help.box.y - 3) / 22));
+        m_mouseUsed = m_menuClickTaken = m_formulaPick = true;
     }
     if (!m_turntablePending.empty() && m_frame >= 3) {
         std::string path = m_turntablePending;
@@ -6043,21 +5743,7 @@ void App::draw() {
         const std::string name = editingConstruct() ? m_conHover.name : on ? on->name : "";
         if (!name.empty()) uiDrawText(name.c_str(), (int)GetMousePosition().x + 16, (int)GetMousePosition().y + 12, 18, kText);
     }
-    if (m_mode == Mode::Measure && m_measurePts.size() >= 2) {
-        Vector3 mid = Vector3Scale(Vector3Add(m_measurePts[0], m_measurePts[1]), 0.5f);
-        drawLabel(mid, fmt(Vector3Distance(m_measurePts[0], m_measurePts[1])) + " mm");
-        if (m_measurePts.size() == 3) {
-            Vector3 a = Vector3Subtract(m_measurePts[0], m_measurePts[1]);
-            Vector3 b = Vector3Subtract(m_measurePts[2], m_measurePts[1]);
-            float la = Vector3Length(a), lb = Vector3Length(b);
-            if (la > 1e-6f && lb > 1e-6f) {
-                float ang = std::acos(std::clamp(Vector3DotProduct(a, b) / (la * lb), -1.0f, 1.0f)) * RAD2DEG;
-                Vector3 mid2 = Vector3Scale(Vector3Add(m_measurePts[1], m_measurePts[2]), 0.5f);
-                drawLabel(mid2, fmt(lb) + " mm");
-                drawLabel(m_measurePts[1], fmt(ang) + " deg");
-            }
-        }
-    }
+    if (m_mode == Mode::Measure) drawMeasureLabels();
     if (m_mode == Mode::EditFeature) {
         if (const Feature* f = m_doc.find(m_featureId))
             if (const Feature* sk = m_doc.find(f->sketchId)) {
@@ -6109,9 +5795,11 @@ void App::draw() {
     drawTimeline();
     drawTimelineStrip();
     if (underDrop) ui::hideMouse(true);  // what lies under the open list doesn't see the mouse
+    drawParameters();
     drawProperties();
     if (underDrop) ui::hideMouse(false);
     drawStatus();
+    drawFormulaHelp();
     drawBoxSelect();
     drawExportDialog();
     drawKeysPanel();

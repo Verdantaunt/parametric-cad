@@ -2,6 +2,7 @@
 // the sketch, the list in the panel, and dragging that follows them. The maths is in SketchSolver.cpp.
 
 #include "App.h"
+#include "Parameters.h"
 #include "raymath.h"
 
 #include <algorithm>
@@ -555,6 +556,7 @@ void App::deleteRule(int index) {
         sk = currentSketch();
         sk->rules.erase(sk->rules.begin() + index);
     }
+    dropGoneNumbers(m_undo.back(), m_doc);
     m_selRule = m_hoverRule = m_labelDrag = m_editRule = -1;
     m_focusField = -1;
     m_dirty = true;
@@ -1022,14 +1024,7 @@ void App::rulePanel(Feature* sk) {
                 if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; sk = currentSketch(); }
                 SketchRule& rr = sk->rules[i];
                 rr.value = std::max(0.0f, tmp);
-                if (m_hasPendingExpr) {
-                    std::string key;
-                    if (auto* slot = exprSlot(m_doc, &rr.value, key)) {
-                        if (m_pendingExpr.empty()) slot->erase(key);
-                        else (*slot)[key] = m_pendingExpr;
-                    }
-                    m_hasPendingExpr = false;
-                }
+                keepTyped(&rr.value);
                 m_dirty = true;
                 rebuild();
                 if (!m_paramError.empty()) message(m_paramError);
