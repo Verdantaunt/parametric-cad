@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -74,6 +75,8 @@ struct App::RenderGpu {
     std::vector<RenderLook> looks;
     std::vector<int>        triLook;       // by triangle of m_build
     std::vector<int>        triFace;       // which face each of them is on (only when faces have materials or are picked)
+    int                     triFaceBuild = -1;   // m_buildCount it is from
+    std::vector<int>        lookFace;      // the face each of the scene's faces is now, -1 = gone
     std::vector<Model>      split;         // bodies whose faces differ, cut up by material
     uint64_t                splitStamp = 0;
     std::map<std::pair<int, int>, int> splitAt;  // body, look -> index into split
@@ -100,7 +103,9 @@ struct App::RenderGpu {
     Texture2D traced{};
     // a render that is saved
     pt::Job   big;
-    bool      bigOpen = false, bigSaved = false;
+    bool      bigOpen = false, bigSaved = false;  // the window is open; the picture is in the gallery
+    bool      bigFresh = false;           // it has to be written (again)
+    float     bigExposure = 1;            // of the surroundings it was made in
     int       bigW = 0, bigH = 0;
     std::string bigName;
     Texture2D bigTex{};

@@ -348,6 +348,7 @@ Vector2 r2(int k, float shift) {
 
 uint64_t mixHash(uint64_t h, const void* p, size_t n) {
     const unsigned char* b = (const unsigned char*)p;
+    for (; n >= 8; n -= 8, b += 8) { uint64_t v; std::memcpy(&v, b, 8); h ^= v; h *= 1099511628211ull; h ^= h >> 32; }
     for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
     return h;
 }
@@ -712,7 +713,16 @@ void App::renderAround() {
 // Which face each triangle of the part is on. (m_edgeBuild has the numbers; it is made again after a change.)
 bool App::renderFacesReady() {
     if (m_build.empty || !makeFaces() || m_edgeBuild.tris.size() != m_build.tris.size()) return false;
-    m_rgpu->triFace = m_edgeBuild.triFace;
+    RenderGpu& g = *m_rgpu;
+    if (g.triFaceBuild != m_buildCount) {
+        g.triFaceBuild = m_buildCount;
+        g.triFace = m_edgeBuild.triFace;
+        g.lookFace.assign(m_doc.render.faces.size(), -1);
+        for (size_t k = 0; k < g.lookFace.size() && k < m_build.lookFaces.size(); k++) {
+            const BuildResult::LookFace& at = m_build.lookFaces[k];
+            if (at.found) g.lookFace[k] = renderFaceAt(m_doc.render.faces[k].body, at.on, at.normal);
+        }
+    }
     return true;
 }
 
@@ -782,12 +792,10 @@ void App::fillRenderItems() {
         std::fill(g.triLook.begin() + m_build.bodyTris[i].first, g.triLook.begin() + m_build.bodyTris[i].second, look);
     }
     std::set<int> mixed;  // bodies with more than one look
-    if (!s.faces.empty() && m_build.lookFaces.size() >= s.faces.size() && renderFacesReady()) {
+    if (!s.faces.empty() && renderFacesReady() && g.lookFace.size() == s.faces.size()) {
         std::map<int, int> lookOf;  // by face number
         for (size_t k = 0; k < s.faces.size(); k++) {
-            const BuildResult::LookFace& at = m_build.lookFaces[k];
-            if (!at.found) continue;
-            const int face = renderFaceAt(s.faces[k].body, at.on, at.normal);
+            const int face = g.lookFace[k];
             if (face < 0) continue;
             lookOf[face] = lookFor(s.faces[k].material, s.faces[k].tweak, s.faces[k].body);
             mixed.insert(s.faces[k].body);
@@ -1200,6 +1208,7 @@ void App::startRender() {
     if (g.items.empty()) { message("Every body is hidden"); return; }
     rnd::sizeOf(m_doc.render.size, GetScreenWidth(), GetScreenHeight(), g.bigW, g.bigH, m_doc.render.ownW, m_doc.render.ownH);
     g.bigTone = toneOf(m_doc.render, *g.around);
+    g.bigExposure = g.around->exposure;
     g.big.start(traceScene(m_orbit.camera()), g.bigW, g.bigH, m_scriptRenderSamples > 0 ? m_scriptRenderSamples : rnd::samplesFor(m_doc.render.quality),
                 rnd::cleanFor(m_doc.render.quality), g.bigTone, 0.5);
     char when[32];
@@ -1211,8 +1220,9 @@ void App::startRender() {
     freeTexture(g.bigTex);
     g.bigPx.clear();
     g.bigOpen = true;
-    g.bigSaved = false;
+    g.bigSaved = g.bigFresh = false;
     g.shown = -1;
+    m_renderPlace = RenderPlace::None;
 }
 
 void App::stopRender() {
@@ -1227,18 +1237,33 @@ void App::stopRender() {
 void App::watchRender() {
     RenderGpu& g = *m_rgpu;
     if (!g.big.active()) return;
+    if (g.bigOpen && g.shown < 0) {  // brightness and colours can still be changed, without tracing it again
+        const RenderScene& s = m_doc.render;
+        const pt::Tone t = {g.bigExposure * s.brightness, s.contrast, s.warmth, s.saturation}, &o = g.bigTone;
+        if (t.exposure != o.exposure || t.contrast != o.contrast || t.warmth != o.warmth || t.saturation != o.saturation) { g.bigTone = t; g.big.setTone(t); }
+    }
     std::vector<Color> px;
-    if (!g.big.take(px)) return;
-    showPixels(g.bigTex, px, g.bigW, g.bigH);
-    g.bigPx.swap(px);
-    if (!g.big.done()) return;
-    // into the gallery (again, when its tone was changed afterwards)
+    if (g.big.take(px)) {
+        showPixels(g.bigTex, px, g.bigW, g.bigH);
+        g.bigPx.swap(px);
+        g.bigFresh = true;
+    }
+    if (g.bigFresh && g.big.done() && !IsMouseButtonDown(MOUSE_BUTTON_LEFT)) keepRender();
+}
+
+// Into the gallery (again, when its colours were changed afterwards)
+void App::keepRender() {
+    RenderGpu& g = *m_rgpu;
+    g.bigFresh = false;
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::u8path(shotsFolder()), ec);
     readShots();
     const std::string path = shotsFolder() + "/" + g.bigName + ".png";
     if (!writePicture(path, g.bigPx, g.bigW, g.bigH)) { message("Could not keep the render in " + shotsFolder()); return; }
-    if (g.bigSaved && !g.shots.empty() && g.shots[0].path == path) { freeTexture(g.shots[0].small); g.shots[0].small = loadPicture(path, 256); return; }
+    if (g.bigSaved) {
+        for (RenderShot& s : g.shots) if (s.path == path) { freeTexture(s.small); s.small = loadPicture(path, 256); }
+        return;
+    }
     RenderShot s;
     s.path = path;
     s.name = g.bigName;
@@ -1289,6 +1314,18 @@ void App::openShot(int i) {
     g.bigOpen = true;
 }
 
+// The window with pictures: the render of now, or the last one
+void App::openGallery() {
+    ensureRenderGpu();
+    RenderGpu& g = *m_rgpu;
+    readShots();
+    if (g.bigOpen) { g.bigOpen = false; return; }
+    m_shotShift = 0;
+    if (g.big.active() && g.bigTex.id) { g.shown = -1; g.bigOpen = true; }
+    else if (!g.shots.empty()) openShot(0);
+    else message("No renders yet. Press R to make one");
+}
+
 void App::saveShotAs() {
     RenderGpu& g = *m_rgpu;
     std::string from, name;
@@ -1308,7 +1345,7 @@ void App::deleteShot(int i) {
     std::error_code ec;
     std::filesystem::remove(std::filesystem::u8path(g.shots[i].path), ec);
     if (ec) { message("Could not delete that picture"); return; }
-    if (g.shots[i].name == g.bigName) { g.big.stop(); g.bigSaved = false; }
+    if (g.shots[i].name == g.bigName) { g.big.stop(); g.bigSaved = g.bigFresh = false; freeTexture(g.bigTex); }
     freeTexture(g.shots[i].small);
     g.shots.erase(g.shots.begin() + i);
     g.shown = -1;
@@ -1545,17 +1582,16 @@ void App::renderKeys() {
     if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) setStandardView(2);
     if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) setStandardView(3);
     if (IsKeyPressed(KEY_DELETE) && m_renderTab == 1 && m_decal >= 0) removeDecal(m_decal);
-    if (IsKeyPressed(KEY_A)) m_renderTab = 0;
+    if (IsKeyPressed(KEY_A)) showRenderTab(0);
     if (IsKeyPressed(KEY_R)) startRender();
 }
 
 // The material of a face or body, as it is saved. nullptr when a face has none of its own.
 RenderFace* App::renderFaceOf(const RenderPick& p) {
-    for (size_t k = 0; k < m_doc.render.faces.size() && k < m_build.lookFaces.size(); k++) {
-        RenderFace& f = m_doc.render.faces[k];
-        const BuildResult::LookFace& at = m_build.lookFaces[k];
-        if (f.body == p.body && at.found && renderFaceAt(f.body, at.on, at.normal) == p.face) return &f;
-    }
+    if (!renderFacesReady()) return nullptr;
+    const std::vector<int>& now = m_rgpu->lookFace;
+    for (size_t k = 0; k < m_doc.render.faces.size() && k < now.size(); k++)
+        if (m_doc.render.faces[k].body == p.body && now[k] == p.face) return &m_doc.render.faces[k];
     return nullptr;
 }
 
@@ -1572,7 +1608,7 @@ void App::applyMaterial(int m) {
         message(std::string(rnd::material(m).name) + " on " + (m_renderFaces.size() == 1 ? "the face" : std::to_string(m_renderFaces.size()) + " faces"));
         return;
     }
-    if (m_renderPickFaces) { message("Pick a face first, or switch to Bodies"); return; }
+    if (m_renderPickFaces) { message("Pick a face first, or set Apply to back to Bodies"); return; }
     std::vector<int> bodies(m_selBodies.begin(), m_selBodies.end());
     if (bodies.empty()) bodies = m_build.bodyIds;
     applyMaterialTo(m, {}, bodies);
@@ -1587,19 +1623,29 @@ void App::applyMaterialTo(int m, const std::vector<RenderPick>& faces, const std
         else m_doc.render.materials[b] = m;
         m_doc.render.tweaks.erase(b);
     }
-    bool fresh = false;
-    if (!faces.empty()) renderFacesReady();
+    ownRenderFaces(faces);
+    for (const RenderPick& p : faces)
+        if (RenderFace* f = renderFaceOf(p)) { f->material = m; f->tweak = {}; }
+    m_dirty = true;
+}
+
+// Faces get a material of their own: at first the one their body has. True when that is new for one of them.
+bool App::ownRenderFaces(const std::vector<RenderPick>& faces) {
+    std::vector<RenderFace> fresh;
+    RenderScene& s = m_doc.render;
     for (const RenderPick& p : faces) {
-        if (RenderFace* f = fresh ? nullptr : renderFaceOf(p)) { f->material = m; f->tweak = {}; continue; }
+        if (renderFaceOf(p)) continue;
         RenderFace f;
         f.face = p.ref;
         f.body = p.body;
-        f.material = m;
-        m_doc.render.faces.push_back(f);
-        fresh = true;
+        if (auto m = s.materials.find(p.body); m != s.materials.end()) f.material = m->second;
+        if (auto t = s.tweaks.find(p.body); t != s.tweaks.end()) f.tweak = t->second;
+        fresh.push_back(f);
     }
-    if (fresh) renderFacesChanged();
-    m_dirty = true;
+    if (fresh.empty()) return false;
+    s.faces.insert(s.faces.end(), fresh.begin(), fresh.end());
+    renderFacesChanged();
+    return true;
 }
 
 // A ball dragged out of the library and let go over the part
@@ -1628,7 +1674,7 @@ void App::addDecal(const std::string& given) {
     m_decalNew.ext = ext;
     m_decalNew.data = toBase64(bytes);
     m_renderPlace = RenderPlace::Decal;
-    m_renderTab = 1;
+    showRenderTab(1);
 }
 
 void App::placeDecal(const RenderPick& p) {
@@ -1741,6 +1787,7 @@ void App::drawRenderWorkspace() {
         m_renderBuilt = m_buildCount;
         m_renderFaces.clear();
         m_decalDrag = false;
+        if (m_rgpu->shown >= 0 || !m_rgpu->big.active() || m_rgpu->big.done()) m_rgpu->bigOpen = false;
     }
     if (m_decal >= (int)m_doc.render.decals.size()) m_decal = -1;
     makeMaterialPreviews();

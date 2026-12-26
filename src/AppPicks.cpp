@@ -38,6 +38,11 @@ static float circleRadius(const std::vector<EdgeRef>& pieces) {
 bool App::facesReady() {
     if (m_mode != Mode::Model || m_build.empty || m_drawingWs || m_renderWs || m_stressOpen) return false;
     if (m_motionPlaying || m_studyOpen || m_explodeOn || m_partDrag.live) return false;
+    return makeFaces();
+}
+
+// m_edgeBuild: the part with a number for every face. Made again only when the part has changed.
+bool App::makeFaces() {
     if (m_pickBuilt != m_buildCount || m_pickMesh != m_edgeBuild.tris.data()) {
         const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
         m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, m_buildMemory.get());

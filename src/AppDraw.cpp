@@ -2487,7 +2487,7 @@ void App::drawToolbar() {
         RenderScene& rs = m_doc.render;
         float g = groupStart();
         // the buttons have no text, so what is chosen now stands first in the tooltip
-        std::string lightTip = std::string("Light: ") + rnd::kEnvNames[rs.env] + "\nStudio, outdoor, dark studio or white. It lights the part\nand shows in its reflections. Click for the next one.";
+        std::string lightTip = std::string("Light: ") + rnd::kEnvNames[std::clamp(rs.env, 0, rnd::kEnvCount)] + "\nThe surroundings: they light the part and show in its\nreflections. Click for the next one, all are in the panel.";
         std::string reflTip = std::string("Floor reflection: ") + (rs.reflect == 2 ? "mirror" : rs.reflect == 1 ? "soft" : "off") + "\nOff, soft or mirror. Click for the next one.";
         if (tool(200, Icon::Bulb, "Light", lightTip.c_str(), false)) { beginChange(); rs.env = (rs.env + 1) % rnd::kEnvCount; m_dirty = true; }
         if (tool(201, Icon::Plane, "Floor", "Floor\nA floor under the part that catches its shadow. On / off.", rs.floor)) { beginChange(); rs.floor = !rs.floor; m_dirty = true; }
@@ -2499,10 +2499,19 @@ void App::drawToolbar() {
         if (listTool(205, Icon::MatChrome, "Chrome", false, part)) applyMaterial(rnd::findMaterial("Chrome"));
         if (listTool(206, Icon::MatWood, "Wood", false, part)) applyMaterial(rnd::findMaterial("Wood, oak"));
         if (listTool(207, Icon::MatGlass, "Glass", false, part)) applyMaterial(rnd::findMaterial("Glass"));
+        if (tool(9910, Icon::Decal, "Decal", "Decal\nA picture on a face: a logo, a label, a sticker.", m_renderPlace == RenderPlace::Decal, part)) later([this] { addDecal(); });
         groupEnd(g, "MATERIALS");
         g = groupStart();
-        if (tool(208, Icon::Refine, "Refine", "In-canvas render\nWhile nothing moves the view keeps getting smoother\n(soft shadows, clean edges). Off = fastest view.", m_renderRefine)) m_renderRefine = !m_renderRefine;
-        if (tool(209, Icon::Render, "Render PNG", "Render PNG  (R)\nA big picture, size and quality from the panel.", false, part)) exportRender();
+        if (tool(9911, Icon::Focus, "Focus", "Focus\nClick the point that should be sharp. What is nearer\nor further away gets blurred, like in a photo.", m_renderPlace == RenderPlace::Focus, part)) {
+            showRenderTab(3);
+            m_renderPlace = m_renderPlace == RenderPlace::Focus ? RenderPlace::None : RenderPlace::Focus;
+        }
+        groupEnd(g, "CAMERA");
+        g = groupStart();
+        if (tool(208, Icon::Refine, "Refine", "In-canvas render\nWhile nothing moves the view is ray traced: real\nreflections, glass and soft shadows. Off = fastest view.", m_renderRefine)) m_renderRefine = !m_renderRefine;
+        if (tool(209, Icon::Render, "Render", "Render  (R)\nA big picture, made while you work on. Size and\nquality are in the panel, under Picture.", false, part)) later([this] { startRender(); });
+        if (tool(9912, Icon::Gallery, "Gallery", "Gallery\nThe pictures you have rendered.", renderWindowOpen())) openGallery();
+        if (tool(9913, Icon::Capture, "Save the view", "Save the view\nThe view as it is now, as a PNG.", false, part)) later([this] { captureView(); });
         groupEnd(g, "RENDER");
         g = groupStart();
         if (tool(210, Icon::Finish, "Back to design", "Back to the DESIGN workspace\nMaterials and the scene are kept in the design.", false)) enterRender(false);

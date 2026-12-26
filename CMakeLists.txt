@@ -126,6 +126,7 @@ add_executable(ParametricCAD
     src/Render.cpp
     src/RenderTrace.cpp
     src/AppRender.cpp
+    src/AppRenderPanel.cpp
     src/AppSheet.cpp
     ${CMAKE_BINARY_DIR}/gen/font_ui.cpp
     ${CMAKE_BINARY_DIR}/gen/font_ui_bold.cpp
