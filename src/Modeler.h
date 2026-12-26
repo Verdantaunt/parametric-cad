@@ -3,6 +3,7 @@
 
 #include "Construct.h"
 #include "Document.h"
+#include "MeshImport.h"
 #include <array>
 #include "StepFile.h"
 #include <map>
@@ -77,6 +78,8 @@ void rememberPicks(Document& doc, const BuildResult& r);
 std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which = {});
 // The other way: a body from a STEP file as an Import feature (id, name and body are for the caller to fill in).
 Feature stepFeature(const step::Solid& s, const std::string& file);
+// The same for a part from a mesh file: repaired, its flat sides made straight, and in mm. False when it can't be closed.
+bool meshFeature(MeshBody part, const std::string& file, Feature& f);
 // The line of an edge on the plane of a hole that is measured from it: a point on it, and the way into the face.
 bool holeEdge(const EdgeRef& e, const SketchPlane& p, Vector2& on, Vector2& in);
 // How many separate edges the picked pieces make (a curved edge is many pieces but one edge).

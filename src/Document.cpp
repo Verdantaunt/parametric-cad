@@ -1230,7 +1230,7 @@ void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("turnX", f.turn.x); fn("turnY", f.turn.y); fn("turnZ", f.turn.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
     fn("sheetThickness", f.sheetThickness); fn("bendRadius", f.bendRadius); fn("kFactor", f.kFactor);
-    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale);
+    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale); fn("meshReduce", f.meshReduce);
 }
 
 void visitNumbers(Shape& s, const NumberVisitor& fn) {
@@ -1805,6 +1805,8 @@ std::string saveDocument(const Document& doc) {
                 if (!f.meshSurfaces.empty()) { jf["meshFaces"] = meshToText(f.meshFaces); jf["meshSurfaces"] = meshToText(f.meshSurfaces); }
                 jf["scale"] = f.scale;
                 jf["meshPlace"] = f.meshPlace;
+                if (f.meshReduce > 0) jf["meshReduce"] = f.meshReduce;
+                if (!f.meshFixed.empty()) jf["meshFixed"] = f.meshFixed;
                 if (!f.linkPath.empty()) { jf["linkPath"] = f.linkPath; jf["linkRel"] = f.linkRel; jf["linkStamp"] = f.linkStamp; }
                 if (f.move.x || f.move.y || f.move.z) jf["move"] = vec3(f.move);
                 if (f.moveAxis != 1) jf["moveAxis"] = f.moveAxis;
@@ -2388,6 +2390,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     f.linkRel = jf.value("linkRel", std::string());
                     f.linkStamp = jf.value("linkStamp", 0LL);
                     f.meshPlace = jf.value("meshPlace", true);
+                    f.meshReduce = jf.value("meshReduce", 0.0f);
+                    f.meshFixed = jf.value("meshFixed", std::string());
                     if (jf.contains("parts"))
                         for (const json& jp : jf.at("parts")) {
                             LinkPart p;

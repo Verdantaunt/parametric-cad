@@ -25,7 +25,7 @@ bool repairMesh(ImportedMesh& mesh, RepairReport& report);
 std::vector<ImportedMesh> loosePieces(const ImportedMesh& mesh);
 
 // Files round their numbers, so a flat side is often not quite flat. Puts the corners of flat sides back in one plane
-// (moves of some thousandths of a mm), and planes that are almost along an axis exactly along it. True: something moved.
-bool straightenMesh(ImportedMesh& mesh);
-// Fewer triangles. The surface moves at most about this far (mm); sharp edges and flat sides stay where they are.
+// (moves of some thousandths of a mm), and planes that are almost along an axis exactly along it. mm: what one unit of the mesh is. True: something moved.
+bool straightenMesh(ImportedMesh& mesh, double mm = 1);
+// Fewer triangles. The surface moves at most about this far; sharp edges and flat sides stay where they are.
 void reduceMesh(ImportedMesh& mesh, double far);

@@ -6,6 +6,7 @@
 // and the work is done at the start of the next frame (runLater).
 
 #include "App.h"
+#include "MeshImport.h"
 #include "Desktop.h"
 #include "Demos.h"
 #include "AppFiles.h"
@@ -403,6 +404,10 @@ void App::takeDroppedFiles() {
     const bool into = !m_home && !m_drawingWs && !m_renderWs;
     if (step::isStepName(files[0])) {  // onto the open design: into it. Onto the home screen: a new design each
         for (const std::string& f : files) if (step::isStepName(f)) { if (into) importFile(f); else openStep(f); }
+        return;
+    }
+    if (isMeshName(files[0]) && !(m_drawingWs && !m_home)) {
+        for (const std::string& f : files) if (isMeshName(f)) { if (into && !m_home) importFile(f); else openMesh(f); }
         return;
     }
     if (m_drawingWs && !m_home) {  // onto a drawing: a picture

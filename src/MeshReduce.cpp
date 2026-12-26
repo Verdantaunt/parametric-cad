@@ -71,10 +71,10 @@ struct Quadric {
 
 }  // namespace
 
-bool straightenMesh(ImportedMesh& mesh) {
+bool straightenMesh(ImportedMesh& mesh, double mm) {
     Work m(mesh);
     if (m.T.empty()) return false;
-    const double near = std::clamp(2e-5 * m.size, 1e-4, 4e-3);
+    const double near = std::clamp(2e-5 * m.size, 1e-4 / mm, 4e-3 / mm);
     const size_t count = m.T.size();
     const std::vector<std::array<int, 3>> beside = refs::besides(refs::edgeUses(mesh.tris, m.P.size()), count);
     std::vector<vec3> normal(count);
@@ -154,7 +154,7 @@ bool straightenMesh(ImportedMesh& mesh) {
             if (o > std::max(near / 2, 1.5 * off)) continue;
             n = axis;
             off = o;
-            const double round = std::round(there * 1000) / 1000;  // 7.99996 is 8
+            const double round = std::round(there * mm * 1000) / 1000 / mm;  // 7.99996 is 8
             d = std::fabs(round - there) < near / 4 ? round : there;
         }
         if (off > 2 * near) continue;

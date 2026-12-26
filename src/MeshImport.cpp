@@ -1,4 +1,5 @@
 #include "MeshImport.h"
+#include "ThreeMfImport.h"
 
 #include <cctype>
 #include <cstring>
@@ -151,6 +152,27 @@ bool readMeshFile(const std::string& path, ImportedMesh& out, std::string& error
     out = {};
     if (endsWith(path, ".obj")) return readObj(ss.str(), out, error);
     return readStl(ss.str(), out, error);
+}
+
+bool isMeshName(const std::string& path) { return endsWith(path, ".stl") || endsWith(path, ".obj") || endsWith(path, ".3mf"); }
+
+bool readMeshBodies(const std::string& path, std::vector<MeshBody>& out, std::string& note, std::string& error) {
+    out.clear();
+    note.clear();
+    if (!endsWith(path, ".3mf")) {
+        out.push_back({});
+        return readMeshFile(path, out[0].mesh, error);
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { error = "Could not open " + path; return false; }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    int helpers = 0;
+    if (!read3mf(ss.str(), out, helpers, error)) return false;
+    note = error;
+    error.clear();
+    if (helpers) note += (note.empty() ? "" : ". ") + std::to_string(helpers) + (helpers == 1 ? " helper shape" : " helper shapes") + " of the slicer (supports, modifiers) left out";
+    return true;
 }
 
 std::string meshToText(const std::vector<float>& v) { return toB64((const unsigned char*)v.data(), v.size() * sizeof(float)); }

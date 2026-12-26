@@ -1364,13 +1364,14 @@ void App::openExample(int n) {
 }
 
 void App::openDocument() {
-    std::string path = openFileDialog("Design or STEP file", "pcad;*.step;*.stp");
+    std::string path = openFileDialog("Design, STEP or mesh file", "pcad;*.step;*.stp;*.stl;*.3mf;*.obj");
     if (path.empty()) return;
     requestOpen(path);
 }
 
 void App::openPath(const std::string& path) {
     if (step::isStepName(path)) { openStep(path); return; }
+    if (isMeshName(path)) { openMesh(path); return; }
     if (int tab = tabWith(path); tab >= 0) { switchTab(tab); return; }  // it is open already
     std::string data;
     if (!lib::readFile(path, data)) {
@@ -2520,15 +2521,15 @@ static std::string endingOf(const std::string& path) {
 
 bool App::canImport(const std::string& path) {
     const std::string e = endingOf(path);
-    for (const char* known : {".stl", ".obj", ".step", ".stp", ".svg", ".dxf", ".pcad"}) if (e == known) return true;
+    for (const char* known : {".stl", ".obj", ".3mf", ".step", ".stp", ".svg", ".dxf", ".pcad"}) if (e == known) return true;
     return false;
 }
 
 // The Import button (Ctrl+I), and files dropped on the open design: the kind of file decides what happens to it.
 void App::importFile(const std::string& given) {
-    std::string path = given.empty() ? openFileDialog("All files it can import", "stl;*.obj;*.step;*.stp;*.svg;*.dxf;*.pcad") : given;
+    std::string path = given.empty() ? openFileDialog("All files it can import", "stl;*.3mf;*.obj;*.step;*.stp;*.svg;*.dxf;*.pcad") : given;
     if (path.empty()) return;
-    if (!canImport(path)) { message("Can't import " + lib::fileName(path) + ". It can be STL, OBJ, STEP, SVG, DXF or a design (.pcad)"); return; }
+    if (!canImport(path)) { message("Can't import " + lib::fileName(path) + ". It can be STL, 3MF, OBJ, STEP, SVG, DXF or a design (.pcad)"); return; }
     const std::string e = endingOf(path);
     if (e == ".pcad") { insertComponent(path); return; }
     if (e != ".svg" && e != ".dxf") { startImport(path); return; }  // (hands STEP files on)
@@ -2542,45 +2543,6 @@ void App::importFile(const std::string& given) {
     startSketch();
     if (m_mode == Mode::Sketch) importSvg(path);  // a construction plane was selected: the sketch is there already
     else m_sketchImport = path;                   // the click on a plane or face makes it
-}
-
-// Insert an STL or OBJ mesh as a body (a new one when the part already has material).
-void App::startImport(const std::string& given) {
-    if (m_mode == Mode::EditFeature) finishFeature(true);
-    std::string path = given.empty() ? openFileDialog("Mesh (STL or OBJ)", "stl;*.obj") : given;
-    if (path.empty()) return;
-    if (step::isStepName(path)) { insertStep(path); return; }
-    ImportedMesh mesh;
-    std::string error;
-    if (!readMeshFile(path, mesh, error)) { message(error); return; }
-    enterModel();
-    beginChange();
-    Feature f;
-    f.id        = m_doc.nextId++;
-    f.type      = FeatureType::Import;
-    f.name      = m_doc.newName(f.type);
-    f.meshVerts = std::move(mesh.verts);
-    f.meshTris  = std::move(mesh.tris);
-    f.meshFile  = path.substr(path.find_last_of("/\\") + 1);
-    f.body      = m_build.empty ? 1 : maxBody(-1) + 1;
-    // Most files are in mm. A part smaller than 3 mm across was most likely saved in inches or metres.
-    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
-    for (size_t k = 0; k < f.meshVerts.size(); k++) {
-        lo[k % 3] = std::min(lo[k % 3], f.meshVerts[k]);
-        hi[k % 3] = std::max(hi[k % 3], f.meshVerts[k]);
-    }
-    float span = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
-    std::string note;
-    if (span > 0 && span < 0.5f) { f.scale = 1000; note = " (looked like metres: scaled by 1000)"; }
-    else if (span > 0 && span < 3) { f.scale = 25.4f; note = " (looked like inches: scaled by 25.4)"; }
-    addFeature(f);
-    rebuild();
-    if (!m_build.empty) fitView();
-    beginEdit(true);
-    m_featureId       = f.id;
-    m_selectedFeature = f.id;
-    m_fieldUndoTaken  = true;
-    message("Inserted " + f.meshFile + ", " + std::to_string(f.meshTris.size() / 3) + " triangles" + note);
 }
 
 void App::startLithophane(const std::string& given) {
