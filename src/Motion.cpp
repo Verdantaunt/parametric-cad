@@ -468,7 +468,30 @@ void pullTo(const Document& doc, const BuildResult& r, const LoopModel& model, J
             for (size_t k = first; k < out.size(); k++) out[k] *= 30;  // (parts stay together, whatever the mouse does)
         }
     };
+    auto offBy = [&](const std::vector<double>& to) {
+        for (size_t k = 0; k < all.size(); k++) v[all[k]] = (float)to[k];
+        const Vector3 w = Vector3Subtract(Vector3Transform(hold, poseOf(doc, steps, v)), eye);
+        return Vector3Length(Vector3Subtract(w, Vector3Scale(dir, Vector3DotProduct(w, dir))));
+    };
+    const float before = offBy(x);
     settle(x, lo, hi, miss, 25);
+    if (float best = offBy(x); inLoop && best > 1 && best > before * 0.95f) {
+        // A piston at the end of its stroke: whichever way the crank turns it hardly moves at first. Push it over.
+        for (size_t d = 0; d < all.size(); d++) {
+            const Feature* j = doc.find(dofJoint(all[d]));
+            if (!model.has(all[d]) || model.follows(all[d]) || !dofTurns(*j, dofWay(all[d]))) continue;
+            for (double push : {-6.0, 6.0}) {
+                std::vector<double> y = from;
+                y[d] = std::clamp(from[d] + push, lo[d], hi[d]);
+                JointValues w = values;
+                for (size_t k = 0; k < all.size(); k++) w[all[k]] = (float)y[k];
+                if (solveLoops(doc, model, w, {all[d]}) > kLoopClosed) continue;
+                for (size_t k = 0; k < all.size(); k++) y[k] = std::clamp((double)w[all[k]], lo[k], hi[k]);
+                settle(y, lo, hi, miss, 25);
+                if (const float now = offBy(y); now < best * 0.95f) { best = now; x = y; }
+            }
+        }
+    }
     for (size_t k = 0; k < all.size(); k++) v[all[k]] = (float)x[k];
     if (inLoop) {  // exactly closed again
         std::vector<int> stay;
