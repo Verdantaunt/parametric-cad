@@ -74,6 +74,8 @@ add_executable(ParametricCAD
     src/AppEveryday.cpp
     src/AppRules.cpp
     src/AppParams.cpp
+    src/AppMeasure.cpp
+    src/Measure.cpp
     src/AppTimeline.cpp
     src/AppCommands.cpp
     src/AppHome.cpp

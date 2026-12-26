@@ -1243,8 +1243,7 @@ void App::rebuild() {
         else ++it;
     m_projTri = m_projEdge = -1;  // triangle numbers change with the mesh
     m_projLoops.clear();
-    m_measureFace = -1;
-    m_measureFaceLoops.clear();
+    forgetMeasure();
     for (PartMesh& p : m_parts)
         dropPart(p);
     m_parts = std::move(meshes);
@@ -1715,7 +1714,7 @@ void App::enterModel() {
     m_selectedShape = -1;
     m_selShapes.clear();
     m_focusField = -1;
-    m_measurePts.clear();
+    forgetMeasure();
     if (m_replaceSketch >= 0) {  // done with (or gave up) picking a new face for a sketch
         m_replaceSketch = -1;
         m_rollback = m_replaceRollback;
@@ -4224,7 +4223,6 @@ void App::deleteSelectedShape() {
 void App::updateHover() {
     m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = m_hoverCon = -1;
     m_conHover = {};
-    m_measureHoverValid = false;
     if (m_mode != Mode::Model || !mouseInViewport()) m_overFace = m_overEdge = -1;
     if (!mouseInViewport()) { m_hoverBody = -1; return; }
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
@@ -4429,42 +4427,7 @@ void App::updateHover() {
             }
         }
         break;
-    case Mode::Measure: {
-        Vector2 mouse = GetMousePosition();
-        float best = 14.0f;
-        ui::ScreenView screen(m_orbit.camera());
-        auto consider = [&](Vector3 p) {
-            Vector2 s = screen(p);
-            float d = Vector2Distance(s, mouse);
-            if (d < best) { best = d; m_measureHover = p; m_measureHoverValid = true; }
-        };
-        PickFilter seen = seenOnly();
-        for (size_t k = 0; k < m_build.vertices.size(); k++)
-            if (!seen || seen(m_build.vertexBody[k], m_build.vertices[k])) consider(m_build.vertices[k]);
-        for (const Feature& f : m_doc.features)
-            if (f.type == FeatureType::Sketch && !f.hidden)
-                for (const Shape& s : f.shapes)
-                    for (Vector2 p : shapeKeyPoints(s)) consider(f.plane.to3D(p));
-        // flat face under the cursor: area and edge length
-        Ray ray = ui::toWorldRay(mouse, m_orbit.camera());
-        TriangleHit hit = hitPart(m_build, ray, seenOnly());
-        int face = hit.tri;
-        if (face >= 0) {
-            // another triangle of the same face changes nothing
-            if (m_measureFace < 0 || !std::binary_search(m_measureFaceTris.begin(), m_measureFaceTris.end(), face)) {
-                m_measureFace = face;
-                m_measureFaceLoops = flatFaceLoops(m_build, face, &m_measureFaceArea, &m_measureFaceTris);
-                m_measureFacePerim = 0;
-                for (const auto& L : m_measureFaceLoops)
-                    for (size_t i = 0; i < L.size(); i++) m_measureFacePerim += Vector3Distance(L[i], L[(i + 1) % L.size()]);
-            }
-        } else {
-            m_measureFace = -1;
-            m_measureFaceLoops.clear();
-        }
-        if (!m_measureHoverValid && face >= 0) { m_measureHover = hit.point; m_measureHoverValid = true; }
-        break;
-    }
+    case Mode::Measure: updateMeasure(); break;
     default:
         break;
     }
@@ -4508,11 +4471,7 @@ void App::handleViewportClick() {
     }
     case Mode::Parameters:
         break;
-    case Mode::Measure:
-        if (!m_measureHoverValid) break;
-        if (m_measurePts.size() >= 3) m_measurePts.clear();
-        m_measurePts.push_back(m_measureHover);
-        break;
+    case Mode::Measure: measureClick(); break;
     case Mode::EditFeature: {
         if (editingFlange()) { sheetClick(); break; }
         if (editingConstruct()) { conClick(); break; }

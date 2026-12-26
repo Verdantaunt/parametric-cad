@@ -1,6 +1,7 @@
 // Checks for dimensions with names, formulas that use each other, and units. The answers are worked out by hand.
 #include "Check.h"
 #include "Expr.h"
+#include "Measure.h"
 #include "Modeler.h"
 #include "Parameters.h"
 
@@ -169,6 +170,59 @@ void groups() {
     report(wrong, "step-groups", "steps join and leave, the group moves as one, saved");
 }
 
+void measuring() {
+    std::string wrong;
+    using T = MeasureThing;
+    auto make = [](T::Kind kind, Vector3 at, Vector3 dir) { T t; t.kind = kind; t.at = at; t.dir = dir; return t; };
+    auto square = [&](Vector3 at, Vector3 u, Vector3 v) {  // a flat face from `at` along u and v
+        T t = make(T::Flat, at, {0, 0, 0});
+        const Vector3 b{at.x + u.x, at.y + u.y, at.z + u.z}, c{b.x + v.x, b.y + v.y, b.z + v.z}, d{at.x + v.x, at.y + v.y, at.z + v.z};
+        t.tris = {{at, b, c}, {at, c, d}};
+        const Vector3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+        const float l = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+        t.dir = {n.x / l, n.y / l, n.z / l};
+        return t;
+    };
+    auto edge = [&](Vector3 a, Vector3 b) {
+        const float l = std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z));
+        T t = make(T::Line, a, {(b.x - a.x) / l, (b.y - a.y) / l, (b.z - a.z) / l});
+        t.lines = {{a, b}};
+        return t;
+    };
+    auto want = [&](const char* what, double got, double right) { if (!is(got, right)) wrong += std::string(" ") + what + " " + std::to_string(got) + " (want " + std::to_string(right) + "),"; };
+    const T floor = square({0, 0, 0}, {0, 0, 10}, {10, 0, 0}), above = square({20, 5, 0}, {0, 0, 10}, {10, 0, 0});  // both look up
+    MeasureResult r = measureBetween(floor, above);
+    want("two faces", r.distance, std::sqrt(125.0));
+    want("straight out", r.hasPlane ? r.plane : -1, 5);
+    want("parallel", r.hasAngle ? r.angle : -1, 0);
+    want("face and slope", measureBetween(floor, square({10, 0, 0}, {0, 0, 10}, {7, -7, 0})).angle, 135);
+    want("point over face", measureBetween(make(T::Point, {3, 4, 3}, {}), floor).distance, 4);
+    r = measureBetween(edge({0, 0, 0}, {10, 0, 0}), edge({0, 0, 0}, {-5, 5, 0}));
+    want("edges that meet", r.angle, 135);
+    want("... touch", r.distance, 0);
+    want("edges that cross in the air", measureBetween(edge({0, 0, 0}, {10, 0, 0}), edge({5, 3, -5}, {5, 3, 5})).distance, 3);
+    want("edge through a face", measureBetween(edge({5, -5, 5}, {5, 5, 5}), floor).distance, 0);
+    want("edge and face angle", measureBetween(edge({0, 1, 0}, {5, 6, 0}), floor).angle, 45);
+    want("axis and point", measureBetween(make(T::Axis, {0, 0, 0}, {0, 1, 0}), make(T::Point, {3, 900, 4}, {})).distance, 5);
+    want("plane and point", measureBetween(make(T::Plane, {0, 7, 0}, {0, 1, 0}), make(T::Point, {300, 1, 4}, {})).distance, 6);
+    want("two planes", measureBetween(make(T::Plane, {0, 7, 0}, {0, 1, 0}), make(T::Plane, {50, 2, 9}, {0, -1, 0})).distance, 5);
+    // two holes of 3 mm radius, 20 apart: 14 between their edges
+    auto circle = [&](float x) {
+        T t = make(T::Circle, {x, 0, 0}, {0, 1, 0});
+        t.radius = 3;
+        for (int i = 0; i < 64; i++) { const float a = i * 2 * PI / 64, b = (i + 1) * 2 * PI / 64; t.lines.push_back({{x + 3 * std::cos(a), 0, 3 * std::sin(a)}, {x + 3 * std::cos(b), 0, 3 * std::sin(b)}}); }
+        return t;
+    };
+    r = measureBetween(circle(0), circle(20));
+    want("between holes", r.distance, 14);
+    want("between centres", r.hasCentre ? r.centre : -1, 20);
+    T one = circle(0), two = circle(20);
+    one.kind = two.kind = T::Round;
+    two.at.y = 50;  // (the middle of its axis is higher up)
+    want("between axes", measureBetween(one, two).centre, 20);
+    report(wrong, "measure", "faces, edges, points, planes, holes");
+}
+
 void text() {
     std::string wrong, e;
     double v = 0;
@@ -193,6 +247,7 @@ int checkParams() {
     units();
     counts();
     groups();
+    measuring();
     text();
     return s_failures;
 }

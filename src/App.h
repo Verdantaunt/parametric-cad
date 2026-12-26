@@ -7,6 +7,7 @@
 #include "Drawing.h"
 #include "SheetMetal.h"
 #include "Expr.h"
+#include "Measure.h"
 #include "Modeler.h"
 #include "Motion.h"
 #include "PartEdges.h"
@@ -875,13 +876,22 @@ private:
     bool                 sectionOn() const { return m_section || (m_slice && m_mode == Mode::Sketch); }
 
     // measure
-    std::vector<Vector3> m_measurePts;
-    bool                 m_measureHoverValid = false;
-    Vector3              m_measureHover{};
-    int                  m_measureFace = -1;   // flat face under the cursor
-    std::vector<int>     m_measureFaceTris;    // its triangles, in number order
-    float                m_measureFaceArea = 0, m_measureFacePerim = 0;
-    std::vector<std::vector<Vector3>> m_measureFaceLoops;
+    std::vector<MeasureThing> m_measured;     // what was clicked: up to two things, or three points
+    MeasureThing         m_measureOver;       // what is under the mouse
+    MeasureResult        m_measureNow, m_measureLive;  // between the two; between the first and what is under the mouse
+    std::string          m_measureRaw;        // m_measureOver was made from this
+    std::vector<int>     m_measureCorners;    // places in m_build.vertices
+    int                  m_measureCornersOf = -1;
+    int                  m_measureBuilt = -1; // ... and from this m_buildCount
+    bool                 m_measureBodies = false;  // a click takes the whole body
+    void         updateMeasure();
+    void         measureClick();
+    void         forgetMeasure();
+    void         measurePanel();
+    void         drawMeasureLabels();
+    MeasureThing measureEdge(int piece) const;
+    MeasureThing measureFace(int tri);
+    MeasureThing measureBody(int body) const;
 
     // widgets
     std::vector<int> m_chars;          // characters typed this frame
