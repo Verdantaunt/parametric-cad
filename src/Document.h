@@ -620,6 +620,12 @@ struct StressLoad {
     int   dir = 0;                  // force: 0 push in, 1 pull out, 2 down, 3 up, 4 +X, 5 -X, 6 +Z, 7 -Z, 8 along `way`
                                     // pressure: 0 push, 1 suck. twist: 0 clockwise seen from outside, 1 the other way
     Vector3 way{0, -1, 0};          // force with dir 8: which way it points (any length)
+    std::vector<float> sizes;       // its amount in each of StressStudy::cases (0 = not there); that of the open case is `amount`
+};
+// One situation the part has to stand: the same loads, each with a size of its own.
+struct StressCase {
+    std::string name;
+    bool        weight = false;     // the body's own weight counts (that of the open case is StressStudy::weight)
 };
 // Heat study: a face kept at a temperature, or one that heat flows into.
 struct StressHeat {
@@ -640,6 +646,8 @@ struct StressStudy {
     std::vector<StressHold> holds;
     std::vector<StressLoad> loads;
     bool weight = false;            // the body's own weight pulls too
+    std::vector<StressCase> cases;  // load cases; empty = only one
+    int  caseAt = 0;                // the open one. study::openCase() changes it
     int  material = 0;              // index into fea::materials() (saved by name)
     int  detail = 1;                // 0 coarse, 1 normal, 2 fine
     int  layers = 1;                // how it is printed: 0 don't count the layers, 1 stacked up along Y, 2 along X, 3 along Z
@@ -650,7 +658,7 @@ struct StressStudy {
     std::vector<StressHeat> warm;   // heat study
     float air = 20, cooling = 10;   // degrees C round the part, W/m2K it takes away
     float keep = 50;                // lighter shape: % of the material to keep
-    bool used() const { return kind || !more.empty() || join != 0.05f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
+    bool used() const { return kind || !more.empty() || join != 0.05f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || !cases.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.

@@ -343,6 +343,29 @@ struct Writer {
         b.words("The last two columns: how big that load may get while the others stay as they are.", kLeft, kWide, kSmall, kGrey);
     }
     }
+    void caseTable() {
+        if (s.cases.empty() || res.units.empty()) return;
+        const std::vector<fea::Tried> tried = tryCases(s, res);
+        const int worst = worstCase(tried);
+        b.room(20 + kRow * tried.size(), "Load cases");
+        b.heading("Load cases", kLeft, kWide);
+        const std::vector<float> ends = {74, 100, 124, 148, kWide};
+        b.row({"Case", "Stress", "Moves", "Safety factor", "Mostly from"}, ends, kLeft, true);
+        for (int c = 0; c < (int)tried.size(); c++)
+            b.row({shortened(s.cases[c].name + (c == s.caseAt ? "  (this report)" : ""), kText, 58), num3(tried[c].stress) + " MPa", num3(tried[c].disp) + " mm", factorText(tried[c].safety),
+                   tried[c].load >= 0 ? solvedName(s, tried[c].load) : ""}, ends, kLeft, false, safetyInk(tried[c].safety), c == worst);
+        // what is in each of them
+        b.y += 1;
+        for (int c = 0; c < (int)tried.size(); c++) {
+            const StressStudy q = openCase(s, c);
+            std::string in;
+            for (int l = 0; l < (int)q.loads.size(); l++)
+                if (q.loads[l].amount != 0) in += (in.empty() ? "" : ", ") + loadName(q, l) + " " + shortNum(q.loads[l].amount) + " " + unitName(q.loads[l].kind);
+            if (q.weight) in += in.empty() ? "own weight" : ", own weight";
+            b.words(q.cases[c].name + ": " + (in.empty() ? "nothing" : in) + ".", kLeft, kWide, kSmall, kGrey);
+        }
+        b.y += 3;
+    }
     void material() {
     b.room(45, "Material");
     b.heading("Material and print", kLeft, kWide);
@@ -639,6 +662,12 @@ void Writer::stress() {
             std::snprintf(buf, sizeof buf, "The weakest spot is at X %.1f, Y %.1f, Z %.1f (up) mm", at.x, at.y, at.z);
             points.push_back(std::string(buf) + (many ? ", in " + partText(h.part) : "") + (res.units.size() > 1 && h.load >= 0 ? ", mostly because of " + solvedName(s, h.load) + "." : "."));
         }
+        if (!s.cases.empty()) {
+            const std::vector<fea::Tried> tried = tryCases(s, res);
+            const int worst = worstCase(tried);
+            points.push_back("This report is about the load case " + s.cases[s.caseAt].name + (worst == s.caseAt ? ", the hardest of the " + std::to_string(tried.size()) + "."
+                             : ". The hardest one is " + s.cases[worst].name + ", with a safety factor of " + factorText(tried[worst].safety) + "."));
+        }
         if (s.loads.size() == 1) points.push_back("It takes " + mostText(s, res, 0, 2) + " with a safety factor of 2, and gives way at about " + mostText(s, res, 0, 1) + ".");
         if (layered) {
             int best = 1;
@@ -662,6 +691,7 @@ void Writer::stress() {
     b.y += 5;
     loads();
     b.y += 5;
+    caseTable();
     material();
     parts();
     allRound();
@@ -780,7 +810,7 @@ void Writer::buckling() {
         std::vector<std::string> say;
         say.push_back(first ? "It buckles before the material gives way, so buckling decides how much the part takes."
                             : "The material gives way before the part buckles, so the ordinary stress study decides how much it takes.");
-        if (!never && s.loads.size() == 1 && !s.weight) {
+        if (!never && s.loads.size() == 1 && !anyWeight(s)) {
             const std::string unit = std::string(" ") + unitName(s.loads[0].kind);
             say.push_back(loadName(s, 0) + " may be " + num3(s.loads[0].amount * f) + unit + " before it buckles. With the margin of 3 that is " + num3(s.loads[0].amount * f / 3) + unit + ".");
         }
@@ -871,7 +901,7 @@ void Writer::heat() {
             say.push_back(buf);
         }
         const int heatLoad = (int)size.size() - 1;
-        const std::string what = s.loads.empty() && !s.weight ? "the heat" : "the heat and the loads together";
+        const std::string what = s.loads.empty() && !anyWeight(s) ? "the heat" : "the heat and the loads together";
         say.push_back(sf >= 100 ? "The part takes more than 100 times the stress from " + what + "."
                       : sf >= 1 ? "It takes about " + factorText(sf) + " times the stress from " + what + (melts ? ", but only where it is still hard." : ".") : "The stress from " + what + " is more than the part takes: it gives way at the weakest spot.");
         if (heatLoad > 0 && heatLoad < (int)res.units.size()) say.push_back("The heat alone makes a stress of " + num3(fea::loadAlone(res, heatLoad, 1).stress) + " MPa, out of " + num3(res.maxStress) + " MPa in all.");

@@ -500,7 +500,7 @@ void App::drawStressPanel() {
     size_t first, end;
     const bool there = stressBody(first, end);
     const int kind = st.kind;
-    const bool pushed = !st.loads.empty() || st.weight;
+    const bool pushed = !st.loads.empty() || study::anyWeight(st);
     const bool picked = !st.holds.empty() && (kind == 1 || (kind == 3 ? !st.warm.empty() : pushed));
     const bool many = !st.more.empty(), partList = many || m_build.bodyIds.size() > 1;
     const bool ready = picked && there && !m_stressFound.lost && !(many && kind == 4);
@@ -518,7 +518,7 @@ void App::drawStressPanel() {
     // anything that changes the answer (apart from the sizes of the loads) starts a new solve
     std::string key;
     if (ready) {
-        key = "k" + std::to_string(kind) + "/" + m_stressFoundKey + "/" + std::to_string(st.material) + "/" + std::to_string(st.detail) + (st.weight ? "w" : "");
+        key = "k" + std::to_string(kind) + "/" + m_stressFoundKey + "/" + std::to_string(st.material) + "/" + std::to_string(st.detail) + (study::anyWeight(st) ? "w" : "");
         char print[64];  // how it is printed
         std::snprintf(print, sizeof print, "p%d/%.3f/%.3f", st.layers, st.infill, st.walls);
         bool printed = fea::materials()[st.material].layer > 0;
@@ -574,6 +574,15 @@ void App::drawStressPanel() {
         if (now != m_stressAmounts) { fea::combine(m_stressResult, now); m_stressAmounts = now; }
     }
     const fea::Result& R = m_stressResult;
+    if (solved && !st.cases.empty() && (kind == 0 || kind == 3)) {
+        std::string ck = m_stressKey;
+        for (int c = 0; c < (int)st.cases.size(); c++)
+            for (float v : study::amounts(study::openCase(st, c))) { ck += "/"; ck += std::to_string(v); }
+        if (ck != m_stressCasesKey) { m_stressCasesKey = ck; m_stressCases = study::tryCases(st, R); }
+    } else {
+        m_stressCases.clear();
+        m_stressCasesKey.clear();
+    }
 
     if (m_trustJob && m_trustJob->done) { m_trust = m_trustJob->trust; m_trustKey = m_trustJob->key; m_trustJob.reset(); }
 
@@ -630,6 +639,8 @@ void App::drawStressPanel() {
                        (!solved ? 0 : kind == 0 ? 250 : kind == 1 ? 92 + 24 * (int)m_modes.modes.size() : kind == 2 ? 142 : kind == 3 ? 214 : 150);  // all but the rows of the lists
     int rows = (int)std::max<size_t>(1, st.holds.size()) + (kind == 1 ? 0 : (int)std::max<size_t>(1, st.loads.size()));
     if (many) rows += 1 + (int)st.more.size();
+    const bool cases = kind != 1 && !st.cases.empty();
+    if (cases) rows += 2;
     if (kind == 3) for (const StressHeat& q : st.warm) rows += onePoint(q.faces);
     if (kind == 3) rows += (int)std::max<size_t>(1, st.warm.size());
     if (kind != 1) for (const StressLoad& l : st.loads) rows += (l.kind == 0 && l.dir == 8) + onePoint(l.faces);  // its direction and place have rows of their own
@@ -857,7 +868,43 @@ void App::drawStressPanel() {
             if (button(b, plusName[k], m_stressPick == 2 && m_stressItem == (int)st.loads.size() && m_stressNewKind == k, loadRoom)) stressPick(2, (int)st.loads.size(), k);
             tip(1906 + k, b, plusName[k] + 2, plusTip[k]);
         }
+        Rectangle cb = {lx + 50, ly, 56, 24};
+        if (button(cb, "+ Case", false, edit && (int)st.cases.size() < study::kMostCases)) { study::addCase(next); changed = true; }
+        tip(10000, cb, "Load case", "One more situation the part has to stand, like hanging full\nand being pushed from the side. The loads are the same,\nwith other sizes. It starts as a copy of this one.");
         ly += 30;
+        if (cases && visible()) {  // one tab per case, with its safety factor
+            const float wide = (w - 20) / st.cases.size();
+            for (int c = 0; c < (int)st.cases.size(); c++) {
+                Rectangle b = {lx + c * wide, ly, wide - 4, 24};
+                const bool open = c == st.caseAt, known = c < (int)m_stressCases.size();
+                const std::string sf = known ? study::factorText(m_stressCases[c].safety) : "";
+                const float room = b.width - 14 - (known ? ui::textWidth(sf, 14, Weight::Bold) + 6 : 0);
+                if (button(b, "", open, edit) && !open) { next = study::openCase(st, c); changed = true; }
+                txt(shorten(st.cases[c].name, room, 14), b.x + 7, ly + 4, 14, open ? col::onAccent : col::text);
+                if (known) {
+                    const float tw = ui::textWidth(sf, 14, Weight::Bold);
+                    if (open) DrawRectangleRec({b.x + b.width - tw - 11, ly + 3, tw + 8, 18}, col::overlay);
+                    txt(sf, b.x + b.width - tw - 7, ly + 4, 14, verdictColor(m_stressCases[c].safety), Weight::Bold);
+                }
+                tip(10001 + c, b, st.cases[c].name.c_str(), known ? "Click to look at this case. The number is its safety factor." : "Click to look at this case.");
+            }
+            ly += rowH;
+        }
+        if (cases && visible()) {
+            txt("Name", lx + 16, ly + 4, 14, col::subtle);
+            Rectangle nf = {lx + 50, ly, 190, 24};
+            if (edit && !changed) {
+                std::string name = st.cases[st.caseAt].name;
+                if (textField(10000, nf, name)) {
+                    if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                    m_dirty = true;
+                    st.cases[st.caseAt].name = next.cases[next.caseAt].name = name.substr(0, 40);
+                }
+            } else txt(shorten(st.cases[st.caseAt].name, nf.width - 14, 15), nf.x + 7, ly + 4, 15, col::text);
+            txt("0 = not in this case", lx + 250, ly + 4, 14, col::subtle);
+            if (removeButton()) { study::removeCase(next, next.caseAt); changed = true; m_focusField = -1; }
+            ly += rowH;
+        }
         if (st.loads.empty()) empty(2, m_stressPick == 2 ? "Click where it works" : st.weight ? "Only its own weight" : "Nothing pushes yet");
         for (int i = 0; i < (int)st.loads.size(); i++) {
             if (!visible()) continue;
@@ -1156,6 +1203,11 @@ void App::drawStressPanel() {
         txt("Safety factor", lx, ly + 3, 15, col::text);
         ui::text(study::factorText(R.safety), cx, ly - 1, 22, sfc, Weight::Bold);
         txt(study::verdict(R.safety), cx + 62, ly + 3, 15, sfc, Weight::Bold);
+        if (const int worst = study::worstCase(m_stressCases); worst >= 0 && worst != st.caseAt && m_stressCases[worst].safety < R.safety * 0.99f) {
+            Rectangle b = {x + w - 112, ly, 104, 24};
+            if (button(b, "Worst case", false, edit)) { beginChange(); st = study::openCase(st, worst); }
+            tip(10007, b, "Worst case", (st.cases[worst].name + " is the hardest on the part:\nits safety factor is " + study::factorText(m_stressCases[worst].safety) + ". Click to open it.").c_str());
+        }
 
         ly += 28;
         txt("Weakest spot", lx, ly + 3, 15, col::text);

@@ -27,7 +27,7 @@ std::string loadName(const StressStudy& s, int index) {
 }
 std::string solvedName(const StressStudy& s, int index) {
     if (index < 0) return "";
-    return index < (int)s.loads.size() ? loadName(s, index) : s.weight && index == (int)s.loads.size() ? "its own weight" : "the heat";
+    return index < (int)s.loads.size() ? loadName(s, index) : anyWeight(s) && index == (int)s.loads.size() ? "its own weight" : "the heat";
 }
 std::string heatName(const StressStudy& s, int index) {
     int n = 1;
@@ -50,6 +50,63 @@ static std::string plain(float v) {  // a number as typed: 100, 0.25
     char b[32];
     std::snprintf(b, sizeof b, "%.6g", v);
     return b;
+}
+
+// ---------------------------------------------------------------------------
+// Load cases
+// ---------------------------------------------------------------------------
+StressStudy openCase(StressStudy s, int at) {
+    if (at < 0 || at >= (int)s.cases.size()) return s;
+    s.cases[s.caseAt].weight = s.weight;
+    s.weight = s.cases[at].weight;
+    for (StressLoad& l : s.loads) {
+        l.sizes.resize(s.cases.size(), 0.0f);
+        l.sizes[s.caseAt] = l.amount;
+        l.amount = l.sizes[at];
+    }
+    s.caseAt = at;
+    return s;
+}
+
+void addCase(StressStudy& s) {
+    if ((int)s.cases.size() >= kMostCases) return;
+    if (s.cases.empty()) { s.cases.push_back({"Case 1", s.weight}); s.caseAt = 0; }
+    int n = (int)s.cases.size() + 1;  // a name that is free
+    auto taken = [&] { for (const StressCase& c : s.cases) if (c.name == "Case " + std::to_string(n)) return true; return false; };
+    while (taken()) n++;
+    s = openCase(s, s.caseAt);  // (what is open goes into its own case first)
+    s.cases.push_back({"Case " + std::to_string(n), s.weight});
+    for (StressLoad& l : s.loads) l.sizes.push_back(l.amount);
+    s = openCase(s, (int)s.cases.size() - 1);
+}
+
+void removeCase(StressStudy& s, int at) {
+    if (at < 0 || at >= (int)s.cases.size()) return;
+    if (s.cases.size() < 2) { s.cases.clear(); s.caseAt = 0; for (StressLoad& l : s.loads) l.sizes.clear(); return; }
+    if (at == s.caseAt) s = openCase(s, at ? at - 1 : 1);
+    else s = openCase(s, s.caseAt);
+    s.cases.erase(s.cases.begin() + at);
+    for (StressLoad& l : s.loads) l.sizes.erase(l.sizes.begin() + at);
+    if (s.caseAt > at) s.caseAt--;
+    if (s.cases.size() == 1) removeCase(s, 0);  // one is the same as none
+}
+
+bool anyWeight(const StressStudy& s) {
+    if (s.weight) return true;
+    for (int c = 0; c < (int)s.cases.size(); c++) if (c != s.caseAt && s.cases[c].weight) return true;
+    return false;
+}
+
+std::vector<fea::Tried> tryCases(const StressStudy& s, const fea::Result& r) {
+    std::vector<fea::Tried> out;
+    for (int c = 0; c < (int)s.cases.size(); c++) out.push_back(fea::tryAmounts(r, amounts(openCase(s, c))));
+    return out;
+}
+
+int worstCase(const std::vector<fea::Tried>& tried) {
+    int worst = -1;
+    for (int c = 0; c < (int)tried.size(); c++) if (worst < 0 || tried[c].safety < tried[worst].safety) worst = c;
+    return worst;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,10 +332,11 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
         }
         out.loads.push_back(l);
     }
-    if (s.weight && s.kind != 1) {
+    if (anyWeight(s) && s.kind != 1) {
         fea::Load l;
         l.kind = fea::LoadKind::Weight;
         l.name = "Own weight";
+        l.amount = s.weight ? 1.0f : 0.0f;
         out.loads.push_back(l);
     }
     out.material = fea::materials()[std::clamp(s.material, 0, known)];
@@ -296,7 +354,7 @@ std::vector<float> amounts(const StressStudy& s) {
     for (const StressLoad& l : s.loads)
         // twist: Nm -> N mm, and clockwise seen from outside is against the right-hand rule
         out.push_back(l.kind == 2 ? l.amount * (l.dir ? 1000.0f : -1000.0f) : l.kind == 1 && l.dir ? -l.amount : l.amount);
-    if (s.weight) out.push_back(1);
+    if (anyWeight(s)) out.push_back(s.weight ? 1.0f : 0.0f);
     if (s.kind == 3) out.push_back(1);  // the heat
     return out;
 }

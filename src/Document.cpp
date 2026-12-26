@@ -1926,9 +1926,20 @@ std::string saveDocument(const Document& doc) {
         for (const StressLoad& l : st.loads) {
             loads.push_back({{"kind", l.kind}, {"amount", l.amount}, {"dir", l.dir}, {"faces", faces(l.faces)}});
             if (l.kind == 0 && l.dir == 8) loads.back()["way"] = {l.way.x, l.way.y, l.way.z};
+            if (!st.cases.empty()) {
+                std::vector<float> sizes = l.sizes;
+                sizes.resize(st.cases.size(), 0.0f);
+                sizes[std::clamp(st.caseAt, 0, (int)sizes.size() - 1)] = l.amount;
+                loads.back()["sizes"] = sizes;
+            }
         }
         if (!st.probes.empty()) js["probes"] = faces(st.probes);
         if (st.kind) js["kind"] = st.kind;
+        if (!st.cases.empty()) {
+            js["cases"] = json::array();
+            for (size_t c = 0; c < st.cases.size(); c++) js["cases"].push_back({{"name", st.cases[c].name}, {"weight", (int)c == st.caseAt ? st.weight : st.cases[c].weight}});
+            js["caseAt"] = st.caseAt;
+        }
         if (st.bothWays) js["bothWays"] = true;
         if (!st.more.empty()) {
             js["more"] = json::array();
@@ -2209,6 +2220,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     StressHold h{std::clamp(j.value("kind", 0), 0, 1), faces(j)};
                     if (!h.faces.empty()) st.holds.push_back(h);
                 }
+            if (js.contains("cases"))
+                for (const json& j : js.at("cases"))
+                    if (st.cases.size() < 6) st.cases.push_back({j.value("name", ""), j.value("weight", false)});
+            st.caseAt = std::clamp(js.value("caseAt", 0), 0, std::max(0, (int)st.cases.size() - 1));
             if (js.contains("loads"))
                 for (const json& j : js.at("loads")) {
                     StressLoad l;
@@ -2216,6 +2231,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     l.faces = faces(j);
                     l.amount = std::clamp(j.value("amount", 100.0f), 0.0f, 1e7f);
                     l.dir = std::clamp(j.value("dir", 0), 0, l.kind == 0 ? 8 : 1);
+                    if (j.contains("sizes"))
+                        for (const json& v : j.at("sizes")) if (l.sizes.size() < st.cases.size()) l.sizes.push_back(std::clamp(v.get<float>(), 0.0f, 1e7f));
                     if (j.contains("way")) l.way = {j.at("way").at(0).get<float>(), j.at("way").at(1).get<float>(), j.at("way").at(2).get<float>()};
                     if (!l.faces.empty()) st.loads.push_back(l);
                 }

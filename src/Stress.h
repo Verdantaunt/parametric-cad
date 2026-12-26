@@ -224,6 +224,9 @@ float safetyStacked(const Result& r, Vector3 d, const std::vector<Material>& of)
 // One load by itself: the highest stress and movement it makes.
 struct Alone { float stress = 0, disp = 0; };
 Alone loadAlone(const Result& r, int l, float amount);
+// The answer for other load sizes in short, without showing it.
+struct Tried { float stress = 0, disp = 0, safety = 999; int load = -1, part = 0; bool byLayers = false; Vector3 at{0, 0, 0}; };
+Tried tryAmounts(const Result& r, const std::vector<float>& amounts);
 // How much of the part has a safety factor under each limit (rising), then over the last. Adds up to 1.
 std::vector<float> useShares(const Result& r, const std::vector<float>& limits);
 // How big load l may get, the others as they are, before the safety factor drops to `target`.

@@ -1351,6 +1351,40 @@ Alone loadAlone(const Result& R, int l, float amount) {
     return out;
 }
 
+Tried tryAmounts(const Result& R, const std::vector<float>& amounts) {
+    Tried out;
+    if (!R.ok || amounts.size() != R.units.size()) return out;
+    float most = 0;
+    int top = -1;
+    for (size_t n = 0; n < R.nodeAt.size(); n++) {
+        float q[6] = {}, d[3] = {};
+        for (size_t l = 0; l < R.units.size(); l++) {
+            if (amounts[l] == 0) continue;
+            for (int i = 0; i < 6; i++) q[i] += amounts[l] * R.units[l].stress[n * 6 + i];
+            for (int i = 0; i < 3; i++) d[i] += amounts[l] * R.units[l].disp[n * 3 + i];
+        }
+        out.disp = std::max(out.disp, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+        if (R.nodeHeld[n]) continue;
+        const PartAnswer& P = R.parts[R.cornerPart[n]];
+        const float stress = vonMises(q), byStress = stress / P.yield, byLayer = P.layerYield > 0 ? layerPull(q, R.layers) / P.layerYield : 0;
+        out.stress = std::max(out.stress, stress);
+        if (std::max(byStress, byLayer) <= most) continue;
+        most = std::max(byStress, byLayer);
+        top = (int)n;
+        out.byLayers = byLayer > byStress;
+    }
+    if (top < 0) return out;
+    out.at = R.nodeAt[top];
+    out.part = R.cornerPart[top];
+    out.safety = std::min(1 / most, 999.0f);
+    float share = 0;
+    for (size_t l = 0; l < R.units.size(); l++) {
+        const float v = std::fabs(amounts[l]) * vonMises(&R.units[l].stress[(size_t)top * 6]);
+        if (v > share) { share = v; out.load = (int)l; }
+    }
+    return out;
+}
+
 std::vector<float> useShares(const Result& R, const std::vector<float>& limits) {
     std::vector<float> out(limits.size() + 1, 0.0f);
     if (R.elements <= 0) return out;

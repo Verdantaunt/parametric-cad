@@ -29,6 +29,16 @@ std::string num3(float v);                   // about 3 digits: "0.0123", "4.56"
 struct Body { int id = -1; std::string name; int material = 0; size_t first = 0, end = 0; };
 using Bodies = std::vector<Body>;
 
+// Load cases (StressStudy::cases): the same loads with other sizes. All answers are about the open one.
+constexpr int kMostCases = 6;
+StressStudy openCase(StressStudy s, int at);  // s with that case open
+void addCase(StressStudy& s);                 // a copy of the open case, and opens it (the first time: two cases)
+void removeCase(StressStudy& s, int at);
+bool anyWeight(const StressStudy& s);         // own weight counts in at least one case
+// How the part does in each case.
+std::vector<fea::Tried> tryCases(const StressStudy& s, const fea::Result& r);
+int  worstCase(const std::vector<fea::Tried>& tried);  // -1 = none
+
 // The triangles of tris[first, end) that belong to each picked face; empty = the face is gone.
 struct Found {
     std::vector<std::vector<std::vector<int>>> holds, loads, warm;  // [item][face] -> triangles

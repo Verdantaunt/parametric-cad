@@ -1018,6 +1018,8 @@ private:
     std::string     m_stressMost, m_stressMostKey;
     float           m_stressShift = 0;       // how far the whole panel is scrolled in a low window
     int             m_stressScroll = 0;      // first row of the list shown
+    std::vector<fea::Tried> m_stressCases;   // how the part does in each load case
+    std::string     m_stressCasesKey;        // ... for these sizes
     Rectangle       m_stressRect{};          // the panel, kept out of the 3D view's clicks
     int             m_stressHover = -1;      // triangle of m_build under the mouse while picking
     std::vector<int> m_stressHoverFace;      // ... and the whole face around it
