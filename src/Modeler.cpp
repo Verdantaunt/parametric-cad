@@ -632,6 +632,30 @@ static Manifold threadRod(double rMajor, double pitch, double length) {
     return Manifold(mesh);
 }
 
+// How far the round face with this radius goes along `dir` from `at`, a point on its axis. 0 when there is none.
+static float roundLength(const Manifold& part, Vector3 at, Vector3 dir, float radius) {
+    const manifold::MeshGL mesh = part.GetMeshGL();
+    std::vector<std::pair<float, float>> spans;
+    const float near = std::max(0.01f, radius * 1e-3f);
+    for (size_t t = 0; t + 2 < mesh.triVerts.size(); t += 3) {
+        float lo = 1e30f, hi = -1e30f;
+        bool on = true;
+        for (int k = 0; k < 3 && on; k++) {
+            const float* v = &mesh.vertProperties[mesh.triVerts[t + k] * mesh.numProp];
+            const Vector3 d = Vector3Subtract({v[0], v[1], v[2]}, at);
+            const float along = Vector3DotProduct(d, dir);
+            on = std::fabs(Vector3Distance(d, Vector3Scale(dir, along)) - radius) < near;
+            lo = std::min(lo, along); hi = std::max(hi, along);
+        }
+        if (on && hi - lo > 1e-3f && hi > 0) spans.push_back({lo, hi});
+    }
+    std::sort(spans.begin(), spans.end());
+    float far = 0;
+    for (auto [lo, hi] : spans)
+        if (lo < far + 0.05f) far = std::max(far, hi);
+    return far;
+}
+
 static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearOut, std::string& error) {
     const Shape* c = nullptr;
     for (const Shape& s : sk.shapes)
@@ -639,6 +663,7 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
     if (!c) { error = "Its circle is gone from " + sk.name + ". Edit this and click another"; return Manifold(); }
     if (c->type != ShapeType::Circle) { error = "A thread needs a circle"; return Manifold(); }
     double r = c->diameter / 2, len = std::fabs(f.distance), pitch = f.pitch;
+    if (f.threadOnFace && f.threadInside) r += pitch / 2;  // (an 8.5 mm hole is what you drill for M10 x 1.5)
     if (r < 0.5) { error = "The circle is too small for a thread"; return Manifold(); }
     if (pitch < 0.2) { error = "Pitch must be at least 0.2 mm"; return Manifold(); }
     if (pitch * 0.55 > r * 0.8) { error = "The pitch is too big for this diameter"; return Manifold(); }
@@ -1385,6 +1410,15 @@ static bool featureAreas(const Feature& f, const Feature& sketch, CrossSection& 
         if (!featureRegion(sketch, one, outer, holes)) return false;
         areas.push_back(CrossSection(toPolygons(outer, holes, false, false)));
     }
+    if (f.thin > 0 && ids.size() > 1) {  // walls that meet end to end get the same round corner as inside one line
+        std::vector<Vector2> ends;
+        for (int id : ids)
+            for (const Shape& s : sketch.shapes)
+                if (s.id == id && isOpenCurve(sketch, id)) { ends.push_back(s.pts.front()); ends.push_back(s.pts.back()); }
+        for (size_t i = 0; i < ends.size(); i++)
+            for (size_t k = 0; k < i; k++)
+                if (Vector2Distance(ends[i], ends[k]) < 2e-3f) { areas.push_back(CrossSection::Circle(f.thin / 2, 48).Translate({ends[i].x, ends[i].y})); break; }
+    }
     all = areas.size() == 1 ? areas[0] : CrossSection::BatchBoolean(areas, manifold::OpType::Add);
     return true;
 }
@@ -1406,6 +1440,12 @@ static bool areaOf(const Feature& f, const Feature& sketch, int id, CrossSection
 }
 
 bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vector<int>& kept) {
+    if (f.type == FeatureType::Extrude && f.thin > 0 && f.sketchId == now.id && before.id == now.id) {  // walls along lines: a line that was deleted goes
+        const size_t had = f.moreShapes.size();
+        auto gone = [&](int id) { return std::none_of(now.shapes.begin(), now.shapes.end(), [&](const Shape& s) { return s.id == id; }); };
+        f.moreShapes.erase(std::remove_if(f.moreShapes.begin(), f.moreShapes.end(), gone), f.moreShapes.end());
+        return f.moreShapes.size() != had;
+    }
     if ((f.type != FeatureType::Extrude && f.type != FeatureType::Revolve) || f.thin > 0 || f.sketchId != now.id || before.id != now.id) return false;
     const std::vector<int> wasMore = f.moreShapes;
     const int wasMain = f.shapeId;
@@ -4818,8 +4858,17 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             }
         } else {
             if (f.type == FeatureType::Thread) {
-                const std::vector<BodySolid> both = cache.tools(SolidKey("thread").add(stepKey(i)).add(stepKey(si)), 2, {}, [&]() -> std::vector<Manifold> {
-                    Manifold clear, m = makeThread(f, doc.features[si], clear, error);
+                Feature now = f;
+                if (f.threadFull && !blank(partId))
+                    for (const Shape& c : doc.features[si].shapes)
+                        if (c.id == f.shapeId && c.type == ShapeType::Circle) {
+                            const SketchPlane& p = doc.features[si].plane;
+                            now.distance = roundLength(part.m, p.to3D(c.pos), f.holeFlip ? p.n : Vector3Negate(p.n), c.diameter / 2);
+                            if (now.distance <= 0) error = "The round face it was on is gone. Edit this and turn off Full length, or delete it";
+                        }
+                if (!error.empty()) { r.errors[i] = error; continue; }
+                const std::vector<BodySolid> both = cache.tools(SolidKey("thread").add(stepKey(i)).add(stepKey(si)).add(now.distance), 2, {}, [&]() -> std::vector<Manifold> {
+                    Manifold clear, m = makeThread(now, doc.features[si], clear, error);
                     if (!error.empty()) return {};
                     return {m, clear};
                 });

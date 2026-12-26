@@ -559,9 +559,9 @@ public:
                 s.a = tris[i].v[k]; s.b = tris[i].v[(k + 1) % 3];
                 s.n1 = tris[sx].n; s.n2 = tris[sy].n;
                 s.t1 = sx; s.t2 = sy;
-                for (const Vector3& v : tris[sy].v)
-                    if (Vector3DotProduct(s.n1, Vector3Subtract(v, s.a)) > 1e-5f) s.concave = true;
-                if (sy != y) s.concave = Vector3DotProduct(s.n1, Vector3Subtract(faces[tris[sy].face].centre, s.a)) > 0;  // (roughly: that one may be further along the face)
+                // Triangle x has its corners the same way round as seen from outside, so the edge itself says which way it folds.
+                // (Comparing with where the other face lies goes wrong when that is a ring, or a sliver is in between.)
+                s.concave = Vector3DotProduct(Vector3CrossProduct(s.n1, s.n2), Vector3Subtract(s.b, s.a)) < 0;
                 segs.push_back(s);
             }
         for (size_t k = 0; k < segs.size(); k++) { m_at[segs[k].va].push_back((int)k); m_at[segs[k].vb].push_back((int)k); }
@@ -657,8 +657,8 @@ public:
         const FaceName& name = nameOf(s);
         if (name != nameOf(t) || name.role.rfind("c", 0) == 0) return false;
         const Feature* f = tracker.m_doc.find(name.source);
-        if (f && (f->type == FeatureType::Import || f->type == FeatureType::BodyShell)) {
-            // these have no names to tell a flat side from the rounding that runs into it: the size does
+        if (f && (f->type == FeatureType::Import || f->type == FeatureType::BodyShell || f->type == FeatureType::Thread)) {
+            // these have no names to tell a flat side from the rounding that runs into it, or the end of a screw from its thread: the size does
             const float x = faces[a.face].area, y = faces[b.face].area;
             return std::max(x, y) < 6 * std::min(x, y);
         }

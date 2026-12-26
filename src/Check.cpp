@@ -721,6 +721,35 @@ int checkRegionsAndTrim() {
         std::snprintf(buf, sizeof buf, "%zu region(s), %.1f + %.1f, rectangle has %zu hole(s) (want 2, 200 + 200, 0)", regs.size(), a0, a1, holes.size());
         report(regs.size() == 2 && std::fabs(a0 - 200) < 0.01f && std::fabs(a1 - 200) < 0.01f && rectOk, "region-split-rect", buf);
     }
+    {   // closed shapes that overlap, or share a side: every area between the lines can be picked
+        auto areas = [](std::vector<Shape> shapes) {
+            Feature sk;
+            sk.id = 60; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+            sk.shapes = std::move(shapes);
+            std::vector<float> out;
+            for (const SketchRegion& r : sketchRegions(sk)) out.push_back(std::fabs(signedArea(r.shape.pts)));
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        // two circles of 20 mm, 10 mm apart: the lens in the middle is 2 r^2 acos(1/2) - 5 sqrt(300) = 122.8
+        const std::vector<float> two = areas({makeCircle(1, {0, 0}, 20), makeCircle(2, {10, 0}, 20)});
+        const bool lens = two.size() == 3 && std::fabs(two[0] - 122.8f) < 1 && std::fabs(two[1] - 191.3f) < 1 && std::fabs(two[2] - 191.3f) < 1;
+        // the opening of a clamp: a rectangle against the right side of a bigger one leaves a C
+        const std::vector<float> c = areas({makeRect(1, {0, 0}, 60, 70), makeRect(2, {12, 12}, 48, 46)});
+        bool clamp = false;
+        for (float a : c) clamp = clamp || std::fabs(a - (60 * 70 - 48 * 46)) < 0.5f;
+        std::snprintf(buf, sizeof buf, "%zu areas in two circles (want 3), C shape %s", two.size(), clamp ? "found" : "MISSING");
+        report(lens && clamp, "region-overlap", buf);
+    }
+    {   // a wall along a line takes the lines it is joined to along, and no others
+        Feature sk;
+        sk.id = 61; sk.type = FeatureType::Sketch; sk.plane = topPlane();
+        sk.shapes = {line(1, {0, 0}, {20, 0}), line(2, {20, 0}, {20, 10}), line(3, {20, 0}, {35, 0}), line(4, {50, 0}, {60, 0})};
+        std::vector<int> got = linesJoined(sk, 2);
+        const bool first = !got.empty() && got[0] == 2;
+        std::sort(got.begin(), got.end());
+        report(first && got == std::vector<int>({1, 2, 3}), "lines-joined", std::to_string(got.size()) + " lines (want 3)");
+    }
     {   // trim the top half off a circle crossed by a line: a half circle region is left
         Feature sk;
         sk.id = 8; sk.type = FeatureType::Sketch; sk.plane = topPlane();
@@ -3072,6 +3101,23 @@ int checkSketchAids() {
     SnapHit h = snapToSketch(sk, {50 + 7.3f, 20 + 7.0f}, 1);
     want(h.kind == SnapHit::Curve && std::fabs(Vector2Distance(h.pos, c.pos) - 10) < 1e-3f, "anywhere on a circle");
     want(snapToSketch(sk, {20, 10}, 1).kind == SnapHit::None, "nothing in empty space");
+    {   // straight above the middle of a circle: it stays there when the circle moves
+        Feature f = sk;
+        Shape small = c; small.id = 3; small.pos = {50, 30}; small.diameter = 4;
+        SnapHit top = snapToSketch(sk, {50.2f, 30.2f}, 1);
+        f.shapes.push_back(small);
+        want(top.kind == SnapHit::Quarter && joinShape(f, 3, {top}, {}) == 2, "tied to the top of a circle, two ways");
+        // corners of the flat pieces that a round edge of the part is made of don't take over from the edge
+        Feature part;
+        part.type = FeatureType::Sketch; part.plane = topPlane();
+        part.shapes = {c};
+        part.shapes[0].id = kPartShape;
+        part.shapes[0].link = {EdgeRef{}};
+        SnapOptions o;
+        for (int k = 0; k < 64; k++) o.corners.push_back({50 + 10 * std::cos(k * PI / 32), 20 + 10 * std::sin(k * PI / 32)});
+        SnapHit on = snapToSketch(part, {50.1f, 30.1f}, 1, o);
+        want(on.hasRef && on.kind == SnapHit::Quarter, "a round edge of the part holds on, not a corner in it");
+    }
     // what a new line lines up with
     LineAim a = aimLine(sk, {{100, 100}}, {}, {130, 100.4f}, 1, 0, {});
     want(kind(a, RuleType::Horizontal) && std::fabs(a.to.y - 100) < 1e-4f, "a nearly flat line becomes flat");

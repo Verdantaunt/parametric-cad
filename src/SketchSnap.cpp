@@ -154,7 +154,17 @@ SnapHit snapToSketch(const Feature& sk, Vector2 p, float tol, const SnapOptions&
         if (s && s->type == ShapeType::Polyline && !(o.skip && o.skip(*s)) && take(SnapHit::Centre, e.a, ofPart(*s))) { hit.ref = e.ref; hit.hasRef = true; }
     }
     if (take(SnapHit::Origin, {0, 0})) { hit.ref = {0, RefKind::Origin, 0}; hit.hasRef = true; }
-    for (Vector2 c : o.corners) take(SnapHit::Corner, c, true);  // corners of the part: its edges, which give a rule, go first
+    for (Vector2 c : o.corners) {  // corners of the part: its edges, which give a rule, go first
+        if (dist(p, c) >= best) continue;
+        bool round = false;  // only where two of the small flat pieces of a round edge meet: the edge itself holds on better
+        for (const SketchEntity& e : sketchEntities(sk)) {
+            const Shape* s = e.ref.kind == RefKind::Circle && !round ? shapeOf(sk, e.ref.shape) : nullptr;
+            SketchEntity f;
+            Vector2 on;
+            round = round || (s && ofPart(*s) && nearestPart(sk, {e}, c, 5e-3f, f, on, o.skip));
+        }
+        if (!round) take(SnapHit::Corner, c, true);
+    }
     if (hit.kind != SnapHit::None) return hit;
 
     std::vector<SketchEntity> all = sketchEntities(sk);
@@ -419,6 +429,9 @@ int joinShape(Feature& sk, int id, const std::vector<SnapHit>& hits, std::vector
         else if (hit->kind == SnapHit::Middle && hit->hasRef && hit->ref.shape != id) want.push_back(rule(RuleType::Midpoint, {mine, hit->ref}));
         else if (hit->kind == SnapHit::Curve || hit->kind == SnapHit::Quarter || hit->kind == SnapHit::Cross) {
             if (hit->hasRef) on(hit->ref);
+            const Shape* round = hit->kind == SnapHit::Quarter && hit->hasRef && hit->ref.shape != id ? shapeOf(sk, hit->ref.shape) : nullptr;
+            if (round && round->type == ShapeType::Circle)  // straight above, below or beside the middle: it stays there, and doesn't slide along
+                want.push_back(rule(std::fabs(key[i].x - round->pos.x) < std::fabs(key[i].y - round->pos.y) ? RuleType::Vertical : RuleType::Horizontal, {mine, {round->id, RefKind::Point, 0}}));
             if (hit->hasRef2) on(hit->ref2);
         }
     }
@@ -570,6 +583,9 @@ void placeDimension(const Feature& sk, SketchRule& r, Vector2 mouse) {
             bool inX = mouse.x > x0 && mouse.x < x1, inY = mouse.y > y0 && mouse.y < y1;
             if (inX && !inY) r.type = RuleType::HDistance;
             if (inY && !inX) r.type = RuleType::VDistance;
+        } else if (!lines && r.refs.size() == 2 && std::min(x1 - x0, y1 - y0) > 1e-3f) {
+            // Almost on a line across or up: they are meant to be. Straight across, a new number would swing one round the other.
+            r.type = x1 - x0 > y1 - y0 ? RuleType::HDistance : RuleType::VDistance;
         }
         r.labelOffset = sub(mouse, mul(add(a, b), 0.5f));
     } else if (r.type == RuleType::Angle) {

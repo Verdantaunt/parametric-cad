@@ -71,10 +71,33 @@ int App::bodyHere() {
     return edge >= 0 && Vector3Length(m_edgeBuild.edgeNormals[edge].first) > 0.5f ? m_edgeBuild.edgeBody[edge] : -1;
 }
 
+// Between two edges that are close together on the screen, like on the rim of a thin wall: the half in the middle is the face, or there
+// would be no spot left to click it.
+bool App::inThinFace(int edge) const {
+    const Vector2 mouse = GetMousePosition();
+    const ui::ScreenView screen(m_orbit.camera());
+    auto way = [&](size_t k) {  // from the mouse to the nearest spot on the edge
+        const Vector2 a = screen(m_edgeBuild.edges[k].first), ab = Vector2Subtract(screen(m_edgeBuild.edges[k].second), a);
+        const float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
+        return Vector2Subtract(Vector2Add(a, Vector2Scale(ab, t)), mouse);
+    };
+    const Vector2 w = way(edge);
+    const float   d = Vector2Length(w);
+    if (d < 1.5f) return false;  // right on it
+    for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
+        const Vector2 v = way(k);
+        const float   e = Vector2Length(v);
+        if (e < 0.5f || e > 3 * d || Vector2DotProduct(v, w) > -0.8f * e * d) continue;
+        if (edgeInSight(m_edgeBuild, (int)k, mouse)) return true;
+    }
+    return false;
+}
+
 void App::updateOver() {
     m_overFace = m_overEdge = m_overSketch = m_overArea = -1;
     const bool faces = m_hoverBody >= 0 && facesReady();
     if (faces) m_overEdge = edgeUnderMouse(6);
+    if (m_overEdge >= 0 && hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()) && inThinFace(m_overEdge)) m_overEdge = -1;
     if (m_overEdge >= 0 && Vector3Length(m_edgeBuild.edgeNormals[m_overEdge].first) < 0.5f) m_overEdge = -1;
     // a closed area lies on the face: that is what you see, so that is what lights up
     if (m_overEdge < 0 && !m_stressOpen && pickProfileUnderMouse(m_overSketch, m_overArea)) return;

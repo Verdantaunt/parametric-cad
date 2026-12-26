@@ -90,7 +90,7 @@ bool inUse(const Feature& f, const std::string& key, float v) {
     case FeatureType::EdgeFillet: return key == "edgeSize" || (key == "edgeSize2" && f.edgeTwo);
     case FeatureType::BodyShell: return key == "wall";
     case FeatureType::Move: return key == "angle" && v != 0;
-    case FeatureType::Thread: return any({"distance", "pitch"}) || (key == "clearance" && f.threadInside);
+    case FeatureType::Thread: return key == "pitch" || (key == "distance" && !f.threadFull) || (key == "clearance" && f.threadInside);
     case FeatureType::Joint:
         if (key == "distance" || key == "angle") return v != 0;
         if (key == "motionMin" || key == "motionMax") return f.motion != 0 && !(f.endless && f.motion != 2 && f.motion != 3);

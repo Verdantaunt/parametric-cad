@@ -184,6 +184,7 @@ void App::loadTab(int i) {
     forgetMeasure();
     m_hoverShape = m_hoverSketch = m_hoverProfile = m_hoverPlane = -1;
     m_loftFirstSketch = m_loftFirstShape = m_relShape = m_dimFirstShape = -1;
+    m_pickSketch = -1;
     m_loftAdding = m_newPipe = m_drawPick = false;
     m_drawHid = -1;
     m_rulePicks.clear();

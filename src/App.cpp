@@ -771,6 +771,14 @@ bool App::mouseInViewport() const {
     return !CheckCollisionPointRec(m, cube);
 }
 
+// The view toolbar and the cube only turn the view: a click there doesn't end the number being typed.
+bool App::onViewTools(Vector2 m) const {
+    if (ui::theme.navBar && CheckCollisionPointRec(m, m_navRect)) return true;
+    Rectangle cube = cubeRect();
+    cube.height += 22;
+    return !m_home && !m_drawingWs && !m_renderWs && CheckCollisionPointRec(m, cube);
+}
+
 float App::floatRight() const { return ui::screenW() - (panelVisible() ? kPanelW + 8.0f : 14.0f); }
 
 Rectangle App::cubeRect() const {
@@ -814,14 +822,26 @@ bool App::allInView() const {
     for (int k = 0; k < 8; k++) {
         const Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
         const Vector2 p = ui::toScreen({k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z}, m_orbit.camera());
-        if (p.x < 0 || p.x > ui::screenW() || p.y < kToolbarH || p.y > ui::screenH() - kStatusH) return false;
+        if (p.x < 0 || p.x > ui::screenW() - kPanelW || p.y < kToolbarH || p.y > ui::screenH() - kStatusH) return false;
     }
     return true;
 }
 
 void App::fitView() {
     Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
-    if (m_build.empty) { lo = {-50, 0, -50}; hi = {50, 0, 50}; }
+    bool any = !m_build.empty;
+    for (const Feature& f : m_doc.features) {  // what is drawn too: the open sketch and the ones that show
+        if (f.type != FeatureType::Sketch || !(m_mode == Mode::Sketch ? f.id == m_sketchId : !f.hidden)) continue;
+        for (const Shape& s : f.shapes)
+            for (const Polygon2& loop : shapeLoops(s, f.shapes))
+                for (Vector2 q : loop) {
+                    const Vector3 p = f.plane.to3D(q);
+                    lo = any ? Vector3Min(lo, p) : p;
+                    hi = any ? Vector3Max(hi, p) : p;
+                    any = true;
+                }
+    }
+    if (!any) { lo = {-50, 0, -50}; hi = {50, 0, 50}; }
     Vector3 c = Vector3Scale(Vector3Add(lo, hi), 0.5f);
     float size = Vector3Length(Vector3Subtract(hi, lo));
     m_orbit.setView(c, m_orbit.yaw(), m_orbit.pitch(), std::max(size * 1.6f, 40.0f));
@@ -1006,7 +1026,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
     };
     for (const Feature& f : m_doc.features) {
         if (f.type == FeatureType::Sketch && pickingDrawing() && !offersDrawing(f)) continue;
-        if (f.type != FeatureType::Sketch || (f.hidden && (m_mode == Mode::Model || (m_mode == Mode::PickProfile && !offersHidden())))) continue;
+        if (f.type != FeatureType::Sketch || (f.hidden && (m_mode == Mode::Model || (m_mode == Mode::PickProfile && !offersHidden() && f.id != m_pickSketch)))) continue;
         Vector2 p;
         float dist;
         if (!f.plane.intersect(ray, p, &dist)) continue;
@@ -1027,7 +1047,9 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         // A sketch that is shown wins over a hidden one, then the nearest, then (in the same plane) the smallest area
         const float same = std::max(0.01f, dist * 1e-4f);
-        const bool shown = !f.hidden && dist < wall + std::max(0.05f, dist * 2e-3f);
+        if (m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Thread || m_newFeatureType == FeatureType::Coil) &&
+            std::none_of(f.shapes.begin(), f.shapes.end(), [&](const Shape& s) { return s.id == id && s.type == ShapeType::Circle; })) continue;  // these go around a circle
+        const bool shown = f.id == m_pickSketch || (!f.hidden && dist < wall + std::max(0.05f, dist * 2e-3f));
         bool wins = !had || (shown != hadShown ? shown : dist < best - same || (dist < best + same && size(f, id) < size(*had, shapeId) * 0.999f));
         if (wins) { best = dist; had = &f; hadShown = shown; sketchId = f.id; shapeId = id; }
     }
@@ -1038,7 +1060,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
 bool App::pickingAreas() const {
     if (m_mode != Mode::EditFeature || toolOpen() != ToolKind::None) return false;
     const Feature* f = m_doc.find(m_featureId);
-    return f && (f->type == FeatureType::Extrude || f->type == FeatureType::Revolve) && f->thin <= 0 && m_doc.find(f->sketchId);
+    return f && (f->type == FeatureType::Extrude || f->type == FeatureType::Revolve) && m_doc.find(f->sketchId);
 }
 
 int App::areaUnderMouse() const {
@@ -1046,6 +1068,7 @@ int App::areaUnderMouse() const {
     Vector2 p;
     if (!mouseInViewport() || !sk->plane.intersect(ui::toWorldRay(GetMousePosition(), m_orbit.camera()), p)) return -1;
     const int id = pickShape(*sk, p, true);
+    if (m_doc.find(m_featureId)->thin > 0) return isOpenCurve(*sk, id) ? id : -1;  // walls along lines: one more line
     if (id >= kRegionIdBase) return id;
     for (const Shape& s : sk->shapes)
         if (s.id == id && isProfile(s)) return id;
@@ -1904,6 +1927,8 @@ void App::setSketchTool(SketchTool t) {
 void App::startFeature(FeatureType type) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (type == FeatureType::Extrude && !takePicks(false, true).empty()) { startPressPull(); return; }  // a face is pulled out
+    if (type == FeatureType::Thread)
+        if (const std::vector<PartPick> faces = takePicks(false, true); faces.size() == 1 && threadOnRound(faces[0].tri, false)) return;
     // If a sketch is open with a closed shape selected, use that shape directly.
     int sketchId = -1, shapeId = -1;
     if (m_mode == Mode::Sketch && m_selectedShape >= 0) {
@@ -1926,7 +1951,8 @@ void App::startFeature(FeatureType type) {
                 if (!sh.construction && !shapeClosed(sh) && sh.type == ShapeType::Polyline) { fits++; shapeId = sh.id; }
         if (fits == 1) sketchId = only->id;
         if (!fits && !only->shapes.empty() && (type == FeatureType::Extrude || type == FeatureType::Revolve || type == FeatureType::Loft))
-            if (std::string why = openingIn(*only); !why.empty()) message(why);
+            if (std::string why = openingIn(*only); !why.empty())
+                message(why + (type == FeatureType::Extrude ? " Click a line to make a wall along it instead." : ""));
     }
     if (type == FeatureType::Hole) {  // the circle that is picked, or else a place on the part
         const Shape* circle = nullptr;
@@ -1934,8 +1960,10 @@ void App::startFeature(FeatureType type) {
             for (const Shape& sh : s->shapes) if (sh.id == shapeId && sh.type == ShapeType::Circle) circle = &sh;
         if (!circle) { startHole(); return; }
     }
+    const int from = only && only->type == FeatureType::Sketch ? only->id : -1;
     enterModel();
     m_newFeatureType = type;
+    m_pickSketch = from;
     m_pullBuild = -1;
     m_loftFirstSketch = m_loftFirstShape = -1;
     m_newPipe = false;
@@ -2092,14 +2120,7 @@ void App::createFeature(int sketchId, int shapeId) {
     f.angle    = 360.0f;
     if (f.type == FeatureType::Thread) {
         f.holeFlip = holeFlip;
-        // ISO coarse pitch for the nearest metric size
-        static const float sizes[][2] = {{2, 0.4f}, {2.5f, 0.45f}, {3, 0.5f}, {4, 0.7f}, {5, 0.8f}, {6, 1.0f}, {8, 1.25f},
-                                         {10, 1.5f}, {12, 1.75f}, {14, 2.0f}, {16, 2.0f}, {20, 2.5f}, {24, 3.0f}, {30, 3.5f}};
-        f.pitch = 0.5f;
-        float best = 1e9f;
-        for (auto& sz : sizes)
-            if (std::fabs(sz[0] - holeD) < best) { best = std::fabs(sz[0] - holeD); f.pitch = sz[1]; }
-        if (holeD > 30) f.pitch = 3.5f;
+        f.pitch = coarsePitch(holeD, false);
         f.distance = 10.0f;
         // Inside (nut) when the circle sits in solid material seen from above, outside (bolt) when there is a rod
         f.threadInside = false;
@@ -2113,7 +2134,11 @@ void App::createFeature(int sketchId, int shapeId) {
         f.coilTurns = 5;
     }
     if (f.type == FeatureType::Extrude)
-        if (Feature* s = m_doc.find(sketchId); s && isOpenCurve(*s, shapeId)) f.thin = 2.0f;  // an open line: a wall along it
+        if (Feature* s = m_doc.find(sketchId); s && isOpenCurve(*s, shapeId)) {  // an open line: a wall along it and what it joins
+            f.thin = 2.0f;
+            f.moreShapes = linesJoined(*s, shapeId);
+            f.moreShapes.erase(f.moreShapes.begin());
+        }
     if (f.type == FeatureType::Hole) {
         f.cut        = true;
         f.holeFlip   = holeFlip;
@@ -2256,7 +2281,11 @@ int App::edgeUnderMouse(float reach) const {
         Vector2 ab = Vector2Subtract(b, a);
         float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
         float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
-        if (d < best) near.push_back({d, (int)k});
+        if (d >= best) continue;
+        // At a corner all of its edges are about as near. The mouse has room on a long one elsewhere, so there a short one wins.
+        const float length = Vector2Length(ab), toEnd = std::min(t, 1 - t) * length;
+        const float held = length > 30 && toEnd < 10 ? 2.5f * (1 - toEnd / 10) : 0;
+        near.push_back({d + held, (int)k});
     }
     std::sort(near.begin(), near.end());
     for (const auto& [d, k] : near)  // the nearest one that isn't behind the part
@@ -4306,6 +4335,10 @@ void App::handleViewportClick() {
         break;
     case Mode::PickProfile: {
         if (m_hoverSketch < 0 && pickFaceToPull()) break;
+        if (m_newFeatureType == FeatureType::Thread && m_hoverSketch < 0) {
+            if (m_hoverFace < 0 || !threadOnRound(m_hoverFace)) message("Click a round face, like a rod or a hole, or a circle in a sketch");
+            break;
+        }
         if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : offersHidden() ? "Click inside a closed shape" : "Click inside a closed shape. A hidden sketch: click its eye in the browser first"); break; }
         bool twoPicks = (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && !m_newPipe;
         if (twoPicks && m_loftFirstSketch < 0) {
@@ -4660,6 +4693,10 @@ void App::handleShortcuts() {
         return;
     }
 
+    // these two never type anything, so they also work in the middle of a number
+    if (IsKeyPressed(KEY_F6)) fitView();
+    if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
+
     if (m_mode == Mode::EditFeature) {
         if (esc && (m_loftAdding || m_drawPick)) m_loftAdding = m_drawPick = false;  // stop picking, keep the rest
         else if (enter) {
@@ -4670,6 +4707,8 @@ void App::handleShortcuts() {
         return;
     }
     if (fieldFocused) {
+        // A click on a dimension opens its number. Nothing typed yet, so Del is for the dimension itself, as the panel says.
+        if (IsKeyPressed(KEY_DELETE) && m_mode == Mode::Sketch && m_fieldFresh && m_selRule >= 0 && !CheckCollisionPointRec(GetMousePosition(), m_dialogRect)) { deleteRule(m_selRule); return; }
         if (nextDimension()) return;
         if (enter && !m_fieldBad.empty()) message(m_fieldBad);
         else if (enter || esc) {
@@ -4736,8 +4775,8 @@ void App::handleShortcuts() {
     // The letters are Fusion's. What Fusion has no letter for, and used to have one here, is on Shift + that letter.
     auto key = [&](int k) { return !shift && IsKeyPressed(k); };
     auto shifted = [&](int k) { return shift && IsKeyPressed(k); };
-    if (IsKeyPressed(KEY_F6)) fitView();
-    if (IsKeyPressed(KEY_F1)) m_keysPanel = !m_keysPanel;
+    // A number typed while a dimension follows the mouse: it goes down there, with that number.
+    if (m_mode == Mode::Sketch && m_tool == SketchTool::Rule && !m_rulePicks.empty() && typeDimension()) return;
     if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0, true);
     if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
     if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) setStandardView(2);

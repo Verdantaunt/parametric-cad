@@ -36,6 +36,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <array>
 #include <vector>
 
 // Screen layout (pixels). Some of these depend on the theme: see applyLayout().
@@ -281,6 +282,7 @@ private:
 
     // ---- helpers ----
     bool  mouseInViewport() const;
+    bool  onViewTools(Vector2 m) const;
     bool browserHit(Vector2 m) const;  // on the browser? (floating: only its header and row labels count)
     bool  panelVisible() const;
     float floatRight() const;  // where floating cards end: the edge of the view, or beside the dialog
@@ -365,6 +367,7 @@ private:
     bool    isRoundEdge(int seg) const;  // this edge of m_edgeBuild is a circle, or a part of one
     int     edgeOfRound(int tri);    // a round edge of this round face of m_edgeBuild, -1 = it isn't round
     bool    editingPattern() const;  // in a line or a circle: an edge says which way
+    bool    inThinFace(int edge) const;
     int     edgeUnderMouse(float reach = 9) const;  // of m_edgeBuild, -1 = none
     EdgeRef edgeChain(int seg) const;         // the whole straight edge a picked segment belongs to
     // The edge a click picks: one straight edge, or every piece of a smooth (curved or tangent) edge.
@@ -599,6 +602,8 @@ private:
     void    tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name, const std::set<int>& asked = {});
     std::set<int> failedSteps() const;
     std::string openingIn(const Feature& sketch) const;  // why a sketch has no closed area ("" = it has one)
+    bool    threadOnRound(int tri, bool sayWhy = true);  // a thread on this round face of m_edgeBuild. False when it isn't one.
+    static float coarsePitch(float diameter, bool hole);  // ISO coarse pitch for the nearest size; hole: for one drilled for a thread
     bool    pickFaceToPull();   // extrude: a face of the part instead of a sketch
     void    faceUnderExtrude(); // which one the mouse is on
     float   edgeRoom(const Feature& f);  // the biggest fillet or chamfer there is room for (0 = not known)
@@ -652,6 +657,7 @@ private:
     bool dropKeys();
     std::string m_dropShut;             // ...or was closed by this click, so the same click doesn't open it again
     bool m_dialogBesideCube = false;    // a tall dialog goes up beside the view cube
+    std::array<int, 3>   m_dialogWas{};               // which window the dialog was for, to keep it in its place
     bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true, m_showConstruction = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
@@ -802,6 +808,7 @@ private:
     std::map<int, bool>  m_paramsFolded;            // steps, by id
     std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
+    int                  m_pickSketch = -1;   // the sketch that was selected when the tool started: offered through the part, also when it is hidden
     std::vector<float>   m_lineBulges;      // one per finished segment
     BuildResult          m_edgeBuild;          // the part before the fillet being edited (its edges are picked)
     int                  m_hoverEdge = -1;
@@ -1411,6 +1418,7 @@ private:
     void                   updateLabelDrag();
     void                   updateRuleEdit();
     void                   focusRule(int index);
+    bool                 typeDimension();
     void                   placeRule(SketchRule r, Vector2 mouse, bool atMouse);
     void                   applyRule(SketchRule r);
     void                   applyRules(std::vector<SketchRule> rules);  // one step to undo

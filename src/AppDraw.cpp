@@ -110,7 +110,7 @@ bool App::numberField(int id, Rectangle r, float& value) {
                 if (m_mode != Mode::EditFeature) m_fieldUndoTaken = false;
             }
             m_mouseUsed = true;
-        } else if (m_focusField == id && m_frame != m_focusFrame && !m_formulaPick) {
+        } else if (m_focusField == id && m_frame != m_focusFrame && !m_formulaPick && !onViewTools(m)) {
             m_focusField = -1;
             if (!m_fieldBad.empty()) message(m_fieldBad + ". It is still " + fmt(value) + ".");  // (OK waits for one more click)
         }
@@ -218,7 +218,7 @@ bool App::textField(int id, Rectangle r, std::string& value, float indent) {
                 m_fieldUndoTaken = false;
             }
             m_mouseUsed = true;
-        } else if (m_focusField == id && m_frame != m_focusFrame) {
+        } else if (m_focusField == id && m_frame != m_focusFrame && !onViewTools(m)) {
             m_focusField = -1;
         }
     }
@@ -2549,7 +2549,7 @@ void App::drawToolbar() {
         if (tool(55, Icon::Sweep, "Sweep", "Sweep\nSlide a shape along a path: pipes, handles, rails.\nClick the shape, then the path (a line or arcs).", sweepOn)) startFeature(FeatureType::Sweep);
         bool holeOn = toolOpen() == ToolKind::Hole;
         bool threadOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Thread;
-        if (tool(58, Icon::Thread, "Thread", "Thread\nA metric screw thread at a sketch circle:\noutside (bolt) on a rod, or inside (nut).", threadOn))
+        if (tool(58, Icon::Thread, "Thread", "Thread\nA metric screw thread on a rod\nor in a hole: click its round face.", threadOn))
             startFeature(FeatureType::Thread);
         bool ribOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Rib);
         if (listTool(77, Icon::Rib, "Rib", ribOn, part)) startFeature(FeatureType::Rib);
@@ -3720,7 +3720,10 @@ void App::drawProperties() {
     float x = (float)(W - kPanelW), under = (float)kToolbarH + 8 + kCubeSize + 6, top = (float)kToolbarH + 8;
     const float bottom = (float)ui::screenH() - kStatusH - 8;
     float y = std::max(top, std::min(under, bottom - m_dialogH));
-    m_dialogBesideCube = y < under;
+    // Once it had to go up it stays there while it is open, so that its boxes don't jump away from the mouse when a row comes or goes.
+    const std::array<int, 3> which = {(int)m_mode, m_mode == Mode::EditFeature ? m_featureId : m_mode == Mode::Sketch ? m_sketchId : m_selectedFeature, (int)ui::screenH()};
+    m_dialogBesideCube = y < under || (m_dialogBesideCube && which == m_dialogWas);
+    m_dialogWas = which;
     if (m_dialogBesideCube) y = top;
     m_dialogRect = {x, y, (float)kPanelW, std::min(m_dialogH, std::max(160.0f, bottom - y))};
     m_dialogOver = std::max(0.0f, m_dialogH - m_dialogRect.height);
@@ -3861,8 +3864,8 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (m_newFeatureType == FeatureType::Thread) {
-            panelText("Click a circle in a sketch. Its diameter is the thread size (8 = M8).", kText);
-            panelText("Bolt: extrude the circle into a rod first, then thread it. Nut: draw the circle on solid material (no hole needed): the thread cuts its own hole.", kSubtle);
+            panelText("Click a round face: a rod, or the inside of a hole.", kText);
+            panelText("Or click a circle in a sketch. Its diameter is the thread size (8 = M8), and on solid material it cuts its own hole.", kSubtle);
             if (panelButton("Cancel")) enterModel();
             break;
         }
@@ -3873,6 +3876,7 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         panelText("Click inside a closed shape of a sketch. Shapes drawn inside it become holes.", kSubtle);
+        if (m_newFeatureType == FeatureType::Extrude) panelText("Click a line that isn't closed to make a wall along it.", kSubtle);
         if (m_newFeatureType == FeatureType::Extrude && !m_build.empty) panelText("Or click a flat face of the part to pull it out.", kSubtle);
         if (m_newFeatureType == FeatureType::Revolve)
             panelText("Revolve spins the shape around the sketch's X or Y axis (the red/green lines through its origin).", kSubtle);
@@ -4192,20 +4196,23 @@ void App::drawPropertiesBody(float x) {
             if (sk)
                 for (const Shape& s : sk->shapes)
                     if (s.id == f->shapeId) dia = s.diameter;
+            if (f->threadOnFace && f->threadInside) dia += f->pitch;
+            if (std::fabs(dia - std::round(dia)) < 0.16f) dia = std::round(dia);  // (a hole for M8 is 6.8 mm, not exactly 6.75)
             std::string t = "M" + fmt(dia) + " x " + fmt(f->pitch) + (f->threadInside ? "  (nut)" : "  (bolt)");
             panelText(t.c_str(), kText);
             int in = f->threadInside ? 1 : 0;
-            if (panelToggle("Kind", "Outside", "Inside", in)) { f->threadInside = in == 1; m_dirty = true; rebuild(); }
-            panelNumber(1, "Length (mm)", f->distance);
+            if (!f->threadOnFace && panelToggle("Kind", "Outside", "Inside", in)) { f->threadInside = in == 1; m_dirty = true; rebuild(); }
+            if (f->threadOnFace && panelCheck("Full length", f->threadFull)) { m_dirty = true; rebuild(); if (!f->threadFull) focusNumber(1, f->distance); }
+            if (!f->threadFull) panelNumber(1, "Length (mm)", f->distance);
             panelNumber(2, "Pitch (mm)", f->pitch);
             if (f->threadInside) panelNumber(3, "Clearance (mm)", f->clearance);
-            if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
+            if (!f->threadOnFace && panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
             if (!f->threadRight && !f->holeFlip) {
                 panelText("This thread is from an older version and winds left. Normal screws don't fit it.", kSubtle);
                 if (panelButton("Make it wind right")) { f->threadRight = true; m_dirty = true; rebuild(); }
             }
             panelText(f->threadInside ? "The nut thread is cut a little larger (clearance) so a printed bolt fits. 0.2 mm suits most printers."
-                                      : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
+                      : f->threadOnFace ? "The thread follows the rod when you change its thickness or length." : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
         } else if (f->type == FeatureType::Split) {
             panelBody(*f, "Body", f->body, false, false);
             panelSplitWith(f);
@@ -4719,7 +4726,7 @@ void App::drawPropertiesBody(float x) {
         } else if (f->type == FeatureType::Construct) {
             panelText(conSummary(*f).c_str(), kSubtle);
         } else if (f->type == FeatureType::Thread) {
-            std::string t = std::string(f->threadInside ? "Nut thread, pitch " : "Bolt thread, pitch ") + fmt(f->pitch) + " mm, " + fmt(f->distance) + " mm long";
+            std::string t = std::string(f->threadInside ? "Nut thread, pitch " : "Bolt thread, pitch ") + fmt(f->pitch) + " mm, " + (f->threadFull ? "full length" : fmt(f->distance) + " mm long");
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Move) {
             const bool one = f->angle != 0;
@@ -4824,7 +4831,7 @@ void App::drawStatus() {
     case Mode::Model:
         break;  // the keys, below
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
-    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
+    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Thread ? "Click a round face, or a circle in a sketch. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
@@ -4842,6 +4849,7 @@ void App::drawStatus() {
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click edges to round them, or a flat face for all of its edges (click again to remove). Type the size. Enter: OK, Esc: cancel."
              : editingFlange() ? "Click edges of the sheet (click again to take one out). Type a number. Enter: OK, Esc: cancel."
+             : pickingAreas() && m_doc.find(m_featureId)->thin > 0 ? "Type a number. Click another line of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
         break;
@@ -5344,12 +5352,12 @@ void App::draw() {
         if (f.type != FeatureType::Sketch) continue;
         if (m_mode == Mode::EditFeature && m_builtUpTo >= 0 && (int)i >= m_builtUpTo) continue;  // comes later than what is edited
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
-        bool show = !f.hidden || isActive || ((m_mode == Mode::PickProfile && offersHidden()) || (m_holeCircle && toolOpen() == ToolKind::Hole) ? sketchWaits(f) : false) || f.id == m_selectedFeature ||
+        bool show = !f.hidden || isActive || ((m_mode == Mode::PickProfile && (offersHidden() || f.id == m_pickSketch)) || (m_holeCircle && toolOpen() == ToolKind::Hole) ? f.id == m_pickSketch || sketchWaits(f) : false) || f.id == m_selectedFeature ||
                     (pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id) || (pickingDrawing() && offersDrawing(f));
         if (!show || isActive) continue;
         drawCanvas(f, false);
         // while areas are picked it shows through the part: what can be clicked can be seen
-        const bool through = m_mode == Mode::PickProfile ? !f.hidden : pickingDrawing() ? offersDrawing(f) : pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id;
+        const bool through = m_mode == Mode::PickProfile ? !f.hidden || f.id == m_pickSketch : pickingDrawing() ? offersDrawing(f) : pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id;
         if (through) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }
         drawSketch(f, false);
         if (through) { rlDrawRenderBatchActive(); rlEnableDepthTest(); }

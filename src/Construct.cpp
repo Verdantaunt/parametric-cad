@@ -301,23 +301,38 @@ bool circleOf(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair<
         }
     if (best.size() < 4) return false;
     // all its points together give the centre best
-    Vector3 u, v, mid{0, 0, 0};
-    for (const Vector3& p : best) mid = Vector3Add(mid, Vector3Scale(p, 1.0f / (float)best.size()));
-    frameOf(bestN, u, v);
-    double m[3][3] = {}, rhs[3] = {}, x[3];
-    for (const Vector3& p : best) {
-        Vector3 d = Vector3Subtract(p, mid);
-        double px = Vector3DotProduct(d, u), py = Vector3DotProduct(d, v), row[3] = {px, py, 1}, z = px * px + py * py;
-        for (int i = 0; i < 3; i++) {
-            for (int j = 0; j < 3; j++) m[i][j] += row[i] * row[j];
-            rhs[i] += row[i] * z;
+    auto fit = [&](const std::vector<Vector3>& pts, Circle& c) {
+        Vector3 u, v, mid{0, 0, 0};
+        for (const Vector3& p : pts) mid = Vector3Add(mid, Vector3Scale(p, 1.0f / (float)pts.size()));
+        frameOf(bestN, u, v);
+        double m[3][3] = {}, rhs[3] = {}, x[3];
+        for (const Vector3& p : pts) {
+            Vector3 d = Vector3Subtract(p, mid);
+            double px = Vector3DotProduct(d, u), py = Vector3DotProduct(d, v), row[3] = {px, py, 1}, z = px * px + py * py;
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) m[i][j] += row[i] * row[j];
+                rhs[i] += row[i] * z;
+            }
         }
+        if (!solve3(m, rhs, x)) return false;
+        double cx = x[0] / 2, cy = x[1] / 2;
+        c.centre = Vector3Add(mid, Vector3Add(Vector3Scale(u, (float)cx), Vector3Scale(v, (float)cy)));
+        c.normal = steady(bestN);
+        c.radius = (float)std::sqrt(std::max(0.0, x[2] + cx * cx + cy * cy));
+        return true;
+    };
+    if (!fit(best, out)) return false;
+    // At the end of a thread the arc runs on into a curve that slowly leaves it: without those points the rest is right on one circle.
+    std::vector<Vector3> left = best;
+    for (Circle c = out; left.size() >= 6 && left.size() * 5 >= best.size() * 3;) {
+        size_t worst = 0;
+        float most = 0;
+        for (size_t k = 0; k < left.size(); k++)
+            if (const float d = std::fabs(Vector3Distance(left[k], c.centre) - c.radius); d > most) { most = d; worst = k; }
+        if (most < 0.001f) { out = c; break; }
+        left.erase(left.begin() + worst);
+        if (!fit(left, c)) break;
     }
-    if (!solve3(m, rhs, x)) return false;
-    double cx = x[0] / 2, cy = x[1] / 2;
-    out.centre = Vector3Add(mid, Vector3Add(Vector3Scale(u, (float)cx), Vector3Scale(v, (float)cy)));
-    out.normal = steady(bestN);
-    out.radius = (float)std::sqrt(std::max(0.0, x[2] + cx * cx + cy * cy));
     return true;
 }
 

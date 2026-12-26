@@ -193,7 +193,29 @@ Curve arcAlong(const std::vector<std::pair<Vector3, Vector3>>& pieces, std::pair
             if (cut) { centre = c; radius = r; }
         }
     }
-    if (cut) {
+    // The end of a thread: the arc runs on into a curve that slowly leaves it. Only what is right on one circle counts,
+    // or its middle would be a little beside the middle of the screw.
+    bool core = false;
+    for (size_t off = 1; off <= 4 && !cut && !core && worst > 0.002f && line.size() >= off + 6; off++)
+        for (size_t left = 0; left <= off && !core; left++) {
+            const std::vector<Vector2> inner(line.begin() + left, line.end() - (off - left));
+            Vector2 c;
+            float r = 0;
+            if (!circleThrough(inner, c, r) || r < 0.05f) continue;
+            core = true;
+            for (Vector2 q : inner) core = core && std::fabs(Vector2Distance(q, c) - r) < 0.0005f;
+            if (left > 0) core = core && std::fabs(Vector2Distance(line[left - 1], c) - r) > 0.002f;
+            if (left < off) core = core && std::fabs(Vector2Distance(line[line.size() - (off - left)], c) - r) > 0.002f;
+            if (!core) continue;
+            const bool turned = Vector2Distance(line.front(), a) > Vector2Distance(line.back(), a);
+            a = turned ? inner.back() : inner.front();
+            b = turned ? inner.front() : inner.back();
+            out.from = flat.to3D(a);
+            out.to = flat.to3D(b);
+            centre = c;
+            radius = r;
+        }
+    if (cut || core) {
         const Vector2 u = Vector2Subtract(a, centre), v = Vector2Subtract(b, centre);
         out.turn = std::atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
         if (out.turn < 0) out.turn += 2 * PI;

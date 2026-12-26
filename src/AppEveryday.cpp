@@ -263,7 +263,8 @@ std::string App::openingIn(const Feature& sketch) const {
 // ---------------------------------------------------------------------------
 void App::faceUnderExtrude() {
     m_hoverFace = -1;
-    if (m_newFeatureType != FeatureType::Extrude || m_build.empty) return;
+    const bool thread = m_newFeatureType == FeatureType::Thread;
+    if ((m_newFeatureType != FeatureType::Extrude && !thread) || m_build.empty) return;
     if (m_pullBuild != m_buildCount) {  // the faces are looked up (and drawn) in here
         // (with whole faces: a round one lights up all the way round)
         m_edgeBuild = buildModelBefore(m_doc, m_builtUpTo >= 0 ? m_doc.features[m_builtUpTo].id : -1, m_buildMemory.get());
@@ -272,14 +273,118 @@ void App::faceUnderExtrude() {
     const Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
     const TriangleHit hit = hitPart(m_edgeBuild, ray, seenOnly());
     if (hit.tri < 0) return;
+    if (con::Round round; thread && !conRound(hit.tri, round)) return;
     if (const Feature* sk = m_doc.find(m_hoverSketch)) {
         Vector2 p;
         float dist;
-        // a sketch that is used up and hidden doesn't shine through the part
-        if (!sk->hidden || !sk->plane.intersect(ray, p, &dist) || dist <= hit.distance + 0.01f) return;
+        // a sketch that is used up and hidden doesn't shine through the part, and doesn't cover a hole that was made from it
+        if (sk->id == m_pickSketch || !sk->hidden || !sk->plane.intersect(ray, p, &dist) || (!thread && dist <= hit.distance + 0.01f)) return;
         m_hoverSketch = m_hoverProfile = -1;
     }
     m_hoverFace = hit.tri;
+}
+
+float App::coarsePitch(float diameter, bool hole) {
+    static const float sizes[][2] = {{2, 0.4f}, {2.5f, 0.45f}, {3, 0.5f}, {4, 0.7f}, {5, 0.8f}, {6, 1.0f}, {8, 1.25f},
+                                     {10, 1.5f}, {12, 1.75f}, {14, 2.0f}, {16, 2.0f}, {20, 2.5f}, {24, 3.0f}, {30, 3.5f}};
+    float pitch = 3.5f, best = 1e9f;
+    if (diameter > (hole ? 26.5f : 30.0f)) return pitch;
+    for (const auto& [size, step] : sizes)
+        if (const float off = std::fabs((hole ? size - step : size) - diameter); off < best) { best = off; pitch = step; }
+    return pitch;
+}
+
+// Fusion's way to a thread: click the rod or the hole. It gets a hidden sketch on the end of the round face, with a circle
+// tied to the edge there, so that the thread follows when the rod gets thicker or moves.
+bool App::threadOnRound(int tri, bool sayWhy) {
+    con::Round round;
+    if (tri < 0 || tri >= (int)m_edgeBuild.tris.size() || !conRound(tri, round)) return false;
+    const Vector3 axis = con::steady(round.dir);
+    const int body = bodyOfTri(m_edgeBuild, tri);
+    const Vector3 corner = Vector3Subtract(m_edgeBuild.tris[tri].a, round.centre);
+    const bool inside = Vector3DotProduct(m_edgeBuild.tris[tri].normal, Vector3Subtract(corner, Vector3Scale(axis, Vector3DotProduct(corner, axis)))) < 0;
+    if (round.radius < 0.5f) { if (sayWhy) message("That is too small for a thread"); return sayWhy; }
+
+    // It starts at the end that has a flat face: on it, or (when the end is chamfered) near it. The one that faces you, when both have.
+    struct End { Vector3 at, n; int face = -1; float gap = 1e30f; bool seen = false; } ends[2];
+    for (int k = 0; k < 2; k++) {
+        End& e = ends[k];
+        e.n  = Vector3Scale(axis, k ? -1.0f : 1.0f);
+        e.at = Vector3Add(round.centre, Vector3Scale(e.n, round.half));
+        e.seen = Vector3DotProduct(e.n, Vector3Subtract(m_orbit.camera().position, m_orbit.camera().target)) > 0;
+        for (int t = 0; t < (int)m_edgeBuild.tris.size(); t++) {
+            const Triangle3& tr = m_edgeBuild.tris[t];
+            if (Vector3DotProduct(tr.normal, e.n) < 0.9999f || bodyOfTri(m_edgeBuild, t) != body) continue;
+            float near = 1e30f;  // from the axis
+            for (Vector3 v : {tr.a, tr.b, tr.c}) {
+                const Vector3 d = Vector3Subtract(v, e.at);
+                near = std::min(near, Vector3Length(Vector3Subtract(d, Vector3Scale(e.n, Vector3DotProduct(d, e.n)))));
+            }
+            const float off = std::fabs(Vector3DotProduct(Vector3Subtract(tr.a, e.at), e.n));
+            if (near < round.radius * 1.6f + 0.1f && off < round.radius && off < e.gap - 1e-3f) { e.gap = off; e.face = t; }
+        }
+    }
+    const bool second = std::fabs(ends[0].gap - ends[1].gap) > 0.01f ? ends[1].gap < ends[0].gap : ends[1].seen;
+    const End& end = ends[second ? 1 : 0];
+
+    Feature sk;
+    sk.type   = FeatureType::Sketch;
+    sk.hidden = true;
+    if (end.face >= 0) {
+        const Triangle3& t = m_edgeBuild.tris[end.face];
+        const Vector3 on = Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), 1.0f / 3);
+        const int owner = end.face < (int)m_edgeBuild.triFeature.size() ? m_edgeBuild.triFeature[end.face] : -1;
+        sk.plane         = planeFromFace(on, end.n);
+        sk.planeName     = "Face";
+        sk.attachFeature = findCapFace(m_doc, on, end.n, sk.attachCap, owner);
+        sk.edges         = {{on, on, end.n, {0, 0, 0}, false}};
+        const float off = Vector3DotProduct(Vector3Subtract(end.at, on), end.n);
+        if (std::fabs(off) > 1e-3f) {
+            sk.planeOffset  = off;
+            sk.plane.origin = Vector3Add(sk.plane.origin, Vector3Scale(sk.plane.n, off));
+        }
+    } else {
+        sk.plane = planeFromFace(end.at, end.n);
+    }
+    Shape c;
+    bool tied = false;
+    for (const PartEdge& e : edgesIn(m_edgeBuild, sk.plane, m_hiddenBodies))
+        if (!tied && e.round && std::fabs(e.radius - round.radius) < 0.02f && Vector3Distance(e.centre, end.at) < 0.02f) tied = tiedShape(e, sk.plane, c);
+    if (!tied) {
+        c          = Shape{};
+        c.type     = ShapeType::Circle;
+        c.pos      = sk.plane.to2D(end.at);
+        c.diameter = 2 * round.radius;
+    }
+    c.construction = false;
+
+    enterModel();
+    beginChange();
+    sk.id   = m_doc.nextId++;
+    sk.name = m_doc.newName(sk.type);
+    c.id    = sk.nextShapeId++;
+    sk.shapes = {c};
+    addFeature(sk);
+    Feature f;
+    f.id           = m_doc.nextId++;
+    f.type         = FeatureType::Thread;
+    f.name         = m_doc.newName(f.type);
+    f.sketchId     = sk.id;
+    f.shapeId      = c.id;
+    f.body         = body;
+    f.threadOnFace = f.threadFull = true;
+    f.threadInside = inside;
+    f.pitch        = coarsePitch(2 * round.radius, inside);
+    f.distance     = std::round(20 * round.half) / 10;
+    addFeature(f);
+    openTool(f.id);
+    rebuild();
+    beginEdit(true);
+    m_featureId       = f.id;
+    m_selectedFeature = f.id;
+    m_fieldUndoTaken  = true;
+    m_focusField      = -1;
+    return true;
 }
 
 bool App::pickFaceToPull() {

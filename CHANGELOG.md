@@ -161,6 +161,37 @@ Not solved: a tapered knob with grips can get short stray lines at the sharp edg
 - **Delete face** on a part with more than 32 faces around the hole could mix some of them up. Fixed.
 - `Space` plays and pauses the motion study, as the tip always claimed.
 
+## Unreleased: an Arduino box, a phone stand and a clamp
+
+Three ordinary parts made with real clicks from the first sketch to the 3D print file, and then changed from the first dimension on.
+Everything that broke or annoyed on the way is fixed.
+
+### Threads the way you expect
+
+- **Thread: click the rod or the hole.** The size, the pitch and the length come from the face you click, inside or outside. When the rod gets
+  thicker or longer later, the thread follows. Untick *Full length* to type your own. Circles in sketches still work.
+- **The end of a screw** is a face of its own, so you can click it and sketch a knob on it, and the knob sits exactly in the middle.
+- **3D print files of threaded parts** no longer have tiny triangles without area, which some slicers call broken edges.
+
+### Sketches
+
+- **Shapes that overlap or share a side** are divided into separate areas, like in Fusion. Draw a small rectangle against the side of a big one
+  and pick the C that is left.
+- **Walls along lines:** click one line, and the lines joined to it come along. Click more of them to add or remove. Corners get round joints.
+- **Dimensions:** start typing while the dimension follows the mouse and it is placed with that number. Points that are almost in line give the
+  horizontal or vertical distance. `Del` works on a dimension you just made.
+- **A point on the round edge of a part** is tied to it, also straight above, below or beside the middle. It used to be left behind when the part
+  was moved.
+- **Extrude with a sketch selected** lets you click its areas right through the part.
+
+### Easier to click
+
+- **Thin rims:** a click in the middle of a narrow face picks the face, not the edge beside it. At a corner the short edge wins over the long ones.
+- **`F6`** fits the sketch you are working in too, makes room for the dialog, and works while you type. So does `F1`.
+- **Dialogs stay where they are** when they get taller.
+- **Hole on a pin** starts at half the width of the pin, so the pin is still there. `Tab` goes through the fields in the order they stand.
+- **Making a fillet smaller** no longer warns that an edge is gone when it isn't.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

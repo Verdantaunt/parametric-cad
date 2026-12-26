@@ -1250,6 +1250,32 @@ bool isOpenCurve(const Feature& sketch, int shapeId) {
     return false;
 }
 
+std::vector<int> linesJoined(const Feature& sketch, int shapeId) {
+    std::vector<int> all;
+    if (!isOpenCurve(sketch, shapeId)) return all;
+    std::vector<std::pair<int, Polygon2>> lines;
+    for (const Shape& s : sketch.shapes)
+        if (isOpenCurve(sketch, s.id)) lines.push_back({s.id, shapeOutline(s)});
+    auto on = [](Vector2 p, const Polygon2& line) {
+        for (size_t i = 0; i + 1 < line.size(); i++) {
+            const Vector2 d = Vector2Subtract(line[i + 1], line[i]);
+            const float t = Clamp(Vector2DotProduct(Vector2Subtract(p, line[i]), d) / std::max(Vector2LengthSqr(d), 1e-12f), 0, 1);
+            if (Vector2Distance(p, Vector2Add(line[i], Vector2Scale(d, t))) < 2e-3f) return true;
+        }
+        return false;
+    };
+    auto touch = [&](const Polygon2& a, const Polygon2& b) {
+        return a.size() > 1 && b.size() > 1 && (on(a.front(), b) || on(a.back(), b) || on(b.front(), a) || on(b.back(), a));
+    };
+    all.push_back(shapeId);
+    for (size_t k = 0; k < all.size(); k++) {
+        const auto at = std::find_if(lines.begin(), lines.end(), [&](const auto& l) { return l.first == all[k]; });
+        for (const auto& [id, line] : lines)
+            if (std::find(all.begin(), all.end(), id) == all.end() && touch(at->second, line)) all.push_back(id);
+    }
+    return all;
+}
+
 bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes) {
     if (!isOpenCurve(sketch, shapeId) || thickness <= 1e-4f) return false;
     const Shape* s = nullptr;
@@ -1967,7 +1993,7 @@ std::string saveDocument(const Document& doc) {
             }
             if (isSheetFeature(f.type) && f.ownRadius >= 0) jf["ownRadius"] = f.ownRadius;
             if (f.type == FeatureType::Bend && f.bendLine) jf["bendLine"] = f.bendLine;
-            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; }
+            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; if (f.threadOnFace) jf["threadOnFace"] = true; if (f.threadFull) jf["threadFull"] = true; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
             if (f.pipeD > 0) { jf["pipeD"] = f.pipeD; jf["pipeWall"] = f.pipeWall; }
@@ -2646,6 +2672,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("bodies")) f.moveBodies = jf["bodies"].get<std::vector<int>>();
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadRight = jf.value("threadRight", false);
+                f.threadOnFace = jf.value("threadOnFace", false);
+                f.threadFull = jf.value("threadFull", false);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);
                 f.coilTurns = jf.value("coilTurns", 5.0f);
