@@ -381,6 +381,25 @@ struct Feature {
     // Joint "as built": the body stays where it was modelled (no snapping face onto face); the joint
     // only says how it moves. Turn: about the second face's normal through its centre. Slide: along it.
     bool    asBuilt = false;
+    // More kinds of motion, with up to three ways to move each (see dofCount in Motion.h): 4 cylinder: turns about the face
+    // normal and slides along it. 5 pin in a slot: turns and slides along the X direction of the face. 6 planar: turns and
+    // slides both ways along the face. 7 ball: turns every way. The first way is always the turn, from motionMin to
+    // motionMax; the others run from wayMin to wayMax.
+    float   tiltX = 0, tiltY = 0;       // ball: leaned over about the X and Y direction of the face, degrees
+    float   axesTurn = 0;               // the X and Y direction on the second face, turned this much about its normal
+    float   wayMin[2] = {0, 0}, wayMax[2] = {20, 20};
+    bool    endless = false;            // the turn has no ends: it goes round and round, like a wheel
+    float   screwPitch = 0;             // cylinder: slides this far for each turn, like a screw in a nut (0 = on its own)
+    // This joint closes a loop: both parts are held by other joints already. It moves nothing itself, but those joints are
+    // set so that its two faces meet, in the model and while something moves (solveLoops in Motion.h).
+    bool    closes = false;
+    // Closing a loop as built: the values (dofKey) the joints of the loop had when it was made. With those, it is closed.
+    std::vector<std::pair<int, float>> ringAt;
+    // As built, and the part follows its turn and slide from there. (False in files from before v1.29: there it stays where it
+    // was modelled, whatever they say.) builtAt: what the turn or slide was where it was modelled.
+    bool    posed = false;
+    float   builtAt = 0;
+    Vector3 frameX{0, 0, 0};            // the X direction where the part is now (placedJoint fills it in, not saved)
     // Where the joint takes hold on its two faces, and how far the body is shifted along the second one.
     JointSnap snaps[2];
     float   offX = 0, offY = 0;
@@ -669,9 +688,20 @@ struct Component {
     bool             inserted = false;  // from a file: goes away with its Import feature
 };
 
+// Parts that keep their places to each other, without joints between them. What moves one moves them all. Joints between
+// parts of the group only say where they were put.
+struct RigidGroup {
+    int              id = 0;
+    std::string      name;
+    std::vector<int> bodies;
+    bool             off = false;  // switched off: kept, but it holds nothing
+};
+
 struct Document {
     std::vector<Feature> features;
     std::vector<Component> components;
+    std::vector<RigidGroup> groups;
+    std::vector<int>     loopHold;   // joint values (dofKey) that stay when a loop is closed again: what was typed or dragged just now (not saved)
     std::vector<std::pair<int, int>> okTouch;  // bodies that may overlap: no collision warning
     std::vector<Param>   params;
     std::vector<Variant> variants;   // the design table (Parameters panel)
@@ -706,8 +736,11 @@ struct Document {
     const Component* componentOf(int body) const;       // nullptr when it is a loose body
     Component*       component(int id);
     const Component* component(int id) const { return const_cast<Document*>(this)->component(id); }
-    std::vector<int> together(int body) const;          // the bodies of its component, or just the body
-    bool             sameUnit(int a, int b) const;      // one body, or two of the same component
+    std::vector<int> mates(int body) const;             // the bodies of its component, or just the body
+    std::vector<int> together(int body) const;          // everything that always moves with it: its component and rigid groups
+    bool             sameComponent(int a, int b) const; // one body, or two of the same component
+    bool             sameUnit(int a, int b) const;      // ... or held together by a rigid group
+    RigidGroup*      group(int id);
     int              maxBody(int exceptId = -1) const;  // the highest body number any feature uses
 
     int            indexOf(int id) const;

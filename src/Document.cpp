@@ -791,15 +791,44 @@ Component* Document::component(int id) {
     return nullptr;
 }
 
-std::vector<int> Document::together(int body) const {
+std::vector<int> Document::mates(int body) const {
     const Component* c = componentOf(body);
     return c ? c->bodies : std::vector<int>{body};
 }
 
-bool Document::sameUnit(int a, int b) const {
+std::vector<int> Document::together(int body) const {
+    std::vector<int> out = mates(body);
+    if (groups.empty()) return out;
+    auto has = [&](int b) { return std::find(out.begin(), out.end(), b) != out.end(); };
+    for (bool more = true; more;) {
+        more = false;
+        for (const RigidGroup& g : groups) {
+            if (g.off || std::none_of(g.bodies.begin(), g.bodies.end(), has)) continue;
+            for (int b : g.bodies)
+                if (!has(b))
+                    for (int m : mates(b)) if (!has(m)) { out.push_back(m); more = true; }
+        }
+    }
+    return out;
+}
+
+bool Document::sameComponent(int a, int b) const {
     if (a == b) return true;
     const Component* c = componentOf(a);
     return c && c == componentOf(b);
+}
+
+bool Document::sameUnit(int a, int b) const {
+    if (sameComponent(a, b)) return true;
+    if (groups.empty()) return false;
+    const std::vector<int> all = together(a);
+    return std::find(all.begin(), all.end(), b) != all.end();
+}
+
+RigidGroup* Document::group(int id) {
+    for (RigidGroup& g : groups)
+        if (g.id == id) return &g;
+    return nullptr;
 }
 
 int Document::maxBody(int exceptId) const {
@@ -836,6 +865,7 @@ void syncComponents(Document& doc) {
             c.bodies.erase(std::remove_if(c.bodies.begin(), c.bodies.end(), [&](int b) { return !taken.insert(b).second; }), c.bodies.end());
         }
     list.erase(std::remove_if(list.begin(), list.end(), [](const Component& c) { return c.bodies.empty(); }), list.end());
+    doc.groups.erase(std::remove_if(doc.groups.begin(), doc.groups.end(), [](const RigidGroup& g) { return g.bodies.size() < 2; }), doc.groups.end());
 }
 
 int Document::indexOf(int id) const {
@@ -1230,7 +1260,10 @@ void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("turnX", f.turn.x); fn("turnY", f.turn.y); fn("turnZ", f.turn.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
     fn("sheetThickness", f.sheetThickness); fn("bendRadius", f.bendRadius); fn("kFactor", f.kFactor);
-    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale);
+    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio);
+    fn("tiltX", f.tiltX); fn("tiltY", f.tiltY); fn("axesTurn", f.axesTurn); fn("screwPitch", f.screwPitch);
+    fn("wayMin0", f.wayMin[0]); fn("wayMax0", f.wayMax[0]); fn("wayMin1", f.wayMin[1]); fn("wayMax1", f.wayMax[1]);
+    fn("scale", f.scale);
 }
 
 void visitNumbers(Shape& s, const NumberVisitor& fn) {
@@ -1823,10 +1856,19 @@ std::string saveDocument(const Document& doc) {
                     jf["hingeAngle"] = f.hingeAngle;
                 }
                 if (f.linkJoint >= 0) { jf["linkJoint"] = f.linkJoint; jf["linkRatio"] = f.linkRatio; }
+                if (f.motion >= 4) { jf["wayMin"] = {f.wayMin[0], f.wayMin[1]}; jf["wayMax"] = {f.wayMax[0], f.wayMax[1]}; }
+                if (f.endless) jf["endless"] = true;
+                if (f.screwPitch) jf["screwPitch"] = f.screwPitch;
             }
             if (f.type == FeatureType::Joint) {
                 if (f.asBuilt) jf["asBuilt"] = true;
                 if (f.jointFlip) jf["flip"] = true;
+                if (f.closes) jf["closes"] = true;
+                for (auto [key, v] : f.ringAt) jf["ringAt"].push_back({key, v});
+                if (f.posed) jf["posed"] = true;
+                if (f.builtAt) jf["builtAt"] = f.builtAt;
+                if (f.tiltX || f.tiltY) { jf["tiltX"] = f.tiltX; jf["tiltY"] = f.tiltY; }
+                if (f.axesTurn) jf["axesTurn"] = f.axesTurn;
                 if (f.offX || f.offY) { jf["offX"] = f.offX; jf["offY"] = f.offY; }
                 if (f.snaps[0].kind || f.snaps[1].kind)
                     for (const JointSnap& s : f.snaps) jf["snaps"].push_back({{"kind", s.kind}, {"off", vec3(s.off)}});
@@ -1891,6 +1933,11 @@ std::string saveDocument(const Document& doc) {
         if (c.fixed) jc["fixed"] = true;
         if (c.inserted) jc["inserted"] = true;
         root["components"].push_back(jc);
+    }
+    for (const RigidGroup& g : doc.groups) {
+        json jg = {{"id", g.id}, {"name", g.name}, {"bodies", g.bodies}};
+        if (g.off) jg["off"] = true;
+        root["rigidGroups"].push_back(jg);
     }
     for (const auto& [a, b] : doc.okTouch) root["okTouch"].push_back({a, b});
     if (doc.hasDrawing()) {
@@ -2141,6 +2188,15 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 c.fixed = jc.value("fixed", false);
                 c.inserted = jc.value("inserted", false);
                 d.components.push_back(c);
+            }
+        if (root.contains("rigidGroups"))
+            for (const json& jg : root.at("rigidGroups")) {
+                RigidGroup g;
+                g.id = jg.value("id", 0);
+                g.name = jg.value("name", std::string());
+                g.bodies = jg.value("bodies", std::vector<int>());
+                g.off = jg.value("off", false);
+                d.groups.push_back(g);
             }
         if (root.contains("okTouch"))
             for (const json& p : root.at("okTouch"))
@@ -2414,6 +2470,21 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.linkRatio = jf.value("linkRatio", 1.0f);
                 f.asBuilt = jf.value("asBuilt", false);
                 f.jointFlip = jf.value("flip", false);
+                f.closes = jf.value("closes", false);
+                f.posed = jf.value("posed", false);
+                f.builtAt = jf.value("builtAt", 0.0f);
+                if (jf.contains("ringAt"))
+                    for (const json& p : jf["ringAt"])
+                        if (p.is_array() && p.size() == 2) f.ringAt.push_back({p[0].get<int>(), p[1].get<float>()});
+                f.tiltX = jf.value("tiltX", 0.0f);
+                f.tiltY = jf.value("tiltY", 0.0f);
+                f.axesTurn = jf.value("axesTurn", 0.0f);
+                f.endless = jf.value("endless", false);
+                f.screwPitch = jf.value("screwPitch", 0.0f);
+                for (int k = 0; k < 2; k++) {
+                    if (jf.contains("wayMin") && jf["wayMin"].is_array() && jf["wayMin"].size() == 2) f.wayMin[k] = jf["wayMin"][k].get<float>();
+                    if (jf.contains("wayMax") && jf["wayMax"].is_array() && jf["wayMax"].size() == 2) f.wayMax[k] = jf["wayMax"][k].get<float>();
+                }
                 f.offX = jf.value("offX", 0.0f);
                 f.offY = jf.value("offY", 0.0f);
                 if (jf.contains("snaps") && jf["snaps"].is_array() && jf["snaps"].size() == 2)

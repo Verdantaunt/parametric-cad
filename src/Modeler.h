@@ -35,6 +35,7 @@ struct BuildResult {
     struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
     std::map<int, Matrix>                      jointCarried; // joints whose bodies were moved on afterwards, both together: by how much
     std::map<int, Vector3>                     snapNow[2];   // where a joint takes hold on its first / second face, from the face's middle
+    std::map<int, float>                       loopRest;     // joint values (dofKey) that were changed to close the loops
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
@@ -124,6 +125,8 @@ std::vector<FacePoint> facePoints(const std::vector<std::array<Vector3, 3>>& fac
 Matrix jointPlacing(const Feature& joint);
 // The two directions its offsets (offX, offY) go in, along the face with this normal
 void jointAxes(Vector3 normal, Vector3& x, Vector3& y);
+// ... and with the joint's own turn of them, and where its parts went. n: the normal of the second face.
+void jointFrame(const Feature& joint, Vector3& n, Vector3& x, Vector3& y);
 // Clearance: the smallest gap between each pair of bodies that don't touch, when under `searchLength`.
 struct Gap {
     int    bodyA = 0, bodyB = 0;
@@ -155,16 +158,16 @@ BuildResult halfModel(const BuildResult& r, const SketchPlane& plane, const std:
 // its body tested against the others. One entry per joint that hits something.
 struct MotionHit {
     int    jointId = 0, otherBody = 0;
+    int    way = 0;      // which of its ways to move
     float  value = 0;    // first turn (deg) or gap (mm) where they touch
     double volume = 0;
 };
 std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r, int steps = 72);
 // For a joint with motion: how its body moves from where the model puts it to turn (or gap) `value`.
 // Give it placedJoint(joint, r): the joint with its faces and hinge line where the model has them now.
-Matrix jointMotion(const Feature& joint, float value);
+// The other two are for joints that move more than one way (dofCount in Motion.h).
+Matrix jointMotion(const Feature& joint, float value, float second = 0, float third = 0);
 Feature placedJoint(const Feature& joint, const BuildResult& r);
-// The joint value where the model puts the body: turn (deg), gap (mm) or hinge opening (deg).
-float jointRest(const Feature& joint);
 // The joint that places `body` last (nullptr if none, or if that joint has an error).
 const Feature* placingJoint(const Document& doc, const BuildResult& r, int body);
 // Bodies that ride along when `body` moves: those jointed onto it, and onto them, and so on.
@@ -172,7 +175,8 @@ std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int bo
 // How far a moving joint can go from where it rests before its body (with the bodies it carries)
 // runs into another body, inside motionMin..motionMax. Returns false (and the full range) when the
 // bodies already overlap where they rest, so contact can't be judged.
-bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48);
+// way: which of its ways to move (dofCount). An endless turn that meets nothing gets the range kEndless.
+bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48, int way = 0);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges and faces).
