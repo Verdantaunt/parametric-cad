@@ -193,7 +193,7 @@ int checkSheet() {
         const int f = s.flange({{40, 0}, {70, 25}, {40, 50}, {10, 25}}, 12);
         sheetCheck("sheet-slanted", s, {}, 0);
         s.at(f).moreEdges.clear();
-        sheetCheck("sheet-slanted-one", s, {80, 12, 50}, 0);
+        sheetCheck("sheet-slanted-one", s, {76.8f, 12, 50}, 0);  // (the tips beside the bend go with it)
     }
     {   // part of an edge, with slots beside the bend
         Sheet s(60, 40);
@@ -318,6 +318,17 @@ int checkSheet() {
         // and the flange between two rounded corners gets slots
         s.flange({{30, 0}}, 20);
         sheetCheck("sheet-round-corners", s, {60, 20, 40}, 0);
+    }
+    {   // nothing of the plate's corner is left between two flanges
+        Sheet s(60, 40);
+        s.flange({{30, 0}, {60, 20}, {30, 40}, {0, 20}}, 20);
+        sheet::Layout L;
+        std::string err;
+        sheet::layout(s.doc, s.sheet, L, err);
+        int left = 0;
+        for (Vector2 p : {Vector2{0.15f, 0.15f}, Vector2{59.85f, 0.15f}, Vector2{59.85f, 39.85f}, Vector2{0.15f, 39.85f}})
+            for (const Polygon2& loop : L.flatLoops) left += CheckCollisionPointPoly(p, loop.data(), (int)loop.size());
+        say(L.bendLines.size() == 4 && L.flatLoops.size() == 1 && !left, "sheet-open-corners", std::to_string(left) + " corners left, " + std::to_string(L.flatLoops.size()) + " outlines (want 0, 1)");
     }
     {   // the flat pattern as a view on a drawing: right size, bend lines on it, kept in the file, and it follows the K factor
         Sheet s(60, 40);

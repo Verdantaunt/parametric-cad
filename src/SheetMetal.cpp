@@ -500,7 +500,9 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
         // the face it is on is cut back to where the bend starts, with a slot beside a bend that stops along the edge
         Layout::Impl::Region& on = I.regions[parent];
         CrossSection left = on.area;
-        if (S > 1e-6) left = left - quad(a + dir * end[0].off * (end[0].slot ? 1 : 0) + out, b - dir * end[1].off * (end[1].slot ? 1 : 0) + out, b - dir * end[1].trim + out * -S, a + dir * end[0].trim + out * -S);
+        // (on the slant from the corner to there, or a splinter of the corner would stay between two flanges)
+        auto from = [&](const End& q) { return q.slot ? q.off : q.trim > 0 ? -q.trim / std::max(S, 1e-6) - 0.01 : 0.0; };
+        if (S > 1e-6) left = left - quad(a + dir * from(end[0]) + out, b - dir * from(end[1]) + out, b - dir * end[1].trim + out * -S, a + dir * end[0].trim + out * -S);
         if (sf.reliefKind && fitted)
             for (int k = 0; k < 2; k++) {
                 if (!end[k].slot) continue;

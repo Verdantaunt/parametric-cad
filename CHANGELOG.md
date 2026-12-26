@@ -4,6 +4,24 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: sheet metal like Fusion
+
+The SHEET METAL tab makes real boxes now: walls that meet are fitted to each other, and everything you cut later is in the flat pattern.
+Designs with sheet metal from before open exactly as they were.
+
+- **Flange takes several edges in one go.** Click the edges, or pick them first. Walls that meet get mitred corners with a gap you choose.
+  Drag the arrow for the height, and choose where the bend stands (inside the edge, outside, or beside it), what the height is measured from,
+  and whether the flange is as wide as the edge, centred, or a distance in from each side.
+- **Hem** folds an edge back over itself: closed, open, teardrop or rolled.
+- **A bent profile from an open line.** Click a line with corners, and Sheet makes a bend at every corner.
+- **Unfold and Refold** lie in the timeline. Unfold, cut straight across a bend, and Refold bends the part again with the cut in it.
+- **Holes and cuts made on the bent part are in the flat pattern**, also when they go through a bend or were made after the flanges.
+- **Sheet rules:** ready-made numbers for steel, stainless, aluminium and more, slots beside bends (straight or round) and holes in the corners.
+- **Flat pattern** shows the bend lines with angle and radius. The DXF has real arcs and circles.
+- **Flat pattern on a drawing:** a view of its own with the bend lines on it. You can measure to them, and it follows the part.
+- **Extrude and Hole** are on the tab too, so you don't have to leave it to cut.
+- **Fixed:** a long box seen from above could get the diameter of a circle that isn't there in a drawing.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early
