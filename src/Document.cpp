@@ -1922,7 +1922,11 @@ std::string saveDocument(const Document& doc) {
         json js = {{"body", st.body}, {"weight", st.weight}, {"material", fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].name}, {"detail", st.detail},
                    {"layers", st.layers}, {"infill", st.infill}, {"walls", st.walls}};
         json holds = json::array(), loads = json::array();
-        for (const StressHold& h : st.holds) holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
+        for (const StressHold& h : st.holds) {
+            holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
+            if (h.tight != 0) holds.back()["tight"] = h.tight;
+            if (h.turned) holds.back()["turned"] = true;
+        }
         for (const StressLoad& l : st.loads) {
             loads.push_back({{"kind", l.kind}, {"amount", l.amount}, {"dir", l.dir}, {"faces", faces(l.faces)}});
             if (l.kind == 0 && l.dir == 8) loads.back()["way"] = {l.way.x, l.way.y, l.way.z};
@@ -1946,6 +1950,12 @@ std::string saveDocument(const Document& doc) {
             for (const StressPart& p : st.more) js["more"].push_back({{"body", p.body}, {"material", fea::materials()[std::clamp(p.material, 0, (int)fea::materials().size() - 1)].name}});
         }
         if (st.join != 0.05f) js["join"] = st.join;
+        if (st.touch) js["touch"] = st.touch;
+        if (st.grip != 0.3f) js["grip"] = st.grip;
+        if (!st.touches.empty()) {
+            js["touches"] = json::array();
+            for (const StressTouch& t : st.touches) js["touches"].push_back({t.a, t.b, t.how});
+        }
         if (st.keep != 50) js["keep"] = st.keep;
         if (!st.warm.empty() || st.air != 20 || st.cooling != 10) {
             json warm = json::array();
@@ -2215,9 +2225,13 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             if (js.contains("more"))
                 for (const json& j : js.at("more"))
                     if (st.more.size() < 19) st.more.push_back({j.value("body", 0), material(j)});
+            st.touch = std::clamp(js.value("touch", 0), 0, 2);
+            st.grip = std::clamp(js.value("grip", 0.3f), 0.0f, 2.0f);
+            if (js.contains("touches"))
+                for (const json& j : js.at("touches")) st.touches.push_back({j.at(0).get<int>(), j.at(1).get<int>(), std::clamp(j.at(2).get<int>(), 0, 2)});
             if (js.contains("holds"))
                 for (const json& j : js.at("holds")) {
-                    StressHold h{std::clamp(j.value("kind", 0), 0, 1), faces(j)};
+                    StressHold h{std::clamp(j.value("kind", 0), 0, 3), faces(j), std::clamp(j.value("tight", 0.0f), 0.0f, 1e6f), j.value("turned", false)};
                     if (!h.faces.empty()) st.holds.push_back(h);
                 }
             if (js.contains("cases"))

@@ -110,6 +110,7 @@ struct Setup {
     std::vector<Pair>      pairs;             // ... but these
     float                  grip = 0.3f;       // friction where they lean
     std::vector<Screw>     screws;
+    std::string            wrong;             // something that was set up can't be: the reason
     std::vector<std::vector<float>> cases;    // other sizes of the loads to try as well, when they can't be added up
     Meet meets(int a, int b) const { for (const Pair& p : pairs) if ((p.a == a && p.b == b) || (p.a == b && p.b == a)) return p.how; return meet; }
 };
@@ -226,6 +227,7 @@ struct Result {
     std::vector<Joint>   joints;
     bool                 whole = false;   // one unit, for all loads together at the sizes they had: they can't be added up
     std::vector<ScrewAnswer> screws;
+    std::vector<std::string> screwNames;
     std::vector<float>   lifted;          // per support that only leans: the share that has lifted off
     std::vector<Tried>   tried;           // Setup::cases
     std::vector<int>     trisPart;        // part of each of Setup::tris and Setup::spots (-1 = not known)

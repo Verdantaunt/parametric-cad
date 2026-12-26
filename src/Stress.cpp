@@ -379,6 +379,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     bool touching = !s.screws.empty() || s.meet != Meet::Glued;
     for (const Support& q : s.supports) touching |= q.lean;
     for (const Pair& q : s.pairs) touching |= q.how != Meet::Glued;
+    if (!s.wrong.empty()) { R.error = s.wrong; return R; }
     if (s.supports.empty() && s.screws.empty()) { R.error = "Pick a face that is held first"; return R; }
     if (s.loads.empty() && !s.noLoads) { R.error = "Add a load first"; return R; }
     auto loadName = [&](size_t l) { return s.loads[l].name.empty() ? "Load " + std::to_string(l + 1) : s.loads[l].name; };
@@ -1365,6 +1366,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                 if (into >= 0 && parts[into].material.layer > 0)
                     w.takes = 0.5f * PI * 2 * s.screws[q].radius * std::min(grabs[q].deep, 6 * s.screws[q].radius) * parts[into].material.yield / std::sqrt(3.0f);
                 R.screws.push_back(w);
+                R.screwNames.push_back(s.screws[q].name);
                 if (into < 0 && s.screws[q].support >= 0) {
                     Vector3& v = unit.react[s.screws[q].support];
                     v = Vector3Add(v, Vector3Add(w.side, Vector3Scale(s.screws[q].dir, w.pull)));

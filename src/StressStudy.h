@@ -70,6 +70,15 @@ Vector3 faceMiddle(const std::vector<Triangle3>& tris, const std::vector<int>& f
 // The way the layers are stacked for StressStudy::layers (zero = not counted)
 Vector3 layerDir(int layers);
 
+// Does anything in it lean, slide or hang in a screw? Then the loads can't be added up afterwards.
+bool touching(const StressStudy& s);
+int  meets(const StressStudy& s, int bodyA, int bodyB);           // 0 glued, 1 leans, 2 slides
+void setMeet(StressStudy& s, int bodyA, int bodyB, int how);
+// The screw through a round hole: which end its head is at, and what it is screwed into. "" when fine.
+std::string findScrew(const std::vector<Triangle3>& tris, const Bodies& bodies, int body, const std::vector<int>& hole, const StressHold& h, fea::Screw& out);
+float startTight(float radius);                                   // what a screw in such a hole is usually tightened with, N
+std::string screwText(const fea::Result& r, int screw);           // "120 N, sideways 35 N"
+
 // The whole study as something fea::solve can run (only the triangles of the bodies, one after the other).
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies);
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);

@@ -610,8 +610,10 @@ struct StressFace {
     int     body = -1;              // the body it is on; -1 = StressStudy::body
 };
 struct StressHold {
-    int kind = 0;                   // 0 fixed, 1 slides along the face (on a round hole: a pin)
+    int kind = 0;                   // 0 fixed, 1 slides along the face (on a round hole: a pin), 2 leans on something, 3 a screw through each hole
     std::vector<StressFace> faces;
+    float tight = 0;                // screws: tightened with, N
+    bool  turned = false;           // ... with the head at the other end than the program thinks
 };
 struct StressLoad {
     int   kind = 0;                 // 0 force (N), 1 pressure (MPa), 2 twist (N m)
@@ -638,11 +640,19 @@ struct StressPart {
     int body = 0;
     int material = 0;               // index into fea::materials() (saved by name)
 };
+// How two of the bodies meet, when it is another way than StressStudy::touch.
+struct StressTouch {
+    int a = 0, b = 0;               // bodies
+    int how = 0;                    // 0 glued, 1 leans (friction), 2 slides
+};
 struct StressStudy {
     int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape
     int  body = -1;                 // the body studied (from the first face picked)
     std::vector<StressPart> more;   // ... and the bodies that are tested together with it
     float join = 0.05f;             // bodies closer than this are glued to each other, mm
+    int   touch = 0;                // how bodies that touch meet: 0 glued, 1 lean on each other, 2 slide along each other
+    std::vector<StressTouch> touches;  // ... but these
+    float grip = 0.3f;              // friction
     std::vector<StressHold> holds;
     std::vector<StressLoad> loads;
     bool weight = false;            // the body's own weight pulls too
@@ -658,7 +668,7 @@ struct StressStudy {
     std::vector<StressHeat> warm;   // heat study
     float air = 20, cooling = 10;   // degrees C round the part, W/m2K it takes away
     float keep = 50;                // lighter shape: % of the material to keep
-    bool used() const { return kind || !more.empty() || join != 0.05f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || !cases.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
+    bool used() const { return kind || !more.empty() || join != 0.05f || touch || !touches.empty() || grip != 0.3f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || !cases.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.

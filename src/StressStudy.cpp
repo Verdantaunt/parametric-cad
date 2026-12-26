@@ -99,6 +99,11 @@ bool anyWeight(const StressStudy& s) {
 
 std::vector<fea::Tried> tryCases(const StressStudy& s, const fea::Result& r) {
     std::vector<fea::Tried> out;
+    if (r.whole) {  // worked out along with the open one
+        size_t at = 0;
+        for (int c = 0; c < (int)s.cases.size(); c++) out.push_back(c == s.caseAt ? fea::tryAmounts(r, {1}) : at < r.tried.size() ? r.tried[at++] : fea::Tried{});
+        return out;
+    }
     for (int c = 0; c < (int)s.cases.size(); c++) out.push_back(fea::tryAmounts(r, amounts(openCase(s, c))));
     return out;
 }
@@ -314,7 +319,64 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
     out.spotPart = found.placeBody;
     out.join = s.join;
     auto local = [&](std::vector<int> list) { return ownNumbers(std::move(list), bodies, tris.size()); };
-    for (size_t i = 0; i < s.holds.size(); i++) out.supports.push_back({local(allTris(found.holds[i])), s.holds[i].kind == 1});
+    const bool touch = touching(s);
+    auto bodyAt = [&](int id) { for (int b = 0; b < (int)bodies.size(); b++) if (bodies[b].id == (id < 0 ? s.body : id)) return b; return 0; };
+    if (touch) {
+        out.meet = (fea::Meet)s.touch;
+        out.grip = s.grip;
+        for (int a = 0; a < (int)bodies.size(); a++)
+            for (int b = a + 1; b < (int)bodies.size(); b++)
+                if (const int how = meets(s, bodies[a].id, bodies[b].id); how != s.touch) out.pairs.push_back({a, b, (fea::Meet)how});
+        for (int c = 0; c < (int)s.cases.size(); c++) if (c != s.caseAt) out.cases.push_back(amounts(openCase(s, c)));
+    }
+    const std::vector<Triangle3>& all = found.from(tris);
+    for (size_t i = 0; i < s.holds.size(); i++) {
+        const StressHold& h = s.holds[i];
+        fea::Support sup;
+        if (h.kind < 3) sup.tris = local(allTris(found.holds[i]));
+        sup.lean = h.kind == 2 && touch;
+        sup.slide = h.kind == 1 || (h.kind == 2 && !touch);
+        sup.grip = s.grip;
+        for (size_t f = 0; h.kind == 3 && f < h.faces.size(); f++) {
+            fea::Screw q;
+            q.name = holdName(s, (int)i) + (h.faces.size() > 1 ? " hole " + std::to_string(f + 1) : "");
+            const int own = bodyAt(h.faces[f].body);
+            const std::string wrong = findScrew(all, bodies, own, found.holds[i][f], h, q);
+            if (!wrong.empty()) { if (out.wrong.empty()) out.wrong = q.name + ": " + wrong; continue; }
+            if (!touch) {  // held where the screw is
+                const std::vector<int> wall = local(found.holds[i][f]);
+                if (q.into < 0) sup.tris.insert(sup.tris.end(), wall.begin(), wall.end());
+                continue;
+            }
+            q.support = (int)i;
+            if (q.into >= 0) {  // screwed together is not glued, unless somebody said so
+                bool said = false;
+                for (const StressTouch& t : s.touches) said |= (t.a == bodies[own].id && t.b == bodies[q.into].id) || (t.b == bodies[own].id && t.a == bodies[q.into].id);
+                if (!said && !s.touch) out.pairs.push_back({own, q.into, fea::Meet::Leans});
+            } else {  // the flat face round the far end of the hole leans on what it is screwed to
+                const Vector3 end = Vector3Add(q.head, Vector3Scale(q.dir, q.length));
+                int seed = -1;
+                float near = 1e30f;
+                for (size_t k = bodies[own].first; k < bodies[own].end; k++) {
+                    if (Vector3DotProduct(tris[k].normal, q.dir) < 0.99f || std::fabs(Vector3DotProduct(Vector3Subtract(tris[k].a, end), q.dir)) > 0.05f) continue;
+                    if (const float d = fea::pointTriangle(end, tris[k]); d < near) { near = d; seed = (int)k; }
+                }
+                bool there = seed < 0;
+                for (size_t o = 0; o < s.holds.size() && !there; o++)
+                    if (s.holds[o].kind != 3) for (const auto& face : found.holds[o]) there |= std::find(face.begin(), face.end(), seed) != face.end();
+                const int mine = there ? -1 : local({seed})[0];
+                if (!there && std::find(sup.tris.begin(), sup.tris.end(), mine) == sup.tris.end()) {
+                    const std::vector<int> back = local(fea::smoothFace(tris, bodies[own].first, bodies[own].end, seed));
+                    bool twice = false;  // another screw has it already
+                    for (const fea::Support& o : out.supports) twice |= std::find(o.tris.begin(), o.tris.end(), mine) != o.tris.end();
+                    if (!twice) sup.tris.insert(sup.tris.end(), back.begin(), back.end());
+                }
+                sup.lean = true;
+            }
+            out.screws.push_back(q);
+        }
+        out.supports.push_back(sup);
+    }
     std::vector<float> size = amounts(s);
     out.noLoads = s.kind == 1 || s.kind == 3;
     for (size_t i = 0; i < s.loads.size() && s.kind != 1; i++) {
@@ -371,6 +433,102 @@ fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vec
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// Parts that lean, and screws
+// ---------------------------------------------------------------------------
+bool touching(const StressStudy& s) {
+    if (s.kind) return false;  // the other studies need parts that stay put: there they count as glued
+    for (const StressHold& h : s.holds) if (h.kind >= 2) return true;
+    if (s.more.empty()) return false;
+    if (s.touch) return true;
+    for (const StressTouch& t : s.touches) if (t.how) return true;
+    return false;
+}
+
+int meets(const StressStudy& s, int a, int b) {
+    for (const StressTouch& t : s.touches) if ((t.a == a && t.b == b) || (t.a == b && t.b == a)) return t.how;
+    return s.touch;
+}
+
+void setMeet(StressStudy& s, int a, int b, int how) {
+    s.touches.erase(std::remove_if(s.touches.begin(), s.touches.end(), [&](const StressTouch& t) { return (t.a == a && t.b == b) || (t.a == b && t.b == a); }), s.touches.end());
+    s.touches.push_back({a, b, how});
+}
+
+float startTight(float radius) {  // about what a hand and a plastic thread manage: M3 180 N, M5 500 N
+    return std::max(10.0f, std::round(8 * radius * radius) * 10);
+}
+
+std::string findScrew(const std::vector<Triangle3>& tris, const Bodies& bodies, int body, const std::vector<int>& hole, const StressHold& h, fea::Screw& out) {
+    Vector3 at, dir;
+    float radius = 0;
+    if (hole.empty() || !fea::faceAxis(tris, hole, at, dir, radius) || radius <= 0) return "a screw needs the wall of a round hole";
+    float from = 1e30f, to = -1e30f, inward = 0;
+    for (int k : hole) {
+        const Triangle3& t = tris[k];
+        for (Vector3 p : {t.a, t.b, t.c}) { const float v = Vector3DotProduct(Vector3Subtract(p, at), dir); from = std::min(from, v); to = std::max(to, v); }
+        const Vector3 out3 = Vector3Subtract(t.a, at);
+        inward += Vector3DotProduct(Vector3Subtract(out3, Vector3Scale(dir, Vector3DotProduct(out3, dir))), t.normal);
+    }
+    if (inward > 0) return "a screw needs a hole, not a shaft";
+    const float mid = (from + to) / 2;
+    // what is just behind the hole, at either end: rays along the screw, a bit outside the hole
+    int behind[2] = {-1, -1};
+    float off[2] = {1e30f, 1e30f};
+    const Vector3 u = Vector3Normalize(Vector3Perpendicular(dir)), v = Vector3CrossProduct(dir, u);
+    for (int end = 0; end < 2; end++)
+        for (int q = 0; q < 8; q++) {
+            const float a = q * PI / 4 + 0.13f, sign = end ? -1.0f : 1.0f;
+            const Vector3 start = Vector3Add(Vector3Add(at, Vector3Scale(dir, mid)), Vector3Add(Vector3Scale(u, std::cos(a) * radius * 1.4f), Vector3Scale(v, std::sin(a) * radius * 1.4f)));
+            for (int b = 0; b < (int)bodies.size(); b++) {
+                if (b == body) continue;
+                for (size_t k = bodies[b].first; k < bodies[b].end; k++) {
+                    const Triangle3& t = tris[k];
+                    RayCollision c = GetRayCollisionTriangle({start, Vector3Scale(dir, sign)}, t.a, t.b, t.c);
+                    if (!c.hit) c = GetRayCollisionTriangle({start, Vector3Scale(dir, sign)}, t.a, t.c, t.b);
+                    const float past = c.distance - (to - from) / 2;
+                    if (c.hit && past > -0.5f && past < std::max(1.0f, radius) && past < off[end]) { off[end] = past; behind[end] = b; }
+                }
+            }
+        }
+    // the flat faces the hole ends in: how big, and is the whole part on one side of it?
+    float area[2] = {0, 0}, lo = 1e30f, hi = -1e30f;
+    for (size_t k = bodies[body].first; k < bodies[body].end; k++) {
+        const Triangle3& t = tris[k];
+        for (Vector3 p : {t.a, t.b, t.c}) { const float w = Vector3DotProduct(Vector3Subtract(p, at), dir); lo = std::min(lo, w); hi = std::max(hi, w); }
+        const float facing = Vector3DotProduct(t.normal, dir), w = Vector3DotProduct(Vector3Subtract(t.a, at), dir);
+        if (facing > 0.99f && std::fabs(w - to) < 0.05f) area[0] += doubleArea(t);
+        if (facing < -0.99f && std::fabs(w - from) < 0.05f) area[1] += doubleArea(t);
+    }
+    int end;  // the end the thread is at: 0 along dir
+    if ((behind[0] >= 0) != (behind[1] >= 0)) end = behind[0] >= 0 ? 0 : 1;
+    else if (behind[0] >= 0) end = off[0] <= off[1] ? 0 : 1;
+    else {
+        const bool last0 = hi < to + 0.05f, last1 = lo > from - 0.05f;  // nothing of the part sticks out past it: a wall fits there
+        if (last0 != last1) end = last0 ? 0 : 1;
+        else if (std::fabs(area[0] - area[1]) > 0.02f * (area[0] + area[1])) end = area[0] > area[1] ? 0 : 1;
+        else end = dir.y > 0.1f ? 1 : 0;  // a plain plate: the head on top
+    }
+    if (h.turned) end = 1 - end;
+    out.dir = end ? Vector3Negate(dir) : dir;
+    out.head = Vector3Add(at, Vector3Scale(dir, end ? to : from));
+    out.length = to - from;
+    out.radius = radius;
+    out.tight = h.tight;
+    out.part = body;
+    out.into = behind[end];
+    if (out.into >= 0) out.length += std::max(0.0f, off[end]) / 2;
+    return "";
+}
+
+std::string screwText(const fea::Result& r, int screw) {
+    const fea::ScrewAnswer& a = r.screws[screw];
+    const float side = Vector3Length(a.side);
+    std::string out = "pulled by " + shortNum(a.pull) + " N";
+    if (side > 0.5f) out += ", sideways " + shortNum(side) + " N";
+    return out;
+}
+
 Softest softest(const fea::Result& r, const fea::Heat& h) {
     std::vector<float> top(r.parts.size(), -1e30f);
     for (size_t c = 0; c < r.cornerNode.size(); c++)
@@ -388,6 +546,10 @@ std::string jointName(const fea::Result& r, const fea::Joint& j) { return r.part
 
 std::string jointText(const fea::Joint& j) {
     const float all = Vector3Length(j.force);
+    if (j.how != fea::Meet::Glued) {
+        if (j.open > 0.995f) return "has come apart";
+        return shortNum(all) + " N, " + (j.open < 0.005f ? "presses all over" : std::to_string((int)std::lround(j.open * 100)) + "% has opened");
+    }
     std::string out = shortNum(all) + " N";
     if (j.pull > 0.05f * std::max(all, 1e-3f)) out += ", pulls apart with " + shortNum(j.pull) + " N";
     return out;
@@ -432,7 +594,8 @@ std::string facesText(const std::vector<StressFace>& faces) {
     return out;
 }
 std::string holdText(const StressStudy& s, int i) {
-    return holdName(s, i) + ": " + (s.holds[i].kind ? "slides along " : "fixed, ") + facesText(s.holds[i].faces);
+    return holdName(s, i) + ": " + (s.holds[i].kind == 3 ? s.holds[i].faces.size() == 1 ? "a screw" : std::to_string(s.holds[i].faces.size()) + " screws"
+                                        : (s.holds[i].kind == 2 ? "leans on " : s.holds[i].kind ? "slides along " : "fixed, ") + facesText(s.holds[i].faces));
 }
 std::string loadText(const StressStudy& s, int i) {
     const StressLoad& l = s.loads[i];
@@ -445,6 +608,7 @@ std::string loadText(const StressStudy& s, int i) {
 }
 
 std::string mostText(const StressStudy& s, const fea::Result& r, int load, float target) {
+    if (r.whole) return "not known";
     float k = fea::mostAmount(r, amounts(s), load, target);
     if (k < 0) return "nothing";
     if (k >= 1e9f) return "no limit";

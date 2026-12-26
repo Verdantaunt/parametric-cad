@@ -529,6 +529,15 @@ void App::drawStressPanel() {
         if (printed) key += print;
         if (many) key += "j" + std::to_string(st.join);
         for (const StressHold& h : st.holds) key += "h" + std::to_string(h.kind);
+        if (study::touching(st)) {  // what presses where depends on every size
+            char more[64];
+            std::snprintf(more, sizeof more, "t%d/%.4f", st.touch, st.grip);
+            key += more;
+            for (const StressTouch& t : st.touches) key += "," + std::to_string(t.a) + "-" + std::to_string(t.b) + "=" + std::to_string(t.how);
+            for (const StressHold& h : st.holds) key += "s" + std::to_string(h.tight) + (h.turned ? "r" : "");
+            for (int c = 0; c < std::max(1, (int)st.cases.size()); c++)
+                for (float v : study::amounts(study::openCase(st, c))) key += "/" + std::to_string(v);
+        }
         for (const StressLoad& l : st.loads) key += "l" + std::to_string(l.kind) + (l.kind == 0 ? "d" + std::to_string(l.dir) : "");
         for (const StressLoad& l : st.loads)
             if (l.kind == 0 && l.dir == 8) { std::snprintf(print, sizeof print, "v%.4g,%.4g,%.4g", l.way.x, l.way.y, l.way.z); key += print; }
@@ -634,8 +643,19 @@ void App::drawStressPanel() {
     const Rectangle cube = cubeRect();
     bool plastic = fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].layer > 0;
     for (const StressPart& p : st.more) plastic |= fea::materials()[p.material].layer > 0;
-    int jointRows = solved && kind == 0 ? std::min<int>(3, (int)R.joints.size()) : 0;
-    float rest = 40 + 30 + 30 + 32 + (partList ? 30 : 0) + (jointRows ? 22 * jointRows + 6 : 0) + (plastic ? 32 : 0) + 34 + (kind == 4 ? 32 : kind == 3 ? 62 : 0) + (kind == 1 ? -30 : 0) +
+    // How the parts meet: the joints of the answer, the hardest first, or without one those that were set by hand
+    struct Meeting { int a, b; const fea::Joint* joint; };
+    std::vector<Meeting> meetings;
+    if (solved && kind == 0) {
+        for (const fea::Joint& j : R.joints)
+            if (j.a < (int)m_stressIds.size() && j.b < (int)m_stressIds.size()) meetings.push_back({m_stressIds[j.a], m_stressIds[j.b], &j});
+        std::stable_sort(meetings.begin(), meetings.end(), [](const Meeting& a, const Meeting& b) { return a.joint->worst > b.joint->worst; });
+    } else if (kind == 0 && many)
+        for (const StressTouch& t : st.touches) if (stressTests(t.a) && stressTests(t.b)) meetings.push_back({t.a, t.b, nullptr});
+    int jointRows = std::min(3, (int)meetings.size());
+    const int screwRows = solved && kind == 0 ? std::min(3, (int)R.screws.size()) : 0;
+    const bool meetRow = kind == 0 && (many || study::touching(st));
+    float rest = 40 + 30 + 30 + 32 + (partList ? 30 : 0) + (jointRows ? 26 * jointRows + 6 : 0) + (screwRows ? 22 * screwRows + 6 : 0) + (meetRow ? 32 : 0) + (plastic ? 32 : 0) + 34 + (kind == 4 ? 32 : kind == 3 ? 62 : 0) + (kind == 1 ? -30 : 0) +
                        (!solved ? 0 : kind == 0 ? 250 : kind == 1 ? 92 + 24 * (int)m_modes.modes.size() : kind == 2 ? 142 : kind == 3 ? 214 : 150);  // all but the rows of the lists
     int rows = (int)std::max<size_t>(1, st.holds.size()) + (kind == 1 ? 0 : (int)std::max<size_t>(1, st.loads.size()));
     if (many) rows += 1 + (int)st.more.size();
@@ -651,7 +671,7 @@ void App::drawStressPanel() {
         y = kToolbarH + 10;
     }
     const float room = ui::screenH() - kStatusH - 8 - y;
-    while (jointRows && rest + std::min(rows, 3) * rowH + 18 > room) { jointRows--; rest -= jointRows ? 22 : 28; }  // (they are in the report too)
+    while (jointRows && rest + std::min(rows, 3) * rowH + 18 > room) { jointRows--; rest -= jointRows ? 26 : 32; }  // (they are in the report too)
     int fit = std::clamp((int)((room - rest - (rows * rowH > room - rest ? 18 : 0)) / rowH), std::min(2, rows), rows);
     // even two rows don't fit: then all of the panel scrolls, under its top line
     const bool low = rest + fit * rowH + (fit < rows ? 18 : 0) > room;
@@ -840,11 +860,40 @@ void App::drawStressPanel() {
         bool lost = false;
         for (const auto& f : m_stressFound.holds[i]) lost |= f.empty();
         itemRow(1, i, study::holdName(st, i), hd.faces, lost, hd.kind ? kSlideTint : kFixedTint);
-        for (int k = 0; k < 2; k++) {
-            Rectangle b = {lx + 160 + k * 60.0f, ly, 58, 24};
-            if (button(b, k ? "Slides" : "Fixed", hd.kind == k, edit) && hd.kind != k) { next.holds[i].kind = k; changed = true; }
-            tip(1903 + k, b, k ? "Slides" : "Fixed", k ? "Held square to the face, free to slide along it.\nOn a round hole: a pin or bearing, free to turn."
-                                                      : "Can't move at all: bolted, glued or clamped.");
+        {
+            static const std::vector<std::string> hows = {"Fixed", "Slides", "Leans", "Screw"};
+            static const char* what[] = {"Can't move at all: bolted, glued or clamped.", "Held square to the face, free to slide along it.\nOn a round hole: a pin or bearing, free to turn.",
+                                         "Only rests on something hard, like a floor or a wall.\nIt can lift off, and slide when the push beats the friction.",
+                                         "A screw through each hole you click. It pulls the part\nagainst what is behind: the next part, or a wall.\nThe rest can lift off."};
+            Rectangle b = {lx + 160, ly, 86, 24};
+            if (edit) {
+                const int how = dropAt(("stress hold " + std::to_string(i)).c_str(), b, hows, hd.kind);
+                if (how != hd.kind) {
+                    next.holds[i].kind = how;
+                    Vector3 at, dir;
+                    float radius = 0;
+                    if (how == 3 && hd.tight == 0 && !m_stressFound.holds[i].empty() && !m_stressFound.holds[i][0].empty() &&
+                        fea::faceAxis(m_stressFound.from(m_build.tris), m_stressFound.holds[i][0], at, dir, radius) && radius > 0) next.holds[i].tight = study::startTight(radius);
+                    changed = true;
+                }
+            } else txt(hows[hd.kind], b.x + 8, ly + 4, 15, col::text);
+            tip(10010 + hd.kind, b, hows[hd.kind].c_str(), what[hd.kind]);
+            if (hd.kind == 3) {
+                Rectangle f = {lx + 252, ly, 48, 24}, turn = {lx + 318, ly, 42, 24};
+                if (edit && !changed) {
+                    float v = hd.tight;
+                    if (numberField(10010 + i, f, v)) {
+                        if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; }
+                        m_dirty = true;
+                        st.holds[i].tight = next.holds[i].tight = std::clamp(v, 0.0f, 1e6f);
+                    }
+                    m_hasPendingExpr = false;
+                } else txt(study::num3(hd.tight), f.x + 7, ly + 4, 15, col::text);
+                txt("N", lx + 304, ly + 4, 14, col::subtle);
+                tip(10014, f, "Tightened with", "How hard the screw presses the parts together before\nanything pushes. By hand: an M3 about 180 N,\nan M5 about 500 N. 0 = only just touching.");
+                if (button(turn, "Turn", hd.turned, edit)) { next.holds[i].turned = !hd.turned; changed = true; }
+                tip(10015, turn, "Turn", "Puts the head of the screw at the other end.");
+            }
         }
         if (removeButton()) { next.holds.erase(next.holds.begin() + i); changed = true; }
         ly += rowH;
@@ -1037,7 +1086,7 @@ void App::drawStressPanel() {
             txt("Joined within", lx, ly + 3, 15, col::text);
             plainField(2435, {lx + 96, ly, 50, 24}, st.join, next.join, 0.001f, 10);
             txt("mm", lx + 150, ly + 4, 14, col::subtle);
-            tip(2363, {lx, ly, 146, 24}, "Joined within", "Parts closer than this are glued to each other.\nThe others can move freely, even through each other:\nparts that only lean on each other are not worked out.");
+            tip(2363, {lx, ly, 146, 24}, "Joined within", "Parts closer than this are glued to each other.\nThe others are not joined. Choose below what\nparts that touch do to each other.");
         } else {
             txt("Material", lx, ly + 3, 15, col::text);
             Rectangle mr = {lx + 66, ly, 130, 24};
@@ -1053,6 +1102,23 @@ void App::drawStressPanel() {
         tip(1911, dr, "Detail", "Smaller cubes are more exact but slower.");
     }
     ly += 32;
+    if (meetRow) {
+        if (many) {
+            txt("Parts that touch", lx, ly + 3, 15, col::text);
+            Rectangle b = {lx + 112, ly, 126, 24};
+            static const std::vector<std::string> hows = {"Are glued", "Lean, with friction", "Slide freely"};
+            if (edit) {
+                const int how = dropAt("stress touch", b, hows, st.touch);
+                if (how != st.touch) { next.touch = how; next.touches.clear(); changed = true; }
+            } else txt(hows[st.touch], b.x + 8, ly + 4, 15, col::text);
+            tip(10016, b, "Parts that touch", "Glued: they never let go.\nLean: they press on each other and rub, but come apart\nwhen something pulls.\nSlide: the same without friction.\nEach joint can have its own, below the answer.");
+        }
+        Rectangle f = {x + w - 58, ly, 50, 24};
+        txt("Friction", f.x - 52, ly + 4, 14, col::subtle);
+        plainField(10020, f, st.grip, next.grip, 0, 2);
+        tip(10017, f, "Friction", "How well leaning faces grip each other.\nPlastic on plastic about 0.3, on wood 0.4,\nrubber 0.8, greased 0.1.");
+        ly += 32;
+    }
     if (plastic) {  // how it is printed
         txt("Print", lx, ly + 3, 15, col::text);
         Rectangle lr = {lx + 66, ly, 130, 24};
@@ -1165,6 +1231,35 @@ void App::drawStressPanel() {
     }
     ly += 32;
 
+    auto meetingRows = [&](float ly) {
+        for (int k = 0; k < jointRows; k++) {
+            const Meeting& m = meetings[k];
+            const std::string name = m_doc.bodyName(m.a) + " - " + m_doc.bodyName(m.b);
+            txt(shorten(name, 130, 14), lx, ly + 3, 15, col::text);
+            if (m.joint) txt(shorten(study::jointText(*m.joint), 156, 14), lx + 138, ly + 3, 15, col::text);
+            Rectangle b = {x + w - 86, ly, 78, 24};
+            static const std::vector<std::string> hows = {"Glued", "Leans", "Slides"};
+            const int now = m.joint ? (int)m.joint->how : study::meets(st, m.a, m.b);
+            if (edit) {
+                const int how = dropAt(("stress meet " + std::to_string(k)).c_str(), b, hows, now);
+                if (how != now) { beginChange(); study::setMeet(st, m.a, m.b, how); }
+            } else txt(hows[now], b.x + 8, ly + 4, 15, col::text);
+            tip(10018, b, "How they meet", "Only for these two. Glued: they never let go. Leans: they press\nand rub, but come apart. Slides: the same without friction.");
+            if (m.joint) {
+                const fea::Joint& j = *m.joint;
+                std::string about = now ? "They touch over " + study::num3(j.area) + " mm2. The highest pressure is " + study::num3(j.worst) + " MPa\n(at an edge it is higher the smaller the cubes are)."
+                                        : "What the glue between them has to hold.\nThe joint is " + study::num3(j.area) + " mm2. Up to " + study::num3(j.worst) + " MPa at the worst place\n(at an edge it is higher the smaller the cubes are).";
+                if (k == jointRows - 1 && (int)meetings.size() > jointRows) about += "\nThe rest of the joints are in the report.";
+                tip(2364 + k, {lx, ly, w - 110, 24}, "Joint", about.c_str());
+            }
+            ly += 26;
+        }
+        return jointRows ? ly + 6 : ly;
+    };
+    if (!solved && jointRows) {
+        DrawLine((int)x + 1, (int)ly - 2, (int)(x + w - 1), (int)ly - 2, col::ribbonLine);
+        meetingRows(ly + 4);
+    }
     if (solved && kind) drawStudyAnswer(x, ly, w);
     else if (solved) {
         const fea::Material& mat = fea::materials()[R.parts[R.spots.empty() ? 0 : R.spots[0].part].material];  // of the part that is weakest
@@ -1229,7 +1324,12 @@ void App::drawStressPanel() {
         std::string grams = study::num3(R.mass) + " g";
         txt(grams, x + w - 8 - ui::textWidth(grams, 14), ly + 1, 15, col::subtle);
         ly += 24;
-        if (!st.loads.empty()) {  // worked out once per answer, not every frame
+        if (R.whole) {
+            txt("Can take", lx, ly + 1, 15, col::text);
+            const std::string say = R.safety < 100 ? "about " + study::factorText(R.safety) + " times all of these loads" : "more than 100 times these loads";
+            txt(say, cx, ly + 1, 15, col::text);
+            tip(10019, {lx, ly, w - 20, 22}, "Can take", "A close guess: what presses where can change when the\nloads grow, most of all with tightened screws and gaps.\nType a bigger load and see.");
+        } else if (!st.loads.empty()) {  // worked out once per answer, not every frame
             m_stressMostOf = std::clamp(m_stressMostOf, 0, (int)st.loads.size() - 1);
             std::string k = m_stressResultKey + "/" + std::to_string(m_stressMostOf);
             for (float v : m_stressAmounts) { k += "/"; k += std::to_string(v); }
@@ -1272,22 +1372,18 @@ void App::drawStressPanel() {
             }
         }
         ly += 28;
-        if (jointRows) {  // the joints that work the hardest
-            std::vector<const fea::Joint*> hard;
-            for (const fea::Joint& j : R.joints) hard.push_back(&j);
-            std::sort(hard.begin(), hard.end(), [](const fea::Joint* a, const fea::Joint* b) { return a->worst > b->worst; });
-            for (int k = 0; k < jointRows; k++) {
-                const fea::Joint& j = *hard[k];
-                txt(shorten(study::jointName(R, j), 150, 14), lx, ly + 1, 15, col::text);
-                txt(shorten(study::jointText(j), w - 182, 14), lx + 160, ly + 1, 15, col::text);
-                char about[320];
-                std::snprintf(about, sizeof about, "What the glue or the screws between them have to hold.\nThe joint is %s mm2. Up to %s MPa at the worst place\n(at an edge it is higher the smaller the cubes are).%s", study::num3(j.area).c_str(),
-                              study::num3(j.worst).c_str(), k == jointRows - 1 && (int)hard.size() > jointRows ? "\nThe rest of the joints are in the report." : "");
-                tip(2364 + k, {lx, ly - 1, w - 20, 21}, "Joint", about);
-                ly += 22;
-            }
-            ly += 6;
+        for (int k = 0; k < screwRows; k++) {
+            const fea::ScrewAnswer& q = R.screws[k];
+            txt(shorten(k < (int)R.screwNames.size() ? R.screwNames[k] : "Screw", 104, 14), lx, ly + 1, 15, col::text);
+            txt(shorten(study::screwText(R, k), w - 136, 14), cx, ly + 1, 15, q.takes > 0 ? verdictColor(q.takes / std::max(1.0f, q.pull)) : col::text);
+            std::string about = "What the screw has to hold, with the tightening counted in.";
+            if (q.takes > 0) about += "\nThe thread in the plastic is torn out at about " + study::shortNum(q.takes) + " N.";
+            if (k == screwRows - 1 && (int)R.screws.size() > screwRows) about += "\nThe rest of the screws are in the report.";
+            tip(10020 + k, {lx, ly - 1, w - 20, 21}, "Screw", about.c_str());
+            ly += 22;
         }
+        if (screwRows) ly += 6;
+        ly = meetingRows(ly);
         // colour scale
         Rectangle bar = {lx, ly, w - 20, 12};
         const bool factor = m_stressView == 2;

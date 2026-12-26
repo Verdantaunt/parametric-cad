@@ -321,7 +321,21 @@ struct Writer {
         auto n = [](float f) { return num3(std::fabs(f) < 5e-4f ? 0.0f : f); };
         for (size_t i = 0; i < s.holds.size() && i < res.reactions.size(); i++) {
             const Vector3 q = toUser(res.reactions[i]);
-            b.row({holdText(s, (int)i), n(q.x), n(q.y), n(q.z), num3(Vector3Length(q)) + " N"}, ends, kLeft);
+            const float up = i < res.lifted.size() ? res.lifted[i] : 0;
+            b.row({holdText(s, (int)i) + (up > 0.005f ? ", " + std::to_string((int)std::lround(up * 100)) + "% lifts off" : ""), n(q.x), n(q.y), n(q.z), num3(Vector3Length(q)) + " N"}, ends, kLeft);
+        }
+        if (!res.screws.empty()) {
+            b.y += 5;
+            b.room(20 + kRow * res.screws.size(), "Screws");
+            b.heading("Screws", kLeft, kWide);
+            const std::vector<float> to = {80, 110, 140, kWide};
+            b.row({"Screw", "Pulled by", "Sideways", "Thread is torn out at"}, to, kLeft, true);
+            for (size_t i = 0; i < res.screws.size(); i++) {
+                const fea::ScrewAnswer& q = res.screws[i];
+                b.row({i < res.screwNames.size() ? res.screwNames[i] : "", num3(q.pull) + " N", num3(Vector3Length(q.side)) + " N", q.takes > 0 ? "about " + shortNum(q.takes) + " N" : "not known"}, to, kLeft,
+                      false, q.takes > 0 ? safetyInk(q.takes / std::max(1.0f, q.pull)) : kInk);
+            }
+            b.words("With the tightening counted in. Where the thread is torn out is a rough guess for a screw in plastic. The strength of the screw itself is not checked.", kLeft, kWide, kSmall, kGrey);
         }
     }
     }
@@ -333,6 +347,12 @@ struct Writer {
     b.heading("Loads", kLeft, kWide);
     {
         const std::vector<float> ends = {80, 104, 126, 152, kWide};
+        if (res.whole) {  // they can't be taken apart
+            for (int i = 0; i < (int)s.loads.size(); i++) { b.p().text(shortened(loadText(s, i), kText, kWide), kLeft, b.y, kText); b.y += kRow; }
+            if (s.weight) { b.p().text("Own weight: pulls down", kLeft, b.y, kText); b.y += kRow; }
+            b.words("All together, as what presses where depends on all of them. Twice the loads is not always twice the stress here.", kLeft, kWide, kSmall, kGrey);
+            return;
+        }
         b.row({"What", "Stress alone", "Moves", "Safe up to (2)", "Gives way at (1)"}, ends, kLeft, true);
         for (size_t i = 0; i < res.units.size(); i++) {
             const fea::Alone one = fea::loadAlone(res, (int)i, size[i]);
@@ -390,7 +410,7 @@ struct Writer {
     // --- several parts: how each of them does, and what the joints have to hold ---
     void parts() {
         if (!many) return;
-        b.page("The parts and their joints", "Parts that touch are worked out as if they were glued to each other.");
+        b.page("The parts and their joints", res.whole ? "How each part does, and what they do to each other where they touch." : "Parts that touch are worked out as if they were glued to each other.");
         b.heading("Parts", kLeft, kWide);
         const bool strained = s.kind != 1;
         const std::vector<float> ends = {58, 82, 104, 132, 156, kWide};
@@ -419,13 +439,15 @@ struct Writer {
         for (const fea::Joint* j : hard) {
             b.room(kRow * 2, "Joints");
             const std::string name = shortened(jointName(res, *j), kText, 58);
-            if (strained) b.row({name, num3(j->area) + " mm2", shortNum(Vector3Length(j->force)) + " N", shortNum(j->pull) + " N", num3(j->worst) + " MPa"}, to, kLeft);
+            if (strained && j->how != fea::Meet::Glued)
+                b.row({name + (j->how == fea::Meet::Leans ? " (leans)" : " (slides)"), num3(j->area) + " mm2", shortNum(Vector3Length(j->force)) + " N", std::to_string((int)std::lround(j->open * 100)) + "% open", num3(j->worst) + " MPa"}, to, kLeft);
+            else if (strained) b.row({name, num3(j->area) + " mm2", shortNum(Vector3Length(j->force)) + " N", shortNum(j->pull) + " N", num3(j->worst) + " MPa"}, to, kLeft);
             else b.row({name, num3(j->area) + " mm2"}, to, kLeft);
         }
         if (strained)
             b.words("Carries: the whole force that goes through. Pulls apart: how hard the joint is pulled open, where it is pulled; screws have to hold at least this. "
                     "Worst place: the hardest pull and slide at one point, which glue has to take. At the edge of a joint between two materials that number has no real limit "
-                    "and grows with smaller cubes, so use it to compare joints.", kLeft, kWide, kSmall, kGrey);
+                    "and grows with smaller cubes, so use it to compare joints." + std::string(res.whole ? " For parts that lean or slide: how much of the joint has come apart, and the highest pressure." : ""), kLeft, kWide, kSmall, kGrey);
         b.y += 3;
     }
 
@@ -600,9 +622,12 @@ struct Writer {
         b.y += 1;
         b.words(counted, kLeft, kWide, kText);
         b.y += 1;
-        if (many) {
-            b.words("Parts closer than " + shortNum(s.join) + " mm are joined as if they were glued all over, and the glue never lets go. Other parts can move freely, even through each other: "
-                    "parts that only lean on each other, rub or slide are not worked out.", kLeft, kWide, kText);
+        if (many && res.whole) {
+            b.words("Parts closer than " + shortNum(s.join) + " mm touch. Glued ones never let go. The others only press on each other, with a friction of " + shortNum(s.grip) +
+                    " where they lean. That holds for small movements: how far they slide along each other is not followed.", kLeft, kWide, kText);
+            b.y += 1;
+        } else if (many) {
+            b.words("Parts closer than " + shortNum(s.join) + " mm are joined as if they were glued all over, and the glue never lets go. Other parts can move freely, even through each other.", kLeft, kWide, kText);
             b.y += 1;
         }
         if (printed && s.kind != 1) {
@@ -668,7 +693,7 @@ void Writer::stress() {
             points.push_back("This report is about the load case " + s.cases[s.caseAt].name + (worst == s.caseAt ? ", the hardest of the " + std::to_string(tried.size()) + "."
                              : ". The hardest one is " + s.cases[worst].name + ", with a safety factor of " + factorText(tried[worst].safety) + "."));
         }
-        if (s.loads.size() == 1) points.push_back("It takes " + mostText(s, res, 0, 2) + " with a safety factor of 2, and gives way at about " + mostText(s, res, 0, 1) + ".");
+        if (s.loads.size() == 1 && !res.whole) points.push_back("It takes " + mostText(s, res, 0, 2) + " with a safety factor of 2, and gives way at about " + mostText(s, res, 0, 1) + ".");
         if (layered) {
             int best = 1;
             float bestSf = 0;
