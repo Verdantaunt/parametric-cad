@@ -46,7 +46,7 @@ const KeyInfo kFeatureKeys[] = {
     {"hemGap", "Gap in the hem", "gap", L}, {"cornerGap", "Gap in corners", "corner_gap", L}, {"reliefWidth", "Slot width", "slot_width", L}, {"reliefDepth", "Slot depth", "slot_depth", L}, {"cornerSize", "Corner hole", "corner_hole", L},
     {"motionMin", "Motion from", "from", L}, {"motionMax", "Motion to", "to", L}, {"hingeAngle", "Hinge angle", "angle", A}, {"linkRatio", "Link ratio", "ratio", P},
     {"tiltX", "Tilt X", "tilt_x", A}, {"tiltY", "Tilt Y", "tilt_y", A}, {"axesTurn", "Axes turned", "axes", A}, {"screwPitch", "Slides per turn", "pitch", L},
-    {"wayMin0", "Second way, from", "from2", L}, {"wayMax0", "Second way, to", "to2", L}, {"wayMin1", "Third way, from", "from3", L}, {"wayMax1", "Third way, to", "to3", L}, {"scale", "Scale", "scale", P}};
+    {"wayMin0", "Second way, from", "from2", L}, {"wayMax0", "Second way, to", "to2", L}, {"wayMin1", "Third way, from", "from3", L}, {"wayMax1", "Third way, to", "to3", L}, {"scale", "Scale", "scale", P}, {"meshReduce", "Simplify", "simplify", L}};
 const KeyInfo kShapeKeys[] = {
     {"x", "X", "x", L}, {"y", "Y", "y", L}, {"x2", "X of the end", "x2", L}, {"y2", "Y of the end", "y2", L}, {"w", "width", "width", L}, {"h", "height", "height", L},
     {"starInner", "inner size, %", "inner", P}, {"diameter", "diameter", "diameter", L}, {"radius", "corner radius", "radius", L}, {"rotation", "rotation", "rotation", A}};
@@ -100,6 +100,7 @@ bool inUse(const Feature& f, const std::string& key, float v) {
         return (key == "hingeAngle" && f.motion == 3) || (key == "linkRatio" && f.linkJoint >= 0);
     case FeatureType::Import:
         if (key == "canvasWidth" || key == "thin") return !f.canvasData.empty();
+        if (key == "meshReduce") return v > 0;
         return (key == "scale" && v != 1) || (key == "angle" && v != 0);
     case FeatureType::Split: case FeatureType::PressPull: case FeatureType::Thicken: case FeatureType::Rib:
     case FeatureType::Emboss: case FeatureType::SplitFace: case FeatureType::ReplaceFace: case FeatureType::Web: case FeatureType::Bounding:

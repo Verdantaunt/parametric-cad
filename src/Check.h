@@ -22,11 +22,7 @@ int checkStudies();   // vibration, buckling, heat and more against textbooks (C
 int checkParams();    // names, units and formulas of dimensions (CheckParams.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)
-<<<<<<< ours
 int checkSketchLines();  // single lines in a sketch, and copies that follow
 int checkSheet();     // sheet metal: flanges, corners, hems, flat patterns (CheckSheet.cpp)
-||||||| base
-=======
 int tryMeshFile(const std::string& path);  // opens a mesh file and tries to change every face and edge of it (CheckImport.cpp)
 int checkImport();    // broken meshes are repaired, 3MF files are read (CheckImport.cpp)
->>>>>>> theirs

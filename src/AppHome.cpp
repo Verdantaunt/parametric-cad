@@ -6,12 +6,8 @@
 // and the work is done at the start of the next frame (runLater).
 
 #include "App.h"
-<<<<<<< ours
 #include "Parameters.h"
-||||||| base
-=======
 #include "MeshImport.h"
->>>>>>> theirs
 #include "Desktop.h"
 #include "Demos.h"
 #include "AppFiles.h"
