@@ -425,61 +425,6 @@ bool upright(const Mesh& m, const std::vector<char>& picked) {
     return most > 0;
 }
 
-// Where a wall that leans and curves ends at a sharp edge (the grips of a tapered knob), the border gets longer or shorter
-// between two such edges when it moves along. The corners between them share that out. If each went straight, those close to
-// the edge would end up past it.
-static void stretch(const Mesh& m, const std::vector<char>& goes, const std::map<int, Around>& around, const std::set<int>& held, const std::vector<std::vector<int>>& here, std::vector<vec3>& by) {
-    auto one = [&](int v) { return *std::min_element(here[v].begin(), here[v].end()); };
-    std::map<int, std::vector<int>> next;  // along the border
-    std::map<int, int> corner;             // the corner that knows where to go, at each place
-    for (int v : held) corner.insert({one(v), v});
-    for (size_t t = 0; t < m.tris.size(); t++)
-        for (int k = 0; goes[t] && k < 3; k++) {
-            const int o = m.beside[t][k], a = one(m.tris[t][k]), b = one(m.tris[t][(k + 1) % 3]);
-            if ((o >= 0 && goes[o]) || a == b || !corner.count(a) || !corner.count(b)) continue;
-            next[a].push_back(b);
-            next[b].push_back(a);
-        }
-    auto still = [&](int v) -> const std::vector<vec3>& { return around.at(corner[v]).still; };
-    auto sharp = [&](int v) {
-        for (const vec3& a : still(v)) for (const vec3& b : still(v)) if (linalg::dot(a, b) < 0.94) return true;
-        return false;
-    };
-    // how far a sharp corner goes sideways, seen from the wall that starts with its neighbour
-    auto sideways = [&](int v, int to) {
-        const vec3 along = unit(m.verts[to] - m.verts[v]);
-        const std::vector<vec3>& wall = still(to);
-        std::vector<vec3> mine;
-        for (const vec3& n : still(v)) if (std::any_of(wall.begin(), wall.end(), [&](const vec3& o) { return linalg::dot(o, n) > 0.94; })) mine.push_back(n);
-        return linalg::dot(by[corner[v]] - slide(around.at(corner[v]).moved, mine), along);
-    };
-    const std::vector<vec3> was = by;
-    for (const auto& [start, ways] : next) {
-        if (!sharp(start)) continue;
-        for (int to : ways) {
-            std::vector<int> chain = {start, to};
-            while (!sharp(chain.back()) && chain.size() < next.size() + 2) {
-                const std::vector<int>& on = next[chain.back()];
-                const int from = chain[chain.size() - 2];
-                const auto go = std::find_if(on.begin(), on.end(), [&](int v) { return v != from; });
-                if (go == on.end()) break;
-                chain.push_back(*go);
-            }
-            if (chain.size() < 3 || chain.back() < start || !sharp(chain.back())) continue;  // (the other end does it too)
-            const double first = sideways(start, to), last = -sideways(chain.back(), chain[chain.size() - 2]);
-            if (std::fabs(first) + std::fabs(last) < 1e-6) continue;
-            double whole = 0, done = 0;
-            for (size_t k = 1; k < chain.size(); k++) whole += len(m.verts[chain[k]] - m.verts[chain[k - 1]]);
-            for (size_t k = 1; k + 1 < chain.size(); k++) {
-                done += len(m.verts[chain[k]] - m.verts[chain[k - 1]]);
-                const vec3 along = unit(m.verts[chain[k + 1]] - m.verts[chain[k - 1]]);
-                const vec3 go = along * (first + (last - first) * done / whole);
-                for (int v : here[chain[k]]) if (held.count(v)) by[v] = was[v] + go;
-            }
-        }
-    }
-}
-
 bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, double hair, Change& out) {
     std::vector<char> thin(m.tris.size());
     for (size_t t = 0; t < m.tris.size(); t++) thin[t] = narrow(m, (int)t);
@@ -587,7 +532,6 @@ bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<cha
     }
     std::vector<vec3> by(m.verts.size(), vec3(0, 0, 0));
     for (int v : held) by[v] = slide(around[v].moved, around[v].still);
-    stretch(m, goes, around, held, here, by);
     struct Held { vec3 at, by; size_t pulls; };
     std::vector<Held> ends;
     for (int h : held) if (round.count(h)) ends.push_back({m.verts[h], by[h], pulls[h].size()});
@@ -626,9 +570,11 @@ bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<cha
         }
         if (!any) break;
     }
-    if (folds(m.verts, tris, by) > kFewFolds) return false;
+    const double over = folds(m.verts, tris, by);
+    if (over > kFewFolds) return false;
+    const bool pieces = over > 0 && tris.size() < 1500;  // (the time it takes grows with the square of that)
     // What is still turned over goes along as it is, all its corners by the same amount.
-    bool flat = false;
+    bool flat = pieces;
     for (int again = 0; again < 60 && !flat; again++) {
         flat = true;
         for (const auto& t : tris) {
@@ -641,7 +587,7 @@ bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<cha
     std::vector<vec3> verts = m.verts;
     if (distance < 0) clear(m, goes, around, verts, by, hair);
     if (distance > 0) press(m, goes, thin, around, verts, by, hair);
-    const Manifold made = layer(verts, tris, by, distance > 0);
+    const Manifold made = pieces ? layerOfPieces(verts, tris, by) : layer(verts, tris, by, distance > 0);
     if (made.Status() != Manifold::Error::NoError || made.IsEmpty()) return false;
     (distance > 0 ? out.add : out.cut) = made;
     return true;
