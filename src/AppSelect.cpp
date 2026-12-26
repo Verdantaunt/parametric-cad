@@ -107,7 +107,8 @@ void App::finishBoxSelect(Vector2 end) {
     if (m_mode == Mode::Sketch) {
         Feature* sk = currentSketch();
         if (!sk) return;
-        if (!add) m_selShapes.clear();
+        if (!add) clearPicked();
+        else if (m_selShapes.empty() && m_selectedShape >= 0) m_selShapes.insert(m_selectedShape);
         for (const Shape& s : sk->shapes) {
             std::vector<Vector3> pts;
             for (const Polygon2& l : shapeLoops(s, sk->shapes))
@@ -164,7 +165,9 @@ void App::drawBoxSelect() const {
 // ---------------------------------------------------------------------------
 // Right-click menu: what you can do with what is selected (or with the view, when nothing is)
 // ---------------------------------------------------------------------------
-void App::openContextMenu() {
+void App::openContextMenu(int group) {
+    m_ctxGroup = group;
+    m_ctxRigid = std::exchange(m_ctxNext, -1);
     m_menuItems.clear();
     auto item = [&](int id, Icon ic, const std::string& label, const std::string& key = "", const Avail& on = {}, bool active = false) {
         m_menuItems.push_back({id, ic, label, key, on.ok, active, on.why});
@@ -186,7 +189,7 @@ void App::openContextMenu() {
         else if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
         bool any = m_selectedShape >= 0 || !m_selShapes.empty();
         const Feature* sk = m_doc.find(m_sketchId);
-        if (m_hoverRule >= 0) { m_selRule = m_hoverRule; m_selectedShape = -1; m_selShapes.clear(); any = false; }  // the click was on it
+        if (m_hoverRule >= 0) { m_selRule = m_hoverRule; clearPicked(); any = false; }  // the click was on it
         else if (any) m_selRule = -1;
         if (sk && m_selRule >= 0) {
             const SketchRule* r = m_selRule < (int)sk->rules.size() ? &sk->rules[m_selRule] : nullptr;
@@ -199,7 +202,8 @@ void App::openContextMenu() {
         }
         int n = (int)m_selShapes.size();
         if (any) {
-            item(5040, Icon::Delete, n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
+            const size_t parts = m_selParts.size();
+            item(5040, Icon::Delete, parts > 1 ? "Delete these lines" : n > 1 ? "Delete " + std::to_string(n) + " shapes" : "Delete", "Del");
             item(5041, Icon::Offset, "Copy", "Ctrl+C");
             item(5042, Icon::Offset, "Offset", "O", one);
             item(5043, Icon::Mirror, "Mirror", "Shift+I");
@@ -228,6 +232,8 @@ void App::openContextMenu() {
         if (faces) {
             item(5070, Icon::PressPull, "Press pull " + these, "Q", own);
             item(5072, Icon::Thicken, "Thicken " + these, "", own);
+            item(5120, Icon::SplitFace, "Split " + these, "", own);
+            item(5121, Icon::ReplaceFace, "Move " + these + " to another", "", own);
         }
         item(5084, Icon::Fillet, edges ? "Fillet" : "Fillet the edges around", "F", own);
         item(5085, Icon::Chamfer, edges ? "Chamfer" : "Chamfer the edges around", "", own);
@@ -241,6 +247,11 @@ void App::openContextMenu() {
         item(5002, Icon::Eye, "Show only this");
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
         item(5013, Icon::Select, "Clear selection", "Esc");
+    } else if (const RigidGroup* g = m_doc.group(m_ctxRigid); g && m_mode == Mode::Model) {
+        item(-5, Icon::RigidGroup, g->name, "", Avail(false, ""));
+        item(9410, g->off ? Icon::Eye : Icon::EyeOff, g->off ? "Switch on" : "Switch off");
+        item(9411, Icon::Rename, "Rename...");
+        item(9412, Icon::Bin, "Delete the group");
     } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
         int n = (int)m_selBodies.size();
         const Component* comp = m_doc.component(selectedComponent());
@@ -250,9 +261,12 @@ void App::openContextMenu() {
             item(5050, comp->fixed ? Icon::Unlock : Icon::Lock, comp->fixed ? "Unlock" : "Lock in place");
             if (comp->inserted) {
                 item(5051, Icon::Insert, "Insert another one");
+                if (jointToRepeat(comp->id)) item(9416, Icon::Joint, "Insert another, joined the same way");
+                item(9414, Icon::Extrude, "Edit in place");
                 item(5052, Icon::OpenOutside, "Open its design");
                 item(5058, Icon::Move, "Position...");
             }
+            if (!comp->inserted) item(9415, Icon::Extrude, activeComponent() == comp->id ? "Stop working on it" : "Work on this one only");
             item(5053, Icon::Rename, "Rename...");
         }
         if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
@@ -266,6 +280,8 @@ void App::openContextMenu() {
             item(5070, Icon::PressPull, "Press pull this face", "Q");
             item(5071, Icon::DeleteFace, "Delete this face");
             item(5072, Icon::Thicken, "Thicken this face");
+            item(5120, Icon::SplitFace, "Split this face");
+            item(5121, Icon::ReplaceFace, "Move this face to another");
         }
         item(5001, shown ? Icon::EyeOff : Icon::Eye, shown ? "Hide" : "Show", "V");
         item(5002, Icon::Eye, "Show only " + std::string(n == 1 ? "this" : "these"));
@@ -274,16 +290,20 @@ void App::openContextMenu() {
         item(5005, Icon::Export, "Export selected as 3MF...");
         item(5012, Icon::ExportStep, "Export selected as STEP...");
         item(5006, Icon::Paint, "Colour...", "A");
+        if (!comp) item(9862, Icon::Rename, "Rename", "F2", Avail(n == 1, "Works on one body: select only that one."));
         if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
-        if (!comp) item(5057, Icon::MakeComponent, "Make a component");
+        if (!comp) item(5057, Icon::MakeComponent, m_doc.outermost(*m_selBodies.begin()) ? "Put these in one component" : "Make a component");
+        if (needGroup().ok) item(9413, Icon::RigidGroup, "Hold these together (rigid group)");
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
-        item(5009, Icon::Revolve, "Turn joint", "", two);
-        item(5010, Icon::Move, "Slider joint", "", two);
+        item(5009, Icon::TurnJoint, "Turn joint", "", two);
+        item(5010, Icon::SliderJoint, "Slider joint", "", two);
         if (comp) {
             item(5054, Icon::Body, comp->inserted ? "Unlink and make loose bodies" : "Make loose bodies");
         }
         item(5055, Icon::Bin, "Delete", "Del");
         item(5013, Icon::Select, "Clear selection", "Esc");
+    } else if (m_mode == Mode::Model && (m_ctxGroup >= 0 || pickedSteps().size() > 1)) {
+        stepMenu();
     } else if (m_mode == Mode::Model && m_selectedFeature >= 0) {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
@@ -321,6 +341,9 @@ void App::openContextMenu() {
         if (m_build.timedOut.count(f->id)) item(5059, Icon::Play, "Let it run to the end...");
         else if (f->runToEnd) item(5059, Icon::Play, "Stop it after 30 s again");
         item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
+        item(9850, Icon::Rename, "Rename", "F2");
+        item(9851, Icon::Params, "Its numbers in Parameters");
+        if (const int g = groupOf(m_doc, f->id); g >= 0) item(9853, Icon::Folder, "Take out of " + m_doc.groups[g].name);
         if (f->type != FeatureType::Remove) item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
     } else if (m_mode == Mode::Model) {
@@ -329,6 +352,7 @@ void App::openContextMenu() {
         item(5033, Icon::Eye, "Show all bodies", "", hidden);
         item(5030, Icon::Fit, "Fit view", "F6");
         item(5031, Icon::Home, "Home view", "0");
+        item(9863, Icon::LookAt, "Save this view...");
         item(5034, Icon::Motion, "Motion study");
         item(5035, Icon::Section, m_section ? "Close section view" : "Section view", "", {}, m_section);
         item(5036, Icon::XRay, m_xray ? "Solid view" : "See-through (X-ray)", "", {}, m_xray);
@@ -347,10 +371,15 @@ void App::openContextMenu() {
 }
 
 void App::runContextPick(int id) {
+    if (id >= 9850) { runTimelinePick(id); return; }
+    if (id == 9413) { makeRigidGroup(); return; }
+    if (id == 9416) { insertJoined(selectedComponent()); return; }
+    if (id == 9414) { editInPlace(selectedComponent()); return; }
+    if (id == 9415) { activate(activeComponent() == selectedComponent() ? -1 : selectedComponent()); return; }
+    if (id >= 9410) { groupPick(id); return; }
     switch (id) {
     // sketch
     case 5040:
-        if (!m_selShapes.empty()) m_selShapes.insert(m_selectedShape >= 0 ? m_selectedShape : *m_selShapes.begin());
         deleteSelectedShape();
         break;
     case 5041: copyShape(); break;
@@ -383,7 +412,7 @@ void App::runContextPick(int id) {
     case 5046: if (Feature* sk = currentSketch()) lookAt(sk->plane); break;
     case 5047:
         if (Feature* sk = currentSketch()) {
-            m_selShapes.clear();
+            clearPicked();
             for (const Shape& s : sk->shapes) m_selShapes.insert(s.id);
             m_selectedShape = m_selShapes.empty() ? -1 : *m_selShapes.begin();
         }
@@ -440,25 +469,11 @@ void App::runContextPick(int id) {
             rebuild();
         }
         break;
-    case 5021:
-        if (m_doc.find(m_selectedFeature)) {
-            beginChange();
-            Feature* t = m_doc.find(m_selectedFeature);
-            t->suppressed = !t->suppressed;
-            message(t->name + (t->suppressed ? " switched off (suppressed)" : " switched back on"));
-            rebuild();
-        }
-        break;
+    case 5021: if (const Feature* f = m_doc.find(m_selectedFeature)) switchSteps({f->id}, !f->suppressed); break;
     case 5028:
         if (const Feature* f = m_doc.find(m_selectedFeature)) openSketch(f->sketchId);
         break;
-    case 5029: {
-        int to = m_doc.indexOf(m_selectedFeature) + 1;
-        m_rollback = to >= (int)m_doc.features.size() ? -1 : to;
-        rebuild();
-        message(m_rollback < 0 ? "Timeline back at the end: everything is built" : "Rolled back: new features go in at the marker. Drag it to the end to see everything again.");
-        break;
-    }
+    case 5029: setMarker(m_doc.indexOf(m_selectedFeature) + 1); break;
     case 5027: startReplaceSketch(m_selectedFeature); break;
     case 5064: startSketch(); break;
     case 5065: if (const ConGeom* g = conGeom(m_selectedFeature)) lookAt(g->plane); break;
@@ -484,14 +499,14 @@ void App::runContextPick(int id) {
     case 5070: startFaceTool(FeatureType::PressPull, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(71); break;
     case 5071: if (m_picks.empty()) startFaceTool(FeatureType::DeleteFace, &m_ctxFace); else deletePicked(); break;
     case 5072: startFaceTool(FeatureType::Thicken, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(352); break;
+    case 5120: startFaceTool(FeatureType::SplitFace, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(9302); break;
+    case 5121: startFaceTool(FeatureType::ReplaceFace, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(9303); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {
         bool playing = m_motionPlaying && m_motionOnly == m_selectedFeature;
-        m_motionPlaying = !playing;
-        m_motionOnly = m_selectedFeature;
-        m_studyTime = 0;
         m_jointValues.clear();
+        playMotion(!playing, m_selectedFeature);
         break;
     }
     case 5025: case 5034: openMotionStudy(true); break;

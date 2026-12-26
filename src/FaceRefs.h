@@ -77,6 +77,7 @@ public:
     // Keep these in step with the bodies while the model is built: call one of them after every change to a body.
     void add(int body, int feature, const manifold::Manifold& solid, const std::vector<Stand>& stands = {});
     void move(int body, const manifold::mat3x4& m);
+    bool poseOf(int body, int feature, manifold::mat3x4& out) const;  // how far what `feature` put in this body has been moved since
     void copyTo(int from, int to, const manifold::mat3x4& m);  // `to` also gets the pieces of `from`, moved by m
     void drop(int body);
     // `to` is body `from` with everything on one side of a plane taken off: the same faces, and a cut one (kCutFace).
@@ -84,6 +85,9 @@ public:
 
     // The feature that made each triangle of a mesh of this body (-1 = unknown).
     std::vector<int> owners(int body, const manifold::MeshGL& mesh) const;
+    // Split face puts a line on a face that is the same shape on both sides: for each triangle a number that is different on
+    // the two sides of it. Empty when nothing on this body is split.
+    std::vector<int> splits(int body, const manifold::MeshGL& mesh) const;
 
     EdgeResult findEdges(const std::vector<EdgeRef>& picks, int body, const manifold::Manifold& solid) const;
     // Find a picked face by its name in any of these bodies; false when it is gone.
@@ -114,6 +118,7 @@ public:
 private:
     friend class Surface;
     Surface&     surface(int body, const manifold::Manifold& solid) const;  // kept until the body changes
+    bool         splitter(const Piece& p) const;  // is it from a Split face?
     const Piece* piece(int body, uint32_t mark, const manifold::mat3x4& pose) const;
     const Piece* pieceOf(int body, const FaceName& name) const;  // the piece that a face with this name is on
     std::string  role(const Piece& p, manifold::vec3 at, manifold::vec3 normal) const;

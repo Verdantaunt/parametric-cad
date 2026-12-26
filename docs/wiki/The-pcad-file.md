@@ -16,7 +16,7 @@ It holds the **steps**, not the finished shape. That makes the files small, and 
 | `components` | Bodies that belong together |
 | `drawing` | The technical drawing: the sheet that is open |
 | `otherSheets`, `sheetAt` | The other sheets of the drawing, and which place the open one has |
-| `render` | Materials and light |
+| `render` | Materials, decals, light and camera of the RENDER workspace |
 | `stress` | The setup of the stress study |
 | `fonts` | Fonts used by text in the design |
 | `nextId` | The number the next step gets |

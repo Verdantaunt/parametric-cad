@@ -337,6 +337,21 @@ def Ellipse(i): i.line(arc(16,16,13,0,360,60,ry=8)[:-1],w=1.5,closed=True); node
 @ico
 def Slot(i): i.line(arc(10,16,7,90,270,20)+arc(22,16,7,-90,90,20),w=1.5,closed=True); nodes(i,(10,16),(22,16))
 @ico
+def SlotOverall(i): i.line(arc(10,16,7,90,270,20)+arc(22,16,7,-90,90,20),w=1.5,closed=True); i.line([(6,16),(26,16)],'ac',1.3); nodes(i,(3,16),(29,16))
+@ico
+def SlotCentre(i): i.line(arc(10,16,7,90,270,20)+arc(22,16,7,-90,90,20),w=1.5,closed=True); i.line([(16,16),(22,16)],'ac',1.3); nodes(i,(16,16),(23,16))
+@ico
+def SlotArc(i):
+    i.line(list(LineString(arc(16,25,11.5,-150,-30,40)).buffer(4.8).exterior.coords)[:-1],w=1.5,closed=True); nodes(i,*[arc(16,25,11.5,a,a+1,1)[0] for a in(-150,-90,-30)])
+@ico
+def MidLine(i): i.line([(5,27),(27,5)],w=1.5); nodes(i,(16,16),(27,5)); i.arrow((18,22),(9.5,30.5),'ac',1.3,3.8)
+@ico
+def TanCircle(i): i.line([(3,28.5),(29,28.5)],w=1.5); i.line([(3,28.5),(16,3)],w=1.5); i.line(arc(17.4,19.6,8,0,360,50)[:-1],'ac',1.7,closed=True)
+@ico
+def SketchPoint(i): i.line([(16,6),(16,26)],w=1.5); i.line([(6,16),(26,16)],w=1.5); i.dot(16,16,3.4,'ac',1.1)
+@ico
+def Break(i): i.line([(3,24),(13.4,18.2)],w=1.6); i.line([(18.6,13.8),(29,8)],w=1.6); i.line([(12,10.5),(20,21.5)],'rd',1.6)
+@ico
 def Polygon_(i): i.line(arc(16,16,13,30,390,6)[:-1],w=1.5,closed=True); nodes(i,(16,16),(16,29))
 I['Polygon']=I.pop('Polygon_')
 @ico
@@ -458,6 +473,18 @@ def Bend(i):
     i.solid(poly((2,25.6),(12.5,25.6),(12.5,28.4),(2,28.4)),8.5,'g',0)
     i.solid(poly((13.6,25.6),(20,19.2),(22,21.2),(14.8,28.4),(13.6,28.4)),8.5,'b',0)
     i.curve(arc(15,24,18,-62,-108),'or',1.5,4.4)
+@ico
+def Hem(i):
+    i.solid(poly((3,25.6),(20,25.6),(20,28.4),(3,28.4)),8.5,'g',0)
+    i.add(poly(*(arc(20,24.2,4.2,-90,90,14)+arc(20,24.2,1.4,90,-90,14))),'bS'); i.solid(poly((9.5,20),(20,20),(20,22.8),(9.5,22.8)),8.5,'b',0)
+@ico
+def Refold(i):
+    i.add(rect(3,25.4,13.4,3.6),'gF'); i.add(rect(13.4,5,3.4,20.4),'bF'); i.add(rect(18.6,25.4,10.4,3.6),'bS')
+    i.curve(arc(16,24,14.5,-12,-66),'or',1.5,4.4)
+@ico
+def FlatPattern(i):
+    i.add(poly((9,3),(23,3),(23,9),(29,9),(29,23),(23,23),(23,29),(9,29),(9,23),(3,23),(3,9),(9,9)),'gF'); i.add(rect(9,9,14,14),'bF')
+    for a,b in(((9,9),(23,9)),((9,23),(23,23)),((9,9),(9,23)),((23,9),(23,23))): i.line([a,b],'or',1.3)
 @ico
 def Unfold(i):
     i.add(rect(3,25.4,12.3,3.6),'gF'); i.add(rect(16.7,25.4,12.3,3.6),'bF'); i.add(rect(13.4,5,3,18.8),'bS')
@@ -789,6 +816,27 @@ def FileCsv(i):
     for y in(17.4,21.2): i.add(rect(9,y,14,.9),'gT')
     i.add(rect(14.6,14,.9,11.5),'gT')
 @ico
+def Emboss(i):                         # a letter that stands out of a block
+    i.solid(rect(2.5,8.5,21,20.5),5.5,'g',0)
+    i.solid(poly((8,26),(11.4,13),(14.6,13),(18,26),(14.8,26),(14.2,23.2),(11.8,23.2),(11.2,26)),2.2,'b',.8)
+@ico
+def SplitFace(i):                      # one side of the front face
+    i.solid(rect(3,8.5,20.5,20.5),5.5,'g',0); i.add(poly((3,8.5),(10,8.5),(16.5,29),(3,29)),'bF')
+    i.line([(9.4,6.6),(17.1,30.9)],'or',1.5,.7)
+@ico
+def ReplaceFace(i):                    # the top goes up to a leaning plane
+    i.solid(poly((3,20),(22,20),(22,29),(3,29)),5.5,'g',0)
+    i.add(poly((3,12.4),(22,6.4),(27.5,.9),(8.5,6.9)),'bF')
+    for x,y in((6.6,15.2),(16.6,12)): i.arrow((x,20.4),(x,y),w=1.5,h=3.8,gap=.7)
+@ico
+def Web(i):                            # walls across a tray
+    i.solid(poly((2,13),(5,13),(5,26),(24,26),(24,13),(27,13),(27,29),(2,29)),3.4,'g',0)
+    i.solid(rect(10,13,2.6,11.8),3.4,'b',.7); i.solid(rect(17,13,2.6,11.8),3.4,'b',.7)
+@ico
+def Bounding(i):                       # a part in a box of dashes
+    cyl(i,8,14,11,13,'b',2.6,0)
+    for a,b in(((3,9),(23,9)),((23,9),(23,29.5)),((23,29.5),(3,29.5)),((3,29.5),(3,9)),((3,9),(8.5,3)),((23,9),(28.5,3)),((8.5,3),(28.5,3)),((28.5,3),(28.5,23.5)),((28.5,23.5),(23,29.5))): dash(i,a,b,'or',1.4,3,1.7,.3)
+@ico
 def DeleteFace(i):
     i.solid(rect(3,8.5,20.5,20.5),5.5,'g',0); i.add(ell(13.2,18.8,5.6,5.6),'bF')
     i.line([(20.5,20.5),(30,30)],'rd',2.6,1.2); i.line([(30,20.5),(20.5,30)],'rd',2.6,1.2)
@@ -800,3 +848,36 @@ def Draft(i):
 def Thicken(i):
     i.add(poly(*(arc(16,27,12.5,180,360,26)+[(24.8,27)]+arc(16,27,8.8,360,180,26)+[(7.2,27)])),'gF')
     i.add(poly(*(arc(16,27,20,212,328,26)+arc(16,27,13.6,328,212,26))),'bF')
+@ico
+def CylinderJoint(i):
+    i.solid(rect(2.5,23.5,20,5.5),6,'g',0,dy=5); cyl(i,8.6,11.5,11,9.5,'b',2.8,1); i.curve(arc(14.1,9.5,9.6,200,335,ry=6.4),'or',1.4,4); i.arrow((27.4,5.5),(27.4,20),'or',1.5,4.2,both=True)
+@ico
+def PinSlot(i):
+    i.solid(rect(2,14,24,14),4,'g',0); i.add(unary_union([circ(8.5,21,3.4),rect(8.5,17.6,11,6.8),circ(19.5,21,3.4)]),'dk'); i.dot(11,21,3,'bF'); i.arrow((9,6.5),(24,6.5),'or',1.5,4.2,both=True)
+@ico
+def PlanarJoint(i):
+    i.solid(rect(2,22.5,22,6.5),6,'g',0); i.solid(rect(9.5,13.5,8,6.5),4,'b',1); i.arrow((2.5,8),(13,8),'or',1.5,4.2,both=True); i.arrow((19.5,10.5),(28,2.5),'or',1.5,4.2,both=True)
+@ico
+def BallJoint(i):
+    i.solid(rect(4,21.5,18,7.5),5,'g',0); i.solid(affinity.rotate(rect(15.2,1.5,3.4,12),28,origin=(15.5,15)),1,'b',0); i.dot(14.5,17,6.8,'bF'); i.dot(12.6,14.6,1.8,'hl')
+@ico
+def AsBuiltJoint(i):
+    i.solid(rect(2.5,21.5,20,7.5),6,'g',0); cyl(i,10,7.5,11,12,'b',2.6,1); i.line([(21,7.5),(24.4,11),(30,3.6)],'gr',2.4,1)
+@ico
+def RigidGroup(i):
+    i.solid(rect(2.5,17.5,10,11.5),3.6,'g',0); i.solid(rect(17,17.5,9,11.5),3.6,'b',1); i.line([(8,12.5),(8,6),(23,6),(23,12.5)],'or',2,1)
+    i.dot(8,12.5,2.1,'or'); i.dot(23,12.5,2.1,'or')
+
+@ico
+def Decal(i):  # a picture on the front of a box
+    i.solid(rect(3,9,20,20),5.5,'g',0); i.add(rect(6.5,12.5,13,13),'bF'); i.add(ell(10.6,16.4,1.9,1.9),'hl'); i.add(poly((7.6,24.4),(13.6,17.4),(18.4,24.4)),'hl')
+@ico
+def Focus(i):  # sharp in the middle of the corners of a viewfinder
+    for x,y,u,v in((3,3,1,1),(29,3,-1,1),(3,29,1,-1),(29,29,-1,-1)): i.line([(x+7*u,y),(x,y),(x,y+7*v)],w=1.6)
+    i.dot(16,16,6.6,'gF',0); i.dot(16,16,4.2,'bF',1); i.dot(16,16,1.4,'hl')
+@ico
+def Gallery(i):  # pictures on top of each other
+    i.add(rect(9,3.5,20,15),'gS'); i.add(rect(6,7,20,15),'gF',1); i.add(rect(3,10.5,20,17),'gT',1); i.add(rect(5,12.5,16,13),'bF'); i.add(ell(9.4,16.4,1.8,1.8),'hl'); i.add(poly((6,24.6),(13.2,17),(20,24.6)),'hl')
+@ico
+def Capture(i):  # a camera
+    i.add(poly((10,9),(12.4,5),(19.6,5),(22,9)),'gS'); i.add(rect(3,9,26,18),'gF'); i.add(rect(3,9,26,3),'gT'); i.dot(16,18.6,7,'gT',.8); i.dot(16,18.6,5.2,'bF'); i.dot(14.4,17,1.5,'hl'); i.add(rect(24,10.6,3,2.2),'or')

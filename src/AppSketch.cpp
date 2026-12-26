@@ -30,8 +30,10 @@ float App::gridStep() const {
 
 bool App::sketchDraws() const {  // tools that put down points
     switch (m_tool) {
-    case SketchTool::Select: case SketchTool::Project: case SketchTool::Fillet: case SketchTool::Mirror: case SketchTool::Pattern:
-    case SketchTool::Dimension: case SketchTool::Trim: case SketchTool::Extend: case SketchTool::Honeycomb: case SketchTool::Rule: case SketchTool::Intersect: return false;
+    case SketchTool::Select: case SketchTool::Project: case SketchTool::Fillet: case SketchTool::Mirror:
+    case SketchTool::Dimension: case SketchTool::Trim: case SketchTool::Extend: case SketchTool::Honeycomb: case SketchTool::Rule: case SketchTool::Intersect:
+    case SketchTool::TanCircle: case SketchTool::Break: return false;
+    case SketchTool::Pattern: return m_spCircular != 0;  // (its centre)
     default: return true;
     }
 }
@@ -193,6 +195,8 @@ void App::updateAim(const Feature& drawn, Vector2 raw) {
                 if (m_aimNear.size() > 2) m_aimNear.pop_back();
             }
             m_aim = aimLine(sk, m_linePts, m_lineBulges, raw, tol, step, m_aimNear, o);
+        } else if (aimsLikeLine()) {
+            m_aim = aimLine(sk, {m_start}, {}, raw, tol, step, {}, o);
         } else {
             o.corners.insert(o.corners.end(), m_linePts.begin(), m_linePts.end());  // back to the start closes an arc chain or spline
             o.corners.insert(o.corners.end(), m_c3Pts.begin(), m_c3Pts.end());
@@ -314,7 +318,7 @@ SketchPart App::pickSketchPart(const Feature& sk) const {
 void App::beginSketchDrag(const Feature& sk, const SketchPart& part) {
     for (const Shape& s : sk.shapes)
         if (s.id == part.shape && !s.link.empty()) return;  // it lies on the part and moves with that
-    m_dragPart = part;
+    m_dragPart = m_pressPart = part;
     if (m_selShapes.count(part.shape)) m_dragPart.what = SketchPart::Whole;  // one of a group: all of it moves
     m_dragging = true;
     m_dragMoved = false;
@@ -479,10 +483,16 @@ void App::updateSketchDrag() {
 void App::endSketchDrag() {
     if (!m_dragging) return;
     m_dragging = false;
+    const SketchPart pickedNow = m_pressPart;
     m_dragSkip.clear();
     m_dragWas.clear();
     m_aim = LineAim{};
     Feature* sk = currentSketch();
+    if (std::exchange(m_pickLater, false) && !m_dragMoved) {  // a click on one of several: just that one
+        const SketchPart one = pickedNow;
+        clearPicked();
+        pickPart(one, false);
+    }
     if (!m_dragMoved || !sk || m_mode != Mode::Sketch) return;
     if (m_dragPart.what != SketchPart::Point || !m_dragHit.hasRef) return;
     // let go on a point or a line: it stays there from now on

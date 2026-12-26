@@ -54,6 +54,9 @@ struct SketchFreedom {
 };
 SketchFreedom sketchFreedom(const Feature& sketch);
 
+// Is the rule true for the sketch as it is now?
+bool ruleHolds(const Feature& sketch, const SketchRule& rule);
+
 // Resolve refs (for drawing and picking). False if the ref no longer exists.
 bool refPoint(const Feature& sketch, const SketchRef& r, Vector2& out);
 bool refLine(const Feature& sketch, const SketchRef& r, Vector2& a, Vector2& b);

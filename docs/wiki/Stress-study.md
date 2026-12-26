@@ -7,10 +7,10 @@ Will the part hold? You say what is held and what pushes, and the program works 
 ## How
 
 1. **SIMULATE > Stress**.
-2. **+ Held**, then click the faces that are screwed or glued down. They turn blue.
-3. **+ Force**, then click the face something pushes on, and type how many newtons. 10 N is about the weight of 1 kg.
+2. Click the first face that is screwed or glued down. It turns blue. For more faces in the same hold, such as the other screw holes, press the button that says **1 face**, click them, and press **Done**.
+3. Click the face something pushes on. It gets a force. Type how many newtons. 10 N is about the weight of 1 kg.
 4. Choose the material, and which way the layers go.
-5. Read the answer.
+5. Read the answer. **+ Held** and **+ Force** add more.
 
 The list at the top of the panel chooses **what** is worked out. It starts at **Stress**, which this page is mostly about. The others are under [More than stress](#more-than-stress).
 
@@ -80,7 +80,7 @@ A print comes apart between the layers before the plastic itself breaks. It isn'
 
 ## Several parts together
 
-![A steel plate, a printed arm and a brace tested as one](images/stress-parts.png)
+![A wall plate, an arm and a brace tested as one](images/stress-parts.png)
 
 A bracket screwed to a wall plate, or a printed arm with a steel rod in it, can be tested as one thing.
 
@@ -118,7 +118,7 @@ Keep motors and fans at least 20% away from these speeds. Only what is held coun
 
 A thin leg or plate that is pressed together can jump out to the side long before the plastic breaks. Press a ruler between your hands and you see it.
 
-**Buckles at 3 x** means that it takes three times the load. Below 1 it buckles now. Aim for 3 or more, because real parts are never quite straight. The leg in the picture could take 74 times the load if you only looked at the stress, but it buckles at 0.6.
+**Buckles at 3 x** means that it takes three times the load. Below 1 it buckles now. Aim for 3 or more, because real parts are never quite straight. The leg in the picture could take 21 times the load if you only looked at the stress, but it buckles at 0.9.
 
 ### Heat
 

@@ -4,6 +4,122 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: sketching
+
+### Every line is its own
+
+- **Click one side** of a rectangle, a polygon or a chain of lines and you have that side. `Del` removes only it, `X` makes only it a helper line,
+  and the length shows at the bottom right. Double-click takes the whole shape. `Ctrl` + click takes several and shows the angle or distance between them.
+- **Pick first, then the constraint:** select any number of lines and points, then click Equal, Parallel, Fix and so on. Fix and Symmetric work on lines and circles too.
+
+### Copies that follow
+
+- **Mirror** keeps the copy tied to the original: change one side and the other changes too.
+- **Pattern** copies get the size of the original, and a circular pattern goes around any point you click.
+- **Move / Copy** (`M`): type distances, an angle or a scale, or click a point and then where it should go.
+- **Copy and paste** keeps the constraints and dimensions inside what you copied.
+
+### Drawing
+
+- **Fillet** rounds the corners of rectangles and polygons, and two lines that don't meet: click one, then the other. The next corners follow the first size.
+- **Trim** cuts everything you run over while you hold the button down. A trimmed rectangle stays straight.
+- **Slots** get their width from the mouse. New: tip to tip, from the middle, and curved.
+- **Polygon:** `Tab` for the number of sides while you draw, and a size across the flats.
+- **New:** a line from the middle, a point, a circle that touches two or three lines, and Break in two.
+
+## Unreleased: the solid tools that were missing
+
+Five new tools from Fusion's CREATE and MODIFY menus, and more ways to use Fillet, Chamfer, Split body and Loft.
+
+- **Emboss** (CREATE): puts a text or a shape on a face, raised or sunk. On a round face it is wrapped like a label and keeps its lengths.
+- **Web** (CREATE): thin walls under one or more lines, down to the part. They carry on until they meet a wall, so the lines can be short.
+- **Bounding solid** (CREATE): a box or a cylinder that just fits round a body, with as much room as you like. It follows when the part changes.
+- **Split face** (MODIFY): a line across a face, so that each side can be pulled, leaned or rounded on its own. Split with a drawing, a plane or an axis.
+- **Replace face** (MODIFY): moves faces until they lie in the plane of another face or a construction plane.
+- **Fillet** can have one radius at the start of an edge and another at the end. **Chamfer** can have two distances. *Swap* turns them round.
+- **Split body** can follow a line or a shape in a sketch, or a flat face, as well as a plane.
+- **Loft** can follow rails: lines that touch the shapes at both ends.
+
+Right-click a face for **Split this face** and **Move this face to another**.
+
+A box, cylinder, tube, sphere or torus now stands on the face or construction plane that was picked before the tool was started.
+
+## Unreleased: sheet metal like Fusion
+
+The SHEET METAL tab makes real boxes now: walls that meet are fitted to each other, and everything you cut later is in the flat pattern.
+Designs with sheet metal from before open exactly as they were.
+
+- **Flange takes several edges in one go.** Click the edges, or pick them first. Walls that meet get mitred corners with a gap you choose.
+  Drag the arrow for the height, and choose where the bend stands (inside the edge, outside, or beside it), what the height is measured from,
+  and whether the flange is as wide as the edge, centred, or a distance in from each side.
+- **Hem** folds an edge back over itself: closed, open, teardrop or rolled.
+- **A bent profile from an open line.** Click a line with corners, and Sheet makes a bend at every corner.
+- **Unfold and Refold** lie in the timeline. Unfold, cut straight across a bend, and Refold bends the part again with the cut in it.
+- **Holes and cuts made on the bent part are in the flat pattern**, also when they go through a bend or were made after the flanges.
+- **Sheet rules:** ready-made numbers for steel, stainless, aluminium and more, slots beside bends (straight or round) and holes in the corners.
+- **Flat pattern** shows the bend lines with angle and radius. The DXF has real arcs and circles.
+- **Flat pattern on a drawing:** a view of its own with the bend lines on it. You can measure to them, and it follows the part.
+- **Extrude and Hole** are on the tab too, so you don't have to leave it to cut.
+- **Fixed:** a lip could say that it *runs into the sheet* for some lengths of the flange it sits on, when nothing was in the way.
+- **Fixed:** a long box seen from above could get the diameter of a circle that isn't there in a drawing.
+
+## Unreleased: timeline, parameters and measuring
+
+### Every dimension has a name
+
+- **Use one dimension in another.** Type `Extrude1_distance / 2` in any number box. Names come up while you type, `Tab` or `Enter` takes one.
+  When the first one changes, the other follows. In a sketch you can also click a dimension after typing `+` or `*`.
+- **The Parameters window shows every number in the design**, step by step: change it, write a formula, or give it a name of your own.
+  `name = 40` in a number box gives it a name straight away.
+- **Units and comments** on your own parameters: mm, cm, m, inches, feet, degrees or just a number. The order they stand in doesn't matter.
+- **How many copies** a pattern makes can be a formula too. New functions: `min(a; b)`, `max(a; b)`, `asin`, `acos`, `atan`.
+- **Two that need each other** are refused, with the reason. When you delete a dimension that others use, they keep the size they had.
+
+### Timeline
+
+- **Groups.** Shift+click several steps and press `Ctrl+G`. A group folds up to one box with a name, and is moved, switched off or deleted as one.
+- **The buttons at the left move the marker**, like in Fusion, and *Play* shows how the part was made, one step at a time.
+  Before, they only selected steps.
+- **It scrolls** when there are more steps than there is room for: turn the wheel over it or click the arrows.
+- **"2 problems" at the right end** lists what is wrong. A click takes you to the next one.
+- Drag, switch off or delete several steps at once. Right-click has *Rename* and *Its numbers in Parameters*.
+
+### Measure
+
+- **Between any two things:** faces, edges, corners, whole bodies, sketch lines, construction planes and axes. You see the answer before the second click.
+- It gives the shortest distance, the distance between centres of holes, the angle, and how far it is along X, Y and Z.
+- One click gives diameter, length, area or volume. Click a number in the box to copy it. Three corners still give an angle.
+- Faces and edges that are picked when you press `I` are measured at once.
+
+### Browser
+
+- **`F2` renames right in the list.** Sketches have a right-click menu there now.
+- **An eye on each folder** hides or shows all of its sketches, bodies or construction.
+- **Save a view:** right-click beside the part, *Save this view*. It gets its own line in the browser.
+
+Your old designs open as before.
+
+## Unreleased: assemblies that move like the real thing
+
+**Joints**
+- Four new kinds next to fixed, turn, slide and hinge: **cylinder** (turns and slides, or a screw with so many mm per turn), **pin in slot**, **planar** and **ball**.
+- A turn can go **all the way round** without a From and To. New turn joints start like that.
+- **Loops.** Joints in a ring work now: a crank, a rod and a piston, or four bars. When both parts are held already, the new joint closes the loop and the others follow. New example: *Crank, rod and piston*.
+- **As-built joint** (Shift+J) for parts that are modelled in place. The part follows its turn or slide from there.
+- **Rigid group**: parts that keep their places to each other without a joint between each pair. In the browser under Joints, and on the right-click menu.
+- **Insert another, joined the same way** (right-click an inserted design): a screw in the next hole is one click.
+- "Driven by" lists every joint, not just the first three.
+
+**Moving things**
+- Drag any part of a mechanism and everything it hangs on moves: pull the hand of a robot arm, or the piston to turn the crank. Hold Shift to move only the nearest joint.
+- Motion study: type exact values, **Keep this pose** in the model, and **Save as GIF**. Wheels go round and round, loops stay closed, and gravity works on loops too.
+- Exploded view: parts go straight off the face they are joined to, with dashed lines back to where they belong. It has a Play button and saves as GIF.
+
+**Components**
+- **Edit in place** (right-click an inserted design): it opens where it stands, with the rest of the assembly faint round it. *Save and return* updates the assembly.
+- **Work on this one only** for a component made here: the rest is faded, and new bodies go into it.
+- Components can lie in other components. Select them and press Make component.
+
 ## Unreleased: smooth STEP files
 
 - **Lofts, twisted and curved sweeps, twisted extrudes, springs, threads and grip patterns are smooth in STEP files.** Before, they were thousands
@@ -21,6 +137,86 @@ so **add a section here before releasing a new version**.
 - **Simplify** in the Import window leaves out triangles, for scans that make everything slow. You say how many mm the surface may move.
 - **Make each a body** in the Import window splits a file with several loose pieces.
 - **`Ctrl+O` and dropping on the home screen** open STL, 3MF and OBJ as a new design.
+
+## Unreleased: changing a finished part
+
+- **Press pull takes the rounded and bevelled edges along.** Pull the top of a rounded box 5 mm up and you get the same part as a box that was 5 mm
+  taller from the start. Untick *Edges follow* for the old way. Press pulls in designs you already have stay as they were.
+- **Press pull works on curved faces that other faces cut into**, and says so when the face is a thread: change the size in the thread instead.
+- **No thin lines left inside holes** after a plate is pushed thinner, and far fewer after a draft.
+- **One rounding out of a ring** can be deleted with Delete face. Doing it on a hollow part no longer fills in its holes.
+- **A rounding gets its edge back** when the part has been too small for it and is made bigger again.
+- **OK is grey while a step can't be made**, and says why. A step that was already broken when you opened it can still be closed.
+- **Holes at sketch circles always go into the part**, also from a plane in the middle of it or under a roof.
+- **Extrude, Revolve and the others show only the sketches nothing is made from yet**, plus the one under the mouse. The rest can still be clicked.
+- **Inside a shelled part a whole face lights up**, not one small triangle.
+- **A warning when a radius is bigger than the rounded corner it goes around**, with the biggest one that fits.
+
+Not solved: a tapered knob with grips can get short stray lines at the sharp edges when its rounded top is pulled.
+
+## Unreleased: fewer crashes, no lost work
+
+- **If the program crashes, your unsaved work is saved on the way down** and offered back at the next start. Before, you could lose the last minute.
+  If a design makes the program stop every time it is opened, the last step is switched off, so you get in and can fix it.
+- **A step that can't be worked out gets an error** instead of taking the program with it: numbers that are far too large, or not enough memory.
+- **A full disk no longer ruins the file you save over.** The old one stays as it was. A power cut in the middle of saving doesn't either.
+- **A design from a newer version of the program is refused**, with a message. Before, steps it didn't know were opened as something else.
+- **Damaged files** give a message instead of a crash, and an autosave that can't be read is put aside, not deleted.
+- **Holes stay on their posts while you type a new size.** Typing 110 goes by way of 1 and 11, and on a part that small they could jump to another edge
+  and stay there. The same goes for everything else that is placed on faces and edges, and while you drag.
+- **Very long timelines** (hundreds of steps) rebuild up to twice as fast after a change.
+- **The motion study opens faster.** Finding out where the parts of the robot arm stop took 6 seconds, now 1. *Interference* is more than twice as fast too.
+- The Construct tools could read a step that was already gone. Fixed.
+- **Delete face** on a part with more than 32 faces around the hole could mix some of them up. Fixed.
+- `Space` plays and pauses the motion study, as the tip always claimed.
+
+## Unreleased: an Arduino box, a phone stand and a clamp
+
+Three ordinary parts made with real clicks from the first sketch to the 3D print file, and then changed from the first dimension on.
+Everything that broke or annoyed on the way is fixed.
+
+### Threads the way you expect
+
+- **Thread: click the rod or the hole.** The size, the pitch and the length come from the face you click, inside or outside. When the rod gets
+  thicker or longer later, the thread follows. Untick *Full length* to type your own. Circles in sketches still work.
+- **The end of a screw** is a face of its own, so you can click it and sketch a knob on it, and the knob sits exactly in the middle.
+- **3D print files of threaded parts** no longer have tiny triangles without area, which some slicers call broken edges.
+
+### Sketches
+
+- **Shapes that overlap or share a side** are divided into separate areas, like in Fusion. Draw a small rectangle against the side of a big one
+  and pick the C that is left.
+- **Walls along lines:** click one line, and the lines joined to it come along. Click more of them to add or remove. Corners get round joints.
+- **Dimensions:** start typing while the dimension follows the mouse and it is placed with that number. Points that are almost in line give the
+  horizontal or vertical distance. `Del` works on a dimension you just made.
+- **A point on the round edge of a part** is tied to it, also straight above, below or beside the middle. It used to be left behind when the part
+  was moved.
+- **Extrude with a sketch selected** lets you click its areas right through the part.
+
+### Easier to click
+
+- **Thin rims:** a click in the middle of a narrow face picks the face, not the edge beside it. At a corner the short edge wins over the long ones.
+- **`F6`** fits the sketch you are working in too, makes room for the dialog, and works while you type. So does `F1`.
+- **Dialogs stay where they are** when they get taller.
+- **Hole on a pin** starts at half the width of the pin, so the pin is still there. `Tab` goes through the fields in the order they stand.
+- **Making a fillet smaller** no longer warns that an edge is gone when it isn't.
+
+## Unreleased: renders that look real
+
+The RENDER workspace has a new ray tracer, four times as many materials, decals, more light and focus blur.
+Your old designs open as they were, with the same materials. Their pictures look different: light and colours are truer now.
+Tested automatically and by hand on Linux. Not tried on Windows yet.
+
+- **Ray traced pictures.** Metal and mirror floors reflect the part, glass bends the light, and shadows are soft where they should be. The view does it too, as soon as you stop moving it.
+- **69 materials:** more plastics, paints and metals, carbon fibre, wood, stone, leather, fabric, clear and frosted glass, and things that glow. Search for them, pick a kind,
+  and change the colour, the gloss and the size of the pattern.
+- **On single faces too.** Choose *Apply to: Faces* and click them, or drag a material from the library onto the part.
+- **Decals:** a logo or a label on a face, from a PNG, JPG or BMP. Drag it into place, turn it, mirror it or make it see-through.
+- **11 surroundings** to light the part, or your own `.hdr` picture. Lamps can be turned, raised and made softer.
+- **Focus blur:** click the point that should be sharp, and the rest goes out of focus like in a photo. The length of the lens can be set too.
+- **Round edges:** sharp corners catch the light like on a real part. The part itself does not change.
+- **Rendering in the background.** A big picture is made in its own window, and you can stop early and keep what is there. The gallery keeps the pictures you have made.
+- **See-through background**, one colour, or the surroundings. Pictures can be square or upright, or any size you type.
 
 ## v1.28.0
 

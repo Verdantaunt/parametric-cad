@@ -17,10 +17,16 @@ bool writeStl(const std::string& path, const std::vector<Triangle3>& triangles) 
     std::strncpy(header, "ParametricCAD export", sizeof(header) - 1);
     fwrite(header, 1, 80, f);
 
-    uint32_t count = (uint32_t)triangles.size();
+    // Two corners in the same place, once they are written with the digits a file has room for: no area, and a slicer calls the
+    // edges beside it broken. Without it those two meet each other.
+    auto same = [](Vector3 p, Vector3 q) { return p.x == q.x && p.y == q.y && p.z == q.z; };
+    auto flat = [&](const Triangle3& t) { return same(t.a, t.b) || same(t.b, t.c) || same(t.c, t.a); };
+    uint32_t count = 0;
+    for (const Triangle3& t : triangles) count += !flat(t);
     fwrite(&count, sizeof(count), 1, f);
 
     for (const Triangle3& t : triangles) {
+        if (flat(t)) continue;
         putVec(f, t.normal);
         putVec(f, t.a);
         putVec(f, t.b);

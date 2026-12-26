@@ -36,8 +36,13 @@ static float circleRadius(const std::vector<EdgeRef>& pieces) {
 // The faces and edges of the part as it is shown. False while the parts are somewhere else than they were built
 // (motion study, exploded view, a part being dragged): then a click picks the whole body.
 bool App::facesReady() {
-    if (m_mode != Mode::Model || m_build.empty || m_drawingWs || m_renderWs || m_stressOpen) return false;
+    if ((m_mode != Mode::Model && m_mode != Mode::Measure) || m_build.empty || m_drawingWs || m_renderWs || m_stressOpen) return false;
     if (m_motionPlaying || m_studyOpen || m_explodeOn || m_partDrag.live) return false;
+    return makeFaces();
+}
+
+// m_edgeBuild: the part with a number for every face. Made again only when the part has changed.
+bool App::makeFaces() {
     if (m_pickBuilt != m_buildCount || m_pickMesh != m_edgeBuild.tris.data()) {
         const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
         m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, m_buildMemory.get());
@@ -71,10 +76,33 @@ int App::bodyHere() {
     return edge >= 0 && Vector3Length(m_edgeBuild.edgeNormals[edge].first) > 0.5f ? m_edgeBuild.edgeBody[edge] : -1;
 }
 
+// Between two edges that are close together on the screen, like on the rim of a thin wall: the half in the middle is the face, or there
+// would be no spot left to click it.
+bool App::inThinFace(int edge) const {
+    const Vector2 mouse = GetMousePosition();
+    const ui::ScreenView screen(m_orbit.camera());
+    auto way = [&](size_t k) {  // from the mouse to the nearest spot on the edge
+        const Vector2 a = screen(m_edgeBuild.edges[k].first), ab = Vector2Subtract(screen(m_edgeBuild.edges[k].second), a);
+        const float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
+        return Vector2Subtract(Vector2Add(a, Vector2Scale(ab, t)), mouse);
+    };
+    const Vector2 w = way(edge);
+    const float   d = Vector2Length(w);
+    if (d < 1.5f) return false;  // right on it
+    for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
+        const Vector2 v = way(k);
+        const float   e = Vector2Length(v);
+        if (e < 0.5f || e > 3 * d || Vector2DotProduct(v, w) > -0.8f * e * d) continue;
+        if (edgeInSight(m_edgeBuild, (int)k, mouse)) return true;
+    }
+    return false;
+}
+
 void App::updateOver() {
     m_overFace = m_overEdge = m_overSketch = m_overArea = -1;
     const bool faces = m_hoverBody >= 0 && facesReady();
     if (faces) m_overEdge = edgeUnderMouse(6);
+    if (m_overEdge >= 0 && hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()) && inThinFace(m_overEdge)) m_overEdge = -1;
     if (m_overEdge >= 0 && Vector3Length(m_edgeBuild.edgeNormals[m_overEdge].first) < 0.5f) m_overEdge = -1;
     // a closed area lies on the face: that is what you see, so that is what lights up
     if (m_overEdge < 0 && !m_stressOpen && pickProfileUnderMouse(m_overSketch, m_overArea)) return;
@@ -170,6 +198,29 @@ void App::areaClick(int sketch, int shape, bool add) {
 bool App::offersHidden() const {
     if (m_newFeatureType != FeatureType::Extrude && m_newFeatureType != FeatureType::Revolve) return true;
     return std::none_of(m_doc.features.begin(), m_doc.features.end(), [](const Feature& f) { return f.type == FeatureType::Sketch && !f.hidden && !f.shapes.empty(); });
+}
+
+// All of them can be clicked, but twenty old sketches on top of each other hide the one that is meant. So only the ones that
+// nothing is made from yet are drawn, and the one under the mouse.
+bool App::sketchWaits(const Feature& sketch) {
+    if (sketch.id == m_hoverSketch || sketch.id == m_loftFirstSketch) return true;
+    const Feature* open = m_mode == Mode::EditFeature ? m_doc.find(m_featureId) : nullptr;
+    if (open && open->sketchId == sketch.id) return true;
+    const FeatureType tool = open ? open->type : m_newFeatureType;
+    const bool circles = tool == FeatureType::Hole || tool == FeatureType::Thread || tool == FeatureType::Coil;
+    if (m_waitingBuilt != m_buildCount || m_waitingFor != (int)tool) {
+        m_waitingBuilt = m_buildCount;
+        m_waitingFor   = (int)tool;
+        m_waiting.clear();
+        int last = -1;
+        for (const Feature& f : m_doc.features) {
+            if (f.type != FeatureType::Sketch || std::none_of(f.shapes.begin(), f.shapes.end(), [&](const Shape& s) { return !circles || s.type == ShapeType::Circle; })) continue;
+            last = f.id;
+            if (std::none_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& o) { return &o != open && o.type != FeatureType::Sketch && builtFrom(o, f); })) m_waiting.insert(f.id);
+        }
+        if (m_waiting.empty() && last >= 0) m_waiting.insert(last);
+    }
+    return m_waiting.count(sketch.id) > 0;
 }
 
 // For a tool that starts now: what was picked for it, on one body. It isn't selected afterwards.
@@ -291,16 +342,6 @@ const CmdEntry* App::toolToRepeat() const {
     return nullptr;
 }
 
-void App::startMeasure() {
-    const int sketch = m_mode == Mode::Sketch ? m_sketchId : -1;
-    const ViewBack view = m_viewBack;
-    if (sketch >= 0) m_viewBack.on = false;  // the view stays on the sketch
-    enterModel();
-    if (sketch >= 0) m_viewBack = view;
-    m_measureSketch = sketch;
-    m_mode = Mode::Measure;
-}
-
 // ---------------------------------------------------------------------------
 // Several shapes at once in a sketch, and tools that wait for one
 // ---------------------------------------------------------------------------
@@ -312,9 +353,9 @@ std::set<int> App::pickedShapes() const {
 
 void App::waitForShape(SketchWait what) {
     setSketchTool(SketchTool::Select);
-    m_selShapes.clear();
+    clearPicked();
     m_sketchWait = what;
-    message(what == SketchWait::Offset ? "Offset: click the line or shape to go around" : what == SketchWait::Mirror ? "Mirror: click the shape to copy, or drag a box over several" : "Pattern: click the shape to copy, or drag a box over several");
+    message(what == SketchWait::Offset ? "Offset: click the line or shape to go around" : what == SketchWait::Mirror ? "Mirror: click the shape to copy, or drag a box over several" : what == SketchWait::Move ? "Move: click the line or shape to move, or drag a box over several" : "Pattern: click the shape to copy, or drag a box over several");
 }
 
 // Something was selected while a tool waited for it.
@@ -323,6 +364,7 @@ void App::shapeArrived() {
     const SketchWait what = std::exchange(m_sketchWait, SketchWait::None);
     if (what == SketchWait::Offset) offsetSelectedShape();
     else if (what == SketchWait::Mirror) startSketchMirror();
+    else if (what == SketchWait::Move) startSketchMove();
     else startSketchPattern();
 }
 

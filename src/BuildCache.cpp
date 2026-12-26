@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <exception>
+#include <mutex>
 #include <thread>
 
 using manifold::Manifold;
@@ -27,11 +29,23 @@ std::shared_ptr<SolidMark> BodySolid::nothing() {
 void sideBySide(size_t count, const std::function<void(size_t)>& work) {
     const size_t workers = std::min<size_t>({count, std::max(1u, std::thread::hardware_concurrency()), 16});
     std::atomic<size_t> next{0};
-    auto run = [&] { for (size_t k; (k = next++) < count;) work(k); };
+    // (an error, such as no memory left, is handed to whoever asked for the work; left in a thread it would end the program)
+    std::exception_ptr trouble;
+    std::mutex lock;
+    auto run = [&] {
+        try {
+            for (size_t k; (k = next++) < count;) work(k);
+        } catch (...) {
+            std::lock_guard<std::mutex> hold(lock);
+            if (!trouble) trouble = std::current_exception();
+            next = count;
+        }
+    };
     std::vector<std::thread> threads;
     for (size_t i = 1; i < workers; i++) threads.emplace_back(run);
     run();
     for (std::thread& t : threads) t.join();
+    if (trouble) std::rethrow_exception(trouble);
 }
 
 void settleAll(const std::vector<BodySolid*>& solids) {

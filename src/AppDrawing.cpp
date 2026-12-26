@@ -94,7 +94,7 @@ std::string stem(const std::string& path) {
 bool dwgExtrasChanged(const std::vector<DrawingView>& a, const std::vector<DrawingView>& b) {
     if (a.size() != b.size()) return true;
     for (size_t i = 0; i < a.size(); i++)
-        if (a[i].kind != b[i].kind || a[i].parent != b[i].parent || a[i].flip != b[i].flip || a[i].orient != b[i].orient || a[i].turn != b[i].turn || !Vector2Equals(a[i].a, b[i].a) || !Vector2Equals(a[i].b, b[i].b)) return true;
+        if (a[i].kind != b[i].kind || a[i].parent != b[i].parent || a[i].flip != b[i].flip || a[i].orient != b[i].orient || a[i].sheet != b[i].sheet || a[i].turn != b[i].turn || !Vector2Equals(a[i].a, b[i].a) || !Vector2Equals(a[i].b, b[i].b)) return true;
     return false;
 }
 
@@ -119,6 +119,7 @@ void App::enterDrawing(bool on) {
     if (on == m_drawingWs) return;
     if (on) {
         if (m_mode != Mode::Model) enterModel();
+        if (std::any_of(m_doc.features.begin(), m_doc.features.end(), [](const Feature& f) { return f.flatView; })) { foldAgain(); rebuild(); }  // the drawing has its own flat pattern
         m_drawingWs = true;
         m_dwgZoom = 0;  // fit at the next frame
         m_dwgTool = kDwgSelect;
@@ -141,12 +142,16 @@ void App::updateDrawingViews() {
     for (int b : m_hiddenBodies) sum += b * 7.3;
     for (const Triangle3& t : m_build.tris) sum += t.a.x * 1.1 + t.a.y * 1.3 + t.a.z * 1.7 + t.b.x * 0.7 + t.c.y * 0.3 + t.c.z * 0.9;
     for (size_t i = 0; i < m_build.bodyIds.size() && i < m_build.bodyTris.size(); i++) sum += m_build.bodyIds[i] * 3.1 * (i + 1) + m_build.bodyTris[i].second * 0.17;
-    if (m_dwgBuild != m_buildCount) dwgForgetThumbs();
+    // a flat pattern can change while the folded part stays the same (another K factor)
+    const bool flats = m_dwgBuild != m_buildCount && !m_dwgModel.flats.empty();
+    if (m_dwgBuild != m_buildCount) { dwgForgetThumbs(); m_dwgModel.flats.clear(); }
     m_dwgBuild = m_buildCount;
     DrawingSheet& sh = m_doc.drawing;
     const bool standard = sum != m_dwgSum || !m_dwgHave || m_dwgExploded != sh.exploded;
-    if (standard || m_dwgSheet != m_doc.sheetAt || m_dwgProjection != sh.projection || dwgExtrasChanged(m_dwgExtra, sh.views))
+    if (standard || m_dwgSheet != m_doc.sheetAt || m_dwgProjection != sh.projection || dwgExtrasChanged(m_dwgExtra, sh.views) || flats) {
+        dwg::readFlats(m_dwgModel, m_doc, m_build, sh);
         dwg::refresh(m_dwgModel, m_build, m_hiddenBodies, sh, standard);
+    }
     m_dwgExtra = sh.views;
     m_dwgSum = sum;
     m_dwgExploded = sh.exploded;
@@ -271,6 +276,15 @@ void App::setDwgTool(int tool) {
         m_dwgDimView = was.index;  // the picked view is the one to project from
         m_dwgStep = 1;
     }
+}
+
+void App::dwgAddFlat() {
+    int sheet = 0;
+    for (const Feature& f : m_doc.features) if (f.type == FeatureType::SheetMetal && !f.suppressed) sheet = f.id;
+    setDwgTool(kDwgBase);
+    if (m_dwgStep != 2 || !sheet) return;
+    m_doc.drawing.views.back().sheet = sheet;
+    updateDrawingViews();
 }
 
 void App::dwgCancel() {
@@ -1816,8 +1830,16 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         auto change = [&] { if (!placing) beginChange(); m_dirty = true; };
         if (own && v.kind < 2) dwgText(1804, "Letter", v.letter);
         if (own && v.kind == 2) {
-            int to = panelDrop("Looks at", std::vector<std::string>(dwg::kOrientNames, dwg::kOrientNames + 10), v.orient);
-            if (to != v.orient) { change(); v.orient = to; }
+            std::vector<std::string> names(dwg::kOrientNames, dwg::kOrientNames + 10);
+            std::vector<int> sheets;
+            for (const Feature& f : m_doc.features) if (f.type == FeatureType::SheetMetal && !f.suppressed) sheets.push_back(f.id);
+            int now = v.orient;
+            for (size_t k = 0; k < sheets.size(); k++) {
+                if (sheets[k] == v.sheet) now = 10 + (int)k;
+                names.push_back(sheets.size() > 1 ? "Flat pattern, " + m_doc.find(sheets[k])->name : std::string("Flat pattern"));
+            }
+            int to = panelDrop("Looks at", names, now);
+            if (to != now) { change(); v.sheet = to >= 10 ? sheets[to - 10] : 0; v.orient = to >= 10 ? 0 : to; }
         }
         {
             int& style = own ? v.style : sh.style[i];

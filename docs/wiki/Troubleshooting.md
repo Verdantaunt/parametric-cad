@@ -22,6 +22,8 @@
 
 **My lines jump to places I don't want.** Hold `Ctrl` while you draw.
 
+**A line I typed the length of came out a bit tilted.** The mouse wasn't quite straight above or beside. Wait for the small yellow mark before you type.
+
 **I drew a circle in the part, and it didn't become a hole.** What you add inside something that is already extruded leaves it solid. Press `E`, click the circle and pull it through the part.
 
 **A dimension is refused.** Something else in the sketch holds that size already. Remove a constraint or a dimension that is in the way. See [Dimensions and constraints](Dimensions-and-constraints.md).
@@ -34,6 +36,8 @@
 
 **The cut does nothing.** It goes the wrong way. Press *Flip direction*, or put a minus in front of the distance. Also check which body it cuts.
 
+**A hole stayed behind when I changed the size.** Double-click the hole step and look at what it is measured from. If it isn't tied to an edge, delete it and place it again on the new size.
+
 **A fillet fails or turns yellow.** Try a smaller radius, or take fewer edges at a time. The warning says how much room there is.
 
 **A yellow or red step in the timeline.** Something the step was built on is gone. Yellow is still built, red is not. Point at it to read what, then right-click and pick again. See [The timeline](The-timeline.md).
@@ -45,6 +49,8 @@
 **The part flew off when I made a joint.** *Placing* is on *Snap faces*. Choose *As built* if it is in the right place already.
 
 **The wrong part moves.** Click the part that should move first. Or lock the one that should stand still.
+
+**The stress study made a force where I wanted a second screw hole.** Take the force away with its **x**. Then press the button that says *1 face* on the held line, click the other hole and press *Done*.
 
 **Nothing moves in the motion study.** A plain *Joint* is fixed. Set its *Motion* to turn, slide or hinge.
 

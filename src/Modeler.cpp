@@ -3,6 +3,7 @@
 #include "Shell.h"
 #include "TimeLimit.h"
 #include "FaceEdit.h"
+#include "SolidTools.h"
 #include "FaceRefs.h"
 #include "Library.h"
 #include "MeshImport.h"
@@ -23,7 +24,12 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <new>
+#include <stdexcept>
+#include <cstdio>
 #include <climits>
+#include <cstring>
+#include <thread>
 #include <numeric>
 #include <tuple>
 #include <map>
@@ -347,7 +353,9 @@ static std::vector<std::array<uint32_t, 3>> ringTriangles(const Polygon2& ring) 
 
 // Loft through two or more shapes, in order. With more than two the skin bends smoothly through the
 // middle ones (Catmull-Rom between matching points).
-static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs, std::string& error, Skins* skins) {
+// rails: lines from the first shape to the last (or from one in the middle to another). The skin goes through them, and what is
+// between two rails goes along evenly.
+static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs, const std::vector<std::vector<Vector3>>& rails, std::string& error, Skins* skins) {
     const int N = 192;
     size_t K = secs.size();
     std::vector<Polygon2> r2(K);
@@ -415,18 +423,6 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         cone = Vector3Length(Vector3CrossProduct(Vector3Normalize(dirAt(0)), secs[k].first->plane.n)) < 1e-4f;
         for (Vector3 q : smooth[k]) cone = cone && std::fabs(Vector3Distance(q, c[k]) - r) < 1e-3f;
     }
-    std::vector<uint32_t> patchAt(N);
-    for (size_t g = 0; g + 1 < cut.size(); g++) {
-        SkinPatch patch;
-        patch.way = cone ? SkinPatch::Known : K == 2 ? SkinPatch::Ruled : SkinPatch::Flowing;
-        patch.rows = (int)K;
-        patch.cols = cut[g + 1] - cut[g] + 1;
-        patch.band[1] = (int)g;
-        for (auto& ring : smooth)
-            for (int i = cut[g]; i <= cut[g + 1]; i++) patch.at.push_back({ring[i % N].x, ring[i % N].y, ring[i % N].z});
-        for (int i = cut[g]; i < cut[g + 1]; i++) patchAt[i % N] = (uint32_t)g;
-        skin->patches.push_back(patch);
-    }
     manifold::MeshGL mesh;
     mesh.numProp = 3;
     auto addVert = [&](Vector3 p) {
@@ -435,7 +431,80 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         mesh.vertProperties.push_back(p.z);
     };
     // Rings in between keep the triangles small, so the skin shades smoothly.
-    const int levels = K > 2 ? 16 : 12;
+    const int levels = !rails.empty() ? 40 : K > 2 ? 16 : 12;
+    // Where each rail meets the shapes: the number of the point there on the ring (less than 0: it doesn't come there)
+    std::vector<std::vector<float>> meets(rails.size(), std::vector<float>(K, -1));
+    for (size_t q = 0; q < rails.size(); q++) {
+        int touched = 0;
+        float nearest = 1e30f;
+        for (size_t k = 0; k < K; k++) {
+            float best = 1e30f;
+            for (size_t p = 0; p + 1 < rails[q].size(); p++)
+                for (int i = 0; i < N; i++) {
+                    const Vector3 a = rails[q][p], ab = Vector3Subtract(rails[q][p + 1], a);
+                    const float t = Clamp(Vector3DotProduct(Vector3Subtract(R[k][i], a), ab) / std::max(Vector3DotProduct(ab, ab), 1e-12f), 0, 1);
+                    const float d = Vector3Distance(R[k][i], Vector3Add(a, Vector3Scale(ab, t)));
+                    if (d < best) { best = d; meets[q][k] = (float)i; }
+                }
+            // (the ring has a point every so often: as near as half of that is on it)
+            float step = 0;
+            for (int i = 0; i < N; i++) step = std::max(step, Vector3Distance(R[k][i], R[k][(i + 1) % N]));
+            if (best > 0.55f * step + 0.05f) { nearest = std::min(nearest, best); meets[q][k] = -1; }
+            else touched++;
+        }
+        if (touched < 2) {
+            char far[32];
+            std::snprintf(far, sizeof far, "%.2f", nearest);
+            error = (rails.size() > 1 ? "Rail " + std::to_string(q + 1) : std::string("The rail")) + " has to start on the edge of one shape and end on the edge of another. It is " + far + " mm off";
+            return Manifold();
+        }
+    }
+    // Moves a ring between shapes k and k + 1 (t of the way) onto the rails
+    auto onRails = [&](std::vector<Vector3>& ring, size_t k, float t, const std::vector<std::vector<Vector3>>& rails) {
+        Vector3 mid{0, 0, 0};
+        for (const Vector3& p : ring) mid = Vector3Add(mid, Vector3Scale(p, 1.0f / N));
+        Vector3 na = secs[k].first->plane.n, nb = secs[k + 1].first->plane.n;
+        if (Vector3DotProduct(na, dirAt(k)) < 0) na = Vector3Negate(na);
+        if (Vector3DotProduct(nb, dirAt(k)) < 0) nb = Vector3Negate(nb);
+        const Vector3 n = Vector3Normalize(Vector3Lerp(na, nb, t));
+        std::vector<std::pair<float, Vector3>> pulls;  // place on the ring, and how far it has to go
+        for (size_t q = 0; q < rails.size(); q++) {
+            float a = meets[q][k], b = meets[q][k + 1];
+            if (a < 0 || b < 0) continue;
+            if (b - a > N / 2) b -= N;
+            if (a - b > N / 2) b += N;
+            float at = std::fmod(a + (b - a) * t + N, (float)N);
+            const Vector3 is = Vector3Lerp(ring[(int)at % N], ring[((int)at + 1) % N], at - std::floor(at));
+            float best = 1e30f;
+            Vector3 to = is;
+            for (size_t p = 0; p + 1 < rails[q].size(); p++) {
+                const float da = Vector3DotProduct(Vector3Subtract(rails[q][p], mid), n), db = Vector3DotProduct(Vector3Subtract(rails[q][p + 1], mid), n);
+                if ((da > 0) == (db > 0) && da != 0) continue;
+                const Vector3 x = std::fabs(da - db) < 1e-9f ? rails[q][p] : Vector3Lerp(rails[q][p], rails[q][p + 1], da / (da - db));
+                if (const float d = Vector3Distance(x, is); d < best) { best = d; to = x; }
+            }
+            pulls.push_back({at, Vector3Subtract(to, is)});
+        }
+        if (pulls.empty()) return;
+        std::sort(pulls.begin(), pulls.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        const size_t P = pulls.size();
+        for (int i = 0; i < N; i++) {
+            if (P == 1) {  // all of it goes along, less and less towards the far side
+                float d = std::fabs(i - pulls[0].first);
+                d = std::min(d, N - d);
+                ring[i] = Vector3Add(ring[i], Vector3Scale(pulls[0].second, 0.5f + 0.5f * std::cos(2 * PI * d / N)));
+                continue;
+            }
+            size_t next = 0;
+            while (next < P && pulls[next].first <= i) next++;
+            const auto &a = pulls[(next + P - 1) % P], &b = pulls[next % P];
+            float gap = b.first - a.first, past = i - a.first;
+            if (gap <= 0) gap += N;
+            if (past < 0) past += N;
+            const float w = 0.5f - 0.5f * std::cos(PI * std::clamp(past / gap, 0.0f, 1.0f));
+            ring[i] = Vector3Add(ring[i], Vector3Lerp(a.second, b.second, w));
+        }
+    };
     auto cr = [](Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t) {
         float t2 = t * t, t3 = t2 * t;
         Vector3 r{};
@@ -446,22 +515,66 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         add(p3, 0.5f * t3 - 0.5f * t2);
         return r;
     };
+    // The ring at step l of the way from shape k to the next
+    auto ringAt = [&](const std::vector<std::vector<Vector3>>& R, const std::vector<std::vector<Vector3>>& rails, size_t k, int l) {
+        const float t = (float)l / levels;
+        std::vector<Vector3> ring(N);
+        for (int i = 0; i < N; i++) {
+            Vector3 p1 = R[k][i], p2 = R[k + 1][i];
+            if (K == 2) { ring[i] = Vector3Lerp(p1, p2, t); continue; }
+            Vector3 p0 = k > 0 ? R[k - 1][i] : Vector3Subtract(Vector3Scale(p1, 2), p2);
+            Vector3 p3 = k + 2 < K ? R[k + 2][i] : Vector3Subtract(Vector3Scale(p2, 2), p1);
+            ring[i] = cr(p0, p1, p2, p3, t);
+        }
+        if (l && !rails.empty()) onRails(ring, k, t, rails);
+        return ring;
+    };
     uint32_t rings = 0;
     for (size_t k = 0; k + 1 < K; k++) {
         for (int l = 0; l < levels; l++) {
-            float t = (float)l / levels;
-            for (int i = 0; i < N; i++) {
-                Vector3 p1 = R[k][i], p2 = R[k + 1][i];
-                if (K == 2) { addVert(Vector3Lerp(p1, p2, t)); continue; }
-                Vector3 p0 = k > 0 ? R[k - 1][i] : Vector3Subtract(Vector3Scale(p1, 2), p2);
-                Vector3 p3 = k + 2 < K ? R[k + 2][i] : Vector3Subtract(Vector3Scale(p2, 2), p1);
-                addVert(cr(p0, p1, p2, p3, t));
-            }
+            for (const Vector3& p : ringAt(R, rails, k, l)) addVert(p);
             rings++;
         }
     }
     for (int i = 0; i < N; i++) addVert(R[K - 1][i]);
     const uint32_t lastRing = rings * N;
+    std::vector<uint32_t> patchAt(N);
+    for (size_t g = 0; g + 1 < cut.size(); g++) for (int i = cut[g]; i < cut[g + 1]; i++) patchAt[i % N] = (uint32_t)g;
+    if (rails.empty()) {
+        for (size_t g = 0; g + 1 < cut.size(); g++) {
+            SkinPatch patch;
+            patch.way = cone ? SkinPatch::Known : K == 2 ? SkinPatch::Ruled : SkinPatch::Flowing;
+            patch.rows = (int)K;
+            patch.cols = cut[g + 1] - cut[g] + 1;
+            patch.band[1] = (int)g;
+            for (auto& ring : smooth)
+                for (int i = cut[g]; i <= cut[g + 1]; i++) patch.at.push_back({ring[i % N].x, ring[i % N].y, ring[i % N].z});
+            skin->patches.push_back(patch);
+        }
+    } else {
+        // With rails there is no short way to write the surface down: it goes through all the rings, on the curves that the
+        // rails stand in for. (A rail with a corner in it: left as flat pieces.)
+        std::vector<std::vector<Vector3>> curves;
+        bool even = true;
+        for (const auto& rail : rails) {
+            const RoundLine line(rail, false);
+            curves.push_back({rail[0]});
+            for (size_t i = 0; i + 1 < rail.size(); i++) {
+                even = even && (i == 0 || !line.corner[i]);
+                for (int j = 1; j <= 8; j++) curves.back().push_back(line.at(i, j / 8.0f));
+            }
+        }
+        std::vector<std::vector<Vector3>> all;
+        std::vector<int> joints = {0};
+        for (size_t k = 0; k + 1 < K; k++) {
+            for (int l = 0; l < levels; l++) all.push_back(ringAt(smooth, curves, k, l));
+            joints.push_back((int)all.size());
+        }
+        all.push_back(smooth[K - 1]);
+        if (even) addNet(*skin, joints, cut, [&](int row, int col) { const Vector3 p = all[row][col % N]; return manifold::vec3(p.x, p.y, p.z); });
+        else skin->patches.resize((K - 1) * (cut.size() - 1));
+    }
+    const uint32_t wide = (uint32_t)cut.size() - 1;
     auto tri = [&](uint32_t x, uint32_t y, uint32_t z) {
         mesh.triVerts.push_back(x); mesh.triVerts.push_back(y); mesh.triVerts.push_back(z);
     };
@@ -471,7 +584,7 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
             uint32_t j = (i + 1) % N;
             tri(a0 + i, a0 + j, b0 + j);
             tri(a0 + i, b0 + j, b0 + i);
-            mesh.faceID.insert(mesh.faceID.end(), 2, patchAt[i]);
+            mesh.faceID.insert(mesh.faceID.end(), 2, patchAt[i] + (rails.empty() ? 0 : k / levels * wide));
         }
     }
     // Caps, each facing out of the part.
@@ -698,6 +811,30 @@ static Manifold oldThreadRod(double rMajor, double pitch, double length) {
     return Manifold(mesh);
 }
 
+// How far the round face with this radius goes along `dir` from `at`, a point on its axis. 0 when there is none.
+static float roundLength(const Manifold& part, Vector3 at, Vector3 dir, float radius) {
+    const manifold::MeshGL mesh = part.GetMeshGL();
+    std::vector<std::pair<float, float>> spans;
+    const float near = std::max(0.01f, radius * 1e-3f);
+    for (size_t t = 0; t + 2 < mesh.triVerts.size(); t += 3) {
+        float lo = 1e30f, hi = -1e30f;
+        bool on = true;
+        for (int k = 0; k < 3 && on; k++) {
+            const float* v = &mesh.vertProperties[mesh.triVerts[t + k] * mesh.numProp];
+            const Vector3 d = Vector3Subtract({v[0], v[1], v[2]}, at);
+            const float along = Vector3DotProduct(d, dir);
+            on = std::fabs(Vector3Distance(d, Vector3Scale(dir, along)) - radius) < near;
+            lo = std::min(lo, along); hi = std::max(hi, along);
+        }
+        if (on && hi - lo > 1e-3f && hi > 0) spans.push_back({lo, hi});
+    }
+    std::sort(spans.begin(), spans.end());
+    float far = 0;
+    for (auto [lo, hi] : spans)
+        if (lo < far + 0.05f) far = std::max(far, hi);
+    return far;
+}
+
 static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearOut, std::string& error, Skins* skins) {
     const Shape* c = nullptr;
     for (const Shape& s : sk.shapes)
@@ -705,6 +842,7 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
     if (!c) { error = "Its circle is gone from " + sk.name + ". Edit this and click another"; return Manifold(); }
     if (c->type != ShapeType::Circle) { error = "A thread needs a circle"; return Manifold(); }
     double r = c->diameter / 2, len = std::fabs(f.distance), pitch = f.pitch;
+    if (f.threadOnFace && f.threadInside) r += pitch / 2;  // (an 8.5 mm hole is what you drill for M10 x 1.5)
     if (r < 0.5) { error = "The circle is too small for a thread"; return Manifold(); }
     if (pitch < 0.2) { error = "Pitch must be at least 0.2 mm"; return Manifold(); }
     if (pitch * 0.55 > r * 0.8) { error = "The pitch is too big for this diameter"; return Manifold(); }
@@ -1158,7 +1296,8 @@ struct Bends {
     float k1 = 0, k2 = 0;
 };
 static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip, const Bends& bends);
-static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error, const Bends& bends);
+// other: for a bevel, how far it goes on the face with n2 (less than 0: as far as on the first)
+static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error, const Bends& bends, float other = -1);
 
 // The part's triangles close to an edge, to see how its faces bend away from it
 struct FacesNear {
@@ -1226,7 +1365,10 @@ struct FacesNear {
 // every corner of the chain, square to the chain there, and the sections are joined into one solid.
 // `closed`: the chain goes all the way round. Pieces must run a -> b in order, normals paired alike.
 // The faces beside it may be round themselves (a handle on a mug): `part` tells how they bend.
-static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float size, bool chamfer, const Manifold& part, std::string& error) {
+// size2 (less than 0: none): the radius at the end of the chain, or for a bevel how far it goes on the faces with n2.
+static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float size, bool chamfer, const Manifold& part, std::string& error, float size2 = -1) {
+    const float start = size;
+    if (size2 >= 0) size = std::max(size, size2);
     size_t n = chain.size();
     bool flip = chain[0].concave;
     std::vector<Vector3> pts;  // the chain's corners
@@ -1236,6 +1378,12 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
     std::vector<std::vector<Vector3>> sections(S);
     size_t K = 0;
     Polygon2 firstEnd, lastEnd;
+    std::vector<float> sizes(S, start);  // at each corner
+    if (size2 >= 0 && !chamfer) {
+        float whole = 0, so = 0;
+        for (size_t i = 1; i < S; i++) whole += Vector3Distance(pts[i - 1], pts[i]);
+        for (size_t i = 1; i < S; i++) { so += Vector3Distance(pts[i - 1], pts[i]); sizes[i] = Lerp(start, size2, so / std::max(whole, 1e-6f)); }
+    }
     std::vector<Bends> bends(S);
     FacesNear faces(part, chain, size * 2.5f);
     faces.concave = flip;
@@ -1248,7 +1396,7 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
         const EdgeRef *p, *q;
         around(i, p, q);
         const Vector3 along = Vector3Normalize(Vector3Add(Vector3Normalize(Vector3Subtract(p->b, p->a)), Vector3Normalize(Vector3Subtract(q->b, q->a))));
-        bends[i] = faces.at(pts[i], Vector3Add(p->n1, q->n1), Vector3Add(p->n2, q->n2), along, size, chamfer);
+        bends[i] = faces.at(pts[i], Vector3Add(p->n1, q->n1), Vector3Add(p->n2, q->n2), along, size2 >= 0 && !chamfer ? sizes[i] : size, chamfer);
         curved = curved || bends[i].curved;
     }
     for (Bends& b : bends) b.curved = curved;  // (all sections have the same number of corners)
@@ -1261,7 +1409,7 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
         Vector3 n1 = Vector3Normalize(Vector3Add(p.n1, q.n1)), n2 = Vector3Normalize(Vector3Add(p.n2, q.n2));
         Polygon2 poly;
         Vector3 x, y;
-        if (!edgeProfile(n1, n2, size, chamfer, flip, poly, x, y, error, bends[i])) return Manifold();
+        if (!edgeProfile(n1, n2, sizes[i], chamfer, flip, poly, x, y, error, bends[i], chamfer ? size2 : -1)) return Manifold();
         Vector3 at = pts[i];
         if (!closed && (i == 0 || i == S - 1) && !flip) {  // free ends of a cutter reach a hair past the end
             Vector3 d = Vector3Normalize(Vector3Subtract(chain[after].b, chain[after].a));
@@ -1378,6 +1526,41 @@ static std::vector<std::pair<std::vector<EdgeRef>, bool>> edgeChains(std::vector
     return out;
 }
 
+// With two sizes it matters which face or end comes first. The same way for all of the chains, however they were picked: the face
+// that most of them share (the top, for the edges round it) is n1, and they run up, or else along X or Z.
+static void sortSides(std::vector<std::pair<std::vector<EdgeRef>, bool>>& chains, bool faces, bool swap) {
+    auto turnRound = [](std::vector<EdgeRef>& chain) {
+        std::reverse(chain.begin(), chain.end());
+        for (EdgeRef& e : chain) std::swap(e.a, e.b);
+    };
+    auto first = [](Vector3 d) { return std::fabs(d.y) > 1e-3f ? d.y > 0 : std::fabs(d.x) > 1e-3f ? d.x > 0 : d.z > 0; };
+    if (!faces) {
+        for (auto& [chain, closed] : chains)
+            if (first(Vector3Subtract(chain.back().b, chain.front().a)) == swap) turnRound(chain);
+        return;
+    }
+    auto side = [](const std::vector<EdgeRef>& chain, bool second) {  // how it looks on the whole; short when it turns a lot
+        Vector3 sum{0, 0, 0};
+        for (const EdgeRef& e : chain) sum = Vector3Add(sum, second ? e.n2 : e.n1);
+        return Vector3Scale(sum, 1.0f / chain.size());
+    };
+    std::vector<std::array<Vector3, 2>> looks;
+    for (const auto& [chain, closed] : chains) looks.push_back({side(chain, false), side(chain, true)});
+    for (size_t k = 0; k < chains.size(); k++) {
+        float shared[2] = {0, 0};
+        for (int s = 0; s < 2; s++)
+            for (size_t o = 0; o < chains.size(); o++)
+                for (int t = 0; t < 2; t++) shared[s] += o != k && Vector3DotProduct(looks[k][s], looks[o][t]) > 0.99f;
+        bool turn = shared[1] > shared[0];
+        if (shared[0] == shared[1]) {
+            const float even = Vector3Length(looks[k][1]) - Vector3Length(looks[k][0]);  // a flat face before a round one
+            const Vector3 a = looks[k][0], b = looks[k][1];
+            turn = std::fabs(even) > 0.01f ? even > 0 : std::fabs(std::fabs(a.y) - std::fabs(b.y)) > 0.01f ? std::fabs(b.y) > std::fabs(a.y) : std::fabs(b.x) > std::fabs(a.x) + 0.01f;
+        }
+        if (turn != swap) for (EdgeRef& e : chains[k].first) std::swap(e.n1, e.n2);
+    }
+}
+
 int edgeCount(const std::vector<EdgeRef>& edges) { return (int)edgeChains(edges).size(); }
 
 static Manifold edgePiece(const EdgeRef& e, float size, bool chamfer, const Manifold& part, std::string& error) {
@@ -1389,7 +1572,8 @@ static Manifold edgePiece(const EdgeRef& e, float size, bool chamfer, const Mani
 
 // The cross-section of the material a fillet or chamfer takes off (or adds, flip) at an edge
 // between faces with outward normals n1 and n2. `poly` is in the frame x, y (both square to the edge).
-static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error, const Bends& bends) {
+static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool flip, Polygon2& poly, Vector3& x, Vector3& y, std::string& error, const Bends& bends, float other) {
+    if (other < 0) other = size;
     n1 = Vector3Normalize(n1); n2 = Vector3Normalize(n2);
     if (flip) { n1 = Vector3Negate(n1); n2 = Vector3Negate(n2); }
     float c12 = Vector3DotProduct(n1, n2);
@@ -1425,7 +1609,7 @@ static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool f
             s = std::atan2(sign * Vector2DotProduct(d, F), -sign * Vector2DotProduct(d, N)) / k;
             return (Vector2Length(d) - 1 / std::fabs(k)) * sign;
         };
-        float s1 = size, s2 = size;
+        float s1 = size, s2 = chamfer ? other : size;
         Vector2 c = Vector2Scale(Vector2Add(N1, N2), -size / (1 + c12));  // as for flat faces; then moved until it touches both
         if (!chamfer) {
             float d1 = 0, d2 = 0;
@@ -1478,7 +1662,7 @@ static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool f
         return true;
     }
     if (chamfer) {
-        Vector2 t1 = Vector2Scale(F1, size), t2 = Vector2Scale(F2, size);
+        Vector2 t1 = Vector2Scale(F1, size), t2 = Vector2Scale(F2, other);
         poly = {t1, Vector2Add(t1, Vector2Scale(N1, eps)), Vector2Scale(Vector2Add(N1, N2), eps * 2),
                 Vector2Add(t2, Vector2Scale(N2, eps)), t2};
     } else {
@@ -1535,6 +1719,15 @@ static bool featureAreas(const Feature& f, const Feature& sketch, CrossSection& 
         if (!featureRegion(sketch, one, outer, holes)) return false;
         areas.push_back(CrossSection(toPolygons(outer, holes, false, false)));
     }
+    if (f.thin > 0 && ids.size() > 1) {  // walls that meet end to end get the same round corner as inside one line
+        std::vector<Vector2> ends;
+        for (int id : ids)
+            for (const Shape& s : sketch.shapes)
+                if (s.id == id && isOpenCurve(sketch, id)) { ends.push_back(s.pts.front()); ends.push_back(s.pts.back()); }
+        for (size_t i = 0; i < ends.size(); i++)
+            for (size_t k = 0; k < i; k++)
+                if (Vector2Distance(ends[i], ends[k]) < 2e-3f) { areas.push_back(CrossSection::Circle(f.thin / 2, 48).Translate({ends[i].x, ends[i].y})); break; }
+    }
     all = areas.size() == 1 ? areas[0] : CrossSection::BatchBoolean(areas, manifold::OpType::Add);
     return true;
 }
@@ -1556,6 +1749,12 @@ static bool areaOf(const Feature& f, const Feature& sketch, int id, CrossSection
 }
 
 bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vector<int>& kept) {
+    if (f.type == FeatureType::Extrude && f.thin > 0 && f.sketchId == now.id && before.id == now.id) {  // walls along lines: a line that was deleted goes
+        const size_t had = f.moreShapes.size();
+        auto gone = [&](int id) { return std::none_of(now.shapes.begin(), now.shapes.end(), [&](const Shape& s) { return s.id == id; }); };
+        f.moreShapes.erase(std::remove_if(f.moreShapes.begin(), f.moreShapes.end(), gone), f.moreShapes.end());
+        return f.moreShapes.size() != had;
+    }
     if ((f.type != FeatureType::Extrude && f.type != FeatureType::Revolve) || f.thin > 0 || f.sketchId != now.id || before.id != now.id) return false;
     const std::vector<int> wasMore = f.moreShapes;
     const int wasMain = f.shapeId;
@@ -2056,6 +2255,7 @@ static void finish(const Manifold& part, BuildResult& r, int bodyId, const refs:
     const std::vector<refs::EdgeUse> edgeUse = refs::edgeUses(mesh.triVerts, sharpCount.size());
     const std::vector<std::array<int, 3>> beside = refs::besides(edgeUse, nTri);
     const std::vector<int> speaks = refs::speakers(beside, normals, areas, [&](int t, int k) { return vert(mesh.triVerts[3 * t + k]); });
+    const std::vector<int> split = track.splits(bodyId, mesh);  // where Split face drew a line, with nothing sharp about it
     for (size_t at = 0, end; at < edgeUse.size(); at = end) {
         for (end = at + 1; end < edgeUse.size() && edgeUse[end].low == edgeUse[at].low && edgeUse[end].high == edgeUse[at].high; end++) {}
         const std::pair<uint32_t, uint32_t> edge = {edgeUse[at].low, edgeUse[at].high};
@@ -2063,6 +2263,7 @@ static void finish(const Manifold& part, BuildResult& r, int bodyId, const refs:
             tris = {end - at, {edgeUse[at].side / 3, edgeUse[end - 1].side / 3}};
         const int s0 = speaks[tris[0]], s1 = speaks[tris[1]];
         bool sharp = tris.size() != 2 || (s0 >= 0 && s1 >= 0 && Vector3DotProduct(normals[s0], normals[s1]) < 0.9f);
+        if (!sharp && !split.empty() && s0 >= 0 && s1 >= 0) sharp = split[tris[0]] != split[tris[1]];
         if (!sharp) continue;
         r.edges.push_back({vert(edge.first), vert(edge.second)});
         bool convex = false;
@@ -2288,6 +2489,20 @@ static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n, float* offs
     return true;
 }
 
+void jointFrame(const Feature& f, Vector3& n, Vector3& x, Vector3& y) {
+    n = Vector3Normalize(f.edges[1].n1);
+    if (Vector3Length(f.frameX) > 0.5f) {  // carried along with the parts
+        x = f.frameX;
+        y = Vector3CrossProduct(n, x);
+        return;
+    }
+    jointAxes(n, x, y);
+    if (f.axesTurn) {
+        x = Vector3RotateByAxisAngle(x, n, f.axesTurn * DEG2RAD);
+        y = Vector3RotateByAxisAngle(y, n, f.axesTurn * DEG2RAD);
+    }
+}
+
 static manifold::mat3x4 jointTransform(const Feature& f) {
     Vector3 p1 = f.edges[0].a, n1 = Vector3Normalize(f.edges[0].n1);
     Vector3 p2 = f.edges[1].a, n2 = Vector3Normalize(f.edges[1].n1);
@@ -2306,6 +2521,18 @@ static manifold::mat3x4 jointTransform(const Feature& f) {
     }
     double R2[3][3], R[3][3];
     axisRotation(n2, f.angle, R2);
+    if (f.motion == 7 && (f.tiltX || f.tiltY)) {  // a ball joint leans over too, about the directions of the second face
+        Vector3 n, x, y;
+        jointFrame(f, n, x, y);
+        const std::pair<Vector3, float> leans[2] = {{x, f.tiltX}, {y, f.tiltY}};
+        for (auto [axis2, deg] : leans) {
+            double T[3][3], was[3][3];
+            axisRotation(axis2, deg, T);
+            std::copy(&R2[0][0], &R2[0][0] + 9, &was[0][0]);
+            for (int r = 0; r < 3; r++)
+                for (int q = 0; q < 3; q++) R2[r][q] = T[r][0] * was[0][q] + T[r][1] * was[1][q] + T[r][2] * was[2][q];
+        }
+    }
     for (int r = 0; r < 3; r++)
         for (int q = 0; q < 3; q++) R[r][q] = R2[r][0] * R1[0][q] + R2[r][1] * R1[1][q] + R2[r][2] * R1[2][q];
     double rp[3] = {R[0][0] * p1.x + R[0][1] * p1.y + R[0][2] * p1.z, R[1][0] * p1.x + R[1][1] * p1.y + R[1][2] * p1.z,
@@ -2326,6 +2553,15 @@ static Matrix rayMatrix(const manifold::mat3x4& t) {
             (float)t[0][1], (float)t[1][1], (float)t[2][1], (float)t[3][1],
             (float)t[0][2], (float)t[1][2], (float)t[2][2], (float)t[3][2],
             0, 0, 0, 1};
+}
+
+static manifold::mat3x4 fromRay(const Matrix& m) {
+    manifold::mat3x4 t;
+    t[0] = {m.m0, m.m1, m.m2};
+    t[1] = {m.m4, m.m5, m.m6};
+    t[2] = {m.m8, m.m9, m.m10};
+    t[3] = {m.m12, m.m13, m.m14};
+    return t;
 }
 
 Matrix jointPlacing(const Feature& joint) { return joint.edges.size() < 2 ? MatrixIdentity() : rayMatrix(jointTransform(joint)); }
@@ -2403,13 +2639,13 @@ static manifold::mat3x4 turnAbout(Vector3 p, Vector3 u, double deg) {
     return m;
 }
 
-float jointRest(const Feature& j) { return j.motion == 2 ? j.distance : j.motion == 3 ? j.hingeAngle : j.angle; }
-
 Feature placedJoint(const Feature& j, const BuildResult& r) {
     Feature g = j;
     if (auto it = r.jointFaces.find(j.id); it != r.jointFaces.end() && g.edges.size() >= 2) {
         g.edges[0].a = it->second.first;
         g.edges[1].a = it->second.second;
+        if (auto now = r.picks.find(j.id); now != r.picks.end() && now->second.size() >= 2)  // (a part under it may have been turned)
+            for (int side = 0; side < 2; side++) g.edges[side].n1 = now->second[side].n1;
     }
     if (auto it = r.jointHinges.find(j.id); it != r.jointHinges.end()) {
         g.hingeA = it->second.flip ? it->second.b : it->second.a;
@@ -2418,6 +2654,11 @@ Feature placedJoint(const Feature& j, const BuildResult& r) {
     if (auto it = r.jointCarried.find(j.id); it != r.jointCarried.end()) {  // the two went somewhere else together
         const Matrix& m = it->second;
         auto turn = [&](Vector3 v) { return Vector3Subtract(Vector3Transform(v, m), Vector3Transform({0, 0, 0}, m)); };
+        if (g.edges.size() >= 2) {
+            Vector3 n, x, y;
+            jointFrame(g, n, x, y);
+            g.frameX = Vector3Normalize(turn(x));
+        }
         for (EdgeRef& e : g.edges) { e.a = Vector3Transform(e.a, m); e.n1 = turn(e.n1); }
         g.hingeA = Vector3Transform(g.hingeA, m);
         g.hingeB = Vector3Transform(g.hingeB, m);
@@ -2425,7 +2666,7 @@ Feature placedJoint(const Feature& j, const BuildResult& r) {
     return g;
 }
 
-Matrix jointMotion(const Feature& j, float value) {
+Matrix jointMotion(const Feature& j, float value, float second, float third) {
     if (j.edges.size() < 2 || !j.motion) return MatrixIdentity();
     if (j.motion == 3) {  // swing about the hinge line
         Vector3 u = Vector3Subtract(j.hingeB, j.hingeA);
@@ -2434,11 +2675,23 @@ Matrix jointMotion(const Feature& j, float value) {
         return MatrixMultiply(MatrixMultiply(MatrixTranslate(-p.x, -p.y, -p.z), MatrixRotate(Vector3Normalize(u), (value - j.hingeAngle) * DEG2RAD)),
                               MatrixTranslate(p.x, p.y, p.z));
     }
-    Vector3 n = Vector3Normalize(j.edges[1].n1);
+    Vector3 n, x, y;
+    jointFrame(j, n, x, y);
     if (j.motion == 2) return MatrixTranslate(n.x * (value - j.distance), n.y * (value - j.distance), n.z * (value - j.distance));
-    Vector3 pivot = Vector3Add(j.edges[1].a, Vector3Scale(n, j.distance));
-    return MatrixMultiply(MatrixMultiply(MatrixTranslate(-pivot.x, -pivot.y, -pivot.z), MatrixRotate(n, (value - j.angle) * DEG2RAD)),
-                          MatrixTranslate(pivot.x, pivot.y, pivot.z));
+    Vector3 pivot = Vector3Add(j.edges[1].a, Vector3Scale(n, j.distance)), to = pivot;
+    auto along = [&](Vector3 way, float by) { to = Vector3Add(to, Vector3Scale(way, by)); };
+    Matrix turn;
+    if (j.motion == 7) {  // back upright, then leaned over the new way
+        turn = MatrixMultiply(MatrixRotate(y, -j.tiltY * DEG2RAD), MatrixRotate(x, -j.tiltX * DEG2RAD));
+        turn = MatrixMultiply(turn, MatrixRotate(n, (value - j.angle) * DEG2RAD));
+        turn = MatrixMultiply(turn, MatrixMultiply(MatrixRotate(x, second * DEG2RAD), MatrixRotate(y, third * DEG2RAD)));
+    } else {
+        turn = MatrixRotate(n, (value - j.angle) * DEG2RAD);
+        if (j.motion == 4) along(n, second - j.distance);
+        if (j.motion == 5 || j.motion == 6) along(x, second - j.offX);
+        if (j.motion == 6) along(y, third - j.offY);
+    }
+    return MatrixMultiply(MatrixMultiply(MatrixTranslate(-pivot.x, -pivot.y, -pivot.z), turn), MatrixTranslate(to.x, to.y, to.z));
 }
 
 void rememberPicks(Document& doc, const BuildResult& r) {
@@ -2463,6 +2716,11 @@ void rememberPicks(Document& doc, const BuildResult& r) {
     for (int k = 0; k < 2; k++)
         for (auto& [id, off] : r.snapNow[k])
             if (Feature* f = doc.find(id)) f->snaps[k].off = off;
+    for (auto& [key, v] : r.loopRest)
+        if (Feature* j = doc.find(dofJoint(key))) setRest(*j, dofWay(key), v);
+    if (r.lookFaces.size() == doc.render.faces.size() + doc.render.decals.size())
+        for (size_t k = 0; k < r.lookFaces.size(); k++)
+            (k < doc.render.faces.size() ? doc.render.faces[k].face : doc.render.decals[k - doc.render.faces.size()].face) = r.lookFaces[k].pick;
     // Joints follow their faces, and so do their hinge lines: the next change starts from where they are now.
     for (auto& [id, h] : r.jointHinges)
         if (Feature* j = doc.find(id); j && j->motion == 3) { j->hingeA = h.a; j->hingeB = h.b; }
@@ -2470,7 +2728,7 @@ void rememberPicks(Document& doc, const BuildResult& r) {
 
 static Manifold below(const Manifold& body, const SketchPlane& p);  // what lies under a sketch plane
 
-static BuildResult buildSteps(const Document& original, BuildMemory* memory, bool careful, bool faces);
+static BuildResult buildSafely(const Document& doc, BuildMemory* memory, bool faces);
 
 FaceNeighbours smoothNeighbours(const BuildResult& r) {
     FaceNeighbours out;
@@ -2513,10 +2771,11 @@ BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* mem
     Document d = doc;
     int idx = d.indexOf(beforeId);
     if (idx >= 0) d.features.resize(idx);
-    return buildSteps(d, memory, false, true);
+    return buildSafely(d, memory, true);
 }
 
 int g_previewShell = -1;
+static thread_local int g_step = 0;  // the step being built (as many as there are steps = after the last one)
 
 // The hollow to cut out of `part` for a shell. Shrinking a whole part takes seconds on bigger parts, so the last few results are kept and reused while the part
 // in front of the shell stays the same.
@@ -2714,6 +2973,28 @@ static Manifold placed(const Manifold& m, const Matrix& t) {
     return m.Transform(x);
 }
 
+// Could what is in box `a`, moved by `t`, touch box `b`? Quick, and never no when it does.
+static bool mayMeet(const manifold::Box& a, const Matrix& t, const manifold::Box& b) {
+    manifold::Box now;
+    for (int k = 0; k < 8; k++) {
+        const double x = k & 1 ? a.max.x : a.min.x, y = k & 2 ? a.max.y : a.min.y, z = k & 4 ? a.max.z : a.min.z;
+        now.Union(vec3(t.m0 * x + t.m4 * y + t.m8 * z + t.m12, t.m1 * x + t.m5 * y + t.m9 * z + t.m13, t.m2 * x + t.m6 * y + t.m10 * z + t.m14));
+    }
+    return manifold::Box(now.min - vec3(0.01), now.max + vec3(0.01)).DoesOverlap(b);
+}
+
+// The first of count steps for which hit(step) is true, or count. Tries a few at a time side by side.
+static int firstHit(int count, const std::function<bool(int)>& hit) {
+    const int at_once = (int)std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    for (int from = 0; from < count; from += at_once) {
+        const int n = std::min(at_once, count - from);
+        std::vector<char> hits(n, 0);
+        sideBySide(n, [&](size_t k) { hits[k] = hit(from + (int)k); });
+        for (int k = 0; k < n; k++) if (hits[k]) return from + k;
+    }
+    return count;
+}
+
 static std::vector<Triangle3> trianglesOf(const Manifold& m) {
     std::vector<Triangle3> out;
     manifold::MeshGL mesh = m.GetMeshGL();
@@ -2795,6 +3076,7 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
     if (!r.solids) return out;
     const auto& bodies = r.solids->bodies;
     std::map<int, const Feature*> lastJoint;  // the joint that places each body last
+    const LoopModel loops = prepareLoops(doc, r);
     for (const Feature& f : doc.features)
         if (f.type == FeatureType::Joint && f.edges.size() >= 2)
             if (const Feature* j = placingJoint(doc, r, std::max(1, f.body))) lastJoint[std::max(1, j->body)] = j;  // (not one that is switched off)
@@ -2807,26 +3089,52 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
         Manifold whole = self->second;  // with the rest of its component
         for (int b : doc.together(body))
             if (auto m = bodies.find(b); b != body && m != bodies.end()) whole = whole + m->second;
-        bool hit = false;
-        for (int s = 0; s <= steps && !hit; s++) {
-            float v = j.motionMin + (j.motionMax - j.motionMin) * s / (float)steps;
-            Manifold moved = placed(whole, bodyMotion(doc, r, body, {{j.id, v}}));
-            for (auto& [other, solid] : bodies) {
-                if (other == body || solid.IsEmpty() || std::find(carried.begin(), carried.end(), other) != carried.end()) continue;
-                const double vol = sharedVolume(moved ^ solid);
-                if (vol > 0) { out.push_back({j.id, other, v, vol}); hit = true; break; }
-            }
+        if (whole.IsEmpty()) continue;
+        const manifold::Box box = whole.BoundingBox();
+        std::vector<std::pair<int, const Manifold*>> others;
+        for (auto& [other, solid] : bodies)
+            if (other != body && !solid.IsEmpty() && std::find(carried.begin(), carried.end(), other) == carried.end()) others.push_back({other, &solid});
+        for (int way = 0; way < dofCount(j); way++) {
+            const int key = dofKey(j.id, way);
+            if (dofFollows(doc, j, way) || loops.follows(key)) continue;
+            float lo, hi;
+            dofLimits(j, way, lo, hi);
+            if (lo <= -kEndless) { lo = dofRest(j, way); hi = lo + 360; }
+            else if (way == 0) { lo = j.motionMin; hi = j.motionMax; }
+            const bool ring = loops.has(key);
+            std::vector<MotionHit> found(steps + 1);
+            auto hitAt = [&](int s, const JointValues& values) {
+                const Matrix by = bodyMotion(doc, r, body, values);
+                const Manifold moved = placed(whole, by);
+                for (const auto& [other, solid] : others) {
+                    if (!ring && !mayMeet(box, by, solid->BoundingBox())) continue;
+                    const double vol = sharedVolume(moved ^ (ring ? placed(*solid, bodyMotion(doc, r, other, values)) : *solid));
+                    if (vol > 0) { found[s].jointId = j.id; found[s].otherBody = other; found[s].way = way; found[s].value = values.at(key); found[s].volume = vol; return true; }
+                }
+                return false;
+            };
+            auto at = [&](int s) { return lo + (hi - lo) * s / (float)steps; };
+            int s = 0;
+            if (ring) {  // (each place starts from the one before it, so one at a time)
+                JointValues values;
+                for (; s <= steps; s++) {
+                    values[key] = at(s);
+                    if (solveLoops(doc, loops, values, {key}) > kLoopClosed) { s = steps + 1; break; }  // it can't get there
+                    if (hitAt(s, values)) break;
+                }
+            } else s = firstHit(steps + 1, [&](int k) { return hitAt(k, {{key, at(k)}}); });
+            if (s <= steps) out.push_back(found[s]);
         }
     }
     return out;
 }
 
-const Feature* placingJoint(const Document& doc, const BuildResult& r, int body) {
+const Feature* placingJoint(const Document& doc, const BuildResult& r, int body, int end, int stage) {
     const Feature* j = nullptr;
     int at = -1;
-    for (size_t i = 0; i < doc.features.size(); i++) {
+    for (size_t i = 0; i < doc.features.size() && (int)i < end; i++) {
         const Feature& f = doc.features[i];
-        if (f.type == FeatureType::Joint && !f.suppressed && f.edges.size() >= 2 && doc.sameUnit(std::max(1, f.body), body) && !doc.sameUnit(f.sourceId, body)) { j = &f; at = (int)i; }
+        if (f.type == FeatureType::Joint && !f.suppressed && !f.closes && f.edges.size() >= 2 && doc.sameUnit(std::max(1, f.body), body, stage) && !doc.sameUnit(f.sourceId, body, stage)) { j = &f; at = (int)i; }
     }
     if (!j || at >= (int)r.errors.size() || !r.errors[at].empty()) return nullptr;
     return j;
@@ -2847,9 +3155,13 @@ std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int bo
     return out;
 }
 
-bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps) {
-    lo = std::min(joint.motionMin, joint.motionMax);
-    hi = std::max(joint.motionMin, joint.motionMax);
+bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps, int way) {
+    dofLimits(joint, way, lo, hi);
+    const int key = dofKey(joint.id, way);
+    const bool endless = lo <= -kEndless;
+    if (endless) { lo = dofRest(joint, way) - 360; hi = lo + 720; steps = std::max(steps, 72); }
+    const LoopModel loops = prepareLoops(doc, r);
+    const bool ring = loops.has(key);
     if (!r.solids || !joint.motion) return false;
     const auto& bodies = r.solids->bodies;
     int body = std::max(1, joint.body);
@@ -2859,13 +3171,18 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
     for (int b : r.bodyIds) {
         if (std::find(carried.begin(), carried.end(), b) != carried.end()) continue;
         bool driven = false;
-        for (const Feature* j = placingJoint(doc, r, b); j && !driven; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
+        int hops = 0;  // (joints in a ring have no end)
+        for (const Feature* j = placingJoint(doc, r, b); j && !driven && hops++ < 256; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
             const Feature* k = j;
             for (int depth = 0; depth < 8 && k && !driven; depth++) {
                 if (k->id == joint.id) driven = true;
                 k = k->linkJoint >= 0 ? doc.find(k->linkJoint) : nullptr;
             }
             if (j->sourceId == b) break;
+        }
+        if (!driven && ring) {  // ... and so does everything in the same ring
+            const std::vector<int> keys = keysOf(doc, r, b);
+            driven = std::any_of(keys.begin(), keys.end(), [&](int k) { return loops.has(k); });
         }
         if (driven) carried.push_back(b);
     }
@@ -2876,31 +3193,46 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
         if (std::find(carried.begin(), carried.end(), id) != carried.end()) { mover = mover + solid; movers.push_back({id, &solid}); }
         else rest = rest + solid;
     }
-    if (mover.IsEmpty() || rest.IsEmpty()) return true;
-    if (sharedVolume(mover ^ rest) > 0) return false;  // stuck in something already: can't tell
-    float start = std::clamp(jointRest(joint), lo, hi);
+    auto unlimited = [&]() { if (endless) { lo = -kEndless; hi = kEndless; } };
+    if (!ring && (mover.IsEmpty() || rest.IsEmpty())) { unlimited(); return true; }
+    if (sharedVolume(mover ^ rest) > 0) { unlimited(); return false; }  // stuck in something already: can't tell
+    float start = std::clamp(dofRest(joint, way), lo, hi);
+    JointValues last;
+    const manifold::Box around = mover.BoundingBox(), there = rest.BoundingBox();
     auto hits = [&](float v) {
-        JointValues values = {{joint.id, v}};
+        JointValues values = last;
+        values[key] = v;
+        if (ring) {
+            if (solveLoops(doc, loops, values, {key}) > kLoopClosed) return true;  // it can't get there
+            last = values;
+        }
+        std::vector<Matrix> ways;
+        for (auto& [id, solid] : movers) ways.push_back(bodyMotion(doc, r, id, values));
+        const bool together = std::all_of(ways.begin(), ways.end(), [&](const Matrix& m) { return std::memcmp(&m, &ways[0], sizeof m) == 0; });
+        if (together) return mayMeet(around, ways[0], there) && sharedVolume(placed(mover, ways[0]) ^ rest) > 0;  // (one piece: no need to join them each time)
         Manifold moved;
-        for (auto& [id, solid] : movers) moved = moved + placed(*solid, bodyMotion(doc, r, id, values));
+        for (size_t k = 0; k < movers.size(); k++) moved = moved + placed(*movers[k].second, ways[k]);
         return sharedVolume(moved ^ rest) > 0;
     };
     // walk out from where it rests to each end; at the first hit, narrow down where contact starts
+    bool stopped = false;
     for (int side = 0; side < 2; side++) {
         float end = side ? hi : lo;
-        float freeV = start;
-        for (int s = 1; s <= steps; s++) {
-            float v = start + (end - start) * s / (float)steps;
-            if (!hits(v)) { freeV = v; continue; }
-            float a = freeV, b = v;
-            for (int k = 0; k < 10; k++) {
-                float m = (a + b) / 2;
-                (hits(m) ? b : a) = m;
-            }
-            (side ? hi : lo) = a;
-            break;
+                last.clear();
+        auto at = [&](int s) { return start + (end - start) * s / (float)steps; };
+        int s = 1;
+        if (ring) while (s <= steps && !hits(at(s))) s++;  // (each place starts from the one before it, so one at a time)
+        else s += firstHit(steps, [&](int k) { return hits(at(k + 1)); });
+        if (s > steps) continue;
+        stopped = true;
+        float a = at(s - 1), b = at(s);
+        for (int k = 0; k < 10; k++) {
+            float m = (a + b) / 2;
+            (hits(m) ? b : a) = m;
         }
+        (side ? hi : lo) = a;
     }
+    if (!stopped) unlimited();
     return true;
 }
 
@@ -2919,7 +3251,9 @@ struct BuildStage {  // everything the features before one place in the timeline
     std::map<int, int> jointParent;  // body -> the body it is jointed onto (it rides along when that one moves)
     refs::Tracker::State makers;     // which feature made which face
     std::map<int, Matrix> jointCarried;  // joints whose two sides moved on together later (see BuildResult)
-    std::vector<std::pair<int, manifold::mat3x4>> swings;  // opened hinges: body and its swing, done at the end
+    struct Swing { int joint, body; manifold::mat3x4 by; };
+    std::vector<Swing> swings;  // opened hinges, done at the end
+    std::map<int, BuildResult::SheetPlace> sheets;
     std::set<int> made;              // bodies known to have material without working them out (see buildSteps)
 };
 // Everything about a feature that can change the part: how it is saved, without its name. (Anything that
@@ -2947,6 +3281,50 @@ struct FeatureKey {
         text = saveDocument(d);
     }
 };
+// The picks of faces with a look of their own (RENDER), in the order BuildResult::lookFaces has them.
+static std::vector<EdgeRef*> lookPicks(Document& doc) {
+    std::vector<EdgeRef*> out;
+    for (RenderFace& f : doc.render.faces) out.push_back(&f.face);
+    for (RenderDecal& d : doc.render.decals) out.push_back(&d.face);
+    return out;
+}
+
+void FirmPicks::beforeBuild(Document& doc, bool goesOn) {
+    if (!goesOn) { m_kept.clear(); m_looks.clear(); }
+    const std::vector<EdgeRef*> looks = lookPicks(doc);
+    bool same = looks.size() == m_looks.size();
+    for (size_t k = 0; same && k < looks.size(); k++) same = Vector3Equals(looks[k]->a, m_looksBecame[k].a) && Vector3Equals(looks[k]->n1, m_looksBecame[k].n1);
+    if (same) for (size_t k = 0; k < looks.size(); k++) *looks[k] = m_looks[k];
+    else m_looks.clear();
+    for (auto it = m_kept.begin(); it != m_kept.end();) {
+        Feature* f = doc.find(it->first);
+        if (!f || FeatureKey(*f).text != it->second.became) { it = m_kept.erase(it); continue; }  // changed by hand meanwhile
+        const Feature& was = it->second.was;
+        f->plane = was.plane; f->shapes = was.shapes; f->rules = was.rules;
+        f->edges = was.edges; f->holeRound = was.holeRound;
+        f->spanSet = was.spanSet; f->spanStart = was.spanStart; f->spanEnd = was.spanEnd;
+        for (int k = 0; k < 2; k++) f->snaps[k].off = was.snaps[k].off;
+        f->hingeA = was.hingeA; f->hingeB = was.hingeB;
+        ++it;
+    }
+}
+
+void FirmPicks::remember(Document& doc, const BuildResult& r) {
+    std::set<int> ids;  // what rememberPicks may change
+    auto add = [&](const auto& list) { for (const auto& entry : list) ids.insert(entry.first); };
+    add(r.sketchPlanes); add(r.sketches); add(r.picks); add(r.holeRound); add(r.spans); add(r.snapNow[0]); add(r.snapNow[1]); add(r.jointHinges);
+    for (const auto& [id, at] : r.holeAt) if (const Feature* h = doc.find(id)) ids.insert(h->sketchId);
+    for (int id : ids)
+        if (const Feature* f = doc.find(id); f && !m_kept.count(id)) m_kept[id].was = *f;
+    const std::vector<EdgeRef*> looks = lookPicks(doc);
+    if (m_looks.empty()) for (const EdgeRef* e : looks) m_looks.push_back(*e);
+    rememberPicks(doc, r);
+    m_looksBecame.clear();
+    for (const EdgeRef* e : looks) m_looksBecame.push_back(*e);
+    for (auto& [id, kept] : m_kept)
+        if (const Feature* f = doc.find(id)) kept.became = FeatureKey(*f).text;
+}
+
 struct BuildMemory {
     struct Run {
         std::vector<FeatureKey>              keys;  // what each feature was
@@ -2991,6 +3369,26 @@ static Manifold gripped(const Feature& f, const Feature& sketch, std::string& er
     return makeSolid(g, sk, error, skins);
 }
 
+// Is a number in this step so large that nothing useful can come of it? A part the size of a country has corners the
+// solid modeller can't tell apart, and it can crash on them. 1e7 mm is 10 km.
+static bool farTooLarge(const Feature& f) {
+    auto bad = [](float v) { return !(std::fabs(v) < 1e7f); };  // (also "not a number")
+    auto bad2 = [&](Vector2 v) { return bad(v.x) || bad(v.y); };
+    auto bad3 = [&](Vector3 v) { return bad(v.x) || bad(v.y) || bad(v.z); };
+    if (f.type == FeatureType::Sketch) {
+        if (bad(f.planeOffset) || bad3(f.plane.origin)) return true;
+        for (const Shape& s : f.shapes) {
+            if (bad2(s.pos) || bad2(s.pos2) || bad(s.w) || bad(s.h) || bad(s.diameter) || bad(s.radius)) return true;
+            if (std::any_of(s.pts.begin(), s.pts.end(), bad2)) return true;
+        }
+        return false;
+    }
+    for (float v : {f.distance, f.distance2, f.startOffset, f.endScale, f.twist, f.pipeD, f.wrapRadius, f.wall, f.thin, f.holeD2, f.holeDepth2, f.holeDia, f.holeOff1, f.holeOff2,
+                    f.edgeSize, f.endSize, f.startSize, f.pitch, f.coilTurns, f.coilWire, f.scale, f.hingeAngle, f.offX, f.offY, f.angle, f.spacing, f.spacing2, f.sheetThickness, f.bendRadius})
+        if (bad(v)) return true;
+    return bad3(f.move) || bad3(f.turn) || bad3(f.pivot);
+}
+
 static BuildResult buildSteps(const Document& original, BuildMemory* memory, bool careful, bool faces) {
     Document doc = original;  // a copy: sketches on faces are moved along with their faces below
     const size_t count = doc.features.size();
@@ -3005,7 +3403,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         for (int k = 0; k < 2; k++) {
             int id = k ? f.conId2 : f.conId;
             if (id < 0) continue;
-            const bool plane = f.type == FeatureType::Sketch || f.type == FeatureType::Mirror || f.type == FeatureType::Split;
+            const bool plane = f.type == FeatureType::Sketch || f.type == FeatureType::Mirror || f.type == FeatureType::Split || f.type == FeatureType::SplitFace || f.type == FeatureType::ReplaceFace;
             const std::string what = plane ? "plane" : "axis";
             auto it = r.construct.find(id);
             const int at = doc.indexOf(id);
@@ -3024,7 +3422,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     if (memory) {
         run.fonts = doc.fonts;
         run.previewShell = g_previewShell;
-        for (const Component& c : doc.components) run.units.push_back(c.bodies);
+        auto held = [&](const std::vector<int>& b, int after, const std::vector<std::pair<int, float>>& then) {
+            run.units.push_back(b);
+            if (!after) return;
+            run.units.push_back({0, doc.heldFrom(after)});
+            for (auto [key, v] : then) { run.units.back().push_back(key); run.units.back().push_back((int)std::lround(v * 1000)); }
+        };
+        for (const Component& c : doc.components) held(doc.inside(c), c.after, c.then);
+        for (const RigidGroup& g : doc.rigidGroups) if (!g.off) { run.units.push_back({-1}); held(g.bodies, g.after, g.then); }
         for (const Feature& f : doc.features) run.keys.emplace_back(f);
         // Features that look at later ones: a sheet folds with the flanges and bends after it, and a pattern may
         // follow a sketch further on. From there on, everything counts as changed.
@@ -3185,7 +3590,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             bool makes = false;
             switch (m.type) {
             case FeatureType::Extrude: case FeatureType::Revolve: case FeatureType::Loft: case FeatureType::Sweep: case FeatureType::Coil:
-            case FeatureType::Rib: case FeatureType::SheetMetal: case FeatureType::Thicken: makes = !m.cut && (!id || std::max(1, m.body) == id); break;
+            case FeatureType::Rib: case FeatureType::SheetMetal: case FeatureType::Thicken: case FeatureType::Bounding: makes = !m.cut && (!id || std::max(1, m.body) == id); break;
             case FeatureType::Import:
                 makes = !m.cut && (!id || std::max(1, m.body) == id);
                 if (!m.parts.empty()) makes = !id || std::any_of(m.parts.begin(), m.parts.end(), [&](const LinkPart& p) { return p.body == id; });
@@ -3214,6 +3619,28 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         const int at = doc.indexOf(id);
         if (at > (int)i) return doc.features[at].name + ", " + what + ", comes after it in the timeline. Move that to before this";
         return "The sketch " + what + " was deleted. Ctrl+Z brings it back; otherwise delete this too";
+    };
+    // How far from this plane something has to go to be past the body for certain
+    auto reachFrom = [](const Manifold& body, const SketchPlane& p) {
+        const manifold::Box box = body.BoundingBox();
+        return linalg::length(box.Size()) + linalg::length((box.min + box.max) / 2.0 - vec3(v3(p.origin))) + 10;
+    };
+    // Split body and Split face along what is drawn: one side of an open line, or what is in the closed areas. sk: that sketch.
+    auto drawnSide = [&](size_t i, int& sk, std::string& error) {
+        const Feature& f = doc.features[i];
+        if (f.sketchId < 0) { error = "Click the line or the shape to split along"; return CrossSection(); }
+        sk = doc.indexOf(f.sketchId);
+        if (sk < 0 || sk >= (int)i || doc.features[sk].type != FeatureType::Sketch) { error = noSketch(i, f.sketchId, "it splits along"); return CrossSection(); }
+        const Feature& drawn = doc.features[sk];
+        if (isOpenCurve(drawn, f.shapeId)) {
+            for (const Shape& s : drawn.shapes)
+                if (s.id == f.shapeId) return solids::sideOf(shapeOutline(s), 2 * reachFrom(bodies[std::max(1, f.body)].m, drawn.plane));
+        }
+        CrossSection area;
+        Feature g = f;
+        g.thin = 0;
+        if (!featureAreas(g, drawn, area)) error = noShape(drawn, f.shapeId, "What it splits along");
+        return area;
     };
     // The picked faces of a feature (from the `first` one on) on a body, sorted out on its triangles. Keeps the picks and says
     // what is gone. False when there is nothing left to work on.
@@ -3250,6 +3677,21 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         for (size_t t = 0; t < whole.size() && t < picked.size(); t++) picked[t] = take.count(whole[t]) > 0;
         return !take.empty();
+    };
+    // The part after a change to its faces. When that leaves a film somewhere (thin lines across the part), the change is made
+    // again so that it goes a bit further past the faces beside it.
+    auto cleanest = [](const Manifold& part, faces::Change& c, const std::function<bool(double hair, faces::Change& next)>& make) {
+        Manifold best = c.on(part);
+        if (best.IsEmpty() || best.Volume() < 1e-6 * part.Volume()) return Manifold();  // (nothing but a film left)
+        int least = faces::films(best);
+        if (least) least -= std::min(least, faces::films(part));
+        for (const double hair : {1e-3, 4e-3}) {
+            faces::Change next;
+            if (!least || !make(hair, next)) break;
+            const Manifold after = next.on(part);
+            if (const int left = faces::films(after); left < least) { least = left; best = after; c = next; }
+        }
+        return best;
     };
     // What a step makes of these faces is still the same faces: moved out by `by`, or leaning up to `lean` degrees more.
     auto standsFor = [](const std::vector<EdgeRef>& picks, size_t from, float by, float lean) {
@@ -3363,7 +3805,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     auto carryJoints = [&](size_t before, const std::set<int>& moving, const mat3x4& m) {
         std::set<int> all;
         for (int b : moving)
-            for (int k : doc.together(b)) all.insert(k);
+            for (int k : doc.together(b, (int)before)) all.insert(k);
         Matrix rm = rayMatrix(m);
         for (size_t k = 0; k < before; k++) {
             const Feature& j = doc.features[k];
@@ -3371,7 +3813,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             auto was = stage.jointCarried.find(j.id);
             stage.jointCarried[j.id] = was == stage.jointCarried.end() ? rm : MatrixMultiply(was->second, rm);
         }
-        for (auto& [b, swing] : swings)
+        for (auto& [joint, b, swing] : swings)
             if (auto p = jointParent.find(b); all.count(b) && p != jointParent.end() && all.count(p->second)) swing = refs::compose(refs::compose(m, swing), refs::inverse(m));
     };
     // The shapes of sketch `i` that are tied to edges of the part go to where those are now, and take along what is tied to them.
@@ -3477,6 +3919,10 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             warn(i, "The part changed so much that the constraints in this sketch can't all be met");
         }
     };
+    auto moveSheet = [&](int body, const mat3x4& m) {  // everything that has to know that a body went somewhere else
+        track.move(body, m);
+        for (auto& [id, place] : stage.sheets) if (place.body == body) place.pose = refs::compose(m, place.pose);
+    };
     auto moveBy = [&](const BodySolid& b, const mat3x4& m) { return cache.make(SolidKey("move").add(b).add(m), b.m.Transform(m), {&b}); };
     auto keepStage = [&](size_t done) {
         stage.makers = track.state();
@@ -3484,15 +3930,64 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         stage.makers = {};
     };
     const size_t apart = std::max<size_t>(1, (count + 7) / 8);
+    // A component or rigid group that was made after step i: from here on its bodies keep the places they had to each other
+    // then, also when a joint that put one of them there was changed since.
+    auto holdTogether = [&](size_t i) {
+        auto hold = [&](const std::vector<int>& members, const std::vector<std::pair<int, float>>& then) {
+            const int end = (int)i + 1, before = (int)i;
+            r.jointCarried = stage.jointCarried;
+            Matrix lead = MatrixIdentity();
+            int leader = -1;
+            for (int k = 0; k < end; k++) {  // the last joint to something outside decides where all of it is
+                const Feature& j = doc.features[k];
+                if (j.type != FeatureType::Joint || j.suppressed || j.closes || !r.errors[k].empty()) continue;
+                if (std::find(members.begin(), members.end(), std::max(1, j.body)) != members.end() && !doc.sameUnit(j.body, j.sourceId, end)) leader = std::max(1, j.body);
+            }
+            if (leader >= 0) lead = MatrixInvert(poseThen(doc, r, leader, then, end, before));
+            std::vector<std::pair<std::set<int>, mat3x4>> moves;
+            std::set<int> done;
+            for (int b : members) {
+                if (done.count(b) || b == leader) continue;
+                const Matrix by = MatrixMultiply(poseThen(doc, r, b, then, end, before), lead);
+                std::set<int> riders;
+                for (int k : doc.together(b, before)) { riders.insert(k); done.insert(k); }
+                float off = 0;
+                const float16 now = MatrixToFloatV(by), still = MatrixToFloatV(MatrixIdentity());
+                for (int k = 0; k < 16; k++) off = std::max(off, std::fabs(now.v[k] - still.v[k]));
+                if (off < 2e-5f || riders.count(leader)) continue;
+                for (bool more = true; more;) {  // what sits on it, and isn't in the group itself
+                    more = false;
+                    for (auto& [child, parent] : jointParent)
+                        if (riders.count(parent) && !riders.count(child) && std::find(members.begin(), members.end(), child) == members.end())
+                            for (int k : doc.together(child, before)) more = riders.insert(k).second || more;
+                }
+                moves.push_back({riders, fromRay(by)});
+            }
+            if (!moves.empty()) settled();
+            for (auto& [riders, by] : moves) {
+                carryJoints(i + 1, riders, by);
+                for (int b : riders)
+                    if (auto at = bodies.find(b); at != bodies.end()) { at->second = moveBy(at->second, by); moveSheet(b, by); }
+            }
+        };
+        for (const Component& c : doc.components) if (c.after && doc.heldFrom(c.after) == (int)i + 1) hold(doc.inside(c), c.then);
+        for (const RigidGroup& g : doc.rigidGroups) if (g.after && !g.off && doc.heldFrom(g.after) == (int)i + 1) hold(g.bodies, g.then);
+    };
     for (size_t i = start; i < count; i++) {
+        if (i > start) holdTogether(i - 1);
         if (memory && (i == change || i % apart == 0 || i + 3 > count) && !run.stages.count(i)) keepStage(i);
         if (memory && i == change && i > 0) {  // most likely changed again soon: have the bodies before it ready
             settleBodies();
-            settled();
+            // From here on it is this body and what comes after it. But with very many steps after it, putting them all together
+            // with the plain body at the start again is quicker: this one has thousands of thin triangles by now.
+            if (count - i < 120 || (count - i) * 4 < count) settled();
             keepStage(i);
         }
+        g_step = (int)i;
         const Feature& f = doc.features[i];
         if (f.suppressed) continue;  // switched off in the timeline
+        if (farTooLarge(f)) { r.errors[i] = "A number here is far too large (more than 10 km). Make it smaller"; continue; }
+        if (const Feature* on = f.type != FeatureType::Sketch && f.sketchId >= 0 ? doc.find(f.sketchId) : nullptr; on && farTooLarge(*on)) { r.errors[i] = "Its sketch, " + on->name + ", has a number that is far too large"; continue; }
         switch (f.type) {
         case FeatureType::Sketch: case FeatureType::Extrude: case FeatureType::Revolve: case FeatureType::Loft: case FeatureType::Sweep:
         case FeatureType::Hole: case FeatureType::Coil: case FeatureType::Rib: case FeatureType::Import: case FeatureType::Construct: break;
@@ -3674,7 +4169,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (f.edges.size() < 2) { r.errors[i] = "Click a face of the body to move, then the face it goes onto"; continue; }
             auto b = bodies.find(std::max(1, f.body));
             if (b == bodies.end() || b->second.empty()) { r.errors[i] = noBody(i, std::max(1, f.body), "The body to move isn't there"); continue; }
-            if (doc.sameUnit(b->first, f.sourceId)) { r.errors[i] = "Both faces are on the same component"; continue; }
+            if (doc.sameComponent(b->first, f.sourceId) && doc.sameUnit(b->first, f.sourceId, (int)i)) { r.errors[i] = "Both faces are on the same component"; continue; }
             // Find both faces again where they are now (earlier features may have resized the bodies).
             Feature g = f;
             // By name when the faces have one; otherwise by where they were (older files), and then they get a name.
@@ -3735,19 +4230,34 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             r.picks[f.id] = kept;
             for (int side = 0; side < 2; side++) g.edges[side].a = hold[side];
             if (f.offX || f.offY) {
-                Vector3 x, y;
-                jointAxes(g.edges[1].n1, x, y);
+                Vector3 n, x, y;
+                jointFrame(g, n, x, y);
                 g.edges[1].a = Vector3Add(g.edges[1].a, Vector3Add(Vector3Scale(x, f.offX), Vector3Scale(y, f.offY)));
             }
             int targetBody = target != bodies.end() && target != b ? target->first : -1;
+            // the face it sits on may have moved (or lean another way): the hinge line goes with it
+            Vector3 n0 = Vector3Normalize(f.edges[1].n1), n1 = Vector3Normalize(g.edges[1].n1);
+            Quaternion lean = Vector3DotProduct(n0, n1) > 0.99999f ? QuaternionIdentity() : QuaternionFromVector3ToVector3(n0, n1);
+            auto along = [&](Vector3 p) { return Vector3Add(kept[1].a, Vector3RotateByQuaternion(Vector3Subtract(p, f.edges[1].a), lean)); };
+            Vector3 ha = along(f.hingeA), hb = along(f.hingeB);
+            bool hinge = f.motion == 3 && Vector3Distance(ha, hb) > 1e-4f;
+            if (f.closes) {  // the other joints bring the two faces together (closeLoops)
+                if (targetBody < 0) { r.errors[i] = noBody(i, f.sourceId, "The body it sits on isn't there"); continue; }
+                r.jointFaces[f.id] = {g.edges[0].a, g.edges[1].a};
+                if (hinge) r.jointHinges[f.id] = {ha, hb, false};
+                continue;
+            }
+            // Between two parts of a rigid group it only says where this one was put: the rest of the group stays.
+            const bool within = doc.sameUnit(b->first, f.sourceId, (int)i);
+            auto unit = [&](int body) { return within ? doc.mates(body, (int)i) : doc.together(body, (int)i); };
             // the rest of its component, and what is jointed onto any of it, ride along (an assembly moves as a whole)
             std::set<int> riders;
-            for (int k : doc.together(b->first)) riders.insert(k);
+            for (int k : unit(b->first)) riders.insert(k);
             for (bool more = true; more;) {
                 more = false;
                 for (auto& [child, parent] : jointParent)
                     if (riders.count(parent) && !riders.count(child))
-                        for (int k : doc.together(child)) more = riders.insert(k).second || more;
+                        for (int k : unit(child)) more = riders.insert(k).second || more;
             }
             if (targetBody >= 0 && riders.count(targetBody)) {
                 r.errors[i] = "That would join the body onto itself (it is carried by the body it sits on)";
@@ -3760,13 +4270,20 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 for (int q = 0; q < 3; q++)
                     for (int rr = 0; rr < 3; rr++) m[q][rr] = q == rr ? 1 : 0;
                 m[3] = {0, 0, 0};
+                Matrix along = MatrixIdentity();  // what it sits on was turned since: it goes along
+                if (!f.ringAt.empty() && targetBody >= 0) {
+                    r.jointCarried = stage.jointCarried;
+                    along = MatrixInvert(poseThen(doc, r, targetBody, f.ringAt, (int)i, (int)i));
+                    m = fromRay(along);
+                }
+                if (f.posed && f.motion && f.motion != 3) {  // ... and from there to where its values say
+                    Feature was = g;
+                    was.edges[1].a = hold[1];
+                    was.offX = was.offY = was.tiltX = was.tiltY = was.distance = was.angle = 0;
+                    dofRest(was, 0) = f.builtAt;
+                    m = fromRay(MatrixMultiply(along, jointMotion(was, dofRest(f, 0), dofCount(f) > 1 ? dofRest(f, 1) : 0, dofCount(f) > 2 ? dofRest(f, 2) : 0)));
+                }
             }
-            // the face it sits on may have moved (or lean another way): the hinge line goes with it
-            Vector3 n0 = Vector3Normalize(f.edges[1].n1), n1 = Vector3Normalize(g.edges[1].n1);
-            Quaternion lean = Vector3DotProduct(n0, n1) > 0.99999f ? QuaternionIdentity() : QuaternionFromVector3ToVector3(n0, n1);
-            auto along = [&](Vector3 p) { return Vector3Add(kept[1].a, Vector3RotateByQuaternion(Vector3Subtract(p, f.edges[1].a), lean)); };
-            Vector3 ha = along(f.hingeA), hb = along(f.hingeB);
-            bool hinge = f.motion == 3 && Vector3Distance(ha, hb) > 1e-4f;
             BodySolid placedBody = moveBy(b->second, m);
             if (hinge) {
                 placedBody.settle();
@@ -3779,18 +4296,18 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 r.jointHinges[f.id] = {ha, hb, flip};
                 // Opened hinges are swung at the very end, so later joints and features work on the
                 // closed assembly (a knob jointed onto a lid stays put on the lid however far it opens).
-                if (std::fabs(f.hingeAngle) > 1e-6f) swings.push_back({b->first, turnAbout(flip ? hb : ha, flip ? Vector3Negate(u) : u, f.hingeAngle)});
+                if (std::fabs(f.hingeAngle) > 1e-6f) swings.push_back({f.id, b->first, turnAbout(flip ? hb : ha, flip ? Vector3Negate(u) : u, f.hingeAngle)});
             }
             carryJoints(i, riders, m);
             b->second = placedBody;
-            track.move(b->first, m);
+            moveSheet(b->first, m);
             for (int rider : riders) {
                 auto rb = bodies.find(rider);
                 if (rb == bodies.end() || rider == b->first) continue;
                 rb->second = moveBy(rb->second, m);
-                track.move(rider, m);
+                moveSheet(rider, m);
             }
-            for (int k : doc.together(b->first)) jointParent.erase(k);
+            for (int k : unit(b->first)) jointParent.erase(k);
             if (targetBody >= 0) jointParent[b->first] = targetBody;
             continue;
         }
@@ -4017,6 +4534,18 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         if (f.type == FeatureType::Split) {
             if (part.empty()) { r.errors[i] = noBody(i, partId, "Nothing to split yet"); continue; }
+            BodySolid cutter;  // splitBy 2: what is on one side of the drawing
+            if (f.splitBy == 2) {
+                std::string error;
+                int sk = -1;
+                const CrossSection side = drawnSide(i, sk, error);
+                if (!error.empty()) { r.errors[i] = error; continue; }
+                cutter = cache.tools(SolidKey("side").add(stepKey(i)).add(stepKey(sk)).add(part), 1, {&part}, [&] {
+                    const double reach = reachFrom(part, doc.features[sk].plane);
+                    const SketchPlane& p = doc.features[sk].plane;
+                    return std::vector<Manifold>{Manifold::Extrude(side.ToPolygons(), 2 * reach).Translate({0, 0, -reach}).Transform(frame(p.u, p.v, p.n, p.origin))};
+                })[0];
+            }
             int ax = std::clamp(f.moveAxis, 0, 2);
             double sgn = f.holeFlip ? -1 : 1;
             vec3 n = {ax == 0 ? sgn : 0, ax == 1 ? sgn : 0, ax == 2 ? sgn : 0};
@@ -4024,13 +4553,34 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (f.conId >= 0) {
                 n = v3(Vector3Scale(f.con.n, (float)sgn));
                 at = linalg::dot(n, v3(f.con.origin)) + sgn * f.distance;
+            } else if (f.splitBy == 1) {
+                if (f.edges.empty()) { r.errors[i] = "Click the flat face to split along"; continue; }
+                EdgeRef e = f.edges[0];
+                refs::FaceHit hit;
+                const refs::Tracker::Bodies all = allBodies();
+                if (e.names.empty()) track.nameFace(e, e.a, e.n1, all, false);
+                if (!track.findFace(e, all, hit)) {
+                    warn(i, "The face it splits along is gone (" + track.reason(e) + "). It splits where the face last was: edit it and click another");
+                    r.lostEdges[f.id] = {e};
+                } else {
+                    e.a = e.b = hit.centre;
+                    e.n1 = hit.normal;
+                }
+                r.picks[f.id] = {e};
+                n = v3(Vector3Scale(e.n1, (float)sgn));
+                at = linalg::dot(n, v3(e.a)) + sgn * f.distance;
             }
-            const std::vector<BodySolid> halves = cache.tools(SolidKey("split").add(part).add(n).add(at).add(f.id), 2, {&part}, [&] {
+            const std::vector<BodySolid> halves = cache.tools(SolidKey("split").add(part).add(n).add(at).add(f.id).add(f.splitBy).add(cutter), 2, {&part, &cutter}, [&] {
+                if (f.splitBy == 2) {
+                    auto [in, out] = part.m.Split(cutter.m);
+                    return f.holeFlip ? std::vector<Manifold>{out, in} : std::vector<Manifold>{in, out};
+                }
                 auto [above, under] = part.m.SplitByPlane(n, at);
                 return std::vector<Manifold>{above, under};
             });
             const BodySolid &keep = halves[0], &other = halves[1];
-            if (keep.m.IsEmpty() || other.m.IsEmpty()) { r.errors[i] = "The cut plane misses the body: change the position"; continue; }
+            const double film = 1e-6 * part.m.Volume();  // along a face of the body itself: what is on the other side is rounding, not a half
+            if (keep.m.IsEmpty() || other.m.IsEmpty() || keep.m.Volume() < film || other.m.Volume() < film) { r.errors[i] = f.splitBy == 2 ? "The drawing doesn't go through the body, seen square to the sketch" : "The cut plane misses the body: change the position"; continue; }
             part = keep;
             made.erase(partId);
             track.add(partId, f.id, part);  // the fresh cut face (the rest is known already)
@@ -4040,6 +4590,187 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 to = cache.make(SolidKey("half").add(f.sourceId).add(to).add(other).add(f.id), to.m + other.m, {&to, &other});
                 track.copyTo(std::max(1, f.body), f.sourceId, refs::transformOf([](const Manifold& m) { return m; }));
             }
+            continue;
+        }
+        if (f.type == FeatureType::Emboss) {
+            if (blank(partId)) { r.errors[i] = noBody(i, partId, "Make the part first, then put a drawing on it"); continue; }
+            if (f.sketchId < 0) { r.errors[i] = "Click what is drawn: text or a closed shape in a sketch"; continue; }
+            const int si = doc.indexOf(f.sketchId);
+            if (si < 0 || si >= (int)i || doc.features[si].type != FeatureType::Sketch) { r.errors[i] = noSketch(i, f.sketchId, "with the drawing"); continue; }
+            if (f.edges.empty()) { r.errors[i] = "Click the face it goes on"; continue; }
+            if (f.distance < 1e-3f) { r.errors[i] = std::string("The ") + (f.cut ? "depth" : "height") + " must be more than 0"; continue; }
+            CrossSection area;
+            Feature drawn = f;
+            drawn.thin = 0;
+            if (!featureAreas(drawn, doc.features[si], area)) { r.errors[i] = noShape(doc.features[si], f.shapeId, "What was drawn"); continue; }
+            faces::Mesh mesh;
+            std::vector<char> picked;
+            if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+            const Vector3 facing = r.picks[f.id][0].n1;
+            SolidKey key("emboss");
+            key.add(stepKey(i)).add(stepKey(si)).add(part).add(v3(facing));
+            for (char p : picked) key.add(p);
+            std::string error;
+            const std::vector<BodySolid> made1 = cache.tools(key, 1, {&part}, [&]() -> std::vector<Manifold> {
+                const Manifold m = solids::emboss(mesh, picked, area, doc.features[si].plane, facing, f.distance, f.cut, f.straight, error);
+                return error.empty() ? std::vector<Manifold>{m} : std::vector<Manifold>{};
+            });
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            solids[f.id] = {made1[0], f.cut};
+            if (f.cut) { cutBody(partId, made1[0], f.id); track.add(partId, f.id, made1[0]); settled(); }
+            else { addTo(partId, made1[0], f.id); track.add(partId, f.id, made1[0]); settled(); }
+            continue;
+        }
+        if (f.type == FeatureType::SplitFace) {
+            if (blank(partId)) { r.errors[i] = noBody(i, partId, "The body it works on isn't there"); continue; }
+            if (f.edges.empty()) { r.errors[i] = "Click the faces to split"; continue; }
+            std::string error;
+            CrossSection side;
+            SketchPlane look;
+            if (f.conId < 0 && f.splitBy == 2) {
+                int sk = -1;
+                side = drawnSide(i, sk, error);
+                if (!error.empty()) { r.errors[i] = error; continue; }
+                look = doc.features[sk].plane;
+            } else {  // a plane: a straight line, seen along the plane from beside the face
+                Vector3 n = f.con.n, at = Vector3Add(f.con.origin, Vector3Scale(n, f.distance));
+                if (f.conId < 0) {
+                    n = f.moveAxis == 0 ? Vector3{1, 0, 0} : f.moveAxis == 1 ? Vector3{0, 1, 0} : Vector3{0, 0, 1};
+                    at = Vector3Scale(n, f.distance);
+                }
+                look.origin = at;
+                look.u = Vector3Normalize(Vector3CrossProduct(std::fabs(n.y) < 0.9f ? Vector3{0, 1, 0} : Vector3{1, 0, 0}, n));
+                look.v = n;
+                look.n = Vector3CrossProduct(look.u, look.v);
+                side = solids::sideOf({{-1, 0}, {1, 0}}, 2 * reachFrom(part, look));
+            }
+            faces::Mesh mesh;
+            std::vector<char> picked;
+            if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+            SolidKey key("split face");
+            key.add(stepKey(i)).add(part);
+            if (const int sk = doc.indexOf(f.sketchId); f.splitBy == 2 && sk >= 0) key.add(stepKey(sk));
+            for (char p : picked) key.add(p);
+            uint32_t mark = 0;
+            const std::vector<BodySolid> now = cache.tools(key, 1, {&part}, [&]() -> std::vector<Manifold> {
+                mark = Manifold::ReserveIDs(1);
+                const Manifold m = solids::splitFaces(part, mesh, picked, side, look, mark, error);
+                return error.empty() ? std::vector<Manifold>{m} : std::vector<Manifold>{};
+            });
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            part = now[0];
+            made.erase(partId);
+            track.add(partId, f.id, part);  // (the rest of it is known already)
+            continue;
+        }
+        if (f.type == FeatureType::ReplaceFace) {
+            if (blank(partId)) { r.errors[i] = noBody(i, partId, "The body it works on isn't there"); continue; }
+            const size_t first = firstFace(f);
+            if (f.edges.size() <= first) { r.errors[i] = "Click the faces to move"; continue; }
+            if (first && Vector3Length(f.edges[0].n1) < 0.5f) { r.errors[i] = "Now click the flat face or the plane they should go to"; continue; }
+            Vector3 n = f.con.n, at = f.con.origin;
+            EdgeRef target;
+            if (first) {
+                target = f.edges[0];
+                refs::FaceHit hit;
+                const refs::Tracker::Bodies all = allBodies();
+                if (target.names.empty()) track.nameFace(target, target.a, target.n1, all, false);
+                if (!track.findFace(target, all, hit)) {
+                    r.errors[i] = "The face they go to is gone (" + track.reason(target) + "). Edit this and click another";
+                    r.lostEdges[f.id] = {target};
+                    continue;
+                }
+                target.a = target.b = at = hit.centre;
+                target.n1 = n = hit.normal;
+            }
+            faces::Mesh mesh;
+            std::vector<char> picked;
+            const bool any = pickedFaces(i, partId, first, mesh, picked);
+            if (first) r.picks[f.id][0] = target;
+            if (!any) continue;
+            std::string error;
+            faces::Change c = faces::replace(mesh, picked, v3(n), Vector3DotProduct(at, n) + f.distance, faces::kHair, error);
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            const Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) {
+                std::string bad;
+                next = faces::replace(mesh, picked, v3(n), Vector3DotProduct(at, n) + f.distance, hair, bad);
+                return bad.empty();
+            });
+            if (after.IsEmpty()) { r.errors[i] = "Nothing would be left of the body"; continue; }
+            part = after;
+            made.erase(partId);
+            std::vector<refs::Stand> there;  // what goes there is still the same face
+            const double off = Vector3DotProduct(at, n) + f.distance;
+            for (size_t k = first; k < r.picks[f.id].size(); k++)
+                if (const EdgeRef& e = r.picks[f.id][k]; !e.names.empty() && refs::precise(e.names[0].first)) {
+                    const double way = Vector3DotProduct(e.n1, n) < 0 ? -1 : 1;
+                    there.push_back({e.names[0].first, vec3(v3(n)) * way, off * way});
+                }
+            track.add(partId, f.id, c.add, there);
+            track.add(partId, f.id, c.cut, there);
+            continue;
+        }
+        if (f.type == FeatureType::Bounding) {
+            std::vector<const Manifold*> of;
+            std::vector<const BodySolid*> from;
+            SolidKey key("bounding");
+            key.add(f.combineOp).add(f.moveAxis).add(f.distance).add(f.id);
+            settleBodies();
+            for (auto& [id, b] : bodies)
+                if ((f.sourceId <= 0 ? id != partId : id == f.sourceId) && !b.empty()) { of.push_back(&b.m); from.push_back(&b); key.add(b); }
+            if (of.empty()) { r.errors[i] = noBody(i, std::max(0, f.sourceId), "There is nothing to go round yet"); continue; }
+            std::string error;
+            const std::vector<BodySolid> box = cache.tools(key, 1, from, [&]() -> std::vector<Manifold> {
+                const Manifold m = solids::bounding(of, f.combineOp == 1, std::clamp(f.moveAxis, 0, 2), f.distance, error);
+                return error.empty() ? std::vector<Manifold>{m} : std::vector<Manifold>{};
+            });
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            solids[f.id] = {box[0], false};
+            addTo(partId, box[0], f.id);
+            track.add(partId, f.id, box[0]);
+            settled();
+            continue;
+        }
+        if (f.type == FeatureType::Web) {
+            if (blank(partId)) { r.errors[i] = noBody(i, partId, "Make the part first, then stiffen it with a web"); continue; }
+            const int si = doc.indexOf(f.sketchId);
+            if (si < 0 || si >= (int)i || doc.features[si].type != FeatureType::Sketch) { r.errors[i] = noSketch(i, f.sketchId, "with its lines"); continue; }
+            if (f.distance < 0.1f) { r.errors[i] = "The web must be at least 0.1 mm thick"; continue; }
+            const Feature& sk = doc.features[si];
+            std::vector<int> ids = f.moreShapes;
+            ids.insert(ids.begin(), f.shapeId);
+            std::string error;
+            part.settle();
+            const std::vector<BodySolid> walls = cache.tools(SolidKey("web").add(stepKey(i)).add(stepKey(si)).add(part), 1, {&part}, [&]() -> std::vector<Manifold> {
+                std::vector<solids::WebLine> lines;
+                const double reach = reachFrom(part, sk.plane);
+                for (int id : ids) {
+                    const Shape* line = nullptr;
+                    for (const Shape& s : sk.shapes) if (s.id == id && !shapeClosed(s)) line = &s;
+                    Polygon2 pts = line ? shapeOutline(*line) : Polygon2{}, outer;
+                    std::vector<Polygon2> holes;
+                    if (pts.size() < 2 || !thinRegion(sk, id, f.distance, outer, holes)) { error = "One of its lines is gone from " + sk.name + ". Edit this and click the lines again"; return {}; }
+                    solids::WebLine l;
+                    l.drawn = CrossSection(toPolygons(outer, holes, false, false));
+                    l.longer = l.drawn;
+                    for (bool end : {false, true}) {
+                        const Vector2 at = end ? pts.back() : pts.front(), before = end ? pts[pts.size() - 2] : pts[1];
+                        const Vector2 d = Vector2Normalize(Vector2Subtract(at, before)), w = Vector2Scale({-d.y, d.x}, f.distance / 2), far = Vector2Add(at, Vector2Scale(d, (float)reach));
+                        const Vector2 back = Vector2Subtract(at, Vector2Scale(d, 1e-3f));
+                        SimplePolygon arm;
+                        for (Vector2 q : {Vector2Subtract(back, w), Vector2Subtract(far, w), Vector2Add(far, w), Vector2Add(back, w)}) arm.push_back({q.x, q.y});
+                        l.longer = l.longer + CrossSection(arm, CrossSection::FillRule::NonZero);
+                    }
+                    lines.push_back(l);
+                }
+                const Manifold m = solids::web(part, lines, sk.plane, f.holeFlip, error);
+                return error.empty() ? std::vector<Manifold>{m} : std::vector<Manifold>{};
+            });
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            solids[f.id] = {walls[0], false};
+            addTo(partId, walls[0], f.id);
+            track.add(partId, f.id, walls[0]);
+            settled();
             continue;
         }
         if (f.type == FeatureType::DeleteFace || f.type == FeatureType::Draft || f.type == FeatureType::Thicken) {
@@ -4093,10 +4824,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 for (size_t t = 0; t < mesh.tris.size(); t++)
                     if (picked[t]) side += mesh.areas[t] * linalg::dot((mesh.verts[mesh.tris[t][0]] + mesh.verts[mesh.tris[t][1]] + mesh.verts[mesh.tris[t][2]]) / 3.0 - manifold::vec3(v3(stay.centre)), manifold::vec3(v3(stay.normal)));
             const Vector3 pull = side > 0 ? stay.normal : Vector3Negate(stay.normal);
-            const faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, error)
-                                          : faces::remove(on, mesh, picked, error);
+            faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, faces::kHair, error)
+                                    : faces::remove(on, mesh, picked, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
-            const Manifold after = c.on(on);
+            const Manifold after = !first ? c.on(on) : cleanest(on, c, [&](double hair, faces::Change& next) {
+                std::string bad;
+                next = faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, hair, bad);
+                return bad.empty();
+            });
             if (after.IsEmpty()) { r.errors[i] = "Nothing would be left of the body"; continue; }
             part = after;
             made.erase(partId);
@@ -4108,7 +4843,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::PressPull) {
             // Several faces, or a curved one: move them as they are (FaceEdit.cpp).
             if (!part.empty() && !f.edges.empty()) {
-                bool several = f.edges.size() > 1;
+                bool several = f.edges.size() > 1, carried = false;
+                if (several && f.pullRound) carried = true;
                 if (!several) {
                     const refs::Tracker::Bodies mine = {{partId, &part.m}};
                     EdgeRef e = f.edges[0];
@@ -4117,7 +4853,44 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (track.findFace(e, mine, hit)) {
                         const std::vector<int> whole = track.wholeFaces(partId, part);
                         several = (size_t)std::count(whole.begin(), whole.end(), whole[hit.tri]) > hit.tris.size() && faceBends(part, whole, whole[hit.tri], hit);
+                        carried = f.pullRound && !several;
+                        std::string thread;
+                        if (several && !e.names.empty())
+                            if (const Feature* by = doc.find(e.names[0].first.source); by && (by->type == FeatureType::Thread || holeThreaded(*by))) thread = by->name;
+                        if (!thread.empty()) { r.errors[i] = "That is a thread, made by " + thread + ". Change the size there instead"; r.picks[f.id] = {e}; continue; }
                     }
+                }
+                if (carried && std::fabs(f.distance) > 1e-6f) {  // the roundings beside flat faces go with them
+                    faces::Mesh mesh;
+                    std::vector<char> picked;
+                    faces::Change c;
+                    if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+                    std::vector<char> bevel(mesh.tris.size());
+                    const std::vector<int> owner = track.owners(partId, part.m.GetMeshGL());
+                    bool bevels = false;  // (a layer pulled out earlier has the bevels that came along then)
+                    for (size_t k = 0; k < i; k++) bevels = bevels || (doc.features[k].type == FeatureType::EdgeFillet && doc.features[k].edgeChamfer);
+                    for (size_t t = 0; bevels && t < bevel.size() && t < owner.size(); t++)
+                        if (const Feature* by = doc.find(owner[t]); by) bevel[t] = by->type == FeatureType::EdgeFillet ? by->edgeChamfer : by->type == FeatureType::PressPull && by->pullRound;
+                    if (faces::carry(mesh, picked, bevel, f.distance, faces::kHair, c)) {
+                        const Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, f.distance, hair, next); });
+                        if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
+                        r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
+                        const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
+                        part = after;
+                        made.erase(partId);
+                        track.add(partId, f.id, c.add, moved);
+                        track.add(partId, f.id, c.cut, moved);
+                        continue;
+                    }
+                }
+                // One flat face: what is beside it is carried on until it meets the face again, or, in files from before
+                // v1.29, the face grows straight out (the same thing when all of that is square to it).
+                bool single = false;
+                if (!several && std::fabs(f.distance) > 1e-6f) {
+                    faces::Mesh mesh;
+                    std::vector<char> picked;
+                    if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+                    single = several = f.pullRound || faces::upright(mesh, picked);
                 }
                 if (several) {
                     faces::Mesh mesh;
@@ -4125,16 +4898,22 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (!pickedFaces(i, partId, 0, mesh, picked) || std::fabs(f.distance) < 1e-6f) continue;
                     r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};  // follow the face as earlier features change
                     std::string error;
-                    const faces::Change c = faces::offset(mesh, picked, f.distance, error);
-                    if (!error.empty()) { r.errors[i] = error; continue; }
-                    const Manifold after = c.on(part);
-                    if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
-                    part = after;
-                    made.erase(partId);
-                    const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
-                    track.add(partId, f.id, c.add, moved);
-                    track.add(partId, f.id, c.cut, moved);
-                    continue;
+                    faces::Change c = faces::offset(mesh, picked, f.distance, faces::kHair, error);
+                    if (!error.empty() && !single) { r.errors[i] = error; continue; }
+                    const Manifold after = !error.empty() ? Manifold() : cleanest(part, c, [&](double hair, faces::Change& next) {
+                        std::string bad;
+                        next = faces::offset(mesh, picked, f.distance, hair, bad);
+                        return bad.empty();
+                    });
+                    if (error.empty() && after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
+                    if (error.empty()) {
+                        part = after;
+                        made.erase(partId);
+                        const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
+                        track.add(partId, f.id, c.add, moved);
+                        track.add(partId, f.id, c.cut, moved);
+                        continue;
+                    }
                 }
             }
             // Push or pull one flat face: grow a prism out of it (adds) or sink one into it (cuts).
@@ -4145,6 +4924,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             std::vector<std::array<Vector3, 3>> tris;
             float off = 0;
             refs::Tracker::Bodies mine = {{std::max(1, f.body), &part.m}};
+            // one side of a split face: refindFace only sees that it is all in one plane
+            if (pick.names.empty() && std::any_of(doc.features.begin(), doc.features.begin() + i, [](const Feature& o) { return o.type == FeatureType::SplitFace; }))
+                track.nameFace(pick, p, n, mine, false);
             if (!pick.names.empty()) {
                 refs::FaceHit hit;
                 if (!track.findFace(pick, mine, hit)) {
@@ -4221,7 +5003,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             vec3 shift = {(box0.min.x + box0.max.x) / 2 - (box.min.x + box.max.x) / 2, -box.min.y,
                           (box0.min.z + box0.max.z) / 2 - (box.min.z + box.max.z) / 2};
             part = lying.Translate(shift);
-            track.move(std::max(1, f.body), refs::transformOf([&](const Manifold& m) { return m.Transform(turned).Translate(shift); }));
+            moveSheet(std::max(1, f.body), refs::transformOf([&](const Manifold& m) { return m.Transform(turned).Translate(shift); }));
             continue;
         }
         if (f.type == FeatureType::Scale) {
@@ -4232,6 +5014,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             auto grow = [&](const Manifold& m) { return m.Translate(-c).Scale({f.scale, f.scale, f.scale}).Translate(c); };
             part = cache.make(SolidKey("grow").add(part).add(f.scale), grow(part), {&part});
             track.move(std::max(1, f.body), refs::transformOf(grow));
+            for (auto it = stage.sheets.begin(); it != stage.sheets.end();) it = it->second.body == std::max(1, f.body) ? stage.sheets.erase(it) : std::next(it);  // no sheet of that thickness any more
             continue;
         }
         if (f.type == FeatureType::Move) {
@@ -4273,7 +5056,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 carryJoints(i, moving, by);
                 for (int b : moving) {
                     bodies[b] = shifting(bodies[b], shifted);
-                    track.move(b, by);
+                    moveSheet(b, by);
                 }
                 continue;
             }
@@ -4285,7 +5068,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 track.copyTo(std::max(1, f.body), f.copyBody, refs::transformOf(shifted));
             } else {
                 part = moved;
-                track.move(std::max(1, f.body), refs::transformOf(shifted));
+                moveSheet(std::max(1, f.body), refs::transformOf(shifted));
             }
             continue;
         }
@@ -4331,7 +5114,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (f.edges.empty()) { r.errors[i] = "Pick one or more edges"; continue; }
             part.settle();
             std::string error;
-            float size = std::max(0.01f, f.edgeSize);
+            const float size = std::max(0.01f, f.edgeSize), size2 = f.edgeTwo ? std::max(0.01f, f.edgeSize2) : -1;
             refs::EdgeResult now = track.findEdges(f.edges, std::max(1, f.body), part);
             r.picks[f.id] = now.stored;
             r.foundEdges[f.id] = now.found;
@@ -4348,17 +5131,20 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             bool anyCut = false, anyFill = false;
             for (const EdgeRef& e : now.found) (e.concave ? anyFill : anyCut) = true;
             SolidKey key("round");
-            key.add(part).add(size).add(f.edgeChamfer);  // (the part too: on round faces the rounding follows the faces beside the edge)
+            key.add(part).add(size).add(size2).add(f.edgeTwo && f.holeFlip).add(f.edgeChamfer);  // (the part too: on round faces the rounding follows the faces beside the edge)
             for (const EdgeRef& e : now.found) addEdge(key, e);
             const std::vector<BodySolid> pieces = cache.tools(key, 2, {&part}, [&]() -> std::vector<Manifold> {
               std::vector<Manifold> cutters, fillers;
-              for (const auto& [chain, closed] : edgeChains(now.found)) {
+              auto chains = edgeChains(now.found);
+              if (f.edgeTwo) sortSides(chains, f.edgeChamfer, f.holeFlip);
+              for (const auto& [chain, closed] : chains) {
+                if (f.edgeTwo && !f.edgeChamfer && closed) { error = "An edge that goes all the way round has no ends, so it can't have a radius for each. Use one radius there"; break; }
                 bool concave = chain[0].concave;
                 for (const EdgeRef& e : chain)
                     if (e.concave != concave) { error = "A curved edge can't be inside and outside at once"; break; }
                 if (!error.empty()) break;
-                Manifold c = chain.size() == 1 ? edgePiece(chain[0], size, f.edgeChamfer, part, error)
-                                               : edgeSweep(chain, closed, size, f.edgeChamfer, part, error);
+                Manifold c = chain.size() == 1 && !f.edgeTwo ? edgePiece(chain[0], size, f.edgeChamfer, part, error)
+                                               : edgeSweep(chain, closed, size, f.edgeChamfer, part, error, size2);
                 if (!error.empty()) break;
                 (concave ? fillers : cutters).push_back(c);
               }
@@ -4366,7 +5152,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
               return {Manifold::BatchBoolean(cutters, manifold::OpType::Add), Manifold::BatchBoolean(fillers, manifold::OpType::Add)};
             });
             if (!error.empty()) { r.errors[i] = error; continue; }
-            if (const float room = track.roomFor(now.found, f.edgeChamfer, partId, part); size > room * 1.0005f + 1e-3f && r.errors[i].empty()) {
+            if (const float room = track.roomFor(now.found, f.edgeChamfer, partId, part); std::max(size, size2) > room * 1.0005f + 1e-3f && r.errors[i].empty()) {
                 char most[32];
                 std::snprintf(most, sizeof most, "%.2f", std::floor(room * 100) / 100);
                 warn(i, std::string(f.edgeChamfer ? "The bevel" : "The radius") + " is too big for the faces beside these edges, so the part may come out wrong. There is room for " + most + " mm");
@@ -4384,6 +5170,31 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             else if (doc.features[sx].suppressed) r.errors[i] = doc.features[sx].name + ", the sheet it is on, is switched off";
             continue;
         }
+        if (f.type == FeatureType::Unfold || f.type == FeatureType::Refold) {
+            const bool flat = f.type == FeatureType::Unfold;
+            const int sx = doc.indexOf(f.sourceId);
+            const auto place = stage.sheets.find(f.sourceId);
+            if (sx < 0 || sx > (int)i || doc.features[sx].type != FeatureType::SheetMetal) { r.errors[i] = "The sheet it is for was deleted, or comes after it in the timeline"; continue; }
+            if (place == stage.sheets.end() || blank(place->second.body)) { r.errors[i] = doc.features[sx].name + ", the sheet it is for, isn't there"; continue; }
+            if (place->second.flat == flat) { r.errors[i] = doc.features[sx].name + (flat ? " lies flat already" : " is folded already. Unfold it first"); continue; }
+            BodySolid& body = bodies[place->second.body];
+            body.settle();
+            sheet::Layout L;
+            std::string err;
+            if (!sheet::layout(doc, f.sourceId, L, err)) { r.errors[i] = err; continue; }
+            const bool all = sheet::readCuts(L, body.m.Transform(refs::inverse(place->second.pose)), !flat);
+            const Manifold m = sheet::solid(L, flat).Transform(place->second.pose);
+            if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) { r.errors[i] = flat ? "Could not unfold the sheet" : "Could not fold the sheet"; continue; }
+            place->second.flat = flat;
+            const BodySolid now = m;
+            body = now;
+            made.insert(place->second.body);
+            track.drop(place->second.body);
+            track.add(place->second.body, f.id, now);
+            solids[f.id] = {now, false};
+            if (!all) warn(i, "What was added to the sheet can't be " + std::string(flat ? "unfolded" : "folded") + ", so it is left out. Do this step before adding to it");
+            continue;
+        }
         if (f.type == FeatureType::SheetMetal) {
             sheet::Layout L;
             std::string err;
@@ -4391,6 +5202,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             for (auto& [id, e] : L.errors)
                 if (int k = doc.indexOf(id); k >= 0) r.errors[k] = e;
             Manifold m = sheet::solid(L, f.sheetFlat);
+            stage.sheets[f.id] = {partId, f.sheetFlat, mat3x4(manifold::la::identity)};
             if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) { r.errors[i] = "Could not make the sheet"; continue; }
             const BodySolid plate = m;
             solids[f.id] = {plate, false};
@@ -4436,7 +5248,18 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 }
                 SolidKey more("loft");
                 for (auto& [sk, sh] : secs) more.add(sk ? stepKey(sk - doc.features.data()) : std::string()).add(sh);
-                solidBy(more, {}, [&] { return makeLoft(secs, error, &skins); });
+                std::vector<std::vector<Vector3>> rails;
+                for (auto [sk, sh] : f.loftRails) {
+                    const int sx = doc.indexOf(sk);
+                    const Shape* line = nullptr;
+                    if (sx >= 0 && sx < (int)i) for (const Shape& s : doc.features[sx].shapes) if (s.id == sh) line = &s;
+                    if (!line) { error = "One of its rails is gone. Edit this and pick the rails again"; break; }
+                    rails.push_back({});
+                    for (Vector2 p : shapeOutline(*line)) rails.back().push_back(doc.features[sx].plane.to3D(p));
+                    more.add(stepKey(sx)).add(sh);
+                }
+                if (!error.empty()) { r.errors[i] = error; continue; }
+                solidBy(more, {}, [&] { return makeLoft(secs, rails, error, &skins); });
             } else if (f.pipeD > 0) {
                 solidBy(SolidKey("pipe").add(stepKey(si2)), {}, [&] {
                     float R = f.pipeD / 2;
@@ -4455,8 +5278,17 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             }
         } else {
             if (f.type == FeatureType::Thread) {
-                const std::vector<BodySolid> both = cache.tools(SolidKey("thread").add(stepKey(i)).add(stepKey(si)), 2, {}, [&]() -> std::vector<Manifold> {
-                    Manifold clear, m = makeThread(f, doc.features[si], clear, error, &skins);
+                Feature now = f;
+                if (f.threadFull && !blank(partId))
+                    for (const Shape& c : doc.features[si].shapes)
+                        if (c.id == f.shapeId && c.type == ShapeType::Circle) {
+                            const SketchPlane& p = doc.features[si].plane;
+                            now.distance = roundLength(part.m, p.to3D(c.pos), f.holeFlip ? p.n : Vector3Negate(p.n), c.diameter / 2);
+                            if (now.distance <= 0) error = "The round face it was on is gone. Edit this and turn off Full length, or delete it";
+                        }
+                if (!error.empty()) { r.errors[i] = error; continue; }
+                const std::vector<BodySolid> both = cache.tools(SolidKey("thread").add(stepKey(i)).add(stepKey(si)).add(now.distance), 2, {}, [&]() -> std::vector<Manifold> {
+                    Manifold clear, m = makeThread(now, doc.features[si], clear, error, &skins);
                     if (!error.empty()) return {};
                     return {m, clear};
                 });
@@ -4621,6 +5453,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             track.add(partId, f.id, solid);
         }
     }
+    if (start < count) holdTogether(count - 1);
+    g_step = (int)count;
     if (memory) {
         keepStage(count);
         // The program now puts what was found out about picked faces into the document (rememberPicks). That
@@ -4660,24 +5494,50 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     // Open the hinges: the last joint first (a hinged part on a hinged lid swings on the closed lid,
     // then the lid swings and takes it along).
     for (auto it = swings.rbegin(); it != swings.rend(); ++it) {
-        std::vector<int> moving = doc.together(it->first);
+        if (const Feature* j = doc.find(it->joint); j && doc.sameUnit(it->body, j->sourceId)) continue;  // held still by a rigid group
+        std::vector<int> moving = doc.together(it->body);
         for (size_t k = 0; k < moving.size() && k < 64; k++)
             for (auto& [child, parent] : jointParent)
                 if (parent == moving[k])
                     for (int c : doc.together(child))
                         if (std::find(moving.begin(), moving.end(), c) == moving.end()) moving.push_back(c);
-        const manifold::mat3x4& t = it->second;
+        const manifold::mat3x4& t = it->by;
         Matrix sm = rayMatrix(t);
         for (int b : moving) {
             auto bb = bodies.find(b);
             if (bb == bodies.end()) continue;
             bb->second = moveBy(bb->second, t);
-            track.move(b, t);
+            moveSheet(b, t);
             auto pose = r.bodyPose.find(b);
             r.bodyPose[b] = MatrixMultiply(pose != r.bodyPose.end() ? pose->second : MatrixIdentity(), sm);
         }
     }
     r.jointCarried = stage.jointCarried;
+    for (const Feature& f : doc.features) {  // sheets that are shown flat
+        auto place = stage.sheets.find(f.id);
+        if (f.type != FeatureType::SheetMetal || !f.flatView || f.suppressed || place == stage.sheets.end() || place->second.flat || blank(place->second.body)) continue;
+        BodySolid& body = bodies[place->second.body];
+        body.settle();
+        sheet::Layout L;
+        std::string err;
+        if (!sheet::layout(doc, f.id, L, err)) continue;
+        sheet::readCuts(L, body.m.Transform(refs::inverse(place->second.pose)), false);
+        const BodySolid flat = sheet::solid(L, true).Transform(place->second.pose);
+        if (flat.m.IsEmpty()) continue;
+        body = flat;
+        place->second.flat = true;
+        track.drop(place->second.body);
+        track.add(place->second.body, f.id, flat);
+    }
+    r.sheets = stage.sheets;
+    for (const Feature& f : doc.features) {  // where the inserted designs ended up
+        if (f.type != FeatureType::Import || f.parts.empty() || f.suppressed) continue;
+        manifold::mat3x4 went;
+        if (!track.poseOf(f.parts[0].body, f.id, went)) continue;
+        const float turn = std::fmod(f.angle, 360.0f) * DEG2RAD, s = f.scale > 0 ? f.scale : 1;
+        const Matrix spun = f.moveAxis == 0 ? MatrixRotateX(turn) : f.moveAxis == 1 ? MatrixRotateY(turn) : MatrixRotateZ(turn);
+        r.partPose[f.id] = MatrixMultiply(MatrixMultiply(MatrixMultiply(MatrixScale(s, s, s), spun), MatrixTranslate(f.move.x, f.move.y, f.move.z)), rayMatrix(went));
+    }
     settleBodies();
     std::vector<std::pair<int, BodySolid*>> fresh;  // bodies that weren't shown before
     for (auto& [id, b] : bodies)
@@ -4705,6 +5565,30 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         const int next = faceCount;
         for (int k : *b.mark->faces) { r.triFace.push_back(k + next); faceCount = std::max(faceCount, k + next + 1); }
     }
+    r.lookFaces.clear();
+    auto lookFace = [&](const EdgeRef& pick, int body) {
+        BuildResult::LookFace l;
+        l.pick = pick;
+        if (auto b = bodies.find(body); b != bodies.end() && !b->second.m.IsEmpty()) {
+            const refs::Tracker::Bodies mine = {{body, &b->second.m}};
+            refs::FaceHit hit;
+            if (l.pick.names.empty()) track.nameFace(l.pick, pick.a, pick.n1, mine, false);
+            if (track.findFace(l.pick, mine, hit)) {
+                l.middle = l.on = hit.centre;
+                l.normal = hit.normal;
+                l.found = true;
+                float most = 0;  // (the middle of a ring isn't on it: the middle of its biggest triangle is)
+                for (const auto& t : hit.tris)
+                    if (const float a = Vector3Length(Vector3CrossProduct(Vector3Subtract(t[1], t[0]), Vector3Subtract(t[2], t[0]))); a > most) {
+                        most = a;
+                        l.on = Vector3Scale(Vector3Add(Vector3Add(t[0], t[1]), t[2]), 1.0f / 3);
+                    }
+            }
+        }
+        r.lookFaces.push_back(l);
+    };
+    for (const RenderFace& f : doc.render.faces) lookFace(f.face, f.body);
+    for (const RenderDecal& d : doc.render.decals) lookFace(d.face, d.body);
     auto kept = std::make_shared<BodySolids>();
     for (auto& [id, b] : bodies)
         if (!b.empty()) kept->bodies[id] = b;
@@ -4722,7 +5606,86 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     return r;
 }
 
-BuildResult buildModel(const Document& doc, BuildMemory* memory) { return buildSteps(doc, memory, false, false); }
+bool flatPattern(const Document& doc, const BuildResult& r, int sheetId, sheet::Layout& out, std::string& error, std::string& note) {
+    note.clear();
+    if (!sheet::layout(doc, sheetId, out, error)) return false;
+    auto place = r.sheets.find(sheetId);
+    if (place == r.sheets.end() || !r.solids) { note = "Its body was scaled or is gone, so holes made later are not in it"; return true; }
+    auto body = r.solids->bodies.find(place->second.body);
+    if (body == r.solids->bodies.end()) { note = "Its body is gone, so holes made later are not in it"; return true; }
+    const Manifold& solid = body->second;
+    if (!sheet::readCuts(out, solid.Transform(refs::inverse(place->second.pose)), place->second.flat)) note = "What was added to the sheet is not in it";
+    return true;
+}
+
+// A step can be more than the libraries below can take: numbers that are far too large, or not enough memory for all its
+// copies. Then it gets an error like any other step that can't be made, and the part is built without it.
+static BuildResult buildSafely(const Document& doc, BuildMemory* memory, bool faces) {
+    std::string why;
+    // The step that failed when only the first `count` are there (-1 = none, `count` = found out after the last one)
+    auto attempt = [&](const Document& d, BuildMemory* mem, BuildResult& r) {
+        g_step = 0;
+        try {
+            r = buildSteps(d, mem, false, faces);
+            return -1;
+        } catch (const std::bad_alloc&) {
+            why = "There isn't enough memory for this step. Try fewer copies or less detail";
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "step %d: %s\n", g_step + 1, e.what());
+            why = "This step can't be worked out. Its numbers may be far too large";
+        }
+        return g_step;
+    };
+    BuildResult r;
+    int at = attempt(doc, memory, r);
+    if (at < 0) return r;
+    std::map<int, std::string> failed;
+    Document rest = doc;
+    const int count = (int)doc.features.size();
+    while (at >= 0) {
+        if (at >= count) {  // much is worked out later than its step: find the shortest part that goes wrong
+            int good = 0, bad = count;
+            while (bad - good > 1) {
+                const int n = (good + bad) / 2;
+                Document some = rest;
+                some.features.resize(n);
+                const int k = attempt(some, nullptr, r);
+                if (k < 0) good = n;
+                else bad = n;
+            }
+            at = bad - 1;
+        }
+        if (at < 0 || rest.features[at].suppressed) throw std::runtime_error("the part can't be built");
+        rest.features[at].suppressed = true;
+        failed[at] = why;
+        r = BuildResult{};
+        at = attempt(rest, memory, r);
+    }
+    for (const auto& [i, text] : failed) r.errors[i] = text;
+    return r;
+}
+
+BuildResult buildModel(const Document& doc, BuildMemory* memory) {
+    BuildResult r = buildSafely(doc, memory, false);
+    if (std::none_of(doc.features.begin(), doc.features.end(), [](const Feature& f) { return f.type == FeatureType::Joint && f.closes && !f.suppressed; })) return r;
+    // Joints in a ring: when the last one doesn't meet, the others are set so that it does, and it is built again.
+    Document now = doc;
+    rememberPicks(now, r);
+    JointValues change;
+    std::vector<int> open;
+    if (closeLoops(now, r, change, open)) {
+        for (auto [key, v] : change)
+            if (Feature* j = now.find(dofJoint(key))) setRest(*j, dofWay(key), v);
+        r = buildSafely(now, memory, false);
+        r.loopRest = change;
+    }
+    for (int id : open) {
+        const int i = doc.indexOf(id);
+        if (i < 0 || i >= (int)r.errors.size() || !r.errors[i].empty()) continue;
+        r.warned[id] = r.errors[i] = "The loop can't close: with these sizes the two faces never meet, however the other joints stand";
+    }
+    return r;
+}
 
 Feature stepFeature(const step::Solid& s, const std::string& file) {
     Feature f;

@@ -10,6 +10,7 @@
 #include <map>
 #include <set>
 #include <memory>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -96,6 +97,7 @@ struct SketchRule {
     Vector2                labelOffset{0, 0};  // where the dimension's number sits, from the middle of what it
                                                // measures (mm in the sketch). 0, 0 = the default place
     bool                   driven = false;     // a dimension that only shows its value and doesn't steer anything
+    std::string            name;               // what formulas call it ("" = nobody uses it, see Parameters.h)
 };
 
 // Which face of which feature (see FaceRefs.h). It stays the same when sizes change.
@@ -153,6 +155,7 @@ struct Shape {
     bool borrowed = false;  // made by snapping to the part: goes away when nothing in the sketch holds on to it
     // Numbers typed as formulas (key -> formula), like "w" -> "width * 2". Re-evaluated on every rebuild.
     std::map<std::string, std::string> exprs;
+    std::map<std::string, std::string> numberNames;  // what formulas call its numbers (key -> name), see Parameters.h
 };
 
 bool                 shapeClosed(const Shape& s);
@@ -209,7 +212,9 @@ enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, 
                          SheetMetal, Flange, Bend,  // sheet metal (src/SheetMetal.cpp)
                          Construct,                 // a construction plane, axis or point (src/Construct.cpp)
                          Remove,                    // takes bodies away from here on (Delete on a body)
-                         DeleteFace, Draft, Thicken };  // on picked faces, curved ones too (src/FaceEdit.cpp)
+                         DeleteFace, Draft, Thicken,  // on picked faces, curved ones too (src/FaceEdit.cpp)
+                         Emboss, SplitFace, ReplaceFace, Web, Bounding,  // src/SolidTools.cpp
+                         Unfold, Refold };          // sheet `sourceId` lies flat between these two, so cuts can go across its bends
 
 // The construction tools. The numbers are saved in files: new ones go at the end of their own kind's numbers.
 enum class ConKind { OffsetPlane, AnglePlane, TangentPlane, MidPlane, PointsPlane, CylinderAxis, PointsAxis, EdgeAxis, VertexPoint, CentrePoint };
@@ -254,12 +259,14 @@ struct Feature {
     int   shapeId  = -1;
     std::vector<int> moreShapes;  // extrude, revolve: more areas of the same sketch, made in one go with the first
     std::map<std::string, std::string> exprs;  // see Shape::exprs
+    std::map<std::string, std::string> numberNames;
     // Loft: the second profile. Sweep: the path.
     int   sketchId2 = -1;
     int   shapeId2  = -1;
     float pipeD = 0;     // sweep: a round pipe this wide along the path, no shape needed (0 = sweep the shape)
     float pipeWall = 0;  // pipe: wall thickness for a hollow pipe (0 = solid rod)
     std::vector<std::pair<int, int>> loftMore;  // loft: more shapes after the second (sketch id, shape id), in order
+    std::vector<std::pair<int, int>> loftRails; // loft: lines that the skin follows on its way (sketch id, shape id)
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
@@ -316,8 +323,13 @@ struct Feature {
     std::map<int, EdgeRef> holeRound;
     // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
+    bool  pullRound = false;    // Press pull: the roundings beside a flat face go along with it (false in files from before v1.29)
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
+    // edgeTwo: a second size. Chamfer: the distance on the other face. Fillet: the radius at the other end of the edge,
+    // growing evenly from one to the other. holeFlip swaps them.
+    bool  edgeTwo = false;
+    float edgeSize2 = 4;
     // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z) through the origin, then turn
     // it by `turn` (degrees about the axes of the world: X, then Y, then Z) around the pivot, then shift it
     Vector3 move{0, 0, 0};
@@ -330,6 +342,8 @@ struct Feature {
     bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
     float   clearance = 0.2f;      // extra room in nut threads so printed parts fit
     bool    threadExact = true;    // false in files from before v1.29: made with small steps along the crests (see makeThread)
+    bool    threadOnFace = false;  // made by clicking a round face: a hole's face is the inside of its thread, so that is cut outwards
+    bool    threadFull = false;    // as long as the round face is, whatever `distance` says
     bool    threadRight = true;    // false in files from before v1.25: a thread going into a face then winds left
     // Coil: a spring around a sketch circle (pitch in `pitch`, direction from holeFlip)
     float   coilTurns = 5;
@@ -375,6 +389,15 @@ struct Feature {
     // Split: cut body `body` with a plane square to world axis `moveAxis` (0 X, 1 Y up, 2 Z) at
     // `distance`. The side the axis points to stays; the other goes to body `sourceId` (combineOp 0)
     // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.
+    // splitBy: with what. 0 that plane (or conId), 1 the plane of the flat face in edges[0] (only Split), 2 what is drawn: a closed
+    // area cuts out what is in it, an open line goes on straight past its ends (sketchId, shapeId, moreShapes).
+    // SplitFace: the same for the faces in `edges`, and the body stays whole.
+    int     splitBy = 0;
+    // Emboss: puts the areas of a sketch on the faces in `edges`, `distance` high, or that deep with `cut`.
+    // ReplaceFace: brings faces to a plane: `distance` from conId, or else from the flat face in edges[0]; the faces are the rest.
+    // Web: walls `distance` thick on open lines of a sketch, down to the part (holeFlip: the other way).
+    // Bounding: a box (combineOp 1: a cylinder along moveAxis) round body `sourceId` (0 = all), `distance` bigger all round.
+    bool    straight = false;   // emboss: straight on, also on a round face, where it is wound round it otherwise
     int     motion = 0;
     float   motionMin = 0, motionMax = 90;
     Vector3 hingeA{0, 0, 0}, hingeB{0, 0, 0};
@@ -384,6 +407,26 @@ struct Feature {
     // Joint "as built": the body stays where it was modelled (no snapping face onto face); the joint
     // only says how it moves. Turn: about the second face's normal through its centre. Slide: along it.
     bool    asBuilt = false;
+    // More kinds of motion, with up to three ways to move each (see dofCount in Motion.h): 4 cylinder: turns about the face
+    // normal and slides along it. 5 pin in a slot: turns and slides along the X direction of the face. 6 planar: turns and
+    // slides both ways along the face. 7 ball: turns every way. The first way is always the turn, from motionMin to
+    // motionMax; the others run from wayMin to wayMax.
+    float   tiltX = 0, tiltY = 0;       // ball: leaned over about the X and Y direction of the face, degrees
+    float   axesTurn = 0;               // the X and Y direction on the second face, turned this much about its normal
+    float   wayMin[2] = {0, 0}, wayMax[2] = {20, 20};
+    bool    endless = false;            // the turn has no ends: it goes round and round, like a wheel
+    float   screwPitch = 0;             // cylinder: slides this far for each turn, like a screw in a nut (0 = on its own)
+    // This joint closes a loop: both parts are held by other joints already. It moves nothing itself, but those joints are
+    // set so that its two faces meet, in the model and while something moves (solveLoops in Motion.h).
+    bool    closes = false;
+    // As built: the values (dofKey) of the joints under it when it was made. When those move, the part moves along; and a loop
+    // that is closed as built is closed with them.
+    std::vector<std::pair<int, float>> ringAt;
+    // As built, and the part follows its turn and slide from there. (False in files from before v1.29: there it stays where it
+    // was modelled, whatever they say.) builtAt: what the turn or slide was where it was modelled.
+    bool    posed = false;
+    float   builtAt = 0;
+    Vector3 frameX{0, 0, 0};            // the X direction where the part is now (placedJoint fills it in, not saved)
     // Where the joint takes hold on its two faces, and how far the body is shifted along the second one.
     JointSnap snaps[2];
     float   offX = 0, offY = 0;
@@ -421,6 +464,29 @@ struct Feature {
     float kFactor        = 0.44f;
     bool  sheetFlat      = false;
     int   edgeOwner = 0, edgeSeg = 0;
+    // More edges of the same flange. An edge that a flange itself has is named (its id, key * 10 + side): side 0 the tip,
+    // 1 and 2 the ends. `key` is the number the edge got when it was clicked, so that taking one away doesn't rename the rest.
+    struct SheetEdge { int owner = 0, seg = 0, key = 0; };
+    std::vector<SheetEdge> moreEdges;
+    int   edgeKey = 0;             // the same for the first edge
+    // Where the flange stands: 0 the bend starts at the edge, 1 its outside is in line with the edge, 2 its inside is.
+    // (The plate is cut back for that.) heightFrom, what `distance` is: 0 the flat part after the bend, 1 the height
+    // from the outer faces, 2 from the inner ones. The 0s are how files from before v1.29 are.
+    int   bendPos = 0, heightFrom = 0;
+    int   widthKind = 0;           // 0 the whole edge, 1 `sheetWidth` in the middle, 2 widthOff1 and widthOff2 in from its ends
+    float sheetWidth = 20, widthOff1 = 5, widthOff2 = 5;
+    float ownRadius = -1;          // flange, bend: its own inside radius (-1 = the sheet's)
+    int   hem = 0;                 // a flange folded over: 1 closed, 2 open, 3 teardrop, 4 rolled, with hemGap inside it
+    float hemGap = 1;
+    int   bendLine = 0;            // bend: the line is 0 the middle of it, 1 where it starts, 2 where it ends
+    // SheetMetal, more rules: the gap where two flanges meet (-1 = they aren't fitted to each other, as in old files),
+    // the slot beside a bend that stops along an edge (0 none, 1 straight, 2 round) and the hole where two bends meet
+    // (0 none, 1 round, 2 square). contour: made from an open line, `distance` wide, with a bend at every corner.
+    // flatView: only shown as the flat pattern, with every later cut in it (sheetFlat is the old way: flat from there on).
+    float cornerGap = -1;
+    int   reliefKind = 0, cornerKind = 0;
+    float reliefWidth = 1.5f, reliefDepth = 1.5f, cornerSize = 3;
+    bool  contour = false, flatView = false;
     // Construct: which kind, and what it is made from. The offset is in `distance`, angles in `angle`, and holeFlip takes
     // the other one of two planes that are in the middle.
     ConKind             conKind = ConKind::OffsetPlane;
@@ -434,15 +500,19 @@ struct Feature {
 };
 // Features that change picked faces of a body: edges[...] holds a point and the normal of each of them. (Draft: the
 // first one is the face that stays. Thicken: the faces are on body `sourceId`.)
-inline bool isFaceFeature(FeatureType t) { return t == FeatureType::PressPull || t == FeatureType::DeleteFace || t == FeatureType::Draft || t == FeatureType::Thicken; }
-inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal || t == FeatureType::Flange || t == FeatureType::Bend; }
+inline bool isFaceFeature(FeatureType t) { return t == FeatureType::PressPull || t == FeatureType::DeleteFace || t == FeatureType::Draft || t == FeatureType::Thicken || t == FeatureType::Emboss || t == FeatureType::SplitFace || t == FeatureType::ReplaceFace; }
+// Where the picked faces start in edges: some have the face they are measured from first.
+inline size_t firstFace(const Feature& f) { return f.type == FeatureType::Draft || (f.type == FeatureType::ReplaceFace && f.conId < 0) ? 1 : 0; }
+inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal || t == FeatureType::Flange || t == FeatureType::Bend || t == FeatureType::Unfold || t == FeatureType::Refold; }
 
 // A named number the user can use in any field, like "wall = 2" or "width = 40 + wall * 2".
 struct Param {
     std::string name;
     std::string expr;
-    double      value = 0;
+    double      value = 0;  // in mm, whatever the unit is
     std::string error;
+    std::string unit = {};  // "" = mm, see kUnits (Parameters.h)
+    std::string comment = {};
 };
 
 // Technical drawing (DRAWING workspace): one sheet with front / top / side / iso views of the part.
@@ -474,6 +544,7 @@ struct DrawingView {
     // Projected: b = which side of the parent it was put on (-1, 0 or 1 to the right and up; both = seen from the corner)
     Vector2 a{0, 0}, b{0, 0};
     int     orient = 0;      // base view: dwg::kOrientNames
+    int     sheet = 0;       // base view: the flat pattern of the sheet metal step with this id instead, 0 = the part
     float   turn = 0;        // turned on the sheet, degrees counterclockwise (not details)
     int     style = -1;      // dwg::Style, -1 = like the sheet
     bool    flip = false;    // section: look the other way
@@ -589,20 +660,59 @@ struct DrawingSheet {
 };
 
 // RENDER workspace: materials and the scene around the part. Saved in the design.
+struct RenderTweak {            // a material changed by hand
+    Color colour{0, 0, 0, 0};   // alpha 0 = its own (or the body's)
+    float rough = -1;           // below 0 = its own
+    float scale = 1;            // size of its pattern, times
+    bool  used() const { return colour.a || rough >= 0 || scale != 1; }
+    bool  operator==(const RenderTweak& o) const { return colour.r == o.colour.r && colour.g == o.colour.g && colour.b == o.colour.b && colour.a == o.colour.a && rough == o.rough && scale == o.scale; }
+};
+struct RenderFace {             // a face with a material of its own
+    EdgeRef     face;           // a: a point on it, n1: the way it looks there, and its name (FaceRefs.h)
+    int         body = 0;
+    int         material = 0;   // rnd::kMaterials index
+    RenderTweak tweak;
+};
+struct RenderDecal {            // a picture on a face
+    std::string         name;   // of the file it came from
+    Shared<std::string> data;   // the file, base64
+    std::string         ext;    // ".png"
+    EdgeRef     face;
+    int         body = 0;
+    Vector2     move{0, 0};     // mm from the middle of the face, right and up
+    float       width = 30;     // mm
+    float       turn = 0;       // degrees
+    float       opacity = 100;  // %
+    bool        mirrored = false;
+};
 struct RenderScene {
     int   env = 0;              // rnd::kEnvNames
     bool  floor = true;         // a floor under the part that catches its shadow
     int   reflect = 1;          // floor reflection: 0 off, 1 soft, 2 mirror
-    bool  plainBack = false;    // plain backdrop instead of the blurred environment
+    int   back = 0;             // rnd::Back: what is behind the part
+    Color backColour{236, 238, 240, 255};
     float lightTurn = 80;       // degrees round the part
     float lightHeight = 50;     // degrees above the floor
     float softness = 0.45f;     // 0 hard shadows .. 1 very soft
     float brightness = 1.0f;    // exposure
+    float contrast = 0, warmth = 0, saturation = 1;
+    float edge = 0.2f;          // sharp corners look rounded by this radius, mm
+    float lens = 29;            // focal length, mm on full frame. 29 = like the DESIGN workspace
+    float blur = 0;             // 0..100: how much is out of focus
+    bool  focusSet = false;
+    Vector3 focus{0, 0, 0};     // the point that is sharp (otherwise what the camera turns round)
     int   size = 2;             // rnd::kSizeNames
+    int   ownW = 1920, ownH = 1080;
     int   quality = 1;          // rnd::kQualityNames
-    std::map<int, int> materials;  // body -> rnd::kMaterials index (missing = glossy plastic)
-    bool used() const { return env || !floor || reflect != 1 || plainBack || lightTurn != 80 || lightHeight != 50 ||
-                               softness != 0.45f || brightness != 1.0f || size != 2 || quality != 1 || !materials.empty(); }
+    std::string         ownName;  // the user's own surroundings: the name of the .hdr file ...
+    Shared<std::string> ownData;  // ... and a small copy of it (base64)
+    std::map<int, int>         materials;  // body -> rnd::kMaterials index (missing = glossy plastic)
+    std::map<int, RenderTweak> tweaks;     // by body
+    std::vector<RenderFace>    faces;
+    std::vector<RenderDecal>   decals;
+    bool used() const { return env || !floor || reflect != 1 || back || lightTurn != 80 || lightHeight != 50 ||
+                               softness != 0.45f || brightness != 1.0f || contrast != 0 || warmth != 0 || saturation != 1 || edge != 0.2f || lens != 29 || blur != 0 ||
+                               size != 2 || quality != 1 || !ownData.empty() || !materials.empty() || !tweaks.empty() || !faces.empty() || !decals.empty(); }
 };
 
 // Stress study (SIMULATE > Stress): what is held and what pushes. Saved in the design; the answer is
@@ -670,11 +780,45 @@ struct Component {
     std::vector<int> bodies;
     bool             fixed = false;     // locked in place: it can't be dragged, and in a joint the other part moves
     bool             inserted = false;  // from a file: goes away with its Import feature
+    // From where in the timeline it holds: after the step `after` (0 = all of it), when the joints had the values in `then`.
+    // What was put in place before that stays where it was put.
+    int                                after = 0;
+    std::vector<std::pair<int, float>> then;
+    int                                parent = -1;  // the component it lies in: they move as one, and it still has its own name and place in the browser
 };
+
+// Parts that keep their places to each other, without joints between them. What moves one moves them all. Joints between
+// parts of the group only say where they were put.
+struct RigidGroup {
+    int              id = 0;
+    std::string      name;
+    std::vector<int> bodies;
+    bool             off = false;  // switched off: kept, but it holds nothing
+    // From where in the timeline it holds: after the step `after` (0 = all of it), when the joints had the values in `then`.
+    // What was put in place before that stays where it was put.
+    int                                after = 0;
+    std::vector<std::pair<int, float>> then;
+};
+
+// Steps next to each other in the timeline that are folded up into one
+struct StepGroup {
+    int              id = 0;
+    std::string      name;
+    std::vector<int> steps;  // their ids
+    bool             folded = false;
+    bool             has(int step) const { return std::find(steps.begin(), steps.end(), step) != steps.end(); }
+};
+
+// A way to look at the part that was given a name
+struct SavedView { std::string name; Vector3 target{0, 0, 0}; float yaw = 0, pitch = 0, distance = 100; };
 
 struct Document {
     std::vector<Feature> features;
     std::vector<Component> components;
+    std::vector<SavedView> views;
+    std::vector<StepGroup> groups;     // in the timeline (kept tidy by tidyGroups)
+    std::vector<RigidGroup> rigidGroups;
+    std::vector<int>     loopHold;   // joint values (dofKey) that stay when a loop is closed again: what was typed or dragged just now (not saved)
     std::vector<std::pair<int, int>> okTouch;  // bodies that may overlap: no collision warning
     std::vector<Param>   params;
     std::vector<Variant> variants;   // the design table (Parameters panel)
@@ -708,9 +852,16 @@ struct Document {
 
     const Component* componentOf(int body) const;       // nullptr when it is a loose body
     Component*       component(int id);
+    // at: as it is while step number `at` of the timeline is built (default: at the end)
+    int              heldFrom(int after) const;         // the first step at which a component or group with this `after` holds
     const Component* component(int id) const { return const_cast<Document*>(this)->component(id); }
-    std::vector<int> together(int body) const;          // the bodies of its component, or just the body
-    bool             sameUnit(int a, int b) const;      // one body, or two of the same component
+    std::vector<int> inside(const Component& c) const;  // its bodies, and those of the components in it
+    const Component* outermost(int body) const;         // the component it moves with, which may hold the one it is in
+    std::vector<int> mates(int body, int at = 1 << 30) const;     // the bodies of its (outermost) component, or just the body
+    std::vector<int> together(int body, int at = 1 << 30) const;  // everything that always moves with it: its component and rigid groups
+    bool             sameComponent(int a, int b) const; // one body, or two of the same component
+    bool             sameUnit(int a, int b, int at = 1 << 30) const;  // ... or held together by a rigid group
+    RigidGroup*      group(int id);
     int              maxBody(int exceptId = -1) const;  // the highest body number any feature uses
 
     int            indexOf(int id) const;
@@ -745,6 +896,8 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
 // An open line thickened into a wall `thickness` wide (centred on the line). False for anything else.
 bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes);
 bool isOpenCurve(const Feature& sketch, int shapeId);
+// An open line and all the others that touch it, by an end or from the side: what a wall along it goes on into. The line itself is first.
+std::vector<int> linesJoined(const Feature& sketch, int shapeId);
 // The area a feature uses: its closed shape, or the wall around an open line (f.thin)
 bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std::vector<Polygon2>& holes);
 std::string toBase64(const std::string& bytes);
@@ -773,6 +926,13 @@ void deleteStep(Document& doc, int id);
 bool builtFrom(const Feature& late, const Feature& early);
 // Put a step at another place in the timeline, with its own sketch. "" when done, otherwise why it can't go there.
 std::string moveStep(Document& doc, int id, int to);
+// The same for several at once: they go in before step number `gap` (the number of steps = last), in the order they have.
+// A step that lands between two of a group is part of it, one that is taken out of it isn't.
+std::string moveSteps(Document& doc, const std::vector<int>& ids, int gap);
+// Steps that are gone leave their group, and what was put in between joins it. A group is always one row of steps.
+void        tidyGroups(Document& doc);
+int         groupOf(const Document& doc, int step);  // place in Document::groups, -1 = none
+int         makeGroup(Document& doc, const std::vector<int>& ids);  // with everything between them. Returns its place
 constexpr int kScrewCount = 11;
 extern const char* const kScrewNames[kScrewCount];
 void applyHolePreset(Feature& f, int screw, int kind);
@@ -788,15 +948,12 @@ float&      holeOff(Feature& f, int k, int edge);         // how far hole k is f
 std::string holeOffKey(const Feature& f, int k, int edge);  // ... and the name of its formula
 void        removeHole(Document& doc, Feature& f, int k);   // one of several; its circle goes too when it was made for the hole
 
-// Parameters and formulas: evaluate params, then put every formula's result into its number.
-// Returns the first problem found (empty if all fine).
-std::string applyParameters(Document& doc);
+// (Parameters and formulas are in Parameters.h.)
 // Variants: the current parameter values as a new variant; switch to one (sets the parameters, run
 // applyParameters after); which variant the parameters match right now (-1 = none).
 Variant captureVariant(const Document& doc, const std::string& name);
 void    useVariant(Document& doc, int index);
 int     currentVariant(const Document& doc);
-bool        evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error);
 // Find which formula slot a number field edits (owner's formula map + key), by the number's address.
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);
 // Numbers measured along world Z are shown as user Y, with the sign turned over (see toUser). Is this one of them?

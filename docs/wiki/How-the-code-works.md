@@ -36,12 +36,14 @@ This gives a lot for free. Undo is a copy of an older list. Saving is writing th
 | --- | --- | --- |
 | Sketch constraints (`SketchRule` in the code) | `SketchSolver` | `AppRules` |
 | Snapping | `SketchSnap` | `AppSketch` |
+| Clicking faces and edges, then the tool | `FaceRefs` | `AppPicks` |
+| Shell | `Shell` | `AppDraw` |
 | Edges of the part in a sketch | `PartEdges` | `AppSketch` |
 | Motion | `Motion` | `AppAssembly`, `AppDraw` |
 | Stress | `Stress`, `StressStudy` | `AppStress` |
 | Sheet metal | `SheetMetal` | `AppSheet` |
 | Drawings | `Drawing` | `AppDrawing` |
-| Render | `Render` | `AppRender` |
+| Render | `Render`, `RenderTrace` (the ray tracer), `RenderPatterns` | `AppRender`, `AppRenderPanel` |
 | Construction | `Construct` | `AppConstruct` |
 | STEP | `StepRead`, `StepWrite` | `AppStep` |
 | Library | `Library`, `Note` | `AppHome`, `AppNotes` |
@@ -71,7 +73,7 @@ The part is filled with small cubes. Each cube is stiff like the material, and e
 
 ### Round surfaces in STEP
 
-The program works with triangles, but a STEP file should say *cylinder*. `StepWrite` finds the round surfaces behind the triangles and writes those.
+The program works with triangles, but a STEP file should say *cylinder*. `StepWrite` finds the round surfaces behind the triangles and writes those. Lofts, sweeps, springs and threads write down their own smooth surfaces while they are made (`Skin`).
 
 ## Good to know before you change something
 

@@ -113,7 +113,7 @@ void App::monkeyStep() {
         monkeyKey(key);
         did = "key " + std::to_string(key);
     } else if (what >= 96) {  // these have a small button and a list: random clicks rarely get that far
-        int tool = 310 + dice(kConKinds);
+        int tool = dice(3) ? 40 + dice(320) : 310 + dice(kConKinds);  // (a number no tool has does nothing)
         m_monkeyTodo.push_back([this, tool] { m_menuPick = tool; });
         did = "tool " + std::to_string(tool);
     } else {
@@ -128,6 +128,24 @@ void App::monkeyStep() {
         std::fprintf(stderr, "  now: %zu tabs, %zu features, %zu bodies, %d rebuilds, %zu undo steps, mode %d%s%s%s\n", m_tabs.size(), m_doc.features.size(), m_build.bodyIds.size(), m_buildCount,
                      m_undo.size(), (int)m_mode, m_home ? ", home" : "", m_drawingWs ? ", drawing" : "", m_renderWs ? ", render" : "");
     if (m_monkeyDone % 20) return;
+    // a few steps back and forward again end up where they started
+    if (m_mode == Mode::Model && !m_drawingWs && !m_renderWs && !m_home && !m_undo.empty()) {
+        const std::string was = ::saveDocument(m_doc);
+        const std::vector<BodyStats> before = bodyStats(m_build);
+        const std::vector<std::string> errors = m_build.errors;
+        const int n = std::min((int)m_undo.size(), 1 + dice(4)), marker = m_rollback;
+        for (int k = 0; k < n; k++) undo();
+        for (int k = 0; k < n; k++) redo();
+        const std::vector<BodyStats> after = bodyStats(m_build);
+        bool same = before.size() == after.size() && errors == m_build.errors;
+        for (size_t k = 0; same && k < after.size(); k++) same = std::fabs(before[k].volume - after[k].volume) <= 1e-3 * std::max(1.0, std::fabs(before[k].volume));
+        const std::string now = ::saveDocument(m_doc);
+        size_t at = 0;
+        while (at < was.size() && at < now.size() && was[at] == now[at]) at++;
+        const size_t from = at > 120 ? at - 120 : 0;
+        if (!same && m_rollback == marker)  // (the last decimals of a pick may differ)
+            monkeyProblem(std::to_string(n) + " undo and redo change the part: ..." + was.substr(from, 200) + "\n  became ..." + now.substr(from, 200));
+    }
     // the design, saved and opened again, is the same design
     std::string text = ::saveDocument(m_doc), error;
     Document back;

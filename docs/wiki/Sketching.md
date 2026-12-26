@@ -58,7 +58,7 @@ If a coloured plane is in front of the face you want, turn the view first, or pr
 
 While you draw, the mouse holds on to ends, middles, centres, quarter points, crossings, and anywhere along a line or circle. Dashed lines show when you are level with another point. A small yellow mark shows which [constraint](Dimensions-and-constraints.md) the line will get.
 
-Hold `Ctrl` to draw freely.
+Hold `Ctrl` or `Alt` to draw freely.
 
 ### Drawing on the part
 

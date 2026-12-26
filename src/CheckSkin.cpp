@@ -91,6 +91,14 @@ int checkSkin() {
         {"loft square to square", 12, [&](Maker& m) { loft(m, {square, makeRect(1, {-5, -5}, 10, 10, 0)}, 30); }},
         {"loft soft, 3 shapes", 20, [&](Maker& m) { loft(m, {soft, makeCircle(1, {4, 0}, 12), makeRect(1, {-9, -6}, 18, 12, 2)}, 20); }},
         {"loft star to round", 60, [&](Maker& m) { Shape s = sided(5, 30); s.starInner = 50; loft(m, {s, round}, 25); }},
+        {"loft with a rail", 6, [&](Maker& m) {
+            const int rail = m.sketch({line({{10, 0}, {10, 30}}, {-0.4f})}, frontPlane());
+            loft(m, {round, round}, 30).loftRails = {{rail, 1}};
+        }},
+        {"loft with two rails", 20, [&](Maker& m) {
+            const int a = m.sketch({line({{10, 0}, {10, 30}}, {-0.3f})}, frontPlane()), b = m.sketch({line({{-10, 0}, {-10, 30}}, {0.2f})}, frontPlane());
+            loft(m, {soft, soft}, 30).loftRails = {{a, 1}, {b, 1}};
+        }},
         {"loft with a hole", 20, [&](Maker& m) { loft(m, {round, square, round}, 20); cut(m, makeCircle(1, {3, 1}, 6)); }},
         {"loft cut in half", 20, [&](Maker& m) { loft(m, {round, makeCircle(1, {6, 0}, 14), round}, 20); cut(m, makeRect(1, {0.3f, -50}, 50, 100, 0)); }},
         {"sweep twisted", 6, [&](Maker& m) { sweep(m, square, line({{0, 0}, {0, 50}})).twist = 120; }},
@@ -115,6 +123,13 @@ int checkSkin() {
             extrude(m, makeRect(1, {-10, -10}, 20, 20, 0), 12);
             Feature& t = m.step(FeatureType::Hole, m.sketch({makeCircle(1, {1, 2}, 8)}, topPlane(), 12));
             t.distance = 10; t.pitch = 1.25f; t.holeType = 0; t.holeKind = kHoleThread; t.clearance = 0.2f;
+        }},
+        {"thread on a round face", 160, [&](Maker& m) {
+            extrude(m, makeRect(1, {-12, -12}, 24, 24, 0), 14);
+            Feature& hole = m.step(FeatureType::Extrude, m.sketch({makeCircle(1, {1, 2}, 8.5f)}, topPlane(), 14));
+            hole.distance = -14.5f; hole.cut = true;
+            const int s = hole.sketchId;
+            Feature& t = m.step(FeatureType::Thread, s); t.pitch = 1.5f; t.threadInside = t.threadOnFace = t.threadFull = t.cut = true; t.distance = 5;
         }},
         {"grip, crossing", 1500, [&](Maker& m) { extrude(m, makeCircle(1, {0, 0}, 36), 12).knurl = 0.8f; }},
         {"grip, straight", 400, [&](Maker& m) { Feature& f = extrude(m, makeCircle(1, {0, 0}, 36), 12); f.knurl = 0.8f; f.knurlStraight = true; }},
