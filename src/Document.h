@@ -329,6 +329,7 @@ struct Feature {
     float   pitch = 1.25f;
     bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
     float   clearance = 0.2f;      // extra room in nut threads so printed parts fit
+    bool    threadPlain = false;   // for drawings: this step and a threaded hole make only a smooth wall (never in a saved design)
     bool    threadRight = true;    // false in files from before v1.25: a thread going into a face then winds left
     // Coil: a spring around a sketch circle (pitch in `pitch`, direction from holeFlip)
     float   coilTurns = 5;
@@ -454,10 +455,15 @@ struct DrawingDim {
     // Sheet mm from point a to the dimension line. Diameter and radius: leader angle, degrees. Angle: radius of the arc.
     float offset = 10;
     std::string prefix, suffix;  // around the number, e.g. "2x " or " H7"
-    // Tolerance: 0 none, 1 plus/minus (tolUp), 2 deviations (tolUp over tolLo, signed), 3 limits (biggest over smallest size)
+    // Tolerance: 0 none, 1 plus/minus (tolUp), 2 deviations (tolUp over tolLo, signed), 3 limits (biggest over smallest size),
+    // 4 a fit (ISO 286): the class, 5 the class with its deviations, 6 ... with its limits
     int   tol = 0;
     float tolUp = 0.1f, tolLo = -0.1f;
+    std::string fit;         // "H7", "g6" or "H7/g6"
     std::string note;        // small text under the dimension line
+    int   hole = -1;         // a diameter of a hole says all about it: depth, thread, counterbore. 0 no, 1 yes, -1 automatic ones: DrawingSheet::holeNotes, others: no
+    std::string holeSize, holeMore;  // ... that text: "M8", and what comes after it ("\n" = a new line). Filled in by dwg::makeScene, not saved
+    float holeDia = 0;
     // In DrawingSheet::autoEdits: which automatic dimension this changes, and whether it is dragged or taken away
     std::string key;
     bool  moved = false, hide = false;
@@ -574,6 +580,9 @@ struct DrawingSheet {
     bool  autoBalloons = false; // a numbered balloon on every item
     bool  exploded = false;     // isometric view with the bodies pulled apart
     Vector2 partsMove{0, 0};    // sheet mm the parts list was dragged
+    bool  holeNotes = true;     // automatic hole diameters say all about the hole. (Off in sheets from before this was there, as are the next two)
+    bool  axes = true;          // centre lines along holes and round parts seen from the side
+    int   threads = 0;          // 0 the way drawings show them, with thin lines; 1 every turn
     int   generalTol = 0;       // 0 none, 1..4 = ISO 2768 f, m, c, v (title block)
     std::map<int, std::string> partMaterials;  // body -> material typed in the parts list
     bool  made = false;       // asked for from the project page: listed there even with nothing changed on it
@@ -582,7 +591,7 @@ struct DrawingSheet {
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y ||
                                !autoEdits.empty() || !views.empty() || !balloons.empty() || !notes.empty() || partsList || autoBalloons ||
-                               exploded || generalTol || !partMaterials.empty(); }
+                               exploded || !holeNotes || !axes || threads || generalTol || !partMaterials.empty(); }
 };
 
 // RENDER workspace: materials and the scene around the part. Saved in the design.

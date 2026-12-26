@@ -1319,6 +1319,11 @@ private:
 
     // DRAWING workspace (AppDrawing.cpp): a paper sheet with views of the part, dimensions, title block
     bool            m_drawingWs = false;
+    // The part the way a sheet shows it: with smooth threads, or as it is
+    const BuildResult& dwgBuild(const DrawingSheet& sheet);
+    BuildResult     m_dwgPlain;             // with smooth threads, of build m_dwgPlainAt
+    int             m_dwgPlainAt = -1;
+    std::shared_ptr<BuildMemory> m_dwgMemory;
     dwg::Model      m_dwgModel;             // the views and what is in them
     int             m_dwgBuild = -1;        // m_buildCount the views were checked at
     double          m_dwgSum = 0;           // ...and a checksum of the triangles they came from

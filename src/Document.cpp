@@ -1584,6 +1584,7 @@ int Document::addSheet() {
     n.paper = o.paper; n.portrait = o.portrait; n.zones = o.zones; n.projection = o.projection; n.generalTol = o.generalTol;
     n.title = o.title; n.partNo = o.partNo; n.material = o.material; n.drawnBy = o.drawnBy; n.date = o.date;
     n.hidden = o.hidden; n.centreLines = o.centreLines; n.units = o.units; n.decimals = o.decimals;
+    n.holeNotes = o.holeNotes; n.axes = o.axes; n.threads = o.threads;
     n.made = true;
     n.iso = n.autoDims = false;  // blank: the views are put on it by hand
     n.off[0] = n.off[1] = n.off[2] = true;
@@ -1612,6 +1613,8 @@ static json sheetToJson(const DrawingSheet& dw) {
                   {"prefix", d.prefix}, {"suffix", d.suffix}};
         if (d.c.x != 0 || d.c.y != 0) j["c"] = vec2(d.c);
         if (d.tol) { j["tol"] = d.tol; j["tolUp"] = d.tolUp; j["tolLo"] = d.tolLo; }
+        if (!d.fit.empty()) j["fit"] = d.fit;
+        if (d.hole >= 0) j["hole"] = d.hole;
         if (!d.note.empty()) j["note"] = d.note;
         if (!d.key.empty()) j["key"] = d.key;
         if (d.moved) j["moved"] = true;
@@ -1650,6 +1653,9 @@ static json sheetToJson(const DrawingSheet& dw) {
     if (dw.partsList) { jd["partsList"] = true; jd["partsMove"] = vec2(dw.partsMove); }
     if (dw.autoBalloons) jd["autoBalloons"] = true;
     if (dw.exploded) jd["exploded"] = true;
+    jd["holeNotes"] = dw.holeNotes;
+    jd["axes"] = dw.axes;
+    jd["threads"] = dw.threads;
     if (dw.generalTol) jd["generalTol"] = dw.generalTol;
     for (const auto& [b, m] : dw.partMaterials) jd["partMaterials"][std::to_string(b)] = m;
     if (dw.made) jd["made"] = true;
@@ -1687,6 +1693,7 @@ std::string saveDocument(const Document& doc) {
         jf["hidden"] = f.hidden;
         if (f.suppressed) jf["suppressed"] = true;
         if (f.runToEnd) jf["runToEnd"] = true;
+        if (f.threadPlain) jf["threadPlain"] = true;  // (only in what builds are compared by)
         if (!f.exprs.empty()) jf["exprs"] = f.exprs;
         if (f.type == FeatureType::Sketch) {
             jf["type"]  = "sketch";
@@ -2021,10 +2028,12 @@ static DrawingSheet sheetFromJson(const json& jd) {
             dd.offset = j.value("offset", 10.0f);
             dd.prefix = j.value("prefix", "");
             dd.suffix = j.value("suffix", "");
-            dd.tol = j.value("tol", 0);
+            dd.tol = std::clamp(j.value("tol", 0), 0, 6);
             dd.tolUp = j.value("tolUp", 0.1f);
             dd.tolLo = j.value("tolLo", -0.1f);
             dd.note = j.value("note", "");
+            dd.fit = j.value("fit", "");
+            dd.hole = std::clamp(j.value("hole", -1), -1, 1);
             dd.key = j.value("key", "");
             dd.moved = j.value("moved", false);
             dd.hide = j.value("hide", false);
@@ -2087,6 +2096,9 @@ static DrawingSheet sheetFromJson(const json& jd) {
     if (jd.contains("partsMove")) dw.partsMove = toVec2(jd.at("partsMove"));
     dw.autoBalloons = jd.value("autoBalloons", false);
     dw.exploded = jd.value("exploded", false);
+    dw.holeNotes = jd.value("holeNotes", false);
+    dw.axes = jd.value("axes", false);
+    dw.threads = std::clamp(jd.value("threads", 1), 0, 1);
     dw.generalTol = jd.value("generalTol", 0);
     if (jd.contains("partMaterials"))
         for (const auto& [k, m] : jd.at("partMaterials").items()) dw.partMaterials[std::stoi(k)] = m.get<std::string>();

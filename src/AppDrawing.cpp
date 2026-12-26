@@ -135,18 +135,30 @@ void App::enterDrawing(bool on) {
     }
 }
 
+const BuildResult& App::dwgBuild(const DrawingSheet& sheet) {
+    if (sheet.threads || !hasThreads(m_doc)) return m_build;
+    if (m_dwgPlainAt == m_buildCount) return m_dwgPlain;
+    m_dwgPlainAt = m_buildCount;
+    if (!m_dwgMemory) m_dwgMemory = makeBuildMemory();
+    Document now = m_doc;  // up to the marker in the timeline, like m_build
+    if (m_builtUpTo >= 0) for (size_t i = m_builtUpTo; i < now.features.size(); i++) now.features[i].suppressed = true;
+    m_dwgPlain = buildPlainThreads(now, m_build, m_dwgMemory.get());
+    return m_dwgPlain;
+}
+
 void App::updateDrawingViews() {
+    DrawingSheet& sh = m_doc.drawing;
+    const BuildResult& b = dwgBuild(sh);
     // Only the bodies that are shown. Worked out again only when the part really changed.
-    double sum = (double)m_build.tris.size() + 1e3 * m_hiddenBodies.size();
-    for (int b : m_hiddenBodies) sum += b * 7.3;
-    for (const Triangle3& t : m_build.tris) sum += t.a.x * 1.1 + t.a.y * 1.3 + t.a.z * 1.7 + t.b.x * 0.7 + t.c.y * 0.3 + t.c.z * 0.9;
-    for (size_t i = 0; i < m_build.bodyIds.size() && i < m_build.bodyTris.size(); i++) sum += m_build.bodyIds[i] * 3.1 * (i + 1) + m_build.bodyTris[i].second * 0.17;
+    double sum = (double)b.tris.size() + 1e3 * m_hiddenBodies.size();
+    for (int h : m_hiddenBodies) sum += h * 7.3;
+    for (const Triangle3& t : b.tris) sum += t.a.x * 1.1 + t.a.y * 1.3 + t.a.z * 1.7 + t.b.x * 0.7 + t.c.y * 0.3 + t.c.z * 0.9;
+    for (size_t i = 0; i < b.bodyIds.size() && i < b.bodyTris.size(); i++) sum += b.bodyIds[i] * 3.1 * (i + 1) + b.bodyTris[i].second * 0.17;
     if (m_dwgBuild != m_buildCount) dwgForgetThumbs();
     m_dwgBuild = m_buildCount;
-    DrawingSheet& sh = m_doc.drawing;
     const bool standard = sum != m_dwgSum || !m_dwgHave || m_dwgExploded != sh.exploded;
     if (standard || m_dwgSheet != m_doc.sheetAt || m_dwgProjection != sh.projection || dwgExtrasChanged(m_dwgExtra, sh.views))
-        dwg::refresh(m_dwgModel, m_build, m_hiddenBodies, sh, standard);
+        dwg::refresh(m_dwgModel, b, m_hiddenBodies, sh, standard);
     m_dwgExtra = sh.views;
     m_dwgSum = sum;
     m_dwgExploded = sh.exploded;
@@ -176,7 +188,7 @@ void App::exportDrawing(DwgFile kind, const std::string& given) {
         std::vector<dwg::Scene> pages;
         for (int i = 0; i < m_doc.sheetCount(); i++) {
             if (i == m_doc.sheetAt) { pages.push_back(open); continue; }
-            keep.push_back(dwg::workOut(m_doc, i, m_build, m_hiddenBodies, title, m_doc.sheet(i).exploded == m_dwgExploded ? &m_dwgModel : nullptr));
+            keep.push_back(dwg::workOut(m_doc, i, dwgBuild(m_doc.sheet(i)), m_hiddenBodies, title, m_doc.sheet(i).exploded == m_dwgExploded && m_doc.sheet(i).threads == m_doc.drawing.threads ? &m_dwgModel : nullptr));
             pages.push_back(keep.back()->scene);
         }
         err = dwg::writePdf(path, pages);
@@ -1526,7 +1538,7 @@ void App::dwgUpdateThumbs() {
     if (i < 0) return;
     Image img{};
     if (i == m_doc.sheetAt) img = sheetPicture(dwg::makeScene(m_doc, m_dwgModel, drawingFileTitle()), 260);
-    else img = sheetPicture(dwg::workOut(m_doc, i, m_build, m_hiddenBodies, drawingFileTitle(), m_doc.sheet(i).exploded == m_dwgExploded ? &m_dwgModel : nullptr)->scene, 260);
+    else img = sheetPicture(dwg::workOut(m_doc, i, dwgBuild(m_doc.sheet(i)), m_hiddenBodies, drawingFileTitle(), m_doc.sheet(i).exploded == m_dwgExploded && m_doc.sheet(i).threads == m_doc.drawing.threads ? &m_dwgModel : nullptr)->scene, 260);
     if (!img.data) return;
     if (m_dwgThumbs[i].id) UnloadTexture(m_dwgThumbs[i]);
     m_dwgThumbs[i] = LoadTextureFromImage(img);
@@ -2274,5 +2286,6 @@ Image App::sheetPicture(const dwg::Scene& sc, int w) {
 
 // The open sheet of a design as a picture, for the documentation pages.
 Image App::renderDrawing(const Document& doc, const BuildResult& b, const std::string& title, int w) {
-    return sheetPicture(dwg::workOut(doc, doc.sheetAt, b, {}, title)->scene, w);
+    if (doc.drawing.threads || !hasThreads(doc)) return sheetPicture(dwg::workOut(doc, doc.sheetAt, b, {}, title)->scene, w);
+    return sheetPicture(dwg::workOut(doc, doc.sheetAt, buildPlainThreads(doc, b), {}, title)->scene, w);
 }

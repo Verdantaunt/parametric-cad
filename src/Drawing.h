@@ -5,6 +5,7 @@
 // Sheet coordinates are millimetres on the paper, x to the right and y DOWN from the top-left corner.
 // View coordinates are millimetres on the part, seen along the view direction: x to the right, y UP.
 
+#include "Bores.h"
 #include "Document.h"
 #include "Geometry.h"
 #include "Modeler.h"
@@ -42,6 +43,7 @@ Axes projectedAxes(const Axes& parent, Vector2 side, bool firstAngle);
 struct Mesh {
     std::vector<Triangle3> tris;
     std::vector<int>       body;
+    std::vector<Bore>      bores;   // holes and shafts in it (sections: in the part before it was cut)
 };
 
 struct Circle {
@@ -76,6 +78,9 @@ struct ViewGeom {
     std::vector<Arc>    arcs;                          // round pieces of the lines you see (fillets)
     std::vector<std::pair<Vector2, Vector2>> straight; // and the straight ones: edges the tools can pick
     Vector2 lo{0, 0}, hi{0, 0};   // bounding box of everything (view mm)
+    std::vector<std::vector<Vector2>> thin;            // threads: the thin lines
+    struct Axis { Vector2 a{0, 0}, b{0, 0}; bool seen = true; };
+    std::vector<Axis>   axisLines;                     // the middles of holes and shafts seen from the side; seen = not of a hidden hole
     bool empty = true;
     std::vector<Vector2> points;  // line ends: where the dimension tool snaps
     Axes axes;
@@ -219,6 +224,18 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
 
 // Overall sizes and hole diameters for the three flat views, with the changes in sheet.autoEdits.
 std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vector<ViewGeom>& g);
+
+// The hole that a circle in a view is part of (index in g.mesh->bores), -1 = none. A counterbore belongs to its hole.
+int boreAt(const ViewGeom& g, Vector2 c, float r);
+// Fill in what a diameter says about its hole. false = there is no hole there (any more).
+bool describeHole(DrawingDim& d, const ViewGeom& g, const Units& u);
+// How often the same hole is in this view
+int sameHoles(const ViewGeom& g, int bore);
+// Texts can have the signs for depth, counterbore and countersink in them. No font has those, so they are drawn as lines.
+#define SIGN_DEPTH "\xE2\x86\xA7"
+#define SIGN_BORE  "\xE2\x8C\xB4"
+#define SIGN_SINK  "\xE2\x8C\xB5"
+std::string plainSigns(const std::string& s);  // the same in words, for places that only have letters
 
 // The value a dimension shows, as text (prefix, number, suffix, tolerance).
 std::string dimText(const DrawingDim& d, const Units& u = {});

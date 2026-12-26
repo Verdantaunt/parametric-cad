@@ -1,6 +1,7 @@
 #pragma once
 // Rebuilds the solid part from the document's features, in order.
 
+#include "Bores.h"
 #include "Construct.h"
 #include "Document.h"
 #include <array>
@@ -54,6 +55,7 @@ struct BuildResult {
     std::shared_ptr<const BodySolids>          solids;
     std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
     mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
+    std::map<int, ThreadInfo>                  threads;   // what drawings say about a step: its thread, or the insert its holes are for
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
 };
@@ -64,6 +66,9 @@ struct BuildMemory;
 std::shared_ptr<BuildMemory> makeBuildMemory();
 std::shared_ptr<BuildMemory> copyBuildMemory(const BuildMemory& m);
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
+bool hasThreads(const Document& doc);
+// The same with every thread as a smooth wall: a drawing shows threads with thin lines, not with their turns.
+BuildResult buildPlainThreads(const Document& doc, const BuildResult& real, BuildMemory* memory = nullptr);
 
 // Square millimetres of the areas a feature uses. What two areas share counts once.
 float featureArea(const Feature& f, const Feature& sketch);
