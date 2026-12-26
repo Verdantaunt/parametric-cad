@@ -703,6 +703,22 @@ const char* App::stepTypeName(const Feature& f) const {
 
 // Why the open dialog can't be finished yet ("" = it can): OK is grey and says so.
 const char* App::cantFinish() const {
+    if (const char* why = unfinished(); why[0]) return why;
+    // A step that isn't built does nothing, so it isn't finished either. One that was already broken when it was opened
+    // can still be closed: what is wrong may be somewhere else.
+    if (m_mode != Mode::EditFeature || m_openedBroken) return "";
+    return stepError(m_featureId).c_str();
+}
+
+// What the last build says is wrong with a step it couldn't make ("" = it is there, maybe with a warning).
+const std::string& App::stepError(int id) const {
+    static const std::string none;
+    const int at = m_doc.indexOf(id);
+    return at >= 0 && at < (int)m_build.errors.size() && !m_build.warning(at, id) ? m_build.errors[at] : none;
+}
+
+// Is there something left to fill in?
+const char* App::unfinished() const {
     const Feature* f = m_mode == Mode::EditFeature ? m_doc.find(m_featureId) : nullptr;
     if (!f) return "";
     if (!m_fieldBad.empty()) return m_fieldBad.c_str();
@@ -727,11 +743,7 @@ const char* App::cantFinish() const {
         return std::fabs(f->distance) > 1e-4f ? "" : "The distance can't be 0.";
     case FeatureType::Joint: return f->edges.size() >= 2 ? "" : "Click a flat face on each of the two parts first.";
     case FeatureType::BodyShell: return f->wall > 1e-4f ? "" : "The wall must be more than 0.";
-    case FeatureType::Construct: {
-        if (!conFilled(*f)) return "Click what it is made from first.";
-        int at = m_doc.indexOf(f->id);
-        return at < (int)m_build.errors.size() ? m_build.errors[at].c_str() : "";
-    }
+    case FeatureType::Construct: return conFilled(*f) ? "" : "Click what it is made from first.";
     default: return "";
     }
 }

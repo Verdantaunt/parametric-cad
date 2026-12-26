@@ -577,6 +577,9 @@ private:
     bool panelToggle(const char* label, const char* a, const char* b, int& value);
     bool panelButton(const char* label, const char* why = "");  // why: the reason it is grey
     const char* cantFinish() const;
+    const char* unfinished() const;
+    const std::string& stepError(int id) const;
+    bool m_openedBroken = false;  // the step in the open dialog had an error before anything was changed
     // A row with the choice in a drop-down list. Returns the new choice.
     int  panelDrop(const char* label, const std::vector<std::string>& options, int value);
     std::string m_dropKey;              // the row whose list is open (menu 98, picks 8000 and up)

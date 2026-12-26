@@ -71,10 +71,55 @@ void checkEdgeComesBack() {
     expect("edge-comes-back", m, was, 1e-6);
 }
 
+// Pressing a face with roundings beside it gives the same part as making it that size from the start.
+void checkRoundingsFollow() {
+    enum { Rim, Everywhere, Pocket, Sides };
+    const auto made = [](int kind, float high, float wide) {
+        Maker m;
+        if (kind == Pocket) {
+            m.box(60, 50, 30);
+            m.extrude(m.sketch(30, {{0, 0, 40, 30}}), -high, true);
+            m.fillet(3, [=](Vector3 p) { return is(p.y, 30 - high) && std::fabs(p.x) < 21; });
+            return m;
+        }
+        m.extrude(m.sketch(0, {{wide / 2 - 20, 0, wide, 30}}), high);
+        if (kind == Sides) {
+            std::vector<EdgeRef>& edges = m.at(m.fillet(4, [=](Vector3 p) { return (is(p.x, -20) || is(p.x, wide - 20)) && is(std::fabs(p.z), 15); })).edges;
+            edges.erase(std::remove_if(edges.begin(), edges.end(), [](const EdgeRef& e) { return is(e.a.y, e.b.y); }), edges.end());  // only the upright ones
+        }
+        if (kind == Everywhere) m.fillet(3, [](Vector3) { return true; });
+        else m.fillet(3, [=](Vector3 p) { return is(p.y, high); });
+        return m;
+    };
+    struct Try { const char* name; int kind; float high, to; };
+    for (const Try t : {Try{"rim-pulled", Rim, 20, 27}, Try{"rim-pushed", Rim, 20, 9}, Try{"round-pulled", Everywhere, 20, 26}, Try{"round-pushed", Everywhere, 20, 12},
+                        Try{"pocket-deeper", Pocket, 12, 18}, Try{"pocket-shallower", Pocket, 12, 7}, Try{"round-corners", Sides, 20, 24}, Try{"round-corners-in", Sides, 20, 15}}) {
+        Maker m = made(t.kind, t.high, 40), fresh = made(t.kind, t.to, 40);
+        const float top = t.kind == Pocket ? 30 - t.high : t.high;
+        m.onFaces(FeatureType::PressPull, {m.face({0, top, 0}, kUp)}, t.kind == Pocket ? t.high - t.to : t.to - t.high);
+        m.doc.features.back().pullRound = true;
+        expect(t.name, m, volume(fresh.build()), 2e-4);
+        const auto lines = [](Maker& of) {
+            double sum = 0;
+            for (const auto& [a, b] : of.build().edges) sum += Vector3Distance(a, b);
+            return sum;
+        };
+        const double drawn = lines(m), want = lines(fresh);
+        report(std::fabs(drawn - want) < 0.01 * want, std::string(t.name) + "-edges", std::to_string(drawn) + " mm of edges, made that size: " + std::to_string(want));
+    }
+    {
+        Maker m = made(Everywhere, 20, 40), fresh = made(Everywhere, 25, 45);  // two faces at once
+        m.onFaces(FeatureType::PressPull, {m.face({0, 20, 0}, kUp), m.face({20, 10, 0}, kX)}, 5);
+        m.doc.features.back().pullRound = true;
+        expect("two-round-sides", m, volume(fresh.build()), 2e-4);
+    }
+}
+
 }  // namespace
 
 int checkMend() {
     s_failures = 0;
+    checkRoundingsFollow();
     checkOneOfARing();
     checkEdgeComesBack();
     return s_failures;

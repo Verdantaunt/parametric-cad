@@ -78,7 +78,8 @@ struct Pull { vec3 n; double by; };  // go this far along n
 // Where a corner goes: as far as every moved face says. What that leaves open is used to stay in the faces beside them,
 // or to go this far `out` of them.
 // aside: known to go this way already within the one plane that moves it.
-static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still, double out = 0, vec3 aside = vec3(0, 0, 0)) {
+// each: how far out of each of them, instead of `out`.
+static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still, double out = 0, vec3 aside = vec3(0, 0, 0), const std::vector<double>* each = nullptr) {
     auto solve = [](const std::vector<Pull>& rows, double least, std::vector<vec3>* open) {
         double a[3][3] = {}, value[3];
         vec3 b(0, 0, 0), v[3], sum(0, 0, 0);
@@ -97,7 +98,7 @@ static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still
     // Between two faces beside it (the edge between two flats of a hole's wall): along that edge, exactly. Solved like
     // the rest, two flats that nearly lie in line would count as one, and the corner would end beside the wall.
     if (moved.empty()) return vec3(0, 0, 0);  // (nothing but crumbs there)
-    if (out == 0 && std::all_of(moved.begin(), moved.end(), [&](const Pull& p) { return linalg::dot(p.n, moved[0].n) > 1 - 1e-6 && std::fabs(p.by - moved[0].by) < 1e-3; })) {
+    if (out == 0 && !each && std::all_of(moved.begin(), moved.end(), [&](const Pull& p) { return linalg::dot(p.n, moved[0].n) > 1 - 1e-6 && std::fabs(p.by - moved[0].by) < 1e-3; })) {
         std::vector<vec3> sides;
         for (vec3 n : still)
             if (std::none_of(sides.begin(), sides.end(), [&](vec3 o) { return linalg::dot(o, n) > 1 - 1e-5; })) sides.push_back(n);
@@ -111,11 +112,12 @@ static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still
     const vec3 first = solve(moved, 1e-9, &open) + aside;
     if (open.empty() || still.empty()) return first;
     std::vector<Pull> rest;
-    for (vec3 n : still) {
+    for (size_t s = 0; s < still.size(); s++) {
+        const vec3 n = still[s];
         vec3 in(0, 0, 0);
         for (vec3 o : open) in += o * linalg::dot(o, n);
         // A face that nearly goes the same way (a rounding running into it) would send the corner far off
-        if (len(in) > 0.25) rest.push_back({in, out - linalg::dot(n, first)});
+        if (len(in) > 0.25) rest.push_back({in, (each ? (*each)[s] : out) - linalg::dot(n, first)});
     }
     return rest.empty() ? first : first + solve(rest, 0.02, nullptr);
 }
@@ -217,6 +219,60 @@ static void clear(const Mesh& m, const std::vector<char>& picked, const std::map
     }
 }
 
+// Booleans can leave two corners at one place, with a crumb between them. What touches one of them touches the other too.
+static std::vector<std::vector<int>> atOnePlace(const Mesh& m) {
+    std::vector<std::vector<int>> out(m.verts.size());
+    for (size_t v = 0; v < out.size(); v++) out[v] = {(int)v};
+    for (const std::array<int, 3>& t : m.tris)
+        for (int k = 0; k < 3; k++) {
+            const int a = t[k], b = t[(k + 1) % 3];
+            if (a == b || len(m.verts[a] - m.verts[b]) > 1e-5) continue;
+            if (std::find(out[a].begin(), out[a].end(), b) == out[a].end()) out[a].push_back(b);
+            if (std::find(out[b].begin(), out[b].end(), a) == out[b].end()) out[b].push_back(a);
+        }
+    return out;
+}
+
+// A layer that is added between walls (the floor of a pocket) ends exactly at those walls, with the same kind of film
+// between them. So there it goes a hair into them.
+static void press(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& thin, const std::map<int, Around>& around, std::vector<vec3>& verts, const std::vector<vec3>& by) {
+    const double hair = 2e-4;
+    struct Wall { vec3 n; double low = 0, high = 0; };
+    std::map<int, std::vector<Wall>> walls;
+    const std::vector<std::vector<int>> here = atOnePlace(m);
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (picked[t] || thin[t]) continue;
+        for (int c : m.tris[t]) for (int v : here[c]) {
+            const auto a = around.find(v);
+            if (a == around.end() || a->second.moved.empty() || len(by[v]) < 1e-9) continue;
+            std::vector<Wall>& of = walls[v];
+            auto w = std::find_if(of.begin(), of.end(), [&](const Wall& o) { return linalg::dot(o.n, m.normals[t]) > 1 - 1e-5; });
+            if (w == of.end()) w = of.insert(of.end(), Wall{m.normals[t]});
+            for (int o : m.tris[t])
+                for (const Pull& p : a->second.moved) {
+                    const double up = linalg::dot(m.verts[o] - m.verts[v], p.n);
+                    w->low = std::min(w->low, up);
+                    w->high = std::max(w->high, up);
+                }
+        }
+    }
+    for (const auto& [v, of] : walls) {
+        std::vector<vec3> still;
+        std::vector<double> into;
+        bool any = false;
+        for (const Wall& w : of) {
+            const bool rises = w.high > 1e-3 && w.low > -1e-4;  // (the side of a step goes up and down there: stay in line with it)
+            still.push_back(w.n);
+            into.push_back(rises ? -hair : 0);
+            any = any || rises;
+        }
+        if (!any) continue;
+        std::vector<Pull> stay = around.at(v).moved;
+        for (Pull& p : stay) p.by = 0;
+        if (const vec3 go = slide(stay, still, 0, vec3(0, 0, 0), &into); len(go) < 10 * hair) verts[v] += go;
+    }
+}
+
 // A curved face is made of flat pieces, and each of them gets narrower or wider when the face moves. The corners between two
 // pieces know where they go. This is where the others go: those that lie in one piece only, where a cut runs across it. Sent
 // straight out, one close to the edge of its piece would end up past that edge.
@@ -311,6 +367,7 @@ static Manifold offsetLayer(const Mesh& m, const std::vector<char>& picked, doub
     if (over > kFewFolds) { error = kTooFar; return Manifold(); }
     std::vector<vec3> verts = m.verts;
     if (distance < 0 && !square) clear(m, picked, around, verts, by);
+    if (distance > 0 && !square) press(m, picked, thin, around, verts, by);
     Manifold out = over > 0 ? layerOfPieces(verts, tris, by) : layer(verts, tris, by, distance > 0);
     if (out.Status() != Manifold::Error::NoError || out.IsEmpty()) { error = "Can't move this face like that"; return Manifold(); }
     return out;
@@ -320,6 +377,104 @@ Change offset(const Mesh& m, const std::vector<char>& picked, double distance, s
     Change c;
     (distance > 0 ? c.add : c.cut) = offsetLayer(m, picked, distance, false, error);
     return c;
+}
+
+bool carry(const Mesh& m, const std::vector<char>& picked, double distance, Change& out) {
+    std::vector<char> thin(m.tris.size());
+    for (size_t t = 0; t < m.tris.size(); t++) thin[t] = narrow(m, (int)t);
+    struct Flat { vec3 n; double area = 0; std::vector<int> tris; };
+    std::map<int, Flat> flats;
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (!picked[t]) continue;
+        Flat& f = flats[m.face[t]];
+        if (m.areas[t] > f.area && !thin[t]) { f.area = m.areas[t]; f.n = m.normals[t]; }
+        f.tris.push_back((int)t);
+    }
+    std::vector<char> goes = picked;            // everything that moves
+    std::map<int, std::vector<Pull>> pulls;     // corner -> how far, along each picked face's normal
+    std::set<int> round;                        // corners of the roundings
+    for (const auto& [face, f] : flats) {
+        for (int t : f.tris) if (!thin[t] && m.areas[t] > 1e-3 && linalg::dot(m.normals[t], f.n) < 0.9999) return false;  // a curved one
+        // the roundings it runs into, and how far the walls behind those lean
+        std::set<int> beside;
+        for (int t : f.tris)
+            for (int o : m.beside[t])
+                if (o >= 0 && !picked[o] && !thin[o] && !thin[t] && linalg::dot(m.normals[o], f.n) > 0.97) beside.insert(m.face[o]);
+        double lean = 0;
+        std::set<int> curved;
+        for (size_t t = 0; t < m.tris.size(); t++) {
+            if (thin[t] || !beside.count(m.face[t])) continue;
+            if (linalg::dot(m.normals[t], f.n) < 0.96) curved.insert(m.face[t]);
+        }
+        if (curved.size() != beside.size()) return false;  // (it bends into another flat face: no rounding)
+        for (size_t t = 0; t < m.tris.size(); t++) {
+            if (thin[t] || !beside.count(m.face[t])) continue;
+            for (int o : m.beside[t])
+                if (o >= 0 && !thin[o] && !beside.count(m.face[o]) && linalg::dot(m.normals[o], m.normals[t]) > 0.97)
+                    if (const double up = linalg::dot(m.normals[o], f.n); std::fabs(up) < 0.5) lean = std::max(lean, up);
+        }
+        // the part of them that looks the same way as the face: not the upright corners of a box that is rounded all over
+        std::vector<int> patch = f.tris;
+        std::set<int> in(patch.begin(), patch.end());
+        for (size_t k = 0; k < patch.size(); k++)
+            for (int o : m.beside[patch[k]]) {
+                if (o < 0 || in.count(o) || picked[o] || !beside.count(m.face[o])) continue;
+                if (!thin[o] && linalg::dot(m.normals[o], f.n) < lean + 0.015) continue;
+                in.insert(o);
+                patch.push_back(o);
+            }
+        for (int t : patch) {
+            for (int v : m.tris[t]) {
+                std::vector<Pull>& p = pulls[v];
+                if (p.empty() || std::none_of(p.begin(), p.end(), [&, n = f.n](const Pull& q) { return linalg::dot(q.n, n) > 1 - 1e-9; })) p.push_back({f.n, distance});
+                if (!picked[t]) round.insert(v);
+            }
+            goes[t] = 1;
+        }
+    }
+    if (round.empty()) return false;
+    // At the border they stay in the faces that don't move, which may lean. What is further in goes the same way as the
+    // nearest place on the border, so a rounding keeps its shape.
+    std::map<int, Around> around;
+    for (const auto& [v, p] : pulls) around[v].moved = p;
+    std::set<int> held;
+    const std::vector<std::vector<int>> here = atOnePlace(m);
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (goes[t] || thin[t]) continue;
+        for (int c : m.tris[t]) for (int v : here[c]) {
+            auto a = around.find(v);
+            if (a == around.end()) continue;
+            if (std::any_of(a->second.moved.begin(), a->second.moved.end(), [&](const Pull& p) { return std::fabs(linalg::dot(p.n, m.normals[t])) > 0.5; })) continue;
+            a->second.still.push_back(m.normals[t]);
+            held.insert(v);
+        }
+    }
+    std::vector<vec3> by(m.verts.size(), vec3(0, 0, 0));
+    for (int v : held) by[v] = slide(around[v].moved, around[v].still);
+    for (const auto& [v, p] : pulls) {
+        if (held.count(v)) continue;
+        const vec3 straight = slide(p, {});
+        by[v] = straight;
+        if (!round.count(v)) continue;
+        double near = 1e300;
+        for (int h : held) {
+            if (!round.count(h) || pulls[h].size() != p.size()) continue;
+            vec3 d = m.verts[h] - m.verts[v];
+            for (const Pull& q : p) d -= q.n * linalg::dot(d, q.n);
+            if (const double l = len(d); l < near) { near = l; by[v] = by[h]; }
+        }
+    }
+    std::vector<std::array<int, 3>> tris;
+    for (size_t t = 0; t < m.tris.size(); t++) if (goes[t]) tris.push_back(m.tris[t]);
+    const double over = folds(m.verts, tris, by);
+    if (over > kFewFolds) return false;
+    std::vector<vec3> verts = m.verts;
+    if (distance < 0) clear(m, goes, around, verts, by);
+    if (distance > 0) press(m, goes, thin, around, verts, by);
+    const Manifold made = over > 0 ? layerOfPieces(verts, tris, by) : layer(verts, tris, by, distance > 0);
+    if (made.Status() != Manifold::Error::NoError || made.IsEmpty()) return false;
+    (distance > 0 ? out.add : out.cut) = made;
+    return true;
 }
 
 Manifold thicken(const Mesh& m, const std::vector<char>& picked, double thickness, std::string& error) {

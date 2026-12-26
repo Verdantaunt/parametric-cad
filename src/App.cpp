@@ -1117,6 +1117,7 @@ void App::beginEdit(bool isNew) {
     m_mode         = Mode::EditFeature;
     m_colorPicker  = false;
     m_featureIsNew = isNew;
+    m_openedBroken = false;
     m_dirty        = isNew || m_editDirty;  // just looking changes nothing
 }
 
@@ -2793,6 +2794,7 @@ void App::editFeature(int id) {
     openTool(id);
     beginEdit(false);
     m_featureId       = id;
+    m_openedBroken    = !stepError(id).empty();
     m_selectedFeature = id;
     m_fieldUndoTaken  = true;
     if (auto now = m_build.foundEdges.find(id); now != m_build.foundEdges.end()) {

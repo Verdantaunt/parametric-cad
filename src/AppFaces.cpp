@@ -44,7 +44,7 @@ void App::startFaceTool(FeatureType type, const EdgeRef* face) {
     f.type = type;
     f.name = m_doc.newName(f.type);
     f.body = on >= 0 ? on : workBody();
-    if (type == FeatureType::PressPull) f.distance = 5;
+    if (type == FeatureType::PressPull) { f.distance = 5; f.pullRound = true; }
     if (type == FeatureType::Draft) f.angle = 3;
     if (type == FeatureType::Thicken) {
         f.distance = 2;
@@ -281,6 +281,7 @@ bool App::drawFaceDialog(Feature* f) {
     switch (f->type) {
     case FeatureType::PressPull:
         panelNumber(1, "Distance (mm)", f->distance);
+        if (panelCheck("Roundings follow", f->pullRound)) { m_dirty = true; rebuild(); }
         hint = "More than 0 pulls the faces out, less than 0 pushes them in. On a hole: more than 0 makes it smaller.";
         break;
     case FeatureType::Draft:

@@ -316,6 +316,7 @@ struct Feature {
     std::map<int, EdgeRef> holeRound;
     // Edge fillet / chamfer on picked edges of the part (other features: picked faces, a + n1. A sketch on a face: that face)
     std::vector<EdgeRef> edges;
+    bool  pullRound = false;    // Press pull: the roundings beside a flat face go along with it (false in files from before v1.29)
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
     // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z) through the origin, then turn

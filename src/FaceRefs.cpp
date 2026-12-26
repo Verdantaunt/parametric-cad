@@ -1097,7 +1097,7 @@ float Tracker::roomFor(const std::vector<EdgeRef>& edges, bool bevel, int body, 
         if (Vector3Distance(e.a, e.b) < 1e-3f) continue;
         const Vector3 dir = Vector3Normalize(Vector3Subtract(e.b, e.a)), mid = Vector3Scale(Vector3Add(e.a, e.b), 0.5f);
         for (const Surface::Seg& s : sf.segs) {
-            if (pointSegment(mid, s.a, s.b) > kNear || Vector3DotProduct(s.n1, e.n1) + Vector3DotProduct(s.n2, e.n2) < 1.99f && Vector3DotProduct(s.n1, e.n2) + Vector3DotProduct(s.n2, e.n1) < 1.99f) continue;
+            if (pointSegment(mid, s.a, s.b) > kNear || (Vector3DotProduct(s.n1, e.n1) + Vector3DotProduct(s.n2, e.n2) < 1.99f && Vector3DotProduct(s.n1, e.n2) + Vector3DotProduct(s.n2, e.n1) < 1.99f)) continue;
             const float turn = std::acos(Clamp(Vector3DotProduct(s.n1, s.n2), -1, 1));
             for (int k = 0; k < 2; k++) {
                 const int t = k ? s.t2 : s.t1;

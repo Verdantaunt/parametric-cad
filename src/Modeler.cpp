@@ -3735,7 +3735,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (f.type == FeatureType::PressPull) {
             // Several faces, or a curved one: move them as they are (FaceEdit.cpp).
             if (!part.empty() && !f.edges.empty()) {
-                bool several = f.edges.size() > 1;
+                bool several = f.edges.size() > 1, carried = false;
+                if (several && f.pullRound) carried = true;
                 if (!several) {
                     const refs::Tracker::Bodies mine = {{partId, &part.m}};
                     EdgeRef e = f.edges[0];
@@ -3744,6 +3745,28 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (track.findFace(e, mine, hit)) {
                         const std::vector<int> whole = track.wholeFaces(partId, part);
                         several = (size_t)std::count(whole.begin(), whole.end(), whole[hit.tri]) > hit.tris.size() && faceBends(part, whole, whole[hit.tri], hit);
+                        carried = f.pullRound && !several;
+                        std::string thread;
+                        if (several && !e.names.empty())
+                            if (const Feature* by = doc.find(e.names[0].first.source); by && (by->type == FeatureType::Thread || holeThreaded(*by))) thread = by->name;
+                        if (!thread.empty()) { r.errors[i] = "That is a thread, made by " + thread + ". Change the size there instead"; r.picks[f.id] = {e}; continue; }
+                    }
+                }
+                if (carried && std::fabs(f.distance) > 1e-6f) {  // the roundings beside flat faces go with them
+                    faces::Mesh mesh;
+                    std::vector<char> picked;
+                    faces::Change c;
+                    if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+                    if (faces::carry(mesh, picked, f.distance, c)) {
+                        const Manifold after = c.on(part);
+                        if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
+                        r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
+                        const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
+                        part = after;
+                        made.erase(partId);
+                        track.add(partId, f.id, c.add, moved);
+                        track.add(partId, f.id, c.cut, moved);
+                        continue;
                     }
                 }
                 if (several) {

@@ -1790,6 +1790,7 @@ std::string saveDocument(const Document& doc) {
             }
             if (f.primitive) jf["primitive"] = f.primitive;
             if (f.holePlaced) jf["holePlaced"] = true;
+            if (f.pullRound) jf["pullRound"] = true;
             if (f.type == FeatureType::Split) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
             if (f.type == FeatureType::Scale) jf["scale"] = f.scale;
             if (f.body != 1) jf["body"] = f.body;
@@ -2352,6 +2353,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.holeOff2 = jf.value("holeOff2", 10.0f);
                 f.primitive = jf.value("primitive", 0);
                 f.holePlaced = jf.value("holePlaced", false);
+                f.pullRound = jf.value("pullRound", false);
                 if (jf.contains("holeRound"))
                     for (const json& h : jf.at("holeRound"))
                         if (const std::vector<EdgeRef> e = edgesFromJson(h.at("edge")); !e.empty()) f.holeRound[h.value("shape", -1)] = e[0];
