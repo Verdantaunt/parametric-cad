@@ -833,19 +833,22 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         whole = !gap && std::fabs(reach - len) < 2 * kNear;
         return list;
     };
+    // Where it is on the feature that made it, as that is now
+    auto measure = [&](EdgeRef& e, const std::vector<int>& on) {
+        const auto length = [&](int k) { return Vector3Distance(sf.segs[k].a, sf.segs[k].b); };
+        const int longest = *std::max_element(on.begin(), on.end(), [&](int p, int q) { return length(p) < length(q); });
+        const Surface::Named r = sf.named(sf.segs[longest], e.a, e.b);
+        e.relA = r.a; e.relB = r.b; e.relN1 = r.n1; e.relN2 = r.n2;
+    };
     auto giveNames = [&](EdgeRef& e, const std::vector<int>& on) {
         e.names.clear();
-        int longest = on[0];
         for (int k : on) {
-            const Surface::Seg& s = sf.segs[k];
-            if (Vector3Distance(s.a, s.b) > Vector3Distance(sf.segs[longest].a, sf.segs[longest].b)) longest = k;
             std::pair<FaceName, FaceName> p = {names[k].f1, names[k].f2};
             if (p.first.feature < 0 || p.second.feature < 0) continue;
             if (std::find(e.names.begin(), e.names.end(), p) == e.names.end() &&
                 std::find(e.names.begin(), e.names.end(), std::make_pair(p.second, p.first)) == e.names.end()) e.names.push_back(p);
         }
-        Surface::Named r = sf.named(sf.segs[longest], e.a, e.b);
-        e.relA = r.a; e.relB = r.b; e.relN1 = r.n1; e.relN2 = r.n2;
+        measure(e, on);
     };
 
     // The faces beside the pick as they lean now. They count as the same up to 5 degrees, so a draft that was changed
@@ -898,6 +901,9 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             bool fresh = false;
             for (int k : on) fresh = taken.insert(k).second || fresh;
             if (fresh) out.found.push_back(leaning(e, on));
+            // The feature may have grown somewhere else since, or be from an older version that made it bigger. Measured on
+            // what it was, the edge would be looked for in the wrong place when it moves next.
+            measure(e, on);
             out.stored.push_back(e);
         };
         std::set<int> cands = matching(false);

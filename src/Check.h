@@ -16,6 +16,7 @@ int checkFaceRefs();  // features follow the part (CheckRefs.cpp): how many chec
 int checkEdits();     // finished parts survive changes anywhere in the timeline (CheckEdits.cpp)
 int checkEditsOf(const std::string& name, struct Document doc);  // ... every change there is to one design, all printed
 int checkFaces();     // tools on picked faces, and how far an extrude goes (CheckFaces.cpp)
+int checkMend();     // changes to finished parts that used to go wrong (CheckMend.cpp)
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)
