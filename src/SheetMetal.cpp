@@ -516,7 +516,7 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
         if (left.Area() < 1e-3) return "The sheet is too narrow for a bend there";
         const CrossSection was = on.area;
         on.area = left;
-        if (((strip + plate) ^ flatNow()).Area() > (S > 0 ? 2e-3 : 1e-4)) {
+        if (((strip + plate) ^ flatNow()).Area() > 2e-3 + length * 1e-4) {  // (rounding along the edge they share is no overlap)
             on.area = was;
             return "The flange runs into the sheet in the flat pattern: pick an outside edge or make it shorter";
         }

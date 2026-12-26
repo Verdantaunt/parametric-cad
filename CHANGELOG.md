@@ -20,6 +20,7 @@ Designs with sheet metal from before open exactly as they were.
 - **Flat pattern** shows the bend lines with angle and radius. The DXF has real arcs and circles.
 - **Flat pattern on a drawing:** a view of its own with the bend lines on it. You can measure to them, and it follows the part.
 - **Extrude and Hole** are on the tab too, so you don't have to leave it to cut.
+- **Fixed:** a lip could say that it *runs into the sheet* for some lengths of the flange it sits on, when nothing was in the way.
 - **Fixed:** a long box seen from above could get the diameter of a circle that isn't there in a drawing.
 
 ## v1.28.0

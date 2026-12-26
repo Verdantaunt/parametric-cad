@@ -319,6 +319,15 @@ int checkSheet() {
         s.flange({{30, 0}}, 20);
         sheetCheck("sheet-round-corners", s, {60, 20, 40}, 0);
     }
+    {   // a lip on a flange fits whatever height the flange has (rounding used to look like an overlap)
+        Document doc = makeDemo(37);
+        int bad = 0;
+        for (float h = 20; h < 40; h += 0.37f) {
+            for (Feature& f : doc.features) if (f.type == FeatureType::Flange && f.edgeOwner == 0) { f.distance = h; f.exprs.clear(); }
+            for (const std::string& e : buildModel(doc).errors) bad += !e.empty();
+        }
+        say(!bad, "sheet-any-height", std::to_string(bad) + " errors (want 0)");
+    }
     {   // nothing of the plate's corner is left between two flanges
         Sheet s(60, 40);
         s.flange({{30, 0}, {60, 20}, {30, 40}, {0, 20}}, 20);
