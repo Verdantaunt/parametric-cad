@@ -275,6 +275,7 @@ void App::openContextMenu(int group) {
         item(5005, Icon::Export, "Export selected as 3MF...");
         item(5012, Icon::ExportStep, "Export selected as STEP...");
         item(5006, Icon::Paint, "Colour...", "A");
+        if (!comp) item(9862, Icon::Rename, "Rename", "F2", Avail(n == 1, "Works on one body: select only that one."));
         if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
         if (!comp) item(5057, Icon::MakeComponent, "Make a component");
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
@@ -335,6 +336,7 @@ void App::openContextMenu(int group) {
         item(5033, Icon::Eye, "Show all bodies", "", hidden);
         item(5030, Icon::Fit, "Fit view", "F6");
         item(5031, Icon::Home, "Home view", "0");
+        item(9863, Icon::LookAt, "Save this view...");
         item(5034, Icon::Motion, "Motion study");
         item(5035, Icon::Section, m_section ? "Close section view" : "Section view", "", {}, m_section);
         item(5036, Icon::XRay, m_xray ? "Solid view" : "See-through (X-ray)", "", {}, m_xray);

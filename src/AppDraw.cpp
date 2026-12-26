@@ -1164,7 +1164,7 @@ void App::drawKeysPanel() {
         {"K", "New sketch"}, {"E", "Extrude"}, {"F", "Fillet"}, {"H", "Hole"}, {"Q", "Press pull face"}, {"M", "Move/Copy"}, {"J", "Joint"},
         {"I", "Measure"}, {"A", "Colour"}, {"V", "Hide / show, or show all"}, {"L / R / C", "Sketch line, rectangle, circle"}, {"S", "Search commands at the mouse"}, {"F6", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Shift+V", "Revolve"}, {"Shift+A", "Pattern"}, {"Shift+I", "Mirror"},
-        {"Click", "Pick a face, edge or area"}, {"Double-click", "All of the part"}, {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate the selected"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
+        {"Click", "Pick a face, edge or area"}, {"Double-click", "All of the part"}, {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate the selected"}, {"Ctrl+G", "Group steps in the timeline"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
     static const char* general[][2] = {
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
         {"Ctrl+I", "Import a file"}, {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom (double-click: fit)"}, {"F1", "This list"},
@@ -2955,6 +2955,7 @@ void App::drawTimeline() {
             m_mouseUsed = true;
         }
         if (!m_browserOpen) {
+            m_browserKeys.clear();
             if (!floating) m_browserRect.height = headH;
             return;
         }
@@ -2978,6 +2979,9 @@ void App::drawTimeline() {
     const float indent = 18, arrowW = 11;
     auto rowX = [&](int depth) { return L + 12 + depth * indent; };
     Rectangle eyeRect{};
+    std::string rowKey;  // what the next row can be renamed as
+    std::set<std::string> keys;
+    bool renamed = false;
     auto eyeBox = [&](float x, int on) {
         icon(on ? Icon::Eye : Icon::EyeOff, {x - 2, y + 2, 17, 17}, on ? col::text : col::faint);
         return Rectangle{x - 3, y + 2, 17, 17};
@@ -2997,27 +3001,45 @@ void App::drawTimeline() {
         float ix = x + 3;
         if (shown >= 0) { eyeRect = eyeBox(ix, shown); ix += 18; }
         icon(ic, {ix, y + 2, 17, 17}, col::subtle);
-        text(label, ix + 21, y + 4, 13, selected ? col::onAccent : tc);
+        const std::string key = std::exchange(rowKey, "");
+        if (!key.empty() && y >= clipTop && y + rowH <= clipBottom) keys.insert(key);
+        if (!key.empty() && key == m_renameKey) {  // its name is being typed
+            renamed = true;
+            std::string typing = m_renameText;
+            textField(kRenameField, {ix + 18, y - 1, std::max(90.0f, L + BW - 12 - ix - 18), rowH}, typing);
+            if (m_focusField == kRenameField) m_renameText = m_fieldBuf;
+            else finishRename();
+            hover = false;
+        } else text(label, ix + 21, y + 4, 13, selected ? col::onAccent : tc);
         y += rowH;
         return hover;
     };
     // A folder row; click it (or its box) to fold it away. Returns whether it is open.
-    auto header = [&](int depth, const std::string& label, Icon ic = Icon::Folder, bool foldedFirst = false) {
+    // `shown`: it has an eye for everything in it (clicked: `eye` is set).
+    auto header = [&](int depth, const std::string& label, Icon ic = Icon::Folder, bool foldedFirst = false, int shown = -1, bool* eye = nullptr) {
         float x = rowX(depth);
         std::string key = label.substr(0, label.find(" ("));  // "Sketches (12)" folds as "Sketches"
         auto it = m_browserFolded.find(key);
         bool folded = depth > 0 && (it != m_browserFolded.end() ? it->second : foldedFirst);
         Rectangle eb = {x, y + (rowH - 9) / 2, 9, 9};
         Weight weight = depth == 0 ? Weight::Bold : Weight::Regular;
-        Rectangle chip = {x + arrowW, y, 30 + textWidth(label, 13, weight), rowH - 2};
+        const float in = shown >= 0 ? 18 : 0;  // room for the eye
+        Rectangle chip = {x + arrowW, y, 30 + in + textWidth(label, 13, weight), rowH - 2};
         Rectangle hit = {x - 4, y, chip.width + 15, rowH - 2};  // the triangle counts too
         m_browserRows.push_back(hit);
         bool hover = depth > 0 && CheckCollisionPointRec(m, hit);
         DrawRectangleRec(chip, depth == 0 || hover ? col::hover : col::panel);
         if (folded) DrawTriangle({eb.x + 2, eb.y}, {eb.x + 2, eb.y + 9}, {eb.x + 7, eb.y + 4.5f}, col::text);
         else DrawTriangle({eb.x, eb.y + 2}, {eb.x + 4.5f, eb.y + 7}, {eb.x + 9, eb.y + 2}, col::text);
-        icon(ic, {x + 14, y + 2, 17, 17}, col::subtle);
-        text(label, x + 35, y + 4, 13, col::text, weight);
+        icon(ic, {x + 14 + in, y + 2, 17, 17}, col::subtle);
+        text(label, x + 35 + in, y + 4, 13, col::text, weight);
+        if (shown >= 0) {
+            const Rectangle eyes = eyeBox(x + 14, shown);
+            if (CheckCollisionPointRec(m, eyes)) {
+                setTip(2240 + (int)(label.size() + label[0]) % 50, eyes, shown ? "Hide all of them" : "Show all of them", nullptr);
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) { m_mouseUsed = true; if (eye) *eye = true; }
+            }
+        }
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             m_mouseUsed = true;
             m_browserFolded[key] = !folded;
@@ -3051,16 +3073,47 @@ void App::drawTimeline() {
             return;
         }
     }
+    // Views that were saved: a click looks at the part that way again
+    if (!m_doc.views.empty() && header(1, "Views (" + std::to_string(m_doc.views.size()) + ")"))
+        for (size_t i = 0; i < m_doc.views.size(); i++) {
+            const SavedView v = m_doc.views[i];
+            rowKey = "view " + std::to_string(i);
+            const bool hover = row(2, Icon::LookAt, v.name, false, col::text);
+            if (hover) setTip(2300 + (int)i % 90, {L + 4, y - rowH, BW - 8, rowH}, v.name.c_str(), "Click to look at the part this way, right-click for a menu.");
+            if (!hover || m_mouseUsed) continue;
+            if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) { m_mouseUsed = true; viewMenu((int)i); }
+            else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { m_mouseUsed = true; m_orbit.setView(v.target, v.yaw, v.pitch, v.distance); }
+        }
+    // The eye of a folder: when one of them can be seen all are hidden, otherwise all are shown
+    auto stepsShown = [&](FeatureType t) { return std::any_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& f) { return f.type == t && !f.hidden; }); };
+    auto showSteps = [&](FeatureType t, bool on) {
+        for (Feature& f : m_doc.features) if (f.type == t) f.hidden = !on;
+        m_dirty = true;
+        updateTitle();
+    };
     int sketchCount = 0;
+    bool eyeHit = false;
     for (const Feature& f : m_doc.features) sketchCount += f.type == FeatureType::Sketch;
-    bool sketchesOpen = header(1, "Sketches (" + std::to_string(sketchCount) + ")", Icon::Folder, sketchCount > 6);
+    bool sketchesOpen = header(1, "Sketches (" + std::to_string(sketchCount) + ")", Icon::Folder, sketchCount > 6, sketchCount ? stepsShown(FeatureType::Sketch) : -1, &eyeHit);
+    if (std::exchange(eyeHit, false)) showSteps(FeatureType::Sketch, !stepsShown(FeatureType::Sketch));
     for (Feature& f : m_doc.features) {
         if (f.type != FeatureType::Sketch || !sketchesOpen) continue;
         bool sel = f.id == m_selectedFeature || f.id == m_sketchId;
+        rowKey = "step " + std::to_string(f.id);
         bool hover = row(2, Icon::Sketch, f.name + "  (" + sketchOn(f) + ")", sel, f.hidden ? col::subtle : col::text, f.hidden ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
         if (eh) setTip(300 + f.id, eye, f.hidden ? "Show sketch" : "Hide sketch", nullptr);
+        if (hover && !eh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !m_mouseUsed) {
+            m_mouseUsed = true;
+            const int id = f.id;
+            leaveTool();
+            m_selectedFeature = id;
+            m_selBodies.clear();
+            m_selSteps.clear();
+            openContextMenu();
+            return;
+        }
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
             if (eh) {
                 f.hidden = !f.hidden;
@@ -3085,10 +3138,12 @@ void App::drawTimeline() {
     // Construction planes, axes and points: only there when the design has some
     int conCount = 0;
     for (const Feature& f : m_doc.features) conCount += f.type == FeatureType::Construct;
-    bool conOpen = conCount > 0 && header(1, "Construction (" + std::to_string(conCount) + ")", Icon::Folder, conCount > 8);
+    bool conOpen = conCount > 0 && header(1, "Construction (" + std::to_string(conCount) + ")", Icon::Folder, conCount > 8, stepsShown(FeatureType::Construct), &eyeHit);
+    if (std::exchange(eyeHit, false)) showSteps(FeatureType::Construct, !stepsShown(FeatureType::Construct));
     for (Feature& f : m_doc.features) {
         if (f.type != FeatureType::Construct || !conOpen) continue;
         const bool sel = f.id == m_selectedFeature || f.id == m_featureId, there = conGeom(f.id) != nullptr;
+        rowKey = "step " + std::to_string(f.id);
         bool hover = row(2, conIcon(f.conKind), f.name, sel, f.hidden || !there ? col::subtle : col::text, f.hidden ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
@@ -3134,6 +3189,7 @@ void App::drawTimeline() {
     const bool many = m_build.bodyIds.size() > 1;
     auto bodyRow = [&](int depth, int id, const std::string& label) {
         bool off = m_hiddenBodies.count(id) > 0;
+        rowKey = "body " + std::to_string(id);
         bool hover = row(depth, Icon::Body, label, m_selBodies.count(id) > 0 || (many && m_bodyPanel && id == m_selectedBody), off ? col::subtle : col::text, off ? 0 : 1);
         if (hover) m_browserBody = id;
         Rectangle eye = eyeRect;
@@ -3167,7 +3223,10 @@ void App::drawTimeline() {
     };
     std::vector<int> loose;  // bodies that are in no component
     for (int id : m_build.bodyIds) if (!m_doc.componentOf(id)) loose.push_back(id);
-    if ((!loose.empty() || m_doc.components.empty()) && header(1, "Bodies")) {
+    const bool looseShown = std::any_of(loose.begin(), loose.end(), [&](int b) { return !m_hiddenBodies.count(b); });
+    const bool bodiesOpen = (!loose.empty() || m_doc.components.empty()) && header(1, "Bodies", Icon::Folder, false, loose.empty() ? -1 : looseShown, &eyeHit);
+    if (std::exchange(eyeHit, false)) for (int b : loose) { if (looseShown) m_hiddenBodies.insert(b); else m_hiddenBodies.erase(b); }
+    if (bodiesOpen) {
         for (int id : loose) bodyRow(2, id, m_doc.bodyName(id));
         if (loose.empty()) {
             text("(nothing yet)", rowX(2) + arrowW + 3, y + 4, 13, col::faint);
@@ -3293,6 +3352,7 @@ void App::drawTimeline() {
         Feature& f = *jf;
         int k = std::clamp(f.motion, 0, 3);
         std::string label = f.name + "  (" + kindName[k] + ")";
+        rowKey = "step " + std::to_string(f.id);
         bool hover = row(2, kindIcon[k], label, f.id == m_selectedFeature || f.id == m_featureId, f.suppressed ? col::subtle : col::text, f.suppressed ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
@@ -3337,6 +3397,8 @@ void App::drawTimeline() {
     scissor.on = false;
     EndScissorMode();
     m_browserContentH = y + m_browserScroll - yStart;
+    m_browserKeys = std::move(keys);
+    if (!renamed && !m_renameKey.empty()) { if (m_focusField == kRenameField) m_focusField = -1; m_renameKey.clear(); }  // its row is gone
     if (m_browserScroll > 0 || m_browserContentH > clipBottom - clipTop - 6) {
         // a thin scroll bar on the right
         float viewH = clipBottom - clipTop, frac = std::min(1.0f, viewH / std::max(1.0f, m_browserContentH + 6));

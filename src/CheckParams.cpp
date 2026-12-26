@@ -161,7 +161,9 @@ void groups() {
     want("bedAFC");
     moveSteps(doc, {id[1]}, 3);  // from its start to its end: still in it
     want("edbAFC");
+    doc.views.push_back({"Corner", {1, 2, 3}, 40, 25, 300});
     const Document back = reopened(doc);
+    if (back.views.size() != 1 || back.views[0].name != "Corner" || !is(back.views[0].target.z, 3) || !is(back.views[0].distance, 300)) wrong += " the saved view,";
     if (order(back) != "edbAFC" || back.groups.size() != 1 || back.groups[0].name != "Group1") wrong += " after saving " + order(back) + ",";
     for (int k : {1, 3, 4}) deleteStep(doc, id[k]);
     tidyGroups(doc);

@@ -42,6 +42,7 @@ constexpr int kAppBarH    = 36;   // dark bar: quick-access icons + file name
 constexpr int kTabH       = 28;   // SOLID / SKETCH tabs
 inline int    kRibbonH    = 64;   // grouped tool icons
 inline int    kToolbarH   = kAppBarH + kTabH + kRibbonH;
+constexpr int kRenameField = 9805;  // the name that is typed in a row of the browser
 constexpr int kStripH     = 40;   // timeline strip at the bottom
 constexpr int kStatusBarH = 24;
 constexpr int kStatusH    = kStripH + kStatusBarH;
@@ -1051,6 +1052,14 @@ private:
     float           m_browserH = 400;
     Vector2         m_cmdPos{-1, -1};   // where the command search opens (-1 = top middle)
     float           m_browserScroll = 0, m_browserContentH = 0;
+    // A name that is being typed in its row: "step 12", "body 3", "view 0" ("" = none), what it was and what it is now
+    std::string m_renameKey, m_renameWas, m_renameText;
+    std::set<std::string> m_browserKeys;  // the rows that can be seen
+    bool startRename(const std::string& key, const std::string& name);  // false: that row isn't on the screen
+    void finishRename();
+    void saveView();
+    void viewMenu(int index);
+    int  m_ctxView = -1;                  // the saved view whose menu is open
     std::map<std::string, bool> m_browserFolded;  // folder rows folded away (by label)
     Rectangle       m_browserRect{};   // floating browser card, kept out of the 3D view's clicks
     std::vector<Rectangle> m_browserRows;  // floating browser: the row labels drawn last, in screen order

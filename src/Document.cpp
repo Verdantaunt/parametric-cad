@@ -1894,6 +1894,11 @@ std::string saveDocument(const Document& doc) {
         params.push_back(jp);
     }
     root["params"] = params;
+    if (!doc.views.empty()) {
+        json views = json::array();
+        for (const SavedView& v : doc.views) views.push_back({{"name", v.name}, {"target", {v.target.x, v.target.y, v.target.z}}, {"yaw", v.yaw}, {"pitch", v.pitch}, {"distance", v.distance}});
+        root["views"] = views;
+    }
     if (!doc.groups.empty()) {
         json groups = json::array();
         for (const StepGroup& g : doc.groups) groups.push_back({{"id", g.id}, {"name", g.name}, {"steps", g.steps}, {"folded", g.folded}});
@@ -2266,6 +2271,17 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 p.unit = jp.value("unit", "");
                 p.comment = jp.value("comment", "");
                 d.params.push_back(p);
+            }
+        if (root.contains("views"))
+            for (const json& jv : root.at("views")) {
+                SavedView v;
+                v.name     = jv.value("name", "View");
+                const std::vector<float> t = jv.value("target", std::vector<float>());
+                if (t.size() == 3) v.target = {t[0], t[1], t[2]};
+                v.yaw      = jv.value("yaw", 0.0f);
+                v.pitch    = jv.value("pitch", 0.0f);
+                v.distance = std::clamp(jv.value("distance", 100.0f), 0.01f, 1e6f);
+                d.views.push_back(v);
             }
         if (root.contains("groups"))
             for (const json& jg : root.at("groups")) {

@@ -215,6 +215,17 @@ void App::runTimelinePick(int id) {
         m_dirty = true;
         updateTitle();
         break;
+    case 9862: renameSelected(); break;
+    case 9863: saveView(); break;
+    case 9866: case 9867: case 9868:
+        if (m_ctxView < 0 || m_ctxView >= (int)m_doc.views.size()) break;
+        if (id == 9866) { startRename("view " + std::to_string(m_ctxView), m_doc.views[m_ctxView].name); break; }
+        beginChange();
+        if (id == 9868) m_doc.views.erase(m_doc.views.begin() + m_ctxView);
+        else m_doc.views[m_ctxView] = {m_doc.views[m_ctxView].name, m_orbit.target(), m_orbit.yaw(), m_orbit.pitch(), m_orbit.distance()};
+        m_dirty = true;
+        updateTitle();
+        break;
     case 9860: switchSteps(ids, std::any_of(ids.begin(), ids.end(), [&](int k) { return !m_doc.find(k)->suppressed; })); break;
     case 9861: deleteSteps(ids); break;
     }

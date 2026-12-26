@@ -684,9 +684,13 @@ struct StepGroup {
     bool             has(int step) const { return std::find(steps.begin(), steps.end(), step) != steps.end(); }
 };
 
+// A way to look at the part that was given a name
+struct SavedView { std::string name; Vector3 target{0, 0, 0}; float yaw = 0, pitch = 0, distance = 100; };
+
 struct Document {
     std::vector<Feature> features;
     std::vector<Component> components;
+    std::vector<SavedView> views;
     std::vector<StepGroup> groups;     // in the timeline (kept tidy by tidyGroups)
     std::vector<std::pair<int, int>> okTouch;  // bodies that may overlap: no collision warning
     std::vector<Param>   params;
