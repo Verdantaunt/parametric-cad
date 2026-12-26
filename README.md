@@ -33,7 +33,7 @@ Every part above was made in the program. The bigger ones are under **Examples**
 | **3D printing** | STL and 3MF, best way up, overhangs, thin walls, weight and filament | [3D printing](https://github.com/Verdantaunt/parametric-cad/wiki/3D-printing) |
 | **Other programs** | STEP to and from Fusion and others, STL, 3MF and OBJ (broken files are repaired), DXF, SVG | [Import and export](https://github.com/Verdantaunt/parametric-cad/wiki/Import-and-export) |
 | **Paper** | Workshop drawings with sections, tolerances and parts lists, as PDF or DXF | [Drawings](https://github.com/Verdantaunt/parametric-cad/wiki/Drawings) |
-| **Pictures** | Rendering with 16 materials, up to 4K | [Rendering](https://github.com/Verdantaunt/parametric-cad/wiki/Rendering) |
+| **Pictures** | Ray-traced pictures with 69 materials, decals, 11 surroundings and focus blur, up to 4K | [Rendering](https://github.com/Verdantaunt/parametric-cad/wiki/Rendering) |
 | **Keeping order** | Projects with notes, every save is a version, branches | [Projects and notes](https://github.com/Verdantaunt/parametric-cad/wiki/Home-projects-and-notes), [Version history](https://github.com/Verdantaunt/parametric-cad/wiki/Version-history) |
 
 ## Download

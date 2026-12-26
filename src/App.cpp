@@ -354,10 +354,10 @@ App::App(int argc, char** argv) {
     if (!m_build.empty) fitView();
     if (viewArg >= 0) setStandardView(viewArg);
     if (renderArgs.size() == 4) {
-        m_doc.render.env = std::clamp(renderArgs[0], 0, 3);
+        m_doc.render.env = std::clamp(renderArgs[0], 0, rnd::kEnvCount - 1);
         m_doc.render.reflect = std::clamp(renderArgs[1], 0, 2);
-        m_doc.render.size = std::clamp(renderArgs[2], 0, 4);
-        m_doc.render.plainBack = renderArgs[3] != 0;
+        m_doc.render.size = std::clamp(renderArgs[2], 0, rnd::kSizeCount - 1);
+        m_doc.render.back = std::clamp(renderArgs[3], 0, (int)rnd::kBackNone);
     }
     for (auto [b, m] : materialArgs) m_doc.render.materials[b] = m;
     if (lightArgs.size() == 3) { m_doc.render.lightTurn = lightArgs[0]; m_doc.render.lightHeight = lightArgs[1]; m_doc.render.softness = lightArgs[2]; }
@@ -484,7 +484,7 @@ void App::run() {
         }
         if (!m_scriptRender.empty() && m_frame == 3) {
             int w, h;
-            rnd::sizeOf(m_doc.render.size, GetScreenWidth(), GetScreenHeight(), w, h);
+            rnd::sizeOf(m_doc.render.size, GetScreenWidth(), GetScreenHeight(), w, h, m_doc.render.ownW, m_doc.render.ownH);
             double t0 = GetTime();
             bool ok = renderPng(m_scriptRender, w, h, m_scriptRenderSamples > 0 ? m_scriptRenderSamples : 16);
             std::printf("%s %s (%d x %d, %.1f s)\n", ok ? "Rendered" : "Could not render", m_scriptRender.c_str(), w, h, GetTime() - t0);

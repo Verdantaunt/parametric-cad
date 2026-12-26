@@ -68,6 +68,7 @@ add_executable(ParametricCAD
     src/CheckAssembly.cpp
     src/CheckJoints.cpp
     src/CheckTools.cpp
+    src/CheckRender.cpp
     src/CheckSketch.cpp
     src/CheckParams.cpp
     src/MeshImport.cpp src/ThreeMfImport.cpp src/MeshRepair.cpp src/MeshReduce.cpp
@@ -146,7 +147,9 @@ add_executable(ParametricCAD
     src/Drawing.cpp
     src/AppDrawing.cpp
     src/Render.cpp
+    src/RenderTrace.cpp
     src/AppRender.cpp
+    src/AppRenderPanel.cpp
     src/AppSheet.cpp
     ${CMAKE_BINARY_DIR}/gen/font_ui.cpp
     ${CMAKE_BINARY_DIR}/gen/font_ui_bold.cpp

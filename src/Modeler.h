@@ -55,6 +55,8 @@ struct BuildResult {
     std::map<int, std::vector<Vector2>>        holeAt;     // holes placed from edges: the middle of each, in their sketch
     std::map<int, std::map<int, EdgeRef>>      holeRound;  // ... and the round edges some of them are in the middle of (Feature::holeRound)
     std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
+    struct LookFace { EdgeRef pick; Vector3 middle{0, 0, 0}, on{0, 0, 0}, normal{0, 1, 0}; bool found = false; };
+    std::vector<LookFace>                      lookFaces;  // faces with a material of their own, then those with decals (RenderScene): where they are now
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     // Sheet metal: where the sheet with this feature id is now, and whether it lies flat. (Until something else is done to its body than cutting it.)
     struct SheetPlace { int body = 1; bool flat = false; manifold::mat3x4 pose = manifold::mat3x4(manifold::la::identity); };
@@ -94,6 +96,7 @@ public:
 private:
     struct Kept { Feature was; std::string became; };
     std::map<int, Kept> m_kept;  // by feature id
+    std::vector<EdgeRef> m_looks, m_looksBecame;  // the faces with a material or a decal of their own
 };
 // The bodies as solids for a STEP file, with what is known about their surfaces. which: only these (empty = all).
 std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which = {});

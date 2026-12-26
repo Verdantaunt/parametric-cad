@@ -417,6 +417,13 @@ void App::takeDroppedFiles() {
         message("Only pictures (PNG, JPG or BMP) can be dropped on a drawing");
         return;
     }
+    if (m_renderWs && !m_home) {  // onto the RENDER workspace: a decal, or surroundings
+        auto ends = [&](const char* end) { return files[0].size() > std::strlen(end) && lib::sameName(files[0].substr(files[0].size() - std::strlen(end)), end); };
+        if (ends(".hdr")) { loadSurroundings(files[0]); return; }
+        for (const char* end : {".png", ".jpg", ".jpeg", ".bmp"}) if (ends(end)) { addDecal(files[0]); return; }
+        message("Here a picture (PNG, JPG or BMP) becomes a decal, and an HDR picture becomes the surroundings");
+        return;
+    }
     if (into && canImport(files[0])) importFile(files[0]);  // a mesh or a drawing dropped on the open design goes into it
     else message("Drop pictures and files on the DOCUMENTATION tab of a project");
 }

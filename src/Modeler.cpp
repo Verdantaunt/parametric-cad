@@ -2325,6 +2325,9 @@ void rememberPicks(Document& doc, const BuildResult& r) {
             if (Feature* f = doc.find(id)) f->snaps[k].off = off;
     for (auto& [key, v] : r.loopRest)
         if (Feature* j = doc.find(dofJoint(key))) setRest(*j, dofWay(key), v);
+    if (r.lookFaces.size() == doc.render.faces.size() + doc.render.decals.size())
+        for (size_t k = 0; k < r.lookFaces.size(); k++)
+            (k < doc.render.faces.size() ? doc.render.faces[k].face : doc.render.decals[k - doc.render.faces.size()].face) = r.lookFaces[k].pick;
     // Joints follow their faces, and so do their hinge lines: the next change starts from where they are now.
     for (auto& [id, h] : r.jointHinges)
         if (Feature* j = doc.find(id); j && j->motion == 3) { j->hingeA = h.a; j->hingeB = h.b; }
@@ -2885,8 +2888,21 @@ struct FeatureKey {
         text = saveDocument(d);
     }
 };
+// The picks of faces with a look of their own (RENDER), in the order BuildResult::lookFaces has them.
+static std::vector<EdgeRef*> lookPicks(Document& doc) {
+    std::vector<EdgeRef*> out;
+    for (RenderFace& f : doc.render.faces) out.push_back(&f.face);
+    for (RenderDecal& d : doc.render.decals) out.push_back(&d.face);
+    return out;
+}
+
 void FirmPicks::beforeBuild(Document& doc, bool goesOn) {
-    if (!goesOn) m_kept.clear();
+    if (!goesOn) { m_kept.clear(); m_looks.clear(); }
+    const std::vector<EdgeRef*> looks = lookPicks(doc);
+    bool same = looks.size() == m_looks.size();
+    for (size_t k = 0; same && k < looks.size(); k++) same = Vector3Equals(looks[k]->a, m_looksBecame[k].a) && Vector3Equals(looks[k]->n1, m_looksBecame[k].n1);
+    if (same) for (size_t k = 0; k < looks.size(); k++) *looks[k] = m_looks[k];
+    else m_looks.clear();
     for (auto it = m_kept.begin(); it != m_kept.end();) {
         Feature* f = doc.find(it->first);
         if (!f || FeatureKey(*f).text != it->second.became) { it = m_kept.erase(it); continue; }  // changed by hand meanwhile
@@ -2907,7 +2923,11 @@ void FirmPicks::remember(Document& doc, const BuildResult& r) {
     for (const auto& [id, at] : r.holeAt) if (const Feature* h = doc.find(id)) ids.insert(h->sketchId);
     for (int id : ids)
         if (const Feature* f = doc.find(id); f && !m_kept.count(id)) m_kept[id].was = *f;
+    const std::vector<EdgeRef*> looks = lookPicks(doc);
+    if (m_looks.empty()) for (const EdgeRef* e : looks) m_looks.push_back(*e);
     rememberPicks(doc, r);
+    m_looksBecame.clear();
+    for (const EdgeRef* e : looks) m_looksBecame.push_back(*e);
     for (auto& [id, kept] : m_kept)
         if (const Feature* f = doc.find(id)) kept.became = FeatureKey(*f).text;
 }
@@ -5143,6 +5163,30 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         const int next = faceCount;
         for (int k : *b.mark->faces) { r.triFace.push_back(k + next); faceCount = std::max(faceCount, k + next + 1); }
     }
+    r.lookFaces.clear();
+    auto lookFace = [&](const EdgeRef& pick, int body) {
+        BuildResult::LookFace l;
+        l.pick = pick;
+        if (auto b = bodies.find(body); b != bodies.end() && !b->second.m.IsEmpty()) {
+            const refs::Tracker::Bodies mine = {{body, &b->second.m}};
+            refs::FaceHit hit;
+            if (l.pick.names.empty()) track.nameFace(l.pick, pick.a, pick.n1, mine, false);
+            if (track.findFace(l.pick, mine, hit)) {
+                l.middle = l.on = hit.centre;
+                l.normal = hit.normal;
+                l.found = true;
+                float most = 0;  // (the middle of a ring isn't on it: the middle of its biggest triangle is)
+                for (const auto& t : hit.tris)
+                    if (const float a = Vector3Length(Vector3CrossProduct(Vector3Subtract(t[1], t[0]), Vector3Subtract(t[2], t[0]))); a > most) {
+                        most = a;
+                        l.on = Vector3Scale(Vector3Add(Vector3Add(t[0], t[1]), t[2]), 1.0f / 3);
+                    }
+            }
+        }
+        r.lookFaces.push_back(l);
+    };
+    for (const RenderFace& f : doc.render.faces) lookFace(f.face, f.body);
+    for (const RenderDecal& d : doc.render.decals) lookFace(d.face, d.body);
     auto kept = std::make_shared<BodySolids>();
     for (auto& [id, b] : bodies)
         if (!b.empty()) kept->bodies[id] = b;

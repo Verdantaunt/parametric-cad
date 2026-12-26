@@ -119,6 +119,7 @@ enum class Icon {
     DeleteFace, Draft, Thicken, Emboss, SplitFace, ReplaceFace, Web, Bounding,
     BreakView, DimGap, MarkAll,
     CylinderJoint, PinSlot, PlanarJoint, BallJoint, AsBuiltJoint, RigidGroup,
+    Decal, Focus, Gallery, Capture,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.

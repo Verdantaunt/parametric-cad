@@ -10,6 +10,7 @@
 #include "TextOutline.h"
 #include "Demos.h"
 #include "Expr.h"
+#include <tuple>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -2085,12 +2086,38 @@ std::string saveDocument(const Document& doc) {
     }
     if (doc.render.used()) {
         const RenderScene& rs = doc.render;
-        json jr = {{"env", rs.env}, {"floor", rs.floor}, {"reflect", rs.reflect}, {"plainBack", rs.plainBack},
+        json jr = {{"env", rs.env < rnd::kEnvFile ? rs.env : 0}, {"floor", rs.floor}, {"reflect", rs.reflect}, {"plainBack", rs.back == rnd::kBackPlain},
                    {"lightTurn", rs.lightTurn}, {"lightHeight", rs.lightHeight}, {"softness", rs.softness},
                    {"brightness", rs.brightness}, {"size", rs.size}, {"quality", rs.quality}};
+        // (programs before v1.29 read what is above; the rest is only there when it isn't as usual)
+        if (rs.env >= rnd::kEnvFile) jr["ownLight"] = true;
+        if (rs.back > rnd::kBackPlain) jr["back"] = rs.back;
+        if (const RenderScene usual; !ColorIsEqual(rs.backColour, usual.backColour)) jr["backColour"] = {rs.backColour.r, rs.backColour.g, rs.backColour.b};
+        for (auto [key, v, usual] : std::initializer_list<std::tuple<const char*, float, float>>{{"contrast", rs.contrast, 0.0f}, {"warmth", rs.warmth, 0.0f}, {"saturation", rs.saturation, 1.0f},
+                                                                                                {"edge", rs.edge, 0.2f}, {"lens", rs.lens, 29.0f}, {"blur", rs.blur, 0.0f}})
+            if (v != usual) jr[key] = v;
+        if (rs.focusSet) jr["focus"] = vec3(rs.focus);
+        if (rs.size == rnd::kSizeOwn) jr["ownSize"] = {rs.ownW, rs.ownH};
+        if (!rs.ownData.empty()) { jr["ownName"] = rs.ownName; jr["ownData"] = rs.ownData; }
         json mats = json::object();  // by name, so the library can grow and change order
         for (const auto& [b, m] : rs.materials) mats[std::to_string(b)] = rnd::material(m).name;
         jr["materials"] = mats;
+        auto tweak = [](const RenderTweak& t) {
+            json j = json::object();
+            if (t.colour.a) j["colour"] = {t.colour.r, t.colour.g, t.colour.b};
+            if (t.rough >= 0) j["rough"] = t.rough;
+            if (t.scale != 1) j["scale"] = t.scale;
+            return j;
+        };
+        for (const auto& [b, t] : rs.tweaks) if (t.used()) jr["tweaks"][std::to_string(b)] = tweak(t);
+        for (const RenderFace& f : rs.faces) {
+            json j = {{"body", f.body}, {"face", edgesToJson({f.face})}, {"material", rnd::material(f.material).name}};
+            if (f.tweak.used()) j["tweak"] = tweak(f.tweak);
+            jr["faces"].push_back(j);
+        }
+        for (const RenderDecal& d : rs.decals)
+            jr["decals"].push_back({{"name", d.name}, {"data", d.data}, {"ext", d.ext}, {"body", d.body}, {"face", edgesToJson({d.face})}, {"move", vec2(d.move)},
+                                    {"width", d.width}, {"turn", d.turn}, {"opacity", d.opacity}, {"mirrored", d.mirrored}});
         root["render"] = jr;
     }
     if (doc.stress.used()) {
@@ -2160,6 +2187,10 @@ bool sameDocument(const Document& a, const Document& b) {
             q[k].data.clear();
         }
     }
+    if (x.render.ownData != y.render.ownData || x.render.decals.size() != y.render.decals.size()) return false;
+    for (size_t k = 0; k < x.render.decals.size(); k++)
+        if (x.render.decals[k].data != y.render.decals[k].data) return false;
+    for (Document* d : {&x, &y}) for (RenderDecal& c : d->render.decals) c.data.clear();
     return saveDocument(x) == saveDocument(y);
 }
 
@@ -2350,17 +2381,64 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             rs.env = std::clamp(jr.value("env", 0), 0, rnd::kEnvCount - 1);
             rs.floor = jr.value("floor", true);
             rs.reflect = std::clamp(jr.value("reflect", 1), 0, 2);
-            rs.plainBack = jr.value("plainBack", false);
+            rs.back = std::clamp(jr.value("back", jr.value("plainBack", false) ? 1 : 0), 0, (int)rnd::kBackNone);
             rs.lightTurn = jr.value("lightTurn", 80.0f);
             rs.lightHeight = jr.value("lightHeight", 50.0f);
             rs.softness = jr.value("softness", 0.45f);
             rs.brightness = jr.value("brightness", 1.0f);
             rs.size = std::clamp(jr.value("size", 2), 0, rnd::kSizeCount - 1);
             rs.quality = std::clamp(jr.value("quality", 1), 0, rnd::kQualityCount - 1);
+            rs.contrast = std::clamp(jr.value("contrast", 0.0f), -1.0f, 1.0f);
+            rs.warmth = std::clamp(jr.value("warmth", 0.0f), -1.0f, 1.0f);
+            rs.saturation = std::clamp(jr.value("saturation", 1.0f), 0.0f, 2.0f);
+            rs.edge = std::clamp(jr.value("edge", 0.2f), 0.0f, 5.0f);
+            rs.lens = std::clamp(jr.value("lens", 29.0f), 10.0f, 300.0f);
+            rs.blur = std::clamp(jr.value("blur", 0.0f), 0.0f, 100.0f);
+            if (jr.contains("backColour")) rs.backColour = toColor(jr.at("backColour"));
+            if (jr.contains("focus")) { rs.focusSet = true; rs.focus = toVec3(jr.at("focus")); }
+            if (jr.contains("ownSize")) { rs.ownW = std::clamp(jr.at("ownSize").at(0).get<int>(), 16, 8192); rs.ownH = std::clamp(jr.at("ownSize").at(1).get<int>(), 16, 8192); }
+            rs.ownName = jr.value("ownName", "");
+            rs.ownData = jr.value("ownData", "");
+            if (jr.value("ownLight", false) && !rs.ownData.empty()) rs.env = rnd::kEnvFile;
             if (jr.contains("materials"))
                 for (const auto& [k, n] : jr.at("materials").items()) {
                     int m = rnd::findMaterial(n.get<std::string>());
                     if (m >= 0) rs.materials[std::stoi(k)] = m;
+                }
+            auto tweak = [&](const json& j) {
+                RenderTweak t;
+                if (j.contains("colour")) t.colour = toColor(j.at("colour"));
+                t.rough = std::min(j.value("rough", -1.0f), 1.0f);
+                t.scale = std::clamp(j.value("scale", 1.0f), 0.05f, 50.0f);
+                return t;
+            };
+            if (jr.contains("tweaks"))
+                for (const auto& [k, t] : jr.at("tweaks").items()) rs.tweaks[std::stoi(k)] = tweak(t);
+            if (jr.contains("faces"))
+                for (const json& j : jr.at("faces")) {
+                    RenderFace f;
+                    const std::vector<EdgeRef> face = edgesFromJson(j.at("face"));
+                    if (face.empty()) continue;
+                    f.face = face[0];
+                    f.body = j.value("body", 0);
+                    f.material = std::max(0, rnd::findMaterial(j.value("material", "")));
+                    if (j.contains("tweak")) f.tweak = tweak(j.at("tweak"));
+                    rs.faces.push_back(f);
+                }
+            if (jr.contains("decals"))
+                for (const json& j : jr.at("decals")) {
+                    RenderDecal d;
+                    const std::vector<EdgeRef> face = edgesFromJson(j.at("face"));
+                    if (face.empty()) continue;
+                    d.face = face[0];
+                    d.name = j.value("name", ""); d.data = j.value("data", ""); d.ext = j.value("ext", ".png");
+                    d.body = j.value("body", 0);
+                    if (j.contains("move")) d.move = toVec2(j.at("move"));
+                    d.width = std::clamp(j.value("width", 30.0f), 0.1f, 10000.0f);
+                    d.turn = j.value("turn", 0.0f);
+                    d.opacity = std::clamp(j.value("opacity", 100.0f), 0.0f, 100.0f);
+                    d.mirrored = j.value("mirrored", false);
+                    rs.decals.push_back(d);
                 }
         }
         if (root.contains("stress")) {

@@ -867,3 +867,17 @@ def AsBuiltJoint(i):
 def RigidGroup(i):
     i.solid(rect(2.5,17.5,10,11.5),3.6,'g',0); i.solid(rect(17,17.5,9,11.5),3.6,'b',1); i.line([(8,12.5),(8,6),(23,6),(23,12.5)],'or',2,1)
     i.dot(8,12.5,2.1,'or'); i.dot(23,12.5,2.1,'or')
+
+@ico
+def Decal(i):  # a picture on the front of a box
+    i.solid(rect(3,9,20,20),5.5,'g',0); i.add(rect(6.5,12.5,13,13),'bF'); i.add(ell(10.6,16.4,1.9,1.9),'hl'); i.add(poly((7.6,24.4),(13.6,17.4),(18.4,24.4)),'hl')
+@ico
+def Focus(i):  # sharp in the middle of the corners of a viewfinder
+    for x,y,u,v in((3,3,1,1),(29,3,-1,1),(3,29,1,-1),(29,29,-1,-1)): i.line([(x+7*u,y),(x,y),(x,y+7*v)],w=1.6)
+    i.dot(16,16,6.6,'gF',0); i.dot(16,16,4.2,'bF',1); i.dot(16,16,1.4,'hl')
+@ico
+def Gallery(i):  # pictures on top of each other
+    i.add(rect(9,3.5,20,15),'gS'); i.add(rect(6,7,20,15),'gF',1); i.add(rect(3,10.5,20,17),'gT',1); i.add(rect(5,12.5,16,13),'bF'); i.add(ell(9.4,16.4,1.8,1.8),'hl'); i.add(poly((6,24.6),(13.2,17),(20,24.6)),'hl')
+@ico
+def Capture(i):  # a camera
+    i.add(poly((10,9),(12.4,5),(19.6,5),(22,9)),'gS'); i.add(rect(3,9,26,18),'gF'); i.add(rect(3,9,26,3),'gT'); i.dot(16,18.6,7,'gT',.8); i.dot(16,18.6,5.2,'bF'); i.dot(14.4,17,1.5,'hl'); i.add(rect(24,10.6,3,2.2),'or')

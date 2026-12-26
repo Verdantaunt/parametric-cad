@@ -144,6 +144,8 @@ std::string fmt(float v);  // a number as it is shown: at most two decimals (App
 
 bool drillsForward(const BuildResult& part, const SketchPlane& p, const Shape& circle);  // AppTools.cpp
 
+namespace pt { struct Scene; }  // RenderTrace.h
+
 class App {
 public:
     App(int argc, char** argv);
@@ -1291,6 +1293,7 @@ private:
     int                   m_overEdgeOf = -1, m_overEdgeBuilt = -1;
     std::vector<EdgeRef>  m_overPieces;
     bool     facesReady();
+    bool     makeFaces();
     void     dropPicks();
     void     checkPicks();
     int  bodyHere();   // pickBody, a few pixels wider
@@ -1663,34 +1666,89 @@ public:
     struct RenderGpu;
     struct RenderGpuFree { void operator()(RenderGpu* g) const; };
 private:
-    std::unique_ptr<RenderGpu, RenderGpuFree> m_rgpu;  // shaders and render targets, made on first use
+    std::unique_ptr<RenderGpu, RenderGpuFree> m_rgpu;  // shaders, pictures and the ray tracer's work, made on first use (RenderView.h)
     bool            m_renderWs = false;
-    bool            m_renderRefine = true;   // keep refining the view while nothing moves
-    int             m_renderPasses = 0;      // passes averaged in the view so far
-    int             m_renderMatHover = -1;
-    int             m_renderSlider = -1;     // panel slider being dragged
-    std::string     m_renderPending;         // a PNG to render at the start of a coming frame
-    int             m_renderPendingFrame = 0;
+    bool            m_renderRefine = true;   // trace the view while nothing moves
+    int             m_renderPasses = 0;      // passes in the traced view so far
     std::string     m_scriptRender;          // tests: --render-export f
     int             m_scriptRenderSamples = 0;
     void            enterRender(bool on);
     void            ensureRenderGpu();
-    void            fillRenderItems(bool view);
+    void            fillRenderItems();
+    std::function<std::shared_ptr<const pt::Scene>()> traceScene(const Camera3D& cam);
     uint64_t        renderSceneStamp() const;
     void            renderViewPasses();
     void            showRenderView();
     bool            renderPng(const std::string& path, int W, int H, int samples);
-    void            exportRender(const std::string& given = "");
-    void            runPendingRender();
+    void            waitForRender();
     void            makeMaterialPreviews();
+    void            drawRenderWorkspace();
     bool            renderPanelHit() const;
     std::string     renderHint() const;
-    void            renderClick();
     void            renderKeys();
+    // what a click in the view does, and what is picked: bodies (m_selBodies) or faces
+    struct RenderPick { int body = -1, face = -1; Vector3 at{}; EdgeRef ref; };
+    enum class RenderPlace { None, Focus, Decal };
+    RenderPlace     m_renderPlace = RenderPlace::None;
+    bool            m_renderPickFaces = false;
+    std::vector<RenderPick> m_renderFaces;
+    int             m_renderBuilt = -1;      // m_buildCount they belong to
+    bool            renderFacesReady();
+    int             renderFaceAt(int body, Vector3 p, Vector3 n) const;
+    bool            renderPick(RenderPick& p);
+    RenderFace*     renderFaceOf(const RenderPick& p);
+    void            renderFacesChanged();
+    void            renderClick();
+    void            drawRenderPicks();
+    // materials
+    int             m_renderDragMat = -1;    // the ball being dragged out of the library
+    bool            m_renderDragged = false; // ... and it has moved
+    Vector2         m_renderDragFrom{};
     void            applyMaterial(int m);
-    void            drawRenderWorkspace();
+    void            applyMaterialTo(int m, const std::vector<RenderPick>& faces, const std::vector<int>& bodies);
+    bool            ownRenderFaces(const std::vector<RenderPick>& faces);
+    void            dropRenderFaces(const std::vector<RenderPick>& faces);  // back to the material of the body
+    void            dropMaterial(int m);
+    // decals
+    int             m_decal = -1;            // the chosen one
+    bool            m_decalDrag = false, m_decalMoved = false;
+    Vector3         m_decalGrab{};
+    RenderDecal     m_decalNew;              // waits for a click on a face
+    static void     decalFrame(Vector3 out, float turn, Vector3& right, Vector3& up);
+    void            addDecal(const std::string& given = "");
+    void            placeDecal(const RenderPick& p);
+    void            removeDecal(int i);
+    int             decalAt(int body, Vector3 p) const;
+    void            dragDecal();
+    // surroundings
+    void            renderAround();
+    void            loadSurroundings(const std::string& given = "");
+    // finished pictures
+    void            startRender();
+    void            stopRender();
+    void            watchRender();
+    void            keepRender();
+    void            readShots();
+    void            loadShots();
+    void            openShot(int i);
+    void            openGallery();
+    bool            renderWindowOpen() const;
+    void            saveShotAs();
+    void            deleteShot(int i);
+    void            captureView();
+    // the panel and the window with a finished picture (AppRenderPanel.cpp)
+    int             m_renderTab = 0;         // 0 materials, 1 decals, 2 scene, 3 camera, 4 picture
+    int             m_renderSlider = -1;     // the slider being dragged
+    int             m_renderColour = 0;      // the colour picker that is open: 1 material, 2 backdrop
+    Vector3         m_renderHsv{};
+    std::string     m_renderSearch, m_renderHex;
+    int             m_renderGroup = 0;       // 0 = all
+    float           m_renderShift = 0, m_renderTall = 0;  // how far it is scrolled, and how high it is
+    float           m_shotShift = 0;
+    void            showRenderTab(int tab);
     void            drawRenderPanel();
-    float           m_renderShift = 0, m_renderTall = 0;  // how far its settings are scrolled, and how high they are
+    void            drawRenderWindow();
+    bool            renderColour(Color& c, float x, float& y, float w);
 
     // SHEET METAL tab (AppSheet.cpp): sheet from a sketch, flanges, bends, unfold, flat DXF
     struct SheetPickEdge { int owner = 0, seg = 0; Vector3 a{}, b{}; };
