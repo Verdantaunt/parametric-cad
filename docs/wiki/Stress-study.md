@@ -7,7 +7,7 @@ Will the part hold? You say what is held and what pushes, and the program works 
 ## How
 
 1. **SIMULATE > Stress**.
-2. **+ Held**, then click the faces that are screwed or glued down. They turn blue.
+2. **+ Held**, then click the faces that are screwed or glued down. They turn blue. Click as many as you like, then press **Done**.
 3. **+ Force**, then click the face something pushes on, and type how many newtons. 10 N is about the weight of 1 kg.
 4. Choose the material, and which way the layers go.
 5. Read the answer.
@@ -27,7 +27,7 @@ It is worked out in the background, usually in a second or two. Change the size 
 | **Lasts** | How many times the load can come and go before the part cracks. Press **On and off** to change to **Both ways**, for a load that also pulls just as hard the other way. That wears much more. |
 | **Trust it?** | Press **Check**, and it is worked out once more with smaller cubes. If the answer hardly changes, the cubes were small enough. If it does, you are told to choose finer ones, or that a sharp corner is to blame. |
 
-The bracket in the picture gets 0.4, so it would snap. A thicker rib or a bigger fillet in the corner helps, and you see the difference as soon as you have changed it.
+The bracket in the picture gets less than 1, so it would snap. A thicker rib or a bigger fillet in the corner helps, and you see the difference as soon as you have changed it.
 
 ## What can hold and push
 
@@ -35,6 +35,8 @@ The bracket in the picture gets 0.4, so it would snap. A thicker rib or a bigger
 | --- | --- |
 | Fixed | Can't move at all |
 | Slides | Held square to the face, but free along it. On a round hole that is a pin or a bearing. |
+| Leans | Only rests on something hard, like a floor or a wall. It can lift off, and it slides when the push is stronger than the friction. |
+| Screw | A screw through each round hole you click. See [Screws](#screws). |
 
 | Load | |
 | --- | --- |
@@ -43,7 +45,23 @@ The bracket in the picture gets 0.4, so it would snap. A thicker rib or a bigger
 | Twist | Newton metres, like a key on a nut |
 | Weight | The part's own weight |
 
-You can have as many as you like.
+You can have up to 6 things that hold and 8 loads.
+
+### Load cases
+
+A shelf has books on it one day and somebody who leans on it the next. Press **+ Case** beside LOADS and the study gets one tab for each. Every case has its own sizes for the same loads, and its own weight on or off. Type 0 for a load that isn't there in that case.
+
+![A bracket held by two screws, with three load cases](images/stress-cases.png)
+
+Each tab shows its safety factor, and **Worst case** opens the one that is hardest on the part. The report has a table with all of them. 6 cases is the most.
+
+### Screws
+
+Choose **Screw** for something that is held, and click the round holes. The program finds out what the screw goes into: the part behind the hole, or a wall if there is nothing there. **Turn** puts the head at the other end.
+
+The number beside it is how hard the screw is tightened, in newtons. By hand an M3 is about 180 N and an M5 about 500 N. The rest of the part only leans on what is behind it, so it can lift off, just like in real life.
+
+Under the answer you see how hard each screw is pulled and pushed sideways. For a screw that goes into a plastic part the report also has a rough guess of when the thread is torn out. The strength of the screw itself is not checked.
 
 ### A whole face or a point
 
@@ -96,7 +114,10 @@ At the bottom you see what each **joint** has to carry: the whole force through 
 
 Good to know:
 
-- Joined parts are **glued over the whole contact**. A screw only holds in one spot, so the real thing gives more. Parts that only lean on or slide against each other can't be worked out.
+- **Parts that touch** says what they do to each other. **Are glued**: they never let go. **Lean, with friction**: they press on each other, but come apart when something pulls. **Slide freely**: the same without friction. Each joint can also have its own, in the list under the answer.
+- **Friction** is about 0.3 for plastic on plastic, 0.4 on wood and 0.8 for rubber.
+- When parts lean or hang in screws, the program tries until it has found out what presses where. That takes longer, and a new size of a load has to be worked out again. If something can slide or tip away, it says so.
+- A gap between two parts that is wider than about one cube is not seen: they go through each other there.
 - Along the edge of a joint between two different materials the stress gets higher the finer the cubes are. Don't trust the very highest number just there.
 - It works for **Stress**, **Vibration**, **Buckling** and **Heat**. **Lighter shape** takes one part at a time.
 
@@ -142,6 +163,20 @@ Type how much to **Keep**, and the program takes away the material that does the
 
 Places where something pushes are kept. Holes for screws in other places are not known to the program, so add a hold or a load there.
 
+### Drop
+
+![A bracket that is dropped on its corner](images/stress-drop.png)
+
+Does it survive a fall? Type how high it falls **From**, and choose what it **Lands on**: one of its sides, or **A place you pick**, such as a corner. Nothing has to be held or pushed. The floor is as hard as concrete.
+
+The program follows the fall in thousands of tiny steps, from when the part touches the floor until it is off again. That takes from a few seconds to a minute or so. The colours show the highest stress each place was under at any time.
+
+- **Breaks from** is about how high a fall it takes.
+- **Brakes with** 1800 g means that everything on the part gets 1800 times as heavy for a moment. Think of that if a battery or a circuit board sits in it.
+- A sharp corner is squeezed flat where it lands. The panel says about how much, and that place doesn't count in the safety factor.
+- Things hardly ever land quite flat. Try a corner and an edge as well, they are often worse.
+- What you add under Stress, held faces and loads, isn't used here. Parts together are always glued.
+
 ## The report
 
 **Report...** writes a PDF about the study that is open, with the answer first.
@@ -152,6 +187,7 @@ Places where something pushes are kept. Holes for screws in other places are not
 | Vibration | The speeds to stay away from, a picture of every way it shakes, and the slowest vibration in other materials |
 | Buckling | How it gives way, how big the loads may get, and whether it buckles before the material breaks, also in other materials |
 | Heat | How warm it gets outside and inside, the stress from the heat, and which materials stay hard |
+| Drop | Whether it survives, how hard it is hit, pictures from all sides and cut open, and how other materials and print directions would do |
 
 **Lighter shape** has no report. Press **Use this shape** first, then make a report about the finished part.
 
@@ -179,10 +215,10 @@ TPU and other rubber are left out on purpose. They bend far more than this way o
 
 - Keep a safety factor of 2 or more.
 - Sharp inside corners show very high stress in a tiny spot. A fillet there helps both in the program and in real life.
-- Round parts that are twisted can show too much stress, about 25% in our tests. The part is built from small cubes, and a circle made of cubes has steps.
+- Round parts that are twisted can show a bit too much stress, 5 to 15% in our tests. The part is built from small cubes, and a circle made of cubes has steps.
 - Finer cubes are more exact but slower.
 - How many times it lasts is the roughest number of all. Read it as thousands or millions, not as a count.
-- Buckling, vibration and heat are not looked at in the ordinary stress study. Choose them in the list.
-- It doesn't look at knocks and drops, at plastic that slowly sags under a load for months, or at parts that only lean on or slide against each other.
+- Buckling, vibration, heat and drops are not looked at in the ordinary stress study. Choose them in the list.
+- It doesn't look at plastic that slowly sags under a load for months. In a drop, plastic is also more brittle than the numbers here say.
 
 **Don't use it for anything that can hurt somebody if it breaks.**

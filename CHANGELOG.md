@@ -4,6 +4,20 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: load cases, screws and a drop test in the stress study
+
+- **Load cases.** *+ Case* beside LOADS: the same part with other sizes of the loads, each with its own safety factor. *Worst case* opens the
+  hardest one, and the report has a table of them all.
+- **Screws.** Choose *Screw* for a held hole. The rest of the part can lift off the wall, and you see how hard each screw is pulled and pushed.
+  You can tighten it, and it can also go into another part.
+- **Parts that only lean on or slide against each other**, with friction, for all of them or one joint at a time. A held face can lean too,
+  like something that stands on a floor.
+- **Drop test.** Choose *Drop* in the list at the top: how high it falls from and what it lands on. You get the safety factor, how high it takes,
+  and how hard it is hit. It has a report as well.
+- **Round and slanted parts are more exact.** A twisted rod used to show 20 to 60 % too much stress, now it is 5 to 15 %. So a study you had from
+  before can show slightly other numbers.
+- **Fixed:** the click after the first held face became a force. Now it is another held face, until you press Done.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

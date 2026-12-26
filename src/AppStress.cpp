@@ -1840,6 +1840,7 @@ void App::drawStressLoads() const {
     const float len = std::max(2.0f, size * 0.18f);
     for (size_t i = 0; i < st.loads.size(); i++) {
         const StressLoad& l = st.loads[i];
+        if (l.amount == 0 && !st.cases.empty() && m_stressView > 0) continue;  // not in this load case
         const std::vector<int> all = study::allTris(m_stressFound.loads[i]);
         if (all.empty() || all.back() >= (int)tris.size()) continue;
         if (l.kind == 2) {

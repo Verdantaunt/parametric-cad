@@ -203,7 +203,8 @@ Drop drop(Result& R, Vector3 way, float height, Progress p, Cancel c) {
     float weak = 1e30f;
     for (const PartAnswer& P : R.parts) if (P.elements) weak = std::min(weak, P.yield);
     const double crushed = 0.5 * whole * speed * speed / weak;
-    out.dent = most / std::max(1e-9, wide) < weak ? 0.0f : (float)std::min(std::cbrt(3 * crushed), crushed / std::max(1e-9, wide));
+    const double corner = std::cbrt(3 * crushed);  // a corner is squeezed this far, something flat much less
+    out.dent = most / std::max(1e-9, wide) < weak ? 0.0f : (float)(wide < 2 * corner * corner ? corner : crushed / wide);
     const std::vector<char> ring = [&] {
         std::vector<char> on(corners, 0);
         for (size_t n = 0; n < corners; n++) on[n] = touched[R.cornerNode[n]];
