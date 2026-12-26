@@ -42,6 +42,8 @@ Five new tools from Fusion's CREATE and MODIFY menus, and more ways to use Fille
 
 Right-click a face for **Split this face** and **Move this face to another**.
 
+A box, cylinder, tube, sphere or torus now stands on the face or construction plane that was picked before the tool was started.
+
 ## Unreleased: sheet metal like Fusion
 
 The SHEET METAL tab makes real boxes now: walls that meet are fitted to each other, and everything you cut later is in the flat pattern.

@@ -3986,6 +3986,21 @@ void App::moveStepsTo(const std::vector<int>& ids, int gap) {
 
 void App::addPrimitive(int kind) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
+    // What was picked before the tool was started: a flat face or a construction plane to stand on
+    const PartPick* face = flatPick();
+    const PartPick there = face ? *face : PartPick{};
+    SketchPlane stand;
+    int cap = 1, attach = -1;
+    if (face) {
+        const Vector3 n = m_edgeBuild.tris[there.tri].normal;
+        stand  = planeFromFace(there.at, n);
+        attach = findCapFace(m_doc, there.at, n, cap, there.tri < (int)m_edgeBuild.triFeature.size() ? m_edgeBuild.triFeature[there.tri] : -1);
+    }
+    const Feature* on = m_mode == Mode::Model ? m_doc.find(m_selectedFeature) : nullptr;
+    const ConGeom* geom = on ? conGeom(on->id) : nullptr;
+    const bool onPlane = !face && geom && geom->type == ConGeom::Plane && (m_rollback < 0 || m_doc.indexOf(on->id) < m_rollback);
+    const int planeId = onPlane ? on->id : -1;
+    if (onPlane) stand = geom->plane;
     enterModel();
     beginChange();
     const bool dirty = m_wasDirty;
@@ -3995,7 +4010,7 @@ void App::addPrimitive(int kind) {
     int id = addPrimitiveFeatures(m_doc, kind, currentBody(), at);
     if (at >= 0) m_rollback += (int)(m_doc.features.size() - before);
     rebuild();
-    if (!m_build.empty && (int)m_doc.features.size() <= 5) fitView();
+    if (!m_build.empty && (int)m_doc.features.size() <= 5 && there.tri < 0 && !onPlane) fitView();
     editFeature(id);
     if (m_mode == Mode::EditFeature) {  // adding it and its dialog are one step: Cancel takes it away again
         m_undo.pop_back();
@@ -4015,7 +4030,14 @@ void App::addPrimitive(int kind) {
     if (tips[kind][0]) message(tips[kind]);
     if (const Feature* f = m_doc.find(id); f && f->primitive && m_mode == Mode::EditFeature) {  // a plain box, ball...: stands it free, or does it touch the part?
         m_autoOp = id;
-        rebuild();
+        if (there.tri >= 0) {
+            m_hoverFacePoint  = there.at;
+            m_hoverFaceAttach = attach;
+            m_hoverFaceCap    = cap;
+            m_doc.find(id)->body = there.body;  // it grows out of that part
+            shapeOn(stand, "Face", there.at);
+        } else if (onPlane) shapeOn(stand, m_doc.find(planeId)->name, stand.origin, planeId);
+        else rebuild();
     }
 }
 

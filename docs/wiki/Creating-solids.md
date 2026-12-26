@@ -101,7 +101,9 @@ Press **Add a rail to follow** in the loft window and click a line or an arc. A 
 | <img src="icons/PrintedHinge.png" width="32" alt=""> | Hinge | Prints as one piece and turns straight off the printer |
 | <img src="icons/Hook.png" width="32" alt=""> | Snap-fit hook | A springy hook that clicks into a slot |
 
-They stand on the ground, on a face or on a construction plane. Drag the arrows or type.
+The box, cylinder, tube, sphere and torus stand on the ground, on a face or on a construction plane. Click the face first and then the shape, or use **Placed on** in its window. Drag the arrows or type.
+
+The others start on the ground. Use [Move/Copy](Changing-solids.md#movecopy) to put them in place.
 
 ![The box tool](images/box-tool.png)
 
