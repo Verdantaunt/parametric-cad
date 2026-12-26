@@ -4,6 +4,8 @@
 #include "Construct.h"
 #include "Document.h"
 #include <array>
+#include <manifold/manifold.h>
+#include "SheetMetal.h"
 #include "StepFile.h"
 #include <map>
 #include <memory>
@@ -51,6 +53,9 @@ struct BuildResult {
     std::map<int, std::map<int, EdgeRef>>      holeRound;  // ... and the round edges some of them are in the middle of (Feature::holeRound)
     std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
+    // Sheet metal: where the sheet with this feature id is now, and whether it lies flat. (Until something else is done to its body than cutting it.)
+    struct SheetPlace { int body = 1; bool flat = false; manifold::mat3x4 pose = manifold::mat3x4(manifold::la::identity); };
+    std::map<int, SheetPlace>                  sheets;
     std::shared_ptr<const BodySolids>          solids;
     std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
     mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
@@ -64,6 +69,9 @@ struct BuildMemory;
 std::shared_ptr<BuildMemory> makeBuildMemory();
 std::shared_ptr<BuildMemory> copyBuildMemory(const BuildMemory& m);
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
+
+// The flat pattern of a sheet as the part is now, with the holes that later steps made in it. `note`: what isn't in it ("" = all is).
+bool flatPattern(const Document& doc, const BuildResult& r, int sheetId, sheet::Layout& out, std::string& error, std::string& note);
 
 // Square millimetres of the areas a feature uses. What two areas share counts once.
 float featureArea(const Feature& f, const Feature& sketch);

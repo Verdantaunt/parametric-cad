@@ -1,0 +1,322 @@
+// Checks for sheet metal (SheetMetal.cpp): where flanges stand, corners, slots, hems, bent profiles, and holes made on the bent
+// part that have to be in the right place in the flat pattern. With K-factor 0.5 bending keeps the volume, so the folded part
+// must weigh what its flat pattern does.
+#include "Check.h"
+#include "Demos.h"
+#include "DxfIO.h"
+#include "Modeler.h"
+#include "raymath.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <string>
+#include <tuple>
+
+namespace {
+
+int s_failures = 0;
+
+struct Sheet {
+    Document doc;
+    int      sketch = 0, sheet = 0;
+
+    int add(Feature f, FeatureType t) {
+        f.id = doc.nextId++; f.type = t; f.name = doc.newName(t);
+        doc.features.push_back(f);
+        return f.id;
+    }
+    Feature& at(int id) { return *doc.find(id); }
+    // A plate w by h from the origin, 2 thick, bent with radius 2
+    Sheet(float w, float h, bool fitted = true) {
+        Feature sk;
+        sk.plane = topPlane(); sk.planeName = "Top"; sk.hidden = true;
+        sk.shapes = {makeRect(1, {0, 0}, w, h)};
+        sk.nextShapeId = 2;
+        sketch = add(sk, FeatureType::Sketch);
+        sheetOf(1, fitted);
+    }
+    explicit Sheet(std::vector<Vector2> pts, bool closed = true, bool fitted = true, float width = 0) {
+        Feature sk;
+        sk.plane = topPlane(); sk.planeName = "Top"; sk.hidden = true;
+        Shape s;
+        s.id = 1; s.pts = std::move(pts); s.closed = closed;
+        sk.shapes = {s};
+        sk.nextShapeId = 2;
+        sketch = add(sk, FeatureType::Sketch);
+        sheetOf(1, fitted);
+        at(sheet).contour = !closed;
+        at(sheet).distance = width;
+    }
+    void sheetOf(int shape, bool fitted) {
+        Feature f;
+        f.sketchId = sketch; f.shapeId = shape;
+        f.sheetThickness = 2; f.bendRadius = 2; f.kFactor = 0.5f;
+        if (fitted) { f.cornerGap = 0.4f; f.reliefKind = 1; f.reliefWidth = 2; f.reliefDepth = 1; }
+        sheet = add(f, FeatureType::SheetMetal);
+    }
+    // The edge whose middle in the flat pattern is nearest to p
+    Feature::SheetEdge near(Vector2 p) {
+        sheet::Layout L;
+        std::string err;
+        Feature::SheetEdge best{0, -1, 0};
+        float bd = 1e9f;
+        if (!sheet::layout(doc, sheet, L, err)) return best;
+        for (const sheet::Edge& e : L.edges)
+            if (float d = Vector2Distance(Vector2Scale(Vector2Add(e.a, e.b), 0.5f), p); d < bd) { bd = d; best.owner = e.owner; best.seg = e.seg; }
+        return best;
+    }
+    int flange(std::vector<Vector2> on, float height, int pos = 1, int from = 1, float angle = 90, bool down = false) {
+        Feature f;
+        f.sourceId = sheet; f.distance = height; f.angle = angle; f.bendPos = pos; f.heightFrom = from; f.holeFlip = down;
+        for (size_t k = 0; k < on.size(); k++) {
+            Feature::SheetEdge e = near(on[k]);
+            e.key = (int)k;
+            if (k == 0) { f.edgeOwner = e.owner; f.edgeSeg = e.seg; } else f.moreEdges.push_back(e);
+        }
+        return add(f, FeatureType::Flange);
+    }
+    // A hole of this diameter right through everything at x, y of a plane
+    int hole(SketchPlane plane, float x, float y, float d) {
+        Feature sk;
+        sk.plane = plane; sk.planeName = "Top"; sk.hidden = true;
+        sk.shapes = {makeCircle(1, {x, y}, d)};
+        sk.nextShapeId = 2;
+        Feature f;
+        f.sketchId = add(sk, FeatureType::Sketch); f.shapeId = 1;
+        f.distance = 500; f.symmetric = true; f.cut = true; f.body = 0;
+        return add(f, FeatureType::Extrude);
+    }
+};
+
+int openEdges(const BuildResult& r) {
+    std::map<std::tuple<float, float, float, float, float, float>, int> sides;
+    for (const Triangle3& t : r.tris)
+        for (auto [a, b] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}}) {
+            sides[{a.x, a.y, a.z, b.x, b.y, b.z}]++;
+            sides[{b.x, b.y, b.z, a.x, a.y, a.z}]--;
+        }
+    int n = 0;
+    for (auto& [e, k] : sides) n += k != 0;
+    return n;
+}
+
+// Builds it, folded and as a flat pattern, and compares: the size of the bent part (w, d, h; 0 = any), the volumes, and
+// the area of the flat pattern (0 = any). bodies: in how many loose pieces it is (they must hang together).
+void sheetCheck(const char* name, Sheet& s, Vector3 size, double area, const std::string& wantError = "", double loose = 0.004) {
+    std::string why;
+    const BuildResult r = buildModel(s.doc);
+    std::string error;
+    for (const std::string& e : r.errors) if (!e.empty() && error.empty()) error = e;
+    if (!wantError.empty()) {
+        const bool ok = error.find(wantError) != std::string::npos;
+        std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", name, ok ? ("says: " + error).c_str() : ("wrong answer: " + error).c_str());
+        s_failures += !ok;
+        return;
+    }
+    char buf[300];
+    double v = 0;
+    for (const BodyStats& b : bodyStats(r)) v += b.volume;
+    const Vector3 is = Vector3Subtract(r.boundsMax, r.boundsMin);
+    sheet::Layout L;
+    std::string err, note;
+    if (!flatPattern(s.doc, r, s.sheet, L, err, note)) error += err;
+    const float t = s.at(s.sheet).sheetThickness;
+    if (!error.empty()) why = error;
+    else if (!note.empty()) why = note;
+    else if (openEdges(r)) why = "not closed";
+    else if ((size.x && std::fabs(is.x - size.x) > 0.02f) || (size.y && std::fabs(is.y - size.y) > 0.02f) || (size.z && std::fabs(is.z - size.z) > 0.02f)) why = "wrong size";
+    else if (std::fabs(v - L.flatArea * t) > v * loose) why = "the flat pattern doesn't weigh the same";
+    else if (area && std::fabs(L.flatArea - area) > area * 1e-3) why = "wrong area";
+    else {  // shown flat it is that flat pattern
+        s.at(s.sheet).flatView = true;
+        const BuildResult f = buildModel(s.doc);
+        double fv = 0;
+        for (const BodyStats& b : bodyStats(f)) fv += b.volume;
+        if (openEdges(f) || std::fabs(fv - L.flatArea * t) > fv * 1e-3 || std::fabs(std::min({f.boundsMax.x - f.boundsMin.x, f.boundsMax.y - f.boundsMin.y, f.boundsMax.z - f.boundsMin.z}) - t) > 0.01f) why = "wrong when shown flat";
+        s.at(s.sheet).flatView = false;
+    }
+    std::snprintf(buf, sizeof buf, "%.2f x %.2f x %.2f, %.1f mm3, flat %.1f mm2 (%.2f x %.2f), %zu bends%s%s", is.x, is.z, is.y, v, L.flatArea, L.flatW, L.flatH, L.bendLines.size(), why.empty() ? "" : " - ", why.c_str());
+    std::printf("%s %-24s %s\n", why.empty() ? "ok  " : "FAIL", name, buf);
+    s_failures += !why.empty();
+}
+
+void say(bool ok, const char* name, const std::string& what) {
+    std::printf("%s %-24s %s\n", ok ? "ok  " : "FAIL", name, what.c_str());
+    s_failures += !ok;
+}
+
+}  // namespace
+
+int checkSheet() {
+    s_failures = 0;
+    const float W = sheet::bendAllowance(90, 2, 0.5f, 2);
+    {   // outside in line with the edge, 20 high from the outer face: the part is as big as the plate and 20 high
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        sheetCheck("sheet-inside", s, {60, 20, 40}, 60 * (40 - 4 + W + 16));
+        s.at(s.doc.features.back().id).bendPos = 2;
+        sheetCheck("sheet-outside", s, {60, 20, 42}, 60 * (40 - 2 + W + 16));
+        s.at(s.doc.features.back().id).bendPos = 0;
+        s.at(s.doc.features.back().id).heightFrom = 2;
+        sheetCheck("sheet-adjacent", s, {60, 22, 44}, 60 * (40 + W + 18));
+    }
+    {   // four walls in one go, fitted to each other at the corners
+        Sheet s(60, 40);
+        const int f = s.flange({{30, 0}, {60, 20}, {30, 40}, {0, 20}}, 20);
+        sheetCheck("sheet-tray", s, {60, 20, 40}, 0);
+        s.at(s.sheet).cornerKind = 1; s.at(s.sheet).cornerSize = 5;
+        sheetCheck("sheet-corner-holes", s, {60, 20, 40}, 0);
+        for (int pos : {0, 2}) { s.at(f).bendPos = pos; sheetCheck(pos ? "sheet-tray-outside" : "sheet-tray-adjacent", s, pos ? Vector3{64, 20, 44} : Vector3{68, 20, 48}, 0); }
+        s.at(f).bendPos = 1;
+        s.at(f).angle = 60;
+        sheetCheck("sheet-tray-open", s, {}, 0);
+        s.at(f).angle = 120; s.at(f).distance = 14;
+        sheetCheck("sheet-tray-leaning-in", s, {}, 0);
+        s.at(f).angle = 90; s.at(f).distance = 20;
+        // lips inwards on all four, also fitted
+        const float tip = -4 + 0 + W + 16;
+        s.flange({{30, -tip}, {60 + tip, 20}, {30, 40 + tip}, {-tip, 20}}, 8);
+        sheetCheck("sheet-tray-lips", s, {60, 20, 40}, 0);
+        s.hole(topPlane(), 30, -20, 6);  // through the front lip and the plate
+        sheetCheck("sheet-tray-hole", s, {60, 20, 40}, 0);
+    }
+    {   // an L-shaped plate: also an inside corner
+        Sheet s(std::vector<Vector2>{{0, 0}, {80, 0}, {80, 40}, {40, 40}, {40, 80}, {0, 80}});
+        s.flange({{40, 0}, {80, 20}, {60, 40}, {40, 60}, {20, 80}, {0, 40}}, 15);
+        sheetCheck("sheet-inside-corner", s, {80, 15, 80}, 0);
+    }
+    {   // a plate with slanted sides
+        Sheet s(std::vector<Vector2>{{0, 0}, {80, 0}, {60, 50}, {20, 50}});
+        const int f = s.flange({{40, 0}, {70, 25}, {40, 50}, {10, 25}}, 12);
+        sheetCheck("sheet-slanted", s, {}, 0);
+        s.at(f).moreEdges.clear();
+        sheetCheck("sheet-slanted-one", s, {80, 12, 50}, 0);
+    }
+    {   // part of an edge, with slots beside the bend
+        Sheet s(60, 40);
+        const int f = s.flange({{30, 0}}, 20);
+        s.at(f).widthKind = 1; s.at(f).sheetWidth = 20;
+        sheetCheck("sheet-part-width", s, {60, 20, 40}, 60 * 40 - 20 * 4 + 20 * (W + 16) - 2 * 2 * 5);
+        s.at(f).widthKind = 2; s.at(f).widthOff1 = 0; s.at(f).widthOff2 = 15;
+        sheetCheck("sheet-off-end", s, {60, 20, 40}, 60 * 40 - 45 * 4 + 45 * (W + 16) - 2 * 5);
+        s.at(s.sheet).reliefKind = 2;
+        sheetCheck("sheet-round-slot", s, {60, 20, 40}, 0);
+        s.at(f).widthKind = 1; s.at(f).sheetWidth = 80;
+        sheetCheck("sheet-too-wide", s, {}, 0, "wider than the edge");
+        s.at(f).widthKind = 0; s.at(f).distance = 3;
+        sheetCheck("sheet-too-short", s, {}, 0, "more than 4.00 mm");
+    }
+    {   // hems
+        const char* names[] = {"sheet-hem-closed", "sheet-hem-open", "sheet-hem-teardrop", "sheet-hem-rolled"};
+        for (int kind = 1; kind <= 4; kind++) {
+            Sheet s(60, 40);
+            const int f = s.flange({{30, 0}}, 12);
+            s.at(f).hem = kind; s.at(f).hemGap = kind == 4 ? 6.0f : 3.0f;
+            const float gap = kind == 1 ? 0.1f : s.at(f).hemGap;
+            sheetCheck(names[kind - 1], s, {60, 4 + gap, 40}, 0, "", kind == 1 ? 0.01 : 0.004);
+        }
+        Sheet s(60, 40);  // all round
+        const int f = s.flange({{30, 0}, {60, 20}, {30, 40}, {0, 20}}, 10);
+        s.at(f).hem = 2; s.at(f).hemGap = 2;
+        sheetCheck("sheet-hem-round", s, {60, 6, 40}, 0);
+    }
+    {   // a bent profile from an open line: a hat 100 wide. The line is the outside or the inside of each bend
+        Sheet s(std::vector<Vector2>{{0, 0}, {20, 0}, {20, 30}, {60, 30}, {60, 0}, {80, 0}}, false, true, 100);
+        sheetCheck("sheet-profile", s, {80, 100, 32}, 100 * (140 - 2 * 2 * (2 + 4) + 4 * W));
+        s.at(s.sheet).holeFlip = true;
+        sheetCheck("sheet-profile-flip", s, {80, 100, 32}, 100 * (140 - 2 * 2 * (2 + 4) + 4 * W));
+        s.at(s.sheet).holeFlip = false;
+        s.at(s.sheet).symmetric = true;
+        s.flange({{8, 50}}, 15);
+        sheetCheck("sheet-profile-flange", s, {80, 100, 32}, 0);
+        Sheet u(std::vector<Vector2>{{0, 0}, {20, 0}, {20, 3}, {60, 3}}, false, true, 100);
+        sheetCheck("sheet-profile-short", u, {}, 0, "Side 2 of the profile is too short");
+    }
+    {   // a hole across a bend, made on the bent part: folded and flat must weigh the same, and it must be longer than wide
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        SketchPlane tilt = topPlane();  // straight at the bend, from 45 degrees
+        const float c = std::sqrt(0.5f);
+        const Vector3 along = tilt.u, n = Vector3Scale(Vector3Add(tilt.n, tilt.v), c);
+        tilt.n = n; tilt.v = Vector3CrossProduct(n, along);
+        tilt.origin = {0, 0, 0};
+        s.hole(tilt, 30, 0, 3);
+        const BuildResult r = buildModel(s.doc);
+        sheet::Layout L;
+        std::string err, note;
+        flatPattern(s.doc, r, s.sheet, L, err, note);
+        Polygon2 hole;
+        for (const Polygon2& p : L.flatLoops) if (signedArea(p) < 0) hole = p;
+        float lo = 1e9f, hi = -1e9f, x0 = 1e9f, x1 = -1e9f;
+        for (Vector2 p : hole) { lo = std::min(lo, p.y); hi = std::max(hi, p.y); x0 = std::min(x0, p.x); x1 = std::max(x1, p.x); }
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "%.2f wide, %.2f long, in the middle of the bend: %.2f", x1 - x0, hi - lo, (lo + hi) / 2);
+        // 45 degrees through the bend: symmetric about its middle, which is W / 2 out from where it starts (4 in from the edge).
+        // On the neutral line (radius 3) a hole 3 wide spans 60 degrees: pi long
+        say(!hole.empty() && std::fabs(x1 - x0 - 3) < 0.05f && std::fabs(hi - lo - PI) < 0.03f && std::fabs((lo + hi) / 2 - (4 - W / 2)) < 0.05f, "sheet-hole-in-bend", buf);
+        sheetCheck("sheet-hole-in-bend-size", s, {60, 20, 40}, 0, "", 0.01);
+    }
+    {   // unfold, cut a round hole in the middle of the bend, fold again
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        Feature u;
+        u.sourceId = s.sheet;
+        s.add(u, FeatureType::Unfold);
+        const BuildResult flat = buildModel(s.doc);
+        s.hole(topPlane(), 30, 4 - W / 2, 6);
+        s.hole(topPlane(), 10, 20, 5);
+        const int back = s.add(u, FeatureType::Refold);
+        const double area = 60 * (40 - 4 + W + 16) - PI * (9 + 6.25);
+        say(std::fabs(flat.boundsMax.y - flat.boundsMin.y - 2) < 1e-3f, "sheet-unfold-step", "flat while it is unfolded");
+        sheetCheck("sheet-refold", s, {60, 20, 40}, area);
+        sheet::Layout L;
+        std::string err, note;
+        flatPattern(s.doc, buildModel(s.doc), s.sheet, L, err, note);
+        const std::string dxf = sheet::flatDxf(L);
+        std::vector<Shape> shapes;
+        readDxf(dxf, shapes, err);
+        int circles = 0;
+        for (const Shape& c : shapes) circles += c.type == ShapeType::Circle && (std::fabs(c.diameter - 6) < 0.01f || std::fabs(c.diameter - 5) < 0.01f);
+        say(circles == 2, "sheet-dxf-circles", std::to_string(circles) + " real circles in the DXF (want 2)");
+        s.at(back).type = FeatureType::Unfold;
+        sheetCheck("sheet-unfold-twice", s, {}, 0, "lies flat already");
+        s.at(back).type = FeatureType::Refold;
+        Document again;
+        const bool loaded = loadDocument(saveDocument(s.doc), again, err);
+        say(loaded && saveDocument(again) == saveDocument(s.doc), "sheet-save", "the same after saving and opening");
+    }
+    {   // moved and turned after bending, then drilled: the hole is still found
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        Feature m;
+        m.moveAxis = 1; m.angle = 30; m.move = {15, 7, -3};
+        s.add(m, FeatureType::Move);
+        const BuildResult moved = buildModel(s.doc);
+        const Vector2 middle = topPlane().to2D(Vector3Scale(Vector3Add(moved.boundsMin, moved.boundsMax), 0.5f));
+        s.hole(topPlane(), middle.x, middle.y, 4);
+        sheet::Layout L;
+        std::string err, note;
+        flatPattern(s.doc, buildModel(s.doc), s.sheet, L, err, note);
+        const double gone = 60 * (40 - 4 + W + 16) - L.flatArea;
+        char buf[120];
+        std::snprintf(buf, sizeof buf, "%.2f mm2 gone (want %.2f)", gone, PI * 4);
+        say(note.empty() && std::fabs(gone - PI * 4) < 0.1, "sheet-moved-hole", buf);
+    }
+    {   // a rounded corner is an arc in the DXF
+        Sheet s(60, 40);
+        s.doc.features[0].shapes = {makeRect(1, {0, 0}, 60, 40, 8)};
+        sheet::Layout L;
+        std::string err;
+        sheet::layout(s.doc, s.sheet, L, err);
+        const auto o = sheet::flatOutlines(L);
+        int arcs = 0;
+        if (o.size() == 1) for (float b : o[0].bulges) arcs += std::fabs(b - std::tan(PI / 8)) < 0.01f;
+        say(o.size() == 1 && o[0].pts.size() == 8 && arcs == 4, "sheet-dxf-arcs", std::to_string(arcs) + " arcs, " + std::to_string(o.empty() ? 0 : o[0].pts.size()) + " points (want 4, 8)");
+        // and the flange between two rounded corners gets slots
+        s.flange({{30, 0}}, 20);
+        sheetCheck("sheet-round-corners", s, {60, 20, 40}, 0);
+    }
+    return s_failures;
+}

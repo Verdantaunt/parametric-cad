@@ -3602,9 +3602,9 @@ int runCheck(int argc, char** argv) {
     }
     if (!only.empty()) {  // one group of checks, while working on what it is about
         const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"construct", checkConstruct}, {"tools", checkTools},
-                                                         {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed}};
+                                                         {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed}, {"sheet", checkSheet}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, edits, faces, construct, tools, assembly, studies or speed\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, construct, tools, assembly, studies, speed or sheet\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3769,6 +3769,7 @@ int runCheck(int argc, char** argv) {
     failures += checkAssembly();
     failures += checkConstruct();
     failures += checkTools();
+    failures += checkSheet();
     failures += checkStudies();
     failures += checkParts();
     std::printf("%d of %zu parts failed\n", failures, parts.size());

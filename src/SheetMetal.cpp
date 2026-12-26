@@ -5,6 +5,7 @@
 #include <manifold/cross_section.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -87,13 +88,14 @@ bool touches(const CrossSection& a, const CrossSection& b) {
 struct Layout::Impl {
     struct Region {
         CrossSection area;
+        CrossSection whole;  // the area before flanges cut it back and slots were cut in it (to find what is where)
         int          parentBend = -1;
         Aff          M;  // flat-pattern point (x, y, z up through the sheet) -> folded, in the plate's frame
         bool         placed = false;
     };
     struct Bend {
         D2           o, a, d;  // the zone starts on the line through o along a and runs W along d (into the moving side)
-        double       W = 0, theta = 0;  // flat width, angle (radians)
+        double       W = 0, theta = 0, R = 0;  // flat width, angle (radians), inside radius
         bool         down = false;
         int          parent = 0, child = 0;
         CrossSection strip;
@@ -103,11 +105,17 @@ struct Layout::Impl {
     std::vector<Region> regions;
     std::vector<Bend>   bends;
     CrossSection        flat;
+    // What later steps cut out of the sheet (readCuts): right through, on the flat pattern, and the rest (countersinks, pockets)
+    // as solids per face, x and y on the flat pattern and z up through the sheet.
+    bool                               hasCuts = false;
+    CrossSection                       through;
+    std::vector<std::vector<Manifold>> partial;
 
     // A point of bend b's zone (strip) or beyond it (child side), into the frame of the face it bends from.
     vec3 fold(const Bend& b, vec3 p, bool strip) const {
         D2     q = D2{p.x, p.y} - b.o;
         double s = dot(q, b.d), u = dot(q, b.a), z = p.z;
+        const double R = b.R;
         double X, Z;
         if (strip) {
             double phi = b.W > 0 ? std::clamp(s, 0.0, b.W) / b.W * b.theta : b.theta;
@@ -121,6 +129,29 @@ struct Layout::Impl {
         D2 f = b.o + b.d * X + b.a * u;
         return {f.x, f.y, Z};
     }
+    // A point of one piece of a bent strip (from `from` to `to` of it, 0..1). The pieces are flat, so everything on one is
+    // folded along a straight line between where its two ends go.
+    vec3 foldPiece(const Bend& b, vec3 p, double from, double to) const {
+        const D2 q = D2{p.x, p.y} - b.o, side = b.o + b.a * dot(q, b.a);
+        const double x = std::clamp((dot(q, b.d) / b.W - from) / (to - from), 0.0, 1.0);
+        const D2 e0 = side + b.d * (from * b.W), e1 = side + b.d * (to * b.W);
+        const vec3 p0 = fold(b, {e0.x, e0.y, p.z}, true), p1 = fold(b, {e1.x, e1.y, p.z}, true);
+        return p0 * (1 - x) + p1 * x;
+    }
+    // The other way: from the frame of the face it bends from, back onto the flat pattern.
+    vec3 unfoldPiece(const Bend& b, vec3 p, double from, double to) const {
+        const D2     q = D2{p.x, p.y} - b.o;
+        const double X = dot(q, b.d), u = dot(q, b.a), c = b.down ? p.z + b.R : t + b.R - p.z;
+        const double a0 = from * b.theta, a1 = to * b.theta;
+        double phi = std::atan2(X, c);
+        while (phi < (a0 + a1) / 2 - PI) phi += 2 * PI;
+        phi = std::clamp(phi, a0, a1);
+        const double s0 = std::sin(phi - a0), s1 = std::sin(a1 - phi), x = s0 + s1 > 1e-12 ? s0 / (s0 + s1) : 0;
+        const double shrunk = std::hypot((1 - x) * std::sin(a0) + x * std::sin(a1), (1 - x) * std::cos(a0) + x * std::cos(a1));
+        const double r = std::hypot(X, c) / shrunk, z = b.down ? r - b.R : t + b.R - r;
+        const D2 f = b.o + b.d * ((from + (to - from) * x) * b.W) + b.a * u;
+        return {f.x, f.y, z};
+    }
     Aff childPlacement(const Bend& b) const {
         vec3 o = fold(b, {0, 0, 0}, false), ex = fold(b, {1, 0, 0}, false), ey = fold(b, {0, 1, 0}, false), ez = fold(b, {0, 0, 1}, false);
         Aff r;
@@ -132,7 +163,7 @@ struct Layout::Impl {
     }
     int regionAt(D2 p) const {
         for (size_t i = 0; i < regions.size(); i++)
-            if (inside(regions[i].area, p)) return (int)i;
+            if (inside(regions[i].whole, p)) return (int)i;
         return -1;
     }
 };
@@ -147,6 +178,65 @@ int lastSheet(const Document& doc, int before) {
     return id;
 }
 
+// Joins what is so close that only rounding keeps it apart
+static CrossSection closed(const CrossSection& c) {
+    return c.Offset(0.003, CrossSection::JoinType::Miter).Offset(-0.003, CrossSection::JoinType::Miter);
+}
+
+// Pieces a bend of this angle is made of
+static int stepsOf(double theta) { return std::max(2, (int)std::ceil(theta * 180 / PI / 7.5 - 1e-6)); }
+
+// Without the points that lie on a straight line between their neighbours
+static SimplePolygon tidy(const SimplePolygon& in) {
+    SimplePolygon out;
+    for (const auto& v : in) if (out.empty() || std::hypot(v.x - out.back().x, v.y - out.back().y) > 1e-4) out.push_back(v);
+    while (out.size() > 1 && std::hypot(out.front().x - out.back().x, out.front().y - out.back().y) < 1e-4) out.pop_back();
+    for (bool more = true; more && out.size() > 3;) {
+        more = false;
+        SimplePolygon keep;
+        const size_t n = out.size();
+        for (size_t i = 0; i < n; i++) {
+            const auto &a = keep.empty() ? out[(i + n - 1) % n] : keep.back(), &b = out[i], &c = out[(i + 1) % n];
+            const double l = std::hypot(c.x - a.x, c.y - a.y);
+            const bool on = l > 1e-9 && std::fabs((c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)) / l < 1e-4 && (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y) > 0;
+            if (on && !more) { more = true; continue; }
+            keep.push_back(b);
+        }
+        out = keep;
+    }
+    return out;
+}
+
+static void outlineOf(const CrossSection& flat, Layout& L) {
+    L.flatLoops.clear();
+    L.flatW = L.flatH = 0;
+    L.flatArea = flat.Area();
+    double lo[2] = {1e30, 1e30}, hi[2] = {-1e30, -1e30};
+    for (const SimplePolygon& loop : flat.ToPolygons()) {
+        Polygon2 p;
+        for (auto& v : tidy(loop)) {
+            p.push_back({(float)v.x, (float)v.y});
+            lo[0] = std::min(lo[0], v.x); hi[0] = std::max(hi[0], v.x);
+            lo[1] = std::min(lo[1], v.y); hi[1] = std::max(hi[1], v.y);
+        }
+        if (p.size() > 2) L.flatLoops.push_back(p);
+    }
+    if (!L.flatLoops.empty()) { L.flatW = (float)(hi[0] - lo[0]); L.flatH = (float)(hi[1] - lo[1]); }
+}
+
+namespace {
+// Where an edge ends: the edge it meets there, and what a flange on it has to know to be fitted to a flange on that one.
+struct Corner {
+    int    owner = -1, seg = 0;
+    double turn = 0;        // how much the outline turns there (radians, positive = an outside corner)
+    double length = 1e9;    // how long that edge is
+    double base = 0;        // how far in from the corner of the plate this edge has begun already
+    double h = 0, phi = 0;  // folded, seen along the edge: how far inside the plate's edge it is, and which way it goes (0 = straight out)
+    double flat = 0;        // how far out from the plate's edge it is in the flat pattern
+    bool   bend = false;    // there is a bend there, no edge
+};
+}  // namespace
+
 bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int skip) {
     L = Layout{};
     L.sheetId = sheetId;
@@ -159,33 +249,118 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
     int ki = doc.indexOf(sf.sketchId);
     if (ki < 0 || ki >= si || doc.features[ki].type != FeatureType::Sketch) { error = "Its sketch is missing"; return false; }
     const Feature& sk = doc.features[ki];
-    Polygon2 outer;
-    std::vector<Polygon2> holes;
-    if (!regionFor(sk, sf.shapeId, outer, holes) || outer.size() < 3) { error = "Pick a closed shape for the plate"; return false; }
 
     auto impl = std::make_shared<Layout::Impl>();
     Layout::Impl& I = *impl;
     L.impl = impl;
     L.t = sf.sheetThickness; L.R = sf.bendRadius; L.k = sf.kFactor;
     I.t = L.t; I.R = L.R; I.k = L.k;
+    const double t = I.t;
     L.plane = sk.plane;
     L.below = sf.holeFlip;
 
-    double area = 0;
-    for (size_t i = 0; i < outer.size(); i++) area += (double)outer[i].x * outer[(i + 1) % outer.size()].y - (double)outer[(i + 1) % outer.size()].x * outer[i].y;
-    if (area < 0) std::reverse(outer.begin(), outer.end());
-    Polygons polys;
-    auto add = [&](const Polygon2& p) {
-        SimplePolygon sp;
-        for (Vector2 v : p) sp.push_back({v.x, v.y});
-        polys.push_back(sp);
+    // What the flanges need to know about the edges: which edge meets each end of it, and at what turn.
+    std::map<std::pair<int, int>, std::array<std::vector<Corner>, 2>> corners;
+    auto addEdge = [&](int owner, int seg, D2 a, D2 b, std::array<std::vector<Corner>, 2> at) {
+        L.edges.push_back({owner, seg, {(float)a.x, (float)a.y}, {(float)b.x, (float)b.y}, false});
+        corners[{owner, seg}] = std::move(at);
     };
-    add(outer);
-    for (const Polygon2& h : holes) add(h);
-    CrossSection base(polys, CrossSection::FillRule::EvenOdd);
-    if (base.IsEmpty()) { error = "The shape has no area"; return false; }
-    for (size_t i = 0; i < outer.size(); i++) L.edges.push_back({0, (int)i, outer[i], outer[(i + 1) % outer.size()], false});
-    I.regions.push_back({base, -1, Aff{}, false});
+    auto turnOf = [](D2 before, D2 after) { return std::atan2(before.x * after.y - before.y * after.x, dot(before, after)); };
+    auto shapeOf = [](const std::vector<D2>& p) {
+        SimplePolygon sp;
+        for (D2 v : p) sp.push_back({v.x, v.y});
+        return sp;
+    };
+
+    if (sf.contour) {
+        // From an open line: its first side is the plate, the others are bent off that one after another.
+        const Shape* line = nullptr;
+        for (const Shape& s : sk.shapes) if (s.id == sf.shapeId) line = &s;
+        if (!line || shapeClosed(*line) || line->type != ShapeType::Polyline || line->pts.size() < 2) { error = "Pick an open line for the bent profile"; return false; }
+        for (float bulge : line->bulges)
+            if (std::fabs(bulge) > 1e-5f) { error = "The profile must have straight sides only: its corners become the bends"; return false; }
+        if (std::fabs(sf.distance) < 0.05f) { error = "The width must be more than 0"; return false; }
+        std::vector<D2> p;
+        for (Vector2 v : line->pts) if (p.empty() || len(d2(v) - p.back()) > 1e-3) p.push_back(d2(v));
+        if (p.size() < 2) { error = "The profile is too short"; return false; }
+        const size_t n = p.size() - 1;
+        const D2 dir = unit(p[1] - p[0]);
+        auto world = [&](D2 q) { return Vector3Add(Vector3Scale(sk.plane.u, (float)q.x), Vector3Scale(sk.plane.v, (float)q.y)); };
+        L.plane.origin = sk.plane.to3D({(float)p[0].x, (float)p[0].y});
+        L.plane.u = world(dir);
+        L.plane.n = world({-dir.y, dir.x});
+        L.plane.v = Vector3Negate(sk.plane.n);
+        const double w = sf.distance;
+        const double y0 = sf.symmetric ? -std::fabs(w) / 2 : std::min(-w, 0.0), y1 = y0 + std::fabs(w);
+        std::vector<double> turn(n + 1, 0), back(n + 1, 0);
+        for (size_t i = 1; i < n; i++) {
+            turn[i] = turnOf(p[i] - p[i - 1], p[i + 1] - p[i]);
+            if (std::fabs(turn[i]) > 175 * PI / 180) { error = "The profile turns back on itself: draw a small gap between the two sides"; return false; }
+            // on the line's side of the sheet the bend is wider by the thickness when it goes the other way
+            const bool outside = (turn[i] > 0) != L.below;
+            back[i] = std::fabs(turn[i]) < 1e-3 ? 0 : (I.R + (outside ? t : 0)) * std::tan(std::fabs(turn[i]) / 2);
+        }
+        double x = 0;
+        int parent = -1;
+        for (size_t i = 0; i < n; i++) {
+            const double flat = len(p[i + 1] - p[i]) - back[i] - back[i + 1];
+            if (flat < 1e-3) {
+                char need[120];
+                std::snprintf(need, sizeof need, "Side %d of the profile is too short for its bends: it needs more than %.2f mm", (int)i + 1, back[i] + back[i + 1]);
+                error = need;
+                return false;
+            }
+            if (i > 0) {
+                Layout::Impl::Bend bd;
+                bd.theta = std::max(std::fabs(turn[i]), 1e-4); bd.R = I.R; bd.W = bd.theta * (I.R + I.k * t); bd.down = turn[i] < 0;
+                bd.o = {x, y0}; bd.a = {0, 1}; bd.d = {1, 0};
+                bd.parent = parent; bd.child = (int)I.regions.size(); bd.featureId = sf.id;
+                bd.strip = quad({x, y0}, {x + bd.W, y0}, {x + bd.W, y1}, {x, y1});
+                x += bd.W;
+                I.bends.push_back(bd);
+            }
+            const CrossSection face = quad({x, y0}, {x + flat, y0}, {x + flat, y1}, {x, y1});
+            parent = (int)I.regions.size();
+            I.regions.push_back({face, face, (int)I.bends.size() - 1, Aff{}, false});
+            const int s0 = 4 * (int)i;
+            const D2 c[4] = {{x, y0}, {x + flat, y0}, {x + flat, y1}, {x, y1}};
+            const bool ends[4] = {true, i + 1 == n, true, i == 0};  // the other sides go on into a bend
+            for (int k = 0; k < 4; k++) {
+                if (!ends[k]) continue;
+                auto corner = [&](int other) { Corner q; if (ends[other]) { q.owner = 0; q.seg = s0 + other; } q.turn = PI / 2; q.bend = !ends[other]; return std::vector<Corner>{q}; };
+                addEdge(0, s0 + k, c[k], c[(k + 1) % 4], {corner((k + 3) % 4), corner((k + 1) % 4)});
+            }
+            x += flat;
+        }
+    } else {
+        Polygon2 outer;
+        std::vector<Polygon2> holes;
+        if (!regionFor(sk, sf.shapeId, outer, holes) || outer.size() < 3) { error = "Pick a closed shape for the plate"; return false; }
+        double area = 0;
+        for (size_t i = 0; i < outer.size(); i++) area += (double)outer[i].x * outer[(i + 1) % outer.size()].y - (double)outer[(i + 1) % outer.size()].x * outer[i].y;
+        if (area < 0) std::reverse(outer.begin(), outer.end());
+        Polygons polys;
+        auto add = [&](const Polygon2& p) {
+            SimplePolygon sp;
+            for (Vector2 v : p) sp.push_back({v.x, v.y});
+            polys.push_back(sp);
+        };
+        add(outer);
+        for (const Polygon2& h : holes) add(h);
+        CrossSection base(polys, CrossSection::FillRule::EvenOdd);
+        if (base.IsEmpty()) { error = "The shape has no area"; return false; }
+        const int n = (int)outer.size();
+        for (int i = 0; i < n; i++) {
+            const D2 before = d2(outer[(i + n - 1) % n]), a = d2(outer[i]), b = d2(outer[(i + 1) % n]), after = d2(outer[(i + 2) % n]);
+            Corner c0, c1;
+            c0.owner = c1.owner = 0;
+            c0.seg = (i + n - 1) % n; c1.seg = (i + 1) % n;
+            c0.turn = turnOf(a - before, b - a); c1.turn = turnOf(b - a, after - b);
+            c0.length = len(a - before); c1.length = len(after - b);
+            addEdge(0, i, a, b, {std::vector<Corner>{c0}, std::vector<Corner>{c1}});
+        }
+        I.regions.push_back({base, base, -1, Aff{}, false});
+    }
 
     auto flatNow = [&]() {
         std::vector<CrossSection> all;
@@ -197,45 +372,220 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
         const Feature* f = doc.find(featureId);
         return f ? f->name : std::string("another bend");
     };
+    auto counts = [&](size_t gi) {
+        const Feature& g = doc.features[gi];
+        return !g.suppressed && g.id != skip && g.sourceId == sheetId;
+    };
+    // Which edges get a flange, and does it go on to the end there? Flanges that meet at a corner are fitted to each other.
+    struct Mount { int feature = 0, key = 0; bool full[2] = {true, true}; };
+    std::map<std::pair<int, int>, Mount> mounted;
+    const bool fitted = sf.cornerGap >= 0;
+    auto edgesOf = [](const Feature& g) {
+        std::vector<Feature::SheetEdge> all;
+        if (g.edgeSeg >= 0) all.push_back({g.edgeOwner, g.edgeSeg, g.edgeKey});
+        all.insert(all.end(), g.moreEdges.begin(), g.moreEdges.end());
+        return all;
+    };
+    if (fitted)
+        for (size_t gi = si + 1; gi < doc.features.size(); gi++) {
+            const Feature& g = doc.features[gi];
+            if (g.type != FeatureType::Flange || !counts(gi)) continue;
+            for (const Feature::SheetEdge& e : edgesOf(g)) {
+                Mount m{g.id, e.key};
+                if (g.widthKind == 1) m.full[0] = m.full[1] = false;
+                if (g.widthKind == 2) { m.full[0] = g.widthOff1 <= 0; m.full[1] = g.widthOff2 <= 0; }
+                mounted.insert({{e.owner, e.seg}, m});
+            }
+        }
+    std::vector<std::pair<int, CrossSection>> cornerHoles;  // the face they are in, and the hole
+    // One flange, on one edge. Says what is wrong with it, or "".
+    auto putFlange = [&](const Feature& g, const Feature::SheetEdge& pick) -> std::string {
+        Edge* e = nullptr;
+        for (Edge& c : L.edges)
+            if (c.owner == pick.owner && c.seg == pick.seg) e = &c;
+        if (!e) return "The edge of the sheet it sat on is gone. Edit it and click an edge again";
+        if (e->used) return "There is a flange on this edge already";
+        const D2 a = d2(e->a), b = d2(e->b);
+        const double length = len(b - a);
+        if (length < 1e-3) return "That edge is too short";
+        const std::array<std::vector<Corner>, 2> ends = corners[{pick.owner, pick.seg}];
+
+        // the numbers of the bend
+        double R = g.ownRadius >= 0 ? g.ownRadius : I.R, theta = g.angle * PI / 180, Lf = g.distance;
+        if (g.hem) {
+            const double gap = std::max(0.0, (double)g.hemGap);
+            R = g.hem == 1 ? 0.05 : gap / 2;
+            if (g.hem > 1 && gap < 0.1) return "The hem needs a gap of at least 0.1 mm";
+            theta = g.hem == 3 ? 210 * PI / 180 : g.hem == 4 ? 270 * PI / 180 : PI;
+            if (g.hem == 3) Lf = std::max(0.0, (R * (1 - std::cos(theta)) - 0.1) / -std::sin(theta));  // until it nearly touches the plate
+            else if (g.hem == 4) Lf = 0;
+            else Lf = g.distance - (R + t);
+        }
+        const double bent = theta <= PI / 2 ? std::tan(theta / 2) : 1;  // how far the bend sticks out, per mm of radius
+        if (!g.hem && g.heightFrom) Lf = g.distance - (R + (g.heightFrom == 1 ? t : 0)) * bent;
+        if (Lf <= 1e-3 && g.hem != 4) {
+            char need[120];
+            std::snprintf(need, sizeof need, "Too short for the bend: it needs more than %.2f mm", g.distance - Lf);
+            return need;
+        }
+        const double W = theta * (R + I.k * t), S = g.bendPos == 1 ? (R + t) * bent : g.bendPos == 2 ? R * bent : 0;
+        const D2 dir = unit(b - a), out = {dir.y, -dir.x}, in = out * -1e-3;
+        const int parent = I.regionAt((a + b) * 0.5 + in);
+        const int r1 = I.regionAt(a + (b - a) * 0.02 + in), r2 = I.regionAt(b - (b - a) * 0.02 + in);
+        if (parent < 0 || parent != r1 || parent != r2) return "This edge runs across a bend: pick an edge of one flat face";
+
+        // Along the flange, s from where the bend starts: how far in from the edge's corner it begins (ends[0]) and stops (ends[1]).
+        const int kinds = 2;
+        struct End { bool mitre = false, slot = false; Corner c; double off = 0, trim = 0, gap = 0; } end[kinds];
+        for (int k = 0; k < kinds; k++) {
+            End& q = end[k];
+            q.off = g.widthKind == 1 ? (length - g.sheetWidth) / 2 : g.widthKind == 2 ? (k ? g.widthOff2 : g.widthOff1) : 0;
+            if (q.off < -1e-6) return "It is wider than the edge";
+            if (q.off > 1e-6) { q.slot = true; q.trim = q.off; continue; }
+            q.off = 0;
+            for (const Corner& c : ends[k]) {
+                auto m = c.owner >= 0 ? mounted.find({c.owner, c.seg}) : mounted.end();
+                if (m == mounted.end() || !m->second.full[1 - k] || std::fabs(c.turn) < 0.03 || std::fabs(c.turn) > 2.8) continue;
+                q.mitre = true;
+                q.c = c;
+                q.gap = sf.cornerGap / (2 * std::cos(c.turn / 2));
+                q.trim = (c.h + S * std::cos(c.phi)) * std::tan(c.turn / 2) - c.base;
+                break;
+            }
+            if (q.mitre || ends[k].empty()) continue;
+            const Corner& c = ends[k].back();  // nothing is on the edge beside it
+            if (c.bend) { q.slot = fitted; q.off = q.trim = fitted && sf.reliefKind ? sf.reliefWidth : 0; continue; }
+            if (c.turn > 0.03 && c.turn < 3.1 && c.length * std::sin(c.turn) >= S) {
+                q.trim = -S / std::tan(c.turn);  // follows the edge beside it: the angle between the two is pi - turn
+                q.off = std::max(0.0, q.trim);
+            } else {
+                q.slot = true;
+            }
+        }
+        const double turnWay = g.holeFlip ? -1 : 1;
+        // how far towards the plate's inside a point of the flange is once folded
+        auto inward = [&](const Corner& c, double s, double z) {
+            const double x = std::clamp(s / W, 0.0, 1.0) * theta, beyond = std::max(0.0, s - W);
+            const double start = c.h + S * std::cos(c.phi);
+            const double end2 = c.phi + turnWay * theta;
+            if (g.holeFlip) return start - std::sin(c.phi) * R + std::sin(c.phi - x) * (R + z) - std::cos(end2) * beyond;
+            return start + std::sin(c.phi) * (t + R) - std::sin(c.phi + x) * (R + t - z) - std::cos(end2) * beyond;
+        };
+        auto pull = [&](int k, double s) {
+            const End& q = end[k];
+            if (!q.mitre) return q.off;
+            const double tn = std::tan(q.c.turn / 2);
+            double p = std::max(inward(q.c, s, 0) * tn, inward(q.c, s, t) * tn);
+            if (tn < 0) p = std::max(p, (q.c.flat + s - S) * -tn);  // an inside corner: in the flat pattern they would lie on top of each other
+            return p + q.gap - q.c.base;
+        };
+        auto outline = [&](double s0, double s1, int steps) {
+            std::vector<D2> p;
+            for (int i = 0; i <= steps; i++) { const double s = s0 + (s1 - s0) * i / steps; p.push_back(a + dir * pull(0, s) + out * (s - S)); }
+            for (int i = steps; i >= 0; i--) { const double s = s0 + (s1 - s0) * i / steps; p.push_back(b - dir * pull(1, s) + out * (s - S)); }
+            return p;
+        };
+        const bool straight = !end[0].mitre && !end[1].mitre;
+        const int steps = straight ? 1 : stepsOf(theta);
+        for (int i = 0; i <= 2 * steps; i++) {
+            const double s = i <= steps ? W * i / steps : W + Lf * (i - steps) / steps;
+            if (length - pull(0, s) - pull(1, s) < 1e-3) return end[0].mitre || end[1].mitre ? "There is no room for it between the flanges beside it: make it shorter" : "Nothing is left of its width";
+        }
+        auto area = [&](std::vector<D2> p) { std::reverse(p.begin(), p.end()); return CrossSection(Polygons{shapeOf(p)}, CrossSection::FillRule::NonZero); };
+        const CrossSection strip = straight ? quad(a + dir * pull(0, 0) + out * -S, b - dir * pull(1, 0) + out * -S, b - dir * pull(1, 0) + out * (W - S), a + dir * pull(0, 0) + out * (W - S))
+                                            : area(outline(0, W, steps));
+        const CrossSection plate = Lf <= 1e-3 ? CrossSection() : area(outline(W, W + Lf, straight ? 1 : 8));
+
+        // the face it is on is cut back to where the bend starts, with a slot beside a bend that stops along the edge
+        Layout::Impl::Region& on = I.regions[parent];
+        CrossSection left = on.area;
+        if (S > 1e-6) left = left - quad(a + dir * end[0].off * (end[0].slot ? 1 : 0) + out, b - dir * end[1].off * (end[1].slot ? 1 : 0) + out, b - dir * end[1].trim + out * -S, a + dir * end[0].trim + out * -S);
+        if (sf.reliefKind && fitted)
+            for (int k = 0; k < 2; k++) {
+                if (!end[k].slot) continue;
+                const double w = std::max(0.05f, sf.reliefWidth), depth = S + std::max(0.0f, sf.reliefDepth);
+                const D2 along = k ? dir : dir * -1.0, at = (k ? b - dir * end[k].off : a + dir * end[k].off);
+                const double square = sf.reliefKind == 2 ? std::max(0.0, depth - w / 2) : depth;
+                CrossSection slot = quad(at + out, at + along * w + out, at + along * w + out * -square, at + out * -square);
+                if (sf.reliefKind == 2) { const D2 m = at + along * (w / 2) + out * -square; slot = slot + CrossSection::Circle(w / 2, 32).Translate({m.x, m.y}); }
+                left = left - slot;
+            }
+        if (left.Area() < 1e-3) return "The sheet is too narrow for a bend there";
+        const CrossSection was = on.area;
+        on.area = left;
+        if (((strip + plate) ^ flatNow()).Area() > (S > 0 ? 2e-3 : 1e-4)) {
+            on.area = was;
+            return "The flange runs into the sheet in the flat pattern: pick an outside edge or make it shorter";
+        }
+        e->used = true;
+        if (sf.cornerKind && sf.cornerSize > 0)
+            for (int k = 0; k < 2; k++) {
+                if (!end[k].mitre || end[k].c.turn < 0) continue;
+                const D2 m = (k ? b - dir * end[k].trim : a + dir * end[k].trim) + out * -S;
+                const double r = sf.cornerSize / 2;
+                cornerHoles.push_back({parent, sf.cornerKind == 1 ? CrossSection::Circle(r, 32).Translate({m.x, m.y})
+                                                                 : quad(m + dir * r + out * r, m - dir * r + out * r, m - dir * r - out * r, m + dir * r - out * r)});
+            }
+        Layout::Impl::Bend bd;
+        bd.o = a + out * -S; bd.a = dir; bd.d = out; bd.W = W; bd.theta = theta; bd.R = R; bd.down = g.holeFlip;
+        bd.parent = parent; bd.child = (int)I.regions.size(); bd.strip = strip; bd.featureId = g.id;
+        I.bends.push_back(bd);
+        I.regions.push_back({plate, plate, (int)I.bends.size() - 1, Aff{}, false});
+        if (Lf <= 1e-3) return "";
+        // the edges it has itself: the tip, and its two ends
+        const D2 p0 = a + dir * pull(0, W) + out * (W - S), p1 = a + dir * pull(0, W + Lf) + out * (W + Lf - S);
+        const D2 q0 = b - dir * pull(1, W) + out * (W - S), q1 = b - dir * pull(1, W + Lf) + out * (W + Lf - S);
+        const int seg = pick.key * 10;
+        auto side = [&](int other, D2 before, D2 after, double length2) {
+            Corner c;
+            c.owner = g.id; c.seg = seg + other; c.turn = turnOf(before, after); c.length = length2;
+            return c;
+        };
+        std::array<std::vector<Corner>, 2> tip;
+        for (int k = 0; k < 2; k++) {
+            const End& q = end[k];
+            if (q.mitre) {  // the tip of the flange that this one meets
+                const Mount& m = mounted.at({q.c.owner, q.c.seg});
+                Corner c;
+                c.owner = m.feature; c.seg = m.key * 10; c.turn = q.c.turn; c.length = 1e9;
+                c.base = q.c.base + pull(k, W + Lf);
+                c.h = inward(q.c, W + Lf, 0);
+                c.phi = q.c.phi + turnWay * theta;
+                c.flat = q.c.flat + W + Lf - S;
+                tip[k].push_back(c);
+            }
+            tip[k].push_back(k ? side(1, q1 - p1, q0 - q1, len(q0 - q1)) : side(2, p1 - p0, q1 - p1, len(p1 - p0)));
+        }
+        Corner bend;
+        bend.bend = true;
+        addEdge(g.id, seg, p1, q1, tip);
+        if (fitted) {
+            addEdge(g.id, seg + 1, q1, q0, {std::vector<Corner>{side(0, q1 - p1, q0 - q1, len(q1 - p1))}, std::vector<Corner>{bend}});
+            addEdge(g.id, seg + 2, p0, p1, {std::vector<Corner>{bend}, std::vector<Corner>{side(0, p1 - p0, q1 - p1, len(q1 - p1))}});
+        }
+        return "";
+    };
 
     for (size_t gi = si + 1; gi < doc.features.size(); gi++) {
         const Feature& g = doc.features[gi];
-        if (g.suppressed || g.id == skip || g.sourceId != sheetId) continue;
+        if (!counts(gi)) continue;
         if (g.type != FeatureType::Flange && g.type != FeatureType::Bend) continue;
         auto fail = [&](const std::string& why) { L.errors[g.id] = why; };
-        if (!(g.angle > 0 && g.angle <= 180)) { fail("The angle must be more than 0 and at most 180"); continue; }
-        double W = bendAllowance(g.angle, L.R, L.k, L.t);
-        double theta = g.angle * PI / 180.0;
+        if (!g.hem && !(g.angle > 0 && g.angle <= 180)) { fail("The angle must be more than 0 and at most 180"); continue; }
 
         if (g.type == FeatureType::Flange) {
-            if (g.edgeSeg < 0) { fail("Click an edge of the sheet for the flange"); continue; }
+            const std::vector<Feature::SheetEdge> picks = edgesOf(g);
+            if (picks.empty()) { fail("Click an edge of the sheet for the flange"); continue; }
             if (!(g.distance > 0)) { fail("The length must be more than 0"); continue; }
-            Edge* e = nullptr;
-            for (Edge& c : L.edges)
-                if (c.owner == g.edgeOwner && c.seg == g.edgeSeg) e = &c;
-            if (!e) { fail("The edge of the sheet it sat on is gone. Edit it and click an edge again"); continue; }
-            if (e->used) { fail("There is a flange on this edge already"); continue; }
-            D2 a = d2(e->a), b = d2(e->b);
-            if (len(b - a) < 1e-3) { fail("That edge is too short"); continue; }
-            D2 dir = unit(b - a), out = {dir.y, -dir.x};
-            D2 in = out * -1e-3;
-            int r0 = I.regionAt((a + b) * 0.5 + in), r1 = I.regionAt(a + (b - a) * 0.02 + in), r2 = I.regionAt(b - (b - a) * 0.02 + in);
-            if (r0 < 0 || r0 != r1 || r0 != r2) { fail("This edge runs across a bend: pick an edge of one flat face"); continue; }
-            double Lf = g.distance;
-            CrossSection strip = quad(a, b, b + out * W, a + out * W);
-            CrossSection plate = quad(a + out * W, b + out * W, b + out * (W + Lf), a + out * (W + Lf));
-            if (((strip + plate) ^ flatNow()).Area() > 1e-4) { fail("The flange runs into the sheet in the flat pattern: pick an outside edge or make it shorter"); continue; }
-            e->used = true;
-            Layout::Impl::Bend bd;
-            bd.o = a; bd.a = dir; bd.d = out; bd.W = W; bd.theta = theta; bd.down = g.holeFlip;
-            bd.parent = r0; bd.child = (int)I.regions.size(); bd.strip = strip; bd.featureId = g.id;
-            I.bends.push_back(bd);
-            I.regions.push_back({plate, (int)I.bends.size() - 1, Aff{}, false});
-            Vector2 ta = {(float)(a + out * (W + Lf)).x, (float)(a + out * (W + Lf)).y};
-            Vector2 tb = {(float)(b + out * (W + Lf)).x, (float)(b + out * (W + Lf)).y};
-            L.edges.push_back({g.id, 0, ta, tb, false});
+            for (const Feature::SheetEdge& pick : picks)
+                if (std::string why = putFlange(g, pick); !why.empty()) {
+                    // (it is there to be found by those that look for it, so what was fitted to it stays so)
+                    if (!L.errors.count(g.id)) fail(picks.size() > 1 ? "On one of its edges: " + why : why);
+                }
             continue;
         }
+        const double theta = g.angle * PI / 180.0, R = g.ownRadius >= 0 ? g.ownRadius : I.R;
+        const double W = theta * (R + I.k * t);
 
         // Bend along a sketch line
         int li = doc.indexOf(g.sketchId);
@@ -257,6 +607,15 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
             for (int s = 1; s < 20 && X < 0; s++) X = I.regionAt(p0 + (p1 - p0) * (s / 20.0));
         }
         if (X < 0) { fail("The bend line is not on a flat face of the sheet"); continue; }
+        if (g.bendLine) {
+            // The line is where the bend starts (or ends), seen from the side that stays: move the middle of the bend off it
+            CrossSection& on = I.regions[X].area;
+            double onNeg = (on ^ band(mid, a, nrm, -kBig, 0)).Area(), onPos = (on ^ band(mid, a, nrm, 0, kBig)).Area();
+            bool toPos = onPos <= onNeg;
+            if (I.regions[X].parentBend >= 0) toPos = touches(on ^ band(mid, a, nrm, -kBig, 0), I.bends[I.regions[X].parentBend].strip);
+            else if (g.symmetric) toPos = !toPos;
+            mid = mid + nrm * ((toPos ? 1 : -1) * (g.bendLine == 1 ? 1 : -1) * W / 2);
+        }
         CrossSection& xa = I.regions[X].area;
         CrossSection neg = xa ^ band(mid, a, nrm, -kBig, -W / 2), pos = xa ^ band(mid, a, nrm, W / 2, kBig);
         CrossSection zone = xa ^ band(mid, a, nrm, -W / 2, W / 2);
@@ -302,13 +661,20 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
         bd.d = movePos ? nrm : nrm * -1.0;
         bd.a = a;
         bd.o = mid - bd.d * (W / 2);
-        bd.W = W; bd.theta = theta; bd.down = g.holeFlip;
+        bd.W = W; bd.theta = theta; bd.R = R; bd.down = g.holeFlip;
         bd.parent = X; bd.child = (int)I.regions.size(); bd.strip = zone; bd.featureId = g.id;
         CrossSection stayCopy = stay, moveCopy = move;
+        const CrossSection wholeX = I.regions[X].whole;
         I.regions[X].area = stayCopy;
+        I.regions[X].whole = wholeX ^ (movePos ? band(mid, a, nrm, -kBig, -W / 2) : band(mid, a, nrm, W / 2, kBig));
         for (int j : moving) I.bends[j].parent = bd.child;
         I.bends.push_back(bd);
-        I.regions.push_back({moveCopy, (int)I.bends.size() - 1, Aff{}, false});
+        I.regions.push_back({moveCopy, wholeX ^ (movePos ? band(mid, a, nrm, W / 2, kBig) : band(mid, a, nrm, -kBig, -W / 2)), (int)I.bends.size() - 1, Aff{}, false});
+    }
+
+    for (const auto& [face, hole] : cornerHoles) {  // out of the face, and of the bends that start at it
+        I.regions[face].area = I.regions[face].area - hole;
+        for (auto& b : I.bends) if (b.parent == face) b.strip = b.strip - hole;
     }
 
     // Fold: place every face from the plate outwards
@@ -327,18 +693,7 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
     }
 
     I.flat = flatNow();
-    L.flatArea = I.flat.Area();
-    float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
-    for (const SimplePolygon& sp : I.flat.ToPolygons()) {
-        Polygon2 p;
-        for (auto& v : sp) {
-            p.push_back({(float)v.x, (float)v.y});
-            lo[0] = std::min(lo[0], (float)v.x); hi[0] = std::max(hi[0], (float)v.x);
-            lo[1] = std::min(lo[1], (float)v.y); hi[1] = std::max(hi[1], (float)v.y);
-        }
-        L.flatLoops.push_back(p);
-    }
-    if (!L.flatLoops.empty()) { L.flatW = hi[0] - lo[0]; L.flatH = hi[1] - lo[1]; }
+    outlineOf(I.flat, L);
     for (const auto& b : I.bends) {
         double umin = 1e30, umax = -1e30;
         for (const SimplePolygon& sp : b.strip.ToPolygons())
@@ -349,7 +704,7 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
         if (umin > umax) continue;
         D2 c = b.o + b.d * (b.W / 2);
         D2 pa = c + b.a * umin, pb = c + b.a * umax;
-        L.bendLines.push_back({{(float)pa.x, (float)pa.y}, {(float)pb.x, (float)pb.y}, (float)(b.theta * 180 / PI), b.down, L.R, b.featureId});
+        L.bendLines.push_back({{(float)pa.x, (float)pa.y}, {(float)pb.x, (float)pb.y}, (float)(b.theta * 180 / PI), b.down, (float)b.R, b.featureId});
     }
     return true;
 }
@@ -368,35 +723,125 @@ vec3 toWorld(const World& L, vec3 p) {
 }
 }  // namespace
 
+// One piece of bend b (from `from` to `to` of it, 0..1), folded, in the frame of the face it bends from
+static Manifold bentPiece(const Layout::Impl& I, const Layout::Impl::Bend& b, const CrossSection& strip, double from, double to) {
+    CrossSection sub = strip ^ band(b.o, b.a, b.d, b.W * from, b.W * to);
+    if (sub.IsEmpty()) return Manifold();
+    return Manifold::Extrude(sub.ToPolygons(), I.t).Warp([&I, &b, from, to](vec3& v) { v = I.foldPiece(b, v, from, to); });
+}
+
 Manifold solid(const Layout& L, bool flat) {
     if (!L.impl) return Manifold();
     const Layout::Impl& I = *L.impl;
     const World w{L.plane, L.below, L.t};
+    auto cutBy = [&](size_t r, const Manifold& m) { return I.hasCuts && !I.partial[r].empty() ? m - Manifold::BatchBoolean(I.partial[r], manifold::OpType::Add) : m; };
     if (flat) {
-        if (I.flat.IsEmpty()) return Manifold();
-        return Manifold::Extrude(I.flat.ToPolygons(), L.t).Warp([w](vec3& v) { v = toWorld(w, v); });
+        const CrossSection area = I.hasCuts ? I.flat - I.through : I.flat;
+        if (area.IsEmpty()) return Manifold();
+        Manifold m = Manifold::Extrude(area.ToPolygons(), L.t);
+        for (size_t r = 0; r < I.regions.size(); r++) m = cutBy(r, m);
+        return m.Warp([w](vec3& v) { v = toWorld(w, v); });
     }
     std::vector<Manifold> pieces;
-    for (const auto& r : I.regions) {
+    for (size_t k = 0; k < I.regions.size(); k++) {
+        const auto& r = I.regions[k];
         if (r.area.IsEmpty() || !r.placed) continue;
         const Aff M = r.M;
-        pieces.push_back(Manifold::Extrude(r.area.ToPolygons(), L.t).Warp([w, M](vec3& v) { v = toWorld(w, M(v)); }));
+        const CrossSection area = I.hasCuts ? r.area - I.through : r.area;
+        if (area.IsEmpty()) continue;
+        pieces.push_back(cutBy(k, Manifold::Extrude(area.ToPolygons(), L.t)).Warp([w, M](vec3& v) { v = toWorld(w, M(v)); }));
     }
     for (const auto& b : I.bends) {
         const auto& parent = I.regions[b.parent];
         if (!parent.placed || b.strip.IsEmpty() || b.W <= 0) continue;
-        int n = std::max(2, (int)std::ceil(b.theta * 180 / PI / 7.5));
+        const CrossSection strip = I.hasCuts ? b.strip - I.through : b.strip;
+        const Aff M = parent.M;
+        const int n = stepsOf(b.theta);
         for (int j = 0; j < n; j++) {
-            CrossSection sub = b.strip ^ band(b.o, b.a, b.d, b.W * j / n, b.W * (j + 1) / n);
-            if (sub.IsEmpty()) continue;
-            const Aff M = parent.M;
-            auto impl = L.impl;
-            const Layout::Impl::Bend bd = b;
-            pieces.push_back(Manifold::Extrude(sub.ToPolygons(), L.t).Warp([w, M, impl, bd](vec3& v) { v = toWorld(w, M(impl->fold(bd, v, true))); }));
+            Manifold piece = bentPiece(I, b, strip, (double)j / n, (double)(j + 1) / n);
+            if (!piece.IsEmpty()) pieces.push_back(piece.Warp([w, M](vec3& v) { v = toWorld(w, M(v)); }));
         }
     }
     if (pieces.empty()) return Manifold();
     return Manifold::BatchBoolean(pieces, manifold::OpType::Add);
+}
+
+bool readCuts(Layout& L, const Manifold& body, bool bodyFlat) {
+    if (!L.impl) return true;
+    auto impl = std::make_shared<Layout::Impl>(*L.impl);
+    impl->hasCuts = false;
+    L.impl = impl;
+    Layout::Impl& I = *impl;
+    const Manifold sheet = solid(L, bodyFlat);
+    // what is gone, and is there more than the sheet had?
+    const Manifold gone = sheet - body;
+    const bool more = (body - sheet).Volume() > 0.5;
+    I.partial.assign(I.regions.size(), {});
+    I.through = CrossSection();
+    I.hasCuts = true;
+    if (gone.IsEmpty() || gone.Volume() < 1e-3) { outlineOf(I.flat, L); return !more; }
+    const World w{L.plane, L.below, L.t};
+    const double t = I.t;
+    auto fromWorld = [w](vec3 p) {
+        const SketchPlane& pl = w.plane;
+        const double x = p.x - pl.origin.x, y = p.y - pl.origin.y, z = p.z - pl.origin.z;
+        return vec3{x * pl.u.x + y * pl.u.y + z * pl.u.z, x * pl.v.x + y * pl.v.y + z * pl.v.z, x * pl.n.x + y * pl.n.y + z * pl.n.z + (w.below ? w.t : 0)};
+    };
+    auto back = [](const Aff& M, vec3 p) {  // the placement the other way (its turn is square)
+        const double q[3] = {p.x - M.c[0], p.y - M.c[1], p.z - M.c[2]};
+        return vec3{M.m[0][0] * q[0] + M.m[1][0] * q[1] + M.m[2][0] * q[2], M.m[0][1] * q[0] + M.m[1][1] * q[1] + M.m[2][1] * q[2], M.m[0][2] * q[0] + M.m[1][2] * q[1] + M.m[2][2] * q[2]};
+    };
+    const Manifold local = gone.Warp([&](vec3& v) { v = fromWorld(v); });
+    std::vector<CrossSection> through;
+    auto keepAt = [&](const Manifold& m, double z) { return CrossSection(m.Slice(z), CrossSection::FillRule::Positive); };
+    for (size_t k = 0; k < I.regions.size(); k++) {
+        const auto& r = I.regions[k];
+        if (r.area.IsEmpty() || (!r.placed && !bodyFlat)) continue;
+        const Aff M = bodyFlat ? Aff{} : r.M;
+        const Manifold here = Manifold::Extrude(r.area.ToPolygons(), t) ^ local.Warp([&](vec3& v) { v = back(M, v); });
+        if (here.IsEmpty()) continue;
+        for (const Manifold& lump : here.Decompose()) {
+            if (lump.Volume() < 1e-3) continue;
+            const CrossSection low = keepAt(lump, t * 0.01), mid = keepAt(lump, t * 0.5), high = keepAt(lump, t * 0.99);
+            const double most = std::max({low.Area(), mid.Area(), high.Area()});
+            if (std::fabs(low.Area() - most) < 1e-3 * most + 1e-4 && std::fabs(high.Area() - most) < 1e-3 * most + 1e-4 && std::fabs(mid.Area() - most) < 1e-3 * most + 1e-4 &&
+                std::fabs(lump.Volume() - mid.Area() * t) < 2e-3 * most * t + 1e-3) {
+                through.push_back(mid);
+                continue;
+            }
+            // goes on a little above and below the sheet, or a film would stay there
+            I.partial[k].push_back(lump.Warp([t](vec3& v) { if (v.z < 1e-3) v.z = -0.01; else if (v.z > t - 1e-3) v.z = t + 0.01; }));
+        }
+    }
+    for (const auto& b : I.bends) {
+        if (b.strip.IsEmpty() || b.W <= 0) continue;
+        if (bodyFlat) {
+            const Manifold here = Manifold::Extrude(b.strip.ToPolygons(), t) ^ local;
+            if (!here.IsEmpty()) through.push_back(keepAt(here, t / 2));
+            continue;
+        }
+        const Aff& M = I.regions[b.parent].M;
+        const Manifold mine = local.Warp([&](vec3& v) { v = back(M, v); });
+        const int n = stepsOf(b.theta);
+        for (int j = 0; j < n; j++) {
+            const double from = (double)j / n, to = (double)(j + 1) / n;
+            const Manifold here = bentPiece(I, b, b.strip, from, to) ^ mine;
+            if (here.IsEmpty() || here.Volume() < 1e-5) continue;
+            through.push_back(keepAt(here.Warp([&](vec3& v) { v = I.unfoldPiece(b, v, from, to); }), t / 2));
+        }
+    }
+    if (!through.empty()) {
+        const CrossSection all = closed(CrossSection::BatchBoolean(through, manifold::OpType::Add));
+        Polygons keep;
+        for (const SimplePolygon& p : all.ToPolygons()) {
+            double area = 0;
+            for (size_t i = 0; i < p.size(); i++) area += p[i].x * p[(i + 1) % p.size()].y - p[(i + 1) % p.size()].x * p[i].y;
+            if (std::fabs(area) > 2e-3) keep.push_back(tidy(p));
+        }
+        I.through = CrossSection(keep, CrossSection::FillRule::Positive);
+    }
+    outlineOf(I.flat - I.through, L);
+    return !more;
 }
 
 bool edgeInWorld(const Layout& L, const Edge& e, Vector3& a, Vector3& b) {
@@ -412,6 +857,94 @@ bool edgeInWorld(const Layout& L, const Edge& e, Vector3& a, Vector3& b) {
     a = {(float)wa.x, (float)wa.y, (float)wa.z};
     b = {(float)wb.x, (float)wb.y, (float)wb.z};
     return true;
+}
+
+static bool circleBy(Vector2 a, Vector2 b, Vector2 c, D2& centre, double& r) {
+    const double bx = (double)b.x - a.x, by = (double)b.y - a.y, cx = (double)c.x - a.x, cy = (double)c.y - a.y, d = 2 * (bx * cy - by * cx);
+    if (std::fabs(d) < 1e-9) return false;
+    const double x = (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d, y = (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d;
+    centre = {a.x + x, a.y + y};
+    r = std::hypot(x, y);
+    return r < 1e4;
+}
+
+std::vector<Outline> flatOutlines(const Layout& L) {
+    std::vector<Outline> out;
+    const double step = 25 * PI / 180;  // a corner that turns more than this is meant as a corner
+    for (const Polygon2& in : L.flatLoops) {
+        const int n = (int)in.size();
+        Outline o;
+        // Do the points from i on, `count` pieces of them, lie on one arc?
+        auto onArc = [&](const Polygon2& p, int i, int count, D2& c, double& r) {
+            auto at = [&](int k) { return p[(i + k) % n]; };
+            const int last = count >= n ? count - n / 3 : count;
+            if (!circleBy(at(0), at(last / 2), at(last), c, r)) return false;
+            double way = 0;
+            for (int k = 0; k <= count; k++) {
+                const D2 u = d2(at(k)) - c;
+                if (std::fabs(len(u) - r) > 2e-3) return false;
+                if (k == count) break;
+                const D2 v = d2(at(k + 1)) - c;
+                const double turn = std::atan2(u.x * v.y - u.y * v.x, dot(u, v));
+                if (std::fabs(turn) > step || turn * way < 0) return false;
+                way = turn;
+            }
+            return true;
+        };
+        D2 c;
+        double r = 0;
+        if (n >= 15 && onArc(in, 0, n, c, r)) {
+            o.circle = true;
+            o.centre = {(float)c.x, (float)c.y};
+            o.radius = (float)r;
+            out.push_back(o);
+            continue;
+        }
+        // begin at the longest side: that is never in the middle of an arc
+        int first = 0;
+        float longest = -1;
+        for (int i = 0; i < n; i++)
+            if (float d = Vector2Distance(in[i], in[(i + 1) % n]); d > longest) { longest = d; first = i; }
+        Polygon2 p(n);
+        for (int i = 0; i < n; i++) p[i] = in[(first + i) % n];
+        for (int i = 0; i < n;) {
+            int count = 1;
+            if (i > 0) {
+                int most = 0;
+                D2 c2;
+                double r2 = 0;
+                for (int k = 4; i + k <= n && onArc(p, i, k, c2, r2); k++) { most = k; c = c2; r = r2; }
+                if (most) count = most;
+            }
+            if (count < 4) { o.pts.push_back(p[i]); o.bulges.push_back(0); i++; continue; }
+            double total = 0;
+            for (int k = 0; k < count; k++) {
+                const D2 u = d2(p[i + k]) - c, v = d2(p[(i + k + 1) % n]) - c;
+                total += std::atan2(u.x * v.y - u.y * v.x, dot(u, v));
+            }
+            const int half = std::fabs(total) > 2.8 ? count / 2 : count;  // half a circle and more: in two pieces
+            for (int from = 0; from < count; from += half) {
+                const int to = std::min(count, from + half + (count - from - half < half / 2 ? count - from - half : 0));
+                double turn = 0;
+                for (int k = from; k < to; k++) {
+                    const D2 u = d2(p[i + k]) - c, v = d2(p[(i + k + 1) % n]) - c;
+                    turn += std::atan2(u.x * v.y - u.y * v.x, dot(u, v));
+                }
+                o.pts.push_back(p[i + from]);
+                o.bulges.push_back((float)std::tan(turn / 4));
+                if (to == count) break;
+            }
+            i += count;
+        }
+        out.push_back(o);
+    }
+    return out;
+}
+
+std::string bendNote(const BendLine& b) {
+    char note[64];
+    std::snprintf(note, sizeof note, "%s %g R%g", b.down ? "DOWN" : "UP", std::round(b.angle * 10) / 10, std::round(b.radius * 100) / 100);
+    return note;
 }
 
 std::string flatDxf(const Layout& L) {
@@ -437,14 +970,19 @@ std::string flatDxf(const Layout& L) {
     g(0, "ENDTAB");
     g(0, "ENDSEC");
     g(0, "SECTION"); g(2, "ENTITIES");
-    for (const Polygon2& p : L.flatLoops) {
-        if (p.size() < 2) continue;
+    for (const Outline& p : flatOutlines(L)) {
+        if (p.circle) {
+            g(0, "CIRCLE"); g(8, "CUT");
+            num(10, p.centre.x); num(20, p.centre.y); num(30, 0); num(40, p.radius);
+            continue;
+        }
         g(0, "POLYLINE"); g(8, "CUT"); g(66, "1");
         num(10, 0); num(20, 0); num(30, 0);
         g(70, "1");
-        for (Vector2 v : p) {
+        for (size_t i = 0; i < p.pts.size(); i++) {
             g(0, "VERTEX"); g(8, "CUT");
-            num(10, v.x); num(20, v.y); num(30, 0);
+            num(10, p.pts[i].x); num(20, p.pts[i].y); num(30, 0);
+            if (p.bulges[i] != 0) num(42, p.bulges[i]);
         }
         g(0, "SEQEND"); g(8, "CUT");
     }
@@ -452,8 +990,6 @@ std::string flatDxf(const Layout& L) {
         g(0, "LINE"); g(8, "BEND");
         num(10, b.a.x); num(20, b.a.y); num(30, 0);
         num(11, b.b.x); num(21, b.b.y); num(31, 0);
-        char note[64];
-        std::snprintf(note, sizeof note, "%s %g R%g", b.down ? "DOWN" : "UP", std::round(b.angle * 10) / 10, std::round(b.radius * 100) / 100);
         Vector2 m = Vector2Scale(Vector2Add(b.a, b.b), 0.5f);
         Vector2 d = Vector2Normalize(Vector2Subtract(b.b, b.a));
         float ang = std::atan2(d.y, d.x) * RAD2DEG;
@@ -461,7 +997,7 @@ std::string flatDxf(const Layout& L) {
         g(0, "TEXT"); g(8, "BEND");
         num(10, m.x + 1.0 * -d.y); num(20, m.y + 1.0 * d.x); num(30, 0);
         num(40, 2.5);
-        g(1, note);
+        g(1, bendNote(b));
         num(50, ang);
     }
     g(0, "ENDSEC");

@@ -20,7 +20,8 @@
 namespace sheet {
 
 // An edge a flange can go on, in flat-pattern coordinates (mm, the plate's sketch plane).
-// owner 0 = segment `seg` of the plate's outline, otherwise the tip edge of that flange (seg 0).
+// owner 0 = segment `seg` of the plate's outline (of a bent profile: 4 * its side + 0..3), otherwise an edge of that
+// flange: 10 * the number of its edge + 0 for the tip, 1 and 2 for its ends.
 // The plate is on the left going from a to b.
 struct Edge {
     int     owner = 0, seg = 0;
@@ -59,11 +60,29 @@ float bendAllowance(float angleDeg, float R, float k, float t);
 // listed in `skip` left out). False (with a reason) if the plate itself can't be made.
 bool layout(const Document& doc, int sheetId, Layout& out, std::string& error, int skip = -1);
 
+// What later steps cut out of the sheet: compares it with `body`, the part as it is now (folded, or flat). From then on the
+// flat pattern and solid() have those holes too. False: `body` also has material that the sheet didn't have.
+bool readCuts(Layout& L, const manifold::Manifold& body, bool bodyFlat);
+
 // The solid, folded or flat (the flat pattern t thick, where the plate lies). Empty if it fails.
 manifold::Manifold solid(const Layout& L, bool flat);
 
 // Where an edge is in the world (folded), along the middle of the sheet's thickness.
 bool edgeInWorld(const Layout& L, const Edge& e, Vector3& a, Vector3& b);
+
+// The outlines of the flat pattern with their round parts as real arcs: pts[i] to pts[i + 1], bulges[i] = tan(turn / 4) as in
+// DXF (0 = straight). Or a whole circle.
+struct Outline {
+    std::vector<Vector2> pts;
+    std::vector<float>   bulges;
+    bool    circle = false;
+    Vector2 centre{0, 0};
+    float   radius = 0;
+};
+std::vector<Outline> flatOutlines(const Layout& L);
+
+// "UP 90 R1.5": what the press brake has to do
+std::string bendNote(const BendLine& b);
 
 // The flat pattern as a DXF in mm: outline on layer CUT, bend lines on layer BEND (with a note per
 // bend such as "UP 90 R1.5").

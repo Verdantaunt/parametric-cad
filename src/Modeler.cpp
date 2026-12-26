@@ -2554,6 +2554,7 @@ struct BuildStage {  // everything the features before one place in the timeline
     refs::Tracker::State makers;     // which feature made which face
     std::map<int, Matrix> jointCarried;  // joints whose two sides moved on together later (see BuildResult)
     std::vector<std::pair<int, manifold::mat3x4>> swings;  // opened hinges: body and its swing, done at the end
+    std::map<int, BuildResult::SheetPlace> sheets;
     std::set<int> made;              // bodies known to have material without working them out (see buildSteps)
 };
 // Everything about a feature that can change the part: how it is saved, without its name. (Anything that
@@ -3110,6 +3111,10 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             warn(i, "The part changed so much that the constraints in this sketch can't all be met");
         }
     };
+    auto moveSheet = [&](int body, const mat3x4& m) {  // everything that has to know that a body went somewhere else
+        track.move(body, m);
+        for (auto& [id, place] : stage.sheets) if (place.body == body) place.pose = refs::compose(m, place.pose);
+    };
     auto moveBy = [&](const BodySolid& b, const mat3x4& m) { return cache.make(SolidKey("move").add(b).add(m), b.m.Transform(m), {&b}); };
     auto keepStage = [&](size_t done) {
         stage.makers = track.state();
@@ -3416,12 +3421,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             }
             carryJoints(i, riders, m);
             b->second = placedBody;
-            track.move(b->first, m);
+            moveSheet(b->first, m);
             for (int rider : riders) {
                 auto rb = bodies.find(rider);
                 if (rb == bodies.end() || rider == b->first) continue;
                 rb->second = moveBy(rb->second, m);
-                track.move(rider, m);
+                moveSheet(rider, m);
             }
             for (int k : doc.together(b->first)) jointParent.erase(k);
             if (targetBody >= 0) jointParent[b->first] = targetBody;
@@ -3848,7 +3853,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             vec3 shift = {(box0.min.x + box0.max.x) / 2 - (box.min.x + box.max.x) / 2, -box.min.y,
                           (box0.min.z + box0.max.z) / 2 - (box.min.z + box.max.z) / 2};
             part = lying.Translate(shift);
-            track.move(std::max(1, f.body), refs::transformOf([&](const Manifold& m) { return m.Transform(turned).Translate(shift); }));
+            moveSheet(std::max(1, f.body), refs::transformOf([&](const Manifold& m) { return m.Transform(turned).Translate(shift); }));
             continue;
         }
         if (f.type == FeatureType::Scale) {
@@ -3859,6 +3864,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             auto grow = [&](const Manifold& m) { return m.Translate(-c).Scale({f.scale, f.scale, f.scale}).Translate(c); };
             part = cache.make(SolidKey("grow").add(part).add(f.scale), grow(part), {&part});
             track.move(std::max(1, f.body), refs::transformOf(grow));
+            for (auto it = stage.sheets.begin(); it != stage.sheets.end();) it = it->second.body == std::max(1, f.body) ? stage.sheets.erase(it) : std::next(it);  // no sheet of that thickness any more
             continue;
         }
         if (f.type == FeatureType::Move) {
@@ -3900,7 +3906,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 carryJoints(i, moving, by);
                 for (int b : moving) {
                     bodies[b] = shifting(bodies[b], shifted);
-                    track.move(b, by);
+                    moveSheet(b, by);
                 }
                 continue;
             }
@@ -3912,7 +3918,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 track.copyTo(std::max(1, f.body), f.copyBody, refs::transformOf(shifted));
             } else {
                 part = moved;
-                track.move(std::max(1, f.body), refs::transformOf(shifted));
+                moveSheet(std::max(1, f.body), refs::transformOf(shifted));
             }
             continue;
         }
@@ -4011,6 +4017,31 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             else if (doc.features[sx].suppressed) r.errors[i] = doc.features[sx].name + ", the sheet it is on, is switched off";
             continue;
         }
+        if (f.type == FeatureType::Unfold || f.type == FeatureType::Refold) {
+            const bool flat = f.type == FeatureType::Unfold;
+            const int sx = doc.indexOf(f.sourceId);
+            const auto place = stage.sheets.find(f.sourceId);
+            if (sx < 0 || sx > (int)i || doc.features[sx].type != FeatureType::SheetMetal) { r.errors[i] = "The sheet it is for was deleted, or comes after it in the timeline"; continue; }
+            if (place == stage.sheets.end() || blank(place->second.body)) { r.errors[i] = doc.features[sx].name + ", the sheet it is for, isn't there"; continue; }
+            if (place->second.flat == flat) { r.errors[i] = doc.features[sx].name + (flat ? " lies flat already" : " is folded already. Unfold it first"); continue; }
+            BodySolid& body = bodies[place->second.body];
+            body.settle();
+            sheet::Layout L;
+            std::string err;
+            if (!sheet::layout(doc, f.sourceId, L, err)) { r.errors[i] = err; continue; }
+            const bool all = sheet::readCuts(L, body.m.Transform(refs::inverse(place->second.pose)), !flat);
+            const Manifold m = sheet::solid(L, flat).Transform(place->second.pose);
+            if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) { r.errors[i] = flat ? "Could not unfold the sheet" : "Could not fold the sheet"; continue; }
+            place->second.flat = flat;
+            const BodySolid now = m;
+            body = now;
+            made.insert(place->second.body);
+            track.drop(place->second.body);
+            track.add(place->second.body, f.id, now);
+            solids[f.id] = {now, false};
+            if (!all) warn(i, "What was added to the sheet can't be " + std::string(flat ? "unfolded" : "folded") + ", so it is left out. Do this step before adding to it");
+            continue;
+        }
         if (f.type == FeatureType::SheetMetal) {
             sheet::Layout L;
             std::string err;
@@ -4018,6 +4049,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             for (auto& [id, e] : L.errors)
                 if (int k = doc.indexOf(id); k >= 0) r.errors[k] = e;
             Manifold m = sheet::solid(L, f.sheetFlat);
+            stage.sheets[f.id] = {partId, f.sheetFlat, mat3x4(manifold::la::identity)};
             if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) { r.errors[i] = "Could not make the sheet"; continue; }
             const BodySolid plate = m;
             solids[f.id] = {plate, false};
@@ -4291,12 +4323,29 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             auto bb = bodies.find(b);
             if (bb == bodies.end()) continue;
             bb->second = moveBy(bb->second, t);
-            track.move(b, t);
+            moveSheet(b, t);
             auto pose = r.bodyPose.find(b);
             r.bodyPose[b] = MatrixMultiply(pose != r.bodyPose.end() ? pose->second : MatrixIdentity(), sm);
         }
     }
     r.jointCarried = stage.jointCarried;
+    for (const Feature& f : doc.features) {  // sheets that are shown flat
+        auto place = stage.sheets.find(f.id);
+        if (f.type != FeatureType::SheetMetal || !f.flatView || f.suppressed || place == stage.sheets.end() || place->second.flat || blank(place->second.body)) continue;
+        BodySolid& body = bodies[place->second.body];
+        body.settle();
+        sheet::Layout L;
+        std::string err;
+        if (!sheet::layout(doc, f.id, L, err)) continue;
+        sheet::readCuts(L, body.m.Transform(refs::inverse(place->second.pose)), false);
+        const BodySolid flat = sheet::solid(L, true).Transform(place->second.pose);
+        if (flat.m.IsEmpty()) continue;
+        body = flat;
+        place->second.flat = true;
+        track.drop(place->second.body);
+        track.add(place->second.body, f.id, flat);
+    }
+    r.sheets = stage.sheets;
     settleBodies();
     std::vector<std::pair<int, BodySolid*>> fresh;  // bodies that weren't shown before
     for (auto& [id, b] : bodies)
@@ -4339,6 +4388,18 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         for (int id : made)
             if (!kept->bodies.count(id)) return buildSteps(original, nullptr, true, faces);  // cut away completely somewhere: say where
     return r;
+}
+
+bool flatPattern(const Document& doc, const BuildResult& r, int sheetId, sheet::Layout& out, std::string& error, std::string& note) {
+    note.clear();
+    if (!sheet::layout(doc, sheetId, out, error)) return false;
+    auto place = r.sheets.find(sheetId);
+    if (place == r.sheets.end() || !r.solids) { note = "Its body was scaled or is gone, so holes made later are not in it"; return true; }
+    auto body = r.solids->bodies.find(place->second.body);
+    if (body == r.solids->bodies.end()) { note = "Its body is gone, so holes made later are not in it"; return true; }
+    const Manifold& solid = body->second;
+    if (!sheet::readCuts(out, solid.Transform(refs::inverse(place->second.pose)), place->second.flat)) note = "What was added to the sheet is not in it";
+    return true;
 }
 
 BuildResult buildModel(const Document& doc, BuildMemory* memory) { return buildSteps(doc, memory, false, false); }
