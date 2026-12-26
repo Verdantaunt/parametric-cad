@@ -197,7 +197,10 @@ struct SearchedIn : SurfaceIn {
                 double aa = dot(a, a), bb = dot(b, b), ab = dot(a, b), ga = dot(a, r), gb = dot(b, r);
                 double A = aa * (1 + damp) + 1e-300, B = bb * (1 + damp) + 1e-300, det = A * B - ab * ab;
                 if (det <= 0) break;
-                V2 next = wrap(q - V2((B * ga - ab * gb) / det, (A * gb - ab * ga) / det));
+                V2 step((B * ga - ab * gb) / det, (A * gb - ab * ga) / det), next = wrap(q - step);
+                // held back at a rim: then the best place along that rim
+                if (limited && period[0] <= 0 && next.x != q.x - step.x) next = wrap(V2(next.x, q.y - (gb + ab * (next.x - q.x)) / B));
+                else if (limited && period[1] <= 0 && next.y != q.y - step.y) next = wrap(V2(q.x - (ga + ab * (next.y - q.y)) / A, next.y));
                 V3 a2, b2, r2 = at(next, &a2, &b2) - p;
                 if (length(r2) > off + 1e-15) { damp = std::max(damp * 20, 1e-4); if (damp > 1e8) break; continue; }
                 double moved = length(at(next) - at(q));

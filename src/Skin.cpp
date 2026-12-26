@@ -63,34 +63,11 @@ std::vector<double> evenly(size_t n) {
     return t;
 }
 
-}  // namespace
-
-step::Surface Skin::surface(size_t patch) const {
-    step::Surface out;
-    if (patch >= patches.size()) return out;
-    const SkinPatch& s = patches[patch];
-    if (s.way == SkinPatch::Known || s.rows < 2 || s.cols < 2 || s.at.size() != (size_t)s.rows * s.cols) return out;
-    std::vector<V3> all;
-    for (const manifold::vec3& p : s.at) all.push_back({p.x, p.y, p.z});
-    const double tol = std::max(1e-4, 1e-6 * sizeOf(all));  // (the corners of a body have 7 digits)
-    if (isFlat(all, tol)) return out;
+// The surface through the rows and columns `useV` and `useU` of a net
+step::Surface fit(const SkinPatch& s, const std::vector<std::vector<V3>>& rows, const std::vector<size_t>& useU, const std::vector<size_t>& useV) {
     const std::vector<double> u = s.u.empty() ? evenly(s.cols) : s.u, v = s.v.empty() ? evenly(s.rows) : s.v;
-
-    std::vector<std::vector<V3>> rows(s.rows);
-    for (int r = 0; r < s.rows; r++) rows[r].assign(all.begin() + (size_t)r * s.cols, all.begin() + (size_t)(r + 1) * s.cols);
-    // Control points of the curve along each row that is used
-    const std::vector<size_t> useU = enough(rows, u, tol);
     std::vector<double> atU, atV;
     for (size_t k : useU) atU.push_back(u[k]);
-    std::vector<size_t> useV;
-    if (s.way == SkinPatch::Fitted) {
-        std::vector<std::vector<V3>> cols;
-        for (size_t k : useU) {
-            cols.push_back({});
-            for (auto& r : rows) cols.back().push_back(r[k]);
-        }
-        useV = enough(cols, v, tol);
-    } else for (size_t r = 0; r < rows.size(); r++) useV.push_back(r);
     std::vector<std::vector<V3>> net;
     for (size_t r : useV) {
         atV.push_back(v[r]);
@@ -140,8 +117,62 @@ step::Surface Skin::surface(size_t patch) const {
     f.kv.k = knots(atU);
     f.nvp = (int)across;
     for (auto& r : done) f.p.insert(f.p.end(), r.begin(), r.end());
+    step::Surface out;
     out.type = step::Surface::Free;
     out.shape = f.pack();
+    return out;
+}
+
+}  // namespace
+
+std::vector<step::Surface> Skin::surfaces() const {
+    std::vector<step::Surface> out(patches.size());
+    struct Work {
+        size_t                       patch;
+        std::vector<std::vector<V3>> rows;
+        double                       tol;
+    };
+    std::vector<Work> work;
+    std::map<int, std::vector<size_t>> beside[2];  // by band
+    for (size_t k = 0; k < patches.size(); k++) {
+        const SkinPatch& s = patches[k];
+        if (s.way == SkinPatch::Known || s.rows < 2 || s.cols < 2 || s.at.size() != (size_t)s.rows * s.cols) continue;
+        std::vector<V3> all;
+        for (const manifold::vec3& p : s.at) all.push_back({p.x, p.y, p.z});
+        const double tol = std::max(1e-4, 1e-6 * sizeOf(all));  // (the corners of a body have 7 digits)
+        Work w{k, std::vector<std::vector<V3>>(s.rows), tol};
+        for (int r = 0; r < s.rows; r++) w.rows[r].assign(all.begin() + (size_t)r * s.cols, all.begin() + (size_t)(r + 1) * s.cols);
+        for (int b = 0; b < 2; b++) beside[b][s.band[b]].push_back(work.size());
+        work.push_back(std::move(w));
+    }
+    // The columns and rows that are enough to go through, the same ones in a whole band
+    std::map<int, std::vector<size_t>> cols, rows;
+    for (auto& [band, list] : beside[1]) {
+        std::vector<std::vector<V3>> curves;
+        for (size_t k : list) curves.insert(curves.end(), work[k].rows.begin(), work[k].rows.end());
+        const SkinPatch& s = patches[work[list[0]].patch];
+        cols[band] = enough(curves, s.u.empty() ? evenly(s.cols) : s.u, work[list[0]].tol);
+    }
+    for (auto& [band, list] : beside[0]) {
+        const SkinPatch& s = patches[work[list[0]].patch];
+        if (s.way != SkinPatch::Fitted) {
+            for (int r = 0; r < s.rows; r++) rows[band].push_back(r);
+            continue;
+        }
+        std::vector<std::vector<V3>> curves;
+        for (size_t k : list)
+            for (size_t c : cols[patches[work[k].patch].band[1]]) {
+                curves.push_back({});
+                for (auto& r : work[k].rows) curves.back().push_back(r[c]);
+            }
+        rows[band] = enough(curves, s.v.empty() ? evenly(s.rows) : s.v, work[list[0]].tol);
+    }
+    for (const Work& w : work) {
+        const SkinPatch& s = patches[w.patch];
+        std::vector<V3> all;
+        for (auto& r : w.rows) all.insert(all.end(), r.begin(), r.end());
+        if (!isFlat(all, w.tol)) out[w.patch] = fit(s, w.rows, cols[s.band[1]], rows[s.band[0]]);
+    }
     return out;
 }
 

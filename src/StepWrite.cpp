@@ -892,18 +892,34 @@ void Shell::joinSame() {
 // rounding) the place along them is left alone.
 V3 Shell::onto(V3 p, const std::vector<int>& on) const {
     if (on.size() == 1) { V3 n; return surfs[on[0]].foot(p, n); }
+    // Free shapes that touch along their rims are almost parallel there, and planes along them would cross far away: start on the rim
+    int free = 0;
+    for (int s : on) free += surfs[s].kind == Surf::Free;
+    for (int k = 0; free > 1 && k < 3; k++)
+        for (int s : on) if (V3 n; surfs[s].kind == Surf::Free) p = surfs[s].foot(p, n);
+    double before = 1e300;
     for (int step = 0; step < 60; step++) {
         linalg::mat<double, 3, 3> M(0.0);
         V3 rhs(0.0);
         double worst = 0;
+        bool rim = false;
         for (int s : on) {
             V3 n, f = surfs[s].foot(p, n);
             double off = dot(p - f, n);
             worst = std::max(worst, std::fabs(off));
             M += linalg::outerprod(n, n);
             rhs -= n * off;
+            // Beside the rim of a free shape: back to the rim. Two that touch along theirs meet only there.
+            V3 beside = p - f - n * off;
+            if (double far = length(beside); surfs[s].kind == Surf::Free && far > 1e-9) {
+                M += linalg::outerprod(beside, beside) / (far * far);
+                rhs -= beside;
+                worst = std::max(worst, far);
+                rim = true;
+            }
         }
-        if (worst < 1e-10) break;
+        if (worst < 1e-10 || (rim && step > 3 && worst > 0.5 * before)) break;  // (two rims a hair apart: don't slide along looking for a better place)
+        before = worst;
         for (int k = 0; k < 3; k++) M[k][k] += 1e-4;
         V3 move = linalg::mul(linalg::inverse(M), rhs);
         p += move;

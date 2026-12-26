@@ -362,6 +362,7 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         patch.way = K == 2 ? SkinPatch::Ruled : SkinPatch::Flowing;
         patch.rows = (int)K;
         patch.cols = cut[g + 1] - cut[g] + 1;
+        patch.band[1] = (int)g;
         for (auto& ring : smooth)
             for (int i = cut[g]; i <= cut[g + 1]; i++) patch.at.push_back({ring[i % N].x, ring[i % N].y, ring[i % N].z});
         for (int i = cut[g]; i < cut[g + 1]; i++) patchAt[i % N] = (uint32_t)g;
@@ -789,7 +790,7 @@ static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error
 // ---------------------------------------------------------------------------
 // pipeR > 0: sweep a circle of that radius instead of the shape (a pipe), with the path's ends pushed
 // out by extendEnds (so a hollow pipe's bore cuts cleanly through its end faces).
-static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error, float pipeR = 0, float extendEnds = 0) {
+static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error, Skins* skins, float pipeR = 0, float extendEnds = 0) {
     Polygon2 prof;
     std::vector<Polygon2> holes;
     if (pipeR <= 0 && !regionFor(skP, f.shapeId, prof, holes)) { error = "Its shape in " + skP.name + " is gone, or isn't closed any more. Edit this and click another"; return Manifold(); }
@@ -807,6 +808,9 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
     }
     if (closedPath && P.size() > 2 && Vector3Distance(P.front(), P.back()) < 1e-4f) P.pop_back();
     if (P.size() < 2) { error = "The path is too short"; return Manifold(); }
+    const RoundLine way(P, closedPath);
+    std::vector<int> wayAt;  // which corner of it each point of the path is, or -1: a point in between
+    for (size_t i = 0; i < P.size(); i++) wayAt.push_back((int)i);
     bool twisted = std::fabs(f.twist) > 0.01f;
     bool scaled = std::fabs(f.endScale - 100.0f) > 0.01f && f.endScale > 0;
     if ((twisted || scaled) && closedPath) {
@@ -820,11 +824,16 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
         int steps = std::max(8, (int)std::ceil(std::fabs(f.twist) / 3.0f));
         float maxStep = len / steps;
         std::vector<Vector3> fine;
+        wayAt.clear();
         for (size_t i = 0; i + 1 < P.size(); i++) {
             int k = std::max(1, (int)std::ceil(Vector3Distance(P[i], P[i + 1]) / maxStep));
-            for (int j = 0; j < k; j++) fine.push_back(Vector3Lerp(P[i], P[i + 1], (float)j / k));
+            for (int j = 0; j < k; j++) {
+                fine.push_back(Vector3Lerp(P[i], P[i + 1], (float)j / k));
+                wayAt.push_back(j ? -1 : (int)i);
+            }
         }
         fine.push_back(P.back());
+        wayAt.push_back((int)way.p.size() - 1);
         P = fine;
     }
     if (extendEnds > 0 && !closedPath) {
@@ -879,13 +888,26 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
     if (signedArea(local) < 0) {  // keep the rings turning the same way as the path
         std::reverse(local.begin(), local.end());
     }
+    std::vector<Vector3> outline;
+    for (Vector2 q : local) outline.push_back({q.x, q.y, 0});
+    const RoundLine edge(outline, true);
+    std::vector<int> edgeAt;  // as wayAt
+    Polygon2 onCurve = local;  // `local` on the curves that its short pieces stand in for
+    for (size_t i = 0; i < local.size(); i++) edgeAt.push_back((int)i);
     if (twisted) {
         // a twisted wall is curved: split long edges so the curve has points to follow
         Polygon2 fine;
+        edgeAt.clear();
+        onCurve.clear();
         for (size_t i = 0; i < local.size(); i++) {
             Vector2 a = local[i], b = local[(i + 1) % local.size()];
             int k = std::min(40, std::max(1, (int)std::ceil(std::hypot(b.x - a.x, b.y - a.y) / 1.0f)));
-            for (int j = 0; j < k; j++) fine.push_back({a.x + (b.x - a.x) * j / k, a.y + (b.y - a.y) * j / k});
+            for (int j = 0; j < k; j++) {
+                fine.push_back({a.x + (b.x - a.x) * j / k, a.y + (b.y - a.y) * j / k});
+                const Vector3 q = edge.at(i, (float)j / k);
+                onCurve.push_back({q.x, q.y});
+                edgeAt.push_back(j ? -1 : (int)i);
+            }
         }
         local = fine;
     }
@@ -928,12 +950,114 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
         mesh.triVerts.push_back(a); mesh.triVerts.push_back(b); mesh.triVerts.push_back(c);
     };
     size_t rings = closedPath ? n : n - 1;
+
+    // The smooth surfaces: patches between the corners of the shape one way, and those of the path the other way. A corner
+    // is also where something straight runs into something round.
+    auto skin = std::make_shared<Skin>();
+    auto ends = [](const RoundLine& l, int i) {
+        const size_t pieces = l.round.size(), b = (i + pieces - 1) % pieces;
+        return i >= 0 && (l.corner[i] || (size_t)i >= pieces || l.round[b] != l.round[i]);
+    };
+    // Is it a straight line or part of a circle? Then saving finds the surface out from the triangles.
+    auto plain = [](const std::vector<Vector3>& p) {
+        const Vector3 a = p.front(), b = Vector3Subtract(p[p.size() / 2], a), c = Vector3Subtract(p.back(), a), x = Vector3CrossProduct(b, c);
+        const float xx = Vector3LengthSqr(x);
+        if (p.size() < 3 || Vector3Length(x) < 1e-5f * Vector3Length(b) * Vector3Length(c)) {
+            for (Vector3 q : p) if (Vector3Length(Vector3CrossProduct(Vector3Subtract(q, a), Vector3Normalize(c))) > 1e-3f) return false;
+            return true;
+        }
+        const Vector3 mid = Vector3Scale(Vector3Add(Vector3Scale(Vector3CrossProduct(x, b), Vector3LengthSqr(c)), Vector3Scale(Vector3CrossProduct(c, x), Vector3LengthSqr(b))), 0.5f / xx);
+        const float r = Vector3Length(mid);
+        for (Vector3 q : p) if (std::fabs(Vector3Length(Vector3Subtract(Vector3Subtract(q, a), mid)) - r) > 1e-3f + 1e-5f * r || std::fabs(Vector3DotProduct(Vector3Subtract(q, a), Vector3Normalize(x))) > 1e-3f) return false;
+        return true;
+    };
+    std::vector<char> cutEdge(m, 0), cutWay(n, 0);
+    for (size_t i = 0; i < m; i++) cutEdge[i] = ends(edge, edgeAt[i]);
+    float turned = 0;  // a patch goes round half a turn at most
+    for (size_t i = 0; i < n; i++) {
+        cutWay[i] = ends(way, wayAt[i]);
+        if (i) turned += Vector3Angle(T[i - 1], T[i]) + std::fabs(f.twist) * DEG2RAD * (along[i] - along[i - 1]);
+        if (turned > PI && wayAt[i] >= 0) cutWay[i] = 1;
+        if (cutWay[i]) turned = 0;
+    }
+    const std::vector<int> aroundCuts = ringCuts(cutEdge);
+    std::vector<int> alongCuts;
+    if (closedPath) alongCuts = ringCuts(cutWay);
+    else for (size_t i = 0; i < n; i++) if (cutWay[i] || i == 0 || i + 1 == n) alongCuts.push_back((int)i);
+    // The shape at a point of the path, on the smooth surface.
+    auto ringAt = [&](size_t i, std::vector<manifold::vec3>& out, int from, int to) {
+        const int w = wayAt[i];
+        const bool own = w < 0 || way.corner[w];  // where the path has a corner, the ring is as it was made (and in a straight piece there is no other)
+        const Vector3 t = own ? T[i] : way.along[w];
+        Vector3 across = Vector3Subtract(N[i], Vector3Scale(t, Vector3DotProduct(N[i], t)));
+        across = Vector3Normalize(across);
+        const Vector3 up = Vector3CrossProduct(t, across);
+        const float ang = f.twist * DEG2RAD * along[i], sc = scaled ? 1.0f + (f.endScale / 100.0f - 1.0f) * along[i] : 1.0f;
+        const float ca = std::cos(ang) * sc, sa = std::sin(ang) * sc;
+        Vector3 segOut = seg[std::min(i, nseg - 1)];
+        const float k = std::max(0.3f, Vector3DotProduct(T[i], segOut));
+        Vector3 bend = Vector3Subtract(segOut, Vector3Scale(T[i], Vector3DotProduct(segOut, T[i])));
+        const bool bent = own && Vector3Length(bend) > 1e-5f;
+        if (bent) bend = Vector3Normalize(bend);
+        for (int c = from; c <= to; c++) {
+            const Vector2 q0 = onCurve[c % m], q = {q0.x * ca - q0.y * sa, q0.x * sa + q0.y * ca};
+            Vector3 off = Vector3Add(Vector3Scale(across, q.x), Vector3Scale(up, q.y));
+            if (bent) off = Vector3Add(off, Vector3Scale(bend, Vector3DotProduct(off, bend) * (1.0f / k - 1.0f)));
+            const Vector3 v = Vector3Add(P[i], off);
+            out.push_back({v.x, v.y, v.z});
+        }
+    };
+    const size_t wide = aroundCuts.size() - 1;
+    std::vector<uint32_t> patchAround(m), patchAlong(n);
+    for (size_t g = 0; g < wide; g++) for (int i = aroundCuts[g]; i < aroundCuts[g + 1]; i++) patchAround[i % m] = (uint32_t)g;
+    for (size_t g = 0; g + 1 < alongCuts.size(); g++) {
+        std::vector<Vector3> line;
+        std::vector<size_t> rows;
+        std::vector<double> v;
+        double far = 0;
+        for (int i = alongCuts[g]; i <= alongCuts[g + 1]; i++) {
+            if (i < alongCuts[g + 1]) patchAlong[i % n] = (uint32_t)g;
+            if (i > alongCuts[g]) far += Vector3Distance(P[i % n], P[(i - 1) % n]);
+            // points in between are only on the path where that is straight
+            if (wayAt[i % n] < 0) {
+                int w = i % (int)n;
+                while (wayAt[w] < 0) w--;
+                if (way.round[wayAt[w]]) continue;
+            }
+            line.push_back(P[i % n]);
+            rows.push_back(i % n);
+            v.push_back(far);
+        }
+        const bool simple = !twisted && !scaled && plain(line);
+        const bool straight = simple && (line.size() < 3 || Vector3Length(Vector3CrossProduct(Vector3Subtract(line[1], line[0]), Vector3Subtract(line.back(), line[0]))) < 1e-5f * Vector3DistanceSqr(line[0], line.back()));
+        for (size_t h = 0; h < wide; h++) {
+            SkinPatch patch;
+            std::vector<Vector3> shape;
+            double wideFar = 0;
+            for (int c = aroundCuts[h]; c <= aroundCuts[h + 1]; c++) {
+                const Vector2 q = onCurve[c % m];
+                if (!shape.empty()) wideFar += Vector2Distance(q, {shape.back().x, shape.back().y});
+                shape.push_back({q.x, q.y, 0});
+                patch.u.push_back(wideFar);
+            }
+            if (straight || (simple && plain(shape))) { skin->patches.push_back({}); continue; }
+            patch.way = SkinPatch::Fitted;
+            patch.band[0] = (int)g;
+            patch.band[1] = (int)h;
+            patch.cols = (int)shape.size();
+            patch.v = v;
+            for (size_t i : rows) ringAt(i, patch.at, aroundCuts[h], aroundCuts[h + 1]);
+            patch.rows = (int)patch.v.size();
+            skin->patches.push_back(patch);
+        }
+    }
     for (size_t k = 0; k < rings; k++) {
         uint32_t a0 = (uint32_t)(k * m), b0 = (uint32_t)(((k + 1) % n) * m);
         for (uint32_t i = 0; i < (uint32_t)m; i++) {
             uint32_t j = (i + 1) % m;
             tri(a0 + i, a0 + j, b0 + j);
             tri(a0 + i, b0 + j, b0 + i);
+            mesh.faceID.insert(mesh.faceID.end(), 2, patchAlong[k] * (uint32_t)wide + patchAround[i]);
         }
     }
     if (!closedPath) {
@@ -949,8 +1073,10 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
             if (x < 0 || y < 0 || z < 0) continue;
             tri((uint32_t)x, (uint32_t)z, (uint32_t)y);                     // start cap faces back
             tri(last + (uint32_t)x, last + (uint32_t)y, last + (uint32_t)z); // end cap faces forward
+            mesh.faceID.insert(mesh.faceID.end(), {(uint32_t)skin->patches.size(), (uint32_t)skin->patches.size() + 1});
         }
     }
+    wear(mesh, skin, skins);
     Manifold result(mesh);
     if (result.Status() != Manifold::Error::NoError || result.IsEmpty()) {
         error = "Could not sweep along this path (sharp corners? try arcs)";
@@ -4174,18 +4300,18 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             } else if (f.pipeD > 0) {
                 solidBy(SolidKey("pipe").add(stepKey(si2)), {}, [&] {
                     float R = f.pipeD / 2;
-                    Manifold pipe = makeSweep(f, doc.features[si], doc.features[si2], error, R);
+                    Manifold pipe = makeSweep(f, doc.features[si], doc.features[si2], error, &skins, R);
                     if (error.empty() && f.pipeWall > 0) {
                         if (f.pipeWall >= R) error = "The wall is as thick as the pipe";
                         else {
-                            Manifold bore = makeSweep(f, doc.features[si], doc.features[si2], error, R - f.pipeWall, 0.5f);
+                            Manifold bore = makeSweep(f, doc.features[si], doc.features[si2], error, &skins, R - f.pipeWall, 0.5f);
                             if (error.empty()) pipe = pipe - bore;
                         }
                     }
                     return pipe;
                 });
             } else {
-                solidBy(SolidKey("sweep").add(stepKey(si2)), {}, [&] { return makeSweep(f, doc.features[si], doc.features[si2], error); });
+                solidBy(SolidKey("sweep").add(stepKey(si2)), {}, [&] { return makeSweep(f, doc.features[si], doc.features[si2], error, &skins); });
             }
         } else {
             if (f.type == FeatureType::Thread) {
@@ -4495,11 +4621,6 @@ std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, c
     std::vector<step::Solid> out;
     if (!r.solids) return out;
     std::map<int64_t, std::vector<step::Surface>> given;  // the surfaces that came with each opened file, and those of each skin
-    auto skinSurfaces = [](const Skin& skin) {
-        std::vector<step::Surface> all(skin.patches.size());
-        sideBySide(all.size(), [&](size_t k) { all[k] = skin.surface(k); });
-        return all;
-    };
     for (auto& [id, body] : r.solids->bodies) {
         if (!which.empty() && !which.count(id)) continue;
         step::Solid s;
@@ -4529,7 +4650,7 @@ std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, c
             const Skin* skin = worn == r.skins.end() ? nullptr : worn->second.second.get();
             if (!skin && (!f || f->meshSurfaces.empty())) continue;
             auto [known, fresh] = given.insert({skin ? -(int64_t)mesh.runOriginalID[run] : f->id, {}});
-            if (fresh) known->second = skin ? skinSurfaces(*skin) : step::unpackSurfaces(f->meshSurfaces);
+            if (fresh) known->second = skin ? skin->surfaces() : step::unpackSurfaces(f->meshSurfaces);
             const std::vector<step::Surface>& from = known->second;
             // from the file it came from (Z-up, before scaling), or the mesh it was made as (Y-up), through all its moves to the file being written
             const double* t = mesh.runTransform.size() >= 12 * (run + 1) ? &mesh.runTransform[12 * run] : nullptr;

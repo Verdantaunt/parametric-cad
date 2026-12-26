@@ -28,11 +28,14 @@ struct SkinPatch {
     int                         rows = 0, cols = 0;
     std::vector<manifold::vec3> at;    // [row][col], in the coordinates of the mesh
     std::vector<double>         u, v;  // where each column and each row is; empty: evenly spaced
+    // Patches in one band lie in a row beside each other, and share the line where they meet: band[0] is the same for
+    // patches with the same rows, band[1] for those with the same columns.
+    int                         band[2] = {0, 0};
 };
 struct Skin {
     std::vector<SkinPatch> patches;  // by faceID; a faceID past the end is a flat end
-    // The surface of a patch (Other: leave the triangles to be looked at)
-    step::Surface surface(size_t patch) const;
+    // The surface of each patch (Other: leave the triangles to be looked at)
+    std::vector<step::Surface> surfaces() const;
 };
 // By Manifold's number for the mesh they came with
 using Skins = std::map<uint32_t, std::shared_ptr<const Skin>>;
