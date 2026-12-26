@@ -216,6 +216,15 @@ void checkSplitFace() {
         m.at(pull).suppressed = false;
         m.at(pull).edges = {big};
         expect("split-face-pull-big", m, 15600 + 25 * 30 * 4);
+        {
+            step::WriteReport wr;
+            step::ReadReport rr;
+            std::vector<step::Solid> back;
+            std::string err;
+            const std::string text = step::write(stepBodies(m.doc, m.build()), "check", wr, err);
+            const double v = step::read(text, back, rr, err) && back.size() == 1 ? step::volume(back[0]) : -1;
+            report(std::fabs(v - 18600) < 1 && !wr.roughBodies, "split-face-step", std::to_string(v) + " mm3 back from a STEP file " + err);
+        }
         m.at(cut).suppressed = true;
         expect("split-face-off", m, 15600 + 40 * 30 * 4);
     }

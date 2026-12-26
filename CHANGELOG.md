@@ -4,6 +4,21 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: the solid tools that were missing
+
+Five new tools from Fusion's CREATE and MODIFY menus, and more ways to use Fillet, Chamfer, Split body and Loft.
+
+- **Emboss** (CREATE): puts a text or a shape on a face, raised or sunk. On a round face it is wrapped like a label and keeps its lengths.
+- **Web** (CREATE): thin walls under one or more lines, down to the part. They carry on until they meet a wall, so the lines can be short.
+- **Bounding solid** (CREATE): a box or a cylinder that just fits round a body, with as much room as you like. It follows when the part changes.
+- **Split face** (MODIFY): a line across a face, so that each side can be pulled, leaned or rounded on its own. Split with a drawing, a plane or an axis.
+- **Replace face** (MODIFY): moves faces until they lie in the plane of another face or a construction plane.
+- **Fillet** can have one radius at the start of an edge and another at the end. **Chamfer** can have two distances. *Swap* turns them round.
+- **Split body** can follow a line or a shape in a sketch, or a flat face, as well as a plane.
+- **Loft** can follow rails: lines that touch the shapes at both ends.
+
+Right-click a face for **Split this face** and **Move this face to another**.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

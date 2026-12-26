@@ -242,6 +242,7 @@ private:
     Polygon2 chainPreview(Vector2 p) const; // the chain so far plus the segment to p
     int     thinArea(const Feature& sketch, Vector2 p, int under) const;
     int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
+    int     pickLine(const Feature& sketch, Vector2 p) const;  // the open line within a few pixels, or -1
     void    deleteSelectedShape();
     Feature* currentSketch();
 

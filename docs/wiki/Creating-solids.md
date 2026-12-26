@@ -6,10 +6,12 @@
 | --- | --- | --- | --- |
 | <img src="icons/Extrude.png" width="32" alt=""> | Extrude | `E` | Pulls a closed shape straight up. Or down with a minus. |
 | <img src="icons/Revolve.png" width="32" alt=""> | Revolve | `Shift+V` | Spins a shape round an axis: wheels, knobs, bottles. |
-| <img src="icons/Loft.png" width="32" alt=""> | Loft | ribbon | A smooth skin between shapes on different planes, such as from square to round. It can go through as many shapes as you like. |
+| <img src="icons/Loft.png" width="32" alt=""> | Loft | ribbon | A smooth skin between shapes on different planes, such as from square to round. It can go through as many shapes as you like, and follow [rails](#a-loft-that-follows-rails). |
 | <img src="icons/Sweep.png" width="32" alt=""> | Sweep | ribbon | Pushes a shape along a path. Click the shape, then the path in another sketch. |
 | <img src="icons/Pipe.png" width="32" alt=""> | Pipe | list | A round pipe along a path, without drawing the circle. Wall 0 makes a solid rod. |
 | <img src="icons/Rib.png" width="32" alt=""> | Rib | list | Fills in between an open line and the part, to stiffen a corner. |
+| <img src="icons/Web.png" width="32" alt=""> | Web | list | Thin walls under lines, down to the part. See [below](#web). |
+| <img src="icons/Emboss.png" width="32" alt=""> | Emboss | list | Puts a text or a shape on a face, round ones too. See [below](#emboss). |
 | <img src="icons/Coil.png" width="32" alt=""> | Coil / spring | list | Winds round a sketch circle. |
 
 ## Join, Cut or New body
@@ -62,6 +64,28 @@ Click more closed areas of the same sketch while the window is open, and they ar
 
 Revolve can do the same.
 
+## Emboss
+
+![Text wrapped round a knob](images/emboss.png)
+
+Draw a text or closed shapes on a plane beside the part, start Emboss, click the drawing and then the face. **Kind** makes it raised or sunk.
+
+On a round face the drawing is wrapped like a label, so a text of 30 mm is 30 mm round the part. Turn **Wrap round curves** off to push it straight on instead.
+
+## Web
+
+![Walls in a tray from three short lines](images/web.png)
+
+Draw open lines on a plane as high up as the walls should reach, start Web and click them. The walls go down to the part and carry on sideways until they meet a wall, so the lines can be short.
+
+If there is nothing under a part of a line, it says so. Then move the line, or use **Flip direction**.
+
+## A loft that follows rails
+
+![A loft with two rails](images/loft-rails.png)
+
+Press **Add a rail to follow** in the loft window and click a line or an arc. A rail has to touch both shapes. One rail pulls the loft to one side, two on opposite sides shape it like a vase.
+
 ## Ready-made shapes
 
 |  | Shape | What |
@@ -80,6 +104,8 @@ Revolve can do the same.
 They stand on the ground, on a face or on a construction plane. Drag the arrows or type.
 
 ![The box tool](images/box-tool.png)
+
+**Bounding solid** in the same list makes a box or a cylinder that just fits round a body. Type how much room it should have. It is a new body and follows when the part changes.
 
 ## Copies
 

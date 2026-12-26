@@ -2250,7 +2250,7 @@ void App::drawToolbar() {
             }
         }
     }
-    if (m_menuPick >= 5000 && m_menuPick < 5100) {  // right-click menu
+    if (m_menuPick >= 5000 && m_menuPick < 5200) {  // right-click menu
         int id = m_menuPick;
         m_menuPick = -1;
         runContextPick(id);

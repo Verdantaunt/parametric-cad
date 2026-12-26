@@ -1011,7 +1011,10 @@ int App::pickShape(const Feature& sketch, Vector2 p, bool profilesOnly) const {
             if (a < bestArea - 1e-4f) { bestArea = a; best = r.shape.id; }
         }
     if (profilesOnly) best = thinArea(sketch, p, best);
-    if (best >= 0) return best;
+    return best >= 0 ? best : pickLine(sketch, p);
+}
+
+int App::pickLine(const Feature& sketch, Vector2 p) const {
     float tol = pixelSize() * 6.0f;
     for (const Shape& s : sketch.shapes) {
         if (shapeClosed(s)) continue;
@@ -1051,7 +1054,9 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         float dist;
         if (!f.plane.intersect(ray, p, &dist)) continue;
         if (m_mode == Mode::Model && dist > wall + std::max(0.05f, dist * 2e-3f)) continue;  // behind the part
-        int id = pickShape(f, p, true);
+        int id = -1;
+        if (const Feature* tool = pickingDrawing() ? drawnTool() : nullptr; tool && tool->type != FeatureType::Emboss) id = pickLine(f, p);  // a line wins over the area it lies in
+        if (id < 0) id = pickShape(f, p, true);
         if (id < 0) continue;
         bool closed = false;
         for (const Shape& s : f.shapes)
