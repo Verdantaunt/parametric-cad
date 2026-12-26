@@ -59,9 +59,10 @@ App::Drawn App::takeDrawing(FeatureType type) const {
     if (!sk || sk->type != FeatureType::Sketch) return d;
     if (!line)
         if (const std::vector<int> areas = pickedAreas(); !areas.empty()) return {sk->id, areas};
+    const std::set<int> some = m_mode == Mode::Sketch ? pickedShapes() : std::set<int>{};  // picked in the open sketch: only those
     for (const Shape& s : sk->shapes) {
-        if (s.construction) continue;
         const bool open = !shapeClosed(s);
+        if (s.construction || (open && s.pts.size() < 2) || (!some.empty() && !some.count(s.id))) continue;  // (a point is no line)
         if (open ? line || either : !line && isProfile(s)) d.shapes.push_back(s.id);
     }
     if (d.shapes.empty() || (!line && d.shapes.size() > 1)) return {};
