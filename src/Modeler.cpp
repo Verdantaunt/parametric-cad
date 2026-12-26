@@ -23,7 +23,12 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <new>
+#include <stdexcept>
+#include <cstdio>
 #include <climits>
+#include <cstring>
+#include <thread>
 #include <numeric>
 #include <tuple>
 #include <map>
@@ -2287,7 +2292,7 @@ void rememberPicks(Document& doc, const BuildResult& r) {
 
 static Manifold below(const Manifold& body, const SketchPlane& p);  // what lies under a sketch plane
 
-static BuildResult buildSteps(const Document& original, BuildMemory* memory, bool careful, bool faces);
+static BuildResult buildSafely(const Document& doc, BuildMemory* memory, bool faces);
 
 FaceNeighbours smoothNeighbours(const BuildResult& r) {
     FaceNeighbours out;
@@ -2330,10 +2335,11 @@ BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* mem
     Document d = doc;
     int idx = d.indexOf(beforeId);
     if (idx >= 0) d.features.resize(idx);
-    return buildSteps(d, memory, false, true);
+    return buildSafely(d, memory, true);
 }
 
 int g_previewShell = -1;
+static thread_local int g_step = 0;  // the step being built (as many as there are steps = after the last one)
 
 // The hollow to cut out of `part` for a shell. Shrinking a whole part takes seconds on bigger parts, so the last few results are kept and reused while the part
 // in front of the shell stays the same.
@@ -2531,6 +2537,28 @@ static Manifold placed(const Manifold& m, const Matrix& t) {
     return m.Transform(x);
 }
 
+// Could what is in box `a`, moved by `t`, touch box `b`? Quick, and never no when it does.
+static bool mayMeet(const manifold::Box& a, const Matrix& t, const manifold::Box& b) {
+    manifold::Box now;
+    for (int k = 0; k < 8; k++) {
+        const double x = k & 1 ? a.max.x : a.min.x, y = k & 2 ? a.max.y : a.min.y, z = k & 4 ? a.max.z : a.min.z;
+        now.Union(vec3(t.m0 * x + t.m4 * y + t.m8 * z + t.m12, t.m1 * x + t.m5 * y + t.m9 * z + t.m13, t.m2 * x + t.m6 * y + t.m10 * z + t.m14));
+    }
+    return manifold::Box(now.min - vec3(0.01), now.max + vec3(0.01)).DoesOverlap(b);
+}
+
+// The first of count steps for which hit(step) is true, or count. Tries a few at a time side by side.
+static int firstHit(int count, const std::function<bool(int)>& hit) {
+    const int at_once = (int)std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    for (int from = 0; from < count; from += at_once) {
+        const int n = std::min(at_once, count - from);
+        std::vector<char> hits(n, 0);
+        sideBySide(n, [&](size_t k) { hits[k] = hit(from + (int)k); });
+        for (int k = 0; k < n; k++) if (hits[k]) return from + k;
+    }
+    return count;
+}
+
 static std::vector<Triangle3> trianglesOf(const Manifold& m) {
     std::vector<Triangle3> out;
     manifold::MeshGL mesh = m.GetMeshGL();
@@ -2625,26 +2653,41 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
         Manifold whole = self->second;  // with the rest of its component
         for (int b : doc.together(body))
             if (auto m = bodies.find(b); b != body && m != bodies.end()) whole = whole + m->second;
+        if (whole.IsEmpty()) continue;
+        const manifold::Box box = whole.BoundingBox();
+        std::vector<std::pair<int, const Manifold*>> others;
+        for (auto& [other, solid] : bodies)
+            if (other != body && !solid.IsEmpty() && std::find(carried.begin(), carried.end(), other) == carried.end()) others.push_back({other, &solid});
         for (int way = 0; way < dofCount(j); way++) {
-            if (dofFollows(doc, j, way) || loops.follows(dofKey(j.id, way))) continue;
-            bool hit = false;
+            const int key = dofKey(j.id, way);
+            if (dofFollows(doc, j, way) || loops.follows(key)) continue;
             float lo, hi;
             dofLimits(j, way, lo, hi);
             if (lo <= -kEndless) { lo = dofRest(j, way); hi = lo + 360; }
             else if (way == 0) { lo = j.motionMin; hi = j.motionMax; }
-            const bool ring = loops.has(dofKey(j.id, way));
-            JointValues values;
-            for (int s = 0; s <= steps && !hit; s++) {
-                float v = lo + (hi - lo) * s / (float)steps;
-                values[dofKey(j.id, way)] = v;
-                if (ring && solveLoops(doc, loops, values, {dofKey(j.id, way)}) > kLoopClosed) break;  // it can't get there
-                Manifold moved = placed(whole, bodyMotion(doc, r, body, values));
-                for (auto& [other, solid] : bodies) {
-                    if (other == body || solid.IsEmpty() || std::find(carried.begin(), carried.end(), other) != carried.end()) continue;
-                    const double vol = sharedVolume(moved ^ (ring ? placed(solid, bodyMotion(doc, r, other, values)) : solid));
-                    if (vol > 0) { MotionHit h; h.jointId = j.id; h.otherBody = other; h.way = way; h.value = v; h.volume = vol; out.push_back(h); hit = true; break; }
+            const bool ring = loops.has(key);
+            std::vector<MotionHit> found(steps + 1);
+            auto hitAt = [&](int s, const JointValues& values) {
+                const Matrix by = bodyMotion(doc, r, body, values);
+                const Manifold moved = placed(whole, by);
+                for (const auto& [other, solid] : others) {
+                    if (!ring && !mayMeet(box, by, solid->BoundingBox())) continue;
+                    const double vol = sharedVolume(moved ^ (ring ? placed(*solid, bodyMotion(doc, r, other, values)) : *solid));
+                    if (vol > 0) { found[s].jointId = j.id; found[s].otherBody = other; found[s].way = way; found[s].value = values.at(key); found[s].volume = vol; return true; }
                 }
-            }
+                return false;
+            };
+            auto at = [&](int s) { return lo + (hi - lo) * s / (float)steps; };
+            int s = 0;
+            if (ring) {  // (each place starts from the one before it, so one at a time)
+                JointValues values;
+                for (; s <= steps; s++) {
+                    values[key] = at(s);
+                    if (solveLoops(doc, loops, values, {key}) > kLoopClosed) { s = steps + 1; break; }  // it can't get there
+                    if (hitAt(s, values)) break;
+                }
+            } else s = firstHit(steps + 1, [&](int k) { return hitAt(k, {{key, at(k)}}); });
+            if (s <= steps) out.push_back(found[s]);
         }
     }
     return out;
@@ -2692,7 +2735,8 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
     for (int b : r.bodyIds) {
         if (std::find(carried.begin(), carried.end(), b) != carried.end()) continue;
         bool driven = false;
-        for (const Feature* j = placingJoint(doc, r, b); j && !driven; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
+        int hops = 0;  // (joints in a ring have no end)
+        for (const Feature* j = placingJoint(doc, r, b); j && !driven && hops++ < 256; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
             const Feature* k = j;
             for (int depth = 0; depth < 8 && k && !driven; depth++) {
                 if (k->id == joint.id) driven = true;
@@ -2718,6 +2762,7 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
     if (sharedVolume(mover ^ rest) > 0) { unlimited(); return false; }  // stuck in something already: can't tell
     float start = std::clamp(dofRest(joint, way), lo, hi);
     JointValues last;
+    const manifold::Box around = mover.BoundingBox(), there = rest.BoundingBox();
     auto hits = [&](float v) {
         JointValues values = last;
         values[key] = v;
@@ -2725,28 +2770,31 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
             if (solveLoops(doc, loops, values, {key}) > kLoopClosed) return true;  // it can't get there
             last = values;
         }
+        std::vector<Matrix> ways;
+        for (auto& [id, solid] : movers) ways.push_back(bodyMotion(doc, r, id, values));
+        const bool together = std::all_of(ways.begin(), ways.end(), [&](const Matrix& m) { return std::memcmp(&m, &ways[0], sizeof m) == 0; });
+        if (together) return mayMeet(around, ways[0], there) && sharedVolume(placed(mover, ways[0]) ^ rest) > 0;  // (one piece: no need to join them each time)
         Manifold moved;
-        for (auto& [id, solid] : movers) moved = moved + placed(*solid, bodyMotion(doc, r, id, values));
+        for (size_t k = 0; k < movers.size(); k++) moved = moved + placed(*movers[k].second, ways[k]);
         return sharedVolume(moved ^ rest) > 0;
     };
     // walk out from where it rests to each end; at the first hit, narrow down where contact starts
     bool stopped = false;
     for (int side = 0; side < 2; side++) {
         float end = side ? hi : lo;
-        float freeV = start;
-        last.clear();
-        for (int s = 1; s <= steps; s++) {
-            float v = start + (end - start) * s / (float)steps;
-            if (!hits(v)) { freeV = v; continue; }
-            float a = freeV, b = v;
-            for (int k = 0; k < 10; k++) {
-                float m = (a + b) / 2;
-                (hits(m) ? b : a) = m;
-            }
-            (side ? hi : lo) = a;
-            stopped = true;
-            break;
+                last.clear();
+        auto at = [&](int s) { return start + (end - start) * s / (float)steps; };
+        int s = 1;
+        if (ring) while (s <= steps && !hits(at(s))) s++;  // (each place starts from the one before it, so one at a time)
+        else s += firstHit(steps, [&](int k) { return hits(at(k + 1)); });
+        if (s > steps) continue;
+        stopped = true;
+        float a = at(s - 1), b = at(s);
+        for (int k = 0; k < 10; k++) {
+            float m = (a + b) / 2;
+            (hits(m) ? b : a) = m;
         }
+        (side ? hi : lo) = a;
     }
     if (!stopped) unlimited();
     return true;
@@ -2797,6 +2845,33 @@ struct FeatureKey {
         text = saveDocument(d);
     }
 };
+void FirmPicks::beforeBuild(Document& doc, bool goesOn) {
+    if (!goesOn) m_kept.clear();
+    for (auto it = m_kept.begin(); it != m_kept.end();) {
+        Feature* f = doc.find(it->first);
+        if (!f || FeatureKey(*f).text != it->second.became) { it = m_kept.erase(it); continue; }  // changed by hand meanwhile
+        const Feature& was = it->second.was;
+        f->plane = was.plane; f->shapes = was.shapes; f->rules = was.rules;
+        f->edges = was.edges; f->holeRound = was.holeRound;
+        f->spanSet = was.spanSet; f->spanStart = was.spanStart; f->spanEnd = was.spanEnd;
+        for (int k = 0; k < 2; k++) f->snaps[k].off = was.snaps[k].off;
+        f->hingeA = was.hingeA; f->hingeB = was.hingeB;
+        ++it;
+    }
+}
+
+void FirmPicks::remember(Document& doc, const BuildResult& r) {
+    std::set<int> ids;  // what rememberPicks may change
+    auto add = [&](const auto& list) { for (const auto& entry : list) ids.insert(entry.first); };
+    add(r.sketchPlanes); add(r.sketches); add(r.picks); add(r.holeRound); add(r.spans); add(r.snapNow[0]); add(r.snapNow[1]); add(r.jointHinges);
+    for (const auto& [id, at] : r.holeAt) if (const Feature* h = doc.find(id)) ids.insert(h->sketchId);
+    for (int id : ids)
+        if (const Feature* f = doc.find(id); f && !m_kept.count(id)) m_kept[id].was = *f;
+    rememberPicks(doc, r);
+    for (auto& [id, kept] : m_kept)
+        if (const Feature* f = doc.find(id)) kept.became = FeatureKey(*f).text;
+}
+
 struct BuildMemory {
     struct Run {
         std::vector<FeatureKey>              keys;  // what each feature was
@@ -2839,6 +2914,26 @@ static Manifold gripped(const Feature& f, const Feature& sketch, std::string& er
     Feature g = f, sk = sketch;
     behind(g, sk);
     return makeSolid(g, sk, error);
+}
+
+// Is a number in this step so large that nothing useful can come of it? A part the size of a country has corners the
+// solid modeller can't tell apart, and it can crash on them. 1e7 mm is 10 km.
+static bool farTooLarge(const Feature& f) {
+    auto bad = [](float v) { return !(std::fabs(v) < 1e7f); };  // (also "not a number")
+    auto bad2 = [&](Vector2 v) { return bad(v.x) || bad(v.y); };
+    auto bad3 = [&](Vector3 v) { return bad(v.x) || bad(v.y) || bad(v.z); };
+    if (f.type == FeatureType::Sketch) {
+        if (bad(f.planeOffset) || bad3(f.plane.origin)) return true;
+        for (const Shape& s : f.shapes) {
+            if (bad2(s.pos) || bad2(s.pos2) || bad(s.w) || bad(s.h) || bad(s.diameter) || bad(s.radius)) return true;
+            if (std::any_of(s.pts.begin(), s.pts.end(), bad2)) return true;
+        }
+        return false;
+    }
+    for (float v : {f.distance, f.distance2, f.startOffset, f.endScale, f.twist, f.pipeD, f.wrapRadius, f.wall, f.thin, f.holeD2, f.holeDepth2, f.holeDia, f.holeOff1, f.holeOff2,
+                    f.edgeSize, f.endSize, f.startSize, f.pitch, f.coilTurns, f.coilWire, f.scale, f.hingeAngle, f.offX, f.offY, f.angle, f.spacing, f.spacing2, f.sheetThickness, f.bendRadius})
+        if (bad(v)) return true;
+    return bad3(f.move) || bad3(f.turn) || bad3(f.pivot);
 }
 
 static BuildResult buildSteps(const Document& original, BuildMemory* memory, bool careful, bool faces) {
@@ -3429,11 +3524,16 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (memory && (i == change || i % apart == 0 || i + 3 > count) && !run.stages.count(i)) keepStage(i);
         if (memory && i == change && i > 0) {  // most likely changed again soon: have the bodies before it ready
             settleBodies();
-            settled();
+            // From here on it is this body and what comes after it. But with very many steps after it, putting them all together
+            // with the plain body at the start again is quicker: this one has thousands of thin triangles by now.
+            if (count - i < 120 || (count - i) * 4 < count) settled();
             keepStage(i);
         }
+        g_step = (int)i;
         const Feature& f = doc.features[i];
         if (f.suppressed) continue;  // switched off in the timeline
+        if (farTooLarge(f)) { r.errors[i] = "A number here is far too large (more than 10 km). Make it smaller"; continue; }
+        if (const Feature* on = f.type != FeatureType::Sketch && f.sketchId >= 0 ? doc.find(f.sketchId) : nullptr; on && farTooLarge(*on)) { r.errors[i] = "Its sketch, " + on->name + ", has a number that is far too large"; continue; }
         switch (f.type) {
         case FeatureType::Sketch: case FeatureType::Extrude: case FeatureType::Revolve: case FeatureType::Loft: case FeatureType::Sweep:
         case FeatureType::Hole: case FeatureType::Coil: case FeatureType::Rib: case FeatureType::Import: case FeatureType::Construct: break;
@@ -4883,6 +4983,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
     }
     if (start < count) holdTogether(count - 1);
+    g_step = (int)count;
     if (memory) {
         keepStage(count);
         // The program now puts what was found out about picked faces into the document (rememberPicks). That
@@ -5022,8 +5123,55 @@ bool flatPattern(const Document& doc, const BuildResult& r, int sheetId, sheet::
     return true;
 }
 
+// A step can be more than the libraries below can take: numbers that are far too large, or not enough memory for all its
+// copies. Then it gets an error like any other step that can't be made, and the part is built without it.
+static BuildResult buildSafely(const Document& doc, BuildMemory* memory, bool faces) {
+    std::string why;
+    // The step that failed when only the first `count` are there (-1 = none, `count` = found out after the last one)
+    auto attempt = [&](const Document& d, BuildMemory* mem, BuildResult& r) {
+        g_step = 0;
+        try {
+            r = buildSteps(d, mem, false, faces);
+            return -1;
+        } catch (const std::bad_alloc&) {
+            why = "There isn't enough memory for this step. Try fewer copies or less detail";
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "step %d: %s\n", g_step + 1, e.what());
+            why = "This step can't be worked out. Its numbers may be far too large";
+        }
+        return g_step;
+    };
+    BuildResult r;
+    int at = attempt(doc, memory, r);
+    if (at < 0) return r;
+    std::map<int, std::string> failed;
+    Document rest = doc;
+    const int count = (int)doc.features.size();
+    while (at >= 0) {
+        if (at >= count) {  // much is worked out later than its step: find the shortest part that goes wrong
+            int good = 0, bad = count;
+            while (bad - good > 1) {
+                const int n = (good + bad) / 2;
+                Document some = rest;
+                some.features.resize(n);
+                const int k = attempt(some, nullptr, r);
+                if (k < 0) good = n;
+                else bad = n;
+            }
+            at = bad - 1;
+        }
+        if (at < 0 || rest.features[at].suppressed) throw std::runtime_error("the part can't be built");
+        rest.features[at].suppressed = true;
+        failed[at] = why;
+        r = BuildResult{};
+        at = attempt(rest, memory, r);
+    }
+    for (const auto& [i, text] : failed) r.errors[i] = text;
+    return r;
+}
+
 BuildResult buildModel(const Document& doc, BuildMemory* memory) {
-    BuildResult r = buildSteps(doc, memory, false, false);
+    BuildResult r = buildSafely(doc, memory, false);
     if (std::none_of(doc.features.begin(), doc.features.end(), [](const Feature& f) { return f.type == FeatureType::Joint && f.closes && !f.suppressed; })) return r;
     // Joints in a ring: when the last one doesn't meet, the others are set so that it does, and it is built again.
     Document now = doc;
@@ -5033,7 +5181,7 @@ BuildResult buildModel(const Document& doc, BuildMemory* memory) {
     if (closeLoops(now, r, change, open)) {
         for (auto [key, v] : change)
             if (Feature* j = now.find(dofJoint(key))) setRest(*j, dofWay(key), v);
-        r = buildSteps(now, memory, false, false);
+        r = buildSafely(now, memory, false);
         r.loopRest = change;
     }
     for (int id : open) {

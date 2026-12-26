@@ -684,7 +684,10 @@ private:
     // Autosave: a copy of unsaved work every minute, offered back after a crash
     bool                  m_autosaveOn = false;
     double                m_lastAutosave = 0;
-    void                  autosave();
+    void                  autosave(bool crashing = false);
+    bool                  m_building = false;    // inside rebuild()
+    int                   m_failedFrames = 0;    // frames in a row that ended in an error
+    void                  safeFrame();
     void                  clearAutosave();       // of the open design: it was saved
     bool                  recoverAutosave();  // true when there was something
 
@@ -694,6 +697,7 @@ private:
         int                   autosaveNo = 0;     // its autosave file (0 = none), also while it is shown ...
         std::string           autosaveText;       // ... and what is in it
         bool                  autosaveDue = false;
+        int                   autosaveTries = 0;  // brought back after a crash this many times, and the program stopped again
         int                   shownAt = 0;        // higher = shown later
         // from here on: only right while the tab is waiting
         Document              doc;
@@ -1039,7 +1043,11 @@ private:
     mutable std::vector<float> m_thinValues;  // wall thickness per triangle of m_build (worked out when shown)
     mutable int     m_thinFor = -1;           // the build m_thinValues belong to
     double          m_buildSeconds = 0;       // how long the last rebuild took
+    FirmPicks       m_firmPicks;              // picks as they were before the typing or dragging that goes on
+    int             m_firmField = -1, m_firmPress = -1, m_presses = 0;  // ... which field, or which press of the left button
+    bool            goesOn();                 // is this rebuild part of the same typing or dragging as the last one?
     int             m_typedFrame = -1;        // a number was typed in this frame
+    bool            m_typedLate = false;      // this rebuild is for what was typed a moment ago
     double          m_rebuildAt = 0;          // slow designs: rebuild at this time, when the typing has stopped (0 = nothing waits)
     int             m_buildCount = 0;         // goes up on every rebuild
     void            drawThinPanel();

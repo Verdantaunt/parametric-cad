@@ -3590,6 +3590,8 @@ int runCheck(int argc, char** argv) {
     }
     if (!check) return -1;
     attachParentConsole();
+    for (int i = 1; i + 2 < argc; i++)
+        if (!std::strcmp(argv[i], "--fuzz")) return checkDamagedFiles((unsigned)std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), true);
     if ((only == "edits" || only == "time") && !files.empty()) {  // every change there is to these designs (demo12 = a built-in one)
         int failed = 0;
         for (const std::string& f : files) {
@@ -3609,9 +3611,9 @@ int runCheck(int argc, char** argv) {
     if (!only.empty()) {  // one group of checks, while working on what it is about
         const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"mend", checkMend}, {"together", checkTogether}, {"solids", checkSolids}, {"construct", checkConstruct}, {"tools", checkTools},
                                                          {"assembly", checkAssembly}, {"joints", checkJoints}, {"studies", checkStudies}, {"speed", checkSpeed},
-                                                         {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines(); }}, {"sheet", checkSheet}, {"params", checkParams}, {"import", checkImport}};
+                                                         {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines(); }}, {"sheet", checkSheet}, {"params", checkParams}, {"import", checkImport}, {"damaged", [] { return checkDamagedFiles(); }}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, edits, faces, mend, together, solids, construct, tools, assembly, joints, studies, speed, sketch, sheet, params or import\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, mend, together, solids, construct, tools, assembly, joints, studies, speed, sketch, sheet, params, import or damaged\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3786,6 +3788,7 @@ int runCheck(int argc, char** argv) {
     failures += checkParams();
     failures += checkStudies();
     failures += checkParts();
+    failures += checkDamagedFiles();
     std::printf("%d of %zu parts failed\n", failures, parts.size());
     return failures ? 1 : 0;
 }

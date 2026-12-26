@@ -28,3 +28,4 @@ int checkSketchLines();  // single lines in a sketch, and copies that follow
 int checkSheet();     // sheet metal: flanges, corners, hems, flat patterns (CheckSheet.cpp)
 int tryMeshFile(const std::string& path);  // opens a mesh file and tries to change every face and edge of it (CheckImport.cpp)
 int checkImport();    // broken meshes are repaired, 3MF files are read (CheckImport.cpp)
+int checkDamagedFiles(unsigned seed = 1, int count = 150, bool tell = false);  // spoiled files don't crash or hang it (CheckFuzz.cpp)

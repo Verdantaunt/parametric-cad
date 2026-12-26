@@ -97,7 +97,6 @@ Designs with sheet metal from before open exactly as they were.
 
 Your old designs open as before.
 
-
 ## Unreleased: assemblies that move like the real thing
 
 **Joints**
@@ -145,6 +144,22 @@ Your old designs open as before.
 - **A warning when a radius is bigger than the rounded corner it goes around**, with the biggest one that fits.
 
 Not solved: a tapered knob with grips can get short stray lines at the sharp edges when its rounded top is pulled.
+
+## Unreleased: fewer crashes, no lost work
+
+- **If the program crashes, your unsaved work is saved on the way down** and offered back at the next start. Before, you could lose the last minute.
+  If a design makes the program stop every time it is opened, the last step is switched off, so you get in and can fix it.
+- **A step that can't be worked out gets an error** instead of taking the program with it: numbers that are far too large, or not enough memory.
+- **A full disk no longer ruins the file you save over.** The old one stays as it was. A power cut in the middle of saving doesn't either.
+- **A design from a newer version of the program is refused**, with a message. Before, steps it didn't know were opened as something else.
+- **Damaged files** give a message instead of a crash, and an autosave that can't be read is put aside, not deleted.
+- **Holes stay on their posts while you type a new size.** Typing 110 goes by way of 1 and 11, and on a part that small they could jump to another edge
+  and stay there. The same goes for everything else that is placed on faces and edges, and while you drag.
+- **Very long timelines** (hundreds of steps) rebuild up to twice as fast after a change.
+- **The motion study opens faster.** Finding out where the parts of the robot arm stop took 6 seconds, now 1. *Interference* is more than twice as fast too.
+- The Construct tools could read a step that was already gone. Fixed.
+- **Delete face** on a part with more than 32 faces around the hole could mix some of them up. Fixed.
+- `Space` plays and pauses the motion study, as the tip always claimed.
 
 ## v1.28.0
 
