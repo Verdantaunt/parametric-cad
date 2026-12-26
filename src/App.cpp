@@ -2234,6 +2234,7 @@ int App::edgeUnderMouse(float reach) const {
     std::vector<std::pair<float, int>> near;
     for (size_t k = 0; k < m_edgeBuild.edges.size(); k++) {
         const auto& [ea, eb] = m_edgeBuild.edges[k];
+        if (k < m_edgeBuild.edgeNormals.size() && Vector3DotProduct(m_edgeBuild.edgeNormals[k].first, m_edgeBuild.edgeNormals[k].second) > 0.95f) continue;  // a line that Split face put on a face: no corner
         if (seen) {
             int body = k < m_edgeBuild.edgeBody.size() ? m_edgeBuild.edgeBody[k] : 0;
             if (!seen(body, ea) && !seen(body, eb)) continue;

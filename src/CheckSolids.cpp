@@ -392,6 +392,8 @@ void checkSplitBody() {
     char buf[96];
     std::snprintf(buf, sizeof buf, "%.2f and %.2f", a, b);
     report(std::fabs(std::min(a, b) - 1200 * 6) < 0.05 && std::fabs(a + b - 18000) < 0.05, "split-body-by-face", buf + r.errors.back());
+    m.doc.features.back().edges = {m.face({0, 15, 0}, kUp)};
+    refuses("split-body-own-face", m, m.doc.features.back().id, "misses the body");
 }
 
 void checkRails() {

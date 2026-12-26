@@ -287,7 +287,7 @@ bool App::drawFaceDialog(Feature* f) {
     const size_t first = firstFace(*f), n = f->edges.size() > first ? f->edges.size() - first : 0;
     const std::string shown = count(n, "face");
     auto facesSlot = [&](const char* label) {
-        const int hit = panelPick(label, n > 0, !m_pickOneFace && !(pickingDrawing() && (m_drawPick || n)) && f->edges.size() >= first, false, shown.c_str());
+        const int hit = panelPick(label, n > 0, !m_pickOneFace && !pickingDrawing() && f->edges.size() >= first, false, shown.c_str());
         if (hit) m_pickOneFace = m_drawPick = false;
         if (hit == 2) { f->edges.resize(first); m_dirty = true; rebuild(); }
     };
@@ -360,7 +360,7 @@ bool App::drawFaceDialog(Feature* f) {
     panelText(hint, col::subtle);
     panelLostPicks(*f);
     const int idx = m_doc.indexOf(f->id);
-    if ((n || (f->type == FeatureType::Emboss && f->sketchId >= 0)) && idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !m_build.lostEdges.count(f->id)) panelText(m_build.errors[idx].c_str(), problemColor(idx));
+    if (n && !(f->type != FeatureType::PressPull && cantFinish()[0]) && idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !m_build.lostEdges.count(f->id)) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     m_panelY += 8;
     if (panelButton("OK", cantFinish())) { finishFeature(true); return true; }
     if (panelButton("Cancel")) { finishFeature(false); return true; }

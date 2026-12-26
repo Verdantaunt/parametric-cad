@@ -4601,6 +4601,7 @@ void App::drawPropertiesBody(float x) {
         int idx = m_doc.indexOf(f->id);
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() &&
             !(m_build.lostEdges.count(f->id) && (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell)) &&
+            !(f->type == FeatureType::Split && cantFinish()[0]) &&
             !(f->type == FeatureType::EdgeFillet && f->edges.empty()) &&               // the text over the button says it
             !(f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty()))  // panelLostPicks said it
             panelText(m_build.errors[idx].c_str(), problemColor(idx));

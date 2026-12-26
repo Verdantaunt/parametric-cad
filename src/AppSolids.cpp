@@ -35,11 +35,14 @@ bool App::pickingDrawing() const {
     return f->sketchId < 0 && (f->type != FeatureType::SplitFace || !f->edges.empty());  // (the faces come first there)
 }
 
-// The sketches whose shapes can be clicked: the ones that are shown and the one that is used. All of them when none is shown.
+// The sketches whose shapes can be clicked: the ones that are shown and the one that is used. All of them when none is
+// shown and none is used yet.
 bool App::offersDrawing(const Feature& sketch) const {
     const Feature* f = drawnTool();
     if (!f || m_doc.indexOf(sketch.id) > m_doc.indexOf(f->id)) return false;
     if (!sketch.hidden || sketch.id == f->sketchId) return true;
+    for (const auto& rail : f->loftRails) if (rail.first == sketch.id) return true;
+    if (f->sketchId >= 0 && f->type != FeatureType::Loft) return false;  // (one is used already: the hidden ones stay out of the way)
     for (const Feature& o : m_doc.features) {
         if (o.id == f->id) break;
         if (o.type == FeatureType::Sketch && !o.hidden && !o.shapes.empty()) return false;
@@ -107,6 +110,7 @@ void App::solidHover() {
         pickProfileUnderMouse(m_hoverSketch, m_hoverProfile);
         if (m_hoverSketch >= 0 || m_drawPick || f->type == FeatureType::Web) return;
     }
+    if (f->type == FeatureType::Split && drawnTool()) return;  // the drawing stays until something else is chosen in the dialog
     if (conWanted() == ConGeom::Plane) {
         m_hoverCon = pickConstruct(1 << ConGeom::Plane, false);
         if (m_hoverCon >= 0) return;
@@ -141,7 +145,7 @@ void App::drawingClick() {
     if (f->type == FeatureType::Loft) {
         const std::pair<int, int> rail{sk->id, id};
         if (auto it = std::find(f->loftRails.begin(), f->loftRails.end(), rail); it != f->loftRails.end()) f->loftRails.erase(it);
-        else f->loftRails.push_back(rail);
+        else { f->loftRails.push_back(rail); m_doc.find(sk->id)->hidden = true; }
         m_drawPick = false;
         m_dirty = true;
         rebuild();
@@ -399,7 +403,7 @@ std::string App::solidHint() const {
         return (pickingDrawing() ? "Click the line or shape to split along." : "Click more faces to split them too.") + end;
     case FeatureType::ReplaceFace: return (m_pickOneFace ? "Click the flat face or the plane they should go to." : "Click the faces to move.") + end;
     case FeatureType::Split:
-        return (pickingDrawing() ? "Click the line or shape to split along." : "Click a flat face or a construction plane to split there, or type a number.") + end;
+        return (drawnTool() ? "Click the line or shape to split along." : "Click a flat face or a construction plane to split there, or type a number.") + end;
     case FeatureType::Web: return "Click the lines to stand webs on (click again to take one out). Type the thickness." + end;
     case FeatureType::Loft: return "Click the line the loft should follow. It has to touch both shapes. Esc: stop.";
     default: return "Type a number." + end;

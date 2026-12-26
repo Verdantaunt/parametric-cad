@@ -3838,7 +3838,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 return std::vector<Manifold>{above, under};
             });
             const BodySolid &keep = halves[0], &other = halves[1];
-            if (keep.m.IsEmpty() || other.m.IsEmpty()) { r.errors[i] = f.splitBy == 2 ? "The drawing doesn't go through the body, seen square to the sketch" : "The cut plane misses the body: change the position"; continue; }
+            const double film = 1e-6 * part.m.Volume();  // along a face of the body itself: what is on the other side is rounding, not a half
+            if (keep.m.IsEmpty() || other.m.IsEmpty() || keep.m.Volume() < film || other.m.Volume() < film) { r.errors[i] = f.splitBy == 2 ? "The drawing doesn't go through the body, seen square to the sketch" : "The cut plane misses the body: change the position"; continue; }
             part = keep;
             made.erase(partId);
             track.add(partId, f.id, part);  // the fresh cut face (the rest is known already)

@@ -228,6 +228,8 @@ void App::openContextMenu() {
         if (faces) {
             item(5070, Icon::PressPull, "Press pull " + these, "Q", own);
             item(5072, Icon::Thicken, "Thicken " + these, "", own);
+            item(5120, Icon::SplitFace, "Split " + these, "", own);
+            item(5121, Icon::ReplaceFace, "Move " + these + " to another", "", own);
         }
         item(5084, Icon::Fillet, edges ? "Fillet" : "Fillet the edges around", "F", own);
         item(5085, Icon::Chamfer, edges ? "Chamfer" : "Chamfer the edges around", "", own);
@@ -266,6 +268,8 @@ void App::openContextMenu() {
             item(5070, Icon::PressPull, "Press pull this face", "Q");
             item(5071, Icon::DeleteFace, "Delete this face");
             item(5072, Icon::Thicken, "Thicken this face");
+            item(5120, Icon::SplitFace, "Split this face");
+            item(5121, Icon::ReplaceFace, "Move this face to another");
         }
         item(5001, shown ? Icon::EyeOff : Icon::Eye, shown ? "Hide" : "Show", "V");
         item(5002, Icon::Eye, "Show only " + std::string(n == 1 ? "this" : "these"));
@@ -484,6 +488,8 @@ void App::runContextPick(int id) {
     case 5070: startFaceTool(FeatureType::PressPull, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(71); break;
     case 5071: if (m_picks.empty()) startFaceTool(FeatureType::DeleteFace, &m_ctxFace); else deletePicked(); break;
     case 5072: startFaceTool(FeatureType::Thicken, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(352); break;
+    case 5120: startFaceTool(FeatureType::SplitFace, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(9302); break;
+    case 5121: startFaceTool(FeatureType::ReplaceFace, m_picks.empty() ? &m_ctxFace : nullptr); toolUsed(9303); break;
     case 5022: duplicateFeature(m_selectedFeature); break;
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {
