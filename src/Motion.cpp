@@ -501,39 +501,103 @@ void pullTo(const Document& doc, const BuildResult& r, const LoopModel& model, J
     values = v;
 }
 
+// Volume, centre of mass and the sum of x*x^T over the material of these bodies together
+static bool massOf(const BuildResult& r, const std::vector<int>& bodies, double& volume, Vector3& centre, double second[3][3]) {
+    Vector3 first{0, 0, 0};
+    volume = 0;
+    for (size_t i = 0; i < r.bodyIds.size(); i++) {
+        if (std::find(bodies.begin(), bodies.end(), r.bodyIds[i]) == bodies.end()) continue;
+        for (size_t t = r.bodyTris[i].first; t < r.bodyTris[i].second; t++) {
+            Vector3 a = r.tris[t].a, b = r.tris[t].b, c = r.tris[t].c;
+            double v6 = Vector3DotProduct(a, Vector3CrossProduct(b, c));  // 6 x the tetrahedron to the origin
+            volume += v6 / 6;
+            Vector3 s = Vector3Add(Vector3Add(a, b), c);
+            first = Vector3Add(first, Vector3Scale(s, (float)(v6 / 24)));
+            float pa[3] = {a.x, a.y, a.z}, pb[3] = {b.x, b.y, b.z}, pc[3] = {c.x, c.y, c.z}, ps[3] = {s.x, s.y, s.z};
+            for (int p = 0; p < 3; p++)
+                for (int q = 0; q < 3; q++)
+                    second[p][q] += v6 / 120 * (pa[p] * pa[q] + pb[p] * pb[q] + pc[p] * pc[q] + ps[p] * ps[q]);
+        }
+    }
+    if (volume <= 1e-6) return false;
+    centre = Vector3Scale(first, (float)(1 / volume));
+    return true;
+}
+
 std::vector<GravityJoint> prepareGravity(const Document& doc, const BuildResult& r,
                                          const std::map<int, std::pair<float, float>>& limits) {
     std::vector<GravityJoint> out;
     const LoopModel loops = prepareLoops(doc, r);
     for (const Feature* j : movingJoints(doc, r)) for (int way = 0; way < dofCount(*j); way++) {
-        if (dofFollows(doc, *j, way) || loops.has(dofKey(j->id, way))) continue;  // moved by another one
+        const int key = dofKey(j->id, way);
+        if (dofFollows(doc, *j, way) || loops.follows(key)) continue;  // moved by another one
         GravityJoint g;
         g.jointId = j->id;
         g.way = way;
-        std::vector<int> bodies = carriedBodies(doc, r, std::max(1, j->body));
-        bodies.push_back(std::max(1, j->body));
-        Vector3 first{0, 0, 0};
-        for (size_t i = 0; i < r.bodyIds.size(); i++) {
-            if (std::find(bodies.begin(), bodies.end(), r.bodyIds[i]) == bodies.end()) continue;
-            for (size_t t = r.bodyTris[i].first; t < r.bodyTris[i].second; t++) {
-                Vector3 a = r.tris[t].a, b = r.tris[t].b, c = r.tris[t].c;
-                double v6 = Vector3DotProduct(a, Vector3CrossProduct(b, c));  // 6 x the tetrahedron to the origin
-                g.volume += v6 / 6;
-                Vector3 s = Vector3Add(Vector3Add(a, b), c);
-                first = Vector3Add(first, Vector3Scale(s, (float)(v6 / 24)));
-                float pa[3] = {a.x, a.y, a.z}, pb[3] = {b.x, b.y, b.z}, pc[3] = {c.x, c.y, c.z}, ps[3] = {s.x, s.y, s.z};
-                for (int p = 0; p < 3; p++)
-                    for (int q = 0; q < 3; q++)
-                        g.second[p][q] += v6 / 120 * (pa[p] * pa[q] + pb[p] * pb[q] + pc[p] * pc[q] + ps[p] * ps[q]);
+        if (loops.has(key)) {
+            for (int b : r.bodyIds) {
+                const std::vector<int> own = keysOf(doc, r, b);
+                GravityJoint::Part p{b, 0, {}, {}};
+                if (std::any_of(own.begin(), own.end(), [&](int k) { return loops.has(k); }) && massOf(r, {b}, p.volume, p.centre, p.second)) g.ring.push_back(p);
             }
+            if (g.ring.empty()) continue;
+        } else {
+            std::vector<int> bodies = carriedBodies(doc, r, std::max(1, j->body));
+            bodies.push_back(std::max(1, j->body));
+            if (!massOf(r, bodies, g.volume, g.centre, g.second)) continue;
         }
-        if (g.volume <= 1e-6) continue;
-        g.centre = Vector3Scale(first, (float)(1 / g.volume));
         dofLimits(*j, way, g.lo, g.hi);
-        if (auto it = limits.find(g.key()); it != limits.end()) { g.lo = it->second.first; g.hi = it->second.second; }
+        if (auto it = limits.find(key); it != limits.end()) { g.lo = it->second.first; g.hi = it->second.second; }
         out.push_back(g);
     }
     return out;
+}
+
+// A whole loop falling: one value drives it, and how heavy that feels changes with how it stands.
+static void ringStep(const Document& doc, const BuildResult& r, const LoopModel& loops, const GravityJoint& g, JointValues& values, JointValues& speeds, float dt) {
+    const int key = g.key();
+    std::vector<int> hold;
+    for (int k : loops.keys) if (!loops.follows(k)) hold.push_back(k);
+    if (std::find(hold.begin(), hold.end(), key) == hold.end()) hold.push_back(key);
+    float v = jointValue(doc, *doc.find(g.jointId), values, g.way), w = speeds.count(key) ? speeds[key] : 0;
+    auto at = [&](float x, JointValues& to) { to = values; to[key] = x; return solveLoops(doc, loops, to, hold) <= kLoopClosed; };
+    // the slope of the height energy, and the inertia, both per degree or mm of the driving value (per unit density)
+    auto feel = [&](double& slope, double& inertia) {
+        const float step = 0.05f;
+        JointValues up, down;
+        if (!at(v + step, up) || !at(v - step, down)) return false;
+        slope = 0;
+        inertia = 1e-9;
+        for (const GravityJoint::Part& p : g.ring) {
+            const Matrix a = bodyMotion(doc, r, p.body, up), b = bodyMotion(doc, r, p.body, down);
+            const double d[3][4] = {{a.m0 - b.m0, a.m4 - b.m4, a.m8 - b.m8, a.m12 - b.m12}, {a.m1 - b.m1, a.m5 - b.m5, a.m9 - b.m9, a.m13 - b.m13}, {a.m2 - b.m2, a.m6 - b.m6, a.m10 - b.m10, a.m14 - b.m14}};
+            const double c[3] = {p.centre.x, p.centre.y, p.centre.z};
+            double S[4][4];
+            for (int i = 0; i < 4; i++) for (int k = 0; k < 4; k++) S[i][k] = i < 3 && k < 3 ? p.second[i][k] : i < 3 ? p.volume * c[i] : k < 3 ? p.volume * c[k] : p.volume;
+            for (const auto& row : d) for (int i = 0; i < 4; i++) for (int k = 0; k < 4; k++) inertia += row[i] * S[i][k] * row[k] / (4 * step * step);
+            slope += 9810 * p.volume * (d[1][0] * c[0] + d[1][1] * c[1] + d[1][2] * c[2] + d[1][3]) / (2 * step);
+        }
+        return true;
+    };
+    double slope, inertia;
+    if (!feel(slope, inertia)) { speeds[key] = 0; return; }
+    const int sub = std::max(1, (int)std::ceil(dt * 240));
+    const float h = dt / sub;
+    for (int s = 0; s < sub; s++) {
+        w += (float)(-slope / inertia * h) - 1.2f * w * h;
+        float to = v + w * h;
+        JointValues next;
+        const bool stop = to < g.lo || to > g.hi;
+        to = std::clamp(to, g.lo, g.hi);
+        if (!at(to, next)) { w *= -0.3f; continue; }  // as far as the loop goes
+        v = to;
+        values = next;
+        const double before = inertia;
+        if (stop) w *= -0.3f;
+        if (!feel(slope, inertia)) { w = 0; break; }
+        w *= (float)std::sqrt(before / inertia);  // (the same energy)
+    }
+    speeds[key] = w;
 }
 
 void gravityStep(const Document& doc, const BuildResult& r, const std::vector<GravityJoint>& model,
@@ -543,7 +607,10 @@ void gravityStep(const Document& doc, const BuildResult& r, const std::vector<Gr
     const float bounce = 0.3f;              // speed kept when it hits a stop
     int sub = std::max(1, (int)std::ceil(dt * 600));
     float h = dt / sub;
+    LoopModel loops;
+    if (std::any_of(model.begin(), model.end(), [](const GravityJoint& g) { return !g.ring.empty(); })) loops = prepareLoops(doc, r);
     for (const GravityJoint& g : model) {
+        if (!g.ring.empty()) { ringStep(doc, r, loops, g, values, speeds, dt); continue; }
         const Feature* j = doc.find(g.jointId);
         if (!j || !j->motion) continue;
         Feature pj = placedJoint(*j, r);

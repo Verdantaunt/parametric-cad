@@ -38,18 +38,19 @@ std::string App::partName(int body) const {
 
 std::string App::lockedPart(const std::vector<int>& bodies) const {
     for (int b : bodies)
-        if (const Component* c = m_doc.componentOf(b); c && c->fixed) return c->name;
+        for (const Component* c = m_doc.componentOf(b); c; c = c->parent >= 0 ? m_doc.component(c->parent) : nullptr) if (c->fixed) return c->name;
     return "";
 }
 
 int App::selectedComponent() const {
     if (m_selBodies.empty()) return -1;
-    const Component* c = m_doc.componentOf(*m_selBodies.begin());
-    if (!c) return -1;
-    std::set<int> all;
-    for (int b : c->bodies)
-        if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) != m_build.bodyIds.end()) all.insert(b);
-    return all == m_selBodies ? c->id : -1;
+    for (const Component* c = m_doc.componentOf(*m_selBodies.begin()); c; c = c->parent >= 0 ? m_doc.component(c->parent) : nullptr) {
+        std::set<int> all;
+        for (int b : m_doc.inside(*c))
+            if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) != m_build.bodyIds.end()) all.insert(b);
+        if (all == m_selBodies) return c->id;
+    }
+    return -1;
 }
 
 // A click in the view takes the whole component; one body of it can be picked in the browser.
@@ -73,8 +74,16 @@ Avail App::needComponent() const {
 void App::makeComponent() {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_selBodies.empty()) { message("Select the bodies that belong together first (Shift+click adds one)"); return; }
+    if (const Component* c = m_doc.component(selectedComponent())) { message(c->name + " is a component already. Select more parts to put them in one together."); return; }
+    std::set<int> within;  // components that are selected whole go into the new one as they are
     for (int b : m_selBodies)
-        if (const Component* c = m_doc.componentOf(b); c && c->inserted) { message(c->name + " is a component already"); return; }
+        for (const Component* c = m_doc.componentOf(b); c; c = c->parent >= 0 ? m_doc.component(c->parent) : nullptr) {
+            const std::vector<int> all = m_doc.inside(*c);
+            const bool whole = std::all_of(all.begin(), all.end(), [&](int k) { return m_selBodies.count(k) || std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), k) == m_build.bodyIds.end(); });
+            if (whole) { within.insert(c->id); continue; }
+            if (c->inserted) { message(c->name + " is an inserted design: select all of it, or none of it"); return; }
+            break;
+        }
     beginChange();
     int n = 1;
     auto taken = [&](const std::string& name) {
@@ -85,10 +94,19 @@ void App::makeComponent() {
     Component made;
     made.id = m_doc.nextId++;
     made.name = "Component" + std::to_string(n);
-    made.bodies.assign(m_selBodies.begin(), m_selBodies.end());
-    holdFromNow(made.after, made.then, made.bodies);
+    holdFromNow(made.after, made.then, std::vector<int>(m_selBodies.begin(), m_selBodies.end()));
+    int around = -2;  // the component all of it lay in, when that is one
+    for (int b : m_selBodies) {
+        const Component* c = m_doc.componentOf(b);
+        while (c && within.count(c->id)) c = c->parent >= 0 ? m_doc.component(c->parent) : nullptr;
+        const int id = c ? c->id : -1;
+        around = around == -2 || around == id ? id : -1;
+        if (const Component* own = m_doc.componentOf(b); !own || !within.count(own->id)) made.bodies.push_back(b);
+    }
+    made.parent = around;
+    for (Component& c : m_doc.components) if (within.count(c.id) && !within.count(c.parent)) c.parent = made.id;
     for (Component& c : m_doc.components)  // (bodies leave the component they were in)
-        c.bodies.erase(std::remove_if(c.bodies.begin(), c.bodies.end(), [&](int b) { return m_selBodies.count(b) > 0; }), c.bodies.end());
+        if (!within.count(c.id)) c.bodies.erase(std::remove_if(c.bodies.begin(), c.bodies.end(), [&](int b) { return m_selBodies.count(b) > 0; }), c.bodies.end());
     m_doc.components.push_back(made);
     rebuild();
     message("Made " + made.name + ". Drag it to move it, right-click it in the browser to give it a name.");
@@ -102,6 +120,9 @@ void App::takeApart(int id) {
     c = m_doc.component(id);
     std::string name = c->name;
     bool linked = c->inserted;
+    const int parent = c->parent;
+    if (Component* up = parent >= 0 ? m_doc.component(parent) : nullptr) up->bodies.insert(up->bodies.end(), c->bodies.begin(), c->bodies.end());
+    for (Component& k : m_doc.components) if (k.parent == id) k.parent = parent;
     if (Feature* f = m_doc.find(id); linked && f) { f->linkPath.clear(); f->linkRel.clear(); f->linkStamp = 0; }
     m_doc.components.erase(std::remove_if(m_doc.components.begin(), m_doc.components.end(), [&](const Component& k) { return k.id == id; }), m_doc.components.end());
     rebuild();

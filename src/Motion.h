@@ -82,6 +82,9 @@ struct GravityJoint {
     Vector3 centre{0, 0, 0};   // their centre of mass where the model puts them
     double  second[3][3]{};    // sum of x*x^T over the material (for the turning inertia)
     float   lo = 0, hi = 0;    // where it stops (contact or From/To)
+    // In a loop everything in it moves along: each body with its own mass, and the loop is closed again at every step.
+    struct Part { int body; double volume; Vector3 centre; double second[3][3]; };
+    std::vector<Part> ring;
 };
 std::vector<GravityJoint> prepareGravity(const Document& doc, const BuildResult& r,
                                          const std::map<int, std::pair<float, float>>& limits);

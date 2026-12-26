@@ -691,6 +691,7 @@ struct Component {
     // What was put in place before that stays where it was put.
     int                                after = 0;
     std::vector<std::pair<int, float>> then;
+    int                                parent = -1;  // the component it lies in: they move as one, and it still has its own name and place in the browser
 };
 
 // Parts that keep their places to each other, without joints between them. What moves one moves them all. Joints between
@@ -744,10 +745,12 @@ struct Document {
 
     const Component* componentOf(int body) const;       // nullptr when it is a loose body
     Component*       component(int id);
-    const Component* component(int id) const { return const_cast<Document*>(this)->component(id); }
     // at: as it is while step number `at` of the timeline is built (default: at the end)
     int              heldFrom(int after) const;         // the first step at which a component or group with this `after` holds
-    std::vector<int> mates(int body, int at = 1 << 30) const;     // the bodies of its component, or just the body
+    const Component* component(int id) const { return const_cast<Document*>(this)->component(id); }
+    std::vector<int> inside(const Component& c) const;  // its bodies, and those of the components in it
+    const Component* outermost(int body) const;         // the component it moves with, which may hold the one it is in
+    std::vector<int> mates(int body, int at = 1 << 30) const;     // the bodies of its (outermost) component, or just the body
     std::vector<int> together(int body, int at = 1 << 30) const;  // everything that always moves with it: its component and rigid groups
     bool             sameComponent(int a, int b) const; // one body, or two of the same component
     bool             sameUnit(int a, int b, int at = 1 << 30) const;  // ... or held together by a rigid group

@@ -2748,7 +2748,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             run.units.push_back({0, doc.heldFrom(after)});
             for (auto [key, v] : then) { run.units.back().push_back(key); run.units.back().push_back((int)std::lround(v * 1000)); }
         };
-        for (const Component& c : doc.components) held(c.bodies, c.after, c.then);
+        for (const Component& c : doc.components) held(doc.inside(c), c.after, c.then);
         for (const RigidGroup& g : doc.groups) if (!g.off) { run.units.push_back({-1}); held(g.bodies, g.after, g.then); }
         for (const Feature& f : doc.features) run.keys.emplace_back(f);
         // Features that look at later ones: a sheet folds with the flanges and bends after it, and a pattern may
@@ -3248,7 +3248,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (auto at = bodies.find(b); at != bodies.end()) { at->second = moveBy(at->second, by); track.move(b, by); }
             }
         };
-        for (const Component& c : doc.components) if (c.after && doc.heldFrom(c.after) == (int)i + 1) hold(c.bodies, c.then);
+        for (const Component& c : doc.components) if (c.after && doc.heldFrom(c.after) == (int)i + 1) hold(doc.inside(c), c.then);
         for (const RigidGroup& g : doc.groups) if (g.after && !g.off && doc.heldFrom(g.after) == (int)i + 1) hold(g.bodies, g.then);
     };
     for (size_t i = start; i < count; i++) {
@@ -4456,6 +4456,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
     }
     r.jointCarried = stage.jointCarried;
+    for (const Feature& f : doc.features) {  // where the inserted designs ended up
+        if (f.type != FeatureType::Import || f.parts.empty() || f.suppressed) continue;
+        manifold::mat3x4 went;
+        if (!track.poseOf(f.parts[0].body, f.id, went)) continue;
+        const float turn = std::fmod(f.angle, 360.0f) * DEG2RAD, s = f.scale > 0 ? f.scale : 1;
+        const Matrix spun = f.moveAxis == 0 ? MatrixRotateX(turn) : f.moveAxis == 1 ? MatrixRotateY(turn) : MatrixRotateZ(turn);
+        r.partPose[f.id] = MatrixMultiply(MatrixMultiply(MatrixMultiply(MatrixScale(s, s, s), spun), MatrixTranslate(f.move.x, f.move.y, f.move.z)), rayMatrix(went));
+    }
     settleBodies();
     std::vector<std::pair<int, BodySolid*>> fresh;  // bodies that weren't shown before
     for (auto& [id, b] : bodies)

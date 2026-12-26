@@ -1031,6 +1031,7 @@ void App::beginChange() {
     m_oldRedo = std::move(m_redo);
     m_redo.clear();
     m_undo.push_back(m_doc);
+    if (m_mode != Mode::EditFeature) m_bodiesBefore = {m_build.bodyIds.begin(), m_build.bodyIds.end()};
     while (m_undo.size() > 300) {  // the oldest goes, but never the one an open dialog goes back to on Cancel
         bool guard = m_mode == Mode::EditFeature && m_editBase == 0;
         m_undo.erase(m_undo.begin() + (guard ? 1 : 0));
@@ -2713,6 +2714,7 @@ void App::editFeature(int id) {
 }
 
 void App::finishFeature(bool keep) {
+    if (keep && m_featureIsNew) keepNewBodies();
     m_loftAdding = false;
     if (m_motionOnly >= 0) { m_motionPlaying = false; m_motionOnly = -1; m_jointValues.clear(); }  // the joint dialog's Play ends with the dialog
     bool known = m_mode == Mode::EditFeature && m_editBase >= 0 && m_editBase < (int)m_undo.size();

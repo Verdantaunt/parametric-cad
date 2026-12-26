@@ -37,6 +37,7 @@ struct BuildResult {
     std::map<int, Vector3>                     snapNow[2];   // where a joint takes hold on its first / second face, from the face's middle
     std::map<int, float>                       loopRest;     // joint values (dofKey) that were changed to close the loops
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
+    std::map<int, Matrix>                      partPose;    // inserted designs (by the id of their step): from their own file to where they are here
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
     std::vector<int>                           triFace;     // which face each triangle is on, curved ones too (only from buildModelBefore)

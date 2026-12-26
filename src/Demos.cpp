@@ -852,6 +852,45 @@ Document makeDemo(int n) {
         doc.bodyNames[1] = "Cabinet"; doc.bodyNames[2] = "Drawer"; doc.bodyNames[3] = "Left door";
         doc.bodyNames[4] = "Right door"; doc.bodyNames[5] = "Latch";
     }
+    if (n == 40) {
+        // Crank, rod and piston: four joints in a ring. The last one, between piston and rod, closes it, so everything
+        // follows when the crank turns, or when the piston is pulled.
+        int plate = sketchOn(front(0), "Front", 0, {makeRect(0, {-36, -32}, 176, 64, 6)});
+        extrude("Plate", plate, 1, 6, 1);
+        extrude("Boss", sketchOn(front(6), "Front", 6, {makeCircle(0, {0, 0}, 16)}), 1, 2, 1);
+        int rails = sketchOn(front(6), "Front", 6, {makeRect(0, {36, 14}, 90, 7), makeRect(0, {36, -21}, 90, 7)});
+        extrude("Upper rail", rails, 1, 9, 1);
+        extrude("Lower rail", rails, 2, 9, 1);
+        extrude("Crank disc", sketchOn(front(8), "Front", 8, {makeCircle(0, {0, 0}, 52)}), 1, 6, 2);
+        extrude("Crank pin", sketchOn(front(14), "Front", 14, {makeCircle(0, {18, 0}, 8)}), 1, 10, 2);
+        int rod = sketchOn(front(16), "Front", 16, {slot({18, 0}, {88, 0}, 15), makeCircle(0, {18, 0}, 8.4f), makeCircle(0, {88, 0}, 8.4f)});
+        extrude("Rod", rod, 1, 6, 3);
+        extrude("Piston", sketchOn(front(7), "Front", 7, {makeRect(0, {74, -13.8f}, 34, 27.6f, 2)}), 1, 8, 4);
+        extrude("Piston pin", sketchOn(front(15), "Front", 15, {makeCircle(0, {88, 0}, 8)}), 1, 9, 4);
+        const Vector3 out = {0, 0, 1}, in = {0, 0, -1};
+        Feature* crank = built("Crank", 2, 1, {0, 0, 8}, in, {0, 0, 8}, out, 1, 0, 360);
+        crank->endless = true;
+        const int first = crank->id;
+        Feature* big = built("Rod on the crank", 3, 2, {53, 0, 16}, in, {18, 0, 24}, out, 1, 0, 360);
+        big->endless = true;
+        big->snaps[0] = {1, {-35, 0, 0}};
+        big->posed = true;
+        big->ringAt = {{first, 0.0f}};
+        const int second = big->id;
+        Feature* slide = built("Piston slides", 4, 1, {108, 0, 11}, {1, 0, 0}, {140, 0, 3}, {1, 0, 0}, 2, -40, 10);
+        const int third = slide->id;
+        slide->posed = true;
+        Feature* ring = built("Rod on the piston", 3, 4, {53, 0, 16}, in, {88, 0, 24}, out, 1, 0, 360);
+        ring->endless = ring->closes = ring->posed = true;
+        ring->snaps[0] = {1, {35, 0, 0}};
+        ring->ringAt = {{first, 0.0f}, {second, 0.0f}, {third, 0.0f}};
+        doc.find(first)->posed = true;
+        doc.color = {78, 92, 112, 255};
+        doc.bodyColors[2] = {236, 128, 36, 255};
+        doc.bodyColors[3] = {48, 150, 220, 255};
+        doc.bodyColors[4] = {205, 208, 214, 255};
+        doc.bodyNames[1] = "Block"; doc.bodyNames[2] = "Crank"; doc.bodyNames[3] = "Rod"; doc.bodyNames[4] = "Piston";
+    }
     if (n == 39) {
         // An L-shaped plate drawn roughly, then pinned down by sketch rules: every corner joined, sides flat or
         // upright, sizes from parameters, holes placed from the edges. Change a parameter and it all follows.
@@ -1168,12 +1207,12 @@ const char* demoName(int n) {
         "Meshing gears", "Coin with lettering", "Box with push-on lid", "Twisted vase", "Pen cup with lettering", "Print-in-place hinge", "Voronoi panel", "Twisted horn", "Knurled thumb wheel", "Bottle lofted through four shapes",
         "Showcase: gearbox", "Showcase: rocket", "Hinged box (motion study)", "Laptop with a hinged screen", "Pendulum", "Drawer in a cabinet", "Gears turning together",
         "Robot arm (4 joints)", "Gear train with crank (linked joints)", "Cabinet: drawer, doors, latch", "Tower crane (turn, tip, slide)",
-        "Sheet metal mounting bracket", "Sheet metal Z bracket", "L plate held by sketch constraints"};
+        "Sheet metal mounting bracket", "Sheet metal Z bracket", "L plate held by sketch constraints", "Crank, rod and piston (a loop of joints)"};
     return n >= 1 && n <= kDemoCount ? names[n] : "";
 }
 
 const std::vector<int>& listedDemos() {
     // the bigger examples: mechanisms with several joints first, then the showcase parts
-    static const std::vector<int> list = {33, 34, 35, 36, 39, 26, 27, 37, 7, 21};
+    static const std::vector<int> list = {33, 40, 34, 35, 36, 39, 26, 27, 37, 7, 21};
     return list;
 }

@@ -98,6 +98,14 @@ void Tracker::move(int body, const mat3x4& m) {
     }
 }
 
+bool Tracker::poseOf(int body, int feature, mat3x4& out) const {
+    auto it = m_bodies.find(body);
+    if (it == m_bodies.end()) return false;
+    for (const Piece& p : it->second)
+        if (p.feature == feature) { out = inverse(p.back); return true; }
+    return false;
+}
+
 void Tracker::copyTo(int from, int to, const mat3x4& m) {
     if (from == to) return;
     m_surfaces.erase(to);

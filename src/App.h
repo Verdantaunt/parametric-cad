@@ -982,6 +982,19 @@ private:
     std::string     jointSummary(const Feature& f) const;
     bool            canClose(const Feature& f) const;
     void            markBuilt(Feature& f) const;
+    // Working on one part of an assembly (AppMotion.cpp). A component made here is active: the rest is faded and new bodies
+    // go into it. An inserted design is opened in a tab of its own, with the assembly standing round it.
+    struct Around { int home = 0; std::string what, where; std::vector<PartMesh> parts; };
+    std::map<int, Around> m_around;                  // by the id of the tab
+    std::map<int, int> m_active;                     // tab id -> component
+    std::set<int>   m_bodiesBefore;                  // when the last change began
+    int             activeComponent() const;         // -1 = none
+    std::set<int>   activeBodies() const;
+    void            activate(int id);
+    void            editInPlace(int id);
+    void            drawAround() const;
+    void            drawInPlaceBar();
+    void            keepNewBodies();
     int             m_ctxGroup = -1, m_ctxNext = -1;  // the rigid group the right-click menu is about, and the next one
     Avail           needGroup() const;
     void            makeRigidGroup();

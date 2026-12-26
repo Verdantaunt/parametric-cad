@@ -797,9 +797,39 @@ int Document::heldFrom(int after) const {
     return i < 0 ? (int)features.size() : i + 1;  // (that step is gone: from the end)
 }
 
-std::vector<int> Document::mates(int body, int at) const {
+std::vector<int> Document::inside(const Component& c) const {
+    std::vector<int> out = c.bodies, open = {c.id};
+    std::set<int> seen = {c.id};
+    while (!open.empty()) {
+        const int id = open.back();
+        open.pop_back();
+        for (const Component& k : components)
+            if (k.parent == id && seen.insert(k.id).second) {
+                out.insert(out.end(), k.bodies.begin(), k.bodies.end());
+                open.push_back(k.id);
+            }
+    }
+    return out;
+}
+
+const Component* Document::outermost(int body) const {
     const Component* c = componentOf(body);
-    return c && (!c->after || heldFrom(c->after) <= at) ? c->bodies : std::vector<int>{body};
+    for (int depth = 0; c && depth < 32; depth++) {
+        const Component* up = c->parent >= 0 ? component(c->parent) : nullptr;
+        if (!up) break;
+        c = up;
+    }
+    return c;
+}
+
+std::vector<int> Document::mates(int body, int at) const {
+    const Component* best = nullptr;
+    const Component* c = componentOf(body);
+    for (int depth = 0; c && depth < 32; depth++) {  // the outermost one that holds at that step already
+        if (!c->after || heldFrom(c->after) <= at) best = c;
+        c = c->parent >= 0 ? component(c->parent) : nullptr;
+    }
+    return best ? inside(*best) : std::vector<int>{body};
 }
 
 std::vector<int> Document::together(int body, int at) const {
@@ -820,16 +850,13 @@ std::vector<int> Document::together(int body, int at) const {
 
 bool Document::sameComponent(int a, int b) const {
     if (a == b) return true;
-    const Component* c = componentOf(a);
-    return c && c == componentOf(b);
+    const Component* c = outermost(a);
+    return c && c == outermost(b);
 }
 
 bool Document::sameUnit(int a, int b, int at) const {
     if (a == b) return true;
-    if (groups.empty()) {
-        const Component* c = componentOf(a);
-        return c && c == componentOf(b) && (!c->after || heldFrom(c->after) <= at);
-    }
+    if (groups.empty() && !componentOf(a)) return false;
     const std::vector<int> all = together(a, at);
     return std::find(all.begin(), all.end(), b) != all.end();
 }
@@ -858,7 +885,7 @@ void syncComponents(Document& doc) {
         if (f.type != FeatureType::Import || f.cut || f.linkPath.empty()) continue;
         Component* c = doc.component(f.id);
         if (!c) {
-            list.push_back({f.id, f.name, {}, false, true, 0, {}});
+            list.push_back({f.id, f.name, {}, false, true, 0, {}, -1});
             c = &list.back();
         }
         c->inserted = true;
@@ -873,7 +900,14 @@ void syncComponents(Document& doc) {
             if (c.inserted != (own == 1)) continue;
             c.bodies.erase(std::remove_if(c.bodies.begin(), c.bodies.end(), [&](int b) { return !taken.insert(b).second; }), c.bodies.end());
         }
-    list.erase(std::remove_if(list.begin(), list.end(), [](const Component& c) { return c.bodies.empty(); }), list.end());
+    for (Component& c : list) {  // one that holds itself, or lies in something that is gone, stands on its own
+        int up = c.parent;
+        for (int depth = 0; up >= 0 && depth < 32 && up != c.id; depth++) { const Component* k = doc.component(up); up = k ? k->parent : -1; }
+        if (up >= 0 || !doc.component(c.parent)) c.parent = -1;
+    }
+    std::set<int> hollow;
+    for (const Component& c : list) if (doc.inside(c).empty()) hollow.insert(c.id);
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Component& c) { return hollow.count(c.id) > 0; }), list.end());
     doc.groups.erase(std::remove_if(doc.groups.begin(), doc.groups.end(), [](const RigidGroup& g) { return g.bodies.size() < 2; }), doc.groups.end());
 }
 
@@ -1941,6 +1975,7 @@ std::string saveDocument(const Document& doc) {
         json jc = {{"id", c.id}, {"name", c.name}, {"bodies", c.bodies}};
         if (c.fixed) jc["fixed"] = true;
         if (c.inserted) jc["inserted"] = true;
+        if (c.parent >= 0) jc["parent"] = c.parent;
         if (c.after) jc["after"] = c.after;
         for (auto [key, v] : c.then) jc["then"].push_back({key, v});
         root["components"].push_back(jc);
@@ -2200,6 +2235,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 c.bodies = jc.value("bodies", std::vector<int>());
                 c.fixed = jc.value("fixed", false);
                 c.inserted = jc.value("inserted", false);
+                c.parent = jc.value("parent", -1);
                 c.after = jc.value("after", 0);
                 if (jc.contains("then")) c.then = jc["then"].get<std::vector<std::pair<int, float>>>();
                 d.components.push_back(c);

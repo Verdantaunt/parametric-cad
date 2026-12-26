@@ -988,8 +988,12 @@ void App::drawPart() const {
     SetShaderValue(m_shader, m_clipPlaneLoc, &pl, SHADER_UNIFORM_VEC4);
     if (on) { rlDrawRenderBatchActive(); rlDisableBackfaceCulling(); }
     if (m_xray) { rlDrawRenderBatchActive(); rlDisableDepthMask(); rlDisableBackfaceCulling(); }
+    const std::set<int> working = activeBodies();
+    for (size_t turn = 0; turn < (working.empty() ? 1 : 2); turn++)  // with a component active: that first, then the rest, faded
     for (size_t i = 0; i < parts.size() && i < shown.bodyIds.size(); i++) {
         int id = shown.bodyIds[i];
+        const bool faded = !working.empty() && !working.count(id);
+        if (faded != (turn == 1)) continue;
         if (!parts[i].loaded || m_hiddenBodies.count(id) || stressHidesBody(id)) continue;
         Color bc = m_doc.bodyColor(id);
         Color c = bc.a ? bc : kPartColor;
@@ -1001,7 +1005,8 @@ void App::drawPart() const {
         else if (m_mode == Mode::EditFeature && id == m_hoverBody && toolOpen() == ToolKind::Move) c = ColorLerp(c, kSelectBlue, 0.22f);
         if (m_partDrag.live && std::find(m_partDrag.hits.begin(), m_partDrag.hits.end(), id) != m_partDrag.hits.end()) c = ColorLerp(c, Color{230, 60, 45, 255}, 0.6f);  // what is dragged runs into it
         if (inBrowser(id)) c = ColorLerp(c, WHITE, 0.5f);  // under the mouse in the browser
-        if (m_xray) c = Fade(c, 0.22f);
+        if (m_xray || faded) c = Fade(c, 0.22f);
+        if (faded && !m_xray) { rlDrawRenderBatchActive(); rlDisableDepthMask(); }
         Vector3 cut{0, 0, 0};
         if (on) {  // bodies side by side get their own shade on the cut, so that you see where one ends
             const float shade[3] = {1.0f, 0.78f, 1.14f};
@@ -1011,6 +1016,7 @@ void App::drawPart() const {
         Model m = parts[i].model;
         m.transform = motionMatrix(id);
         DrawModel(m, {0, 0, 0}, 1.0f, c);
+        if (faded && !m_xray) { rlDrawRenderBatchActive(); rlEnableDepthMask(); }
         if (on && !before) {  // the cut face itself, over what is behind it in the part
             const Matrix back = MatrixInvert(m.transform);
             const Vector3 zero = Vector3Transform({0, 0, 0}, back), n = Vector3Subtract(Vector3Transform({pl.x, pl.y, pl.z}, back), zero);
@@ -1080,7 +1086,7 @@ void App::drawPart() const {
     if (m_showEdges || m_xray) {
         m_edgeLines.look(m_orbit, thin, 0.002f, on ? &pl : nullptr);
         for (size_t i = 0; i < parts.size() && i < shown.bodyIds.size(); i++)
-            if (!m_hiddenBodies.count(shown.bodyIds[i])) m_edgeLines.draw(parts[i].edges, motionMatrix(shown.bodyIds[i]), m_xray ? Fade(kEdgeColor, 0.9f) : kEdgeColor);
+            if (!m_hiddenBodies.count(shown.bodyIds[i])) m_edgeLines.draw(parts[i].edges, motionMatrix(shown.bodyIds[i]), !working.empty() && !working.count(shown.bodyIds[i]) ? Fade(kEdgeColor, 0.3f) : m_xray ? Fade(kEdgeColor, 0.9f) : kEdgeColor);
     }
     if (on && !before && m_showEdges) {  // the outline of the cut faces
         const LinePen pen(m_orbit.camera(), thin);
@@ -2298,7 +2304,7 @@ void App::drawToolbar() {
             if (tool(103, Icon::Motion, "Motion", "Motion study  (more on the SIMULATE tab)\nMove the jointed parts: drag a slider per joint,\nplay them back and forth, or switch on gravity\nand let hinged lids and doors fall shut.\nParts stop where they touch another body.", m_studyOpen))
                 openMotionStudy(!m_studyOpen);
         } else {
-            if (tool(121, Icon::TurnJoint, "Turn", tips[2], em == 1, two)) startJoint(1);
+            if (tool(121, Icon::TurnJoint, "Turn", tips[2], em == 1 && !ej->asBuilt, two)) startJoint(1);
             if (tool(122, Icon::SliderJoint, "Slider", tips[3], em == 2, two)) startJoint(2);
             if (tool(9404, Icon::AsBuiltJoint, "As-built", "As-built joint  (Shift+J)\nFor parts that are modelled in place: nothing is moved,\nyou only say how one part moves on the other.", ej && ej->asBuilt, two)) startJoint(1, true);
             if (tool(9405, Icon::RigidGroup, "Rigid group", "Rigid group\nThe selected parts keep their places to each other,\nwithout a joint between each pair. Move one and\nall of them move.", false, needGroup())) makeRigidGroup();
@@ -2634,7 +2640,7 @@ void App::drawToolbar() {
         float g = groupStart();
         if (tool(151, Icon::Insert, "Insert", "Insert a design as a component\nPick one of your models, or a file. It stays linked:\nchange and save that model and it updates here too.\nYou can also drag it in from the data panel.", false)) insertMenu();
         if (tool(290, Icon::MakeComponent, "Make component", "Make a component\nThe selected bodies belong together from now on:\nthey are dragged, joined and hidden as one.", false, Avail(!m_selBodies.empty(), "Select the bodies that belong together first. Shift+click adds one."))) makeComponent();
-        const Component* chosen = m_selBodies.empty() ? nullptr : m_doc.componentOf(*m_selBodies.begin());
+        const Component* chosen = m_selBodies.empty() ? nullptr : m_doc.component(selectedComponent()) ? m_doc.component(selectedComponent()) : m_doc.outermost(*m_selBodies.begin());
         if (tool(291, Icon::Lock, "Lock", "Lock in place\nA locked component can't be dragged by accident, and in\na joint the other part comes to it. Click again to unlock.", chosen && chosen->fixed, needComponent())) lockComponent(chosen->id);
         groupEnd(g, "COMPONENTS");
         g = groupStart();
@@ -3097,21 +3103,28 @@ void App::drawTimeline() {
         }
     };
     const std::vector<Component> shownComponents = m_doc.components;  // (a click may change the list)
-    for (const Component& c : shownComponents) {
-        std::vector<Inside> list;
-        std::vector<int> bodies;
-        const Feature* f = c.inserted ? m_doc.find(c.id) : nullptr;
-        for (int b : c.bodies) {
-            if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) == m_build.bodyIds.end()) continue;
-            Inside k{b, {}, m_doc.bodyName(b)};
-            if (f) for (const LinkPart& p : f->parts) if (p.body == b) k.path = p.path;
-            list.push_back(k);
-            bodies.push_back(b);
+    std::function<void(int, int)> branch = [&](int parent, int depth) {
+        for (const Component& c : shownComponents) {
+            if (c.parent != parent || depth > 32) continue;
+            std::vector<Inside> list;
+            std::vector<int> bodies;
+            const Feature* f = c.inserted ? m_doc.find(c.id) : nullptr;
+            auto there = [&](int b) { return std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) != m_build.bodyIds.end(); };
+            for (int b : c.bodies) {
+                if (!there(b)) continue;
+                Inside k{b, {}, m_doc.bodyName(b)};
+                if (f) for (const LinkPart& p : f->parts) if (p.body == b) k.path = p.path;
+                list.push_back(k);
+            }
+            for (int b : m_doc.inside(c)) if (there(b)) bodies.push_back(b);
+            if (bodies.empty()) continue;  // (switched off, or later than the marker in the timeline)
+            const std::string key = "#" + std::to_string(c.id);
+            if (!groupRow(depth, key, c.id, c.name + (activeComponent() == c.id ? "  (active)" : ""), bodies)) continue;
+            level(depth + 1, key, 0, list);
+            branch(c.id, depth + 1);
         }
-        if (bodies.empty()) continue;  // (switched off, or later than the marker in the timeline)
-        const std::string key = "#" + std::to_string(c.id);
-        if (groupRow(1, key, c.id, c.name, bodies)) level(2, key, 0, list);
-    }
+    };
+    branch(-1, 1);
 
     // Joints (hinges, turns, sliders) and the motion study
     std::vector<Feature*> joints;
@@ -3150,7 +3163,7 @@ void App::drawTimeline() {
     }
     for (Feature* jf : joints) {
         Feature& f = *jf;
-        std::string label = f.name + "  (" + jointKind(f.motion) + (f.closes ? ", closes a loop)" : ")");
+        std::string label = f.name + "  (" + jointKind(f.motion) + (f.closes ? ", loop)" : ")");
         bool hover = row(2, jointIcon(f.motion), label, f.id == m_selectedFeature || f.id == m_featureId, f.suppressed ? col::subtle : col::text, f.suppressed ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
@@ -5378,6 +5391,7 @@ void App::draw() {
 
     drawPart();
     drawExplodeTrails();
+    drawAround();
     drawTool3D();
     drawFeatureFaces();
     drawPicks();
@@ -5816,6 +5830,7 @@ void App::draw() {
     drawOverhangPanel();
     drawThinPanel();
     drawExplodePanel();
+    drawInPlaceBar();
     drawMotionStudyPanel();
     drawStressPanel();
     drawMassPanel();

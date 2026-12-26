@@ -256,9 +256,11 @@ void App::openContextMenu() {
             item(5050, comp->fixed ? Icon::Unlock : Icon::Lock, comp->fixed ? "Unlock" : "Lock in place");
             if (comp->inserted) {
                 item(5051, Icon::Insert, "Insert another one");
+                item(9414, Icon::Extrude, "Edit in place");
                 item(5052, Icon::OpenOutside, "Open its design");
                 item(5058, Icon::Move, "Position...");
             }
+            if (!comp->inserted) item(9415, Icon::Extrude, activeComponent() == comp->id ? "Stop working on it" : "Work on this one only");
             item(5053, Icon::Rename, "Rename...");
         }
         if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
@@ -281,7 +283,7 @@ void App::openContextMenu() {
         item(5012, Icon::ExportStep, "Export selected as STEP...");
         item(5006, Icon::Paint, "Colour...", "A");
         if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
-        if (!comp) item(5057, Icon::MakeComponent, "Make a component");
+        if (!comp) item(5057, Icon::MakeComponent, m_doc.outermost(*m_selBodies.begin()) ? "Put these in one component" : "Make a component");
         if (needGroup().ok) item(9413, Icon::RigidGroup, "Hold these together (rigid group)");
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
         item(5009, Icon::TurnJoint, "Turn joint", "", two);
@@ -355,6 +357,8 @@ void App::openContextMenu() {
 
 void App::runContextPick(int id) {
     if (id == 9413) { makeRigidGroup(); return; }
+    if (id == 9414) { editInPlace(selectedComponent()); return; }
+    if (id == 9415) { activate(activeComponent() == selectedComponent() ? -1 : selectedComponent()); return; }
     if (id >= 9410) { groupPick(id); return; }
     switch (id) {
     // sketch

@@ -1,6 +1,7 @@
 // Self-checks (--check) for joints that move more than one way, joints in a ring, and rigid groups.
 #include "Check.h"
 #include "Components.h"
+#include "Demos.h"
 #include "Expr.h"
 #include "Modeler.h"
 #include "Motion.h"
@@ -278,6 +279,58 @@ int checkJoints() {
         std::string err;
         if (!loadDocument(saveDocument(d), back, err) || back.groups.size() != 1 || back.groups[0].bodies.size() != 3) why += " not saved";
         report(why.empty(), "rigid-group", why.empty() ? "moves as one, and nothing jumps when it is made" : why);
+    }
+    {
+        // the crank and piston example let go: the crank's pin ends at the bottom, and it never gains height on the way
+        Document d = makeDemo(40);
+        const BuildResult r = build(d);
+        std::string why = errorsOf(r);
+        const std::vector<GravityJoint> model = prepareGravity(d, r, {});
+        if (model.size() != 1 || model[0].ring.size() != 3) why += "not one loop of three parts. ";
+        else {
+            const LoopModel loops = prepareLoops(d, r);
+            JointValues v, w;
+            v[model[0].key()] = 80;
+            solveLoops(d, loops, v, {model[0].key()});
+            auto height = [&] { double sum = 0; for (const auto& p : model[0].ring) sum += p.volume * Vector3Transform(p.centre, bodyMotion(d, r, p.body, v)).y; return sum; };
+            const double start = height();
+            double most = start;
+            for (int k = 0; k < 480; k++) { gravityStep(d, r, model, v, w, 1.0f / 60); most = std::max(most, height()); }
+            const double left = height();
+            v[model[0].key()] += 3;
+            solveLoops(d, loops, v, {model[0].key()});
+            const double one = height();
+            v[model[0].key()] -= 6;
+            solveLoops(d, loops, v, {model[0].key()});
+            if (most > start + std::fabs(start) * 0.01) why += "it swings higher than it started. ";
+            if (one < left || height() < left) why += "it doesn't hang at its lowest. ";
+        }
+        report(why.empty(), "loop-gravity", why.empty() ? "a crank that is let go swings to its lowest and stays" : why);
+    }
+    {
+        // a component in a component: they move as one, and each keeps its name
+        Document d;
+        for (int b = 1; b <= 4; b++) addBar(d, b, -10, 10, 20.0f * b, 5, {});
+        Component in, out;
+        in.id = d.nextId++; in.name = "Inner"; in.bodies = {1, 2};
+        out.id = d.nextId++; out.name = "Outer"; out.bodies = {3};
+        in.parent = out.id;
+        d.components = {in, out};
+        build(d);
+        syncComponents(d);
+        std::string why;
+        if (d.mates(1).size() != 3 || d.mates(3).size() != 3 || d.mates(4).size() != 1 || !d.sameComponent(2, 3) || d.sameComponent(1, 4)) why += "not one unit. ";
+        if (d.componentOf(1)->name != "Inner" || d.outermost(1)->name != "Outer") why += "names lost. ";
+        Document back;
+        std::string err;
+        if (!loadDocument(saveDocument(d), back, err) || back.mates(1).size() != 3) why += "not saved. ";
+        d.component(out.id)->parent = in.id;  // a damaged file: each in the other
+        syncComponents(d);
+        if (d.mates(1).size() > 3) why += "goes round in circles. ";
+        deleteComponent(back, out.id);
+        syncComponents(back);
+        if (!back.components.empty() || back.features.size() != 2) why += "not deleted whole. ";
+        report(why.empty(), "component-inside", why.empty() ? "a component in a component moves with it, and is saved and deleted with it" : why);
     }
     return s_failures;
 }

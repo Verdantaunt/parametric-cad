@@ -88,7 +88,9 @@ void App::keepPose(const JointValues& values, const std::vector<int>& hold) {
     for (const Feature* j : movingJoints(m_doc, m_build))
         for (int way = 0; way < dofCount(*j); way++) {
             if (way && dofFollows(m_doc, *j, way)) continue;  // (a screw's slide is worked out from its turn)
-            const float to = jointValue(m_doc, *j, values, way);
+            float to = jointValue(m_doc, *j, values, way);
+            if (endlessWay(*j, way) && !j->screwPitch && std::none_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& o) { return o.linkJoint == j->id; }))
+                to -= 360 * std::floor((to + 1e-3f) / 360);  // (which time round it is doesn't matter)
             if (std::fabs(to - jointValue(m_doc, *j, {}, way)) > 1e-4f) set.push_back({dofKey(j->id, way), to});
         }
     if (set.empty()) return;
@@ -755,4 +757,121 @@ void App::groupPick(int id) {
     if (id == 9410) { RigidGroup* g = m_doc.group(at); g->off = !g->off; }
     if (id == 9412) m_doc.groups.erase(std::remove_if(m_doc.groups.begin(), m_doc.groups.end(), [&](const RigidGroup& g) { return g.id == at; }), m_doc.groups.end());
     rebuild();
+}
+
+// ---------------------------------------------------------------------------
+// Working on one part of an assembly
+// ---------------------------------------------------------------------------
+int App::activeComponent() const {
+    const auto it = m_tab < (int)m_tabs.size() ? m_active.find(m_tabs[m_tab].id) : m_active.end();
+    return it != m_active.end() && m_doc.component(it->second) ? it->second : -1;
+}
+
+std::set<int> App::activeBodies() const {
+    const Component* c = m_doc.component(activeComponent());
+    if (!c) return {};
+    const std::vector<int> all = m_doc.inside(*c);
+    return {all.begin(), all.end()};
+}
+
+void App::activate(int id) {
+    const int tab = m_tabs[m_tab].id;
+    const Component* c = m_doc.component(id);
+    if (!c) { m_active.erase(tab); return; }
+    m_active[tab] = id;
+    m_selBodies.clear();
+    message("Working on " + c->name + ". New bodies go into it.");
+}
+
+// A step that was just made: its new bodies belong to the component that is worked on.
+void App::keepNewBodies() {
+    Component* c = m_doc.component(activeComponent());
+    if (!c) return;
+    bool some = false;
+    for (int b : m_build.bodyIds)
+        if (!m_bodiesBefore.count(b) && !m_doc.componentOf(b)) { c->bodies.push_back(b); some = true; }
+    if (some) rebuild();
+}
+
+// An inserted design in its own tab, where it stands in the assembly: what is round it is shown faded.
+void App::editInPlace(int id) {
+    const Component* c = m_doc.component(id);
+    const Feature* f = m_doc.find(id);
+    if (!c || !f || !c->inserted) return;
+    needWholePart();
+    const std::string file = componentFile(*f, m_path);
+    if (!fileStamp(file)) { message("Its file is gone or moved: " + file); return; }
+    Around a;
+    a.home = m_tabs[m_tab].id;
+    a.what = c->name;
+    a.where = tabName(m_tab);
+    Matrix back = MatrixIdentity();
+    if (auto it = m_build.partPose.find(id); it != m_build.partPose.end()) back = MatrixInvert(it->second);
+    std::vector<std::pair<std::vector<Triangle3>, std::vector<std::pair<Vector3, Vector3>>>> rest;
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
+        const int b = m_build.bodyIds[i];
+        if (m_hiddenBodies.count(b) || std::find(c->bodies.begin(), c->bodies.end(), b) != c->bodies.end()) continue;
+        std::vector<Triangle3> tris(m_build.tris.begin() + m_build.bodyTris[i].first, m_build.tris.begin() + m_build.bodyTris[i].second);
+        const Vector3 zero = Vector3Transform({0, 0, 0}, back);
+        for (Triangle3& t : tris) {
+            for (Vector3* v : {&t.a, &t.b, &t.c}) *v = Vector3Transform(*v, back);
+            t.normal = Vector3Normalize(Vector3Subtract(Vector3Transform(t.normal, back), zero));
+        }
+        PartMesh mesh;
+        uploadPart(mesh, tris, m_shader);
+        a.parts.push_back(mesh);
+    }
+    const Vector3 eye = Vector3Transform(m_orbit.target(), back);
+    const float yaw = m_orbit.yaw(), pitch = m_orbit.pitch(), far = m_orbit.distance();
+    const int before = m_tabs[m_tab].id;
+    requestOpen(file);
+    const int tab = m_tabs[m_tab].id;
+    if (tab == before) { for (PartMesh& p : a.parts) dropPart(p); return; }
+    if (auto old = m_around.find(tab); old != m_around.end()) for (PartMesh& p : old->second.parts) dropPart(p);
+    m_around[tab] = a;
+    m_orbit.setView(eye, yaw, pitch, far);
+    message("This is " + a.what + " where it stands in " + a.where + ". Save, and it changes there too.");
+}
+
+void App::drawAround() const {
+    const auto it = m_around.find(m_tabs[m_tab].id);
+    if (it == m_around.end()) return;
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    for (const PartMesh& p : it->second.parts) if (p.loaded) DrawModel(p.model, {0, 0, 0}, 1.0f, Fade(col::part, 0.2f));
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+}
+
+void App::drawInPlaceBar() {
+    for (auto it = m_around.begin(); it != m_around.end();) {  // tabs that were closed
+        if (tabIndex(it->first) >= 0) { ++it; continue; }
+        for (PartMesh& p : it->second.parts) dropPart(p);
+        it = m_around.erase(it);
+    }
+    const int tab = m_tabs[m_tab].id;
+    if (const Component* c = m_doc.component(activeComponent()); c && m_mode == Mode::Model) {
+        const std::string title = "Working on " + c->name;
+        const auto [x, y, w, h] = viewBar(textWidth(title, 13, Weight::Bold) + 110, title.c_str());
+        if (button({x + w - 78, y + 7, 66, 24}, "Done", false, true)) activate(-1);
+    }
+    const auto it = m_around.find(tab);
+    if (it == m_around.end() || m_mode != Mode::Model) return;
+    const std::string title = it->second.what + " in " + it->second.where;
+    const auto [x, y, w, h] = viewBar(textWidth(title, 13, Weight::Bold) + 250, title.c_str());
+    if (button({x + w - 212, y + 7, 100, 24}, "Hide the rest", false, true)) {
+        for (PartMesh& p : it->second.parts) dropPart(p);
+        m_around.erase(it);
+        return;
+    }
+    if (button({x + w - 106, y + 7, 94, 24}, "Save, back", false, true)) {
+        const int home = it->second.home;
+        later([this, home] {
+            if (m_dirty) saveDocument(false);
+            if (m_dirty || tabIndex(home) < 0) return;  // (it says why)
+            switchTab(home);
+            m_lastLinkCheck = 0;
+            checkComponents(false);
+        });
+    }
 }
