@@ -1,6 +1,7 @@
 // Checks for holes placed from edges, drill points, moves around a pivot, copies of several bodies and shapes that
 // grow from their middle. The answers are worked out by hand.
 #include "Check.h"
+#include "Parameters.h"
 #include "Expr.h"
 #include "Modeler.h"
 #include "raymath.h"

@@ -17,5 +17,6 @@ int checkEdits();     // finished parts survive changes anywhere in the timeline
 int checkEditsOf(const std::string& name, struct Document doc);  // ... every change there is to one design, all printed
 int checkFaces();     // tools on picked faces, and how far an extrude goes (CheckFaces.cpp)
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
+int checkParams();    // names, units and formulas of dimensions (CheckParams.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)

@@ -1,6 +1,7 @@
 // Checks for the tools that work on picked faces (FaceEdit.cpp), and for how far an extrude goes: the volume is
 // compared with what it should be, also after a size earlier in the timeline has changed.
 #include "Check.h"
+#include "Parameters.h"
 #include "Demos.h"
 #include "Drawing.h"
 #include "MeshImport.h"

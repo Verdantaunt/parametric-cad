@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "Parameters.h"
 #include "Construct.h"
 #include "Render.h"
 #include "Stress.h"
@@ -425,23 +426,27 @@ std::string filletCorner(Shape& s, int vertex, float radius, bool chamfer) {
         kept.push_back(k);
     }
     s.cons = kept;
-    std::map<std::string, std::string> exprs;
-    for (const auto& [key, val] : s.exprs) {
-        int idx = -1;
-        char axis = 0;
-        if (std::sscanf(key.c_str(), "len%d", &idx) == 1) {
-            int ns = shift(idx);
-            bool stillLocked = false;
-            for (const SketchConstraint& k : s.cons) stillLocked |= k.type == ConstraintType::Length && k.seg == ns;
-            if (stillLocked) exprs["len" + std::to_string(ns)] = val;
-        } else if (std::sscanf(key.c_str(), "p%d%c", &idx, &axis) == 2) {
-            if (idx == vertex) continue;  // the corner point is gone
-            exprs["p" + std::to_string(idx > vertex ? idx + 1 : idx) + axis] = val;
-        } else {
-            exprs[key] = val;
+    auto renumber = [&](const std::map<std::string, std::string>& old) {
+        std::map<std::string, std::string> exprs;
+        for (const auto& [key, val] : old) {
+            int idx = -1;
+            char axis = 0;
+            if (std::sscanf(key.c_str(), "len%d", &idx) == 1) {
+                int ns = shift(idx);
+                bool stillLocked = false;
+                for (const SketchConstraint& k : s.cons) stillLocked |= k.type == ConstraintType::Length && k.seg == ns;
+                if (stillLocked) exprs["len" + std::to_string(ns)] = val;
+            } else if (std::sscanf(key.c_str(), "p%d%c", &idx, &axis) == 2) {
+                if (idx == vertex) continue;  // the corner point is gone
+                exprs["p" + std::to_string(idx > vertex ? idx + 1 : idx) + axis] = val;
+            } else {
+                exprs[key] = val;
+            }
         }
-    }
-    s.exprs = exprs;
+        return exprs;
+    };
+    s.exprs = renumber(s.exprs);
+    s.numberNames = renumber(s.numberNames);
     return "";
 }
 
@@ -457,6 +462,7 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     m.link.clear();  // a copy is not where the part's edge is
     m.borrowed = m.section = false;
     m.exprs.clear();  // formulas described the original's position
+    m.numberNames.clear();
     switch (s.type) {
     case ShapeType::Text:   error = "Text can't be mirrored (it would read backwards)"; return s;
     case ShapeType::Offset: error = "Mirror the original shape, then offset the copy"; return s;
@@ -507,6 +513,7 @@ Shape scaleShape(const Shape& s, Vector2 c, float k, std::string& error) {
     m.link.clear();  // a copy is not where the part's edge is
     m.borrowed = m.section = false;
     m.exprs.clear();
+    m.numberNames.clear();
     m.pos = S(s.pos);
     m.pos2 = S(s.pos2);
     m.w = s.w * k;
@@ -530,6 +537,7 @@ Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) 
     m.link.clear();  // a copy is not where the part's edge is
     m.borrowed = m.section = false;
     m.exprs.clear();
+    m.numberNames.clear();
     float quarter = std::fmod(std::fabs(degrees), 90.0f);
     bool square = quarter < 1e-3f || quarter > 90 - 1e-3f;  // a quarter turn keeps lines flat or upright
     switch (s.type) {
@@ -1219,7 +1227,7 @@ bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std
 // Parameters and formulas
 // ---------------------------------------------------------------------------
 void visitNumbers(Feature& f, const NumberVisitor& fn) {
-    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
+    fn("distance", f.distance); fn("distance2", f.distance2); fn("startOffset", f.startOffset); fn("thin", f.thin); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
     fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize);
@@ -1243,15 +1251,6 @@ void visitNumbers(Shape& s, const NumberVisitor& fn) {
         fn("p" + std::to_string(i) + "x", s.pts[i].x);
         fn("p" + std::to_string(i) + "y", s.pts[i].y);
     }
-}
-
-bool evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error) {
-    NameLookup lookup = [&](const std::string& name, double& v) {
-        for (const Param& p : doc.params)
-            if (p.name == name && p.error.empty()) { v = p.value; return true; }
-        return false;
-    };
-    return evalExpr(text, lookup, out, error);
 }
 
 void sizeSphere(Shape& s, float diameter) {
@@ -1344,6 +1343,8 @@ int ownPlane(const Document& doc, int sketchId) {
 void deleteStep(Document& doc, int id) {
     const int idx = doc.indexOf(id);
     if (idx < 0) return;
+    const Document before = doc;
+    struct Formulas { const Document& was; Document& now; ~Formulas() { dropGoneNumbers(was, now); } } formulas{before, doc};  // (at every return)
     const bool isSketch = doc.features[idx].type == FeatureType::Sketch;
     const int own = ownSketch(doc, doc.features[idx]), from = isSketch ? -1 : doc.features[idx].sketchId;
     const int plane = ownPlane(doc, isSketch ? id : own);
@@ -1405,59 +1406,6 @@ std::string moveStep(Document& doc, int id, int to) {
                 return list[late].name + " is made from " + list[k].name + ", so it has to come after it";
     doc.features = std::move(list);
     return "";
-}
-
-std::string applyParameters(Document& doc) {
-    std::string first;
-    // Params can use params listed above them.
-    for (size_t i = 0; i < doc.params.size(); i++) {
-        Param& p = doc.params[i];
-        p.error.clear();
-        NameLookup lookup = [&](const std::string& name, double& v) {
-            for (size_t j = 0; j < i; j++)
-                if (doc.params[j].name == name && doc.params[j].error.empty()) { v = doc.params[j].value; return true; }
-            return false;
-        };
-        double v;
-        std::string err;
-        if (!isValidName(p.name)) p.error = "Name must start with a letter (letters, digits, _)";
-        else if (!evalExpr(p.expr, lookup, v, err)) p.error = err;
-        else p.value = v;
-        if (!p.error.empty() && first.empty()) first = p.name + ": " + p.error;
-    }
-    auto apply = [&](std::map<std::string, std::string>& exprs, const std::string& key, float& v) {
-        auto it = exprs.find(key);
-        if (it == exprs.end()) return;
-        double r;
-        std::string err;
-        if (evalWithParams(doc, it->second, r, err)) v = (float)r;
-        else if (first.empty()) first = it->second + ": " + err;
-    };
-    for (Feature& f : doc.features) {
-        if (!f.exprs.empty()) {
-            float oldOffset = f.planeOffset, oldTilt = f.planeTilt;
-            visitNumbers(f, [&](const std::string& k, float& v) { apply(f.exprs, k, v); });
-            if (f.type == FeatureType::Sketch && f.planeOffset != oldOffset)
-                f.plane.origin = Vector3Add(f.plane.origin, Vector3Scale(f.plane.n, f.planeOffset - oldOffset));
-            if (f.type == FeatureType::Sketch && f.planeTilt != oldTilt) tiltPlane(f.plane, f.planeTilt - oldTilt);
-        }
-        for (Shape& s : f.shapes) {
-            if (!s.exprs.empty()) {
-                const float w = s.w, h = s.h, d = s.diameter;
-                visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
-                sizeChanged(s, w, h, d);
-            }
-            if (!s.cons.empty() && !solveConstraints(s) && first.empty())
-                first = f.name + ": its constraints can't all be met";
-        }
-        if (f.type == FeatureType::Sketch && !f.dims.empty()) applySketchDims(f);
-        if (f.type == FeatureType::Sketch && !f.rules.empty()) {
-            for (SketchRule& r : f.rules) apply(r.exprs, "value", r.value);
-            if (!solveSketchRules(f) && first.empty()) first = f.name + ": its constraints can't all be met";
-            measureDriven(f);
-        }
-    }
-    return first;
 }
 
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key) {
@@ -1688,6 +1636,7 @@ std::string saveDocument(const Document& doc) {
         if (f.suppressed) jf["suppressed"] = true;
         if (f.runToEnd) jf["runToEnd"] = true;
         if (!f.exprs.empty()) jf["exprs"] = f.exprs;
+        if (!f.numberNames.empty()) jf["numberNames"] = f.numberNames;
         if (f.type == FeatureType::Sketch) {
             jf["type"]  = "sketch";
             jf["planeName"] = f.planeName;
@@ -1728,6 +1677,7 @@ std::string saveDocument(const Document& doc) {
                 js["pts"] = pts;
                 if (hasArcs(s)) js["bulges"] = s.bulges;
                 if (!s.exprs.empty()) js["exprs"] = s.exprs;
+                if (!s.numberNames.empty()) js["numberNames"] = s.numberNames;
                 if (!s.cons.empty()) {
                     json cs = json::array();
                     for (const SketchConstraint& c : s.cons)
@@ -1754,6 +1704,7 @@ std::string saveDocument(const Document& doc) {
                     if (!r.exprs.empty()) jr["e"] = r.exprs;
                     if (r.labelOffset.x != 0 || r.labelOffset.y != 0) jr["lo"] = vec2(r.labelOffset);
                     if (r.driven) jr["d"] = true;
+                    if (!r.name.empty()) jr["n"] = r.name;
                     rs.push_back(jr);
                 }
                 jf["rules"] = rs;
@@ -1871,7 +1822,12 @@ std::string saveDocument(const Document& doc) {
     }
     root["features"] = feats;
     json params = json::array();
-    for (const Param& p : doc.params) params.push_back({{"name", p.name}, {"expr", p.expr}});
+    for (const Param& p : doc.params) {
+        json jp = {{"name", p.name}, {"expr", p.expr}};
+        if (!p.unit.empty()) jp["unit"] = p.unit;
+        if (!p.comment.empty()) jp["comment"] = p.comment;
+        params.push_back(jp);
+    }
     root["params"] = params;
     if (!doc.variants.empty()) {
         json vs = json::array();
@@ -2237,6 +2193,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 Param p;
                 p.name = jp.value("name", "");
                 p.expr = jp.value("expr", "0");
+                p.unit = jp.value("unit", "");
+                p.comment = jp.value("comment", "");
                 d.params.push_back(p);
             }
         if (root.contains("variants"))
@@ -2254,6 +2212,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             f.suppressed = jf.value("suppressed", false);
             f.runToEnd = jf.value("runToEnd", false);
             if (jf.contains("exprs")) f.exprs = jf.at("exprs").get<std::map<std::string, std::string>>();
+            if (jf.contains("numberNames")) f.numberNames = jf.at("numberNames").get<std::map<std::string, std::string>>();
             std::string type = jf.at("type").get<std::string>();
             if (type == "sketch") {
                 f.type = FeatureType::Sketch;
@@ -2286,6 +2245,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                         if (jr.contains("e")) r.exprs = jr.at("e").get<std::map<std::string, std::string>>();
                         if (jr.contains("lo")) r.labelOffset = toVec2(jr.at("lo"));
                         r.driven = jr.value("d", false);
+                        r.name = jr.value("n", "");
                         f.rules.push_back(r);
                     }
                 for (const json& js : jf.at("shapes")) {
@@ -2315,6 +2275,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
                     if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
                     if (js.contains("exprs")) s.exprs = js.at("exprs").get<std::map<std::string, std::string>>();
+                    if (js.contains("numberNames")) s.numberNames = js.at("numberNames").get<std::map<std::string, std::string>>();
                     if (js.contains("cons"))
                         for (const json& jc : js.at("cons"))
                             s.cons.push_back({(ConstraintType)jc.value("type", 0), jc.value("seg", 0), jc.value("value", 0.0f), jc.value("seg2", -1)});

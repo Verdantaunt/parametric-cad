@@ -96,6 +96,7 @@ struct SketchRule {
     Vector2                labelOffset{0, 0};  // where the dimension's number sits, from the middle of what it
                                                // measures (mm in the sketch). 0, 0 = the default place
     bool                   driven = false;     // a dimension that only shows its value and doesn't steer anything
+    std::string            name;               // what formulas call it ("" = nobody uses it, see Parameters.h)
 };
 
 // Which face of which feature (see FaceRefs.h). It stays the same when sizes change.
@@ -153,6 +154,7 @@ struct Shape {
     bool borrowed = false;  // made by snapping to the part: goes away when nothing in the sketch holds on to it
     // Numbers typed as formulas (key -> formula), like "w" -> "width * 2". Re-evaluated on every rebuild.
     std::map<std::string, std::string> exprs;
+    std::map<std::string, std::string> numberNames;  // what formulas call its numbers (key -> name), see Parameters.h
 };
 
 bool                 shapeClosed(const Shape& s);
@@ -254,6 +256,7 @@ struct Feature {
     int   shapeId  = -1;
     std::vector<int> moreShapes;  // extrude, revolve: more areas of the same sketch, made in one go with the first
     std::map<std::string, std::string> exprs;  // see Shape::exprs
+    std::map<std::string, std::string> numberNames;
     // Loft: the second profile. Sweep: the path.
     int   sketchId2 = -1;
     int   shapeId2  = -1;
@@ -438,8 +441,10 @@ inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal 
 struct Param {
     std::string name;
     std::string expr;
-    double      value = 0;
+    double      value = 0;  // in mm, whatever the unit is
     std::string error;
+    std::string unit = {};  // "" = mm, see kUnits (Parameters.h)
+    std::string comment = {};
 };
 
 // Technical drawing (DRAWING workspace): one sheet with front / top / side / iso views of the part.
@@ -785,15 +790,12 @@ float&      holeOff(Feature& f, int k, int edge);         // how far hole k is f
 std::string holeOffKey(const Feature& f, int k, int edge);  // ... and the name of its formula
 void        removeHole(Document& doc, Feature& f, int k);   // one of several; its circle goes too when it was made for the hole
 
-// Parameters and formulas: evaluate params, then put every formula's result into its number.
-// Returns the first problem found (empty if all fine).
-std::string applyParameters(Document& doc);
+// (Parameters and formulas are in Parameters.h.)
 // Variants: the current parameter values as a new variant; switch to one (sets the parameters, run
 // applyParameters after); which variant the parameters match right now (-1 = none).
 Variant captureVariant(const Document& doc, const std::string& name);
 void    useVariant(Document& doc, int index);
 int     currentVariant(const Document& doc);
-bool        evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error);
 // Find which formula slot a number field edits (owner's formula map + key), by the number's address.
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key);
 // Numbers measured along world Z are shown as user Y, with the sign turned over (see toUser). Is this one of them?

@@ -168,6 +168,8 @@ private:
     int   m_dragStepTo = -1;    // where it would go, and why it can't
     std::string m_dragStepWhy;
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
+    void takeBack();            // the change that beginChange() began didn't work out
+    static ui::Icon stepIcon(const Feature& f);
     void rebuild();
     void keepSolid();
     void undo();
@@ -518,7 +520,8 @@ private:
     std::vector<float> m_holeReach;       // how far each hole goes, when it goes through
     std::vector<std::pair<int, Rectangle>> m_dimBoxes;  // the green numbers of a hole
     mutable std::vector<PartMesh> m_beforeParts;
-    std::vector<std::pair<int, float*>> m_numbersShown;  // the numbers of the dialog in order, for Tab
+    struct NumberShown { int id; float* value; std::string count; };  // (a count has no number, only its text)
+    std::vector<NumberShown> m_numbersShown;  // the numbers of the dialog in order, for Tab
     void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
     int     currentBody() const;
@@ -561,7 +564,6 @@ private:
     void    panelBody(Feature& f, const char* label, int& value, bool allowAll, bool allowNew);
     bool    editingFaces() const;                // picking open faces for a shell
     bool    sameFace(const EdgeRef& f, Vector3 p, Vector3 n) const;
-    void renameParameter(const std::string& from, const std::string& to);
     void beginPanel(float x, float y, float w, const char* title, const std::string& name = "");  // name: of the step, at the right
     const char* stepTypeName(const Feature& f) const;
     bool panelNumber(int id, const char* label, float& value);
@@ -695,6 +697,36 @@ private:
     int                  m_fieldNext = -1;  // Tab: the box to go to
     bool                 m_hasPendingExpr = false;  // the field's formula changed (empty = plain number)
     std::string          m_pendingExpr;
+    std::string          m_pendingName;             // "width = 40" was typed: the number is called width from now on
+    std::map<std::string, std::string>* m_fieldFormulas = nullptr;  // the focused field edits a count: where its formula is kept
+    std::string          m_fieldKey;                // ... and under which name
+    bool                 keepTyped(const float* number);     // the formula and name that were typed go with this number
+    bool                 panelCount(int id, const char* label, Feature& f, const char* key, int& value, int most);
+    // Names that fit what is being typed in a number box, under the box (AppParams.cpp)
+    struct FormulaHelp {
+        int       field = -1, sel = -1, frame = -1, took = -1;  // took: the frame that Tab took a name in
+        size_t    from = 0;                         // where the word that is being typed starts
+        Rectangle box{};
+        std::vector<std::pair<std::string, std::string>> list;  // the name, and what it is
+    } m_help;
+    void                 formulaHelp(int id, Rectangle r);
+    void                 takeHelp(int row);
+    void                 drawFormulaHelp();
+    // The Parameters window
+    std::string          dimensionUnderMouse();     // the name of the sketch dimension there, when a formula could use it
+    bool                 m_formulaPick = false;     // that is what the click is for
+    void                 drawParameters();
+    void                 openParameters(int step = -1);
+    bool                 paramCell(int id, Rectangle r, const std::string& value, std::string& typed, bool bad = false);
+    struct ParamCell { int id = -1; std::string was, text; } m_cell, m_cellLeft;  // the box that is being typed in, and the one before
+    std::vector<int>     m_cells, m_cellsWas;       // the boxes from left to right, for Tab
+    int                  m_cellNext = -1;
+    Rectangle            m_paramsRect{};
+    Vector2              m_paramsAt{-1, -1}, m_paramsGrab{};  // where it was dragged to
+    bool                 m_paramsDrag = false, m_paramsOnlyFormulas = false;
+    float                m_paramsScroll = 0, m_paramsLong = 0;
+    std::string          m_paramsFind;
+    std::map<int, bool>  m_paramsFolded;            // steps, by id
     std::string          m_paramError;
     int                  m_loftFirstSketch = -1, m_loftFirstShape = -1;  // loft: first profile picked
     std::vector<float>   m_lineBulges;      // one per finished segment

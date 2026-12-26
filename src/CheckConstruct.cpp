@@ -1,6 +1,7 @@
 // Checks for construction planes, axes and points (Construct.cpp): each is made on a part of one size, the part is changed,
 // and it has to be where the new part says.
 #include "Check.h"
+#include "Parameters.h"
 #include "Construct.h"
 #include "Modeler.h"
 #include "raymath.h"

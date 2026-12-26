@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "Parameters.h"
 #include "Desktop.h"
 #include "TimeLimit.h"
 #include "Render.h"
@@ -782,7 +783,7 @@ void App::resetSettings() {
 }
 
 bool App::panelVisible() const {
-    return m_mode != Mode::Model || m_selectedFeature >= 0 || m_bodyPanel;
+    return (m_mode != Mode::Model && m_mode != Mode::Parameters) || (m_mode == Mode::Model && (m_selectedFeature >= 0 || m_bodyPanel));
 }
 
 bool App::browserHit(Vector2 m) const {
@@ -807,6 +808,8 @@ bool App::mouseInViewport() const {
     if (m_exportOpen) return false;     // the export dialog waits for an answer
     if (m_settingsOpen && CheckCollisionPointRec(m, m_settingsRect)) return false;
     if (m_historyOpen && CheckCollisionPointRec(m, m_historyRect)) return false;
+    if (m_mode == Mode::Parameters && CheckCollisionPointRec(m, m_paramsRect)) return false;
+    if (m_help.frame >= m_frame - 1 && CheckCollisionPointRec(m, m_help.box)) return false;
     if (m_stressOpen && CheckCollisionPointRec(m, m_stressRect)) return false;
     if (CheckCollisionPointRec(m, m_clashBar)) return false;
     Rectangle cube = cubeRect();
@@ -1104,6 +1107,14 @@ void App::beginChange() {
         if (!guard) m_editBase--;
     }
     m_dirty = true;
+    updateTitle();
+}
+
+void App::takeBack() {
+    m_doc = m_undo.back();
+    m_undo.pop_back();
+    m_redo  = std::move(m_oldRedo);
+    m_dirty = m_wasDirty;
     updateTitle();
 }
 
@@ -3821,39 +3832,6 @@ void App::sketchCommit(bool fromEnter) {
     }
 }
 
-// Swap a parameter name inside every formula (whole words only).
-static std::string replaceName(const std::string& text, const std::string& from, const std::string& to) {
-    std::string out;
-    size_t i = 0;
-    auto isWord = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
-    while (i < text.size()) {
-        if (text.compare(i, from.size(), from) == 0 && (i == 0 || !isWord(text[i - 1])) &&
-            (i + from.size() >= text.size() || !isWord(text[i + from.size()]))) {
-            out += to;
-            i += from.size();
-        } else {
-            out += text[i++];
-        }
-    }
-    return out;
-}
-
-void App::renameParameter(const std::string& from, const std::string& to) {
-    for (Param& p : m_doc.params) p.expr = replaceName(p.expr, from, to);
-    for (Feature& f : m_doc.features) {
-        for (auto& [k, e] : f.exprs) e = replaceName(e, from, to);
-        for (Shape& s : f.shapes)
-            for (auto& [k, e] : s.exprs) e = replaceName(e, from, to);
-        for (SketchRule& r : f.rules)
-            for (auto& [k, e] : r.exprs) e = replaceName(e, from, to);
-    }
-    for (Variant& v : m_doc.variants) {  // the design table: same column under its new name
-        for (auto& [k, e] : v.values) e = replaceName(e, from, to);
-        auto it = v.values.find(from);
-        if (it != v.values.end()) { std::string e = it->second; v.values.erase(it); v.values[to] = e; }
-    }
-}
-
 // Bring the outlines of an SVG drawing (a logo, a shape from Inkscape) into the open sketch.
 void App::importSvg(const std::string& given) {
     if (!currentSketch()) { message("Open a sketch first, then import the drawing into it"); return; }
@@ -4098,12 +4076,8 @@ void App::moveFeatureTo(int id, int to) {
     const auto broken = std::find_if(after.begin(), after.end(), [&](int k) { return !before.count(k); });
     if (broken != after.end()) {  // put it back, and say what would have gone wrong
         const std::string name = m_doc.find(id)->name, other = m_doc.find(*broken)->name, why = m_build.errors[m_doc.indexOf(*broken)];
-        m_doc = m_undo.back();
-        m_undo.pop_back();
-        m_redo = std::move(m_oldRedo);
-        m_dirty = m_wasDirty;
+        takeBack();
         rebuild();
-        updateTitle();
         message(name + " stays where it was. There, " + (*broken == id ? "it" : other) + " would have a problem: " + why);
         return;
     }
@@ -4183,6 +4157,7 @@ void App::copyShape() {
         if (s.type == ShapeType::Text || o.empty()) o = {s.pos};
         for (Vector2 p : o) { lo = Vector2Min(lo, p); hi = Vector2Max(hi, p); }
         s.exprs.clear();  // formulas belonged to the original
+        s.numberNames.clear();
         s.link = {};      // and so did its place on the part
         s.borrowed = s.section = false;
         clip.push_back(s);
@@ -4225,6 +4200,7 @@ void App::deleteSelectedShape() {
     if (gone.size() > 1) message("Deleted " + std::to_string(gone.size()) + " shapes");
     m_selectedShape = -1;
     m_selShapes.clear();
+    dropGoneNumbers(m_undo.back(), m_doc);
     rebuild();
 }
 
@@ -4831,6 +4807,7 @@ void App::handleShortcuts() {
     }
 
     bool enter = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+    if (enter && fieldFocused && m_help.frame >= m_frame - 1 && m_help.field == m_focusField && m_help.sel >= 0) { takeHelp(m_help.sel); return; }  // the marked name
     bool esc   = IsKeyPressed(KEY_ESCAPE) || std::exchange(m_escape, false);  // (or Cancel in the right-click menu)
 
     if (m_drawingWs) {
@@ -5012,7 +4989,7 @@ void App::frame() {
     for (int ch = GetCharPressed(); ch != 0; ch = GetCharPressed()) m_chars.push_back(ch);
     m_chars.insert(m_chars.end(), m_monkeyChars.begin(), m_monkeyChars.end());
     m_monkeyChars.clear();
-    m_mouseUsed = false;
+    m_mouseUsed = m_formulaPick = false;
     m_fieldOrderWas = std::move(m_fieldOrder);
     m_fieldOrder.clear();
     if (m_focusField < 0) m_fieldBad.clear();
@@ -5102,6 +5079,12 @@ void App::frame() {
     } else {
         m_arrowDrag = false;
     }
+    if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !onArrow)
+        if (const std::string name = dimensionUnderMouse(); !name.empty()) {  // "20 + " and then a click on a dimension: its name
+            m_fieldBuf += name;
+            m_caretBack = 0;
+            m_formulaPick = onArrow = true;
+        }
     if (inView && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !onArrow) {
         if (m_focusField >= 0 && m_mode != Mode::EditFeature) m_focusField = -1;
         if (m_mode == Mode::EditFeature && m_focusField >= 0) m_focusFrame = m_frame;  // a click in the view doesn't take the number box away: carry on typing

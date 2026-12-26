@@ -6,6 +6,7 @@
 // and the work is done at the start of the next frame (runLater).
 
 #include "App.h"
+#include "Parameters.h"
 #include "Desktop.h"
 #include "Demos.h"
 #include "AppFiles.h"

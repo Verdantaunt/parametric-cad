@@ -1,6 +1,7 @@
 // Checks for features that follow the part (FaceRefs.cpp): pick a face or edge at one size, change something earlier,
 // and compare with the same part made at the new size from the start.
 #include "Check.h"
+#include "Parameters.h"
 #include "Modeler.h"
 #include "PartEdges.h"
 #include "Pick.h"

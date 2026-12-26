@@ -1,6 +1,7 @@
 // Checks that a finished part can be changed: every number up and back again, every step switched off and on, in one go and
 // little by little. What comes back must be the part that was there, and what can't be built must say so.
 #include "Check.h"
+#include "Parameters.h"
 #include "Document.h"
 #include "Modeler.h"
 #include "raymath.h"
