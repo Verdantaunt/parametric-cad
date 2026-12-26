@@ -608,7 +608,11 @@ public:
     bool sameCurve(int s, int t) {
         const Tri &a = tris[s], &b = tris[t];
         // the faces' own normals: a sliver's says nothing
-        if (!a.piece || a.piece != b.piece || Vector3DotProduct(faces[a.face].n, faces[b.face].n) < kTurn) return false;
+        if (!a.piece || !b.piece || Vector3DotProduct(faces[a.face].n, faces[b.face].n) < kTurn) return false;
+        if (a.piece != b.piece) {  // the inside of a shell is put together from several solids
+            const Feature* made = tracker.m_doc.find(a.piece->feature);
+            if (a.piece->feature != b.piece->feature || a.piece->source != b.piece->source || !made || made->type != FeatureType::BodyShell) return false;
+        }
         if (!isPartOf(s) || !isPartOf(t)) return false;
         const FaceName& name = nameOf(s);
         if (name != nameOf(t) || name.role.rfind("c", 0) == 0) return false;
@@ -655,7 +659,54 @@ public:
                     for (int o : beside[t]) if (o >= 0 && out[o] >= 0) { out[t] = out[o]; more = true; break; }
         }
         for (int& f : out) if (f < 0) f = count++;
+        gatherCrumbs(out, count);
         return out;
+    }
+
+    // The inside of a shell has small bits left over beside its big curved faces. Alone they would be faces that light up as a
+    // little triangle: they go with the curved face that they run into.
+    void gatherCrumbs(std::vector<int>& out, int count) {
+        const auto fromShell = [&](int t) {
+            const Feature* f = tris[t].piece ? tracker.m_doc.find(tris[t].piece->feature) : nullptr;
+            return f && f->type == FeatureType::BodyShell;
+        };
+        std::vector<char> shell(tris.size());
+        bool any = false;
+        std::map<const Piece*, bool> known;
+        for (size_t t = 0; t < tris.size(); t++) {
+            auto [k, fresh] = known.insert({tris[t].piece, false});
+            if (fresh) k->second = fromShell((int)t);
+            shell[t] = k->second;
+            any = any || shell[t];
+        }
+        if (!any) return;
+        std::vector<float> area(count, 0);
+        std::vector<int> flat(count, -1);  // the plane it lies in, -2: curved
+        std::vector<char> inside(count, 1);
+        for (size_t t = 0; t < tris.size(); t++) {
+            const int g = out[t];
+            area[g] += tris[t].area;
+            if (!shell[t]) inside[g] = 0;
+            if (tris[t].face < 0 || tris[t].area < 1e-3f) continue;
+            if (flat[g] == -1) flat[g] = tris[t].face;
+            else if (flat[g] >= 0 && flat[g] != tris[t].face && Vector3DotProduct(faces[flat[g]].n, tris[t].n) < 0.9999f) flat[g] = -2;
+        }
+        std::map<std::pair<int, int>, float> border;  // crumb, curved face -> how long they meet
+        for (size_t t = 0; t < tris.size(); t++) {
+            const int g = out[t];
+            if (!inside[g] || tris[t].face < 0) continue;
+            for (int k = 0; k < 3; k++) {
+                const int o = beside[t][k], h = o < 0 ? g : out[o];
+                if (h == g || !inside[h] || flat[h] != -2 || tris[o].face < 0 || area[g] > 0.01f * area[h]) continue;
+                if (Vector3DotProduct(faces[tris[t].face].n, faces[tris[o].face].n) < kTurn) continue;
+                border[{g, h}] += Vector3Distance(tris[t].v[k], tris[t].v[(k + 1) % 3]);
+            }
+        }
+        std::vector<int> to(count, -1);
+        std::vector<float> most(count, 0);
+        for (const auto& [pair, length] : border)
+            if (length > most[pair.first]) { most[pair.first] = length; to[pair.first] = pair.second; }
+        for (int& f : out) while (to[f] >= 0) f = to[f];  // (always to a bigger one, so this ends)
     }
 
     static Vector3 relative(const Piece& p, Vector3 at) {

@@ -96,6 +96,7 @@ static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still
     };
     // Between two faces beside it (the edge between two flats of a hole's wall): along that edge, exactly. Solved like
     // the rest, two flats that nearly lie in line would count as one, and the corner would end beside the wall.
+    if (moved.empty()) return vec3(0, 0, 0);  // (nothing but crumbs there)
     if (out == 0 && std::all_of(moved.begin(), moved.end(), [&](const Pull& p) { return linalg::dot(p.n, moved[0].n) > 1 - 1e-6 && std::fabs(p.by - moved[0].by) < 1e-3; })) {
         std::vector<vec3> sides;
         for (vec3 n : still)
