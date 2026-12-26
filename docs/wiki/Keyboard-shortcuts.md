@@ -117,5 +117,9 @@
 
 | Key | |
 | --- | --- |
-| `R` | Save a picture |
+| `R` | Render a picture |
+| `A` | The material library |
 | `F` | Fit |
+| `0` `1` `2` `3` | Standard views |
+| `Del` | Remove the picked decal |
+| `Esc` | Let go of what is picked |

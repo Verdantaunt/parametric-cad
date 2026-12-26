@@ -41,7 +41,7 @@ This gives a lot for free. Undo is a copy of an older list. Saving is writing th
 | Stress | `Stress`, `StressStudy` | `AppStress` |
 | Sheet metal | `SheetMetal` | `AppSheet` |
 | Drawings | `Drawing` | `AppDrawing` |
-| Render | `Render` | `AppRender` |
+| Render | `Render`, `RenderTrace` (the ray tracer), `RenderPatterns` | `AppRender`, `AppRenderPanel` |
 | Construction | `Construct` | `AppConstruct` |
 | STEP | `StepRead`, `StepWrite` | `AppStep` |
 | Library | `Library`, `Note` | `AppHome`, `AppNotes` |

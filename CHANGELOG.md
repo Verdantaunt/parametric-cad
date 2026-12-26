@@ -4,6 +4,23 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: renders that look real
+
+The RENDER workspace has a new ray tracer, four times as many materials, decals, more light and focus blur.
+Your old designs open as they were, with the same materials. Their pictures look different: light and colours are truer now.
+Tested automatically and by hand on Linux. Not tried on Windows yet.
+
+- **Ray traced pictures.** Metal and mirror floors reflect the part, glass bends the light, and shadows are soft where they should be. The view does it too, as soon as you stop moving it.
+- **69 materials:** more plastics, paints and metals, carbon fibre, wood, stone, leather, fabric, clear and frosted glass, and things that glow. Search for them, pick a kind,
+  and change the colour, the gloss and the size of the pattern.
+- **On single faces too.** Choose *Apply to: Faces* and click them, or drag a material from the library onto the part.
+- **Decals:** a logo or a label on a face, from a PNG, JPG or BMP. Drag it into place, turn it, mirror it or make it see-through.
+- **11 surroundings** to light the part, or your own `.hdr` picture. Lamps can be turned, raised and made softer.
+- **Focus blur:** click the point that should be sharp, and the rest goes out of focus like in a photo. The length of the lens can be set too.
+- **Round edges:** sharp corners catch the light like on a real part. The part itself does not change.
+- **Rendering in the background.** A big picture is made in its own window, and you can stop early and keep what is there. The gallery keeps the pictures you have made.
+- **See-through background**, one colour, or the surroundings. Pictures can be square or upright, or any size you type.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

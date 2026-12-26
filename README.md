@@ -202,16 +202,15 @@ The drawing is saved in the `.pcad` file and follows every change to the part.
 
 Pick **RENDER** in the workspace menu (or **Render** on the MAKE tab) for pictures that look like the real thing:
 
-- **Materials:** click a body, then a ball in the material library: glossy or matte plastic, PLA print with
-  layer lines, rubber, car paint, ceramic, brushed / polished / anodised aluminium, steel, chrome, gold, copper,
-  brass, oak and glass. Plastics and paint keep the body's own colour. No body picked = every body.
-- **Light:** Studio, Outdoor (sky and sun), Dark studio or White. The light also shows up in reflections.
-  Turn it, raise or lower it, and make the shadows harder or softer with the sliders.
-- **Floor:** catches the shadow, darkens softly where the part stands on it, and can reflect the part (soft or mirror).
-- **In-canvas render:** while nothing moves, the view keeps getting smoother (soft shadows, clean edges).
-- **Render PNG** (`R`): up to 3840 x 2160, Draft / Good / Best quality.
+- **Ray traced:** real reflections, glass and soft shadows, in the view (when it stands still) and in the saved picture.
+- **Materials:** 69 of them: plastic, paint, metal, carbon fibre, wood, glass, stone, leather, fabric and things that glow.
+  Click a body or single faces, then a ball in the library, or drag the ball onto the part. No body picked = every body.
+- **Decals:** a logo or a label on a face.
+- **Light:** 11 surroundings, from a studio to a sunset, or your own `.hdr` picture. Turn, raise and soften the lamps with the sliders.
+- **Camera:** length of the lens, focus blur, brightness, contrast and warmth.
+- **Render** (`R`): made in the background, up to 3840 x 2160 or a size you type, in four qualities. The gallery keeps your pictures.
 
-Materials and the scene are saved in the `.pcad` file.
+Materials, decals and the scene are saved in the `.pcad` file.
 
 ![The gearbox rendered: brushed aluminium, gold, PLA and chrome](docs/render.png)
 
@@ -394,7 +393,7 @@ Two examples are under **Examples** on the tab.
 - [x] v1.19: sheet metal
 - [x] v1.20: sketch solver: constraints between shapes, driving dimensions, fully constrained colour; search commands (Ctrl+K), undo list; linked components (insert another design, updates when it changes); variants / design table (S/M/L of one part, export them all)
 - [x] Stress study: fixed faces, force, PLA/PETG/ABS/steel, colour map and safety factor
-- [x] Render workspace: materials, environment light, soft shadows, floor reflections, PNG up to 4K
+- [x] Render workspace: ray tracing, 69 materials, decals, 11 surroundings and own HDR, focus blur, gallery, PNG up to 4K
 - [x] Flat interface: icon-only buttons, a filled icon for every tool, floating browser
 - [x] v1.21: home screen, projects with documentation, data panel, saving with one key; several models in tabs; drawings of assemblies (parts list with balloons, section and detail views, tolerances and notes); stress study with several loads and a PDF report; features that follow the part; Fusion's look and shortcut keys
 - [x] v1.22: easier assemblies: insert models from the data panel, components in the browser, drag parts, lock in place, joints with a preview that hold on to holes and corners, collision warning; sketching like Fusion: snapping, constraints and dimensions while you draw; STEP files, open and save, with real round surfaces; sorted tool lists; a time limit on heavy steps
