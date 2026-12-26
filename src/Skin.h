@@ -13,6 +13,7 @@
 #include <manifold/manifold.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -40,8 +41,18 @@ struct Skin {
 // By Manifold's number for the mesh they came with
 using Skins = std::map<uint32_t, std::shared_ptr<const Skin>>;
 
+// Adds patches for a net of rows and columns that is cut at some of them (the first and the last too). point(row, column) is
+// asked for whole patches only. Returns the faceID of the first: that of the one between row cut g and the next, column cut
+// h and the next, is so much + g * (columnCuts.size() - 1) + h.
+uint32_t addNet(Skin& skin, const std::vector<int>& rowCuts, const std::vector<int>& columnCuts, const std::function<manifold::vec3(int, int)>& point);
+
 // Gives the mesh a number of its own, and keeps the skin under it.
-void wear(manifold::MeshGL& mesh, std::shared_ptr<const Skin> skin, Skins* skins);
+template <class Mesh>
+void wear(Mesh& mesh, std::shared_ptr<const Skin> skin, Skins* skins) {
+    if (mesh.runOriginalID.empty()) mesh.runOriginalID = {manifold::Manifold::ReserveIDs(1)};
+    mesh.runIndex.assign({0, (decltype(mesh.numProp))mesh.triVerts.size()});
+    if (skins) (*skins)[mesh.runOriginalID[0]] = std::move(skin);
+}
 
 // Where to cut a ring of `count` columns into patches: at the marked ones, and in more places when there are fewer than two.
 // The first is repeated at the end, a whole turn on.

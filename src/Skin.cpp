@@ -176,10 +176,21 @@ std::vector<step::Surface> Skin::surfaces() const {
     return out;
 }
 
-void wear(manifold::MeshGL& mesh, std::shared_ptr<const Skin> skin, Skins* skins) {
-    if (mesh.runOriginalID.empty()) mesh.runOriginalID = {manifold::Manifold::ReserveIDs(1)};
-    mesh.runIndex = {0, (uint32_t)mesh.triVerts.size()};
-    if (skins) (*skins)[mesh.runOriginalID[0]] = std::move(skin);
+uint32_t addNet(Skin& skin, const std::vector<int>& rowCuts, const std::vector<int>& columnCuts, const std::function<manifold::vec3(int, int)>& point) {
+    const uint32_t first = (uint32_t)skin.patches.size();
+    for (size_t g = 0; g + 1 < rowCuts.size(); g++)
+        for (size_t h = 0; h + 1 < columnCuts.size(); h++) {
+            SkinPatch p;
+            p.way = SkinPatch::Fitted;
+            p.band[0] = (int)(first + g);
+            p.band[1] = (int)(first + h);
+            p.rows = rowCuts[g + 1] - rowCuts[g] + 1;
+            p.cols = columnCuts[h + 1] - columnCuts[h] + 1;
+            for (int r = rowCuts[g]; r <= rowCuts[g + 1]; r++)
+                for (int c = columnCuts[h]; c <= columnCuts[h + 1]; c++) p.at.push_back(point(r, c));
+            skin.patches.push_back(std::move(p));
+        }
+    return first;
 }
 
 std::vector<int> ringCuts(const std::vector<char>& marked) {
