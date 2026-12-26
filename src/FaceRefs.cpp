@@ -449,6 +449,7 @@ public:
         std::map<const Piece*, FaceName> names;  // filled in when asked for
         std::map<const Piece*, Known> known;     // the same
         std::map<const Piece*, float> shares;    // how much of its area each feature made, filled in when asked for
+        float bend = -1;                         // the most it turns gently at any of its sides, filled in when asked for
     };
     struct Seg {
         int     va = 0, vb = 0;
@@ -623,6 +624,18 @@ public:
         return f.shares[tris[tri].piece] > 0.05f * f.area;
     }
 
+    static float turnOf(const Face& a, const Face& b) { return Vector3Distance(a.n, b.n); }
+    float bendOf(int face) {
+        Face& f = faces[face];
+        if (f.bend >= 0) return f.bend;
+        f.bend = 0;
+        for (int t : f.tris)
+            for (int o : beside[t])
+                if (o >= 0 && tris[o].face >= 0 && tris[o].face != face && Vector3DotProduct(f.n, faces[tris[o].face].n) >= kTurn)
+                    f.bend = std::max(f.bend, turnOf(f, faces[tris[o].face]));
+        return f.bend;
+    }
+
     // Do two flat pieces beside each other belong to one curved face? They bend a little and have the same name.
     bool sameCurve(int s, int t) {
         const Tri &a = tris[s], &b = tris[t];
@@ -636,6 +649,11 @@ public:
             // these have no names to tell a flat side from the rounding that runs into it: the size does
             const float x = faces[a.face].area, y = faces[b.face].area;
             return std::max(x, y) < 6 * std::min(x, y);
+        }
+        if (f && isSheetFeature(f->type)) {
+            // A plate and its bends are one feature. A bend turns by the same step from strip to strip, but only half a step
+            // where it meets the flat, so that is where the bend ends.
+            return turnOf(faces[a.face], faces[b.face]) > 0.75f * std::max(bendOf(a.face), bendOf(b.face));
         }
         return true;
     }

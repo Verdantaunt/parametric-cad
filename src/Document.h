@@ -210,7 +210,8 @@ enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, 
                          Construct,                 // a construction plane, axis or point (src/Construct.cpp)
                          Remove,                    // takes bodies away from here on (Delete on a body)
                          DeleteFace, Draft, Thicken,  // on picked faces, curved ones too (src/FaceEdit.cpp)
-                         Emboss, SplitFace, ReplaceFace, Web, Bounding };  // src/SolidTools.cpp
+                         Emboss, SplitFace, ReplaceFace, Web, Bounding,  // src/SolidTools.cpp
+                         Unfold, Refold };          // sheet `sourceId` lies flat between these two, so cuts can go across its bends
 
 // The construction tools. The numbers are saved in files: new ones go at the end of their own kind's numbers.
 enum class ConKind { OffsetPlane, AnglePlane, TangentPlane, MidPlane, PointsPlane, CylinderAxis, PointsAxis, EdgeAxis, VertexPoint, CentrePoint };
@@ -433,6 +434,29 @@ struct Feature {
     float kFactor        = 0.44f;
     bool  sheetFlat      = false;
     int   edgeOwner = 0, edgeSeg = 0;
+    // More edges of the same flange. An edge that a flange itself has is named (its id, key * 10 + side): side 0 the tip,
+    // 1 and 2 the ends. `key` is the number the edge got when it was clicked, so that taking one away doesn't rename the rest.
+    struct SheetEdge { int owner = 0, seg = 0, key = 0; };
+    std::vector<SheetEdge> moreEdges;
+    int   edgeKey = 0;             // the same for the first edge
+    // Where the flange stands: 0 the bend starts at the edge, 1 its outside is in line with the edge, 2 its inside is.
+    // (The plate is cut back for that.) heightFrom, what `distance` is: 0 the flat part after the bend, 1 the height
+    // from the outer faces, 2 from the inner ones. The 0s are how files from before v1.29 are.
+    int   bendPos = 0, heightFrom = 0;
+    int   widthKind = 0;           // 0 the whole edge, 1 `sheetWidth` in the middle, 2 widthOff1 and widthOff2 in from its ends
+    float sheetWidth = 20, widthOff1 = 5, widthOff2 = 5;
+    float ownRadius = -1;          // flange, bend: its own inside radius (-1 = the sheet's)
+    int   hem = 0;                 // a flange folded over: 1 closed, 2 open, 3 teardrop, 4 rolled, with hemGap inside it
+    float hemGap = 1;
+    int   bendLine = 0;            // bend: the line is 0 the middle of it, 1 where it starts, 2 where it ends
+    // SheetMetal, more rules: the gap where two flanges meet (-1 = they aren't fitted to each other, as in old files),
+    // the slot beside a bend that stops along an edge (0 none, 1 straight, 2 round) and the hole where two bends meet
+    // (0 none, 1 round, 2 square). contour: made from an open line, `distance` wide, with a bend at every corner.
+    // flatView: only shown as the flat pattern, with every later cut in it (sheetFlat is the old way: flat from there on).
+    float cornerGap = -1;
+    int   reliefKind = 0, cornerKind = 0;
+    float reliefWidth = 1.5f, reliefDepth = 1.5f, cornerSize = 3;
+    bool  contour = false, flatView = false;
     // Construct: which kind, and what it is made from. The offset is in `distance`, angles in `angle`, and holeFlip takes
     // the other one of two planes that are in the middle.
     ConKind             conKind = ConKind::OffsetPlane;
@@ -449,7 +473,7 @@ struct Feature {
 inline bool isFaceFeature(FeatureType t) { return t == FeatureType::PressPull || t == FeatureType::DeleteFace || t == FeatureType::Draft || t == FeatureType::Thicken || t == FeatureType::Emboss || t == FeatureType::SplitFace || t == FeatureType::ReplaceFace; }
 // Where the picked faces start in edges: some have the face they are measured from first.
 inline size_t firstFace(const Feature& f) { return f.type == FeatureType::Draft || (f.type == FeatureType::ReplaceFace && f.conId < 0) ? 1 : 0; }
-inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal || t == FeatureType::Flange || t == FeatureType::Bend; }
+inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal || t == FeatureType::Flange || t == FeatureType::Bend || t == FeatureType::Unfold || t == FeatureType::Refold; }
 
 // A named number the user can use in any field, like "wall = 2" or "width = 40 + wall * 2".
 struct Param {
@@ -488,6 +512,7 @@ struct DrawingView {
     // Projected: b = which side of the parent it was put on (-1, 0 or 1 to the right and up; both = seen from the corner)
     Vector2 a{0, 0}, b{0, 0};
     int     orient = 0;      // base view: dwg::kOrientNames
+    int     sheet = 0;       // base view: the flat pattern of the sheet metal step with this id instead, 0 = the part
     float   turn = 0;        // turned on the sheet, degrees counterclockwise (not details)
     int     style = -1;      // dwg::Style, -1 = like the sheet
     bool    flip = false;    // section: look the other way

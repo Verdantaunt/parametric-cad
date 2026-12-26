@@ -22,14 +22,14 @@ Every part above was made in the program. The bigger ones are under **Examples**
 
 | Area | In short | Read more |
 | --- | --- | --- |
-| **Sketching** | Lines, arcs, splines, slots, gears, text and more, with snapping, dimensions and constraints that are kept while you drag. Trace a picture, or bring in SVG and DXF. | [Sketching](https://github.com/Verdantaunt/parametric-cad/wiki/Sketching), [Dimensions and constraints](https://github.com/Verdantaunt/parametric-cad/wiki/Dimensions-and-constraints) |
-| **Solids** | Extrude, revolve, loft, sweep, ribs, springs, patterns, ready-made shapes | [Creating solids](https://github.com/Verdantaunt/parametric-cad/wiki/Creating-solids) |
-| **Changing them** | Fillet, chamfer, shell, press pull, delete face, draft, thicken, split, combine | [Changing solids](https://github.com/Verdantaunt/parametric-cad/wiki/Changing-solids) |
+| **Sketching** | Lines, arcs, splines, slots, gears, text and more, with snapping, dimensions and constraints that are kept while you drag. Mirrored and patterned copies follow the original. Trace a picture, or bring in SVG and DXF. | [Sketching](https://github.com/Verdantaunt/parametric-cad/wiki/Sketching), [Dimensions and constraints](https://github.com/Verdantaunt/parametric-cad/wiki/Dimensions-and-constraints) |
+| **Solids** | Extrude, revolve, loft, sweep, ribs, webs, embossed text, springs, patterns, ready-made shapes | [Creating solids](https://github.com/Verdantaunt/parametric-cad/wiki/Creating-solids) |
+| **Changing them** | Fillet, chamfer, shell, press pull, delete, split and replace face, draft, thicken, split, combine | [Changing solids](https://github.com/Verdantaunt/parametric-cad/wiki/Changing-solids) |
 | **Holes** | Several at once, counterbore, countersink, sizes for screws and heat inserts, threads you can print | [Holes and threads](https://github.com/Verdantaunt/parametric-cad/wiki/Holes-and-threads) |
 | **Parametric** | A timeline you can edit, drag and roll back, named numbers, formulas and variants (S, M, L) | [The timeline](https://github.com/Verdantaunt/parametric-cad/wiki/The-timeline), [Parameters](https://github.com/Verdantaunt/parametric-cad/wiki/Parameters-and-variants) |
 | **Assemblies** | Bodies, models inside models, joints, and a motion study with gravity and collisions | [Bodies and components](https://github.com/Verdantaunt/parametric-cad/wiki/Bodies-and-components), [Joints](https://github.com/Verdantaunt/parametric-cad/wiki/Joints), [Motion study](https://github.com/Verdantaunt/parametric-cad/wiki/Motion-study) |
 | **Will it hold?** | Stress, buckling, vibration, heat and lighter shapes, with print layers and infill counted in | [Stress study](https://github.com/Verdantaunt/parametric-cad/wiki/Stress-study) |
-| **Sheet metal** | Flanges, bends and a flat pattern to cut | [Sheet metal](https://github.com/Verdantaunt/parametric-cad/wiki/Sheet-metal) |
+| **Sheet metal** | Flanges, hems, bends, holes across a bend, and a flat pattern to cut or put on a drawing | [Sheet metal](https://github.com/Verdantaunt/parametric-cad/wiki/Sheet-metal) |
 | **3D printing** | STL and 3MF, best way up, overhangs, thin walls, weight and filament | [3D printing](https://github.com/Verdantaunt/parametric-cad/wiki/3D-printing) |
 | **Other programs** | STEP to and from Fusion and others, STL, OBJ, DXF, SVG | [Import and export](https://github.com/Verdantaunt/parametric-cad/wiki/Import-and-export) |
 | **Paper** | Workshop drawings with sections, tolerances and parts lists, as PDF or DXF | [Drawings](https://github.com/Verdantaunt/parametric-cad/wiki/Drawings) |

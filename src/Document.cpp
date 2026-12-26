@@ -857,7 +857,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : t == FeatureType::Emboss ? "Emboss" : t == FeatureType::SplitFace ? "SplitFace" : t == FeatureType::ReplaceFace ? "ReplaceFace" : t == FeatureType::Web ? "Web" : t == FeatureType::Bounding ? "Bounding" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : t == FeatureType::Emboss ? "Emboss" : t == FeatureType::SplitFace ? "SplitFace" : t == FeatureType::ReplaceFace ? "ReplaceFace" : t == FeatureType::Web ? "Web" : t == FeatureType::Bounding ? "Bounding" : t == FeatureType::Unfold ? "Unfold" : t == FeatureType::Refold ? "Refold" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -1230,6 +1230,8 @@ void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("turnX", f.turn.x); fn("turnY", f.turn.y); fn("turnZ", f.turn.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
     fn("sheetThickness", f.sheetThickness); fn("bendRadius", f.bendRadius); fn("kFactor", f.kFactor);
+    fn("sheetWidth", f.sheetWidth); fn("widthOff1", f.widthOff1); fn("widthOff2", f.widthOff2); fn("ownRadius", f.ownRadius); fn("hemGap", f.hemGap);
+    fn("cornerGap", f.cornerGap); fn("reliefWidth", f.reliefWidth); fn("reliefDepth", f.reliefDepth); fn("cornerSize", f.cornerSize);
     fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale);
 }
 
@@ -1377,7 +1379,11 @@ bool builtFrom(const Feature& late, const Feature& early) {
         if (std::any_of(list->begin(), list->end(), [&](const std::pair<int, int>& p) { return p.first == id; })) return true;
     if (std::any_of(late.conRefs.begin(), late.conRefs.end(), [&](const ConRef& r) { return (r.id == id && r.kind != ConRef::Origin && r.kind != ConRef::None); })) return true;
     // (for these, sourceId is a step; for others it is a body)
-    if ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror || late.type == FeatureType::Flange || late.type == FeatureType::Bend) && late.sourceId == id) return true;
+    if ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror || isSheetFeature(late.type)) && late.sourceId == id) return true;
+    if (late.type == FeatureType::Flange) {
+        if (late.edgeOwner == id) return true;
+        for (const Feature::SheetEdge& e : late.moreEdges) if (e.owner == id) return true;
+    }
     if (named(late.edges)) return true;
     for (const auto& [shape, pick] : late.holeRound) if (named({pick})) return true;
     for (const Shape& s : late.shapes) if (named(s.link)) return true;
@@ -1628,6 +1634,7 @@ static json sheetToJson(const DrawingSheet& dw) {
         json j = {{"kind", v.kind}, {"parent", v.parent}, {"a", vec2(v.a)}, {"b", vec2(v.b)}, {"flip", v.flip},
                   {"scale", v.scale}, {"pos", vec2(v.pos)}, {"letter", v.letter}};
         if (v.kind == 2) j["orient"] = v.orient;
+        if (v.kind == 2 && v.sheet > 0) j["sheet"] = v.sheet;
         if (v.turn != 0) j["turn"] = v.turn;
         if (v.style >= 0) j["style"] = v.style;
         jd["views"].push_back(j);
@@ -1764,7 +1771,7 @@ std::string saveDocument(const Document& doc) {
             if (f.conId >= 0) jf["conId"] = f.conId;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : f.type == FeatureType::Emboss ? "emboss" : f.type == FeatureType::SplitFace ? "splitface" : f.type == FeatureType::ReplaceFace ? "replaceface" : f.type == FeatureType::Web ? "web" : f.type == FeatureType::Bounding ? "bounding" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Unfold ? "unfold" : f.type == FeatureType::Refold ? "refold" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : f.type == FeatureType::Emboss ? "emboss" : f.type == FeatureType::SplitFace ? "splitface" : f.type == FeatureType::ReplaceFace ? "replaceface" : f.type == FeatureType::Web ? "web" : f.type == FeatureType::Bounding ? "bounding" : "mirror";
             if (f.type == FeatureType::Remove) jf["bodies"] = f.moveBodies;
             if (f.type == FeatureType::Construct) {
                 jf["conKind"] = (int)f.conKind;
@@ -1838,8 +1845,23 @@ std::string saveDocument(const Document& doc) {
                     for (const JointSnap& s : f.snaps) jf["snaps"].push_back({{"kind", s.kind}, {"off", vec3(s.off)}});
             }
             if (f.type == FeatureType::Coil) { jf["pitch"] = f.pitch; jf["coilTurns"] = f.coilTurns; jf["coilWire"] = f.coilWire; jf["coilSquare"] = f.coilSquare; }
-            if (f.type == FeatureType::SheetMetal) { jf["sheetThickness"] = f.sheetThickness; jf["bendRadius"] = f.bendRadius; jf["kFactor"] = f.kFactor; if (f.sheetFlat) jf["sheetFlat"] = true; }
-            if (f.type == FeatureType::Flange) { jf["edgeOwner"] = f.edgeOwner; jf["edgeSeg"] = f.edgeSeg; }
+            if (f.type == FeatureType::SheetMetal) { jf["sheetThickness"] = f.sheetThickness; jf["bendRadius"] = f.bendRadius; jf["kFactor"] = f.kFactor; if (f.sheetFlat) jf["sheetFlat"] = true;
+                if (f.flatView) jf["flatView"] = true;
+                if (f.contour) jf["contour"] = true;
+                if (f.cornerGap >= 0) jf["cornerGap"] = f.cornerGap;
+                if (f.reliefKind) { jf["reliefKind"] = f.reliefKind; jf["reliefWidth"] = f.reliefWidth; jf["reliefDepth"] = f.reliefDepth; }
+                if (f.cornerKind) { jf["cornerKind"] = f.cornerKind; jf["cornerSize"] = f.cornerSize; }
+            }
+            if (f.type == FeatureType::Flange) { jf["edgeOwner"] = f.edgeOwner; jf["edgeSeg"] = f.edgeSeg;
+                for (const Feature::SheetEdge& e : f.moreEdges) jf["moreEdges"].push_back({e.owner, e.seg, e.key});
+                if (f.edgeKey) jf["edgeKey"] = f.edgeKey;
+                if (f.bendPos) jf["bendPos"] = f.bendPos;
+                if (f.heightFrom) jf["heightFrom"] = f.heightFrom;
+                if (f.widthKind) { jf["widthKind"] = f.widthKind; jf["sheetWidth"] = f.sheetWidth; jf["widthOff1"] = f.widthOff1; jf["widthOff2"] = f.widthOff2; }
+                if (f.hem) { jf["hem"] = f.hem; jf["hemGap"] = f.hemGap; }
+            }
+            if (isSheetFeature(f.type) && f.ownRadius >= 0) jf["ownRadius"] = f.ownRadius;
+            if (f.type == FeatureType::Bend && f.bendLine) jf["bendLine"] = f.bendLine;
             if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
@@ -2047,6 +2069,7 @@ static DrawingSheet sheetFromJson(const json& jd) {
             v.kind = std::clamp(j.value("kind", 0), 0, 3);
             v.parent = v.kind == 2 ? -1 : std::clamp(j.value("parent", 0), 0, 3 + (int)dw.views.size());  // only views before it
             v.orient = std::clamp(j.value("orient", 0), 0, 9);
+            if (v.kind == 2) v.sheet = std::max(j.value("sheet", 0), 0);
             v.turn = j.value("turn", 0.0f);
             v.style = std::clamp(j.value("style", -1), -1, 3);
             v.a = toVec2(j.at("a"));
@@ -2329,7 +2352,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : type == "emboss" ? FeatureType::Emboss : type == "splitface" ? FeatureType::SplitFace : type == "replaceface" ? FeatureType::ReplaceFace : type == "web" ? FeatureType::Web : type == "bounding" ? FeatureType::Bounding : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "unfold" ? FeatureType::Unfold : type == "refold" ? FeatureType::Refold : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : type == "emboss" ? FeatureType::Emboss : type == "splitface" ? FeatureType::SplitFace : type == "replaceface" ? FeatureType::ReplaceFace : type == "web" ? FeatureType::Web : type == "bounding" ? FeatureType::Bounding : FeatureType::Extrude;
                 if (f.type == FeatureType::Construct) {
                     f.conKind = (ConKind)std::clamp(jf.value("conKind", 0), 0, kConKinds - 1);
                     if (jf.contains("conRefs"))
@@ -2447,6 +2470,28 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.sheetFlat = jf.value("sheetFlat", false);
                 f.edgeOwner = jf.value("edgeOwner", 0);
                 f.edgeSeg = jf.value("edgeSeg", 0);
+                if (jf.contains("moreEdges"))
+                    for (const json& e : jf["moreEdges"])
+                        if (e.is_array() && e.size() == 3) f.moreEdges.push_back({e[0].get<int>(), e[1].get<int>(), e[2].get<int>()});
+                f.edgeKey = jf.value("edgeKey", 0);
+                f.bendPos = std::clamp(jf.value("bendPos", 0), 0, 2);
+                f.heightFrom = std::clamp(jf.value("heightFrom", 0), 0, 2);
+                f.widthKind = std::clamp(jf.value("widthKind", 0), 0, 2);
+                f.sheetWidth = jf.value("sheetWidth", 20.0f);
+                f.widthOff1 = jf.value("widthOff1", 5.0f);
+                f.widthOff2 = jf.value("widthOff2", 5.0f);
+                f.ownRadius = jf.value("ownRadius", -1.0f);
+                f.hem = std::clamp(jf.value("hem", 0), 0, 4);
+                f.hemGap = jf.value("hemGap", 1.0f);
+                f.bendLine = std::clamp(jf.value("bendLine", 0), 0, 2);
+                f.cornerGap = jf.value("cornerGap", -1.0f);
+                f.reliefKind = std::clamp(jf.value("reliefKind", 0), 0, 2);
+                f.cornerKind = std::clamp(jf.value("cornerKind", 0), 0, 2);
+                f.reliefWidth = jf.value("reliefWidth", 1.5f);
+                f.reliefDepth = jf.value("reliefDepth", 1.5f);
+                f.cornerSize = jf.value("cornerSize", 3.0f);
+                f.contour = jf.value("contour", false);
+                f.flatView = jf.value("flatView", false);
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
                 f.pipeD = jf.value("pipeD", 0.0f);

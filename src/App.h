@@ -1547,7 +1547,7 @@ private:
     int             currentSheet() const;
     bool            editingFlange() const;
     void            startSheet();
-    void            startFlange();
+    void            startFlange(int hem = 0);
     void            startBend();
     bool            sheetPickOk(int sketchId, int shapeId);
     void            setupSheetFeature(Feature& f);
@@ -1555,12 +1555,32 @@ private:
     std::string     sheetSummary(const Feature& f) const;
     void            toggleUnfold();
     void            exportFlatDxf(const std::string& given = "");
+    float           m_sheetPickThick = 1;
+    void            toggleSheetEdge(Feature& f, const SheetPickEdge& e);
+    bool            inFlange(const Feature& f, const SheetPickEdge& e) const;
+    void            drawBendLines();
+    void            dwgAddFlat();  // a flat pattern on the drawing: a base view that looks at the unfolded sheet
     void            refreshSheetPick();
     void            sheetHover();
     void            sheetClick();
     void            drawSheetEdges3D();
     void            drawSheetPickPanel(float x);
     bool            drawSheetDialog(Feature* f);
+    void            drawFlangeDialog(Feature* f);
+    void            drawSheetRules(Feature* f);
+    sheet::Layout   m_sheetNow;                   // the flat pattern of sheet m_sheetNowId, worked out at build m_sheetNowBuild
+    std::string     m_sheetNowError, m_sheetNote;  // ... or why there is none, and what isn't in it
+    int             m_sheetNowId = -1, m_sheetNowBuild = -1;
+    const sheet::Layout* sheetNow(int id);
+    Document        docNow() const;               // the design up to the marker in the timeline
+    Vector3         sheetPosed(int id, Vector3 p, bool direction = false) const;  // from where the sheet was made to where it is now
+    bool            sheetIsFlat(int id) const;    // unfolded by a step in the timeline
+    void            startHem();
+    void            addUnfold(bool flat);         // the steps Unfold and Refold
+    void            foldAgain();                  // stop showing flat patterns: something is going to be done to the part
+    void            drawFlatBar();
+    bool            flangeArrow(const Feature& f, Vector3& tip, Vector3& out) const;
+    int             sheetEdgeAt(const EdgeRef& e) const;  // in m_sheetPickEdges, -1 = none
 
     // ---- library: home screen, data panel, projects (AppHome.cpp) ----
     enum class Page { Home, Models, Examples, Project, Trash };

@@ -70,6 +70,10 @@ struct CutFace {
 };
 
 // What one view shows: lines joined into polylines where they meet.
+struct BendMark {            // on a flat pattern: where it is bent, and "UP 90 R1.5"
+    Vector2 a{0, 0}, b{0, 0};
+    std::string note;
+};
 struct ViewGeom {
     std::vector<std::vector<Vector2>> visible, hidden;
     std::vector<Circle> circles;
@@ -82,6 +86,7 @@ struct ViewGeom {
     std::shared_ptr<const Mesh> mesh;  // what was projected
     std::map<int, Vector2> anchors;    // body -> a point on it you can see (where a balloon can point)
     std::vector<CutFace> cut;          // section views
+    std::vector<BendMark> bends;       // flat patterns
     bool    clipped = false;           // detail views: only what is inside this circle
     Vector2 clipC{0, 0};
     float   clipR = 0;
@@ -114,10 +119,19 @@ BodyShape bodyShape(int body, const std::vector<Triangle3>& tris);
 bool sameShape(const BodyShape& a, const BodyShape& b);
 
 // Everything worked out from the part: the views of a sheet and the shapes of the bodies.
+struct FlatSheet {
+    std::shared_ptr<const Mesh> mesh;  // in the world, where the plate lies
+    Axes axes;                         // looking down on it
+    struct Bend { Vector3 a, b; std::string note; };
+    std::vector<Bend> bends;
+};
 struct Model {
     std::vector<ViewGeom>  views;   // by slot
     std::vector<BodyShape> bodies;  // the bodies that are shown
+    std::map<int, FlatSheet> flats; // by sheet metal step
 };
+// Work out the flat patterns that views of `sheet` show and that aren't in `m` yet. Before refresh; clear m.flats when the part changed.
+void readFlats(Model& m, const Document& doc, const BuildResult& b, const DrawingSheet& sheet);
 void buildViews(Model& m, const BuildResult& b, const std::set<int>& hidden, bool exploded);          // slots 0..3, bodies
 void buildExtraViews(Model& m, const BuildResult& b, const std::set<int>& hidden, const DrawingSheet& sheet);  // slots 4..
 // The same for a sheet that is open: everything that sits on a view first moves along with the corners it was placed on,
