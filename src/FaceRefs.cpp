@@ -1122,6 +1122,18 @@ float Tracker::roomFor(const std::vector<EdgeRef>& edges, bool bevel, int body, 
             if (across < kNear || std::max(a, b) < kNear || std::min(a, b) > Vector3Distance(s.a, s.b) - kNear) continue;  // (not beside each other)
             room = std::min(room, across / (s.per + o.per));
         }
+        // An edge that curves around the face (a box with rounded corners): past the middle of that curve the pieces beside each
+        // other would cross.
+        for (const Side& o : sides) {
+            if (o.face != s.face || &o == &s) continue;
+            const bool ahead = Vector3Distance(s.b, o.a) < kNear;
+            if (!ahead && Vector3Distance(s.b, o.b) >= kNear) continue;
+            const Vector3 on = ahead ? o.dir : Vector3Negate(o.dir);
+            const float turn = std::acos(Clamp(Vector3DotProduct(s.dir, on), -1, 1));
+            if (turn < 1e-3f || turn > 0.6f || Vector3DotProduct(on, s.in) < 0) continue;  // (straight, a corner, or it curves away)
+            const float radius = std::min(Vector3Distance(s.a, s.b), Vector3Distance(o.a, o.b)) / (2 * std::sin(turn / 2));
+            room = std::min(room, radius / s.per);
+        }
     }
     return room;
 }

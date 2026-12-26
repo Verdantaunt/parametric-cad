@@ -137,6 +137,18 @@ void checkDrillsIntoThePart() {
         }
 }
 
+void checkTightCorners() {
+    for (const float size : {1.9f, 3.0f}) {  // around corners with a radius of 2
+        Maker m;
+        m.box(40, 30, 20);
+        std::vector<EdgeRef>& edges = m.at(m.fillet(2, [](Vector3 p) { return is(std::fabs(p.x), 20) && is(std::fabs(p.z), 15); })).edges;
+        edges.erase(std::remove_if(edges.begin(), edges.end(), [](const EdgeRef& e) { return is(e.a.y, e.b.y); }), edges.end());
+        m.fillet(size, [](Vector3 p) { return is(p.y, 20); });
+        const std::string said = m.build().errors.back();
+        report(said.empty() == (size < 2), size < 2 ? "tight-corner-fits" : "tight-corner-warns", said.empty() ? "no message" : said);
+    }
+}
+
 void checkThreadsStay() {
     Maker m;  // the wall of a threaded hole is not pushed about
     m.box(30, 30, 20);
@@ -159,6 +171,7 @@ int checkMend() {
     s_failures = 0;
     checkDrillsIntoThePart();
     checkThreadsStay();
+    checkTightCorners();
     checkRoundingsFollow();
     checkOneOfARing();
     checkEdgeComesBack();
