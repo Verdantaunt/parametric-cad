@@ -19,6 +19,8 @@ Five new tools from Fusion's CREATE and MODIFY menus, and more ways to use Fille
 
 Right-click a face for **Split this face** and **Move this face to another**.
 
+A box, cylinder, tube, sphere or torus now stands on the face or construction plane that was picked before the tool was started.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early
