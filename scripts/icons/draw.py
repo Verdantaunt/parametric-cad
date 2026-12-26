@@ -800,3 +800,22 @@ def Draft(i):
 def Thicken(i):
     i.add(poly(*(arc(16,27,12.5,180,360,26)+[(24.8,27)]+arc(16,27,8.8,360,180,26)+[(7.2,27)])),'gF')
     i.add(poly(*(arc(16,27,20,212,328,26)+arc(16,27,13.6,328,212,26))),'bF')
+@ico
+def CylinderJoint(i):
+    i.solid(rect(2.5,23.5,20,5.5),6,'g',0,dy=5); cyl(i,8.6,11.5,11,9.5,'b',2.8,1); i.curve(arc(14.1,9.5,9.6,200,335,ry=6.4),'or',1.4,4); i.arrow((27.4,5.5),(27.4,20),'or',1.5,4.2,both=True)
+@ico
+def PinSlot(i):
+    i.solid(rect(2,14,24,14),4,'g',0); i.add(unary_union([circ(8.5,21,3.4),rect(8.5,17.6,11,6.8),circ(19.5,21,3.4)]),'dk'); i.dot(11,21,3,'bF'); i.arrow((9,6.5),(24,6.5),'or',1.5,4.2,both=True)
+@ico
+def PlanarJoint(i):
+    i.solid(rect(2,22.5,22,6.5),6,'g',0); i.solid(rect(9.5,13.5,8,6.5),4,'b',1); i.arrow((2.5,8),(13,8),'or',1.5,4.2,both=True); i.arrow((19.5,10.5),(28,2.5),'or',1.5,4.2,both=True)
+@ico
+def BallJoint(i):
+    i.solid(rect(4,21.5,18,7.5),5,'g',0); i.solid(affinity.rotate(rect(15.2,1.5,3.4,12),28,origin=(15.5,15)),1,'b',0); i.dot(14.5,17,6.8,'bF'); i.dot(12.6,14.6,1.8,'hl')
+@ico
+def AsBuiltJoint(i):
+    i.solid(rect(2.5,21.5,20,7.5),6,'g',0); cyl(i,10,7.5,11,12,'b',2.6,1); i.line([(21,7.5),(24.4,11),(30,3.6)],'gr',2.4,1)
+@ico
+def RigidGroup(i):
+    i.solid(rect(2.5,17.5,10,11.5),3.6,'g',0); i.solid(rect(17,17.5,9,11.5),3.6,'b',1); i.line([(8,12.5),(8,6),(23,6),(23,12.5)],'or',2,1)
+    i.dot(8,12.5,2.1,'or'); i.dot(23,12.5,2.1,'or')

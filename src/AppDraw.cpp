@@ -669,7 +669,10 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::Move:       return "Move / Copy";
     case FeatureType::Thread:     return "Thread";
     case FeatureType::Combine:    return "Combine";
-    case FeatureType::Joint:      return f.motion == 1 ? "Turn joint" : f.motion == 2 ? "Slider" : f.motion == 3 ? "Hinge" : "Joint";
+    case FeatureType::Joint:      {
+        static const char* names[kJointKinds] = {"Joint", "Turn joint", "Slider", "Hinge", "Cylinder joint", "Pin in slot", "Planar joint", "Ball joint"};
+        return f.asBuilt && !f.motion ? "As-built joint" : names[std::clamp(f.motion, 0, kJointKinds - 1)];
+    }
     case FeatureType::Import:     return !f.linkPath.empty() || !f.parts.empty() ? "Component" : "Imported body";
     case FeatureType::Split:      return "Split body";
     case FeatureType::Scale:      return "Scale body";
@@ -964,28 +967,6 @@ Vector4 App::sectionPlane() const {
     return {n.x, n.y, n.z, m_sectionFlip ? -m_sectionOffset : m_sectionOffset};
 }
 
-// How far to move a body from where the model puts it, while motion plays. Uses the last joint
-// that places the body; the body is turned about (or slid along) the face it sits on.
-// Exploded view: each body moves away from the middle of the whole design, along the line from the
-// middle to its own centre (bodies sitting right in the middle spread out upwards instead).
-Vector3 App::explodeOffset(int body) const {
-    if (!m_explodeOn || m_explode <= 0 || m_build.bodyIds.size() < 2 || m_mode != Mode::Model) return {0, 0, 0};
-    Vector3 mid = Vector3Scale(Vector3Add(m_build.boundsMin, m_build.boundsMax), 0.5f);
-    float size = Vector3Distance(m_build.boundsMin, m_build.boundsMax);
-    const std::vector<int> unit = m_doc.together(body);  // a component stays in one piece
-    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
-        if (std::find(unit.begin(), unit.end(), m_build.bodyIds[i]) == unit.end() || i >= m_bodyCentres.size()) continue;
-        Vector3 centre{0, 0, 0};
-        int n = 0;
-        for (size_t k = i; k < m_build.bodyIds.size() && k < m_bodyCentres.size(); k++)
-            if (std::find(unit.begin(), unit.end(), m_build.bodyIds[k]) != unit.end()) { centre = Vector3Add(centre, m_bodyCentres[k]); n++; }
-        Vector3 d = Vector3Subtract(Vector3Scale(centre, 1.0f / n), mid);
-        if (Vector3Length(d) < size * 0.02f) d = {0, ((float)i - (m_build.bodyIds.size() - 1) / 2.0f) * size * 0.3f, 0};
-        return Vector3Scale(d, m_explode * 1.5f);
-    }
-    return {0, 0, 0};
-}
-
 Matrix App::motionMatrix(int body) const {
     Vector3 ex = explodeOffset(body);
     Matrix out = MatrixTranslate(ex.x, ex.y, ex.z);
@@ -1168,10 +1149,10 @@ void App::drawColorPicker() {
 void App::drawKeysPanel() {
     if (!m_keysPanel) return;
     static const char* model[][2] = {
-        {"K", "New sketch"}, {"E", "Extrude"}, {"F", "Fillet"}, {"H", "Hole"}, {"Q", "Press pull face"}, {"M", "Move/Copy"}, {"J", "Joint"},
+        {"K", "New sketch"}, {"E", "Extrude"}, {"F", "Fillet"}, {"H", "Hole"}, {"Q", "Press pull face"}, {"M", "Move/Copy"}, {"J", "Joint (Shift: as built)"},
         {"I", "Measure"}, {"A", "Colour"}, {"V", "Hide / show, or show all"}, {"L / R / C", "Sketch line, rectangle, circle"}, {"S", "Search commands at the mouse"}, {"F6", "Fit to screen"}, {"0 - 3", "Home, front, top, right view"},
         {"Shift+V", "Revolve"}, {"Shift+A", "Pattern"}, {"Shift+I", "Mirror"},
-        {"Click", "Pick a face, edge or area"}, {"Double-click", "All of the part"}, {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, Alt: no snap)"}, {"Ctrl+D", "Duplicate the selected"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
+        {"Click", "Pick a face, edge or area"}, {"Double-click", "All of the part"}, {"Del", "Delete the selected"}, {"F2", "Rename the selected"}, {"Ctrl+C / Ctrl+V", "Copy / paste bodies"}, {"Drag a part", "Move it (Shift: up, or one joint)"}, {"Ctrl+D", "Duplicate the selected"}, {"Enter", "Edit selected feature / OK"}, {"Esc", "Cancel"}};
     static const char* general[][2] = {
         {"Ctrl+Z / Ctrl+Y", "Undo / redo"}, {"Ctrl+S", "Save (Shift: save a copy)"}, {"Ctrl+O / Ctrl+N", "Open / new, in a tab"}, {"Ctrl+Tab", "Next tab (Shift: back)"}, {"Ctrl+W", "Close the tab"}, {"Ctrl+P", "Data panel (saved models)"},
         {"Ctrl+I", "Import a file"}, {"Ctrl+E", "Export STL"}, {"Right drag", "Orbit"}, {"Middle drag", "Pan"}, {"Wheel", "Zoom (double-click: fit)"}, {"F1", "This list"},
@@ -1559,152 +1540,6 @@ void App::drawThinPanel() {
     if (closeButton({x + w - 27, y + 9, 20, 20})) m_thin = false;
 }
 
-// Motion study: one slider per moving joint, Play (back and forth), Gravity (let go) and Contact.
-void App::drawMotionStudyPanel() {
-    if (!m_studyOpen) return;
-    std::vector<const Feature*> joints = movingJoints(m_doc, m_build);
-    float w = 430, rowH = 30;
-    float h = 112 + rowH * std::max<size_t>(1, joints.size());
-    if (joints.empty()) {
-        // Nothing moves yet: say how to get there, with buttons for each step
-        h = 236;
-        Rectangle cube = cubeRect();
-        float x = floatRight() - w, y = cube.y + cube.height + 10;
-        Rectangle r = {x, y, w, h};
-        DrawRectangleRec(r, col::overlay);
-        DrawRectangleLinesEx(r, 1.0f, col::border);
-        if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
-        titleBar({x + 1, y + 1, w - 2, 24}, "MOTION STUDY");
-        if (closeButton({x + w - 24, y + 3, 20, 20})) { openMotionStudy(false); return; }
-        bool two = m_build.bodyIds.size() > 1;
-        const char* lines[] = {
-            "Nothing moves yet. A simulation needs a moving joint:",
-            two ? "1. You have two or more bodies: good." : "1. Make two bodies (Extrude, Operation: New body).",
-            "2. Add a Hinge, Turn or Slider joint between them",
-            "    (buttons below, or the JOINTS group on the toolbar).",
-            "3. Come back here: drag the sliders, Play or Gravity.",
-        };
-        float ty = y + 38;
-        for (int k = 0; k < 5; k++) { uiDrawText(lines[k], (int)x + 10, (int)ty, 15, k == 1 && two ? kSubtle : kText); ty += 21; }
-        ty += 8;
-        if (button({x + 10, ty, 96, 26}, "Hinge", false, two)) { openMotionStudy(false); startJoint(3); return; }
-        if (button({x + 112, ty, 96, 26}, "Turn", false, two)) { openMotionStudy(false); startJoint(1); return; }
-        if (button({x + 214, ty, 96, 26}, "Slider", false, two)) { openMotionStudy(false); startJoint(2); return; }
-        ty += 34;
-        uiDrawText("Or open a ready-made mechanism:", (int)x + 10, (int)ty + 5, 15, kSubtle);
-        if (button({x + 236, ty, 184, 26}, "Robot arm example")) { openExample(33); openMotionStudy(true); return; }
-        return;
-    }
-    Rectangle cube = cubeRect();
-    float x = floatRight() - w, y = cube.y + cube.height + 10;
-    Rectangle r = {x, y, w, h};
-    DrawRectangleRec(r, col::overlay);
-    DrawRectangleLinesEx(r, 1.0f, col::border);
-    Vector2 mp = GetMousePosition();
-    if (CheckCollisionPointRec(mp, r)) m_mouseUsed = true;
-    titleBar({x + 1, y + 1, w - 2, 24}, "MOTION STUDY");
-    if (closeButton({x + w - 24, y + 3, 20, 20})) { openMotionStudy(false); return; }
-    // buttons
-    float bx = x + 8, by = y + 36;
-    if (button({bx, by, 70, 24}, m_motionPlaying ? "Pause" : "Play", m_motionPlaying, !joints.empty())) {
-        m_motionPlaying = !m_motionPlaying;
-        m_motionOnly = -1;
-        m_gravityOn = false;
-        if (m_motionPlaying) {
-            // carry on from where the first joint stands now, so Play doesn't jump
-            m_studyTime = 0;
-            if (!joints.empty()) {
-                const Feature* j = joints.front();
-                float span = j->motionMax - j->motionMin;
-                float s = std::fabs(span) > 1e-6f ? std::clamp((jointValue(m_doc, *j, m_jointValues) - j->motionMin) / span, 0.0f, 1.0f) : 0;
-                m_studyTime = std::acos(1 - 2 * s) * 4.0 / (2 * PI);
-            }
-        }
-    }
-    if (button({bx + 76, by, 76, 24}, "Gravity", m_gravityOn, !joints.empty())) {
-        m_gravityOn = !m_gravityOn;
-        m_motionPlaying = false;
-        m_jointSpeeds.clear();
-        m_gravityModel.clear();
-        m_studyNote = m_gravityOn ? "Let go: parts fall, swing and settle (drag a slider to lift one again)" : "";
-    }
-    if (button({bx + 158, by, 60, 24}, "Reset", false, !joints.empty())) {
-        m_motionPlaying = m_gravityOn = false;
-        m_jointValues.clear();
-        m_jointSpeeds.clear();
-        m_studyNote.clear();
-    }
-    if (button({bx + 224, by, 76, 24}, "Contact", m_studyContact, true)) {
-        m_studyContact = !m_studyContact;
-        m_gravityModel.clear();
-    }
-    if (CheckCollisionPointRec(mp, {bx + 224, by, 76, 24}))
-        setTip(9103, {bx + 224, by, 76, 24}, "Contact", "On: moving parts stop where they\ntouch another body (worked out\nonce, from the bodies' shapes).");
-    static const float speeds[] = {0.25f, 0.5f, 1, 2};
-    int sp = 2;
-    for (int k = 0; k < 4; k++)
-        if (std::fabs(m_studySpeed - speeds[k]) < 1e-3f) sp = k;
-    if (button({bx + 306, by, 22, 24}, "-", false, sp > 0)) m_studySpeed = speeds[std::max(0, sp - 1)];
-    std::string spText = sp == 0 ? "1/4x" : sp == 1 ? "1/2x" : sp == 2 ? "1x" : "2x";
-    textCentered(spText, {bx + 328, by, 40, 24}, 14, kText);
-    if (button({bx + 368, by, 22, 24}, "+", false, sp < 3)) m_studySpeed = speeds[std::min(3, sp + 1)];
-    // one row per joint
-    float ry = by + 34;
-    if (joints.empty()) uiDrawText("No moving joints: set Motion on a joint (Turn, Slide, Hinge).", (int)x + 10, (int)ry + 6, 15, kSubtle);
-    if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_studyDrag = -1;
-    for (const Feature* j : joints) {
-        std::string unit = j->motion == 2 ? " mm" : "\xC2\xB0";
-        std::string name = j->name + " (" + m_doc.bodyName(std::max(1, j->body)) + ")";
-        while (name.size() > 4 && uiMeasure(name.c_str(), 15) > 130) name = name.substr(0, name.size() - 4) + "..";
-        uiDrawText(name.c_str(), (int)x + 10, (int)ry + 6, 15, kText);
-        float v = jointValue(m_doc, *j, m_jointValues);
-        float lo = std::min(j->motionMin, j->motionMax), hi = std::max(j->motionMin, j->motionMax);
-        Rectangle bar = {x + 148, ry + 12, 190, 4};
-        float t = hi - lo > 1e-6f ? std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f) : 0;
-        bool linked = j->linkJoint >= 0;
-        ui::slider(bar, t, m_studyDrag == j->id, !linked);
-        if (m_studyContact && j->linkJoint < 0)
-            if (auto it = m_studyLimits.find(j->id); m_limitsValid && it != m_studyLimits.end() && hi - lo > 1e-6f) {
-                // the part of the range it can't reach (it would hit something) in red
-                float a = (it->second.first - lo) / (hi - lo), b = (it->second.second - lo) / (hi - lo);
-                const Color red = kError;
-                if (a > 0.002f) DrawRectangle((int)bar.x, (int)bar.y, (int)(bar.width * a), (int)bar.height, red);
-                if (b < 0.998f) DrawRectangle((int)(bar.x + bar.width * b), (int)bar.y, (int)(bar.width * (1 - b)) + 1, (int)bar.height, red);
-            }
-        if (!linked && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, {bar.x - 6, ry + 2, bar.width + 12, 24})) {
-            m_studyDrag = j->id;
-            m_motionPlaying = false;
-        }
-        if (m_studyDrag == j->id) {
-            float want = lo + (hi - lo) * std::clamp((mp.x - bar.x) / bar.width, 0.0f, 1.0f);
-            float got = clampJoint(*j, want);
-            m_jointValues[j->id] = got;
-            m_jointSpeeds[j->id] = 0;
-            m_studyNote = std::fabs(got - want) > 1e-3f ? j->name + " stops: it touches another body" : "";
-        }
-        std::string val = linked ? "linked" : fmt(std::round(v * 10) / 10) + unit;
-        uiDrawText(val.c_str(), (int)(bar.x + bar.width + 12), (int)ry + 6, 15, linked ? kSubtle : kText);
-        ry += rowH;
-    }
-    std::string note = m_studyNote.empty() ? std::string("Drag a slider to move a joint. Gravity lets hinged parts fall.") : m_studyNote;
-    uiDrawText(note.c_str(), (int)x + 10, (int)(y + h - 26), 14, m_studyNote.find("touches") != std::string::npos ? col::tooltipWarn : kSubtle);
-}
-
-void App::drawExplodePanel() {
-    if (!m_explodeOn) return;
-    const auto [x, y, w, h] = viewBar(m_build.bodyIds.size() < 2 ? 480 : 380, "Exploded view");
-    Rectangle bar = {x + 118, y + 17, 220, 4};
-    ui::slider(bar, m_explode, m_explodeDrag);
-    Vector2 mp = GetMousePosition();
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, {bar.x - 6, y + 7, bar.width + 12, 24})) m_explodeDrag = true;
-    if (m_explodeDrag) {
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_explode = std::clamp((mp.x - bar.x) / bar.width, 0.0f, 1.0f);
-        else m_explodeDrag = false;
-    }
-    if (m_build.bodyIds.size() < 2) uiDrawText("needs 2+ bodies", (int)(bar.x + bar.width + 10), (int)y + 12, 13, kSubtle);
-    if (closeButton({x + w - 27, y + 9, 20, 20})) m_explodeOn = false;
-}
-
 void App::drawInterferencePanel() {
     if (!m_interference) return;
     std::vector<std::pair<std::string, Color>> lines;
@@ -1722,7 +1557,7 @@ void App::drawInterferencePanel() {
         for (const Overlap& o : m_overlaps)
             if ((o.bodyA == j->body && o.bodyB == h.otherBody) || (o.bodyB == j->body && o.bodyA == h.otherBody)) already = true;
         if (already) continue;
-        lines.push_back({j->name + " hits " + m_doc.bodyName(h.otherBody) + " at " + fmt(h.value) + (j->motion == 1 ? "\xC2\xB0" : " mm"), kError});
+        lines.push_back({j->name + " hits " + m_doc.bodyName(h.otherBody) + " at " + fmt(h.value) + (dofTurns(*j, h.way) ? "\xC2\xB0" : " mm"), kError});
     }
     if (anyMotion && m_motionHits.empty() && m_build.bodyIds.size() > 1) lines.push_back({"Moving joints run free, all the way.", kText});
     for (const Gap& g : m_gaps)
@@ -2229,7 +2064,7 @@ void App::drawToolbar() {
             }
         }
     }
-    if (m_menuPick >= 5000 && m_menuPick < 5100) {  // right-click menu
+    if ((m_menuPick >= 5000 && m_menuPick < 5100) || (m_menuPick >= 9410 && m_menuPick < 9430)) {  // right-click menu
         int id = m_menuPick;
         m_menuPick = -1;
         runContextPick(id);
@@ -2465,6 +2300,12 @@ void App::drawToolbar() {
         } else {
             if (tool(121, Icon::TurnJoint, "Turn", tips[2], em == 1, two)) startJoint(1);
             if (tool(122, Icon::SliderJoint, "Slider", tips[3], em == 2, two)) startJoint(2);
+            if (tool(9404, Icon::AsBuiltJoint, "As-built", "As-built joint  (Shift+J)\nFor parts that are modelled in place: nothing is moved,\nyou only say how one part moves on the other.", ej && ej->asBuilt, two)) startJoint(1, true);
+            if (tool(9405, Icon::RigidGroup, "Rigid group", "Rigid group\nThe selected parts keep their places to each other,\nwithout a joint between each pair. Move one and\nall of them move.", false, needGroup())) makeRigidGroup();
+            if (listTool(9400, Icon::CylinderJoint, "Cylinder (turns and slides)", em == 4, two)) startJoint(4);
+            if (listTool(9401, Icon::PinSlot, "Pin in slot", em == 5, two)) startJoint(5);
+            if (listTool(9402, Icon::PlanarJoint, "Planar (slides on a face)", em == 6, two)) startJoint(6);
+            if (listTool(9403, Icon::BallJoint, "Ball in a socket", em == 7, two)) startJoint(7);
         }
     };
 
@@ -2798,7 +2639,7 @@ void App::drawToolbar() {
         groupEnd(g, "COMPONENTS");
         g = groupStart();
         jointTools(false);
-        groupEnd(g, "JOINTS");
+        groupEnd(g, "JOINTS", {{60, 9404, 9405}, {120, 121, 122}, {9400, 9401, 9402, 9403}});
         g = groupStart();
         if (tool(96, Icon::PrintedHinge, "Hinge part", "Print-in-place hinge\nTwo leaves on a pin that print as one piece\nand turn straight off the printer.", false)) addPrimitive(7);
         if (tool(100, Icon::Hook, "Snap hook", "Snap-fit hook\nA springy hook that clicks into a slot.", false)) addPrimitive(9);
@@ -2832,9 +2673,7 @@ void App::drawToolbar() {
         if (tool(103, Icon::Motion, "Motion study", "Motion study\nOne slider per moving joint: drag it to move the part.\nPlay swings every joint back and forth, Gravity lets\nthem fall. Parts stop where they touch another body.", m_studyOpen)) openMotionStudy(!m_studyOpen);
         if (tool(124, Icon::Play, m_motionPlaying ? "Pause" : "Play", "Play  (Space in the motion study)\nEvery moving joint swings from its From to its To\nvalue and back.", m_motionPlaying && m_studyOpen, moving)) {
             if (!m_studyOpen) openMotionStudy(true);
-            m_motionPlaying = !m_motionPlaying;
-            m_gravityOn = false;
-            m_motionOnly = -1;
+            playMotion(!m_motionPlaying);
         }
         if (tool(125, Icon::Gravity, "Gravity", "Gravity\nLet go of the parts: hinged lids fall shut,\npendulums swing and settle, arms drop.", m_gravityOn && m_studyOpen, moving)) {
             if (!m_studyOpen) openMotionStudy(true);
@@ -2844,10 +2683,7 @@ void App::drawToolbar() {
             m_gravityModel.clear();
         }
         if (tool(126, Icon::Undo, "Reset", "Reset\nEvery joint back where the model puts it.", false, Avail(m_studyOpen, "Nothing to reset: the motion study is closed."))) {
-            m_motionPlaying = m_gravityOn = false;
-            m_jointValues.clear();
-            m_jointSpeeds.clear();
-            m_studyNote.clear();
+            resetMotion();
         }
         groupEnd(g, "MOTION", {{103}, {124, 125, 126}});
         g = groupStart();
@@ -3312,13 +3148,10 @@ void App::drawTimeline() {
         text("(none: ASSEMBLE tab)", rowX(2) + arrowW + 3, y + 4, 13, col::faint);
         y += rowH;
     }
-    static const char* kindName[4] = {"rigid", "turn", "slider", "hinge"};
-    static const Icon kindIcon[4] = {Icon::Joint, Icon::Revolve, Icon::Move, Icon::Hinge};
     for (Feature* jf : joints) {
         Feature& f = *jf;
-        int k = std::clamp(f.motion, 0, 3);
-        std::string label = f.name + "  (" + kindName[k] + ")";
-        bool hover = row(2, kindIcon[k], label, f.id == m_selectedFeature || f.id == m_featureId, f.suppressed ? col::subtle : col::text, f.suppressed ? 0 : 1);
+        std::string label = f.name + "  (" + jointKind(f.motion) + (f.closes ? ", closes a loop)" : ")");
+        bool hover = row(2, jointIcon(f.motion), label, f.id == m_selectedFeature || f.id == m_featureId, f.suppressed ? col::subtle : col::text, f.suppressed ? 0 : 1);
         Rectangle eye = eyeRect;
         bool eh = CheckCollisionPointRec(m, eye);
         static std::string s_tip;
@@ -3337,6 +3170,37 @@ void App::drawTimeline() {
         }
         if (featureClick(f, hover, eh)) return;
     }
+    for (size_t k = 0; jointsOpen && k < m_doc.groups.size(); k++) {  // rigid groups, among the joints
+        const RigidGroup g = m_doc.groups[k];
+        std::string who;
+        std::vector<int> held;
+        for (int b : g.bodies) {
+            held.push_back(b);
+            const std::string n = partName(b);
+            if (("\n" + who + "\n").find("\n" + n + "\n") == std::string::npos) who += (who.empty() ? "" : "\n") + n;
+        }
+        const bool hover = row(2, Icon::RigidGroup, g.name, false, g.off ? col::subtle : col::text, g.off ? 0 : 1);
+        const bool eh = CheckCollisionPointRec(m, eyeRect);
+        if (eh) setTip(9495, eyeRect, g.off ? "Switch the group on" : "Switch the group off", nullptr);
+        else if (hover) { setTip(9496, {L + 4, y - rowH, BW - 8, rowH}, "Held together", who.c_str()); m_browserGroup.insert(held.begin(), held.end()); }
+        if (m_mouseUsed || (!hover && !eh)) continue;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+            m_mouseUsed = true;
+            if (m_mode != Mode::Model) enterModel();
+            m_ctxNext = g.id;
+            openContextMenu();
+        } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            m_mouseUsed = true;
+            m_ctxGroup = g.id;
+            if (eh) { groupPick(9410); m_ctxGroup = -1; return; }
+            m_ctxGroup = -1;
+            if (m_mode != Mode::Model) enterModel();
+            dropPicks();
+            m_selBodies.clear();
+            for (int b : held) if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) != m_build.bodyIds.end()) m_selBodies.insert(b);
+            m_selectedFeature = -1;
+        }
+    }
     if (header(1, "Motion", Icon::Motion)) {
         std::vector<const Feature*> moving = movingJoints(m_doc, m_build);
         std::string label = m_studyOpen ? "Motion study (open)" : "Motion study";
@@ -3347,10 +3211,10 @@ void App::drawTimeline() {
             openMotionStudy(!m_studyOpen);
         }
         for (const Feature* j : moving) {
-            std::string unit = j->motion == 2 ? " mm" : "\xC2\xB0";
-            float v = jointValue(m_doc, *j, m_jointValues);
-            std::string l2 = j->name + "  " + fmt(std::round(v)) + unit + (j->linkJoint >= 0 ? "  (linked)" : "");
-            bool h2 = row(3, kindIcon[std::clamp(j->motion, 0, 3)], l2, false, col::subtle);
+            std::string l2 = j->name;
+            for (int way = 0; way < dofCount(*j); way++) l2 += "  " + fmt(std::round(jointValue(m_doc, *j, m_jointValues, way))) + (dofTurns(*j, way) ? "\xC2\xB0" : " mm");
+            if (j->linkJoint >= 0) l2 += "  (linked)";
+            bool h2 = row(3, jointIcon(j->motion), l2, false, col::subtle);
             if (h2) setTip(6700 + j->id, {L + 4, y - rowH, BW - 8, rowH}, j->name.c_str(), "Where it stands now. Drag its slider in the motion study.");
             if (h2 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed) {
                 m_mouseUsed = true;
@@ -4219,91 +4083,7 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (f->type == FeatureType::Joint) {
-            bool hingeSet = Vector3Distance(f->hingeA, f->hingeB) > 1e-4f;
-            std::string step = f->edges.empty() ? "1. Click a flat face of the part to move, or its hole or shaft. Near a dot it holds on to that spot."
-                             : f->edges.size() == 1 ? "2. Point at the face it should sit on: the part shows where it goes. Click to put it there."
-                             : f->motion == 3 && !hingeSet ? "3. Click an edge of " + partName(f->sourceId) + " for the hinge line (it swings about it)."
-                             : f->motion == 3 ? partName(f->body) + " swings on an edge of " + partName(f->sourceId) + ". Click another edge to move the hinge."
-                                              : partName(f->body) + " sits on " + partName(f->sourceId) + ".";
-            panelText(step.c_str(), f->edges.size() < 2 || (f->motion == 3 && !hingeSet) ? kText : kSubtle);
-            if (f->edges.size() >= 2 && panelButton("Pick the faces again")) { repickJoint(*f); return; }
-            int built = f->asBuilt ? 1 : 0;
-            if (panelToggle("Placing", "Snap faces", "As built", built)) {
-                f->asBuilt = built == 1;
-                if (f->asBuilt) { f->distance = 0; f->angle = 0; f->exprs.erase("distance"); f->exprs.erase("angle"); }
-                m_dirty = true;
-                rebuild();
-            }
-            if (!f->asBuilt) {
-                panelNumber(1, "Gap (mm)", f->distance);
-                panelNumber(2, "Turn (deg)", f->angle);
-                if (panelButton("Turn 90\xC2\xB0")) { f->angle = std::fmod(f->angle + 90, 360.0f); f->exprs.erase("angle"); m_dirty = true; rebuild(); }
-                if (f->edges.size() >= 2) {
-                    int flip = f->jointFlip ? 1 : 0;
-                    if (panelToggle("Faces", "Touching", "Flipped", flip)) { f->jointFlip = flip == 1; m_dirty = true; rebuild(); }
-                    panelNumber(2100, "Offset X (mm)", f->offX);
-                    panelNumber(2101, "Offset Y (mm)", f->offY);
-                }
-            }
-            int motion = f->motion;
-            if (panelChoice("Motion", {"Fixed", "Turn", "Slide", "Hinge"}, motion)) {
-                f->motion = motion;
-                if (motion == 1) { f->motionMin = f->angle; f->motionMax = f->angle + 90; }
-                if (motion == 2) { f->motionMin = f->distance; f->motionMax = f->distance + 20; }
-                if (motion == 3) { f->motionMin = f->hingeAngle; f->motionMax = f->hingeAngle + 110; }
-                if (!motion) f->linkJoint = -1;
-                m_dirty = true;
-                rebuild();
-            }
-            if (f->motion) {
-                const char* unit = f->motion == 2 ? " (mm)" : " (deg)";
-                if (f->motion == 3) panelNumber(5, "Open (deg)", f->hingeAngle);
-                panelNumber(3, (std::string("From") + unit).c_str(), f->motionMin);
-                panelNumber(4, (std::string("To") + unit).c_str(), f->motionMax);
-                // Motion link: this joint follows another one (gears, linked doors)
-                std::vector<const Feature*> others;
-                for (const Feature& o : m_doc.features)
-                    if (o.type == FeatureType::Joint && o.motion && o.id != f->id && o.linkJoint != f->id) others.push_back(&o);
-                if (!others.empty()) {
-                    std::vector<std::string> names = {"Nothing"};
-                    for (const Feature* o : others) names.push_back(o->name);
-                    if (names.size() > 4) names.resize(4);  // room for three joints on one row
-                    std::vector<const char*> opts;
-                    for (const std::string& n : names) opts.push_back(n.c_str());
-                    int pick = 0;
-                    for (size_t k = 0; k + 1 < names.size(); k++)
-                        if (others[k]->id == f->linkJoint) pick = (int)k + 1;
-                    if (panelChoice("Driven by", opts, pick)) {
-                        f->linkJoint = pick ? others[pick - 1]->id : -1;
-                        m_dirty = true;
-                    }
-                    if (f->linkJoint >= 0) {
-                        panelNumber(6, "Ratio", f->linkRatio);
-                        panelText("Moves Ratio times as far as the joint driving it (-1 = the other way, 0.5 = half as far).", kSubtle);
-                    }
-                }
-                bool playing = m_motionPlaying && m_motionOnly == f->id;
-                if (panelButton(playing ? "Stop" : "Play")) {
-                    m_motionPlaying = !playing;
-                    m_motionOnly = f->id;
-                    m_studyTime = 0;
-                    m_jointValues.clear();
-                }
-                panelText(f->motion == 1 ? "Turns the body about the face it sits on, like a knob or a lid on a turntable."
-                          : f->motion == 2 ? "Slides the body along the face normal, like a drawer or a piston."
-                                           : "Swings the body about an edge, like a box lid or a door. Open = how far it stands open in the model.", kSubtle);
-            }
-            static const char* holds[4] = {"the middle of the face", "a round edge", "a corner", "the middle of an edge"};
-            std::string where;
-            if (f->edges.size() >= 2) where = std::string("It holds on to ") + holds[std::clamp(f->snaps[0].kind, 0, 3)] + ", and sits on " + holds[std::clamp(f->snaps[1].kind, 0, 3)] + ". Gap lifts it off, offset shifts it along the face.";
-            panelText(f->asBuilt ? "As built: the body stays where you modelled it. The joint only says how it moves."
-                                 : where.c_str(), kSubtle);
-            int idx = m_doc.indexOf(f->id);
-            if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && f->edges.size() >= 2)
-                panelText(m_build.errors[idx].c_str(), problemColor(idx));
-            m_panelY += 8;
-            if (panelButton("OK", cantFinish())) { finishFeature(true); return; }
-            if (panelButton("Cancel")) { finishFeature(false); return; }
+            if (drawJointDialog(f)) return;
             break;
         }
         if (f->type == FeatureType::Import && !f->linkPath.empty()) {  // linked component
@@ -5225,9 +5005,7 @@ void App::drawPropertiesBody(float x) {
                             (f->scale != 1 ? ", scale " + fmt(f->scale) : std::string());
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Joint) {
-            std::string t = partName(f->body) + " onto " + partName(f->sourceId) + ", gap " + fmt(f->distance) + " mm, turn " + fmt(f->angle) + "\xC2\xB0" +
-                            (f->motion == 1 ? ", turns " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + "\xC2\xB0"
-                             : f->motion == 2 ? ", slides " + fmt(f->motionMin) + " to " + fmt(f->motionMax) + " mm" : std::string());
+            std::string t = jointSummary(*f);
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Remove) {
             panelText(("Takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.").c_str(), kSubtle);
@@ -5463,6 +5241,7 @@ Image App::renderView(int W, int H) {
     BeginMode3D(m_orbit.camera());
     if (m_showGrid) drawGrid(topPlane(), 200, false);
     drawPart();
+    drawExplodeTrails();
     EndMode3D();
     EndTextureMode();
     Image img = LoadImageFromTexture(rt.texture);
@@ -5543,6 +5322,10 @@ void App::draw() {
         if (renderTurntable(path)) message("Saved spinning picture " + path);
         else message("Could not write " + path);
     }
+    if (!m_motionFilm.empty() && m_frame >= 3) {
+        const std::string path = std::exchange(m_motionFilm, "");
+        message(renderMotion(path) ? "Saved the film " + path : "Could not write " + path);
+    }
     if (!m_stressReportPending.empty()) exportStressReport();
     if (!m_picturePending.empty() && m_frame >= 3) {
         std::string path = m_picturePending;
@@ -5594,6 +5377,7 @@ void App::draw() {
     else if (m_showGrid) drawGrid(topPlane(), 200, false);
 
     drawPart();
+    drawExplodeTrails();
     drawTool3D();
     drawFeatureFaces();
     drawPicks();

@@ -165,6 +165,7 @@ void App::drawBoxSelect() const {
 // Right-click menu: what you can do with what is selected (or with the view, when nothing is)
 // ---------------------------------------------------------------------------
 void App::openContextMenu() {
+    m_ctxGroup = std::exchange(m_ctxNext, -1);
     m_menuItems.clear();
     auto item = [&](int id, Icon ic, const std::string& label, const std::string& key = "", const Avail& on = {}, bool active = false) {
         m_menuItems.push_back({id, ic, label, key, on.ok, active, on.why});
@@ -241,6 +242,11 @@ void App::openContextMenu() {
         item(5002, Icon::Eye, "Show only this");
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
         item(5013, Icon::Select, "Clear selection", "Esc");
+    } else if (const RigidGroup* g = m_doc.group(m_ctxGroup); g && m_mode == Mode::Model) {
+        item(-5, Icon::RigidGroup, g->name, "", Avail(false, ""));
+        item(9410, g->off ? Icon::Eye : Icon::EyeOff, g->off ? "Switch on" : "Switch off");
+        item(9411, Icon::Rename, "Rename...");
+        item(9412, Icon::Bin, "Delete the group");
     } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
         int n = (int)m_selBodies.size();
         const Component* comp = m_doc.component(selectedComponent());
@@ -276,9 +282,10 @@ void App::openContextMenu() {
         item(5006, Icon::Paint, "Colour...", "A");
         if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
         if (!comp) item(5057, Icon::MakeComponent, "Make a component");
+        if (needGroup().ok) item(9413, Icon::RigidGroup, "Hold these together (rigid group)");
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
-        item(5009, Icon::Revolve, "Turn joint", "", two);
-        item(5010, Icon::Move, "Slider joint", "", two);
+        item(5009, Icon::TurnJoint, "Turn joint", "", two);
+        item(5010, Icon::SliderJoint, "Slider joint", "", two);
         if (comp) {
             item(5054, Icon::Body, comp->inserted ? "Unlink and make loose bodies" : "Make loose bodies");
         }
@@ -347,6 +354,8 @@ void App::openContextMenu() {
 }
 
 void App::runContextPick(int id) {
+    if (id == 9413) { makeRigidGroup(); return; }
+    if (id >= 9410) { groupPick(id); return; }
     switch (id) {
     // sketch
     case 5040:
@@ -488,10 +497,8 @@ void App::runContextPick(int id) {
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {
         bool playing = m_motionPlaying && m_motionOnly == m_selectedFeature;
-        m_motionPlaying = !playing;
-        m_motionOnly = m_selectedFeature;
-        m_studyTime = 0;
         m_jointValues.clear();
+        playMotion(!playing, m_selectedFeature);
         break;
     }
     case 5025: case 5034: openMotionStudy(true); break;

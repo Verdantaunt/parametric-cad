@@ -281,5 +281,6 @@ void deleteComponent(Document& doc, int id) {
         if (b == 1) doc.color = {0, 0, 0, 0};
     }
     doc.okTouch.erase(std::remove_if(doc.okTouch.begin(), doc.okTouch.end(), [&](const std::pair<int, int>& p) { return all.count(p.first) || all.count(p.second); }), doc.okTouch.end());
+    for (RigidGroup& g : doc.groups) g.bodies.erase(std::remove_if(g.bodies.begin(), g.bodies.end(), [&](int b) { return all.count(b) > 0; }), g.bodies.end());
     doc.components.erase(std::remove_if(doc.components.begin(), doc.components.end(), [&](const Component& k) { return k.id == id; }), doc.components.end());
 }

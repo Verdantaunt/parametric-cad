@@ -167,6 +167,7 @@ App::App(int argc, char** argv) {
         if (!std::strncmp(argv[i], "--demo", 6)) demoNo = argv[i][6] ? std::atoi(argv[i] + 6) : 1;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) m_screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--picture") && i + 1 < argc) m_picturePending = argv[++i];  // tests: save a picture
+        else if (!std::strcmp(argv[i], "--motion-gif") && i + 1 < argc) m_motionFilm = argv[++i];  // tests: a film of the joints
         else if (!std::strcmp(argv[i], "--gif") && i + 1 < argc) m_turntablePending = argv[++i];  // tests: save a spinning GIF
         else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) themeArg = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--size") && i + 2 < argc) { sizeW = std::atoi(argv[++i]); sizeH = std::atoi(argv[++i]); }  // screenshots: window size
@@ -556,74 +557,6 @@ void App::runInterference() {
     m_gaps = findGaps(m_build);
     m_motionHits = findMotionHits(m_doc, m_build);
     m_interference = true;
-}
-
-// ---------------------------------------------------------------------------
-// Motion study
-// ---------------------------------------------------------------------------
-void App::openMotionStudy(bool open) {
-    if (open) needWholePart();
-    m_studyOpen = open;
-    m_gravityOn = false;
-    m_motionPlaying = false;
-    m_motionOnly = -1;
-    m_studyDrag = -1;
-    m_jointValues.clear();
-    m_jointSpeeds.clear();
-    m_studyNote.clear();
-    if (!open) return;
-    m_designTab = 2;  // the SIMULATE tab has the Play / Gravity buttons
-}
-
-void App::ensureMotionLimits() {
-    if (m_limitsValid) return;
-    m_studyLimits.clear();
-    for (const Feature* j : movingJoints(m_doc, m_build)) {
-        if (j->linkJoint >= 0) continue;
-        float lo, hi;
-        if (freeRange(m_doc, m_build, *j, lo, hi)) m_studyLimits[j->id] = {lo, hi};
-    }
-    m_limitsValid = true;
-}
-
-float App::clampJoint(const Feature& j, float v) {
-    float lo = std::min(j.motionMin, j.motionMax), hi = std::max(j.motionMin, j.motionMax);
-    if (m_studyContact) {
-        ensureMotionLimits();
-        if (auto it = m_studyLimits.find(j.id); it != m_studyLimits.end()) { lo = it->second.first; hi = it->second.second; }
-    }
-    return std::clamp(v, lo, hi);
-}
-
-void App::updateMotion(float dt) {
-    if (m_scriptJoint >= 0) {  // testing: --joint ID VALUE puts one joint there and opens the study
-        m_studyOpen = true;
-        m_jointValues[m_scriptJoint] = m_scriptJointValue;
-        m_scriptJoint = -1;
-    }
-    if (!m_motionPlaying && !m_studyOpen) return;
-    dt = std::min(dt, 0.05f) * m_studySpeed;  // a slow frame doesn't make parts jump
-    std::vector<const Feature*> joints = movingJoints(m_doc, m_build);
-    if (m_gravityOn) {
-        if (m_gravityModel.empty()) {
-            std::map<int, std::pair<float, float>> limits;
-            if (m_studyContact) { ensureMotionLimits(); limits = m_studyLimits; }
-            m_gravityModel = prepareGravity(m_doc, m_build, limits);
-        }
-        gravityStep(m_doc, m_build, m_gravityModel, m_jointValues, m_jointSpeeds, dt);
-    } else if (m_motionPlaying) {
-        // back and forth from From to To every 4 seconds; with contact on, parts stop where they touch
-        m_studyTime += dt;
-        float s = 0.5f - 0.5f * (float)std::cos(m_studyTime * 2 * PI / 4.0);
-        m_studyNote.clear();
-        for (const Feature* j : joints) {
-            if (j->linkJoint >= 0 || (m_motionOnly >= 0 && j->id != m_motionOnly)) continue;
-            float want = j->motionMin + (j->motionMax - j->motionMin) * s;
-            float v = m_studyOpen ? clampJoint(*j, want) : want;
-            if (std::fabs(v - want) > 1e-3f) m_studyNote = j->name + " stops: it touches another body";
-            m_jointValues[j->id] = v;
-        }
-    }
 }
 
 void App::message(const std::string& text) {
@@ -1198,6 +1131,10 @@ void App::rebuild() {
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
     syncComponents(m_doc);
+    if (editingJoint()) {  // in a loop, what is typed in the dialog stays
+        m_doc.loopHold.clear();
+        for (int way = 0; way < dofCount(*m_doc.find(m_featureId)); way++) m_doc.loopHold.push_back(dofKey(m_featureId, way));
+    }
     BuildResult next;
     m_builtUpTo = buildLimit();
     if (m_builtUpTo >= 0) {  // rolled back: build as if the later features weren't there yet
@@ -1219,6 +1156,7 @@ void App::rebuild() {
     }
     m_limitsValid = false;  // the motion study works out where parts touch again
     m_gravityModel.clear();
+    m_doc.loopHold.clear();
     rememberPicks(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
     for (auto it = m_lostSeen.begin(); it != m_lostSeen.end();) {  // (features that aren't built now keep their place on the list)
         int at = m_doc.indexOf(*it);
@@ -2254,38 +2192,6 @@ bool App::editingLayFlat() const {
 bool App::editingJoint() const {
     const Feature* f = m_doc.find(m_featureId);
     return m_mode == Mode::EditFeature && f && f->type == FeatureType::Joint;
-}
-
-void App::startJoint(int motion) {
-    if (m_mode == Mode::EditFeature) finishFeature(true);
-    if (m_build.bodyIds.size() < 2) { message("A joint needs two bodies. Extrude with Operation set to New body first"); return; }
-    enterModel();
-    beginChange();
-    Feature f;
-    f.id       = m_doc.nextId++;
-    f.type     = FeatureType::Joint;
-    f.name     = m_doc.newName(f.type);
-    f.distance = 0;
-    f.angle    = 0;
-    f.motion   = motion;
-    // a name that says what kind of joint it is: Hinge1, Turn2...
-    static const char* kinds[4] = {"Joint", "Turn", "Slider", "Hinge"};
-    if (motion > 0 && motion <= 3) {
-        int n = 1;
-        for (const Feature& o : m_doc.features)
-            if (o.type == FeatureType::Joint && o.motion == motion) n++;
-        f.name = kinds[motion] + std::to_string(n);
-    }
-    if (motion == 1) { f.motionMin = 0; f.motionMax = 90; }
-    if (motion == 2) { f.motionMin = 0; f.motionMax = 20; }
-    if (motion == 3) { f.motionMin = 0; f.motionMax = 110; }
-    addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
-    rebuild();
-    beginEdit(true);
-    m_featureId       = f.id;
-    m_selectedFeature = f.id;
-    m_fieldUndoTaken  = true;
 }
 
 bool App::pickingHinge() const {
@@ -4953,6 +4859,7 @@ void App::handleShortcuts() {
     if (m_mode != Mode::Sketch) {
         if (key(KEY_M)) { startMove(); toolUsed(56); }
         if (key(KEY_J)) { startJoint(); toolUsed(60); }
+        if (shifted(KEY_J)) { startJoint(1, true); toolUsed(9404); }
         if (key(KEY_F)) { m_designTab = 0; m_menuPick = 49; }  // as if the button was clicked
         if (key(KEY_A)) { m_designTab = 0; m_menuPick = 47; }
     }
