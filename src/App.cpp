@@ -1936,7 +1936,7 @@ bool App::copiesAlone(FeatureType t) {
     switch (t) {
     case FeatureType::Sketch: case FeatureType::EdgeFillet: case FeatureType::BodyShell: case FeatureType::Move: case FeatureType::Thread:
     case FeatureType::Combine: case FeatureType::Joint: case FeatureType::Construct: case FeatureType::Remove:
-    case FeatureType::DeleteFace: case FeatureType::Draft: return false;
+    case FeatureType::DeleteFace: case FeatureType::Draft: case FeatureType::SplitFace: case FeatureType::ReplaceFace: return false;
     default: return true;
     }
 }

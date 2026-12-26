@@ -15,6 +15,7 @@ int checkConstruct();  // construction planes, axes and points (CheckConstruct.c
 int checkFaceRefs();  // features follow the part (CheckRefs.cpp): how many checks failed
 int checkEdits();     // finished parts survive changes anywhere in the timeline (CheckEdits.cpp)
 int checkEditsOf(const std::string& name, struct Document doc);  // ... every change there is to one design, all printed
+int checkSolids();    // emboss, web, split and replace face, bounding solid, two sizes, rails (CheckSolids.cpp)
 int checkFaces();     // tools on picked faces, and how far an extrude goes (CheckFaces.cpp)
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)

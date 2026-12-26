@@ -165,6 +165,22 @@ std::vector<int> Tracker::owners(int body, const MeshGL& mesh) const {
     return out;
 }
 
+std::vector<int> Tracker::splits(int body, const MeshGL& mesh) const {
+    std::vector<int> out;
+    auto it = m_bodies.find(body);
+    if (it == m_bodies.end() || std::none_of(it->second.begin(), it->second.end(), [&](const Piece& p) { return splitter(p); })) return out;
+    out.assign(mesh.triVerts.size() / 3, 0);
+    for (size_t k = 0; k < mesh.runOriginalID.size() && k + 1 < mesh.runIndex.size(); k++)
+        if (const Piece* p = piece(body, mesh.runOriginalID[k], runPose(mesh, k)); p && splitter(*p))
+            for (size_t t = mesh.runIndex[k] / 3; t < mesh.runIndex[k + 1] / 3; t++) out[t] = 1 + (int)(p - it->second.data());
+    return out;
+}
+
+bool Tracker::splitter(const Piece& p) const {
+    const Feature* f = p.source == kCutFace ? nullptr : m_doc.find(p.source);
+    return f && f->type == FeatureType::SplitFace;
+}
+
 // ---------------------------------------------------------------------------
 // Which part of its feature a face is
 // ---------------------------------------------------------------------------
@@ -479,6 +495,9 @@ public:
             }
         }
         beside = besides(edgeUses(mesh.triVerts, mesh.vertProperties.size() / mesh.numProp), n);
+        std::set<const Piece*> own;  // what Split face made: a face of its own in the middle of another one
+        for (const Tri& t : tris) if (t.piece && !own.count(t.piece) && tracker.splitter(*t.piece)) own.insert(t.piece);
+        auto apart = [&](int a, int b) { return !own.empty() && tris[a].piece != tris[b].piece && (own.count(tris[a].piece) || own.count(tris[b].piece)); };
         // flat faces: triangles side by side in one plane, starting from the big ones (slivers have no real normal)
         std::vector<int> order(n);
         for (size_t i = 0; i < n; i++) order[i] = (int)i;
@@ -498,7 +517,7 @@ public:
                 f.tris.push_back(t0);
                 for (int k = 0; k < 3; k++) {
                     const int o = beside[t0][k];
-                    if (o < 0 || tris[o].face >= 0) continue;
+                    if (o < 0 || tris[o].face >= 0 || apart(t0, o)) continue;
                     if (tris[o].area > 1e-3f && Vector3DotProduct(tris[o].n, f.n) < 0.9999f) continue;
                     bool flat = true;
                     for (const Vector3& v : tris[o].v) flat = flat && std::fabs(Vector3DotProduct(v, f.n) - f.offset) < kNear;

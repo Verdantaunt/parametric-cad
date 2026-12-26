@@ -57,6 +57,7 @@ add_executable(ParametricCAD
     src/CheckRefs.cpp
     src/CheckEdits.cpp
     src/CheckFaces.cpp
+    src/CheckSolids.cpp
     src/CheckSpeed.cpp
     src/CheckAssembly.cpp
     src/CheckTools.cpp
@@ -95,6 +96,8 @@ add_executable(ParametricCAD
     src/Construct.cpp
     src/FaceRefs.cpp
     src/FaceEdit.cpp
+    src/SolidTools.cpp
+    src/AppSolids.cpp
     src/Motion.cpp
     src/Stress.cpp
     src/Grid.cpp

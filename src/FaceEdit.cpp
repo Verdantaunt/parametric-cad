@@ -227,40 +227,14 @@ Manifold thicken(const Mesh& m, const std::vector<char>& picked, double thicknes
     return offsetLayer(m, picked, thickness, true, error);
 }
 
-Change draft(const Mesh& m, const std::vector<char>& picked, vec3 at, vec3 pull, double degrees, std::string& error) {
+// The corners go `by` far: out of the part on one side of a line over the faces, and into it on the other. `height` is 0 on
+// that line. outside: where it is more than 0, they go out. Makes two layers, split where they meet.
+static Change bothSides(const Mesh& m, const std::vector<char>& picked, const std::map<int, Around>& around, const std::function<double(int)>& heightOf,
+                        std::vector<vec3> by, bool outside, const char* cant, std::string& error) {
     Change out;
-    pull = unit(pull);
-    const double angle = degrees * 3.14159265358979323846 / 180, height0 = linalg::dot(at, pull);
-    // Each triangle's plane turns about the line where it crosses the fixed plane.
-    struct Plane { vec3 n; double d; };
-    std::vector<Plane> leaned(m.tris.size());
-    for (size_t t = 0; t < m.tris.size(); t++) {
-        if (!picked[t] || m.areas[t] <= 1e-9) continue;
-        const vec3 n = m.normals[t];
-        const double up = linalg::dot(n, pull);
-        const vec3 side = n - pull * up;
-        if (len(side) < 0.05) { error = "That face lies flat on the pull direction, so it can't lean. Pick faces that stand up from the fixed one"; return out; }
-        // the point of the plane at the height of the fixed plane
-        const vec3 p = m.verts[m.tris[t][0]];
-        const vec3 h = unit(side);
-        const vec3 on = p + pull * (height0 - linalg::dot(p, pull)) + h * (up * (linalg::dot(p, pull) - height0) / linalg::dot(n, h));
-        const double now = std::atan2(up, len(side)) + angle;
-        if (std::fabs(now) > 1.5) { error = "The angle is too big for this face"; return out; }
-        const vec3 to = h * std::cos(now) + pull * std::sin(now);
-        leaned[t] = {to, linalg::dot(to, on)};
-    }
-    std::vector<vec3> verts = m.verts, by(m.verts.size(), vec3(0, 0, 0));
-    std::map<int, Around> around;
-    for (size_t t = 0; t < m.tris.size(); t++)
-        if (picked[t] && m.areas[t] > 1e-9)
-            for (int v : m.tris[t]) addPull(around[v].moved, {leaned[t].n, leaned[t].d - linalg::dot(leaned[t].n, m.verts[v])});
-    for (size_t t = 0; t < m.tris.size(); t++)
-        if (!picked[t] && m.areas[t] > 1e-9)
-            for (int v : m.tris[t])
-                if (auto a = around.find(v); a != around.end()) a->second.still.push_back(m.normals[t]);
-    auto height = [&](int v) { double h = linalg::dot(verts[v], pull) - height0; return std::fabs(h) < 1e-6 ? 0.0 : h; };
-    for (const auto& [v, a] : around) if (height(v) != 0) by[v] = slide(a.moved, a.still);
-    // Above the fixed plane the faces go one way and below it the other: two layers, split where they meet.
+    std::vector<vec3> verts = m.verts;
+    const int old = (int)verts.size();
+    auto height = [&](int v) { return v < old ? heightOf(v) : 0.0; };
     std::map<std::pair<int, int>, int> halfway;
     auto crossing = [&](int a, int b) {
         if (a > b) std::swap(a, b);
@@ -291,13 +265,92 @@ Change draft(const Mesh& m, const std::vector<char>& picked, vec3 at, vec3 pull,
     for (int s = 0; s < 2; s++) {
         if (half[s].empty()) continue;
         if (folds(verts, half[s], by)) { error = kTooFar; return Change(); }
-        const bool outwards = (degrees < 0) != (s == 1);
+        const bool outwards = outside != (s == 1);
         std::vector<vec3> from = verts, to = by;
         if (!outwards) clear(m, picked, around, from, to);
         const Manifold l = layer(from, half[s], to, outwards);
-        if (l.Status() != Manifold::Error::NoError) { error = "Can't lean this face over like that"; return Change(); }
+        if (l.Status() != Manifold::Error::NoError) { error = cant; return Change(); }
         (outwards ? out.add : out.cut) = l;
     }
+    return out;
+}
+
+Change draft(const Mesh& m, const std::vector<char>& picked, vec3 at, vec3 pull, double degrees, std::string& error) {
+    Change out;
+    pull = unit(pull);
+    const double angle = degrees * 3.14159265358979323846 / 180, height0 = linalg::dot(at, pull);
+    // Each triangle's plane turns about the line where it crosses the fixed plane.
+    struct Plane { vec3 n; double d; };
+    std::vector<Plane> leaned(m.tris.size());
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (!picked[t] || m.areas[t] <= 1e-9) continue;
+        const vec3 n = m.normals[t];
+        const double up = linalg::dot(n, pull);
+        const vec3 side = n - pull * up;
+        if (len(side) < 0.05) { error = "That face lies flat on the pull direction, so it can't lean. Pick faces that stand up from the fixed one"; return out; }
+        // the point of the plane at the height of the fixed plane
+        const vec3 p = m.verts[m.tris[t][0]];
+        const vec3 h = unit(side);
+        const vec3 on = p + pull * (height0 - linalg::dot(p, pull)) + h * (up * (linalg::dot(p, pull) - height0) / linalg::dot(n, h));
+        const double now = std::atan2(up, len(side)) + angle;
+        if (std::fabs(now) > 1.5) { error = "The angle is too big for this face"; return out; }
+        const vec3 to = h * std::cos(now) + pull * std::sin(now);
+        leaned[t] = {to, linalg::dot(to, on)};
+    }
+    std::vector<vec3> by(m.verts.size(), vec3(0, 0, 0));
+    std::map<int, Around> around;
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (picked[t] && m.areas[t] > 1e-9)
+            for (int v : m.tris[t]) addPull(around[v].moved, {leaned[t].n, leaned[t].d - linalg::dot(leaned[t].n, m.verts[v])});
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (!picked[t] && m.areas[t] > 1e-9)
+            for (int v : m.tris[t])
+                if (auto a = around.find(v); a != around.end()) a->second.still.push_back(m.normals[t]);
+    auto height = [&](int v) { double h = linalg::dot(m.verts[v], pull) - height0; return std::fabs(h) < 1e-6 ? 0.0 : h; };
+    for (const auto& [v, a] : around) if (height(v) != 0) by[v] = slide(a.moved, a.still);
+    return bothSides(m, picked, around, height, by, degrees < 0, "Can't lean this face over like that", error);
+}
+
+Change replace(const Mesh& m, const std::vector<char>& picked, vec3 n, double d, std::string& error) {
+    double facing = 0;
+    for (size_t t = 0; t < m.tris.size(); t++) if (picked[t]) facing += m.areas[t] * linalg::dot(m.normals[t], n);
+    if (facing < 0) { n = -n; d = -d; }
+    auto height = [&](int v) { const double h = d - linalg::dot(n, m.verts[v]); return std::fabs(h) < 1e-6 ? 0.0 : h; };
+    std::map<int, Around> around;
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (!picked[t] || m.areas[t] <= 1e-9) continue;
+        if (linalg::dot(m.normals[t], n) < 0.02) { error = "That face stands square to the new one, or looks the other way, so it can't become it. Pick faces that look about the same way"; return {}; }
+        for (int v : m.tris[t]) addPull(around[v].moved, {n, height(v)});
+    }
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (!picked[t] && m.areas[t] > 1e-9)
+            for (int v : m.tris[t])
+                if (auto a = around.find(v); a != around.end()) a->second.still.push_back(m.normals[t]);
+    std::vector<vec3> by(m.verts.size(), vec3(0, 0, 0));
+    bool any = false;
+    for (const auto& [v, a] : around)
+        if (height(v) != 0) { by[v] = slide(a.moved, a.still); any = true; }
+    if (!any) { error = "It lies there already"; return {}; }
+    return bothSides(m, picked, around, height, by, true, "The faces around it never meet the new one", error);
+}
+
+Manifold skin(const Mesh& m, const std::vector<char>& picked, double from, double to, std::string& error) {
+    std::map<int, std::vector<Pull>> moved;
+    std::vector<std::array<int, 3>> tris;
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (picked[t]) {
+            tris.push_back(m.tris[t]);
+            for (int v : m.tris[t]) if (auto& list = moved[v]; m.areas[t] > 1e-9) addPull(list, {m.normals[t], 1});
+        }
+    std::vector<vec3> verts = m.verts, by(m.verts.size(), vec3(0, 0, 0));
+    for (const auto& [v, list] : moved) {
+        const vec3 out = slide(list, {});
+        verts[v] += out * from;
+        by[v] = out * (to - from);
+    }
+    if (folds(m.verts, tris, by)) { error = kTooFar; return Manifold(); }
+    Manifold out = layer(verts, tris, by, to > from);
+    if (out.Status() != Manifold::Error::NoError || out.IsEmpty()) { error = "Can't work on this face like that"; return Manifold(); }
     return out;
 }
 

@@ -37,6 +37,11 @@ manifold::Manifold thicken(const Mesh& m, const std::vector<char>& picked, doubl
 // Lean the faces over by `degrees`, turning them where they cross the plane through `at` square to `pull`.
 // More than 0: narrower and narrower along `pull`.
 Change draft(const Mesh& m, const std::vector<char>& picked, manifold::vec3 at, manifold::vec3 pull, double degrees, std::string& error);
+// Bring the faces to the plane dot(n, p) = d: what sticks out of it is cut off, what is short of it is filled up. The faces
+// beside them are carried on until they meet it.
+Change replace(const Mesh& m, const std::vector<char>& picked, manifold::vec3 n, double d, std::string& error);
+// The layer over these faces between two distances from them (less than 0: inside the part), with sides square to them.
+manifold::Manifold skin(const Mesh& m, const std::vector<char>& picked, double from, double to, std::string& error);
 // Take the faces away and close the part again by carrying on the faces around them.
 Change remove(const manifold::Manifold& part, const Mesh& m, std::vector<char> picked, std::string& error);
 

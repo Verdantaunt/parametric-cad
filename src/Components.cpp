@@ -210,7 +210,7 @@ static bool touches(const Feature& f, const std::set<int>& bodies) {
     for (int b : f.copyBodies) if (bodies.count(b)) return true;
     if (!f.parts.empty() || !f.moveBodies.empty()) return false;
     if (bodies.count(std::max(1, f.body)) || (f.type == FeatureType::Move && bodies.count(f.copyBody))) return true;
-    return (f.type == FeatureType::Joint || f.type == FeatureType::Combine || f.type == FeatureType::Split || f.type == FeatureType::Thicken) && bodies.count(f.sourceId);
+    return (f.type == FeatureType::Joint || f.type == FeatureType::Combine || f.type == FeatureType::Split || f.type == FeatureType::Thicken || (f.type == FeatureType::Bounding && f.sourceId > 0)) && bodies.count(f.sourceId);
 }
 
 int placeBodies(Document& doc, const std::vector<int>& bodies, Vector3 by, int end) {
