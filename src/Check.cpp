@@ -3600,6 +3600,11 @@ int runCheck(int argc, char** argv) {
         }
         return failed ? 1 : 0;
     }
+    if (only == "import" && !files.empty()) {  // these mesh files: how well can they be changed?
+        int failed = 0;
+        for (const std::string& f : files) failed += tryMeshFile(f);
+        return failed ? 1 : 0;
+    }
     if (!only.empty()) {  // one group of checks, while working on what it is about
         const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"construct", checkConstruct}, {"tools", checkTools},
                                                          {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed}};

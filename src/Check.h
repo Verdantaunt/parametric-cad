@@ -19,3 +19,4 @@ int checkFaces();     // tools on picked faces, and how far an extrude goes (Che
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)
+int tryMeshFile(const std::string& path);  // opens a mesh file and tries to change every face and edge of it (CheckImport.cpp)
