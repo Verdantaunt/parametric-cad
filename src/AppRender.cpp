@@ -1057,6 +1057,7 @@ void App::renderViewPasses() {
         g.stillSince = GetTime();
     }
     const bool busy = g.big.active() && !g.big.done();  // all cores for the render that is saved
+    if (!m_renderRefine && g.viewStarted) { g.view.stop(); g.viewStarted = g.tracedShown = false; g.passes = 0; }
     if (busy && g.viewStarted && !g.view.done()) { g.view.stop(); g.viewStarted = false; }
     if (m_renderRefine && !g.viewStarted && !busy && GetTime() - g.stillSince > (m_screenshot.empty() ? 0.12 : 0.0)) {
         // very fine screens: no more points than the processor can keep up with
@@ -1095,7 +1096,13 @@ void App::renderViewPasses() {
 
 void App::showRenderView() {
     RenderGpu& g = *m_rgpu;
-    const Rectangle all = {0, 0, (float)GetScreenWidth(), (float)GetScreenHeight()};  // window pixels: the UI scale is set later
+    // in window pixels: the scale of the UI is set later in the frame (and is still there from the frame before)
+    const Rectangle all = {0, 0, (float)GetScreenWidth(), (float)GetScreenHeight()};
+    rlDrawRenderBatchActive();
+    rlMatrixMode(RL_PROJECTION);
+    rlLoadIdentity();
+    rlOrtho(0, all.width, all.height, 0, 0.0, 1.0);
+    rlMatrixMode(RL_MODELVIEW);
     if (g.tracedShown) {
         if (m_doc.render.back == rnd::kBackNone)  // nothing behind it: the checks that stand for that
             for (int y = 0; y * 14 < all.height; y++)
@@ -1411,7 +1418,7 @@ void App::makeMaterialPreviews() {
         const int rows = (rnd::kMaterialCount + kBallCols - 1) / kBallCols, W = kBall * kBallCols, H = kBall * rows;
         g.ballPx.assign((size_t)W * H, Color{0, 0, 0, 0});
         uint64_t h = kHashStart;
-        hashIn(h, 3);  // count up when the balls themselves change
+        hashIn(h, 4);  // count up when the balls themselves change
         for (int i = 0; i < rnd::kMaterialCount; i++) {
             const rnd::Material& m = rnd::material(i);
             h = mixHash(h, m.name, std::strlen(m.name));

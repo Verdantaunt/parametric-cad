@@ -531,6 +531,31 @@ void mirrorShare(float r, float nv, float& x, float& y) {
     x = -1.04f * e + c;
     y = 1.04f * e + d;
 }
+// The share of light that a rough mirror sends on after one bounce, by roughness and angle. The rest bounces on between its
+// facets and comes out as well, only later: without it rough metals get too dark. Worked out once, by trying.
+float oneBounce(float r, float nv) {
+    constexpr int N = 16, M = 24;
+    static const std::vector<float> table = [] {
+        std::vector<float> t;
+        for (int j = 0; j < N; j++)
+            for (int i = 0; i < N; i++) {
+                const float a = width((float)j / (N - 1)), z = std::max(0.02f, (float)i / (N - 1));
+                const Shine shine = {a, a};
+                const V v(std::sqrt(1 - z * z), 0, z);
+                float sum = 0;
+                for (int k = 0; k < M * M; k++) {
+                    const V h = shine.facet(v, (k % M + 0.5f) / M, (k / M + 0.5f) / M), l = h * (2 * dot(v, h)) - v;
+                    if (l.z > 0) sum += shine.G2(v, l) / shine.G1(v);
+                }
+                t.push_back(sum / (M * M));
+            }
+        return t;
+    }();
+    const float x = std::clamp(nv, 0.0f, 1.0f) * (N - 1), y = std::clamp(r, 0.0f, 1.0f) * (N - 1);
+    const int i = std::min((int)x, N - 2), j = std::min((int)y, N - 2);
+    const float fx = x - i, fy = y - j, *q = &table[(size_t)j * N + i];
+    return (q[0] * (1 - fx) + q[1] * fx) * (1 - fy) + (q[N] * (1 - fx) + q[N + 1] * fx) * fy;
+}
 float glassMirror(float c, float eta) {  // Fresnel for glass; eta = outside / inside as the ray sees it
     const float s2 = eta * eta * (1 - c * c);
     if (s2 >= 1) return 1;
@@ -565,7 +590,7 @@ struct Skin {
         float x, y;
         mirrorShare(s.rough, vn.z, x, y);
         const V share = f0 * x + V(y);
-        boost = 1 / std::max(x + y, 0.1f) - 1;
+        boost = 1 / std::max(oneBounce(s.rough, vn.z), 0.1f) - 1;
         matt = s.base * ((1 - s.metal) / PI);
         const float cf = s.coat * (0.04f + 0.96f * fifth(vc.z));
         under = 1 - cf;
@@ -990,9 +1015,10 @@ Ready::Seen Ready::trace(V o, V d, Dice& dice, float px, float open) const {
         const float which = dice.one();
         dice.two(a, b);
         V l = skin.pick(which, a, b);
-        if (dot(l, s.flat) <= 1e-5f) l = normalize(l - s.flat * (2 * dot(l, s.flat) - 1e-4f));
         const V f = skin.value(l, chance);
-        if (chance <= 1e-9f) return out;
+        if (chance <= 1e-9f || !(lum(f) > 0)) return out;  // (down between the facets)
+        // a bump or a rounded edge can send light into the flat triangle under it: up again
+        if (dot(l, s.flat) <= 1e-5f) l = normalize(l - s.flat * (2 * dot(l, s.flat) - 1e-4f));
         beta *= f / chance;
         o = from;
         d = l;
