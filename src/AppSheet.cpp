@@ -576,9 +576,10 @@ void App::drawFlatBar() {
 
 // The bend lines and what to do at each of them, on a sheet that is shown flat
 void App::drawBendLines() {
-    if (m_mode != Mode::Model) return;
+    if (m_mode != Mode::Model && m_mode != Mode::Sketch && m_mode != Mode::EditFeature) return;
     for (const Feature& f : m_doc.features) {
-        if (f.type != FeatureType::SheetMetal || !f.flatView || f.suppressed) continue;
+        // the flat pattern, or unfolded in the timeline to be cut
+        if (f.type != FeatureType::SheetMetal || f.suppressed || !((f.flatView && m_mode == Mode::Model) || sheetIsFlat(f.id))) continue;
         const sheet::Layout* L = sheetNow(f.id);
         if (!L) return;
         const Camera cam = m_orbit.camera();
@@ -591,7 +592,7 @@ void App::drawBendLines() {
             for (float at = 0; at < l; at += 12) DrawLineEx(Vector2Add(p, Vector2Scale(d, at)), Vector2Add(p, Vector2Scale(d, std::min(at + 7, l))), 1.5f, col::highlight);
             const std::string note = sheet::bendNote(b);
             const float w = textWidth(note, 12);
-            if (l < w + 10) continue;
+            if (m_mode == Mode::Sketch || l < w + 10) continue;
             const Vector2 m = Vector2Scale(Vector2Add(p, q), 0.5f);
             DrawRectangleRec({m.x - w / 2 - 4, m.y - 9, w + 8, 18}, Fade(col::overlay, 0.85f));
             text(note, m.x - w / 2, m.y - 7, 12, col::text);

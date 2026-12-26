@@ -2921,7 +2921,10 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(9501, Icon::Unfold, "Unfold", "Unfold\nLays the sheet flat in the timeline, so you can cut\nacross its bends. Refold bends it again.", false, folded)) addUnfold(true);
         if (tool(9502, Icon::Refold, "Refold", "Refold\nBends the sheet again after Unfold,\nwith the cuts you made while it was flat.", false, Avail(unfolded, cs ? "The sheet is folded already. Use Unfold first." : "Needs a sheet metal plate. Make one with Sheet first."))) addUnfold(false);
-        groupEnd(g, "MODIFY");
+        // cutting is half of the work with a plate, so these two are here too
+        if (tool(41, Icon::Extrude, "Extrude", "Extrude  (E)\nPull a closed shape into a solid, or cut the sheet with it.", m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Extrude)) startFeature(FeatureType::Extrude);
+        if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nClick a face to drill in, and two edges to measure from.", toolOpen() == ToolKind::Hole, part)) startFeature(FeatureType::Hole);
+        groupEnd(g, "MODIFY", {{9501, 9502}, {41, 54}});
         g = groupStart();
         if (tool(183, Icon::FlatPattern, "Flat pattern", "Flat pattern\nLook at the sheet as it is cut before bending, with all\nholes and the bend lines. Click again to fold it.", shownFlat, hasSheet)) toggleUnfold();
         if (tool(184, Icon::FileDxf, "Flat DXF", "Flat pattern as DXF\nThe outline to cut (layer CUT) and the bend lines\nwith UP/DOWN, angle and radius (layer BEND).", false, hasSheet)) exportFlatDxf("");
