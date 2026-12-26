@@ -3173,7 +3173,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (memory && (i == change || i % apart == 0 || i + 3 > count) && !run.stages.count(i)) keepStage(i);
         if (memory && i == change && i > 0) {  // most likely changed again soon: have the bodies before it ready
             settleBodies();
-            settled();
+            // From here on it is this body and what comes after it. But with very many steps after it, putting them all together
+            // with the plain body at the start again is quicker: this one has thousands of thin triangles by now.
+            if (count - i < 120 || (count - i) * 4 < count) settled();
             keepStage(i);
         }
         g_step = (int)i;

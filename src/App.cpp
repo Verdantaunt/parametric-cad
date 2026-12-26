@@ -1248,6 +1248,7 @@ void App::rebuild() {
     if (m_monkeyCount > 0 && m_buildSeconds > 1) {
         const Feature* f = m_doc.find(m_featureId >= 0 ? m_featureId : m_selectedFeature);
         std::fprintf(stderr, "  SLOW BUILD: %.1f s, %zu triangles, at %s (type %d)\n", m_buildSeconds, m_build.tris.size(), f ? f->name.c_str() : "?", f ? (int)f->type : -1);
+        if (const char* to = std::getenv("PCAD_SLOW")) lib::writeFile(std::string(to) + "/slow-" + std::to_string(m_buildCount) + ".pcad", ::saveDocument(m_doc));
     }
     m_limitsValid = false;  // the motion study works out where parts touch again
     m_gravityModel.clear();

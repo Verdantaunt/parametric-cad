@@ -2748,11 +2748,12 @@ void App::drawToolbar() {
         }
         groupEnd(g, "MODIFY", {{49, 50, 51}, {71, 350, 351, 352}, {56, 59, 64, 65, 70}, {53}});
         g = groupStart();
-        const Feature* ec = editingConstruct() ? m_doc.find(m_featureId) : nullptr;
-        if (tool(310, Icon::ConOffset, "Offset plane", "Offset plane\nA plane at a distance from a flat face or another plane.\nSketch on it, mirror across it or split along it.\nMore planes, axes and points are in the list below.", ec && ec->conKind == ConKind::OffsetPlane))
+        const Feature* made = editingConstruct() ? m_doc.find(m_featureId) : nullptr;
+        const int openCon = made ? (int)made->conKind : -1;  // (not the step itself: a click on a tool adds one, and that can move them all)
+        if (tool(310, Icon::ConOffset, "Offset plane", "Offset plane\nA plane at a distance from a flat face or another plane.\nSketch on it, mirror across it or split along it.\nMore planes, axes and points are in the list below.", openCon == (int)ConKind::OffsetPlane))
             startConstruct(ConKind::OffsetPlane);
         for (int k = 1; k < kConKinds; k++)
-            if (listTool(310 + k, conIcon((ConKind)k), con::toolName((ConKind)k), ec && (int)ec->conKind == k, conAvail((ConKind)k))) startConstruct((ConKind)k);
+            if (listTool(310 + k, conIcon((ConKind)k), con::toolName((ConKind)k), openCon == k, conAvail((ConKind)k))) startConstruct((ConKind)k);
         groupEnd(g, "CONSTRUCT", {{310, 311, 312, 313, 314}, {315, 316, 317}, {318, 319}});
         g = groupStart();
         jointTools(true);
