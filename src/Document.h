@@ -742,6 +742,8 @@ bool regionFor(const Feature& sketch, int shapeId, Polygon2& outer, std::vector<
 // An open line thickened into a wall `thickness` wide (centred on the line). False for anything else.
 bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes);
 bool isOpenCurve(const Feature& sketch, int shapeId);
+// An open line and all the others that touch it, by an end or from the side: what a wall along it goes on into. The line itself is first.
+std::vector<int> linesJoined(const Feature& sketch, int shapeId);
 // The area a feature uses: its closed shape, or the wall around an open line (f.thin)
 bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std::vector<Polygon2>& holes);
 std::string toBase64(const std::string& bytes);

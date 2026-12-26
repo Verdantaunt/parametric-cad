@@ -1253,6 +1253,15 @@ static bool featureAreas(const Feature& f, const Feature& sketch, CrossSection& 
         if (!featureRegion(sketch, one, outer, holes)) return false;
         areas.push_back(CrossSection(toPolygons(outer, holes, false, false)));
     }
+    if (f.thin > 0 && ids.size() > 1) {  // walls that meet end to end get the same round corner as inside one line
+        std::vector<Vector2> ends;
+        for (int id : ids)
+            for (const Shape& s : sketch.shapes)
+                if (s.id == id && isOpenCurve(sketch, id)) { ends.push_back(s.pts.front()); ends.push_back(s.pts.back()); }
+        for (size_t i = 0; i < ends.size(); i++)
+            for (size_t k = 0; k < i; k++)
+                if (Vector2Distance(ends[i], ends[k]) < 2e-3f) { areas.push_back(CrossSection::Circle(f.thin / 2, 48).Translate({ends[i].x, ends[i].y})); break; }
+    }
     all = areas.size() == 1 ? areas[0] : CrossSection::BatchBoolean(areas, manifold::OpType::Add);
     return true;
 }
@@ -1274,6 +1283,12 @@ static bool areaOf(const Feature& f, const Feature& sketch, int id, CrossSection
 }
 
 bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vector<int>& kept) {
+    if (f.type == FeatureType::Extrude && f.thin > 0 && f.sketchId == now.id && before.id == now.id) {  // walls along lines: a line that was deleted goes
+        const size_t had = f.moreShapes.size();
+        auto gone = [&](int id) { return std::none_of(now.shapes.begin(), now.shapes.end(), [&](const Shape& s) { return s.id == id; }); };
+        f.moreShapes.erase(std::remove_if(f.moreShapes.begin(), f.moreShapes.end(), gone), f.moreShapes.end());
+        return f.moreShapes.size() != had;
+    }
     if ((f.type != FeatureType::Extrude && f.type != FeatureType::Revolve) || f.thin > 0 || f.sketchId != now.id || before.id != now.id) return false;
     const std::vector<int> wasMore = f.moreShapes;
     const int wasMain = f.shapeId;

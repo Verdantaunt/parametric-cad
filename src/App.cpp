@@ -1079,7 +1079,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
 bool App::pickingAreas() const {
     if (m_mode != Mode::EditFeature || toolOpen() != ToolKind::None) return false;
     const Feature* f = m_doc.find(m_featureId);
-    return f && (f->type == FeatureType::Extrude || f->type == FeatureType::Revolve) && f->thin <= 0 && m_doc.find(f->sketchId);
+    return f && (f->type == FeatureType::Extrude || f->type == FeatureType::Revolve) && m_doc.find(f->sketchId);
 }
 
 int App::areaUnderMouse() const {
@@ -1087,6 +1087,7 @@ int App::areaUnderMouse() const {
     Vector2 p;
     if (!mouseInViewport() || !sk->plane.intersect(ui::toWorldRay(GetMousePosition(), m_orbit.camera()), p)) return -1;
     const int id = pickShape(*sk, p, true);
+    if (m_doc.find(m_featureId)->thin > 0) return isOpenCurve(*sk, id) ? id : -1;  // walls along lines: one more line
     if (id >= kRegionIdBase) return id;
     for (const Shape& s : sk->shapes)
         if (s.id == id && isProfile(s)) return id;
@@ -1909,7 +1910,8 @@ void App::startFeature(FeatureType type) {
         if (!line) for (const SketchRegion& r : sketchRegions(*only)) { fits++; shapeId = r.shape.id; }
         if (fits == 1) sketchId = only->id;
         if (!fits && !only->shapes.empty() && (type == FeatureType::Extrude || type == FeatureType::Revolve || type == FeatureType::Loft))
-            if (std::string why = openingIn(*only); !why.empty()) message(why);
+            if (std::string why = openingIn(*only); !why.empty())
+                message(why + (type == FeatureType::Extrude ? " Click a line to make a wall along it instead." : ""));
     }
     if (type == FeatureType::Hole) {  // the circle that is picked, or else a place on the part
         const Shape* circle = nullptr;
@@ -2102,7 +2104,11 @@ void App::createFeature(int sketchId, int shapeId) {
         f.coilTurns = 5;
     }
     if (f.type == FeatureType::Extrude)
-        if (Feature* s = m_doc.find(sketchId); s && isOpenCurve(*s, shapeId)) f.thin = 2.0f;  // an open line: a wall along it
+        if (Feature* s = m_doc.find(sketchId); s && isOpenCurve(*s, shapeId)) {  // an open line: a wall along it and what it joins
+            f.thin = 2.0f;
+            f.moreShapes = linesJoined(*s, shapeId);
+            f.moreShapes.erase(f.moreShapes.begin());
+        }
     if (f.type == FeatureType::Hole) {
         f.cut        = true;
         f.holeFlip   = holeFlip;
@@ -2243,7 +2249,11 @@ int App::edgeUnderMouse(float reach) const {
         Vector2 ab = Vector2Subtract(b, a);
         float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
         float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, t)));
-        if (d < best) near.push_back({d, (int)k});
+        if (d >= best) continue;
+        // At a corner all of its edges are about as near. The mouse has room on a long one elsewhere, so there a short one wins.
+        const float length = Vector2Length(ab), toEnd = std::min(t, 1 - t) * length;
+        const float held = length > 30 && toEnd < 10 ? 2.5f * (1 - toEnd / 10) : 0;
+        near.push_back({d + held, (int)k});
     }
     std::sort(near.begin(), near.end());
     for (const auto& [d, k] : near)  // the nearest one that isn't behind the part
@@ -4937,6 +4947,8 @@ void App::handleShortcuts() {
     // The letters are Fusion's. What Fusion has no letter for, and used to have one here, is on Shift + that letter.
     auto key = [&](int k) { return !shift && IsKeyPressed(k); };
     auto shifted = [&](int k) { return shift && IsKeyPressed(k); };
+    // A number typed while a dimension follows the mouse: it goes down there, with that number.
+    if (m_mode == Mode::Sketch && m_tool == SketchTool::Rule && !m_rulePicks.empty() && typeDimension()) return;
     if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) setStandardView(0, true);
     if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) setStandardView(1);
     if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) setStandardView(2);

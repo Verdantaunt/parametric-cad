@@ -1192,6 +1192,7 @@ private:
     void                   updateLabelDrag();
     void                   updateRuleEdit();
     void                   focusRule(int index);
+    bool                 typeDimension();
     void                   placeRule(SketchRule r, Vector2 mouse, bool atMouse);
     void                   applyRule(SketchRule r);
     float*                 sizeRule(Shape& s, RuleType t, SketchRef ref);  // the dimension that decides this size of a shape

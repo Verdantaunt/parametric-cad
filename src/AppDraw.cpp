@@ -4050,6 +4050,7 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         panelText("Click inside a closed shape of a sketch. Shapes drawn inside it become holes.", kSubtle);
+        if (m_newFeatureType == FeatureType::Extrude) panelText("Click a line that isn't closed to make a wall along it.", kSubtle);
         if (m_newFeatureType == FeatureType::Extrude && !m_build.empty) panelText("Or click a flat face of the part to pull it out.", kSubtle);
         if (m_newFeatureType == FeatureType::Revolve)
             panelText("Revolve spins the shape around the sketch's X or Y axis (the red/green lines through its origin).", kSubtle);
@@ -5304,6 +5305,7 @@ void App::drawStatus() {
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click edges to round them, or a flat face for all of its edges (click again to remove). Type the size. Enter: OK, Esc: cancel."
              : editingFlange() ? "Click an edge of the sheet for the flange. Type its length. Enter: OK, Esc: cancel."
+             : pickingAreas() && m_doc.find(m_featureId)->thin > 0 ? "Type a number. Click another line of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
                               : "Type a number. Enter: OK, Esc: cancel.";
         break;

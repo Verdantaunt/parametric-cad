@@ -488,6 +488,22 @@ void App::ruleClick(bool fromEnter) {
     applyRule(r);
 }
 
+// The first digit of a dimension that isn't put down yet.
+bool App::typeDimension() {
+    int digit = -1;
+    for (int k = 0; k < 10; k++)
+        if (IsKeyPressed(KEY_ZERO + k) || IsKeyPressed(KEY_KP_0 + k)) digit = k;
+    Feature* sk = currentSketch();
+    if (digit < 0 || !sk || m_ruleKind != RkDimension) return false;
+    SketchRule r;
+    if (resolveRule(m_ruleKind, m_rulePicks, *sk, r) <= 0) return true;  // (one point: there is nothing to give a size yet)
+    placeRule(r, m_mouseRaw2D, m_mouseOnPlane);
+    if (m_focusField < 0) return true;
+    m_fieldBuf = std::string(1, (char)('0' + digit));
+    m_fieldFresh = false;
+    return true;
+}
+
 // A dimension at the mouse: measured, put in, and ready for the exact number.
 void App::placeRule(SketchRule r, Vector2 mouse, bool atMouse) {
     m_rulePicks.clear();
