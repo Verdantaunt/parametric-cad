@@ -146,7 +146,7 @@ Hanging hanging(const Skin& s, const std::vector<int>& lump, const std::vector<c
                 cells[{i, j}] = {p.x, q.a.y + u * (q.b.y - q.a.y) + v * (q.c.y - q.a.y), p.y};
             }
     }
-    double worst = -1;
+    double worst = -1, off = 1e9;
     for (const auto& [ij, p] : cells) {
         constexpr int kWays = 16;
         double far[kWays];
@@ -174,7 +174,8 @@ Hanging hanging(const Skin& s, const std::vector<int>& lump, const std::vector<c
         const double far0 = out < 1e8 ? out : 1e6 - Vector2Distance({p.x, p.z}, Vector2Scale(Vector2Add(lo, hi), 0.5f));  // (held by nothing: its middle)
         if (span < 1e8) h.span = std::max(h.span, span);
         else if (out < 1e8) h.out = std::max(h.out, out);
-        if (far0 > worst) { worst = far0; h.at = p; }
+        const double aside = Vector2Distance({p.x, p.z}, Vector2Scale(Vector2Add(lo, hi), 0.5f));  // of many that are as bad, the one in the middle
+        if (far0 > worst + 0.05 || (far0 > worst - 0.05 && aside < off)) { worst = std::max(worst, far0); off = aside; h.at = p; }
     }
     if (h.out > 0) h.out += step / 2;
     return h;

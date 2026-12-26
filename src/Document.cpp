@@ -858,7 +858,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : t == FeatureType::FitGap ? "FitGap" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : t == FeatureType::FitGap ? "Room" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -2760,6 +2760,53 @@ static int addSnapHook(Document& doc, int body, int insertAt) {
     return first;
 }
 
+// A plate with holes that have 0.1 to 0.4 mm of room round a 10 mm pin, each with its number beside it, and the pin.
+static int addFitTest(Document& doc, int insertAt) {
+    const int body = doc.maxBody() + 1;  // never a piece of the part that is there
+    auto sketch = [&](const char* name, float up) {
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = name; sk.hidden = true;
+        sk.plane = topPlane(); sk.planeName = "Top";
+        sk.plane.origin.y = up;
+        return sk;
+    };
+    auto pull = [&](const char* name, const Feature& sk, int first, float by) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = name;
+        e.sketchId = sk.id; e.shapeId = first; e.distance = by; e.body = body; e.cut = by < 0;
+        return e;
+    };
+    Feature under = sketch("Fit test outline", 0), above = sketch("Fit test holes", 6);
+    under.shapes.push_back(makeRect(under.nextShapeId++, {-33, -10}, 66, 24));
+    Shape pin;
+    pin.id = under.nextShapeId++; pin.type = ShapeType::Circle; pin.pos = {44, 0}; pin.diameter = 10;
+    under.shapes.push_back(pin);
+    std::vector<int> holes, words;
+    for (int k = 1; k <= 4; k++) {
+        Shape c;
+        c.id = above.nextShapeId++; c.type = ShapeType::Circle; c.pos = {-40.0f + 16 * k, 0}; c.diameter = 10 + 0.2f * k;
+        above.shapes.push_back(c);
+        holes.push_back(c.id);
+    }
+    for (int k = 1; k <= 4; k++) {
+        Shape t;
+        t.id = above.nextShapeId++; t.type = ShapeType::Text; t.pos = {-43.8f + 16 * k, 7.6f}; t.h = 4; t.text = "0." + std::to_string(k);
+        above.shapes.push_back(t);
+        words.push_back(t.id);
+    }
+    Feature plate = pull("Fit test plate", under, under.shapes[0].id, 6), rod = pull("Fit test pin", under, pin.id, 16);
+    Feature bores = pull("Fit test bores", above, holes[0], -6), marks = pull("Fit test numbers", above, words[0], -0.6f);
+    rod.body = body + 1;
+    rod.endEdge = 2; rod.endSize = 0.6f;
+    bores.moreShapes.assign(holes.begin() + 1, holes.end());
+    marks.moreShapes.assign(words.begin() + 1, words.end());
+    const std::vector<Feature> fs = {under, plate, rod, above, bores, marks};
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return plate.id;
+}
+
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
     if (kind == 8) {  // a tube: a cylinder hollowed out with both ends open
         int id = addPrimitiveFeatures(doc, 1, body, insertAt);
@@ -2767,6 +2814,7 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
             if (f.id == id) { f.primitive = 5; f.shell = true; f.wall = 2; f.shellOpenEnd = true; f.shellOpenStart = true; f.name = "Tube" + std::to_string(id); }
         return id;
     }
+    if (kind == 10) return addFitTest(doc, insertAt);
     if (kind == 9) return addSnapHook(doc, body, insertAt);
     if (kind == 7) return addHinge(doc, body, insertAt);
     if (kind == 6) return addEnclosure(doc, body, insertAt);

@@ -4,6 +4,26 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: parts that print the first time
+
+The MAKE tab now helps you before you open the slicer. All of it is about the shape of the part, so it works with any printer.
+
+- **Print check.** One list with everything that will go wrong: parts that stick out over nothing, long bridges, roofs of holes that sag, thin
+  walls, parts that are too big or fall over, and parts that are drawn so tight that they don't go together. Each line has a number that you also
+  see on the part. Click it and the view goes there. Most have a button that fixes it. Type in how big your printer is, once.
+- **Cut in two with pegs.** For parts that are too big. The pegs line the halves up. They can be loose, fixed to one half, or only holes for a
+  dowel or a piece of filament. It picks the longest side and the widest pegs that fit. The same settings are in *Split body*.
+- **Make room for a part.** Cuts a body away round another one, with the same gap all round. Change either part later and the gap follows.
+- **Fit test piece.** A pin and a plate with four holes, with 0.1 to 0.4 mm of room. Print it once to see which one your printer needs.
+- **Holes:** a *nut pocket* with the sizes for M2 to M20, a *teardrop* or *flat* roof for holes that lie on their side, and a thin *layer to print
+  on* for a counterbore or nut pocket that opens downwards.
+- **Best way up** has its own button in MAKE.
+
+Also:
+
+- **Two splits in one design:** the half from the second one landed in the same body as the half from the first. It gets a body of its own now.
+- **Your old designs open exactly as they were.**
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

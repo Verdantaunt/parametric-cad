@@ -175,6 +175,9 @@ void App::loadTab(int i) {
     m_limitsValid = false;
     m_gravityModel.clear();
     m_interference = false;
+    m_printOpen = false;
+    m_printIssues.clear();
+    m_printFor = m_printPick = -1;
     m_overlaps.clear();
     m_gaps.clear();
     m_motionHits.clear();

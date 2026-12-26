@@ -116,6 +116,7 @@ enum class Icon {
     SurfaceTexture, FeatureFrame, DatumSign, HoleTable, Revisions, AlignBalloons, SheetSetup, FileCsv,
     DeleteFace, Draft, Thicken,
     BreakView, DimGap, MarkAll,
+    PrintCheck, MakeRoom, PegCut, FitTest, HoleNut, RoofRound, RoofTear, RoofFlat,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.
