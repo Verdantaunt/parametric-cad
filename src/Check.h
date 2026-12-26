@@ -18,4 +18,5 @@ int checkEditsOf(const std::string& name, struct Document doc);  // ... every ch
 int checkFaces();     // tools on picked faces, and how far an extrude goes (CheckFaces.cpp)
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
+int checkPrint();     // roofs for holes, pegs, room between parts, the print check (CheckPrint.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)

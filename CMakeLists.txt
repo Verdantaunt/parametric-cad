@@ -89,6 +89,7 @@ add_executable(ParametricCAD
     src/EdgeLines.cpp
     src/Monkey.cpp
     src/Shell.cpp
+    src/Printing.cpp src/PrintCheck.cpp src/AppPrint.cpp src/CheckPrint.cpp
     src/TimeLimit.cpp
     src/Pick.cpp
     src/PartEdges.cpp
