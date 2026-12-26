@@ -2049,6 +2049,20 @@ static bool refindFace(const Manifold& solid, Vector3& p, Vector3 n, float* offs
     return true;
 }
 
+void jointFrame(const Feature& f, Vector3& n, Vector3& x, Vector3& y) {
+    n = Vector3Normalize(f.edges[1].n1);
+    if (Vector3Length(f.frameX) > 0.5f) {  // carried along with the parts
+        x = f.frameX;
+        y = Vector3CrossProduct(n, x);
+        return;
+    }
+    jointAxes(n, x, y);
+    if (f.axesTurn) {
+        x = Vector3RotateByAxisAngle(x, n, f.axesTurn * DEG2RAD);
+        y = Vector3RotateByAxisAngle(y, n, f.axesTurn * DEG2RAD);
+    }
+}
+
 static manifold::mat3x4 jointTransform(const Feature& f) {
     Vector3 p1 = f.edges[0].a, n1 = Vector3Normalize(f.edges[0].n1);
     Vector3 p2 = f.edges[1].a, n2 = Vector3Normalize(f.edges[1].n1);
@@ -2067,6 +2081,18 @@ static manifold::mat3x4 jointTransform(const Feature& f) {
     }
     double R2[3][3], R[3][3];
     axisRotation(n2, f.angle, R2);
+    if (f.motion == 7 && (f.tiltX || f.tiltY)) {  // a ball joint leans over too, about the directions of the second face
+        Vector3 n, x, y;
+        jointFrame(f, n, x, y);
+        const std::pair<Vector3, float> leans[2] = {{x, f.tiltX}, {y, f.tiltY}};
+        for (auto [axis2, deg] : leans) {
+            double T[3][3], was[3][3];
+            axisRotation(axis2, deg, T);
+            std::copy(&R2[0][0], &R2[0][0] + 9, &was[0][0]);
+            for (int r = 0; r < 3; r++)
+                for (int q = 0; q < 3; q++) R2[r][q] = T[r][0] * was[0][q] + T[r][1] * was[1][q] + T[r][2] * was[2][q];
+        }
+    }
     for (int r = 0; r < 3; r++)
         for (int q = 0; q < 3; q++) R[r][q] = R2[r][0] * R1[0][q] + R2[r][1] * R1[1][q] + R2[r][2] * R1[2][q];
     double rp[3] = {R[0][0] * p1.x + R[0][1] * p1.y + R[0][2] * p1.z, R[1][0] * p1.x + R[1][1] * p1.y + R[1][2] * p1.z,
@@ -2087,6 +2113,15 @@ static Matrix rayMatrix(const manifold::mat3x4& t) {
             (float)t[0][1], (float)t[1][1], (float)t[2][1], (float)t[3][1],
             (float)t[0][2], (float)t[1][2], (float)t[2][2], (float)t[3][2],
             0, 0, 0, 1};
+}
+
+static manifold::mat3x4 fromRay(const Matrix& m) {
+    manifold::mat3x4 t;
+    t[0] = {m.m0, m.m1, m.m2};
+    t[1] = {m.m4, m.m5, m.m6};
+    t[2] = {m.m8, m.m9, m.m10};
+    t[3] = {m.m12, m.m13, m.m14};
+    return t;
 }
 
 Matrix jointPlacing(const Feature& joint) { return joint.edges.size() < 2 ? MatrixIdentity() : rayMatrix(jointTransform(joint)); }
@@ -2164,13 +2199,13 @@ static manifold::mat3x4 turnAbout(Vector3 p, Vector3 u, double deg) {
     return m;
 }
 
-float jointRest(const Feature& j) { return j.motion == 2 ? j.distance : j.motion == 3 ? j.hingeAngle : j.angle; }
-
 Feature placedJoint(const Feature& j, const BuildResult& r) {
     Feature g = j;
     if (auto it = r.jointFaces.find(j.id); it != r.jointFaces.end() && g.edges.size() >= 2) {
         g.edges[0].a = it->second.first;
         g.edges[1].a = it->second.second;
+        if (auto now = r.picks.find(j.id); now != r.picks.end() && now->second.size() >= 2)  // (a part under it may have been turned)
+            for (int side = 0; side < 2; side++) g.edges[side].n1 = now->second[side].n1;
     }
     if (auto it = r.jointHinges.find(j.id); it != r.jointHinges.end()) {
         g.hingeA = it->second.flip ? it->second.b : it->second.a;
@@ -2179,6 +2214,11 @@ Feature placedJoint(const Feature& j, const BuildResult& r) {
     if (auto it = r.jointCarried.find(j.id); it != r.jointCarried.end()) {  // the two went somewhere else together
         const Matrix& m = it->second;
         auto turn = [&](Vector3 v) { return Vector3Subtract(Vector3Transform(v, m), Vector3Transform({0, 0, 0}, m)); };
+        if (g.edges.size() >= 2) {
+            Vector3 n, x, y;
+            jointFrame(g, n, x, y);
+            g.frameX = Vector3Normalize(turn(x));
+        }
         for (EdgeRef& e : g.edges) { e.a = Vector3Transform(e.a, m); e.n1 = turn(e.n1); }
         g.hingeA = Vector3Transform(g.hingeA, m);
         g.hingeB = Vector3Transform(g.hingeB, m);
@@ -2186,7 +2226,7 @@ Feature placedJoint(const Feature& j, const BuildResult& r) {
     return g;
 }
 
-Matrix jointMotion(const Feature& j, float value) {
+Matrix jointMotion(const Feature& j, float value, float second, float third) {
     if (j.edges.size() < 2 || !j.motion) return MatrixIdentity();
     if (j.motion == 3) {  // swing about the hinge line
         Vector3 u = Vector3Subtract(j.hingeB, j.hingeA);
@@ -2195,11 +2235,23 @@ Matrix jointMotion(const Feature& j, float value) {
         return MatrixMultiply(MatrixMultiply(MatrixTranslate(-p.x, -p.y, -p.z), MatrixRotate(Vector3Normalize(u), (value - j.hingeAngle) * DEG2RAD)),
                               MatrixTranslate(p.x, p.y, p.z));
     }
-    Vector3 n = Vector3Normalize(j.edges[1].n1);
+    Vector3 n, x, y;
+    jointFrame(j, n, x, y);
     if (j.motion == 2) return MatrixTranslate(n.x * (value - j.distance), n.y * (value - j.distance), n.z * (value - j.distance));
-    Vector3 pivot = Vector3Add(j.edges[1].a, Vector3Scale(n, j.distance));
-    return MatrixMultiply(MatrixMultiply(MatrixTranslate(-pivot.x, -pivot.y, -pivot.z), MatrixRotate(n, (value - j.angle) * DEG2RAD)),
-                          MatrixTranslate(pivot.x, pivot.y, pivot.z));
+    Vector3 pivot = Vector3Add(j.edges[1].a, Vector3Scale(n, j.distance)), to = pivot;
+    auto along = [&](Vector3 way, float by) { to = Vector3Add(to, Vector3Scale(way, by)); };
+    Matrix turn;
+    if (j.motion == 7) {  // back upright, then leaned over the new way
+        turn = MatrixMultiply(MatrixRotate(y, -j.tiltY * DEG2RAD), MatrixRotate(x, -j.tiltX * DEG2RAD));
+        turn = MatrixMultiply(turn, MatrixRotate(n, (value - j.angle) * DEG2RAD));
+        turn = MatrixMultiply(turn, MatrixMultiply(MatrixRotate(x, second * DEG2RAD), MatrixRotate(y, third * DEG2RAD)));
+    } else {
+        turn = MatrixRotate(n, (value - j.angle) * DEG2RAD);
+        if (j.motion == 4) along(n, second - j.distance);
+        if (j.motion == 5 || j.motion == 6) along(x, second - j.offX);
+        if (j.motion == 6) along(y, third - j.offY);
+    }
+    return MatrixMultiply(MatrixMultiply(MatrixTranslate(-pivot.x, -pivot.y, -pivot.z), turn), MatrixTranslate(to.x, to.y, to.z));
 }
 
 void rememberPicks(Document& doc, const BuildResult& r) {
@@ -2224,6 +2276,8 @@ void rememberPicks(Document& doc, const BuildResult& r) {
     for (int k = 0; k < 2; k++)
         for (auto& [id, off] : r.snapNow[k])
             if (Feature* f = doc.find(id)) f->snaps[k].off = off;
+    for (auto& [key, v] : r.loopRest)
+        if (Feature* j = doc.find(dofJoint(key))) setRest(*j, dofWay(key), v);
     // Joints follow their faces, and so do their hinge lines: the next change starts from where they are now.
     for (auto& [id, h] : r.jointHinges)
         if (Feature* j = doc.find(id); j && j->motion == 3) { j->hingeA = h.a; j->hingeB = h.b; }
@@ -2556,6 +2610,7 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
     if (!r.solids) return out;
     const auto& bodies = r.solids->bodies;
     std::map<int, const Feature*> lastJoint;  // the joint that places each body last
+    const LoopModel loops = prepareLoops(doc, r);
     for (const Feature& f : doc.features)
         if (f.type == FeatureType::Joint && f.edges.size() >= 2)
             if (const Feature* j = placingJoint(doc, r, std::max(1, f.body))) lastJoint[std::max(1, j->body)] = j;  // (not one that is switched off)
@@ -2568,26 +2623,37 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
         Manifold whole = self->second;  // with the rest of its component
         for (int b : doc.together(body))
             if (auto m = bodies.find(b); b != body && m != bodies.end()) whole = whole + m->second;
-        bool hit = false;
-        for (int s = 0; s <= steps && !hit; s++) {
-            float v = j.motionMin + (j.motionMax - j.motionMin) * s / (float)steps;
-            Manifold moved = placed(whole, bodyMotion(doc, r, body, {{j.id, v}}));
-            for (auto& [other, solid] : bodies) {
-                if (other == body || solid.IsEmpty() || std::find(carried.begin(), carried.end(), other) != carried.end()) continue;
-                const double vol = sharedVolume(moved ^ solid);
-                if (vol > 0) { out.push_back({j.id, other, v, vol}); hit = true; break; }
+        for (int way = 0; way < dofCount(j); way++) {
+            if (dofFollows(doc, j, way) || loops.follows(dofKey(j.id, way))) continue;
+            bool hit = false;
+            float lo, hi;
+            dofLimits(j, way, lo, hi);
+            if (lo <= -kEndless) { lo = dofRest(j, way); hi = lo + 360; }
+            else if (way == 0) { lo = j.motionMin; hi = j.motionMax; }
+            const bool ring = loops.has(dofKey(j.id, way));
+            JointValues values;
+            for (int s = 0; s <= steps && !hit; s++) {
+                float v = lo + (hi - lo) * s / (float)steps;
+                values[dofKey(j.id, way)] = v;
+                if (ring && solveLoops(doc, loops, values, {dofKey(j.id, way)}) > kLoopClosed) break;  // it can't get there
+                Manifold moved = placed(whole, bodyMotion(doc, r, body, values));
+                for (auto& [other, solid] : bodies) {
+                    if (other == body || solid.IsEmpty() || std::find(carried.begin(), carried.end(), other) != carried.end()) continue;
+                    const double vol = sharedVolume(moved ^ (ring ? placed(solid, bodyMotion(doc, r, other, values)) : solid));
+                    if (vol > 0) { MotionHit h; h.jointId = j.id; h.otherBody = other; h.way = way; h.value = v; h.volume = vol; out.push_back(h); hit = true; break; }
+                }
             }
         }
     }
     return out;
 }
 
-const Feature* placingJoint(const Document& doc, const BuildResult& r, int body) {
+const Feature* placingJoint(const Document& doc, const BuildResult& r, int body, int end, int stage) {
     const Feature* j = nullptr;
     int at = -1;
-    for (size_t i = 0; i < doc.features.size(); i++) {
+    for (size_t i = 0; i < doc.features.size() && (int)i < end; i++) {
         const Feature& f = doc.features[i];
-        if (f.type == FeatureType::Joint && !f.suppressed && f.edges.size() >= 2 && doc.sameUnit(std::max(1, f.body), body) && !doc.sameUnit(f.sourceId, body)) { j = &f; at = (int)i; }
+        if (f.type == FeatureType::Joint && !f.suppressed && !f.closes && f.edges.size() >= 2 && doc.sameUnit(std::max(1, f.body), body, stage) && !doc.sameUnit(f.sourceId, body, stage)) { j = &f; at = (int)i; }
     }
     if (!j || at >= (int)r.errors.size() || !r.errors[at].empty()) return nullptr;
     return j;
@@ -2608,9 +2674,13 @@ std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int bo
     return out;
 }
 
-bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps) {
-    lo = std::min(joint.motionMin, joint.motionMax);
-    hi = std::max(joint.motionMin, joint.motionMax);
+bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps, int way) {
+    dofLimits(joint, way, lo, hi);
+    const int key = dofKey(joint.id, way);
+    const bool endless = lo <= -kEndless;
+    if (endless) { lo = dofRest(joint, way) - 360; hi = lo + 720; steps = std::max(steps, 72); }
+    const LoopModel loops = prepareLoops(doc, r);
+    const bool ring = loops.has(key);
     if (!r.solids || !joint.motion) return false;
     const auto& bodies = r.solids->bodies;
     int body = std::max(1, joint.body);
@@ -2628,6 +2698,10 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
             }
             if (j->sourceId == b) break;
         }
+        if (!driven && ring) {  // ... and so does everything in the same ring
+            const std::vector<int> keys = keysOf(doc, r, b);
+            driven = std::any_of(keys.begin(), keys.end(), [&](int k) { return loops.has(k); });
+        }
         if (driven) carried.push_back(b);
     }
     Manifold mover, rest;
@@ -2637,19 +2711,28 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
         if (std::find(carried.begin(), carried.end(), id) != carried.end()) { mover = mover + solid; movers.push_back({id, &solid}); }
         else rest = rest + solid;
     }
-    if (mover.IsEmpty() || rest.IsEmpty()) return true;
-    if (sharedVolume(mover ^ rest) > 0) return false;  // stuck in something already: can't tell
-    float start = std::clamp(jointRest(joint), lo, hi);
+    auto unlimited = [&]() { if (endless) { lo = -kEndless; hi = kEndless; } };
+    if (!ring && (mover.IsEmpty() || rest.IsEmpty())) { unlimited(); return true; }
+    if (sharedVolume(mover ^ rest) > 0) { unlimited(); return false; }  // stuck in something already: can't tell
+    float start = std::clamp(dofRest(joint, way), lo, hi);
+    JointValues last;
     auto hits = [&](float v) {
-        JointValues values = {{joint.id, v}};
+        JointValues values = last;
+        values[key] = v;
+        if (ring) {
+            if (solveLoops(doc, loops, values, {key}) > kLoopClosed) return true;  // it can't get there
+            last = values;
+        }
         Manifold moved;
         for (auto& [id, solid] : movers) moved = moved + placed(*solid, bodyMotion(doc, r, id, values));
         return sharedVolume(moved ^ rest) > 0;
     };
     // walk out from where it rests to each end; at the first hit, narrow down where contact starts
+    bool stopped = false;
     for (int side = 0; side < 2; side++) {
         float end = side ? hi : lo;
         float freeV = start;
+        last.clear();
         for (int s = 1; s <= steps; s++) {
             float v = start + (end - start) * s / (float)steps;
             if (!hits(v)) { freeV = v; continue; }
@@ -2659,9 +2742,11 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
                 (hits(m) ? b : a) = m;
             }
             (side ? hi : lo) = a;
+            stopped = true;
             break;
         }
     }
+    if (!stopped) unlimited();
     return true;
 }
 
@@ -2680,7 +2765,8 @@ struct BuildStage {  // everything the features before one place in the timeline
     std::map<int, int> jointParent;  // body -> the body it is jointed onto (it rides along when that one moves)
     refs::Tracker::State makers;     // which feature made which face
     std::map<int, Matrix> jointCarried;  // joints whose two sides moved on together later (see BuildResult)
-    std::vector<std::pair<int, manifold::mat3x4>> swings;  // opened hinges: body and its swing, done at the end
+    struct Swing { int joint, body; manifold::mat3x4 by; };
+    std::vector<Swing> swings;  // opened hinges, done at the end
     std::map<int, BuildResult::SheetPlace> sheets;
     std::set<int> made;              // bodies known to have material without working them out (see buildSteps)
 };
@@ -2786,7 +2872,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     if (memory) {
         run.fonts = doc.fonts;
         run.previewShell = g_previewShell;
-        for (const Component& c : doc.components) run.units.push_back(c.bodies);
+        auto held = [&](const std::vector<int>& b, int after, const std::vector<std::pair<int, float>>& then) {
+            run.units.push_back(b);
+            if (!after) return;
+            run.units.push_back({0, doc.heldFrom(after)});
+            for (auto [key, v] : then) { run.units.back().push_back(key); run.units.back().push_back((int)std::lround(v * 1000)); }
+        };
+        for (const Component& c : doc.components) held(doc.inside(c), c.after, c.then);
+        for (const RigidGroup& g : doc.rigidGroups) if (!g.off) { run.units.push_back({-1}); held(g.bodies, g.after, g.then); }
         for (const Feature& f : doc.features) run.keys.emplace_back(f);
         // Features that look at later ones: a sheet folds with the flanges and bends after it, and a pattern may
         // follow a sketch further on. From there on, everything counts as changed.
@@ -3146,7 +3239,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     auto carryJoints = [&](size_t before, const std::set<int>& moving, const mat3x4& m) {
         std::set<int> all;
         for (int b : moving)
-            for (int k : doc.together(b)) all.insert(k);
+            for (int k : doc.together(b, (int)before)) all.insert(k);
         Matrix rm = rayMatrix(m);
         for (size_t k = 0; k < before; k++) {
             const Feature& j = doc.features[k];
@@ -3154,7 +3247,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             auto was = stage.jointCarried.find(j.id);
             stage.jointCarried[j.id] = was == stage.jointCarried.end() ? rm : MatrixMultiply(was->second, rm);
         }
-        for (auto& [b, swing] : swings)
+        for (auto& [joint, b, swing] : swings)
             if (auto p = jointParent.find(b); all.count(b) && p != jointParent.end() && all.count(p->second)) swing = refs::compose(refs::compose(m, swing), refs::inverse(m));
     };
     // The shapes of sketch `i` that are tied to edges of the part go to where those are now, and take along what is tied to them.
@@ -3271,7 +3364,51 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         stage.makers = {};
     };
     const size_t apart = std::max<size_t>(1, (count + 7) / 8);
+    // A component or rigid group that was made after step i: from here on its bodies keep the places they had to each other
+    // then, also when a joint that put one of them there was changed since.
+    auto holdTogether = [&](size_t i) {
+        auto hold = [&](const std::vector<int>& members, const std::vector<std::pair<int, float>>& then) {
+            const int end = (int)i + 1, before = (int)i;
+            r.jointCarried = stage.jointCarried;
+            Matrix lead = MatrixIdentity();
+            int leader = -1;
+            for (int k = 0; k < end; k++) {  // the last joint to something outside decides where all of it is
+                const Feature& j = doc.features[k];
+                if (j.type != FeatureType::Joint || j.suppressed || j.closes || !r.errors[k].empty()) continue;
+                if (std::find(members.begin(), members.end(), std::max(1, j.body)) != members.end() && !doc.sameUnit(j.body, j.sourceId, end)) leader = std::max(1, j.body);
+            }
+            if (leader >= 0) lead = MatrixInvert(poseThen(doc, r, leader, then, end, before));
+            std::vector<std::pair<std::set<int>, mat3x4>> moves;
+            std::set<int> done;
+            for (int b : members) {
+                if (done.count(b) || b == leader) continue;
+                const Matrix by = MatrixMultiply(poseThen(doc, r, b, then, end, before), lead);
+                std::set<int> riders;
+                for (int k : doc.together(b, before)) { riders.insert(k); done.insert(k); }
+                float off = 0;
+                const float16 now = MatrixToFloatV(by), still = MatrixToFloatV(MatrixIdentity());
+                for (int k = 0; k < 16; k++) off = std::max(off, std::fabs(now.v[k] - still.v[k]));
+                if (off < 2e-5f || riders.count(leader)) continue;
+                for (bool more = true; more;) {  // what sits on it, and isn't in the group itself
+                    more = false;
+                    for (auto& [child, parent] : jointParent)
+                        if (riders.count(parent) && !riders.count(child) && std::find(members.begin(), members.end(), child) == members.end())
+                            for (int k : doc.together(child, before)) more = riders.insert(k).second || more;
+                }
+                moves.push_back({riders, fromRay(by)});
+            }
+            if (!moves.empty()) settled();
+            for (auto& [riders, by] : moves) {
+                carryJoints(i + 1, riders, by);
+                for (int b : riders)
+                    if (auto at = bodies.find(b); at != bodies.end()) { at->second = moveBy(at->second, by); moveSheet(b, by); }
+            }
+        };
+        for (const Component& c : doc.components) if (c.after && doc.heldFrom(c.after) == (int)i + 1) hold(doc.inside(c), c.then);
+        for (const RigidGroup& g : doc.rigidGroups) if (g.after && !g.off && doc.heldFrom(g.after) == (int)i + 1) hold(g.bodies, g.then);
+    };
     for (size_t i = start; i < count; i++) {
+        if (i > start) holdTogether(i - 1);
         if (memory && (i == change || i % apart == 0 || i + 3 > count) && !run.stages.count(i)) keepStage(i);
         if (memory && i == change && i > 0) {  // most likely changed again soon: have the bodies before it ready
             settleBodies();
@@ -3461,7 +3598,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (f.edges.size() < 2) { r.errors[i] = "Click a face of the body to move, then the face it goes onto"; continue; }
             auto b = bodies.find(std::max(1, f.body));
             if (b == bodies.end() || b->second.empty()) { r.errors[i] = noBody(i, std::max(1, f.body), "The body to move isn't there"); continue; }
-            if (doc.sameUnit(b->first, f.sourceId)) { r.errors[i] = "Both faces are on the same component"; continue; }
+            if (doc.sameComponent(b->first, f.sourceId) && doc.sameUnit(b->first, f.sourceId, (int)i)) { r.errors[i] = "Both faces are on the same component"; continue; }
             // Find both faces again where they are now (earlier features may have resized the bodies).
             Feature g = f;
             // By name when the faces have one; otherwise by where they were (older files), and then they get a name.
@@ -3522,19 +3659,34 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             r.picks[f.id] = kept;
             for (int side = 0; side < 2; side++) g.edges[side].a = hold[side];
             if (f.offX || f.offY) {
-                Vector3 x, y;
-                jointAxes(g.edges[1].n1, x, y);
+                Vector3 n, x, y;
+                jointFrame(g, n, x, y);
                 g.edges[1].a = Vector3Add(g.edges[1].a, Vector3Add(Vector3Scale(x, f.offX), Vector3Scale(y, f.offY)));
             }
             int targetBody = target != bodies.end() && target != b ? target->first : -1;
+            // the face it sits on may have moved (or lean another way): the hinge line goes with it
+            Vector3 n0 = Vector3Normalize(f.edges[1].n1), n1 = Vector3Normalize(g.edges[1].n1);
+            Quaternion lean = Vector3DotProduct(n0, n1) > 0.99999f ? QuaternionIdentity() : QuaternionFromVector3ToVector3(n0, n1);
+            auto along = [&](Vector3 p) { return Vector3Add(kept[1].a, Vector3RotateByQuaternion(Vector3Subtract(p, f.edges[1].a), lean)); };
+            Vector3 ha = along(f.hingeA), hb = along(f.hingeB);
+            bool hinge = f.motion == 3 && Vector3Distance(ha, hb) > 1e-4f;
+            if (f.closes) {  // the other joints bring the two faces together (closeLoops)
+                if (targetBody < 0) { r.errors[i] = noBody(i, f.sourceId, "The body it sits on isn't there"); continue; }
+                r.jointFaces[f.id] = {g.edges[0].a, g.edges[1].a};
+                if (hinge) r.jointHinges[f.id] = {ha, hb, false};
+                continue;
+            }
+            // Between two parts of a rigid group it only says where this one was put: the rest of the group stays.
+            const bool within = doc.sameUnit(b->first, f.sourceId, (int)i);
+            auto unit = [&](int body) { return within ? doc.mates(body, (int)i) : doc.together(body, (int)i); };
             // the rest of its component, and what is jointed onto any of it, ride along (an assembly moves as a whole)
             std::set<int> riders;
-            for (int k : doc.together(b->first)) riders.insert(k);
+            for (int k : unit(b->first)) riders.insert(k);
             for (bool more = true; more;) {
                 more = false;
                 for (auto& [child, parent] : jointParent)
                     if (riders.count(parent) && !riders.count(child))
-                        for (int k : doc.together(child)) more = riders.insert(k).second || more;
+                        for (int k : unit(child)) more = riders.insert(k).second || more;
             }
             if (targetBody >= 0 && riders.count(targetBody)) {
                 r.errors[i] = "That would join the body onto itself (it is carried by the body it sits on)";
@@ -3547,13 +3699,20 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 for (int q = 0; q < 3; q++)
                     for (int rr = 0; rr < 3; rr++) m[q][rr] = q == rr ? 1 : 0;
                 m[3] = {0, 0, 0};
+                Matrix along = MatrixIdentity();  // what it sits on was turned since: it goes along
+                if (!f.ringAt.empty() && targetBody >= 0) {
+                    r.jointCarried = stage.jointCarried;
+                    along = MatrixInvert(poseThen(doc, r, targetBody, f.ringAt, (int)i, (int)i));
+                    m = fromRay(along);
+                }
+                if (f.posed && f.motion && f.motion != 3) {  // ... and from there to where its values say
+                    Feature was = g;
+                    was.edges[1].a = hold[1];
+                    was.offX = was.offY = was.tiltX = was.tiltY = was.distance = was.angle = 0;
+                    dofRest(was, 0) = f.builtAt;
+                    m = fromRay(MatrixMultiply(along, jointMotion(was, dofRest(f, 0), dofCount(f) > 1 ? dofRest(f, 1) : 0, dofCount(f) > 2 ? dofRest(f, 2) : 0)));
+                }
             }
-            // the face it sits on may have moved (or lean another way): the hinge line goes with it
-            Vector3 n0 = Vector3Normalize(f.edges[1].n1), n1 = Vector3Normalize(g.edges[1].n1);
-            Quaternion lean = Vector3DotProduct(n0, n1) > 0.99999f ? QuaternionIdentity() : QuaternionFromVector3ToVector3(n0, n1);
-            auto along = [&](Vector3 p) { return Vector3Add(kept[1].a, Vector3RotateByQuaternion(Vector3Subtract(p, f.edges[1].a), lean)); };
-            Vector3 ha = along(f.hingeA), hb = along(f.hingeB);
-            bool hinge = f.motion == 3 && Vector3Distance(ha, hb) > 1e-4f;
             BodySolid placedBody = moveBy(b->second, m);
             if (hinge) {
                 placedBody.settle();
@@ -3566,7 +3725,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 r.jointHinges[f.id] = {ha, hb, flip};
                 // Opened hinges are swung at the very end, so later joints and features work on the
                 // closed assembly (a knob jointed onto a lid stays put on the lid however far it opens).
-                if (std::fabs(f.hingeAngle) > 1e-6f) swings.push_back({b->first, turnAbout(flip ? hb : ha, flip ? Vector3Negate(u) : u, f.hingeAngle)});
+                if (std::fabs(f.hingeAngle) > 1e-6f) swings.push_back({f.id, b->first, turnAbout(flip ? hb : ha, flip ? Vector3Negate(u) : u, f.hingeAngle)});
             }
             carryJoints(i, riders, m);
             b->second = placedBody;
@@ -3577,7 +3736,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 rb->second = moveBy(rb->second, m);
                 moveSheet(rider, m);
             }
-            for (int k : doc.together(b->first)) jointParent.erase(k);
+            for (int k : unit(b->first)) jointParent.erase(k);
             if (targetBody >= 0) jointParent[b->first] = targetBody;
             continue;
         }
@@ -4648,6 +4807,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             track.add(partId, f.id, solid);
         }
     }
+    if (start < count) holdTogether(count - 1);
     if (memory) {
         keepStage(count);
         // The program now puts what was found out about picked faces into the document (rememberPicks). That
@@ -4687,13 +4847,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     // Open the hinges: the last joint first (a hinged part on a hinged lid swings on the closed lid,
     // then the lid swings and takes it along).
     for (auto it = swings.rbegin(); it != swings.rend(); ++it) {
-        std::vector<int> moving = doc.together(it->first);
+        if (const Feature* j = doc.find(it->joint); j && doc.sameUnit(it->body, j->sourceId)) continue;  // held still by a rigid group
+        std::vector<int> moving = doc.together(it->body);
         for (size_t k = 0; k < moving.size() && k < 64; k++)
             for (auto& [child, parent] : jointParent)
                 if (parent == moving[k])
                     for (int c : doc.together(child))
                         if (std::find(moving.begin(), moving.end(), c) == moving.end()) moving.push_back(c);
-        const manifold::mat3x4& t = it->second;
+        const manifold::mat3x4& t = it->by;
         Matrix sm = rayMatrix(t);
         for (int b : moving) {
             auto bb = bodies.find(b);
@@ -4722,6 +4883,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         track.add(place->second.body, f.id, flat);
     }
     r.sheets = stage.sheets;
+    for (const Feature& f : doc.features) {  // where the inserted designs ended up
+        if (f.type != FeatureType::Import || f.parts.empty() || f.suppressed) continue;
+        manifold::mat3x4 went;
+        if (!track.poseOf(f.parts[0].body, f.id, went)) continue;
+        const float turn = std::fmod(f.angle, 360.0f) * DEG2RAD, s = f.scale > 0 ? f.scale : 1;
+        const Matrix spun = f.moveAxis == 0 ? MatrixRotateX(turn) : f.moveAxis == 1 ? MatrixRotateY(turn) : MatrixRotateZ(turn);
+        r.partPose[f.id] = MatrixMultiply(MatrixMultiply(MatrixMultiply(MatrixScale(s, s, s), spun), MatrixTranslate(f.move.x, f.move.y, f.move.z)), rayMatrix(went));
+    }
     settleBodies();
     std::vector<std::pair<int, BodySolid*>> fresh;  // bodies that weren't shown before
     for (auto& [id, b] : bodies)
@@ -4778,7 +4947,27 @@ bool flatPattern(const Document& doc, const BuildResult& r, int sheetId, sheet::
     return true;
 }
 
-BuildResult buildModel(const Document& doc, BuildMemory* memory) { return buildSteps(doc, memory, false, false); }
+BuildResult buildModel(const Document& doc, BuildMemory* memory) {
+    BuildResult r = buildSteps(doc, memory, false, false);
+    if (std::none_of(doc.features.begin(), doc.features.end(), [](const Feature& f) { return f.type == FeatureType::Joint && f.closes && !f.suppressed; })) return r;
+    // Joints in a ring: when the last one doesn't meet, the others are set so that it does, and it is built again.
+    Document now = doc;
+    rememberPicks(now, r);
+    JointValues change;
+    std::vector<int> open;
+    if (closeLoops(now, r, change, open)) {
+        for (auto [key, v] : change)
+            if (Feature* j = now.find(dofJoint(key))) setRest(*j, dofWay(key), v);
+        r = buildSteps(now, memory, false, false);
+        r.loopRest = change;
+    }
+    for (int id : open) {
+        const int i = doc.indexOf(id);
+        if (i < 0 || i >= (int)r.errors.size() || !r.errors[i].empty()) continue;
+        r.warned[id] = r.errors[i] = "The loop can't close: with these sizes the two faces never meet, however the other joints stand";
+    }
+    return r;
+}
 
 Feature stepFeature(const step::Solid& s, const std::string& file) {
     Feature f;

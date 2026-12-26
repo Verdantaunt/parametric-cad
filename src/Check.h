@@ -11,6 +11,7 @@ int runCheck(int argc, char** argv);
 int checkSpeed();     // the shortcuts for large designs, broken files (CheckSpeed.cpp)
 int timeEdits(const std::string& name, struct Document doc);  // how long that design takes to build after a change
 int checkAssembly();  // components, joints between them, collisions (CheckAssembly.cpp)
+int checkJoints();    // joints that move several ways, loops, rigid groups (CheckJoints.cpp)
 int checkConstruct();  // construction planes, axes and points (CheckConstruct.cpp)
 int checkFaceRefs();  // features follow the part (CheckRefs.cpp): how many checks failed
 int checkEdits();     // finished parts survive changes anywhere in the timeline (CheckEdits.cpp)

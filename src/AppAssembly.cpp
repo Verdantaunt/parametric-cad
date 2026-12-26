@@ -38,23 +38,24 @@ std::string App::partName(int body) const {
 
 std::string App::lockedPart(const std::vector<int>& bodies) const {
     for (int b : bodies)
-        if (const Component* c = m_doc.componentOf(b); c && c->fixed) return c->name;
+        for (const Component* c = m_doc.componentOf(b); c; c = c->parent >= 0 ? m_doc.component(c->parent) : nullptr) if (c->fixed) return c->name;
     return "";
 }
 
 int App::selectedComponent() const {
     if (m_selBodies.empty()) return -1;
-    const Component* c = m_doc.componentOf(*m_selBodies.begin());
-    if (!c) return -1;
-    std::set<int> all;
-    for (int b : c->bodies)
-        if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) != m_build.bodyIds.end()) all.insert(b);
-    return all == m_selBodies ? c->id : -1;
+    for (const Component* c = m_doc.componentOf(*m_selBodies.begin()); c; c = c->parent >= 0 ? m_doc.component(c->parent) : nullptr) {
+        std::set<int> all;
+        for (int b : m_doc.inside(*c))
+            if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), b) != m_build.bodyIds.end()) all.insert(b);
+        if (all == m_selBodies) return c->id;
+    }
+    return -1;
 }
 
 // A click in the view takes the whole component; one body of it can be picked in the browser.
 void App::selectPart(int body, bool add) {
-    std::vector<int> all = m_doc.together(body);
+    std::vector<int> all = m_doc.mates(body);
     bool was = m_selBodies.count(body) > 0;
     if (!add) m_selBodies.clear();
     for (int b : all) {
@@ -73,8 +74,16 @@ Avail App::needComponent() const {
 void App::makeComponent() {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_selBodies.empty()) { message("Select the bodies that belong together first (Shift+click adds one)"); return; }
+    if (const Component* c = m_doc.component(selectedComponent())) { message(c->name + " is a component already. Select more parts to put them in one together."); return; }
+    std::set<int> within;  // components that are selected whole go into the new one as they are
     for (int b : m_selBodies)
-        if (const Component* c = m_doc.componentOf(b); c && c->inserted) { message(c->name + " is a component already"); return; }
+        for (const Component* c = m_doc.componentOf(b); c; c = c->parent >= 0 ? m_doc.component(c->parent) : nullptr) {
+            const std::vector<int> all = m_doc.inside(*c);
+            const bool whole = std::all_of(all.begin(), all.end(), [&](int k) { return m_selBodies.count(k) || std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), k) == m_build.bodyIds.end(); });
+            if (whole) { within.insert(c->id); continue; }
+            if (c->inserted) { message(c->name + " is an inserted design: select all of it, or none of it"); return; }
+            break;
+        }
     beginChange();
     int n = 1;
     auto taken = [&](const std::string& name) {
@@ -85,9 +94,19 @@ void App::makeComponent() {
     Component made;
     made.id = m_doc.nextId++;
     made.name = "Component" + std::to_string(n);
-    made.bodies.assign(m_selBodies.begin(), m_selBodies.end());
+    holdFromNow(made.after, made.then, std::vector<int>(m_selBodies.begin(), m_selBodies.end()));
+    int around = -2;  // the component all of it lay in, when that is one
+    for (int b : m_selBodies) {
+        const Component* c = m_doc.componentOf(b);
+        while (c && within.count(c->id)) c = c->parent >= 0 ? m_doc.component(c->parent) : nullptr;
+        const int id = c ? c->id : -1;
+        around = around == -2 || around == id ? id : -1;
+        if (const Component* own = m_doc.componentOf(b); !own || !within.count(own->id)) made.bodies.push_back(b);
+    }
+    made.parent = around;
+    for (Component& c : m_doc.components) if (within.count(c.id) && !within.count(c.parent)) c.parent = made.id;
     for (Component& c : m_doc.components)  // (bodies leave the component they were in)
-        c.bodies.erase(std::remove_if(c.bodies.begin(), c.bodies.end(), [&](int b) { return m_selBodies.count(b) > 0; }), c.bodies.end());
+        if (!within.count(c.id)) c.bodies.erase(std::remove_if(c.bodies.begin(), c.bodies.end(), [&](int b) { return m_selBodies.count(b) > 0; }), c.bodies.end());
     m_doc.components.push_back(made);
     rebuild();
     message("Made " + made.name + ". Drag it to move it, right-click it in the browser to give it a name.");
@@ -101,6 +120,9 @@ void App::takeApart(int id) {
     c = m_doc.component(id);
     std::string name = c->name;
     bool linked = c->inserted;
+    const int parent = c->parent;
+    if (Component* up = parent >= 0 ? m_doc.component(parent) : nullptr) up->bodies.insert(up->bodies.end(), c->bodies.begin(), c->bodies.end());
+    for (Component& k : m_doc.components) if (k.parent == id) k.parent = parent;
     if (Feature* f = m_doc.find(id); linked && f) { f->linkPath.clear(); f->linkRel.clear(); f->linkStamp = 0; }
     m_doc.components.erase(std::remove_if(m_doc.components.begin(), m_doc.components.end(), [&](const Component& k) { return k.id == id; }), m_doc.components.end());
     rebuild();
@@ -317,31 +339,9 @@ void App::startPartDrag() {
     PartDrag& d = m_partDrag;
     // A joint with motion under it (its own, or that of what it sits on) decides how the part can move.
     d.driver = -1;
-    int at = d.body;
-    for (int depth = 0; depth < 32; depth++) {
-        const Feature* j = placingJoint(m_doc, m_build, at);
-        if (!j) break;
-        if (j->motion) {
-            for (int k = 0; k < 8 && j->linkJoint >= 0; k++) {
-                const Feature* o = m_doc.find(j->linkJoint);
-                if (!o || !o->motion) break;
-                j = o;
-            }
-            d.driver = j->id;
-            d.value = m_studyOpen && m_jointValues.count(j->id) ? m_jointValues.at(j->id) : jointRest(*j);
-            break;
-        }
-        at = j->sourceId;
-    }
+    startJointDrag();
     if (m_studyOpen && d.driver < 0) { message("Only parts on a moving joint can be dragged in the motion study"); d.body = -1; return; }
-    if (d.driver >= 0) {
-        for (int b : m_build.bodyIds)
-            if (const Feature* j = placingJoint(m_doc, m_build, b); j && (j->id == d.driver || j->linkJoint == d.driver)) {
-                if (std::find(d.bodies.begin(), d.bodies.end(), b) == d.bodies.end()) d.bodies.push_back(b);
-                for (int k : carriedBodies(m_doc, m_build, b))
-                    if (std::find(d.bodies.begin(), d.bodies.end(), k) == d.bodies.end()) d.bodies.push_back(k);
-            }
-    } else {
+    if (d.driver < 0) {
         d.bodies = joinedBodies(m_doc, m_build, d.body);
         if (std::string lock = lockedPart(d.bodies); !lock.empty()) {
             message(lock == partName(d.body) ? lock + " is locked in place. Right-click it to unlock it." : partName(d.body) + " is joined to " + lock + ", which is locked in place");
@@ -374,26 +374,8 @@ void App::updatePartDrag() {
     Ray ray = ui::toWorldRay(GetMousePosition(), cam);
     bool fine = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT), shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     if (d.driver >= 0) {
-        const Feature* j = m_doc.find(d.driver);
-        if (!j) { endPartDrag(false); return; }
-        // the value that brings the spot that was taken hold of nearest to the mouse
-        JointValues values = m_studyOpen ? m_jointValues : JointValues{};
-        Vector2 mouse = GetMousePosition();
-        auto miss = [&](float v) {
-            values[d.driver] = v;
-            return Vector2Distance(ui::toScreen(Vector3Transform(d.grab, bodyMotion(m_doc, m_build, d.body, values)), cam), mouse);
-        };
-        float lo = std::min(j->motionMin, j->motionMax), hi = std::max(j->motionMin, j->motionMax);
-        float v = std::clamp(d.value, lo, hi), step = std::max((hi - lo) / 16, 1e-3f), best = miss(v);
-        for (int k = 0; k < 60 && step > 0.02f; k++) {
-            float a = std::clamp(v - step, lo, hi), b = std::clamp(v + step, lo, hi), ma = miss(a), mb = miss(b);
-            if (ma < best && ma <= mb) { v = a; best = ma; }
-            else if (mb < best) { v = b; best = mb; }
-            else step *= 0.5f;
-        }
-        d.value = fine ? v : std::clamp(std::round(v), lo, hi);
-        if (m_studyOpen) d.value = clampJoint(*j, d.value);
-        if (m_studyOpen) m_jointValues[d.driver] = d.value;
+        if (!m_doc.find(d.driver)) { endPartDrag(false); return; }
+        updateJointDrag(ray, fine, shift);
     } else {
         // Along the ground; with a view from the side, along the wall facing you. Shift: up and down.
         Vector3 look = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
@@ -444,10 +426,10 @@ void App::updatePartDrag() {
         }
     }
     // what it runs into. A heavy part is only looked at now and then.
-    if (m_warnCollisions && (Vector3Distance(d.by, d.hitBy) > 1e-4f || d.value != d.hitValue) && GetTime() - d.hitAt > d.hitCost * 5) {
+    if (m_warnCollisions && (Vector3Distance(d.by, d.hitBy) > 1e-4f || d.values != d.hitValues) && GetTime() - d.hitAt > d.hitCost * 5) {
         double t0 = GetTime();
         d.hitBy = d.by;
-        d.hitValue = d.value;
+        d.hitValues = d.values;
         d.hits.clear();
         if (d.driver < 0) d.hits = bodiesHit(m_build, d.bodies, dragMatrix(d.body));
         else for (int b : d.bodies)
@@ -468,7 +450,7 @@ Matrix App::dragMatrix(int body) const {
     const PartDrag& d = m_partDrag;
     if (!d.live) return MatrixIdentity();
     if (d.driver < 0) return std::find(d.bodies.begin(), d.bodies.end(), body) == d.bodies.end() ? MatrixIdentity() : MatrixTranslate(d.by.x, d.by.y, d.by.z);
-    return bodyMotion(m_doc, m_build, body, {{d.driver, d.value}});
+    return bodyMotion(m_doc, m_build, body, d.values);
 }
 
 void App::endPartDrag(bool keep) {
@@ -476,13 +458,12 @@ void App::endPartDrag(bool keep) {
     m_partDrag = PartDrag{};
     if (!d.live || !keep || m_studyOpen) return;  // (in the motion study the joint just stays there)
     if (d.driver >= 0) {
-        const Feature* j = m_doc.find(d.driver);
-        if (!j || std::fabs(d.value - jointRest(*j)) < 1e-4f) return;
-        beginChange();
-        Feature& f = *m_doc.find(d.driver);
-        (f.motion == 2 ? f.distance : f.motion == 3 ? f.hingeAngle : f.angle) = d.value;
-        f.exprs.erase(f.motion == 2 ? "distance" : f.motion == 3 ? "hingeAngle" : "angle");
-    } else {
+        std::vector<int> hold;
+        for (int k : d.keys) if (!loops().follows(k)) hold.push_back(k);
+        keepPose(d.values, hold);
+        return;
+    }
+    {
         if (Vector3Length(d.by) < 1e-4f) return;
         beginChange();
         size_t before = m_doc.features.size();
@@ -499,11 +480,7 @@ void App::drawPartDrag() const {
     if (!d.live) return;
     std::string s;
     if (d.driver >= 0) {
-        const Feature* j = m_doc.find(d.driver);
-        if (j) {
-            s = j->name + "  " + fmt(d.value) + (j->motion == 2 ? " mm" : "\xC2\xB0");
-            if (d.value <= std::min(j->motionMin, j->motionMax) || d.value >= std::max(j->motionMin, j->motionMax)) s += "   the joint's limit";
-        }
+        s = jointDragText();
     } else {
         const Vector3 by = toUser(d.by);
         s = "X " + fmt(by.x) + "   Y " + fmt(by.y) + "   Z " + fmt(by.z) + " mm";
@@ -712,6 +689,8 @@ void App::repickJoint(Feature& f) {
     f.exprs.erase("offX");
     f.exprs.erase("offY");
     f.sourceId = -1;
+    f.closes = false;
+    f.ringAt.clear();
     m_dirty = true;
     rebuild();
 }
@@ -728,7 +707,20 @@ std::string App::addJointFace(Feature& f, EdgeRef face, JointSnap snap, int body
         f.snaps[1] = {};
         return "";
     }
-    if (m_doc.sameUnit(body, f.body)) return "Now click a face on another part";
+    if (m_doc.sameComponent(body, f.body)) return "Now click a face on another part";
+    {
+        Feature ring = f;
+        ring.sourceId = body;
+        ring.edges.push_back(face);
+        if (canClose(ring)) {
+            ring.snaps[1] = snap;
+            ring.closes = true;
+            f = ring;
+            markBuilt(f);
+            return "";
+        }
+    }
+    if (m_doc.sameUnit(body, f.body)) return "These two are held together by a rigid group. Click a face on another part";
     auto held = [&](int b) {  // locked, or carrying something that is
         std::vector<int> go = carriedBodies(m_doc, m_edgeBuild, b);
         go.push_back(b);
@@ -745,6 +737,7 @@ std::string App::addJointFace(Feature& f, EdgeRef face, JointSnap snap, int body
         std::swap(f.snaps[0], f.snaps[1]);
         if (swapped) *swapped = true;
     }
+    markBuilt(f);
     return "";
 }
 
@@ -757,6 +750,7 @@ void App::jointClick() {
     bool swapped;
     std::string why = addJointFace(*f, face, snap, body, &swapped);
     if (!why.empty()) { message(why); return; }
+    if (f->closes) message("These parts are held by other joints already: this one closes the loop, and the others follow");
     if (swapped) message(partName(f->sourceId) + " stays where it is: " + partName(f->body) + " moves to it");
     m_dirty = true;
     rebuild();
@@ -771,7 +765,7 @@ void App::drawJointHelp() const {
     int body;
     if (f->edges.size() == 1 && !f->asBuilt && jointPick(face, snap, body)) {
         Feature g = *f;
-        if (addJointFace(g, face, snap, body).empty() && g.edges.size() == 2) {
+        if (addJointFace(g, face, snap, body).empty() && g.edges.size() == 2 && !g.closes) {
             for (int k = 0; k < 2; k++) g.edges[k].a = Vector3Add(g.edges[k].a, g.snaps[k].off);
             Matrix by = jointPlacing(g);
             std::vector<int> go = carriedBodies(m_doc, m_edgeBuild, g.body);

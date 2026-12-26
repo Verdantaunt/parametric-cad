@@ -70,6 +70,9 @@ struct Avail {
     Avail(bool usable, const char* reason) : ok(usable), why(usable ? "" : reason) {}
 };
 
+const char* jointKind(int motion);  // "rigid", "hinge"... for lists
+ui::Icon    jointIcon(int motion);
+
 // One entry of a toolbar drop-down menu.
 // What stands in the timeline: a step, or the head of a group (which is all there is of a folded one)
 struct StripCell { int step = -1, group = -1; int from = 0, to = 0; float x = 0, w = 31; };
@@ -575,7 +578,7 @@ private:
     mutable std::vector<PartMesh> m_beforeParts;
     struct NumberShown { int id; float* value; std::string count; };  // (a count has no number, only its text)
     std::vector<NumberShown> m_numbersShown;  // the numbers of the dialog in order, for Tab
-    void    startJoint(int motion = 0);  // 0 rigid, 1 turn, 2 slide, 3 hinge
+    void    startJoint(int motion = 0, bool asBuilt = false);  // 0 rigid, 1 turn, 2 slide, 3 hinge
     bool    editingJoint() const;
     int     currentBody() const;
     int     workBody() const;   // for a tool that works on one body: the selected one, or else currentBody()
@@ -1032,6 +1035,12 @@ private:
     bool            m_explodeOn = false;     // exploded view: bodies pushed apart from the middle (view only)
     float           m_explode = 0.5f;        // how far, 0..1
     bool            m_explodeDrag = false;
+    bool            m_explodePlay = false;   // out and in again
+    float           m_explodeTime = 0;
+    mutable std::map<int, Vector3> m_explodeBy;  // body -> how far at 1, for the build with this number
+    mutable int     m_explodeFor = -1;
+    void            updateExplode(float dt);
+    void            drawExplodeTrails() const;
     Vector3         explodeOffset(int body) const;
     std::vector<Vector3> m_bodyCentres;      // middle of each body's bounding box, in m_build.bodyIds order
     void            drawOverhangPanel();
@@ -1052,14 +1061,50 @@ private:
     double          m_studyTime = 0;           // play: seconds into the back-and-forth swing
     int             m_studyDrag = -1;          // the joint whose slider is being dragged
     JointValues     m_jointValues, m_jointSpeeds;
-    std::map<int, std::pair<float, float>> m_studyLimits;  // joint id -> free range (contact)
+    std::map<int, std::pair<float, float>> m_studyLimits;  // dofKey -> free range (contact)
+    std::set<int>   m_studyBack;               // turns without limits that ran into something: they go the other way
+    int             m_studyScroll = 0;
+    LoopModel       m_loops;                   // of the build with this number: use loops()
+    int             m_loopsFor = -1;
+    const LoopModel& loops();
+    bool            putJoint(int key, float v);
+    void            keepPose(const JointValues& values, const std::vector<int>& hold);
+    void            resetMotion();
+    void            playMotion(bool on, int only = -1);
+    std::string     m_motionFilm;              // a GIF of the motion to write in the next frame
+    void            exportMotion();
+    bool            renderMotion(const std::string& path);
+    bool            drawJointDialog(Feature* f);  // true: the dialog was closed or starts over
+    std::string     jointSummary(const Feature& f) const;
+    const Feature*  jointToRepeat(int id) const;
+    void            insertJoined(int id);
+    bool            canClose(const Feature& f) const;
+    void            markBuilt(Feature& f) const;
+    // Working on one part of an assembly (AppMotion.cpp). A component made here is active: the rest is faded and new bodies
+    // go into it. An inserted design is opened in a tab of its own, with the assembly standing round it.
+    struct Around { int home = 0; std::string what, where; std::vector<PartMesh> parts; };
+    std::map<int, Around> m_around;                  // by the id of the tab
+    std::map<int, int> m_active;                     // tab id -> component
+    std::set<int>   m_bodiesBefore;                  // when the last change began
+    int             activeComponent() const;         // -1 = none
+    std::set<int>   activeBodies() const;
+    void            activate(int id);
+    void            editInPlace(int id);
+    void            drawAround() const;
+    void            drawInPlaceBar();
+    void            keepNewBodies();
+    int             m_ctxRigid = -1, m_ctxNext = -1;  // the rigid group the right-click menu is about, and the next one
+    Avail           needGroup() const;
+    void            makeRigidGroup();
+    void            groupPick(int id);
+    void            holdFromNow(int& after, std::vector<std::pair<int, float>>& then, const std::vector<int>& bodies) const;
     bool            m_limitsValid = false;
     std::vector<GravityJoint> m_gravityModel;
     std::string     m_studyNote;
     void            openMotionStudy(bool open);
     void            updateMotion(float dt);
     void            ensureMotionLimits();
-    float           clampJoint(const Feature& j, float v);  // inside From..To, and inside the free range with contact on
+    float           clampJoint(const Feature& j, float v, int way = 0);  // inside From..To, and inside the free range with contact on
     void            drawMotionStudyPanel();
     bool            pickingHinge() const;
     int             m_scriptJoint = -1;        // testing: --joint ID VALUE
@@ -1379,7 +1424,9 @@ private:
         Vector3          grab{0, 0, 0};    // where on it
         std::vector<int> bodies;           // what goes along
         int              driver = -1;      // a joint that moves instead: the part turns or slides on it
-        float            value = 0;
+        std::vector<int> keys;             // ... or everything it hangs on: dofKeys, the nearest joint first
+        JointValues      values, hitValues;
+        std::map<int, std::pair<float, float>> limits;
         Vector3          by{0, 0, 0}, base{0, 0, 0};
         bool             up = false;       // Shift: up and down
         Vector3          from{0, 0, 0};    // where the mouse was on the plane or line when this direction began
@@ -1389,13 +1436,15 @@ private:
         std::vector<int> hits;             // the bodies it runs into
         double           hitAt = 0, hitCost = 0;
         Vector3          hitBy{1e30f, 0, 0};
-        float            hitValue = 1e30f;
     };
     PartDrag               m_partDrag;
     bool                   canDrag(int body) const;
     void                   startPartDrag();
     void                   updatePartDrag();
     void                   endPartDrag(bool keep);
+    void                   startJointDrag();
+    void                   updateJointDrag(const Ray& ray, bool fine, bool shift);
+    std::string            jointDragText() const;
     Matrix                 dragMatrix(int body) const;
     void                   drawPartDrag() const;
     std::string            lockedPart(const std::vector<int>& bodies) const;  // the name of one that is locked in place, or ""

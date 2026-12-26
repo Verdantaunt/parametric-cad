@@ -1,5 +1,6 @@
 #include "Parameters.h"
 #include "Expr.h"
+#include "Motion.h"
 #include "SketchSolver.h"
 
 #include "raymath.h"
@@ -43,7 +44,9 @@ const KeyInfo kFeatureKeys[] = {
     {"sheetThickness", "Sheet thickness", "thickness", L}, {"bendRadius", "Bend radius", "bend_radius", L}, {"kFactor", "K-factor", "k", P},
     {"sheetWidth", "Width", "width", L}, {"widthOff1", "First offset", "offset1", L}, {"widthOff2", "Second offset", "offset2", L}, {"ownRadius", "Own bend radius", "bend_radius", L},
     {"hemGap", "Gap in the hem", "gap", L}, {"cornerGap", "Gap in corners", "corner_gap", L}, {"reliefWidth", "Slot width", "slot_width", L}, {"reliefDepth", "Slot depth", "slot_depth", L}, {"cornerSize", "Corner hole", "corner_hole", L},
-    {"motionMin", "Motion from", "from", L}, {"motionMax", "Motion to", "to", L}, {"hingeAngle", "Hinge angle", "angle", A}, {"linkRatio", "Link ratio", "ratio", P}, {"scale", "Scale", "scale", P}};
+    {"motionMin", "Motion from", "from", L}, {"motionMax", "Motion to", "to", L}, {"hingeAngle", "Hinge angle", "angle", A}, {"linkRatio", "Link ratio", "ratio", P},
+    {"tiltX", "Tilt X", "tilt_x", A}, {"tiltY", "Tilt Y", "tilt_y", A}, {"axesTurn", "Axes turned", "axes", A}, {"screwPitch", "Slides per turn", "pitch", L},
+    {"wayMin0", "Second way, from", "from2", L}, {"wayMax0", "Second way, to", "to2", L}, {"wayMin1", "Third way, from", "from3", L}, {"wayMax1", "Third way, to", "to3", L}, {"scale", "Scale", "scale", P}};
 const KeyInfo kShapeKeys[] = {
     {"x", "X", "x", L}, {"y", "Y", "y", L}, {"x2", "X of the end", "x2", L}, {"y2", "Y of the end", "y2", L}, {"w", "width", "width", L}, {"h", "height", "height", L},
     {"starInner", "inner size, %", "inner", P}, {"diameter", "diameter", "diameter", L}, {"radius", "corner radius", "radius", L}, {"rotation", "rotation", "rotation", A}};
@@ -90,7 +93,10 @@ bool inUse(const Feature& f, const std::string& key, float v) {
     case FeatureType::Thread: return any({"distance", "pitch"}) || (key == "clearance" && f.threadInside);
     case FeatureType::Joint:
         if (key == "distance" || key == "angle") return v != 0;
-        if (key == "motionMin" || key == "motionMax") return f.motion != 0;
+        if (key == "motionMin" || key == "motionMax") return f.motion != 0 && !(f.endless && f.motion != 2 && f.motion != 3);
+        if (any({"wayMin0", "wayMax0"})) return dofCount(f) > 1 && !(f.motion == 4 && f.screwPitch != 0);
+        if (any({"wayMin1", "wayMax1"})) return dofCount(f) > 2;
+        if (any({"tiltX", "tiltY", "axesTurn", "screwPitch"})) return v != 0;
         return (key == "hingeAngle" && f.motion == 3) || (key == "linkRatio" && f.linkJoint >= 0);
     case FeatureType::Import:
         if (key == "canvasWidth" || key == "thin") return !f.canvasData.empty();
@@ -228,6 +234,7 @@ std::vector<NumberInfo> documentNumbers(const Document& given) {
             n.kind    = info ? info->kind : L;
             if (f.type == FeatureType::EdgeFillet) n.label = f.edgeChamfer ? "Distance" : "Radius";
             if (k.rfind("motion", 0) == 0) n.kind = f.motion == 2 ? L : A;
+            if (k.rfind("way", 0) == 0) n.kind = f.motion == 7 ? A : L;
             if (const size_t at = k.find('@'); at != std::string::npos)
                 for (int h = 1; h < holeCount(f); h++) if (k.substr(at + 1) == std::to_string(holeShape(f, h))) n.label = "Hole " + std::to_string(h + 1) + ", " + n.label;
             n.whole = whole;

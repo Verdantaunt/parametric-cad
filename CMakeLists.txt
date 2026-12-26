@@ -61,6 +61,7 @@ add_executable(ParametricCAD
     src/CheckSheet.cpp
     src/CheckSpeed.cpp
     src/CheckAssembly.cpp
+    src/CheckJoints.cpp
     src/CheckTools.cpp
     src/CheckSketch.cpp
     src/CheckParams.cpp
@@ -119,6 +120,7 @@ add_executable(ParametricCAD
     src/StressStudy.cpp
     src/StressReport.cpp
     src/AppStress.cpp
+    src/AppMotion.cpp
     src/OrbitCamera.cpp
     src/Geometry.cpp
     src/StlExport.cpp

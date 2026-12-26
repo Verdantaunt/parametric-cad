@@ -167,6 +167,7 @@ void App::drawBoxSelect() const {
 // ---------------------------------------------------------------------------
 void App::openContextMenu(int group) {
     m_ctxGroup = group;
+    m_ctxRigid = std::exchange(m_ctxNext, -1);
     m_menuItems.clear();
     auto item = [&](int id, Icon ic, const std::string& label, const std::string& key = "", const Avail& on = {}, bool active = false) {
         m_menuItems.push_back({id, ic, label, key, on.ok, active, on.why});
@@ -246,6 +247,11 @@ void App::openContextMenu(int group) {
         item(5002, Icon::Eye, "Show only this");
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
         item(5013, Icon::Select, "Clear selection", "Esc");
+    } else if (const RigidGroup* g = m_doc.group(m_ctxRigid); g && m_mode == Mode::Model) {
+        item(-5, Icon::RigidGroup, g->name, "", Avail(false, ""));
+        item(9410, g->off ? Icon::Eye : Icon::EyeOff, g->off ? "Switch on" : "Switch off");
+        item(9411, Icon::Rename, "Rename...");
+        item(9412, Icon::Bin, "Delete the group");
     } else if (m_mode == Mode::Model && !m_selBodies.empty()) {
         int n = (int)m_selBodies.size();
         const Component* comp = m_doc.component(selectedComponent());
@@ -255,9 +261,12 @@ void App::openContextMenu(int group) {
             item(5050, comp->fixed ? Icon::Unlock : Icon::Lock, comp->fixed ? "Unlock" : "Lock in place");
             if (comp->inserted) {
                 item(5051, Icon::Insert, "Insert another one");
+                if (jointToRepeat(comp->id)) item(9416, Icon::Joint, "Insert another, joined the same way");
+                item(9414, Icon::Extrude, "Edit in place");
                 item(5052, Icon::OpenOutside, "Open its design");
                 item(5058, Icon::Move, "Position...");
             }
+            if (!comp->inserted) item(9415, Icon::Extrude, activeComponent() == comp->id ? "Stop working on it" : "Work on this one only");
             item(5053, Icon::Rename, "Rename...");
         }
         if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
@@ -283,10 +292,11 @@ void App::openContextMenu(int group) {
         item(5006, Icon::Paint, "Colour...", "A");
         if (!comp) item(9862, Icon::Rename, "Rename", "F2", Avail(n == 1, "Works on one body: select only that one."));
         if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
-        if (!comp) item(5057, Icon::MakeComponent, "Make a component");
+        if (!comp) item(5057, Icon::MakeComponent, m_doc.outermost(*m_selBodies.begin()) ? "Put these in one component" : "Make a component");
+        if (needGroup().ok) item(9413, Icon::RigidGroup, "Hold these together (rigid group)");
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
-        item(5009, Icon::Revolve, "Turn joint", "", two);
-        item(5010, Icon::Move, "Slider joint", "", two);
+        item(5009, Icon::TurnJoint, "Turn joint", "", two);
+        item(5010, Icon::SliderJoint, "Slider joint", "", two);
         if (comp) {
             item(5054, Icon::Body, comp->inserted ? "Unlink and make loose bodies" : "Make loose bodies");
         }
@@ -362,6 +372,11 @@ void App::openContextMenu(int group) {
 
 void App::runContextPick(int id) {
     if (id >= 9850) { runTimelinePick(id); return; }
+    if (id == 9413) { makeRigidGroup(); return; }
+    if (id == 9416) { insertJoined(selectedComponent()); return; }
+    if (id == 9414) { editInPlace(selectedComponent()); return; }
+    if (id == 9415) { activate(activeComponent() == selectedComponent() ? -1 : selectedComponent()); return; }
+    if (id >= 9410) { groupPick(id); return; }
     switch (id) {
     // sketch
     case 5040:
@@ -490,10 +505,8 @@ void App::runContextPick(int id) {
     case 5023: deleteFeature(m_selectedFeature); break;
     case 5024: {
         bool playing = m_motionPlaying && m_motionOnly == m_selectedFeature;
-        m_motionPlaying = !playing;
-        m_motionOnly = m_selectedFeature;
-        m_studyTime = 0;
         m_jointValues.clear();
+        playMotion(!playing, m_selectedFeature);
         break;
     }
     case 5025: case 5034: openMotionStudy(true); break;

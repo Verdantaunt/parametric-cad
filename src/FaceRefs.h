@@ -77,6 +77,7 @@ public:
     // Keep these in step with the bodies while the model is built: call one of them after every change to a body.
     void add(int body, int feature, const manifold::Manifold& solid, const std::vector<Stand>& stands = {});
     void move(int body, const manifold::mat3x4& m);
+    bool poseOf(int body, int feature, manifold::mat3x4& out) const;  // how far what `feature` put in this body has been moved since
     void copyTo(int from, int to, const manifold::mat3x4& m);  // `to` also gets the pieces of `from`, moved by m
     void drop(int body);
     // `to` is body `from` with everything on one side of a plane taken off: the same faces, and a cut one (kCutFace).
