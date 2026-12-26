@@ -379,7 +379,24 @@ Change offset(const Mesh& m, const std::vector<char>& picked, double distance, s
     return c;
 }
 
-bool carry(const Mesh& m, const std::vector<char>& picked, double distance, Change& out) {
+bool upright(const Mesh& m, const std::vector<char>& picked) {
+    vec3 n(0, 0, 0);
+    double most = 0;
+    std::vector<char> border(m.verts.size());
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (!picked[t]) continue;
+        if (m.areas[t] > most) { most = m.areas[t]; n = m.normals[t]; }
+        for (int v : m.tris[t]) border[v] = 1;
+    }
+    for (size_t t = 0; t < m.tris.size(); t++) {
+        if (narrow(m, (int)t) || (!picked[t] && !border[m.tris[t][0]] && !border[m.tris[t][1]] && !border[m.tris[t][2]])) continue;
+        const double way = linalg::dot(m.normals[t], n);
+        if (picked[t] ? way < 1 - 1e-6 : std::fabs(way) > 1e-4) return false;
+    }
+    return most > 0;
+}
+
+bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, Change& out) {
     std::vector<char> thin(m.tris.size());
     for (size_t t = 0; t < m.tris.size(); t++) thin[t] = narrow(m, (int)t);
     struct Flat { vec3 n; double area = 0; std::vector<int> tris; };
@@ -396,10 +413,14 @@ bool carry(const Mesh& m, const std::vector<char>& picked, double distance, Chan
     for (const auto& [face, f] : flats) {
         for (int t : f.tris) if (!thin[t] && m.areas[t] > 1e-3 && linalg::dot(m.normals[t], f.n) < 0.9999) return false;  // a curved one
         // the roundings it runs into, and how far the walls behind those lean
-        std::set<int> beside;
+        std::set<int> beside, slopes;
         for (int t : f.tris)
-            for (int o : m.beside[t])
-                if (o >= 0 && !picked[o] && !thin[o] && !thin[t] && linalg::dot(m.normals[o], f.n) > 0.97) beside.insert(m.face[o]);
+            for (int o : m.beside[t]) {
+                if (o < 0 || picked[o] || thin[o] || thin[t]) continue;
+                const double way = linalg::dot(m.normals[o], f.n);
+                if (bevel[o] && way > 0.1 && way < 0.995) slopes.insert(m.face[o]);
+                else if (way > 0.97) beside.insert(m.face[o]);
+            }
         double lean = 0;
         std::set<int> curved;
         for (size_t t = 0; t < m.tris.size(); t++) {
@@ -407,6 +428,7 @@ bool carry(const Mesh& m, const std::vector<char>& picked, double distance, Chan
             if (linalg::dot(m.normals[t], f.n) < 0.96) curved.insert(m.face[t]);
         }
         if (curved.size() != beside.size()) return false;  // (it bends into another flat face: no rounding)
+        beside.insert(slopes.begin(), slopes.end());
         for (size_t t = 0; t < m.tris.size(); t++) {
             if (thin[t] || !beside.count(m.face[t])) continue;
             for (int o : m.beside[t])

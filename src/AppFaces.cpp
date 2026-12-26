@@ -281,7 +281,7 @@ bool App::drawFaceDialog(Feature* f) {
     switch (f->type) {
     case FeatureType::PressPull:
         panelNumber(1, "Distance (mm)", f->distance);
-        if (panelCheck("Roundings follow", f->pullRound)) { m_dirty = true; rebuild(); }
+        if (panelCheck("Edges follow", f->pullRound)) { m_dirty = true; rebuild(); }
         hint = "More than 0 pulls the faces out, less than 0 pushes them in. On a hole: more than 0 makes it smaller.";
         break;
     case FeatureType::Draft:

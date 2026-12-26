@@ -3757,7 +3757,13 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     std::vector<char> picked;
                     faces::Change c;
                     if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
-                    if (faces::carry(mesh, picked, f.distance, c)) {
+                    std::vector<char> bevel(mesh.tris.size());
+                    const std::vector<int> owner = track.owners(partId, part.m.GetMeshGL());
+                    bool bevels = false;  // (a layer pulled out earlier has the bevels that came along then)
+                    for (size_t k = 0; k < i; k++) bevels = bevels || (doc.features[k].type == FeatureType::EdgeFillet && doc.features[k].edgeChamfer);
+                    for (size_t t = 0; bevels && t < bevel.size() && t < owner.size(); t++)
+                        if (const Feature* by = doc.find(owner[t]); by) bevel[t] = by->type == FeatureType::EdgeFillet ? by->edgeChamfer : by->type == FeatureType::PressPull && by->pullRound;
+                    if (faces::carry(mesh, picked, bevel, f.distance, c)) {
                         const Manifold after = c.on(part);
                         if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
                         r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
@@ -3769,6 +3775,15 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         continue;
                     }
                 }
+                // One flat face: what is beside it is carried on until it meets the face again, or, in files from before
+                // v1.29, the face grows straight out (the same thing when all of that is square to it).
+                bool single = false;
+                if (!several && std::fabs(f.distance) > 1e-6f) {
+                    faces::Mesh mesh;
+                    std::vector<char> picked;
+                    if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+                    single = several = f.pullRound || faces::upright(mesh, picked);
+                }
                 if (several) {
                     faces::Mesh mesh;
                     std::vector<char> picked;
@@ -3776,15 +3791,17 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};  // follow the face as earlier features change
                     std::string error;
                     const faces::Change c = faces::offset(mesh, picked, f.distance, error);
-                    if (!error.empty()) { r.errors[i] = error; continue; }
-                    const Manifold after = c.on(part);
-                    if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
-                    part = after;
-                    made.erase(partId);
-                    const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
-                    track.add(partId, f.id, c.add, moved);
-                    track.add(partId, f.id, c.cut, moved);
-                    continue;
+                    if (!error.empty() && !single) { r.errors[i] = error; continue; }
+                    const Manifold after = error.empty() ? c.on(part) : Manifold();
+                    if (error.empty() && after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
+                    if (error.empty()) {
+                        part = after;
+                        made.erase(partId);
+                        const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
+                        track.add(partId, f.id, c.add, moved);
+                        track.add(partId, f.id, c.cut, moved);
+                        continue;
+                    }
                 }
             }
             // Push or pull one flat face: grow a prism out of it (adds) or sink one into it (cuts).

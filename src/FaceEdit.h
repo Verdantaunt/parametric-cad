@@ -33,8 +33,11 @@ struct Change {
 // Move the triangles of these faces out along their normals (distance < 0: in).
 Change offset(const Mesh& m, const std::vector<char>& picked, double distance, std::string& error);
 // The same for flat faces that run into roundings: those come along, so a rounded box is still a rounded box when its top is
-// pulled up. False when there are none beside them, or when it can't be done that way; then `offset` is right.
-bool carry(const Mesh& m, const std::vector<char>& picked, double distance, Change& out);
+// pulled up. So do the bevels beside them (`bevel`: the triangles of those). False when there are none beside them, or when
+// it can't be done that way; then `offset` is right.
+bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, Change& out);
+// Are the picked triangles one flat face with everything around it square to it?
+bool upright(const Mesh& m, const std::vector<char>& picked);
 // A plate on these faces, this thick, with sides square to them (thickness < 0: on the inside).
 manifold::Manifold thicken(const Mesh& m, const std::vector<char>& picked, double thickness, std::string& error);
 // Lean the faces over by `degrees`, turning them where they cross the plane through `at` square to `pull`.
