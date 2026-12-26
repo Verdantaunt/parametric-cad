@@ -4130,6 +4130,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             std::vector<std::array<Vector3, 3>> tris;
             float off = 0;
             refs::Tracker::Bodies mine = {{std::max(1, f.body), &part.m}};
+            // one side of a split face: refindFace only sees that it is all in one plane
+            if (pick.names.empty() && std::any_of(doc.features.begin(), doc.features.begin() + i, [](const Feature& o) { return o.type == FeatureType::SplitFace; }))
+                track.nameFace(pick, p, n, mine, false);
             if (!pick.names.empty()) {
                 refs::FaceHit hit;
                 if (!track.findFace(pick, mine, hit)) {

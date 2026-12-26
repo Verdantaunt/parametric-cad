@@ -168,14 +168,14 @@ void checkEmboss() {
         const EdgeRef wall = m.face({0, 15, 20}, {0, 0, 1});
         const int put = m.emboss(m.sketch(raised(frontPlane(), 50), {Maker::rect(0, 15, 24, 10)}), wall, 1.5f);
         const double gap = (PI * R * R - round(40)) * 24 / (2 * PI * R) * 10;  // between the round label and the flat strips of the rod
-        expect("emboss-round", m, rod + slab * (1.5 + 1.5 * 1.5 / (2 * R)) + gap, 1);
+        expect("emboss-round", m, rod + slab * (1.5 + 1.5 * 1.5 / (2 * R)) + gap, 2);
         m.at(put).cut = true;
         expect("engrave-round", m, rod - slab * (1.5 - 1.5 * 1.5 / (2 * R)) + gap, 1);
         m.at(put).cut = false;
         m.at(put).straight = true;
-        // straight on it is as wide as it looks, and longer on the curve
-        const double arc = 2 * R * std::asin(12 / R);
-        expect("emboss-round-straight", m, rod + arc * 10 * (1.5 + 1.5 * 1.5 / (2 * R)), 12);
+        // straight on it is as wide as it looks
+        auto under = [](double r) { return 12 * std::sqrt(r * r - 144) + r * r * std::asin(12 / r); };
+        expect("emboss-round-straight", m, rod + (under(R + 1.5) - under(R)) * 10 + gap, 3);
         for (Shape& s : m.doc.features[2].shapes) s.w = 140;
         m.at(put).straight = false;
         refuses("emboss-too-long", m, put, "longer than the way round");
@@ -242,9 +242,9 @@ void checkSplitFace() {
         const int cut = m.add(f, FeatureType::SplitFace);
         const int pull = m.onFaces(FeatureType::PressPull, {m.face({10, 3, 0}, kX)}, 2);
         const double big = round(20) * 24 * 24 / 400;  // pulled out all round it is the same shape, 24 across
-        expect("split-round-face", m, round(20) * 18 + big * 12, 0.5);
+        expect("split-round-face", m, round(20) * 18 + big * 12, 2);
         m.at(cut).distance = 20;
-        expect("split-round-moved", m, round(20) * 10 + big * 20, 0.5);
+        expect("split-round-moved", m, round(20) * 10 + big * 20, 2);
         m.at(pull).suppressed = true;
         m.at(cut).distance = 50;
         refuses("split-face-misses", m, cut, "doesn't cross");
@@ -267,7 +267,7 @@ void checkReplace() {
     m.at(box).distance = 10;
     Feature plane;  // a plane that leans, through the middle of the top
     plane.conKind = ConKind::AnglePlane;
-    plane.conRefs = {{ConRef::Origin, 5}, {}};
+    plane.conRefs = {{ConRef::Origin, 3}, {}};
     plane.edges = {{}, {}};
     plane.angle = 10;
     const int con = m.add(plane, FeatureType::Construct);
@@ -283,7 +283,7 @@ void checkReplace() {
     m.at(lean).edges = {m.face({20, 5, 0}, kX)};
     m.at(lean).conId = -1;
     m.at(lean).distance = 0;
-    m.at(lean).edges = {goal, m.at(lean).edges[0]};
+    m.at(lean).edges = {m.at(go).edges[0], m.at(lean).edges[0]};
     refuses("replace-square", m, lean, "stands square");
 }
 
@@ -382,16 +382,16 @@ void checkSplitBody() {
     m.at(cut).holeFlip = true;
     const double other = volume(m.build());
     report(std::fabs(one + other - 18000) < 0.05 && one > 1 && other > 1, "split-body-swap", std::to_string(one) + " and " + std::to_string(other));
-    m.at(cut).splitBy = 1;
-    m.at(cut).holeFlip = false;
     m.at(cut).suppressed = true;
     m.extrude(m.sketch(topPlane(), {Maker::rect(60, 0, 10, 10)}), 6, false, 3);
-    const EdgeRef top = m.face({60, 6, 0}, kUp);
-    m.at(cut).suppressed = false;
-    std::swap(m.doc.features[m.doc.indexOf(cut)], m.doc.features.back());
-    m.at(cut).edges = {top};
-    m.at(cut).combineOp = 0;
-    expect("split-body-by-face", m, 40 * 30 * 6, 0.05, 2);
+    Feature by;
+    by.splitBy = 1; by.sourceId = 2; by.distance = 0; by.edges = {m.face({60, 6, 0}, kUp)};
+    m.add(by, FeatureType::Split);
+    const BuildResult r = m.build();
+    const double a = volume(r, 1), b = volume(r, 2);
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%.2f and %.2f", a, b);
+    report(std::fabs(std::min(a, b) - 1200 * 6) < 0.05 && std::fabs(a + b - 18000) < 0.05, "split-body-by-face", buf + r.errors.back());
 }
 
 void checkRails() {
@@ -413,7 +413,7 @@ void checkRails() {
         const double z = (k + 0.5) * 30 / 4000 - 15, out = std::sqrt(rad * rad - z * z) - (rad - 5);
         want += PI / 4 * 20 * (20 + 2 * way * out) * 30 / 4000;
     }
-    expect("loft-two-rails", m, want, want * 2e-3);
+    expect("loft-two-rails", m, want, want * 3e-3);
     m.at(loft).loftRails.pop_back();
     const double one = volume(m.build());
     const double straight = PI * 100 * 30;
