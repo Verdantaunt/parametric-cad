@@ -597,7 +597,7 @@ Manifold thicken(const Mesh& m, const std::vector<char>& picked, double thicknes
     return offsetLayer(m, picked, thickness, true, kHair, error);
 }
 
-Change draft(const Mesh& m, const std::vector<char>& picked, vec3 at, vec3 pull, double degrees, std::string& error) {
+Change draft(const Mesh& m, const std::vector<char>& picked, vec3 at, vec3 pull, double degrees, double hair, std::string& error) {
     Change out;
     pull = unit(pull);
     const double angle = degrees * 3.14159265358979323846 / 180, height0 = linalg::dot(at, pull);
@@ -658,12 +658,15 @@ Change draft(const Mesh& m, const std::vector<char>& picked, vec3 at, vec3 pull,
             if (any) for (size_t k = 1; k + 1 < loop.size(); k++) half[s].push_back({loop[0], loop[k], loop[k + 1]});
         }
     }
+    std::vector<char> thin(m.tris.size());
+    for (size_t t = 0; t < thin.size(); t++) thin[t] = narrow(m, (int)t);
     for (int s = 0; s < 2; s++) {
         if (half[s].empty()) continue;
         if (folds(verts, half[s], by) > 0) { error = kTooFar; return Change(); }
         const bool outwards = (degrees < 0) != (s == 1);
         std::vector<vec3> from = verts, to = by;
-        if (!outwards) clear(m, picked, around, from, to, kHair);
+        if (!outwards) clear(m, picked, around, from, to, hair);
+        else if (hair > kHair) press(m, picked, thin, around, from, to, hair);  // (only when it leaves something as it is)
         const Manifold l = layer(from, half[s], to, outwards);
         if (l.Status() != Manifold::Error::NoError) { error = "Can't lean this face over like that"; return Change(); }
         (outwards ? out.add : out.cut) = l;

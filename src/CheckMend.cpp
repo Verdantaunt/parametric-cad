@@ -143,7 +143,13 @@ void checkThreadsStay() {
     Feature h;
     h.sketchId = m.sketch(20, {{0, 0, 8, 0}}); h.shapeId = 1; h.cut = true; h.distance = 12; h.holeKind = kHoleThread; h.pitch = 1.25f;
     m.add(h, FeatureType::Hole);
-    const int pull = m.onFaces(FeatureType::PressPull, {m.face({-4, 14, 0}, Vector3Normalize({1, 0.6f, 0}))}, 0.4f);
+    const BuildResult r = m.build();
+    EdgeRef flank;
+    for (const Triangle3& t : r.tris) {
+        const Vector3 mid = Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), 1.0f / 3);
+        if (mid.y > 12 && mid.y < 16 && std::hypot(mid.x, mid.z) < 4.5f && std::fabs(t.normal.y) > 0.3f && std::fabs(t.normal.y) < 0.95f) { flank.a = flank.b = mid; flank.n1 = t.normal; break; }
+    }
+    const int pull = m.onFaces(FeatureType::PressPull, {flank}, 0.4f);
     refuses("thread-not-pulled", m, pull, "That is a thread");
 }
 

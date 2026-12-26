@@ -3735,10 +3735,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 for (size_t t = 0; t < mesh.tris.size(); t++)
                     if (picked[t]) side += mesh.areas[t] * linalg::dot((mesh.verts[mesh.tris[t][0]] + mesh.verts[mesh.tris[t][1]] + mesh.verts[mesh.tris[t][2]]) / 3.0 - manifold::vec3(v3(stay.centre)), manifold::vec3(v3(stay.normal)));
             const Vector3 pull = side > 0 ? stay.normal : Vector3Negate(stay.normal);
-            const faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, error)
-                                          : faces::remove(on, mesh, picked, error);
+            faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, faces::kHair, error)
+                                    : faces::remove(on, mesh, picked, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
-            const Manifold after = c.on(on);
+            const Manifold after = !first ? c.on(on) : cleanest(on, c, [&](double hair, faces::Change& next) {
+                std::string bad;
+                next = faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, hair, bad);
+                return bad.empty();
+            });
             if (after.IsEmpty()) { r.errors[i] = "Nothing would be left of the body"; continue; }
             part = after;
             made.erase(partId);

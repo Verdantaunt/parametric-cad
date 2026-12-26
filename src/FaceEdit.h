@@ -46,7 +46,7 @@ bool upright(const Mesh& m, const std::vector<char>& picked);
 manifold::Manifold thicken(const Mesh& m, const std::vector<char>& picked, double thickness, std::string& error);
 // Lean the faces over by `degrees`, turning them where they cross the plane through `at` square to `pull`.
 // More than 0: narrower and narrower along `pull`.
-Change draft(const Mesh& m, const std::vector<char>& picked, manifold::vec3 at, manifold::vec3 pull, double degrees, std::string& error);
+Change draft(const Mesh& m, const std::vector<char>& picked, manifold::vec3 at, manifold::vec3 pull, double degrees, double hair, std::string& error);
 // Take the faces away and close the part again by carrying on the faces around them.
 Change remove(const manifold::Manifold& part, const Mesh& m, std::vector<char> picked, std::string& error);
 
