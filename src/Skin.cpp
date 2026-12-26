@@ -120,6 +120,10 @@ step::Surface fit(const SkinPatch& s, const std::vector<std::vector<V3>>& rows, 
     step::Surface out;
     out.type = step::Surface::Free;
     out.shape = f.pack();
+    // Where a path runs into an arc, a ring of the triangles leans half a step more than the smooth surface: a wide shape is off there
+    V3 lo = rows[0][0], hi = lo;
+    for (auto& r : rows) for (V3 p : r) { lo = linalg::min(lo, p); hi = linalg::max(hi, p); }
+    out.r = 0.05 * linalg::length(hi - lo);
     return out;
 }
 

@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: smooth STEP files
+
+- **Lofts, twisted and curved sweeps, twisted extrudes, springs, threads and grip patterns are smooth in STEP files.** Before, they were thousands
+  of small flat pieces that made Fusion slow. A bottle made with Loft went from 18,243 faces to 4, and a twisted horn from 12,029 to 26.
+- **A grip pattern with crossing grooves is still many faces** (each little diamond has four sides), but about a third of what it was.
+- **New threads follow their crests exactly** and have fewer triangles. Threads in designs you already have stay as they are; make the thread again to get the new kind.
+
 ## Unreleased: broken files repaired, 3MF opened
 
 - **Broken STL and OBJ files are repaired when they come in.** Holes are covered, small gaps closed, triangles that are the wrong way round are

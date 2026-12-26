@@ -217,15 +217,25 @@ struct RoundLine {
             d[i] = Vector3Scale(d[i], 1 / std::max(len[i], 1e-9f));
         }
         std::vector<char> bends(n, 0);
+        std::vector<float> turn(n, -1);  // (-1: an end)
         for (size_t i = loop ? 0 : 1; i < pieces; i++) {
             const size_t b = (i + pieces - 1) % pieces;
-            const float turn = std::atan2(Vector3Length(Vector3CrossProduct(d[b], d[i])), Vector3DotProduct(d[b], d[i]));
-            corner[i] = turn > kTurn;
-            bends[i] = !corner[i] && turn > 1e-3f;
+            turn[i] = std::atan2(Vector3Length(Vector3CrossProduct(d[b], d[i])), Vector3DotProduct(d[b], d[i]));
+        }
+        for (size_t i = loop ? 0 : 1; i < pieces; i++) {
+            const size_t b = (i + pieces - 1) % pieces;
+            float one = turn[b], two = turn[(i + 1) % n];
+            if (one < 0) one = two;
+            if (two < 0) two = one;
+            // Where something straight runs smoothly into an arc, it turns half as much as at the next corners. More is a small corner.
+            const float most = std::max(one, two), may = std::min(one, two) < 1e-3f ? 0.8f * most : 1.6f * most;
+            corner[i] = turn[i] > kTurn || turn[i] > std::max(may, 5e-3f);
+            bends[i] = !corner[i] && turn[i] > 1e-3f;
             // the way of the circle through the three corners
             along[i] = Vector3Normalize(Vector3Add(Vector3Scale(d[b], len[i]), Vector3Scale(d[i], len[b])));
         }
-        // A piece is round when the line bends at one of its ends and goes on with a piece about as long
+        // A piece is round when the line bends at one of its ends and goes on with a piece about as long. (An arc's first piece
+        // after a small corner bends at its other end.)
         auto like = [&](size_t i, size_t o) { return len[i] < 2.2f * len[o]; };
         for (size_t i = 0; i < pieces; i++) {
             const size_t e = (i + 1) % n;
@@ -298,6 +308,43 @@ static Vector3 newellNormal(const std::vector<Vector3>& r) {
     return n;
 }
 
+// The triangles that fill a ring of points (by number), with the outline running the way the ring does.
+static std::vector<std::array<uint32_t, 3>> ringTriangles(const Polygon2& ring) {
+    const uint32_t n = (uint32_t)ring.size();
+    const bool left = signedArea(ring) > 0;
+    std::vector<std::array<uint32_t, 3>> out;
+    std::map<std::pair<float, float>, uint32_t> number;
+    for (uint32_t i = 0; i < n; i++) number.insert({{ring[i].x, ring[i].y}, i});
+    const std::vector<Vector2> t = triangulate(ring, {});
+    for (size_t i = 0; i + 2 < t.size(); i += 3) {
+        uint32_t c[3] = {0, 0, 0};
+        for (int k = 0; k < 3; k++) if (auto it = number.find({t[i + k].x, t[i + k].y}); it != number.end()) c[k] = it->second;
+        const auto [x, y, z] = c;
+        const bool turnsLeft = signedArea({t[i], t[i + 1], t[i + 2]}) > 0;
+        if (turnsLeft == left) out.push_back({x, y, z});
+        else out.push_back({x, z, y});
+    }
+    // Points in a row along a straight side can leave a gap or a triangle that is turned over. Then the other way, which can't.
+    std::set<std::pair<uint32_t, uint32_t>> open;
+    bool whole = out.size() == n - 2;
+    for (auto& c : out)
+        for (int k = 0; k < 3; k++) {
+            const uint32_t a = c[k], b = c[(k + 1) % 3];
+            if (!open.erase({b, a})) whole = open.insert({a, b}).second && whole;
+        }
+    for (auto [a, b] : open) whole = whole && b == (a + 1) % n;
+    if (whole) return out;
+    out.clear();
+    SimplePolygon p;
+    for (Vector2 q : ring) p.push_back({q.x, q.y});
+    if (!left) std::reverse(p.begin(), p.end());
+    for (const manifold::ivec3& c : manifold::Triangulate({p})) {
+        if (left) out.push_back({(uint32_t)c[0], (uint32_t)c[1], (uint32_t)c[2]});
+        else out.push_back({n - 1 - (uint32_t)c[0], n - 1 - (uint32_t)c[2], n - 1 - (uint32_t)c[1]});
+    }
+    return out;
+}
+
 // Loft through two or more shapes, in order. With more than two the skin bends smoothly through the
 // middle ones (Catmull-Rom between matching points).
 static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs, std::string& error, Skins* skins) {
@@ -361,10 +408,17 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
     auto skin = std::make_shared<Skin>();
     for (auto& one : corners) for (int i = 0; i < N; i++) cuts[i] |= one[i];
     const std::vector<int> cut = ringCuts(cuts);
+    // Between two circles in line it is a cone, and saving sees that
+    bool cone = K == 2 && std::fabs(Vector3DotProduct(secs[0].first->plane.n, secs[1].first->plane.n)) > 0.999999f;
+    for (size_t k = 0; k < K && cone; k++) {
+        const float r = Vector3Distance(smooth[k][0], c[k]);
+        cone = Vector3Length(Vector3CrossProduct(Vector3Normalize(dirAt(0)), secs[k].first->plane.n)) < 1e-4f;
+        for (Vector3 q : smooth[k]) cone = cone && std::fabs(Vector3Distance(q, c[k]) - r) < 1e-3f;
+    }
     std::vector<uint32_t> patchAt(N);
     for (size_t g = 0; g + 1 < cut.size(); g++) {
         SkinPatch patch;
-        patch.way = K == 2 ? SkinPatch::Ruled : SkinPatch::Flowing;
+        patch.way = cone ? SkinPatch::Known : K == 2 ? SkinPatch::Ruled : SkinPatch::Flowing;
         patch.rows = (int)K;
         patch.cols = cut[g + 1] - cut[g] + 1;
         patch.band[1] = (int)g;
@@ -408,9 +462,6 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
     }
     for (int i = 0; i < N; i++) addVert(R[K - 1][i]);
     const uint32_t lastRing = rings * N;
-    auto vert = [&](uint32_t i) {
-        return Vector3{mesh.vertProperties[3 * i], mesh.vertProperties[3 * i + 1], mesh.vertProperties[3 * i + 2]};
-    };
     auto tri = [&](uint32_t x, uint32_t y, uint32_t z) {
         mesh.triVerts.push_back(x); mesh.triVerts.push_back(y); mesh.triVerts.push_back(z);
     };
@@ -424,25 +475,9 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         }
     }
     // Caps, each facing out of the part.
-    auto cap = [&](const Polygon2& ring2D, uint32_t base, Vector3 outward) {
-        std::vector<Vector2> t = triangulate(ring2D, {});
-        auto indexOf = [&](Vector2 p) -> int64_t {
-            for (int i = 0; i < N; i++)
-                if (ring2D[i].x == p.x && ring2D[i].y == p.y) return base + (uint32_t)i;
-            return -1;
-        };
-        for (size_t i = 0; i + 2 < t.size(); i += 3) {
-            int64_t x = indexOf(t[i]), y = indexOf(t[i + 1]), z = indexOf(t[i + 2]);
-            if (x < 0 || y < 0 || z < 0) continue;
-            Vector3 nrm = Vector3CrossProduct(Vector3Subtract(vert((uint32_t)y), vert((uint32_t)x)),
-                                              Vector3Subtract(vert((uint32_t)z), vert((uint32_t)x)));
-            if (Vector3DotProduct(nrm, outward) > 0) tri((uint32_t)x, (uint32_t)y, (uint32_t)z);
-            else tri((uint32_t)x, (uint32_t)z, (uint32_t)y);
-        }
-    };
-    cap(r2[0], 0, Vector3Negate(dirAt(0)));
+    for (auto [x, y, z] : ringTriangles(r2[0])) tri(x, z, y);
     mesh.faceID.resize(mesh.triVerts.size() / 3, (uint32_t)skin->patches.size());
-    cap(r2[K - 1], lastRing, dirAt(K - 1));
+    for (auto [x, y, z] : ringTriangles(r2[K - 1])) tri(lastRing + x, lastRing + y, lastRing + z);
     mesh.faceID.resize(mesh.triVerts.size() / 3, (uint32_t)skin->patches.size() + 1);
     wear(mesh, skin, skins);
     Manifold m(mesh);
@@ -1090,18 +1125,10 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
         }
     }
     if (!closedPath) {
-        std::vector<Vector2> t = triangulate(local, {});
-        auto indexOf = [&](Vector2 p) -> int64_t {
-            for (size_t i = 0; i < m; i++)
-                if (local[i].x == p.x && local[i].y == p.y) return (int64_t)i;
-            return -1;
-        };
-        uint32_t last = (uint32_t)((n - 1) * m);
-        for (size_t i = 0; i + 2 < t.size(); i += 3) {
-            int64_t x = indexOf(t[i]), y = indexOf(t[i + 1]), z = indexOf(t[i + 2]);
-            if (x < 0 || y < 0 || z < 0) continue;
-            tri((uint32_t)x, (uint32_t)z, (uint32_t)y);                     // start cap faces back
-            tri(last + (uint32_t)x, last + (uint32_t)y, last + (uint32_t)z); // end cap faces forward
+        const uint32_t last = (uint32_t)((n - 1) * m);
+        for (auto [x, y, z] : ringTriangles(local)) {
+            tri(x, z, y);                       // start cap faces back
+            tri(last + x, last + y, last + z);  // end cap faces forward
             mesh.faceID.insert(mesh.faceID.end(), {(uint32_t)skin->patches.size(), (uint32_t)skin->patches.size() + 1});
         }
     }

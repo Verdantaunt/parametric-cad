@@ -591,7 +591,7 @@ void App::drawExportDialog() {
         cy += 30;
     } else if (m_exportFormat == 2) {
         const char* lines[5] = {"For Fusion and other CAD programs. Sizes are in mm.", "Exact: flat faces, holes, cylinders, cones, balls and rings.",
-                                "Close: other smooth curves, such as splines and ellipses.", "Not smooth: threads, twists and lofts become small flat pieces.",
+                                "Close: other smooth curves, such as splines, lofts, twists and threads.", "Not smooth: curved parts of meshes become small flat pieces.",
                                 "The sketches and steps behind the part are not in the file."};
         for (int k = 0; k < 5; k++) text(lines[k], x + 12, cy + 2 + 16 * k, 12, col::subtle);
         cy += 88;

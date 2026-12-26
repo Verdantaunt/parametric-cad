@@ -951,7 +951,7 @@ bool Shell::place(std::vector<char>& bad) {
             worst = std::max(worst, std::fabs(surfs[s].off(q)));
             const Surf& f = surfs[s];
             // how far a flat strip lies inside the round surface, and more where it is met at a slant
-            if (f.kind == Surf::Free) may = std::max(may, 0.2);
+            if (f.kind == Surf::Free) may = std::max({may, 0.2, f.r});
             else if (f.round()) may = std::max(may, 0.2 * (f.kind == Surf::Cone ? length(P[v] - f.o) * std::sin(f.r) : f.kind == Surf::Ring ? f.r + f.r2 : f.kind == Surf::Sweep ? f.s.t.back() : f.r));
         }
         if (!round) {  // flat pieces only: corners stay (planes from the triangles meet there already)

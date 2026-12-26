@@ -87,7 +87,7 @@ Change any number later and everything after it rebuilds.
 | Motion study | SIMULATE tab | A slider per moving joint, **Play** (back and forth), **Gravity** (let go: lids fall shut and bounce), **Contact** (parts stop where they touch another body). Parts jointed onto a moving part ride along. Examples: *Robot arm*, *Gear train with crank*, *Cabinet*, *Tower crane*. |
 | Select | click / drag in the 3D view | Click a body to select it (`Shift`/`Ctrl` adds). Drag a box over empty space: left to right picks what is inside, right to left also what it touches. Right-click for a menu. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
-| STEP files | `Ctrl+I`, `Ctrl+O`, MAKE > OTHER CAD | Move parts to and from Fusion and other CAD programs. Flat faces, holes, cylinders, cones, balls and rounded rims are real surfaces in the file. Threads and twists are saved as small flat pieces, and the program says so. |
+| STEP files | `Ctrl+I`, `Ctrl+O`, MAKE > OTHER CAD | Move parts to and from Fusion and other CAD programs. Flat faces, holes, cylinders, cones, balls and rounded rims are real surfaces in the file. Lofts, sweeps, twists, springs, threads and grip patterns are smooth surfaces too. What it can't make smooth is saved as small flat pieces, and the program says so. |
 | Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
 | Sketch fillet | `F` | Set a radius in the panel, then click corners of line shapes to round them. |
@@ -434,6 +434,7 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/Modeler.*` | Rebuilds the solid from the timeline using [Manifold](https://github.com/elalish/manifold). |
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |
 | `src/StepWrite.cpp`, `src/StepRead.cpp` | STEP files: finds the round surfaces behind the triangles and writes them, reads files from other programs (no library). `src/AppStep.cpp` is the screen side. |
+| `src/Skin.*` | The smooth surfaces of lofts, sweeps, springs, threads and grips, for STEP files. |
 | `src/MeshRepair.*`, `src/MeshReduce.cpp` | Repairs broken meshes, makes flat sides flat, leaves out triangles. |
 | `src/ThreeMfImport.*` | Reads 3MF files. |
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |

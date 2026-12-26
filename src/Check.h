@@ -21,3 +21,4 @@ int checkParts();     // a stress study of several parts at once (CheckParts.cpp
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)
 int tryMeshFile(const std::string& path);  // opens a mesh file and tries to change every face and edge of it (CheckImport.cpp)
 int checkImport();    // broken meshes are repaired, 3MF files are read (CheckImport.cpp)
+int checkSkin();      // lofts, sweeps, threads... are smooth in STEP files (CheckSkin.cpp)

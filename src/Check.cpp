@@ -3607,9 +3607,9 @@ int runCheck(int argc, char** argv) {
     }
     if (!only.empty()) {  // one group of checks, while working on what it is about
         const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"construct", checkConstruct}, {"tools", checkTools},
-                                                         {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed}, {"import", checkImport}};
+                                                         {"assembly", checkAssembly}, {"studies", checkStudies}, {"speed", checkSpeed}, {"import", checkImport}, {"skin", checkSkin}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, edits, faces, construct, tools, assembly, studies, speed or import\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, construct, tools, assembly, studies, speed, import or skin\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3693,6 +3693,7 @@ int runCheck(int argc, char** argv) {
     failures += checkEdits();
     failures += checkFaces();
     failures += checkImport();
+    failures += checkSkin();
     failures += checkStress();
     failures += checkSketchFollows();
     failures += checkJointMotion();
