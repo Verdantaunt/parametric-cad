@@ -292,12 +292,14 @@ void App::drawTimelineStrip() {
 
     // What is wrong, at the right end
     float right = (float)W - 8;
-    if (const std::set<int> bad = failedSteps(); !bad.empty()) {
+    std::set<int> bad = failedSteps();
+    if (m_mode == Mode::EditFeature && beingMade(m_featureId)) bad.erase(m_featureId);
+    if (!bad.empty()) {
         std::string tip;
         bool broken = false;
         int listed = 0;
         for (size_t i = 0; i < m_doc.features.size() && i < m_build.errors.size(); i++) {
-            if (m_build.errors[i].empty()) continue;
+            if (!bad.count(m_doc.features[i].id)) continue;
             broken |= !m_build.warning(i, m_doc.features[i].id);
             if (listed++ < 6) tip += m_doc.features[i].name + ": " + fit(m_build.errors[i], 420, 13) + "\n";
         }
@@ -433,7 +435,7 @@ void App::drawStripCell(const StripCell& c, float x0, float y, bool under, int m
     const Feature* owner = pickOwner();
     const bool sel = f.id == m_selectedFeature || f.id == m_featureId || f.id == m_sketchId || &f == owner ||  // (a picked face shows the step that made it)
                      (m_selSteps.count(f.id) && m_selSteps.count(m_selectedFeature));
-    const bool err = i < m_build.errors.size() && !m_build.errors[i].empty(), warn = m_build.warning(i, f.id);
+    const bool err = i < m_build.errors.size() && !m_build.errors[i].empty() && !beingMade(f.id), warn = m_build.warning(i, f.id);
     if (sel) { DrawRectangleRec(r, Fade(col::accent, 0.28f)); DrawRectangleLinesEx(r, 1.0f, col::accent); }
     else if (err) DrawRectangleRec(r, Fade(problemColor((int)i), 0.16f));
     else if (under) DrawRectangleRec(r, col::hover);

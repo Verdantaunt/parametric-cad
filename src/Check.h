@@ -18,6 +18,7 @@ int checkEdits();     // finished parts survive changes anywhere in the timeline
 int checkEditsOf(const std::string& name, struct Document doc);  // ... every change there is to one design, all printed
 int checkSolids();    // emboss, web, split and replace face, bounding solid, two sizes, rails (CheckSolids.cpp)
 int checkFaces();     // tools on picked faces, and how far an extrude goes (CheckFaces.cpp)
+int checkTogether();  // steps from different corners of the program in one part (CheckTogether.cpp)
 int checkMend();     // changes to finished parts that used to go wrong (CheckMend.cpp)
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
 int checkParams();    // names, units and formulas of dimensions (CheckParams.cpp)

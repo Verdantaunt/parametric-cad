@@ -743,6 +743,7 @@ private:
     int         m_featureId = -1;       // feature being edited
     FeatureType m_newFeatureType = FeatureType::Extrude;
     bool        m_featureIsNew = false;
+    bool        beingMade(int id) const { return m_featureIsNew && m_mode == Mode::EditFeature && id == m_featureId; }  // its dialog says what is missing
     int         m_selectedFeature = -1; // in the timeline
     int         m_selectedShape = -1;   // in the active sketch
     int         m_hoverShape = -1;
