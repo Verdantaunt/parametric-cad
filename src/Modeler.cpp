@@ -2884,6 +2884,20 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         for (size_t t = 0; t < whole.size() && t < picked.size(); t++) picked[t] = take.count(whole[t]) > 0;
         return !take.empty();
     };
+    // The part after a change to its faces. When that leaves a film somewhere (thin lines across the part), the change is made
+    // again so that it goes a bit further past the faces beside it.
+    auto cleanest = [](const Manifold& part, faces::Change& c, const std::function<bool(double hair, faces::Change& next)>& make) {
+        Manifold best = c.on(part);
+        int least = faces::films(best);
+        if (least) least -= std::min(least, faces::films(part));
+        for (const double hair : {1e-3, 4e-3}) {
+            faces::Change next;
+            if (!least || !make(hair, next)) break;
+            const Manifold after = next.on(part);
+            if (const int left = faces::films(after); left < least) { least = left; best = after; c = next; }
+        }
+        return best;
+    };
     // What a step makes of these faces is still the same faces: moved out by `by`, or leaning up to `lean` degrees more.
     auto standsFor = [](const std::vector<EdgeRef>& picks, size_t from, float by, float lean) {
         std::vector<refs::Stand> out;
@@ -3763,8 +3777,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     for (size_t k = 0; k < i; k++) bevels = bevels || (doc.features[k].type == FeatureType::EdgeFillet && doc.features[k].edgeChamfer);
                     for (size_t t = 0; bevels && t < bevel.size() && t < owner.size(); t++)
                         if (const Feature* by = doc.find(owner[t]); by) bevel[t] = by->type == FeatureType::EdgeFillet ? by->edgeChamfer : by->type == FeatureType::PressPull && by->pullRound;
-                    if (faces::carry(mesh, picked, bevel, f.distance, c)) {
-                        const Manifold after = c.on(part);
+                    if (faces::carry(mesh, picked, bevel, f.distance, faces::kHair, c)) {
+                        const Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, f.distance, hair, next); });
                         if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
                         r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
                         const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
@@ -3790,9 +3804,13 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (!pickedFaces(i, partId, 0, mesh, picked) || std::fabs(f.distance) < 1e-6f) continue;
                     r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};  // follow the face as earlier features change
                     std::string error;
-                    const faces::Change c = faces::offset(mesh, picked, f.distance, error);
+                    faces::Change c = faces::offset(mesh, picked, f.distance, faces::kHair, error);
                     if (!error.empty() && !single) { r.errors[i] = error; continue; }
-                    const Manifold after = error.empty() ? c.on(part) : Manifold();
+                    const Manifold after = !error.empty() ? Manifold() : cleanest(part, c, [&](double hair, faces::Change& next) {
+                        std::string bad;
+                        next = faces::offset(mesh, picked, f.distance, hair, bad);
+                        return bad.empty();
+                    });
                     if (error.empty() && after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
                     if (error.empty()) {
                         part = after;

@@ -22,6 +22,8 @@ struct Mesh {
     std::vector<int>                face;
     std::vector<std::array<int, 3>> beside;   // the triangle across each side (corner k to k + 1), -1 = none
 };
+// Edges with the part on one side of them and nothing on the other: where a film as thin as nothing ends.
+int films(const manifold::Manifold& solid);
 Mesh meshOf(const manifold::Manifold& solid, const std::vector<int>& face);
 
 // What to do to a solid: material to add and to cut away. Either can be empty.
@@ -31,11 +33,13 @@ struct Change {
 };
 
 // Move the triangles of these faces out along their normals (distance < 0: in).
-Change offset(const Mesh& m, const std::vector<char>& picked, double distance, std::string& error);
+// hair: how far it goes past the faces beside it, so that rounded numbers don't leave a film there.
+constexpr double kHair = 2e-4;
+Change offset(const Mesh& m, const std::vector<char>& picked, double distance, double hair, std::string& error);
 // The same for flat faces that run into roundings: those come along, so a rounded box is still a rounded box when its top is
 // pulled up. So do the bevels beside them (`bevel`: the triangles of those). False when there are none beside them, or when
 // it can't be done that way; then `offset` is right.
-bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, Change& out);
+bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, double hair, Change& out);
 // Are the picked triangles one flat face with everything around it square to it?
 bool upright(const Mesh& m, const std::vector<char>& picked);
 // A plate on these faces, this thick, with sides square to them (thickness < 0: on the inside).
