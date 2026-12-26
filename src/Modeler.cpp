@@ -2077,6 +2077,8 @@ Feature placedJoint(const Feature& j, const BuildResult& r) {
     if (auto it = r.jointFaces.find(j.id); it != r.jointFaces.end() && g.edges.size() >= 2) {
         g.edges[0].a = it->second.first;
         g.edges[1].a = it->second.second;
+        if (auto now = r.picks.find(j.id); now != r.picks.end() && now->second.size() >= 2)  // (a part under it may have been turned)
+            for (int side = 0; side < 2; side++) g.edges[side].n1 = now->second[side].n1;
     }
     if (auto it = r.jointHinges.find(j.id); it != r.jointHinges.end()) {
         g.hingeA = it->second.flip ? it->second.b : it->second.a;

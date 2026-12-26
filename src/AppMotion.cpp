@@ -95,6 +95,7 @@ void App::keepPose(const JointValues& values, const std::vector<int>& hold) {
         }
     if (set.empty()) return;
     beginChange();
+    followFromNow(m_doc, m_build);
     for (auto [key, to] : set) {
         Feature& f = *m_doc.find(dofJoint(key));
         if (dofWay(key) == 0 && f.motion == 4 && f.screwPitch) f.distance += f.screwPitch * (to - f.angle) / 360;

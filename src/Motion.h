@@ -56,6 +56,9 @@ struct LoopModel {
 LoopModel prepareLoops(const Document& doc, const BuildResult& r);
 // The values of all the joints that these bodies stand on: for Feature::ringAt, and `then` of a component or group.
 std::vector<std::pair<int, float>> valuesUnder(const Document& doc, const BuildResult& r, const std::vector<int>& bodies);
+// Joints from before v1.29 leave an as-built part where it was modelled, whatever the joints under it say. This makes them
+// follow from now on, without moving anything: before a value is changed.
+void followFromNow(Document& doc, const BuildResult& r);
 // Changes the values that aren't in `hold` until every loop is closed, starting from where they are. Returns how far apart
 // the worst one still is, in mm: under kLoopClosed it worked.
 constexpr float kLoopClosed = 0.01f;

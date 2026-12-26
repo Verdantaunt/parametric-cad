@@ -309,6 +309,30 @@ int checkJoints() {
         report(why.empty(), "loop-gravity", why.empty() ? "a crank that is let go swings to its lowest and stays" : why);
     }
     {
+        // a pose kept in the model, for the examples with joints from older versions: every part stands where the study had it
+        std::string why;
+        for (int demo : {28, 29, 33, 34, 35, 36, 40}) {
+            Document d = makeDemo(demo);
+            BuildResult r = build(d);
+            JointValues v;
+            const LoopModel loops = prepareLoops(d, r);
+            for (const Feature* j : movingJoints(d, r))
+                if (!dofFollows(d, *j, 0) && !loops.follows(j->id)) v[j->id] = jointRest(*j) + (j->motion == 2 ? 6 : 25);
+            if (!loops.empty()) solveLoops(d, loops, v, {v.begin()->first});
+            std::map<int, Vector3> want;
+            for (int b : r.bodyIds) want[b] = Vector3Transform(middle(r, b), bodyMotion(d, r, b, v));
+            std::vector<std::pair<int, float>> set;
+            for (const Feature* j : movingJoints(d, r)) set.push_back({j->id, jointValue(d, *j, v)});
+            followFromNow(d, r);
+            r = build(d);
+            for (auto [id, to] : set) setRest(*d.find(id), 0, to);
+            r = build(d);
+            for (int b : r.bodyIds)
+                if (!near(middle(r, b), want[b], 0.05f)) { why += "demo" + std::to_string(demo) + " " + d.bodyName(b) + " is at " + say(middle(r, b)) + ", not " + say(want[b]) + ". "; break; }
+        }
+        report(why.empty(), "joint-pose-old", why.empty() ? "a kept pose stands as it did in the motion study, also with older joints" : why);
+    }
+    {
         // a component in a component: they move as one, and each keeps its name
         Document d;
         for (int b = 1; b <= 4; b++) addBar(d, b, -10, 10, 20.0f * b, 5, {});

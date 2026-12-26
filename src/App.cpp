@@ -2698,6 +2698,7 @@ void App::editFeature(int id) {
     if (f->type == FeatureType::Construct) openConstruct(id);
     enterModel();
     openTool(id);
+    if (f->type == FeatureType::Joint && m_builtUpTo < 0) followFromNow(m_doc, m_build);
     beginEdit(false);
     m_featureId       = id;
     m_selectedFeature = id;

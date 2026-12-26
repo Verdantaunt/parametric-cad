@@ -374,6 +374,19 @@ std::vector<std::pair<int, float>> valuesUnder(const Document& doc, const BuildR
     return out;
 }
 
+void followFromNow(Document& doc, const BuildResult& r) {
+    std::vector<std::pair<int, std::vector<std::pair<int, float>>>> under;
+    for (const Feature& f : doc.features)
+        if (f.type == FeatureType::Joint && f.asBuilt && !f.posed && !f.suppressed && f.edges.size() >= 2)
+            under.push_back({f.id, valuesUnder(doc, r, f.closes ? std::vector<int>{std::max(1, f.body), f.sourceId} : std::vector<int>{f.sourceId})});
+    for (auto& [id, values] : under) {
+        Feature& f = *doc.find(id);
+        f.posed = true;
+        f.builtAt = jointRest(f);
+        f.ringAt = values;
+    }
+}
+
 Matrix poseThen(const Document& doc, const BuildResult& r, int body, const std::vector<std::pair<int, float>>& then, int end, int at) {
     return poseOf(doc, stepsOf(doc, r, body, end, at), JointValues(then.begin(), then.end()));
 }
