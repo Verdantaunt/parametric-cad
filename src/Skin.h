@@ -1,0 +1,45 @@
+#pragma once
+// The smooth surfaces that the triangles of a loft, a sweep, a coil, a thread or a grip pattern stand in for.
+//
+// Those steps make their triangles row by row, so they know the shape the triangles follow. They write it down as a net
+// of points for each smooth part of the skin (a patch). Only saving a STEP file needs the surfaces: they are worked
+// out then (stepBodies), so building a part gets no slower.
+//
+// RULE: a triangle knows its patch by its faceID in the mesh, and Manifold carries that through everything done to the body.
+// A patch must not come round to itself (cut a tube in two halves), and corners belong between patches, not inside one.
+
+#include "StepFile.h"
+
+#include <manifold/manifold.h>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <vector>
+
+struct SkinPatch {
+    enum Way {
+        Known,    // flat, or round in a way that saving finds out from the triangles: no net
+        Fitted,   // a smooth surface through all the points
+        Ruled,    // two rows, with straight lines between them
+        Flowing,  // each row flows into the next one as in a loft through several shapes (Catmull-Rom)
+    };
+    Way                         way = Known;
+    int                         rows = 0, cols = 0;
+    std::vector<manifold::vec3> at;    // [row][col], in the coordinates of the mesh
+    std::vector<double>         u, v;  // where each column and each row is; empty: evenly spaced
+};
+struct Skin {
+    std::vector<SkinPatch> patches;  // by faceID; a faceID past the end is a flat end
+    // The surface of a patch (Other: leave the triangles to be looked at)
+    step::Surface surface(size_t patch) const;
+};
+// By Manifold's number for the mesh they came with
+using Skins = std::map<uint32_t, std::shared_ptr<const Skin>>;
+
+// Gives the mesh a number of its own, and keeps the skin under it.
+void wear(manifold::MeshGL& mesh, std::shared_ptr<const Skin> skin, Skins* skins);
+
+// Where to cut a ring of `count` columns into patches: at the marked ones, and in more places when there are fewer than two.
+// The first is repeated at the end, a whole turn on.
+std::vector<int> ringCuts(const std::vector<char>& marked);

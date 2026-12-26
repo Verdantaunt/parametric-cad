@@ -4,6 +4,7 @@
 #include "Construct.h"
 #include "Document.h"
 #include "MeshImport.h"
+#include "Skin.h"
 #include <array>
 #include "StepFile.h"
 #include <map>
@@ -54,6 +55,7 @@ struct BuildResult {
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;
     std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
+    std::map<uint32_t, std::pair<int, std::shared_ptr<const Skin>>> skins;  // ... and for lofts, sweeps and the like: the feature, and its smooth surfaces
     mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;

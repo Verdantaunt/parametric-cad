@@ -37,10 +37,15 @@ struct Spline {
 
     // Slopes at the two ends are used when given (zero = work them out from the nearest points).
     void through(const std::vector<V3>& points, V3 startDir = V3(0.0), V3 endDir = V3(0.0)) {
+        std::vector<double> at(points.size(), 0);
+        for (size_t i = 1; i < points.size(); i++) at[i] = at[i - 1] + std::max(1e-9, linalg::length(points[i] - points[i - 1]));
+        through(points, at, startDir, endDir);
+    }
+    // The same with the parameter at each point given
+    void through(const std::vector<V3>& points, const std::vector<double>& at, V3 startDir = V3(0.0), V3 endDir = V3(0.0)) {
         p = points;
+        t = at;
         size_t n = p.size();
-        t.assign(n, 0);
-        for (size_t i = 1; i < n; i++) t[i] = t[i - 1] + std::max(1e-9, linalg::length(p[i] - p[i - 1]));
         m.assign(n, V3(0.0));
         if (n == 2) { m[0] = m[1] = (p[1] - p[0]) / (t[1] - t[0]); return; }
         auto endSlope = [&](size_t a, size_t b, size_t c) {  // of the parabola through three points, at the first
