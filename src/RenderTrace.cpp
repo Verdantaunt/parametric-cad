@@ -1094,7 +1094,7 @@ void Tracer::work() {
                     if (!std::isfinite(l)) continue;
                     p.aimed += s.aimed; p.reached += s.reached;
                     p.r += s.light.x; p.g += s.light.y; p.b += s.light.z; p.a += s.alpha; p.sq += l * l;
-                    p.cr += s.colour.x; p.cg += s.colour.y; p.cb += s.colour.z;
+                    p.cr += s.colour.x; p.cg += s.colour.y; p.cb += s.colour.z; p.cq += dot(s.colour, s.colour);
                     p.nx += s.normal.x; p.ny += s.normal.y; p.nz += s.normal.z;
                 }
             if (t.passes++ == 0) m_first++;
@@ -1171,7 +1171,7 @@ Vector3 lightFor(Color shown, float exposure) {
 std::vector<Color> Tracer::picture(const Tone& t, bool smooth, const std::atomic<bool>* quit) const {
     const int W = m_w, H = m_h;
     const size_t N = (size_t)W * H;
-    struct Dot { V c; float a, var; V col, n; };
+    struct Dot { V c; float a, var; V col, n; float cv, nv; };  // cv, nv: how unsure colour and direction still are
     std::vector<Dot> px(N);
     for (int k = 0; k < m_tw * m_th; k++) {
         Tile& tile = m_tiles[k];
@@ -1188,6 +1188,9 @@ std::vector<Color> Tracer::picture(const Tone& t, bool smooth, const std::atomic
                 d.var = tile.passes > 1 ? std::max(0.0f, p.sq * n - m * m) / (tile.passes - 1) : m * m + 0.01f;
                 d.col = V(p.cr, p.cg, p.cb) * n;
                 d.n = V(p.nx, p.ny, p.nz) * n;
+                const float few = 1.0f / std::max(1, tile.passes - 1);
+                d.cv = std::max(0.0f, p.cq * n - dot(d.col, d.col)) * few;
+                d.nv = std::max(0.0f, 1 - dot(d.n, d.n)) * few;
             }
         tile.busy.clear(std::memory_order_release);
     }
@@ -1203,10 +1206,14 @@ std::vector<Color> Tracer::picture(const Tone& t, bool smooth, const std::atomic
         // than their grain explains. Five rounds, each reaching twice as far (à trous). The colour of the surface is taken out
         // first and put back after, so patterns stay sharp.
         const float ex = t.exposure;
+        // Out of focus a pixel sees many colours and directions, which have grain themselves: then the colour stays in, and only
+        // what differs by more than its own grain counts as different.
+        const bool lens = m_scene && m_scene->eye.blur > 0;
+        auto inks = [&](size_t i) { return lens ? V(1.0f) : most(px[i].col, V(0.03f)); };
         std::vector<V> c(N), c2(N);
         std::vector<float> va(N), va2(N);
         for (size_t i = 0; i < N; i++) {
-            const V k = most(px[i].col, V(0.03f));
+            const V k = inks(i);
             c[i] = px[i].c * ex / k;
             const float lk = std::max(lum(k), 0.03f);
             va[i] = px[i].var * ex * ex / (lk * lk);
@@ -1216,7 +1223,7 @@ std::vector<Color> Tracer::picture(const Tone& t, bool smooth, const std::atomic
             for (int x = 0; x < W; x++) {
                 const size_t me = (size_t)y * W + x;
                 const float straightness = dot(px[me].n, px[me].n);
-                if (straightness < 0.96f && straightness > 1e-6f) { c2[me] = c[me]; continue; }  // an outline: made of two things
+                if (!lens && straightness < 0.96f && straightness > 1e-6f) { c2[me] = c[me]; continue; }  // an outline: made of two things
                 float first = 0, second = 0;
                 for (int j = std::max(0, y - 1); j <= std::min(H - 1, y + 1); j++)
                     for (int i = std::max(0, x - 1); i <= std::min(W - 1, x + 1); i++) {
@@ -1262,7 +1269,8 @@ std::vector<Color> Tracer::picture(const Tone& t, bool smooth, const std::atomic
                                 const Dot& o = px[j];
                                 const V dn = o.n - me.n, dc = o.col - me.col;
                                 const float dl = lum(c[j]) - ml;
-                                const float far = dot(dn, dn) * 60 + dot(dc, dc) * 120 + sq(o.a - me.a) * 50 + dl * dl / (6.0f * (va[i] + va[j]) + 1e-8f);
+                                const float ddn = lens ? std::max(0.0f, dot(dn, dn) - 4 * (me.nv + o.nv)) : dot(dn, dn), ddc = lens ? std::max(0.0f, dot(dc, dc) - 4 * (me.cv + o.cv)) : dot(dc, dc);
+                                const float far = ddn * 60 + ddc * 120 + sq(o.a - me.a) * 50 + dl * dl / (6.0f * (va[i] + va[j]) + 1e-8f);
                                 if (far > 12) continue;
                                 k *= std::exp(-far);
                             }
@@ -1278,7 +1286,30 @@ std::vector<Color> Tracer::picture(const Tone& t, bool smooth, const std::atomic
             c.swap(c2);
             va.swap(va2);
         }
-        for (size_t i = 0; i < N; i++) px[i].c = c[i] * most(px[i].col, V(0.03f)) / ex;
+        // An outline pixel is made of what is on both sides of it, so it belongs with neither: it keeps its own light, as far as
+        // that lies between the evened out pixels beside it.
+        auto outline = [&](size_t i) { const float nn = dot(px[i].n, px[i].n); return nn < 0.96f && nn > 1e-6f; };
+        for (size_t i = 0; i < N; i++) c[i] = c[i] * inks(i) / ex;
+        rows([&](int y) {
+            for (int x = 0; x < W; x++) {
+                const size_t me = (size_t)y * W + x;
+                c2[me] = c[me];
+                if (lens || !outline(me)) continue;
+                V lo(1e30f), hi(0.0f);
+                int sides = 0;
+                for (int j = std::max(0, y - 1); j <= std::min(H - 1, y + 1); j++)
+                    for (int i = std::max(0, x - 1); i <= std::min(W - 1, x + 1); i++) {
+                        const size_t o = (size_t)j * W + i;
+                        if (outline(o)) continue;
+                        lo = least(lo, c[o]); hi = most(hi, c[o]);
+                        sides++;
+                    }
+                // (much brighter than that, and not by chance: light on the edge itself)
+                const bool glint = sides >= 2 && lum(px[me].c) - lum(hi) > 1.5f * std::sqrt(px[me].var);
+                if (sides >= 2) c2[me] = glint ? px[me].c : least(most(px[me].c, lo), hi);
+            }
+        });
+        for (size_t i = 0; i < N; i++) px[i].c = c2[i];
     }
     std::vector<Color> out(N);
     rows([&](int y) {

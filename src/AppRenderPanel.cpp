@@ -81,8 +81,7 @@ void App::showRenderTab(int tab) {
 }
 
 // A colour: a square with how strong and how light, a strip with all colours, and the number for those who have one.
-bool App::renderColour(int id, Color& c, float x, float& y, float w) {
-    (void)id;
+bool App::renderColour(Color& c, float x, float& y, float w) {
     const float sh = 104, strip = 16;
     const Rectangle sq = {x, y, w - strip - 8, sh}, hs = {x + w - strip, y, strip, sh};
     const Vector2 mouse = GetMousePosition();
@@ -196,14 +195,14 @@ void App::drawRenderPanel() {
         return hit;
     };
     // a slider; `now` true only while it is being dragged to another value. Double click: back to `normal`.
-    auto slide = [&](int id, const char* name, float& v, float lo, float hi, const char* fmt, float normal) {
+    auto slide = [&](int id, const char* name, float& v, float lo, float hi, const char* fmt, float normal, bool usable = true) {
         label(name);
         char buf[32];
         std::snprintf(buf, sizeof(buf), fmt, v);
-        text(buf, x + w - textWidth(buf, 13), y + 5, 13, col::text);
+        if (usable) text(buf, x + w - textWidth(buf, 13), y + 5, 13, col::text);
         const Rectangle track = {x + 104, y + 10, w - 104 - 54, 4}, hit = {track.x - 6, y, track.width + 12, 24};
         bool changed = false;
-        if (clicked(hit)) {
+        if (usable && clicked(hit)) {
             m_mouseUsed = true;
             beginChange();
             static double last = -1;
@@ -218,7 +217,7 @@ void App::drawRenderPanel() {
                 if (n != v) { v = n; changed = true; }
             }
         }
-        ui::slider(track, std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f), m_renderSlider == id);
+        ui::slider(track, std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f), m_renderSlider == id, usable);
         y += kRowH;
         if (changed) m_dirty = true;
         return changed;
@@ -236,12 +235,12 @@ void App::drawRenderPanel() {
         m_dirty = true;
         return true;
     };
-    auto swatch = [&](int id, const char* name, Color c) {
+    auto swatch = [&](int id, const char* name, Color c, bool usable = true) {
         label(name);
         const Rectangle b = box();
-        DrawRectangleRec(b, c);
+        DrawRectangleRec(b, usable ? c : col::panel);
         DrawRectangleLinesEx(b, m_renderColour == id ? 2.0f : 1.0f, m_renderColour == id ? col::accent : CheckCollisionPointRec(mouse, b) ? col::text : col::border);
-        if (clicked(b)) { m_mouseUsed = true; m_renderColour = m_renderColour == id ? 0 : id; m_renderHsv = ColorToHSV(c); if (m_focusField == 9900) m_focusField = -1; }
+        if (usable && clicked(b)) { m_mouseUsed = true; m_renderColour = m_renderColour == id ? 0 : id; m_renderHsv = ColorToHSV(c); if (m_focusField == 9900) m_focusField = -1; }
         y += kRowH;
     };
     auto note = [&](const std::string& t, Color c) {  // broken into lines
@@ -305,20 +304,28 @@ void App::drawRenderPanel() {
         y += 20;
         text(now < 0 ? "Click a face of the part" : same ? rnd::material(now).name : "Different materials", x, y + 2, 14, col::subtle);
         y += 26;
-        if (now >= 0 && same) {
-            const rnd::Material& m = rnd::material(now);
-            RenderTweak t = *tweak;
+        // (rows that mean nothing now are grey instead of gone, so the library below stays where it is)
+        {
+            const bool known = now >= 0 && same;
+            const rnd::Material& m = rnd::material(known ? now : rnd::kDefaultMaterial);
+            RenderTweak t = known ? *tweak : RenderTweak{};
             Color shown = t.colour.a ? t.colour : rnd::shownColour(m, m_doc.bodyColor(first), col::part);
             float gloss = (1 - (t.rough >= 0 ? t.rough : m.rough)) * 100;
             bool changed = false;
-            swatch(1, "Colour", shown);
-            if (m_renderColour == 1 && renderColour(1, shown, x, y, w)) { t.colour = shown; changed = true; }
-            if (slide(1, "Gloss", gloss, 0, 100, "%.0f %%", (1 - m.rough) * 100)) { t.rough = std::fabs(gloss - (1 - m.rough) * 100) < 0.01f ? -1 : 1 - gloss / 100; changed = true; }
-            if (m.pattern != rnd::kPlain && m.pattern != rnd::kGlass && slide(2, "Pattern size", t.scale, 0.2f, 5, "x %.2f", 1)) changed = true;
-            if (t.used() && !changed) {
-                if (button({x + w - kFieldW, y, kFieldW, 24}, "Reset")) { beginChange(); t = {}; changed = true; m_renderColour = 0; }
-                y += kRowH;
+            if (!known) m_renderColour = 0;
+            swatch(1, "Colour", shown, known);
+            if (m_renderColour == 1 && renderColour(shown, x, y, w)) { t.colour = shown; changed = true; }
+            if (slide(1, "Gloss", gloss, 0, 100, "%.0f %%", (1 - m.rough) * 100, known)) { t.rough = std::fabs(gloss - (1 - m.rough) * 100) < 0.01f ? -1 : 1 - gloss / 100; changed = true; }
+            if (slide(2, "Pattern size", t.scale, 0.2f, 5, "x %.2f", 1, known && m.pattern != rnd::kPlain && m.pattern != rnd::kGlass)) changed = true;
+            bool own = false;
+            if (m_renderPickFaces) for (const RenderPick& p : m_renderFaces) own = own || renderFaceOf(p);
+            if (m_renderPickFaces ? button(box(), "Same as the body", false, own) : button(box(), "Set back", false, known && t.used())) {
+                beginChange();
+                m_renderColour = 0;
+                if (m_renderPickFaces) dropRenderFaces(m_renderFaces);
+                else { t = {}; changed = true; }
             }
+            y += kRowH + 2;
             if (changed) {
                 if (m_renderPickFaces) {
                     const std::vector<RenderPick> faces = m_renderFaces;
@@ -328,10 +335,6 @@ void App::drawRenderPanel() {
                     for (int b : bodies) { if (t.used()) s.tweaks[b] = t; else s.tweaks.erase(b); }
                 m_dirty = true;
             }
-        }
-        if (!s.faces.empty() && m_renderPickFaces) {
-            if (button({x, y, w, 24}, "Remove the materials of all faces")) { beginChange(); s.faces.clear(); renderFacesChanged(); m_renderFaces.clear(); }
-            y += kRowH + 2;
         }
 
         heading("LIBRARY");
@@ -431,7 +434,7 @@ void App::drawRenderPanel() {
         if (s.back == rnd::kBackColour) {
             Color c = s.backColour;
             swatch(2, "Colour", c);
-            if (m_renderColour == 2 && renderColour(2, c, x, y, w)) s.backColour = c;
+            if (m_renderColour == 2 && renderColour(c, x, y, w)) s.backColour = c;
         }
         if (tick("Floor", s.floor)) { beginChange(); s.floor = !s.floor; }
         if (s.floor) dropTo("Reflection", {"Off", "Soft", "Mirror"}, s.reflect);

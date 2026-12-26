@@ -1126,7 +1126,7 @@ void App::drawRenderPicks() {
     rlDisableDepthMask();
     std::map<int, Matrix> where;
     for (const RenderItem& it : g.items) where[it.body] = it.xf;
-    const Color blue = Fade(col::accent, 0.30f), line = Fade(col::accent, 0.95f);
+    const Color blue = Fade(col::accent, 0.22f), line = Fade(col::accent, 0.95f);
     if (faces) {
         rlBegin(RL_TRIANGLES);
         rlColor4ub(blue.r, blue.g, blue.b, blue.a);
@@ -1646,6 +1646,15 @@ bool App::ownRenderFaces(const std::vector<RenderPick>& faces) {
     s.faces.insert(s.faces.end(), fresh.begin(), fresh.end());
     renderFacesChanged();
     return true;
+}
+
+void App::dropRenderFaces(const std::vector<RenderPick>& faces) {
+    std::set<const RenderFace*> gone;
+    for (const RenderPick& p : faces) if (const RenderFace* f = renderFaceOf(p)) gone.insert(f);
+    std::vector<RenderFace> left;
+    for (const RenderFace& f : m_doc.render.faces) if (!gone.count(&f)) left.push_back(f);
+    m_doc.render.faces.swap(left);
+    renderFacesChanged();
 }
 
 // A ball dragged out of the library and let go over the part

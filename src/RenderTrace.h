@@ -104,7 +104,7 @@ public:
     // The light in one pixel, averaged (tests)
     Vector3 light(int x, int y) const;
 private:
-    struct Pixel { float r = 0, g = 0, b = 0, a = 0, sq = 0; float cr = 0, cg = 0, cb = 0, nx = 0, ny = 0, nz = 0, aimed = 0, reached = 0; };
+    struct Pixel { float r = 0, g = 0, b = 0, a = 0, sq = 0; float cr = 0, cg = 0, cb = 0, cq = 0, nx = 0, ny = 0, nz = 0, aimed = 0, reached = 0; };
     struct Tile { std::atomic_flag busy = ATOMIC_FLAG_INIT; int passes = 0; bool done = false; };
     void work();
     void settle(Tile& t, int tx, int ty);

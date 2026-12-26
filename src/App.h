@@ -1436,7 +1436,6 @@ private:
     int             m_renderPasses = 0;      // passes in the traced view so far
     std::string     m_scriptRender;          // tests: --render-export f
     int             m_scriptRenderSamples = 0;
-    std::string     m_scriptHdr, m_scriptDecal;  // tests: --render-hdr f, --render-decal f
     void            enterRender(bool on);
     void            ensureRenderGpu();
     void            fillRenderItems();
@@ -1472,6 +1471,7 @@ private:
     void            applyMaterial(int m);
     void            applyMaterialTo(int m, const std::vector<RenderPick>& faces, const std::vector<int>& bodies);
     bool            ownRenderFaces(const std::vector<RenderPick>& faces);
+    void            dropRenderFaces(const std::vector<RenderPick>& faces);  // back to the material of the body
     void            dropMaterial(int m);
     // decals
     int             m_decal = -1;            // the chosen one
@@ -1512,7 +1512,7 @@ private:
     void            showRenderTab(int tab);
     void            drawRenderPanel();
     void            drawRenderWindow();
-    bool            renderColour(int id, Color& c, float x, float& y, float w);
+    bool            renderColour(Color& c, float x, float& y, float w);
 
     // SHEET METAL tab (AppSheet.cpp): sheet from a sketch, flanges, bends, unfold, flat DXF
     struct SheetPickEdge { int owner = 0, seg = 0; Vector3 a{}, b{}; };
