@@ -367,6 +367,8 @@ struct Feature {
     Shared<std::vector<double>>   meshSurfaces;
     std::string           meshFile;       // the file's name, for showing
     float                 scale = 1;      // multiply the file's numbers by this (25.4 for inches)
+    float                 meshReduce = 0;  // leave out triangles where the surface moves at most about this far (mm); 0: keep all
+    std::string           meshFixed;       // what was repaired when the file was read, for showing
     bool                  meshPlace = true;  // centre it on the origin and stand it on the ground
     // Component: an Import whose mesh is built from another design file (Components.cpp). The mesh above is the
     // last copy, so the design still opens without the file; it is built again when the file changes.

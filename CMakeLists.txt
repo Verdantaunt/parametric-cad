@@ -59,13 +59,15 @@ add_executable(ParametricCAD
     src/CheckFaces.cpp
     src/CheckSolids.cpp
     src/CheckSheet.cpp
+    src/CheckImport.cpp
     src/CheckSpeed.cpp
     src/CheckAssembly.cpp
     src/CheckJoints.cpp
     src/CheckTools.cpp
     src/CheckSketch.cpp
     src/CheckParams.cpp
-    src/MeshImport.cpp src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp
+    src/MeshImport.cpp src/ThreeMfImport.cpp src/MeshRepair.cpp src/MeshReduce.cpp
+    src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp src/AppImport.cpp
     src/SketchEdit.cpp
     src/SketchLines.cpp
     src/AppLines.cpp

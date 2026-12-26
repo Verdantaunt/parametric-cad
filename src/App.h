@@ -375,6 +375,11 @@ private:
     void    importFile(const std::string& given = "");   // any kind of file the program can read, into the open design
     static bool canImport(const std::string& path);
     void    startImport(const std::string& given = "");
+    bool    insertMesh(const std::string& path, bool ownTab = false);  // STL, 3MF or OBJ, repaired on the way in (AppImport.cpp)
+    void    openMesh(const std::string& path);                         // as a new design in its own tab
+    void    meshPanel(Feature& f);                                     // the lines in the Import window that are about the mesh
+    int     looseIn(const Feature& f);                                 // how many separate pieces its mesh has
+    void    separatePieces(int featureId);                             // each of them becomes a body of its own
     // STEP files (AppStep.cpp)
     void    startStep(const std::string& given = "");  // into the open design
     void    openStep(const std::string& path);         // as a new design in its own tab
@@ -741,6 +746,8 @@ private:
     SketchPlane m_hoverFacePlane;
     int         m_hoverFaceAttach = -1, m_hoverFaceCap = 1;
     Vector3     m_hoverFacePoint{0, 0, 0};
+    Shared<std::vector<uint32_t>> m_looseOf;  // the mesh that m_loose was counted for
+    int         m_loose = 1;
     std::string m_sketchImport;          // PickPlane: this SVG or DXF goes into the new sketch
     int         m_replaceSketch = -1;    // PickPlane: this sketch gets a new plane or face (no new sketch)...
     int         m_replaceRollback = -1;  // ...with the timeline rolled back to it meanwhile; where the marker was

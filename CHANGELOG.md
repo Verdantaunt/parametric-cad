@@ -119,6 +119,17 @@ Your old designs open as before.
 - **Work on this one only** for a component made here: the rest is faded, and new bodies go into it.
 - Components can lie in other components. Select them and press Make component.
 
+## Unreleased: broken files repaired, 3MF opened
+
+- **Broken STL and OBJ files are repaired when they come in.** Holes are covered, small gaps closed, triangles that are the wrong way round are
+  turned, and parts pushed into each other become one solid. Before, such a file was refused. The Import window says what was repaired.
+- **3MF files can be opened,** with names, colours and the right size. Files from Bambu Studio and OrcaSlicer work too; supports and modifiers are left out.
+  Every part becomes a body of its own.
+- **Flat sides are made properly flat.** Files round their numbers, so a side could be some thousandths of a mm off.
+- **Simplify** in the Import window leaves out triangles, for scans that make everything slow. You say how many mm the surface may move.
+- **Make each a body** in the Import window splits a file with several loose pieces.
+- **`Ctrl+O` and dropping on the home screen** open STL, 3MF and OBJ as a new design.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

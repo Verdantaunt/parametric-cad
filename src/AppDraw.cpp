@@ -2302,7 +2302,7 @@ void App::drawToolbar() {
     // INSERT: everything that comes in from a file. The same first button when a sketch is open.
     auto insertGroup = [&]() {
         float g = groupStart();
-        if (tool(340, Icon::Import, "Import", "Import  (Ctrl+I)\nBring a file into this design. STL, OBJ and STEP become\nbodies, SVG and DXF become a sketch, and another design\n(.pcad) becomes a linked component. Dropping works too.", false)) later([this] { importFile(); });
+        if (tool(340, Icon::Import, "Import", "Import  (Ctrl+I)\nBring a file into this design. STL, 3MF, OBJ and STEP\nbecome bodies, SVG and DXF become a sketch, and another design\n(.pcad) becomes a linked component. Dropping works too.", false)) later([this] { importFile(); });
         if (sketching) {
             if (listTool(78, Icon::Picture, "Canvas (picture to trace)", false)) setCanvas("");
             if (listTool(102, Icon::Trace, "Trace a picture into outlines", false)) tracePicture("");
@@ -4100,7 +4100,7 @@ void App::drawPropertiesBody(float x) {
             if (f->scale != before) { f->exprs.erase("scale"); m_dirty = true; rebuild(); }
             int place = f->meshPlace ? 1 : 0;
             if (panelToggle("Position", "As in file", "On ground", place)) { f->meshPlace = place == 1; m_dirty = true; rebuild(); }
-            if (f->meshSurfaces.empty()) panelText("The mesh becomes a solid body you can cut, join, fillet edges of, joint and export. It has to be closed (watertight).", kSubtle);
+            if (f->meshSurfaces.empty()) meshPanel(*f);
             else panelText("From a STEP file. Round faces are shown as fine flat triangles, but this program knows what they are: saved as STEP again they are round. How the part was built is not in the file, so there are no sketches to change.", kSubtle);
             }
             int idx = m_doc.indexOf(f->id);

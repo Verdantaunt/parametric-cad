@@ -5,7 +5,9 @@
 #include "FaceEdit.h"
 #include "SolidTools.h"
 #include "FaceRefs.h"
+#include "Library.h"
 #include "MeshImport.h"
+#include "MeshRepair.h"
 #include "Motion.h"
 #include "SheetMetal.h"
 #include "PartEdges.h"
@@ -3743,10 +3745,11 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         const int partId = std::max(1, f.body);
         BodySolid& part = bodies[partId];
         if (f.type == FeatureType::Import) {
-            ImportedMesh litho;  // a lithophane is made from its picture every time
-            const std::vector<float>& verts = f.canvasData.empty() ? f.meshVerts.get() : litho.verts;
-            const std::vector<uint32_t>& triIdx = f.canvasData.empty() ? f.meshTris.get() : litho.tris;
-            if (f.canvasData.empty() && triIdx.empty()) { r.errors[i] = "The mesh is empty"; continue; }
+            ImportedMesh made;  // a lithophane is made from its picture every time, and so is a mesh with fewer triangles
+            const bool fewer = f.canvasData.empty() && f.meshReduce > 0 && f.meshSurfaces.empty() && f.parts.empty();
+            const std::vector<float>& verts = f.canvasData.empty() && !fewer ? f.meshVerts.get() : made.verts;
+            const std::vector<uint32_t>& triIdx = f.canvasData.empty() && !fewer ? f.meshTris.get() : made.tris;
+            if (f.canvasData.empty() && f.meshTris.empty()) { r.errors[i] = "The mesh is empty"; continue; }
             float s = f.scale > 0 && f.canvasData.empty() ? f.scale : 1;
             const double turn = std::fmod(f.angle, 360.0);
             const bool marked = !f.meshSurfaces.empty() && f.canvasData.empty() && f.meshFaces.size() == triIdx.size() / 3;
@@ -3774,7 +3777,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     m = Manifold(mg);
                 }
                 if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) {
-                    r.errors[i] = "The mesh is not a closed solid (it has holes or loose edges), so it can't become a body. Repair it first, for example in your slicer.";
+                    r.errors[i] = "The mesh is not a closed solid (it has holes or loose edges), so it can't become a body. Import the file again: this program now repairs such files when it opens them.";
                     return Manifold();
                 }
                 if (m.Volume() < 0) {  // triangles wound inside out: turn them round
@@ -3797,7 +3800,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 for (const void* at : {(const void*)&data->picture.get(), (const void*)&data->verts.get(), (const void*)&data->tris.get(), (const void*)&data->faces.get()}) key.add((uintptr_t)at);
                 const std::vector<BodySolid> m = cache.tools(key, 1, {}, [&] {
                     if (!f.canvasData.empty()) {
-                        if (!lithophaneMesh(fromBase64(f.canvasData), f.canvasExt, f.canvasWidth, f.thin, f.distance, f.holeFlip, litho, r.errors[i])) return std::vector<Manifold>{};
+                        if (!lithophaneMesh(fromBase64(f.canvasData), f.canvasExt, f.canvasWidth, f.thin, f.distance, f.holeFlip, made, r.errors[i])) return std::vector<Manifold>{};
+                        end = triIdx.size();
+                    } else if (fewer) {
+                        made.verts = f.meshVerts.get();
+                        made.tris = f.meshTris.get();
+                        reduceMesh(made, f.meshReduce / s);
                         end = triIdx.size();
                     }
                     Manifold solid = solidOf(first, end);
@@ -4981,6 +4989,27 @@ Feature stepFeature(const step::Solid& s, const std::string& file) {
     f.meshFile     = file;
     f.meshPlace    = false;  // parts of an assembly keep their places
     return f;
+}
+
+bool meshFeature(MeshBody part, const std::string& file, Feature& f) {
+    RepairReport repair;
+    if (!repairMesh(part.mesh, repair)) return false;
+    f = {};
+    f.type = FeatureType::Import;
+    f.meshFile = file;
+    f.meshFixed = repair.text();
+    // Most files are in mm. A part smaller than 3 mm across was most likely saved in inches or metres.
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    for (size_t k = 0; k < part.mesh.verts.size(); k++) {
+        lo[k % 3] = std::min(lo[k % 3], part.mesh.verts[k]);
+        hi[k % 3] = std::max(hi[k % 3], part.mesh.verts[k]);
+    }
+    const float span = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    if (isMeshName(file) && lib::lower(file.substr(file.size() - 4)) != ".3mf") f.scale = span > 0 && span < 0.5f ? 1000.0f : span > 0 && span < 3 ? 25.4f : 1.0f;  // (3MF says its unit)
+    straightenMesh(part.mesh, f.scale);
+    f.meshVerts = std::move(part.mesh.verts);
+    f.meshTris  = std::move(part.mesh.tris);
+    return true;
 }
 
 std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which) {
