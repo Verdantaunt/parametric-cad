@@ -73,7 +73,7 @@ Change any number later and everything after it rebuilds.
 | Polygon | `Shift+P` | Click the centre, then the size (6 sides; change sides and rotation in the panel). |
 | Text | `Shift+T` | Click where the text starts, then type it in the panel (height, rotation too). Extrude it to emboss, or put it inside another shape to engrave it. |
 | Offset | `O` | Select a closed shape, press `O`, type a distance (negative = inward). It follows the original when that changes. The ring between them is its own profile: handy for rims and walls. |
-| Import | Ctrl+I, or INSERT on the ribbon | One button for STL, OBJ, STEP, SVG, DXF and other designs (.pcad). An SVG or DXF drawing lands in the open sketch, or in a new one on the plane or face you click. Real sizes (mm, cm, in) are kept; unitless icons are scaled to 50 mm. Convert text to paths first. |
+| Import | Ctrl+I, or INSERT on the ribbon | One button for STL, 3MF, OBJ, STEP, SVG, DXF and other designs (.pcad). An SVG or DXF drawing lands in the open sketch, or in a new one on the plane or face you click. Real sizes (mm, cm, in) are kept; unitless icons are scaled to 50 mm. Convert text to paths first. |
 | Construction | `X` | Select a shape and press X: it becomes a dashed helper that never turns into solid (no profile, no hole). X again to undo. |
 | Sketch mirror | `Shift+I` (in a sketch) | Select a shape, press Shift+I, click a straight line or an axis: a mirrored copy appears on the other side. |
 | Sketch pattern | ribbon | Select a shape, press Pattern, set count and step (row) or count and angle (circle around the origin), then Apply. |
@@ -434,6 +434,8 @@ wait for CMake to finish (it downloads raylib, Manifold and nlohmann/json on its
 | `src/Modeler.*` | Rebuilds the solid from the timeline using [Manifold](https://github.com/elalish/manifold). |
 | `src/Geometry.*` | Polygon maths: inside tests, triangulation, rounded corners. |
 | `src/StepWrite.cpp`, `src/StepRead.cpp` | STEP files: finds the round surfaces behind the triangles and writes them, reads files from other programs (no library). `src/AppStep.cpp` is the screen side. |
+| `src/MeshRepair.*`, `src/MeshReduce.cpp` | Repairs broken meshes, makes flat sides flat, leaves out triangles. |
+| `src/ThreeMfImport.*` | Reads 3MF files. |
 | `src/StlExport.*` | Writes binary STL (converted to Z-up for slicers). |
 | `src/OrbitCamera.*` | The CAD-style camera. |
 | `src/FaceRefs.*` | Finds picked faces and edges again after the part changed: which feature and sketch line made them. |
