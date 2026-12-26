@@ -164,7 +164,8 @@ void App::drawBoxSelect() const {
 // ---------------------------------------------------------------------------
 // Right-click menu: what you can do with what is selected (or with the view, when nothing is)
 // ---------------------------------------------------------------------------
-void App::openContextMenu() {
+void App::openContextMenu(int group) {
+    m_ctxGroup = group;
     m_menuItems.clear();
     auto item = [&](int id, Icon ic, const std::string& label, const std::string& key = "", const Avail& on = {}, bool active = false) {
         m_menuItems.push_back({id, ic, label, key, on.ok, active, on.why});
@@ -284,6 +285,8 @@ void App::openContextMenu() {
         }
         item(5055, Icon::Bin, "Delete", "Del");
         item(5013, Icon::Select, "Clear selection", "Esc");
+    } else if (m_mode == Mode::Model && (m_ctxGroup >= 0 || pickedSteps().size() > 1)) {
+        stepMenu();
     } else if (m_mode == Mode::Model && m_selectedFeature >= 0) {
         const Feature* f = m_doc.find(m_selectedFeature);
         if (!f) return;
@@ -321,6 +324,9 @@ void App::openContextMenu() {
         if (m_build.timedOut.count(f->id)) item(5059, Icon::Play, "Let it run to the end...");
         else if (f->runToEnd) item(5059, Icon::Play, "Stop it after 30 s again");
         item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
+        item(9850, Icon::Rename, "Rename", "F2");
+        item(9851, Icon::Params, "Its numbers in Parameters");
+        if (const int g = groupOf(m_doc, f->id); g >= 0) item(9853, Icon::Folder, "Take out of " + m_doc.groups[g].name);
         if (f->type != FeatureType::Remove) item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
     } else if (m_mode == Mode::Model) {
@@ -347,6 +353,7 @@ void App::openContextMenu() {
 }
 
 void App::runContextPick(int id) {
+    if (id >= 9850) { runTimelinePick(id); return; }
     switch (id) {
     // sketch
     case 5040:
@@ -440,25 +447,11 @@ void App::runContextPick(int id) {
             rebuild();
         }
         break;
-    case 5021:
-        if (m_doc.find(m_selectedFeature)) {
-            beginChange();
-            Feature* t = m_doc.find(m_selectedFeature);
-            t->suppressed = !t->suppressed;
-            message(t->name + (t->suppressed ? " switched off (suppressed)" : " switched back on"));
-            rebuild();
-        }
-        break;
+    case 5021: if (const Feature* f = m_doc.find(m_selectedFeature)) switchSteps({f->id}, !f->suppressed); break;
     case 5028:
         if (const Feature* f = m_doc.find(m_selectedFeature)) openSketch(f->sketchId);
         break;
-    case 5029: {
-        int to = m_doc.indexOf(m_selectedFeature) + 1;
-        m_rollback = to >= (int)m_doc.features.size() ? -1 : to;
-        rebuild();
-        message(m_rollback < 0 ? "Timeline back at the end: everything is built" : "Rolled back: new features go in at the marker. Drag it to the end to see everything again.");
-        break;
-    }
+    case 5029: setMarker(m_doc.indexOf(m_selectedFeature) + 1); break;
     case 5027: startReplaceSketch(m_selectedFeature); break;
     case 5064: startSketch(); break;
     case 5065: if (const ConGeom* g = conGeom(m_selectedFeature)) lookAt(g->plane); break;

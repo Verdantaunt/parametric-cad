@@ -68,6 +68,9 @@ struct Avail {
 };
 
 // One entry of a toolbar drop-down menu.
+// What stands in the timeline: a step, or the head of a group (which is all there is of a folded one)
+struct StripCell { int step = -1, group = -1; int from = 0, to = 0; float x = 0, w = 31; };
+
 struct MenuItem {
     int         id;
     ui::Icon    icon;
@@ -162,10 +165,27 @@ private:
     int  m_runToEnd = -1, m_runToEndFrame = 0;
     bool m_exportAnyway = false;
     void needWholePart();               // before exports and studies: closes a dialog that hides later features
-    int   m_dragStep = -1;      // the step in the timeline that the mouse went down on
+    // ---- timeline (AppTimeline.cpp) ----
+    std::vector<StripCell> stripCells(int marker) const;  // x from the start of the strip
+    std::vector<int> pickedSteps() const;   // the selected step, or all of them, in the order of the timeline
+    std::set<int>    m_selSteps;            // several are selected (only when m_selectedFeature is one of them)
+    float m_stripScroll = 0;
+    int   m_stripSeen = -1, m_stripCount = -1;  // what was selected and how many there were: a new one is scrolled into view
+    void  drawStripCell(const StripCell& c, float x0, float y, bool under, int marker);
+    bool  pressStripCell(const StripCell& c, Vector2 m);  // true: something else is on the screen now
+    void  leaveTool();                      // finishes the dialog or sketch that is open
+    void  setMarker(int to);                // rolls the timeline back to right before step `to`, or forward again
+    double m_playMarker = 0;                // the marker walks through the timeline: when it takes the next step (0 = it doesn't)
+    void  nextProblem();                    // select the next step that has one
+    void  switchSteps(const std::vector<int>& ids, bool off);
+    void  groupSteps();
+    int   m_ctxGroup = -1;                  // the group (id) whose menu is open
+    void  runTimelinePick(int id);          // 9850 to 9899 of the right-click menu
+    void  stepMenu();                       // the menu for several steps or for a group
+    std::vector<int> m_dragSteps;  // the steps that the mouse went down on
     float m_dragStepX = 0;
-    bool  m_dragStepOn = false; // it is on its way to another place
-    int   m_dragStepTo = -1;    // where it would go, and why it can't
+    bool  m_dragStepOn = false; // they are on their way to another place
+    int   m_dragStepTo = -1;    // before which step they would go, and why they can't
     std::string m_dragStepWhy;
     bool m_dragMarker = false;   // call before changing m_doc (records undo)
     void takeBack();            // the change that beginChange() began didn't work out
@@ -233,6 +253,8 @@ private:
     void duplicateFeature(int featureId);  // a copy right after it (with its own copy of the sketch it uses)
     void moveFeature(int featureId, int dir);  // one step earlier (-1) or later (+1) in the timeline
     void moveFeatureTo(int id, int to);
+    void moveStepsTo(const std::vector<int>& ids, int gap);
+    void deleteSteps(const std::vector<int>& ids);
     void setSketchTool(SketchTool t);
 
     // ---- sketch drawing ----
@@ -533,7 +555,7 @@ private:
     void    pasteBodies(const std::vector<int>& bodies);
     void    renameSelected();
     void    tellUndone(const char* what, const Document& older, const Document& newer);
-    void    tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name);
+    void    tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name, const std::set<int>& asked = {});
     std::set<int> failedSteps() const;
     std::string openingIn(const Feature& sketch) const;  // why a sketch has no closed area ("" = it has one)
     bool    pickFaceToPull();   // extrude: a face of the part instead of a sketch
@@ -589,7 +611,7 @@ private:
     bool m_snapGrid = true, m_showProfiles = true, m_showPoints = true, m_showDims = true, m_showRules = true, m_showConstruction = true;  // the sketch palette
     bool panelChoice(const char* label, const std::vector<const char*>& options, int& value);
     void panelText(const char* text, Color c);
-    void dragStep(float x0, float y, Vector2 mouse);
+    void    dragSteps(const std::vector<StripCell>& cells, float x0, float y, Vector2 m);
     Color problemColor(int idx) const;  // yellow when the step was built all the same, red when it wasn't
 
     // ---- state ----
@@ -1329,7 +1351,7 @@ private:
     bool            m_rightMoved = false;
     bool            m_rightArmed = false;   // right button went down in the 3D view: a click (not a drag) opens the menu
     Vector2         m_ctxPos{};
-    void            openContextMenu();
+    void            openContextMenu(int group = -1);
     void            runContextPick(int id);
     // Export dialog: which bodies go into the STL / 3MF, and how
     bool            m_exportOpen = false;

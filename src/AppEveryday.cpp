@@ -162,7 +162,7 @@ std::set<int> App::failedSteps() const {
 }
 
 // After a delete: what went along with it, and what no longer works without it.
-void App::tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name) {
+void App::tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name, const std::set<int>& asked) {
     auto list = [](const std::vector<std::string>& names) {
         std::string out;
         for (size_t i = 0; i < names.size() && i < 3; i++) out += (i ? ", " : "") + names[i];
@@ -170,7 +170,7 @@ void App::tellDeleted(const Document& before, const std::set<int>& failedBefore,
     };
     std::vector<std::string> gone, broken;
     for (const Feature& f : before.features)
-        if (!m_doc.find(f.id) && f.name != name) gone.push_back(f.name);
+        if (!m_doc.find(f.id) && f.name != name && !asked.count(f.id)) gone.push_back(f.name);
     for (int id : failedSteps())
         if (!failedBefore.count(id)) broken.push_back(m_doc.find(id)->name);
     std::string text = "Deleted " + name;

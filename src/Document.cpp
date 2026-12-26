@@ -1408,6 +1408,71 @@ std::string moveStep(Document& doc, int id, int to) {
     return "";
 }
 
+std::string moveSteps(Document& doc, const std::vector<int>& ids, int gap) {
+    const int n = (int)doc.features.size();
+    std::set<int> moving(ids.begin(), ids.end());
+    for (int id : ids)  // (a sketch that only this step uses goes along)
+        if (const Feature* f = doc.find(id)) if (const int own = ownSketch(doc, *f); own >= 0) moving.insert(own);
+    gap = std::clamp(gap, 0, n);
+    std::vector<Feature> list, take;
+    int at = 0;
+    for (int i = 0; i < n; i++) {
+        if (moving.count(doc.features[i].id)) { take.push_back(doc.features[i]); continue; }
+        if (i < gap) at++;
+        list.push_back(doc.features[i]);
+    }
+    if (take.empty()) return "";
+    const int before = at > 0 ? list[at - 1].id : -1, after = at < (int)list.size() ? list[at].id : -1;
+    list.insert(list.begin() + at, take.begin(), take.end());
+    for (size_t late = 0; late < list.size(); late++)  // everything still comes after what it is made from
+        for (size_t k = late + 1; k < list.size(); k++)
+            if (builtFrom(list[late], list[k]) && doc.indexOf(list[k].id) < doc.indexOf(list[late].id))
+                return list[late].name + " is made from " + list[k].name + ", so it has to come after it";
+    for (StepGroup& g : doc.groups) {
+        const bool whole = std::all_of(g.steps.begin(), g.steps.end(), [&](int s) { return moving.count(s) > 0; });
+        if (whole || g.has(before) || g.has(after)) continue;  // still beside one of its own
+        g.steps.erase(std::remove_if(g.steps.begin(), g.steps.end(), [&](int s) { return moving.count(s) > 0; }), g.steps.end());
+    }
+    doc.features = std::move(list);
+    tidyGroups(doc);
+    return "";
+}
+
+int groupOf(const Document& doc, int step) {
+    for (size_t g = 0; g < doc.groups.size(); g++) if (doc.groups[g].has(step)) return (int)g;
+    return -1;
+}
+
+void tidyGroups(Document& doc) {
+    if (doc.groups.empty()) return;
+    std::set<int> taken;
+    for (StepGroup& g : doc.groups) {
+        int first = -1, last = -1;
+        for (size_t i = 0; i < doc.features.size(); i++)
+            if (g.has(doc.features[i].id) && !taken.count(doc.features[i].id)) { if (first < 0) first = (int)i; last = (int)i; }
+        g.steps.clear();
+        for (int i = first; i >= 0 && i <= last && !taken.count(doc.features[i].id); i++) {
+            g.steps.push_back(doc.features[i].id);
+            taken.insert(doc.features[i].id);
+        }
+    }
+    doc.groups.erase(std::remove_if(doc.groups.begin(), doc.groups.end(), [](const StepGroup& g) { return g.steps.empty(); }), doc.groups.end());
+}
+
+int makeGroup(Document& doc, const std::vector<int>& ids) {
+    StepGroup made;
+    made.steps = ids;
+    for (StepGroup& g : doc.groups)  // groups that are all in it are taken up in it, the others keep the rest
+        g.steps.erase(std::remove_if(g.steps.begin(), g.steps.end(), [&](int s) { return made.has(s); }), g.steps.end());
+    int number = 1;
+    while (std::any_of(doc.groups.begin(), doc.groups.end(), [&](const StepGroup& g) { return g.name == "Group" + std::to_string(number); })) number++;
+    made.name = "Group" + std::to_string(number);
+    made.id   = doc.nextId++;
+    doc.groups.insert(doc.groups.begin(), made);  // (first: it may take what lies between its steps)
+    tidyGroups(doc);
+    return doc.groups.empty() ? -1 : 0;
+}
+
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key) {
     if (!p) return nullptr;
     for (Feature& f : doc.features) {
@@ -1829,6 +1894,11 @@ std::string saveDocument(const Document& doc) {
         params.push_back(jp);
     }
     root["params"] = params;
+    if (!doc.groups.empty()) {
+        json groups = json::array();
+        for (const StepGroup& g : doc.groups) groups.push_back({{"id", g.id}, {"name", g.name}, {"steps", g.steps}, {"folded", g.folded}});
+        root["groups"] = groups;
+    }
     if (!doc.variants.empty()) {
         json vs = json::array();
         for (const Variant& v : doc.variants) vs.push_back({{"name", v.name}, {"values", v.values}});
@@ -2196,6 +2266,15 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 p.unit = jp.value("unit", "");
                 p.comment = jp.value("comment", "");
                 d.params.push_back(p);
+            }
+        if (root.contains("groups"))
+            for (const json& jg : root.at("groups")) {
+                StepGroup g;
+                g.id     = jg.value("id", 0);
+                g.name   = jg.value("name", "Group");
+                g.steps  = jg.value("steps", std::vector<int>());
+                g.folded = jg.value("folded", false);
+                d.groups.push_back(g);
             }
         if (root.contains("variants"))
             for (const json& jv : root.at("variants")) {

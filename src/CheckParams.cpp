@@ -4,6 +4,7 @@
 #include "Modeler.h"
 #include "Parameters.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -136,6 +137,38 @@ void counts() {
     report(wrong, "param-counts", "four copies, one for every 10 mm");
 }
 
+// Groups in the timeline: a row of steps that stays one
+void groups() {
+    std::string wrong;
+    Document doc;
+    std::vector<int> id;
+    for (int i = 0; i < 6; i++) {
+        Feature f;
+        f.id = doc.nextId++; f.type = FeatureType::Sketch; f.name = std::string(1, (char)('A' + i));
+        id.push_back(f.id);
+        doc.features.push_back(f);
+    }
+    auto order = [&](const Document& d) { std::string out; for (const Feature& f : d.features) out += (groupOf(d, f.id) >= 0 ? (char)std::tolower(f.name[0]) : f.name[0]); return out; };
+    auto want = [&](const char* what) { if (order(doc) != what) wrong += std::string(" ") + order(doc) + " (want " + what + "),"; };
+    makeGroup(doc, {id[1], id[3]});
+    want("AbcdEF");
+    moveSteps(doc, {id[4]}, 2);  // dropped in the middle: part of it
+    want("AbecdF");
+    moveSteps(doc, {id[2]}, 6);  // taken out
+    want("AbedFC");
+    moveSteps(doc, doc.groups[0].steps, 0);  // the whole group
+    want("bedAFC");
+    moveSteps(doc, {id[1]}, 3);  // from its start to its end: still in it
+    want("edbAFC");
+    const Document back = reopened(doc);
+    if (order(back) != "edbAFC" || back.groups.size() != 1 || back.groups[0].name != "Group1") wrong += " after saving " + order(back) + ",";
+    for (int k : {1, 3, 4}) deleteStep(doc, id[k]);
+    tidyGroups(doc);
+    want("AFC");
+    if (!doc.groups.empty()) wrong += " an empty group is left,";
+    report(wrong, "step-groups", "steps join and leave, the group moves as one, saved");
+}
+
 void text() {
     std::string wrong, e;
     double v = 0;
@@ -159,6 +192,7 @@ int checkParams() {
     circles();
     units();
     counts();
+    groups();
     text();
     return s_failures;
 }

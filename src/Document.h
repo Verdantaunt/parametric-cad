@@ -10,6 +10,7 @@
 #include <map>
 #include <set>
 #include <memory>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -674,9 +675,19 @@ struct Component {
     bool             inserted = false;  // from a file: goes away with its Import feature
 };
 
+// Steps next to each other in the timeline that are folded up into one
+struct StepGroup {
+    int              id = 0;
+    std::string      name;
+    std::vector<int> steps;  // their ids
+    bool             folded = false;
+    bool             has(int step) const { return std::find(steps.begin(), steps.end(), step) != steps.end(); }
+};
+
 struct Document {
     std::vector<Feature> features;
     std::vector<Component> components;
+    std::vector<StepGroup> groups;     // in the timeline (kept tidy by tidyGroups)
     std::vector<std::pair<int, int>> okTouch;  // bodies that may overlap: no collision warning
     std::vector<Param>   params;
     std::vector<Variant> variants;   // the design table (Parameters panel)
@@ -775,6 +786,13 @@ void deleteStep(Document& doc, int id);
 bool builtFrom(const Feature& late, const Feature& early);
 // Put a step at another place in the timeline, with its own sketch. "" when done, otherwise why it can't go there.
 std::string moveStep(Document& doc, int id, int to);
+// The same for several at once: they go in before step number `gap` (the number of steps = last), in the order they have.
+// A step that lands between two of a group is part of it, one that is taken out of it isn't.
+std::string moveSteps(Document& doc, const std::vector<int>& ids, int gap);
+// Steps that are gone leave their group, and what was put in between joins it. A group is always one row of steps.
+void        tidyGroups(Document& doc);
+int         groupOf(const Document& doc, int step);  // place in Document::groups, -1 = none
+int         makeGroup(Document& doc, const std::vector<int>& ids);  // with everything between them. Returns its place
 constexpr int kScrewCount = 11;
 extern const char* const kScrewNames[kScrewCount];
 void applyHolePreset(Feature& f, int screw, int kind);

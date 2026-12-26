@@ -1209,6 +1209,7 @@ void App::rebuild() {
     g_previewShell = editingFaces() ? m_featureId : -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
     syncComponents(m_doc);
+    tidyGroups(m_doc);
     BuildResult next;
     m_builtUpTo = buildLimit();
     if (m_builtUpTo >= 0) {  // rolled back: build as if the later features weren't there yet
@@ -2878,20 +2879,24 @@ void App::duplicateFeature(int id) {
     message(std::string("Copied ") + m_doc.features[idx].name + ". Double-click the copy to change it (a Move after it shifts it)");
 }
 
-void App::deleteFeature(int id) {
-    int idx = m_doc.indexOf(id);
-    if (idx < 0) return;
+void App::deleteFeature(int id) { deleteSteps({id}); }
+
+void App::deleteSteps(const std::vector<int>& ids) {
+    if (ids.empty() || m_doc.indexOf(ids[0]) < 0) return;
     const std::set<int> failed = failedSteps();
-    const std::string name = m_doc.features[idx].name;
+    const std::string name = ids.size() == 1 ? m_doc.find(ids[0])->name : std::to_string(ids.size()) + " steps";
     beginChange();
     Document next = m_doc;
-    if (const Component* c = next.component(id); c && c->inserted) deleteComponent(next, id);  // with its joints, names and colours
-    else deleteStep(next, id);
+    for (auto it = ids.rbegin(); it != ids.rend(); ++it) {  // (the last first: what is made from the others)
+        if (next.indexOf(*it) < 0) continue;  // it went along with another one
+        if (const Component* c = next.component(*it); c && c->inserted) deleteComponent(next, *it);  // with its joints, names and colours
+        else deleteStep(next, *it);
+    }
     showVersion(std::move(next));
     m_selectedFeature = -1;
     enterModel();
     rebuild();
-    tellDeleted(m_undo.back(), failed, name);
+    tellDeleted(m_undo.back(), failed, name, std::set<int>(ids.begin(), ids.end()));
 }
 
 // Delete on bodies: a step in the timeline that takes them away. What they were made from stays, so other bodies
@@ -2923,7 +2928,7 @@ std::string App::bodyNames(const std::vector<int>& bodies) const {
 }
 
 void App::deleteSelected() {
-    if (m_selectedFeature >= 0) deleteFeature(m_selectedFeature);
+    if (m_selectedFeature >= 0) deleteSteps(pickedSteps());
     else if (const Component* c = m_doc.component(selectedComponent()); !m_picks.empty() && !(c && c->inserted)) deletePicked();
     else if (selectedComponent() >= 0) removeComponent(selectedComponent());
     else if (!m_selBodies.empty()) removeBodies();
@@ -4064,10 +4069,18 @@ void App::moveFeature(int id, int dir) {
 void App::moveFeatureTo(int id, int to) {
     const int i = m_doc.indexOf(id);
     if (i < 0 || to < 0 || to >= (int)m_doc.features.size() || to == i) return;
+    moveStepsTo({id}, to > i ? to + 1 : to);
+}
+
+// Steps go in before step number `gap`. Not when something would break there.
+void App::moveStepsTo(const std::vector<int>& ids, int gap) {
+    if (ids.empty() || !m_doc.find(ids[0])) return;
     if (m_rollback >= 0) { message("Drag the timeline marker back to the end first"); return; }
     Document next = m_doc;
-    if (const std::string why = moveStep(next, id, to); !why.empty()) { message(why); return; }
-    if (next.indexOf(id) == i) return;
+    if (const std::string why = moveSteps(next, ids, gap); !why.empty()) { message(why); return; }
+    bool same = true;
+    for (size_t i = 0; i < next.features.size() && same; i++) same = next.features[i].id == m_doc.features[i].id && groupOf(next, next.features[i].id) == groupOf(m_doc, next.features[i].id);
+    if (same) return;
     const std::set<int> before = failedSteps();
     beginChange();
     m_doc = std::move(next);
@@ -4075,15 +4088,16 @@ void App::moveFeatureTo(int id, int to) {
     const std::set<int> after = failedSteps();
     const auto broken = std::find_if(after.begin(), after.end(), [&](int k) { return !before.count(k); });
     if (broken != after.end()) {  // put it back, and say what would have gone wrong
-        const std::string name = m_doc.find(id)->name, other = m_doc.find(*broken)->name, why = m_build.errors[m_doc.indexOf(*broken)];
+        const bool one = ids.size() == 1, own = std::find(ids.begin(), ids.end(), *broken) != ids.end();
+        const std::string name = one ? m_doc.find(ids[0])->name : std::to_string(ids.size()) + " steps", other = m_doc.find(*broken)->name, why = m_build.errors[m_doc.indexOf(*broken)];
         takeBack();
         rebuild();
-        message(name + " stays where it was. There, " + (*broken == id ? "it" : other) + " would have a problem: " + why);
+        message(name + (one ? " stays where it was. There, " : " stay where they were. There, ") + (one && own ? "it" : other) + " would have a problem: " + why);
         return;
     }
     m_dirty = true;
     updateTitle();
-    m_selectedFeature = id;
+    if (std::find(ids.begin(), ids.end(), m_selectedFeature) == ids.end()) m_selectedFeature = ids[0];
 }
 
 void App::addPrimitive(int kind) {
@@ -4731,6 +4745,7 @@ void App::handleShortcuts() {
     if (commandKeys()) return;  // the search box takes the keyboard while it's open
     if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; m_historyOpen = false; return; }
     if (ctrl && IsKeyPressed(KEY_H)) { toggleHistory(); return; }
+    if (ctrl && IsKeyPressed(KEY_G) && m_mode == Mode::Model && !m_drawingWs) { groupSteps(); return; }
     if (m_historyOpen) {
         // the Version history window takes the keyboard: Enter saves / creates, Esc closes
         bool enterKey = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);

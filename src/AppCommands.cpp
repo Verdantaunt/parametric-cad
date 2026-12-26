@@ -281,6 +281,7 @@ std::string App::describeChange(const Document& before, const Document& after) c
         if (it.key() != "features" && it.key() != "hiddenBodies" && (!ja.contains(it.key()) || ja[it.key()] != it.value())) {
             const std::string& k = it.key();
             if (k == "params") return "Parameters";
+            if (k == "groups") return "Groups in the timeline";
             if (k == "drawing") return "Drawing";
             if (k == "stress") return "Stress study";
             if (k.find("olor") != std::string::npos) return "Colours";
