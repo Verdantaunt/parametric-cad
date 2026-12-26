@@ -1131,7 +1131,7 @@ int checkStress() {
     s.loads = {{LoadKind::Twist, faceTo(rod, {0, 1, 0}), {}, 1000, "Twist 1"}};
     r = fea::solve(s);
     const double J = PI * 1e4 / 2, G = 3500 / (2 * 1.36);
-    ok = r.ok && about(r.maxDisp, 1000 * 60 / (G * J) * 10, 0.2) && about(r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, 0.3);
+    ok = r.ok && about(r.maxDisp, 1000 * 60 / (G * J) * 10, 0.2) && about(r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, 0.12);
     std::snprintf(buf, sizeof buf, "edge moves %.4f mm (want %.4f), %.2f MPa (want %.2f) %s", r.maxDisp, 1000 * 60 / (G * J) * 10, r.maxStress, std::sqrt(3.0) * 1000 * 10 / J, r.error.c_str());
     report(ok, "stress-twist", buf);
     s.supports = {{wall, true}};  // in a bearing it can turn

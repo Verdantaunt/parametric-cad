@@ -378,6 +378,60 @@ void drops() {
     }
 }
 
+// A round rod along `dir` (any way), with or without a hole through it.
+std::vector<Triangle3> rod(Vector3 dir, float len, float r, float hole = 0) {
+    std::vector<Triangle3> out;
+    dir = Vector3Normalize(dir);
+    const Vector3 u = Vector3Normalize(Vector3Perpendicular(dir)), v = Vector3CrossProduct(dir, u);
+    const int n = 72;
+    auto at = [&](float rad, float a, float z) { return Vector3Add(Vector3Scale(dir, z), Vector3Add(Vector3Scale(u, rad * std::cos(a)), Vector3Scale(v, rad * std::sin(a)))); };
+    for (int k = 0; k < n; k++) {
+        const float a = k * 2 * PI / n, b = (k + 1) * 2 * PI / n;
+        const Vector3 m = Vector3Add(Vector3Scale(u, std::cos((a + b) / 2)), Vector3Scale(v, std::sin((a + b) / 2)));
+        out.push_back({at(r, a, 0), at(r, b, 0), at(r, b, len), m});
+        out.push_back({at(r, a, 0), at(r, b, len), at(r, a, len), m});
+        for (int end = 0; end < 2; end++) {
+            const float z = end ? len : 0;
+            const Vector3 way = Vector3Scale(dir, end ? 1.0f : -1.0f);
+            auto add = [&](Vector3 p, Vector3 q, Vector3 w) { out.push_back(end ? Triangle3{p, q, w, way} : Triangle3{p, w, q, way}); };
+            add(at(hole, a, z), at(r, a, z), at(r, b, z));
+            if (hole > 0) add(at(hole, a, z), at(r, b, z), at(hole, b, z));
+        }
+        if (hole > 0) {
+            out.push_back({at(hole, b, 0), at(hole, a, 0), at(hole, a, len), Vector3Negate(m)});
+            out.push_back({at(hole, b, 0), at(hole, a, len), at(hole, b, len), Vector3Negate(m)});
+        }
+    }
+    return out;
+}
+
+// A round or slanted surface is a staircase of cubes: the twist and the bend it shows should be those of the real rod.
+void rounds() {
+    char buf[320];
+    for (const Vector3 dir : {Vector3{0, 1, 0}, Vector3{1, 2, 3}})
+        for (const float hole : {0.0f, 6.0f})
+            for (const int cubes : {5000, 15000}) {
+                fea::Setup s;
+                s.tris = rod(dir, 80, 10, hole);
+                const Vector3 d = Vector3Normalize(dir);
+                std::vector<int> a, b;
+                for (int k = 0; k < (int)s.tris.size(); k++) { const float q = Vector3DotProduct(s.tris[k].normal, d); if (q < -0.99f) a.push_back(k); if (q > 0.99f) b.push_back(k); }
+                s.supports = {{a}};
+                s.targetElements = cubes;
+                s.loads = {{fea::LoadKind::Twist, b, {}, 1000, "Twist 1"}, {fea::LoadKind::Force, b, Vector3Normalize(Vector3Perpendicular(d)), 0, "Force 1"}};
+                fea::Result r = fea::solve(s);
+                if (!r.ok) { report(false, "round", r.error); continue; }
+                const double J = PI * (1e4 - std::pow(hole, 4)) / 2, G = 3500 / 2.72, I = J / 2;
+                const double ts = std::sqrt(3.0) * 1000 * 10 / J, tw = 1000 * 80 / (G * J) * 10;
+                const float t1 = r.maxStress, m1 = r.maxDisp;
+                fea::combine(r, {0, 10});
+                const double bs = 800 * 10 / I;
+                const bool ok = t1 > ts * 0.97 && t1 < ts * 1.18 && about(m1, tw, 0.2) && about(r.maxStress, bs, 0.13);
+                std::snprintf(buf, sizeof buf, "%s%s, %d cubes: twisted %.3f MPa (want %.3f), bent %.3f MPa (want %.3f)", dir.x > 0 ? "slanted" : "upright", hole > 0 ? " tube" : " rod", r.elements, t1, ts, r.maxStress, bs);
+                report(ok, "round", buf);
+            }
+}
+
 }  // namespace
 
 int checkLoads() {
@@ -387,5 +441,6 @@ int checkLoads() {
     screws();
     clicked();
     drops();
+    rounds();
     return s_failures;
 }

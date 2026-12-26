@@ -71,8 +71,8 @@ Drop drop(Result& R, Vector3 way, float height, Progress p, Cancel c) {
     Vec u(N, 0.0), v(N), x(N), f(N);
     for (size_t q = 0; q < N; q++) v[q] = speed * d[q % 3];
     std::vector<char> touched(nodes, 0);
-    std::vector<int> cubes(corners, 0);
-    for (int n : R.elemNode) cubes[n]++;
+    Vec cubes(corners, 0.0);
+    for (size_t q = 0; q < R.elemNode.size(); q++) cubes[R.elemNode[q]] += R.fill[q / 8];
     std::vector<float> now(corners * 6), worst(corners * 6, 0.0f), use(corners, 0.0f);
     Vec sum(corners * 6);
     std::vector<double> worstU(N, 0.0);
@@ -128,13 +128,14 @@ Drop drop(Result& R, Vector3 way, float height, Progress p, Cancel c) {
                     for (int i = 0; i < 6; i++) {
                         double s = 0;
                         for (int j = 0; j < 24; j++) s += b.corner[a][i][j] * ue[j];
-                        sum[(size_t)ec[a] * 6 + i] += s;
+                        sum[(size_t)ec[a] * 6 + i] += s * R.fill[e];
                     }
             }
         });
+        for (size_t q = 0; q < now.size(); q++) now[q] = (float)(sum[q] / cubes[q / 6]);
+        pullIn(R, now);
         for (size_t n = 0; n < corners; n++) {
-            float q[6];
-            for (int i = 0; i < 6; i++) q[i] = (float)(sum[n * 6 + i] / cubes[n]);
+            const float* q = &now[n * 6];
             const PartAnswer& P = R.parts[R.cornerPart[n]];
             const float mises = std::sqrt(std::max(0.0f, 0.5f * ((q[0] - q[1]) * (q[0] - q[1]) + (q[1] - q[2]) * (q[1] - q[2]) + (q[2] - q[0]) * (q[2] - q[0])) + 3 * (q[3] * q[3] + q[4] * q[4] + q[5] * q[5])));
             const float share = std::max(mises / P.yield, P.layerYield > 0 ? layerPull(q, R.layers) / P.layerYield : 0.0f);

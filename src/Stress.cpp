@@ -326,12 +326,21 @@ static std::vector<float> ownCorners(const Result& R, std::vector<float> v, int 
     return v;
 }
 
+void pullIn(const Result& R, std::vector<float>& t) {
+    std::vector<float> now(R.pulls.size() * 6, 0.0f);
+    for (size_t k = 0; k < R.pulls.size(); k++)
+        for (int a = 0; a < 8; a++)
+            for (int i = 0; i < 6; i++) now[k * 6 + i] += R.pulls[k].w[a] * t[(size_t)R.pulls[k].from[a] * 6 + i];
+    for (size_t k = 0; k < R.pulls.size(); k++) std::copy(&now[k * 6], &now[k * 6] + 6, &t[(size_t)R.pulls[k].corner * 6]);
+}
+
 void fillUnit(const Result& R, const GridSolver& solver, const Vec& u, const Vec& pushed, const std::vector<double>& press, Result::Unit& unit) {
     const Grid& g = solver.grid();
     const size_t nc = R.nodeAt.size();
     const bool joints = !R.joints.empty();
     std::vector<double> sum(nc * 6, 0.0), own(joints ? nc * 3 : 0, 0.0);  // own: what a part's cubes pull with at its corners
-    std::vector<int> cubes(nc, 0), sharedBy(g.nodes, 0);
+    std::vector<double> cubes(nc, 0.0);
+    std::vector<int> sharedBy(g.nodes, 0);
     std::vector<char> atJoint(nc, 0);
     for (size_t c = 0; c < nc; c++) sharedBy[R.cornerNode[c]]++;
     for (const Joint& J : R.joints) for (const Joint::Bit& b : J.bits) atJoint[b.a] = atJoint[b.b] = 1;
@@ -341,12 +350,13 @@ void fillUnit(const Result& R, const GridSolver& solver, const Vec& u, const Vec
         const Brick& b = solver.brickOf(e);
         double ue[24];
         for (int i = 0; i < 24; i++) ue[i] = u[(size_t)en[i / 3] * 3 + i % 3];
+        const double share = R.fill[e];  // a cube that is mostly air has little to say
         for (int a = 0; a < 8; a++) {
-            cubes[ec[a]]++;
+            cubes[ec[a]] += share;
             for (int i = 0; i < 6; i++) {
                 double v = i < 3 && !press.empty() ? -press[e] : 0;
                 for (int j = 0; j < 24; j++) v += b.corner[a][i][j] * ue[j];
-                sum[(size_t)ec[a] * 6 + i] += v;
+                sum[(size_t)ec[a] * 6 + i] += v * share;
             }
             if (!atJoint[ec[a]]) continue;
             for (int d = 0; d < 3; d++) {
@@ -359,6 +369,7 @@ void fillUnit(const Result& R, const GridSolver& solver, const Vec& u, const Vec
     unit.disp = ownCorners(R, std::vector<float>(u.begin(), u.end()), 3);
     unit.stress.resize(sum.size());
     for (size_t q = 0; q < sum.size(); q++) unit.stress[q] = (float)(sum[q] / cubes[q / 6]);
+    pullIn(R, unit.stress);
     for (size_t q = 0; q < own.size(); q++) own[q] -= pushed[q];  // the rest comes through the joint
     unit.pass.clear();
     for (const Joint& J : R.joints)
@@ -525,6 +536,80 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                     }
                 }
             }
+    }
+    // --- cubes that a slanted or round surface cuts: how much of them is inside, by 4 x 4 rays in each --------
+    // They are as much softer. Without that the surface is a staircase, with a peak of stress in every step. What is held
+    // and where parts meet keeps whole cubes: there the staircase does no harm, and a soft cube would.
+    std::vector<float> cellFill(cellElem.size(), 1.0f);
+    {
+        std::vector<char> whole(cellElem.size(), 0);
+        for (const Support& sup : s.supports)
+            for (int ti : sup.tris) {
+                if (ti < 0 || ti >= (int)places.size()) continue;
+                const Triangle3& t = places[ti];
+                const Vector3 a = Vector3Min(t.a, Vector3Min(t.b, t.c)), b = Vector3Max(t.a, Vector3Max(t.b, t.c));
+                for (int k = std::max(0, (int)std::floor((a.z - org.z) / h - 1)); k <= std::min(nz - 1, (int)std::floor((b.z - org.z) / h + 1)); k++)
+                    for (int j = std::max(0, (int)std::floor((a.y - org.y) / h - 1)); j <= std::min(ny - 1, (int)std::floor((b.y - org.y) / h + 1)); j++)
+                        for (int i = std::max(0, (int)std::floor((a.x - org.x) / h - 1)); i <= std::min(nx - 1, (int)std::floor((b.x - org.x) / h + 1)); i++)
+                            if (pointTriDist({org.x + (i + 0.5f) * h, org.y + (j + 0.5f) * h, org.z + (k + 0.5f) * h}, t) < h * 1.2f) whole[cellId(i, j, k)] = 1;
+            }
+        constexpr int kRays = 4;
+        const int sx = nx * kRays, sz = nz * kRays;
+        const float step = h / kRays, jx = step * 0.01371f, jz = step * 0.00719f;
+        std::vector<float> fill(cellElem.size(), 0.0f);
+        std::vector<unsigned char> fillPart(cellElem.size(), 255);
+        std::vector<std::pair<int, float>> hits;
+        for (int part = 0; part < np; part++) {
+            hits.clear();
+            for (size_t ti = part ? partEnd[part - 1] : 0; ti < partEnd[part]; ti++) {
+                const Triangle3& t = s.tris[ti];
+                const float d = (t.b.z - t.c.z) * (t.a.x - t.c.x) + (t.c.x - t.b.x) * (t.a.z - t.c.z);
+                if (std::fabs(d) < 1e-12f) continue;
+                const int i0 = std::max(0, (int)std::floor((std::min({t.a.x, t.b.x, t.c.x}) - org.x) / step - 0.5f)), i1 = std::min(sx - 1, (int)std::ceil((std::max({t.a.x, t.b.x, t.c.x}) - org.x) / step - 0.5f));
+                const int k0 = std::max(0, (int)std::floor((std::min({t.a.z, t.b.z, t.c.z}) - org.z) / step - 0.5f)), k1 = std::min(sz - 1, (int)std::ceil((std::max({t.a.z, t.b.z, t.c.z}) - org.z) / step - 0.5f));
+                for (int k = k0; k <= k1; k++)
+                    for (int i = i0; i <= i1; i++) {
+                        const float px = org.x + (i + 0.5f) * step + jx, pz = org.z + (k + 0.5f) * step + jz;
+                        const float w0 = ((t.b.z - t.c.z) * (px - t.c.x) + (t.c.x - t.b.x) * (pz - t.c.z)) / d, w1 = ((t.c.z - t.a.z) * (px - t.c.x) + (t.a.x - t.c.x) * (pz - t.c.z)) / d, w2 = 1 - w0 - w1;
+                        if (w0 >= 0 && w1 >= 0 && w2 >= 0) hits.push_back({i + sx * k, w0 * t.a.y + w1 * t.b.y + w2 * t.c.y});
+                    }
+            }
+            std::sort(hits.begin(), hits.end());
+            for (size_t q = 0; q + 1 < hits.size();) {
+                if (hits[q].first != hits[q + 1].first) { q++; continue; }
+                const int i = hits[q].first % sx / kRays, k = hits[q].first / sx / kRays;
+                const float from = (hits[q].second - org.y) / h, to = (hits[q + 1].second - org.y) / h;
+                for (int j = std::max(0, (int)std::floor(from)); j <= std::min(ny - 1, (int)std::floor(to)); j++) {
+                    const size_t c = cellId(i, j, k);
+                    const float in = std::min(to, j + 1.0f) - std::max(from, (float)j);
+                    if (in <= 1e-5f) continue;
+                    fill[c] += in / (kRays * kRays);
+                    if (fillPart[c] == 255) fillPart[c] = (unsigned char)part;
+                    else if (fillPart[c] != part) fillPart[c] = 254;  // two parts in it
+                }
+                q += 2;
+            }
+        }
+        std::vector<size_t> more;
+        for (int k = 0; k < nz; k++)
+            for (int j = 0; j < ny; j++)
+                for (int i = 0; i < nx; i++) {
+                    const size_t c = cellId(i, j, k);
+                    const bool in = cellElem[c] >= 0;
+                    if (whole[c] || fillPart[c] >= 254 || fill[c] > 0.98f || (!in && fill[c] < 0.1f)) continue;
+                    bool alone = true, beside = in;  // no other part near; a new one hangs on a cube that is mostly inside
+                    for (int q = 0; q < 27 && alone; q++) {
+                        const int a = i + q % 3 - 1, b = j + q / 3 % 3 - 1, e = k + q / 9 - 1;
+                        if (a < 0 || b < 0 || e < 0 || a >= nx || b >= ny || e >= nz) continue;
+                        const size_t o = cellId(a, b, e);
+                        alone = fillPart[o] == 255 || fillPart[o] == fillPart[c];
+                        if (std::abs(a - i) + std::abs(b - j) + std::abs(e - k) == 1) beside |= cellElem[o] >= 0;
+                    }
+                    if (!alone || !beside) continue;
+                    if (!in) more.push_back(c);
+                    cellFill[c] = std::max(0.1f, fill[c]);
+                }
+        for (size_t c : more) { cellElem[c] = 0; cellPart[c] = fillPart[c]; }
     }
     setP(0.05f);
     if (stop()) { R.error = "Stopped"; return R; }
@@ -1131,14 +1216,65 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
             plastic[e] = wall + (1 - wall) * fill;
         }
     }
-    std::vector<double> filled(np, 0.0);
-    for (int e = 0; e < R.elements; e++) filled[R.elemPart[e]] += plastic[e];
+    R.fill.resize(R.elements);
+    std::vector<double> filled(np, 0.0), inside(np, 0.0);
+    for (int e = 0; e < R.elements; e++) {
+        const float in = R.fill[e] = cellFill[elemCell[e]];
+        stiff[e] *= in;
+        plastic[e] *= in;
+        filled[R.elemPart[e]] += plastic[e];
+        inside[R.elemPart[e]] += in;
+    }
     R.volume = 0;
     for (int p = 0; p < np; p++) {
         if (!R.parts[p].elements) continue;
-        R.parts[p].mass = (float)(partVol[p] * 1e-3 * parts[p].material.density * filled[p] / R.parts[p].elements);
+        R.parts[p].mass = (float)(partVol[p] * 1e-3 * parts[p].material.density * filled[p] / inside[p]);
         R.mass += R.parts[p].mass;
         R.volume += (float)partVol[p];
+    }
+    // Corners at the surface that stick out of the real one
+    {
+        std::vector<char> outer(nc, 0);
+        {
+            std::vector<unsigned char> cubes(nc, 0);
+            for (int n : R.elemNode) cubes[n]++;
+            for (int n = 0; n < nc; n++) outer[n] = cubes[n] < 8;
+        }
+        std::unordered_map<size_t, int> cornerAt;  // place x 32 + part
+        for (int e = 0; e < R.elements; e++)
+            for (int a = 0; a < 8; a++) {
+                const int c = elemCell[e], n = R.elemNode[(size_t)e * 8 + a];
+                if (outer[n]) cornerAt[nodeId(c % nx + (a & 1), c / nx % ny + (a >> 1 & 1), c / (nx * ny) + (a >> 2)) * 32 + R.elemPart[e]] = n;
+            }
+        struct Close { float d = 1e30f, up = 0; Vector3 on{0, 0, 0}, n{0, 0, 0}; };
+        std::vector<Close> close(nc);
+        for (int part = 0; part < np; part++)
+            for (size_t ti = part ? partEnd[part - 1] : 0; ti < partEnd[part]; ti++) {
+                const Triangle3& t = s.tris[ti];
+                const Vector3 a = Vector3Min(t.a, Vector3Min(t.b, t.c)), b = Vector3Max(t.a, Vector3Max(t.b, t.c));
+                for (int k = std::max(0, (int)std::ceil((a.z - org.z) / h - 1.8f)); k <= std::min(nz, (int)std::floor((b.z - org.z) / h + 1.8f)); k++)
+                    for (int j = std::max(0, (int)std::ceil((a.y - org.y) / h - 1.8f)); j <= std::min(ny, (int)std::floor((b.y - org.y) / h + 1.8f)); j++)
+                        for (int i = std::max(0, (int)std::ceil((a.x - org.x) / h - 1.8f)); i <= std::min(nx, (int)std::floor((b.x - org.x) / h + 1.8f)); i++) {
+                            const auto it = cornerAt.find(nodeId(i, j, k) * 32 + part);
+                            if (it == cornerAt.end()) continue;
+                            Close& q = close[it->second];
+                            const Vector3 p = nodePos(i, j, k), on = closestOnTri(p, t);
+                            const float d = Vector3Distance(p, on), up = Vector3DotProduct(Vector3Subtract(p, on), t.normal);
+                            // on an edge two triangles are as close: the one that is seen the straightest knows in from out
+                            if (d < q.d - h * 1e-4f || (d < q.d + h * 1e-4f && std::fabs(up) > std::fabs(q.up))) q = {std::min(d, q.d), up, on, t.normal};
+                        }
+            }
+        for (int n = 0; n < nc; n++) {
+            const Close& q = close[n];
+            if (!outer[n] || q.d > 1e29f || q.up <= 0 || q.d < h * 0.02f) continue;
+            Result::Pull p;
+            Vector3 in;
+            const int e = locate(q.on, in, R.cornerPart[n]);
+            if (e < 0) continue;
+            p.corner = n;
+            for (int a = 0; a < 8; a++) { p.from[a] = R.elemNode[(size_t)e * 8 + a]; p.w[a] = brickWeight(a, in); }
+            R.pulls.push_back(p);
+        }
     }
     // The force on every corner from load l at size 1. False (with R.error set) if it cannot work.
     auto cornerWeight = [](int a, Vector3 in) { return brickWeight(a, in); };
@@ -1162,7 +1298,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
             // each part's true weight (N), shared evenly by its cubes
             for (int e = 0; e < R.elements; e++) {
                 const int p = R.elemPart[e];
-                const float each = (float)(partVol[p] * 1e-6 * parts[p].material.density * 9.81 / R.parts[p].elements);
+                const float each = (float)(partVol[p] * 1e-6 * parts[p].material.density * 9.81 / inside[p]);
                 push(e, {0.5f, 0.5f, 0.5f}, Vector3Scale(L.dir, each * plastic[e]));
             }
         } else {

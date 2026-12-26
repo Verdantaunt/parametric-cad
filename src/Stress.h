@@ -222,6 +222,10 @@ struct Result {
     std::shared_ptr<const Grid> grid;
     std::vector<float>   nodeTemp;        // degrees C (heat study)
     std::vector<float>   plastic;         // share of plastic in each cube
+    std::vector<float>   fill;            // how much of each cube is inside the part: less than 1 where a slanted or round surface cuts it
+    // Corners a bit outside the real surface: their stress is read at the closest place on it.
+    struct Pull { int corner; int from[8]; float w[8]; };
+    std::vector<Pull>    pulls;
     float                volume = 0;      // of the part, mm3
     float                density = 1;     // g/cm3
     std::vector<PartAnswer> parts;        // at least one
@@ -239,6 +243,9 @@ struct Result {
 
 // Runs the whole study. `progress` (0..1) and `cancel` may be watched/set from another thread.
 Result solve(const Setup& s, std::atomic<float>* progress = nullptr, std::atomic<bool>* cancel = nullptr);
+
+// Stress at the corners, 6 numbers each, taken to the real surface (Result::pulls).
+void pullIn(const Result& r, std::vector<float>& tensor);
 
 // Fills in what follows from the movement u (3 per corner of the grid): movement, stress and what goes through
 // the joints. pushed: 3 per corner, what works on the part itself there. press: per cube, the stress that would
