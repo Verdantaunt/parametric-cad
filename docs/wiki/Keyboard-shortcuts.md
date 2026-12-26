@@ -50,6 +50,7 @@
 | `Shift+T` | Text |
 | `Shift+I` | Mirror |
 | `Tab` | Next number while drawing |
+| `Ctrl` or `Alt`, held | Draw freely, without snapping |
 | `Ctrl+C`, `Ctrl+V`, `Ctrl+D` | Copy, paste, duplicate |
 | `Esc` | Select. It does not leave the sketch. |
 | `Enter` | Put the tool away. With no tool: finish the sketch |
