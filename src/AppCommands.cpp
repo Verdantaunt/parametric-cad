@@ -96,6 +96,7 @@ static SketchTool drawingTool(int id) {
         {21, SketchTool::Rect}, {81, SketchTool::RectCenter}, {280, SketchTool::Rect3},
         {22, SketchTool::Circle}, {80, SketchTool::Circle3}, {281, SketchTool::Circle2}, {82, SketchTool::Ellipse},
         {23, SketchTool::Slot}, {24, SketchTool::Polygon}, {90, SketchTool::Gear}, {31, SketchTool::Text},
+        {9200, SketchTool::SlotOverall}, {9201, SketchTool::SlotCentre}, {9202, SketchTool::SlotArc}, {9203, SketchTool::MidLine}, {9204, SketchTool::TanCircle}, {9205, SketchTool::Point},
         {34, SketchTool::Project}, {284, SketchTool::Intersect}};
     const auto it = tools.find(id);
     return it == tools.end() ? SketchTool::Select : it->second;

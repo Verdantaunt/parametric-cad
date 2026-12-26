@@ -211,7 +211,7 @@ void App::drawSketchSizes() {
         auto out = [&](Vector2 p, float by) { Vector2 v = Vector2Subtract(p, c); float l = Vector2Length(v); return l < 1 ? Vector2Add(p, {0, by}) : Vector2Add(p, Vector2Scale(v, by / l)); };
         box(0, out(below, 24), w, "mm", "");
         box(1, out(beside, 52), h, "mm", "");
-    } else if ((m_tool == SketchTool::Circle || m_tool == SketchTool::Polygon) && m_started) {
+    } else if (m_tool == SketchTool::Circle && m_started) {
         float dia = hasA ? std::fabs(a) : 2 * Vector2Length(d);
         Vector2 u = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
         DrawLineEx(screen(Vector2Subtract(m_start, Vector2Scale(u, dia / 2))), screen(Vector2Add(m_start, Vector2Scale(u, dia / 2))), 1.0f, col::subtle);
@@ -220,12 +220,8 @@ void App::drawSketchSizes() {
     } else if (m_tool == SketchTool::Circle2 && m_started) {
         Vector2 c = screen(Vector2Add(m_start, Vector2Scale(d, 0.5f)));
         box(0, {c.x, c.y - 26}, hasA ? std::fabs(a) : Vector2Length(d), "mm", "Diameter");
-    } else if (m_tool == SketchTool::Slot && m_started) {
-        float len = hasA ? std::fabs(a) : Vector2Length(d), w = hasB ? std::fabs(b) : std::max(len * 0.3f, 2.0f);
-        Vector2 u = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
-        Vector2 c = screen(Vector2Add(m_start, Vector2Scale(u, len / 2)));
-        box(0, {c.x - 46, c.y - 34}, len, "mm", "Length");
-        box(1, {c.x + 46, c.y - 34}, w, "mm", "Width");
+    } else if (slotTool() || m_tool == SketchTool::Polygon || m_tool == SketchTool::MidLine || m_tool == SketchTool::TanCircle) {
+        newShapeSizes(box);
     } else if (m_tool == SketchTool::Ellipse && m_started) {
         Vector2 far = m_c3Pts.empty() ? m_mouse2D : m_c3Pts[0];
         Vector2 axis = Vector2Distance(m_start, far) > 1e-4f ? Vector2Normalize(Vector2Subtract(far, m_start)) : Vector2{1, 0};
@@ -312,6 +308,7 @@ std::string App::selectionInfo() const {
     if (m_mode == Mode::Sketch) {
         const Feature* sk = m_doc.find(m_sketchId);
         if (!sk) return "";
+        if (const std::string parts = pickedPartsInfo(*sk); !parts.empty()) return parts;
         if (m_selShapes.size() > 1) return std::to_string(m_selShapes.size()) + " shapes";
         for (const Shape& s : sk->shapes) {
             if (s.id != m_selectedShape) continue;

@@ -107,6 +107,7 @@ enum class Icon {
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
     Component, MakeComponent, Lock, Unlock, Collide,
     Rect3, Circle2, ArcCentre, Collinear, SketchFillet, Intersect,
+    SlotOverall, SlotCentre, SlotArc, MidLine, TanCircle, SketchPoint, Break,
     InsertStep, ExportStep,
     ConOffset, ConAngle, ConTangent, ConMid, ConThree, ConCylinder, ConTwoPoints, ConEdge, ConVertex, ConCentre,
     HoleSimple, HoleBore, HoleSink, TipFlat, TipAngled, MoveAlong, MoveTurn, MovePoints,

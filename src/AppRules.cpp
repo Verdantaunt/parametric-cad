@@ -78,11 +78,14 @@ const ConstraintInfo& constraintInfo(int kind) {
         {146, Icon::Equal, "Equal", "Equal constraint\nTwo lines get the same length, or two circles or arcs\nthe same size. Change one, and the other follows.\nClick the one, then the other.", "Equal", false},
         {147, Icon::Concentric, "Concentric", "Concentric constraint\nTwo circles or arcs share the same centre.\nClick the one, then the other.", "Concentric", false},
         {148, Icon::Midpoint, "Midpoint", "Midpoint constraint\nKeeps a point exactly in the middle of a line.\nClick the point, then the line.", "Midpoint", false},
-        {149, Icon::Symmetric, "Symmetric", "Symmetric constraint\nTwo points mirror each other across a line: move one,\nand the other moves the opposite way.\nClick the two points, then the line between them.", "Symmetric", true},
-        {150, Icon::Fix, "Fix", "Fix constraint\nLocks a point where it is, so that nothing moves it.\nClick the point.", "Fix", true},
+        {149, Icon::Symmetric, "Symmetric", "Symmetric constraint\nTwo points, lines or circles mirror each other across a line:\nmove one, and the other moves the opposite way.\nClick the two, then the line between them.", "Symmetric", true},
+        {150, Icon::Fix, "Fix", "Fix constraint\nLocks a point, a line or a circle where it is,\nso that nothing moves it. Click it.", "Fix", true},
         {283, Icon::Collinear, "Collinear", "Collinear constraint\nTwo lines lie on one and the same straight line,\nalso when there is a gap between them.\nClick one line, then the other. An axis works too.", "Collinear", true}};
     return all[std::clamp(kind, 0, (int)RkCount - 1)];
 }
+
+static std::vector<SketchRule> fixRules(const Feature& sk, const SketchRef& what);
+static std::vector<SketchRule> symmetricRules(const Feature& sk, const std::vector<SketchRef>& refs);
 
 // What the clicks so far make for the rule tool `kind`: -1 can't work, 0 needs more clicks,
 // 1 done, 2 done but one more click could make something else (an empty click or Enter finishes it).
@@ -164,13 +167,17 @@ static int resolveRule(int kind, const std::vector<SketchRef>& R, const Feature&
         if (n == 2 && lineLike(R[0]) && pointLike(R[1])) return set(RuleType::Midpoint, {R[1], R[0]}) ? 1 : -1;
         return -1;
     case RkSymmetric:
-        if (n < 3) return pointLike(R[n - 1]) && (n == 1 || !(R[0] == R[1])) ? 0 : -1;
-        return n == 3 && set(RuleType::Symmetric, {R[0], R[1], R[2]}) ? 1 : -1;
+        if (n < 3) return n == 1 || (!(R[0] == R[1]) && (pointLike(R[0]) ? pointLike(R[1]) : R[0].kind == R[1].kind)) ? 0 : -1;
+        out.type = RuleType::Symmetric;
+        out.refs = R;
+        return symmetricRules(sk, R).empty() ? -1 : 1;
     case RkCollinear:
         if (n == 1) return lineLike(R[0]) ? 0 : -1;
         return n == 2 && set(RuleType::Collinear, {R[0], R[1]}) ? 1 : -1;
     case RkFix:
-        return n == 1 && set(RuleType::Fix, {R[0]}) ? 1 : -1;
+        out.type = RuleType::Fix;
+        out.refs = R;
+        return n == 1 && !fixRules(sk, R[0]).empty() ? 1 : -1;
     }
     return -1;
 }
@@ -206,16 +213,89 @@ static std::string refWords(const Feature& sk, const SketchRef& r) {
     return name;
 }
 
+// Fix: a point stays where it is, a line at both ends, a circle at its centre and in its size.
+static std::vector<SketchRule> fixRules(const Feature& sk, const SketchRef& what) {
+    std::vector<SketchRule> out;
+    auto hold = [&](SketchRef p) {
+        SketchRule r;
+        r.type = RuleType::Fix;
+        r.refs = {p};
+        if (p.kind == RefKind::Point && refPoint(sk, p, r.at)) out.push_back(r);
+    };
+    const Shape* s = nullptr;
+    for (const Shape& o : sk.shapes)
+        if (o.id == what.shape) s = &o;
+    if (what.kind == RefKind::Point) hold(what);
+    if (!s) return out;
+    const int corners = s->type == ShapeType::Polyline ? (int)s->pts.size() : s->type == ShapeType::Rect ? 4 : (int)shapeKeyPoints(*s).size() - 1;
+    if ((what.kind == RefKind::Line && lineCount(*s) > 0) || (what.kind == RefKind::Circle && s->type == ShapeType::Polyline)) {
+        hold({what.shape, RefKind::Point, what.index});
+        hold({what.shape, RefKind::Point, (what.index + 1) % std::max(corners, 1)});
+    } else if (what.kind == RefKind::Circle && s->type == ShapeType::Circle) {
+        hold({what.shape, RefKind::Point, 0});
+    }
+    if (what.kind == RefKind::Circle && (s->type == ShapeType::Polyline || s->type == ShapeType::Circle)) {
+        SketchRule r;
+        r.type = s->type == ShapeType::Circle ? RuleType::Diameter : RuleType::Radius;
+        r.refs = {what};
+        r.value = ruleShown(sk, r);
+        out.push_back(r);
+    }
+    return out;
+}
+
+// Symmetric: two points, two lines (their ends) or two circles (middle and size) on either side of the line refs[2].
+static std::vector<SketchRule> symmetricRules(const Feature& sk, const std::vector<SketchRef>& refs) {
+    std::vector<SketchRule> out;
+    if (refs.size() != 3 || refs[0] == refs[1] || !lineLike(refs[2])) return out;
+    auto twins = [&](SketchRef a, SketchRef b) {
+        SketchRule r;
+        r.type = RuleType::Symmetric;
+        r.refs = {a, b, refs[2]};
+        out.push_back(r);
+    };
+    if (pointLike(refs[0]) && pointLike(refs[1])) { twins(refs[0], refs[1]); return out; }
+    auto shape = [&](const SketchRef& r) {
+        for (const Shape& s : sk.shapes)
+            if (s.id == r.shape) return &s;
+        return (const Shape*)nullptr;
+    };
+    const Shape *s = shape(refs[0]), *o = shape(refs[1]);
+    if (!s || !o || refs[0].kind != refs[1].kind) return out;
+    const bool round = circleLike(refs[0]), arcs = s->type == ShapeType::Polyline && o->type == ShapeType::Polyline;
+    if (!round || arcs) {
+        if (!lineCount(*s) || !lineCount(*o)) return out;
+        auto ends = [&](const Shape& q, int i) {
+            const int n = q.type == ShapeType::Polyline ? (int)q.pts.size() : (int)shapeKeyPoints(q).size() - 1;
+            return std::pair<SketchRef, SketchRef>{{q.id, RefKind::Point, i}, {q.id, RefKind::Point, (i + 1) % n}};
+        };
+        auto [a, b] = ends(*s, refs[0].index);
+        auto [c, d] = ends(*o, refs[1].index);
+        Vector2 pa, pb, pc, pd, m, n;
+        if (!refPoint(sk, a, pa) || !refPoint(sk, b, pb) || !refPoint(sk, c, pc) || !refPoint(sk, d, pd) || !refLine(sk, refs[2], m, n)) return out;
+        const Vector2 u = Vector2Normalize(Vector2Subtract(n, m));
+        auto across = [&](Vector2 p) { const Vector2 v = Vector2Subtract(p, m); return Vector2Add(m, Vector2Subtract(Vector2Scale(u, 2 * Vector2DotProduct(v, u)), v)); };
+        if (Vector2Distance(across(pa), pd) + Vector2Distance(across(pb), pc) < Vector2Distance(across(pa), pc) + Vector2Distance(across(pb), pd)) std::swap(c, d);
+        twins(a, c);
+        twins(b, d);
+    } else if (s->type == ShapeType::Circle && o->type == ShapeType::Circle) {
+        twins({s->id, RefKind::Point, 0}, {o->id, RefKind::Point, 0});
+    } else {
+        return out;
+    }
+    if (round) {
+        SketchRule r;
+        r.type = RuleType::Equal;
+        r.refs = {refs[0], refs[1]};
+        out.push_back(r);
+    }
+    return out;
+}
+
 void App::startRuleTool(int kind) {
-    // picked first, tool second: two lines or circles that are selected are what the rule is for
+    // picked first, tool second: lines, circles and points that are selected are what the constraint is for
     std::vector<SketchRef> given;
-    if (const Feature* sk = currentSketch(); sk && m_tool == SketchTool::Select)
-        for (const Shape& s : sk->shapes) {
-            if (m_selShapes.empty() ? s.id != m_selectedShape : !m_selShapes.count(s.id)) continue;
-            if (s.type == ShapeType::Circle) given.push_back({s.id, RefKind::Circle, 0});
-            else if (s.type == ShapeType::Polyline && s.pts.size() == 2) given.push_back({s.id, s.bulges.size() && std::fabs(s.bulges[0]) > 1e-5f ? RefKind::Circle : RefKind::Line, 0});
-        }
-    bool all = given.size() == std::max<size_t>(m_selShapes.size(), 1);
+    const bool all = m_mode == Mode::Sketch && m_tool == SketchTool::Select && pickedRefs(given);
     setSketchTool(SketchTool::Rule);
     m_ruleKind = std::clamp(kind, 0, (int)RkCount - 1);
     m_rulePicks.clear();
@@ -223,12 +303,55 @@ void App::startRuleTool(int kind) {
     if (!all) return;
     if (m_ruleKind == RkDimension) {  // the next click says where its number goes
         SketchRule r;
-        if (given.size() <= 2 && resolveRule(m_ruleKind, given, *currentSketch(), r) > 0) { m_rulePicks = given; m_selShapes.clear(); m_selectedShape = -1; }
+        if (given.size() <= 2 && resolveRule(m_ruleKind, given, *currentSketch(), r) >= 0) m_rulePicks = given;
         return;
     }
-    m_selShapes.clear();
-    SketchRule r;
-    if (given.size() <= 2 && resolveRule(m_ruleKind, given, *currentSketch(), r) == 1) applyRule(r);
+    if (const std::vector<SketchRule> rules = rulesFor(m_ruleKind, given); !rules.empty()) applyRules(rules);
+    else if (SketchRule r; given.size() < 3 && resolveRule(m_ruleKind, given, *currentSketch(), r) == 0) m_rulePicks = given;  // a part of what it needs
+}
+
+// Several things were picked first. Equal, Parallel and the like: every one with the first. Horizontal / vertical and Fix: each on its own.
+std::vector<SketchRule> App::rulesFor(int kind, std::vector<SketchRef> refs) const {
+    std::vector<SketchRule> out;
+    const Feature* sk = m_doc.find(m_sketchId);
+    if (!sk || refs.empty()) return out;
+    auto add = [&](const std::vector<SketchRef>& some) {
+        SketchRule r;
+        if (resolveRule(kind, some, *sk, r) != 1) return false;
+        out.push_back(r);
+        return true;
+    };
+    const bool points = std::all_of(refs.begin(), refs.end(), pointLike);
+    switch (kind) {
+    case RkHorizVert:
+        if (!points) {
+            for (const SketchRef& r : refs)
+                if (!add({r})) return {};
+            return out;
+        }
+        break;  // points: in line with the first
+    case RkFix:
+        for (const SketchRef& r : refs) {
+            const std::vector<SketchRule> some = fixRules(*sk, r);
+            out.insert(out.end(), some.begin(), some.end());
+        }
+        return out;
+    case RkSymmetric: {
+        if (refs.size() != 3) return {};
+        // the mirror line is the one that is not like the others (or the last)
+        for (size_t k = 0; k < 2; k++)
+            if (lineLike(refs[k]) && !lineLike(refs[2])) std::swap(refs[k], refs[2]);
+        return symmetricRules(*sk, refs);
+    }
+    case RkCoincident: case RkMidpoint: case RkTangent: case RkPerpendicular:
+        if (refs.size() != 2) return {};
+        break;
+    default: break;
+    }
+    if (refs.size() < 2) return {};
+    for (size_t k = 1; k < refs.size(); k++)
+        if (!add({refs[0], refs[k]})) return {};
+    return out;
 }
 
 const char* App::ruleHint() const {
@@ -248,9 +371,9 @@ const char* App::ruleHint() const {
     case RkEqual: h = n == 0 ? "Equal: click two lines (same length) or two circles (same size)." : "Now click the other one."; break;
     case RkConcentric: h = n == 0 ? "Concentric: click two circles or arcs to give them the same centre." : "Now click the other circle."; break;
     case RkMidpoint: h = n == 0 ? "Midpoint: click a point and the line whose middle it sits on." : "Now click the line (or the point)."; break;
-    case RkSymmetric: h = n == 0 ? "Symmetric: click two points, then the line they mirror across." : n == 1 ? "Now click the other point." : "Now click the mirror line (or an axis)."; break;
+    case RkSymmetric: h = n == 0 ? "Symmetric: click two points, lines or circles, then the line they mirror across." : n == 1 ? "Now click the other one." : "Now click the mirror line (or an axis)."; break;
     case RkCollinear: h = n == 0 ? "Collinear: click two lines that should lie on one line (an axis works too)." : "Now click the other line."; break;
-    case RkFix: h = "Fix: click a point to hold it where it is."; break;
+    case RkFix: h = "Fix: click a point, a line or a circle to hold it where it is."; break;
     default: h = "";
     }
     return h.c_str();
@@ -347,8 +470,7 @@ bool App::ruleMarkClick() {
     bool own = ownRule(*sk, m_hoverRule, shape, con);
     if (!own && m_hoverRule >= (int)sk->rules.size()) return false;
     m_selRule = m_hoverRule;
-    m_selectedShape = -1;
-    m_selShapes.clear();
+    clearPicked();
     m_labelDrag = -1;
     if (own) {
         focusRule(m_selRule);
@@ -483,8 +605,36 @@ void App::ruleClick(bool fromEnter) {
         return;
     }
     if (st != 1) return;  // more clicks to come
-    m_rulePicks.clear();
-    applyRule(r);
+    const std::vector<SketchRef> picks = std::exchange(m_rulePicks, {});
+    if (m_ruleKind == RkFix) applyRules(fixRules(*sk, picks[0]));
+    else if (m_ruleKind == RkSymmetric) applyRules(symmetricRules(*sk, picks));
+    else applyRule(r);
+}
+
+// Several at once, for lines picked before the constraint. Those that are so already are left out.
+void App::applyRules(std::vector<SketchRule> rules) {
+    Feature* sk = currentSketch();
+    if (!sk || rules.empty()) return;
+    if (rules.size() == 1) { applyRule(rules[0]); return; }
+    Feature test = *sk;
+    int added = 0, fights = 0;
+    for (const SketchRule& r : rules) {
+        const RuleFit fit = addSketchRule(test, r);
+        added += fit == RuleFit::Good;
+        fights += fit == RuleFit::Conflict;
+    }
+    if (!added) {
+        message(fights ? "That constraint fights the ones already there. Delete one first, or pick something else." : "It is already so because of the other constraints: nothing added");
+        return;
+    }
+    beginChange();
+    sk = currentSketch();
+    sk->rules = test.rules;
+    sk->shapes = test.shapes;
+    m_dirty = true;
+    m_selRule = -1;
+    rebuild();
+    message(std::string(constraintInfo(m_ruleKind).name) + " added" + (fights ? ". One of them fights the constraints already there and was left out" : ""));
 }
 
 // A dimension at the mouse: measured, put in, and ready for the exact number.

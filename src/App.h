@@ -22,6 +22,7 @@
 #include "Updater.h"
 #include "SketchSolver.h"
 #include "SketchSnap.h"
+#include "SketchLines.h"
 #include "Components.h"
 #include "Library.h"
 #include "Note.h"
@@ -119,7 +120,8 @@ enum RuleKind { RkDimension, RkCoincident, RkTangent, RkParallel, RkPerpendicula
 struct ConstraintInfo { int id; ui::Icon icon; const char* name; const char* tip; const char* label; bool inList; };
 const ConstraintInfo& constraintInfo(int kind);
 
-enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre, Intersect };
+enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre, Intersect,
+                        Point, MidLine, SlotOverall, SlotCentre, SlotArc, TanCircle, Break, Move };
 
 // What of a sketch is under the mouse: a point, a line or circle, or a shape as a whole (its inside).
 struct SketchPart {
@@ -707,7 +709,8 @@ private:
     float                m_cornerRadius = 3.0f;
     std::pair<int, int> m_cornerRule = {-1, 0};  // sketch id and rule of the last corner that was rounded
     int                  m_cornerChamfer = 0;  // sketch Fillet tool: 1 = cut the corner straight instead of rounding
-    std::set<int>        m_mirrorShapes;             // sketch Mirror: the shapes to copy
+    std::vector<CopyOf>  m_mirrorWhat;               // sketch Mirror: the shapes and lines to copy
+    SketchRef            m_mirrorAxis{};
     bool                 m_mirrorHover = false;      // ...and the line under the mouse
     Vector2              m_mirrorA{}, m_mirrorB{};
     void                 startSketchMirror();
@@ -716,13 +719,14 @@ private:
     int                  m_hcStyle = 0, m_hcSeed = 1;  // hexagons or Voronoi cells, and which random layout
     float                m_gearTeeth = 20, m_gearModule = 1.5f, m_gearBore = 5, m_gearPlay = 0.2f;  // sketch Gear tool
     void                 applyHoneycomb();
-    std::set<int>        m_spShapes;                 // sketch Pattern: the shapes to copy, and how
+    std::vector<CopyOf>  m_spWhat;                   // sketch Pattern: the shapes and lines to copy, and how
+    Vector2              m_spCentre{};               // ...in a circle round this point
     int                  m_spCircular = 0;
     float                m_spCount = 4, m_spDx = 20, m_spDy = 0, m_spAngle = 360;
     void                 startSketchPattern();
     int                  m_dimHoverShape = -1, m_dimHoverPt = 0;   // sketch Dimension: point under the mouse
     int                  m_dimFirstShape = -1, m_dimFirstPt = 0;   // ...and the first point clicked
-    std::vector<Shape>   sketchPatternCopies(std::string& error) const;
+    std::vector<Shape>   sketchPatternCopies(std::string& error, std::vector<int>* from = nullptr) const;
     void                 applySketchPattern();
     // Edges of the part in the open sketch (PartEdges.h), and the sketch with those near `at` in it as shapes numbered from
     // kPartShape: so snapping and the rule tools work on them like on anything drawn. tie(): one of them gets used, so it
@@ -791,7 +795,7 @@ private:
     bool                 m_slice = false;                   // the part is cut open at the sketch
     bool                 m_arcHold = false;                 // line tool: pressed on the last point
     Vector2              m_arcHoldFrom{};
-    SketchPart           m_hoverPart, m_dragPart;
+    SketchPart           m_hoverPart, m_dragPart, m_pressPart;
     std::vector<Shape>   m_dragWas;                         // the shapes as they were when the drag began
     std::set<int>        m_dragSkip;                        // what moves along is nothing to snap to
     Vector2              m_dragFrom{}, m_dragMouse{};
@@ -1151,11 +1155,60 @@ private:
     bool     typeText(int id, std::string& buf, float textX, float size, bool any);  // any: other letters than a-z too
     float    caretX(const std::string& buf, float size) const;
     // Offset, Mirror and Pattern without a selection wait for a click on the shape
-    enum class SketchWait { None, Offset, Mirror, Pattern };
+    enum class SketchWait { None, Offset, Mirror, Pattern, Move };
     SketchWait m_sketchWait = SketchWait::None;
     void     waitForShape(SketchWait what);
     void     shapeArrived();
     std::set<int> pickedShapes() const;       // every shape that is selected in the sketch
+    // More drawing tools (AppDrawTools.cpp)
+    bool     slotTool() const;
+    bool     aimsLikeLine() const;
+    bool     drawnNow(Shape& s, bool& half) const;
+    void     drawNewShape(const Feature& sk) const;
+    void     commitNewShape(bool fromEnter);
+    void     newShapeSizes(const std::function<void(int, Vector2, float, const char*, const char*)>& box) const;
+    float    m_polySides = 6;
+    int      m_polyFlats = 0;                 // Polygon: its size is 1 = from side to side, 0 = from corner to corner
+    bool     tangentCircle(Shape& s) const;
+    void     tangentClick(bool fromEnter);
+    std::vector<SketchRef> m_tanLines;        // the lines the circle should touch, and where they were clicked
+    std::vector<Vector2>   m_tanAt;
+    SketchRef m_tanHover{};
+    bool     m_tanHoverOk = false;
+    void     lineToolHover(const Feature& sk);
+    void     drawLineTools(const Feature& sk) const;
+    int      m_breakShape = -1, m_breakLine = 0;
+    Vector2  m_breakAt{};
+    void     breakClick();
+    bool     m_trimHold = false;              // Trim: the button is down, every piece the mouse meets goes
+    Vector2  m_trimFrom{}, m_trimWas{};
+    void     updateTrimHold();
+    int      m_filletFirst = -1, m_filletOver = -1;  // Fillet: a line that was clicked, the one under the mouse
+    Vector2  m_filletAt{}, m_cornerAt{};
+    float    m_cornerSet = 0;                 // the size in the panel when the last corner was rounded
+    void     filletClick();
+    void     startSketchMove();
+    std::vector<Shape> movedShapes(std::string& error) const;
+    void     moveClick();
+    void     applySketchMove();
+    void     drawSketchMove(const Feature& sk) const;
+    std::set<int> m_mvShapes;
+    float    m_mvX = 0, m_mvY = 0, m_mvTurn = 0, m_mvSize = 100;
+    int      m_mvCopy = 0;
+    bool     m_mvFrom = false;                // a point on it was clicked: the next click says where that goes
+    Vector2  m_mvAt{}, m_mvPivot{};
+    std::vector<SketchRule> m_clipRules;      // Ctrl+C: the constraints between what was copied
+    // Single lines and points (AppLines.cpp). A shape with some of its lines in m_selParts is not picked as a whole.
+    std::vector<SketchRef> m_selParts;        // in the order they were clicked
+    bool     m_pickLater = false;             // one of several was clicked: only that one, unless a drag follows
+    void     clearPicked();
+    void     pickPart(const SketchPart& part, bool add);
+    std::set<int> pickedLines(int shape) const;
+    bool     onlyPoints(int shape) const;
+    bool     pickedRefs(std::vector<SketchRef>& out) const;
+    std::vector<CopyOf> pickedToCopy() const;
+    void     drawPickedParts(const Feature& sk) const;
+    std::string pickedPartsInfo(const Feature& sk) const;
     bool            m_boxPending = false;  // left button down on empty space: a drag becomes a box
     bool            m_boxSel = false;
     Vector2         m_boxStart{};
@@ -1191,6 +1244,8 @@ private:
     void                   focusRule(int index);
     void                   placeRule(SketchRule r, Vector2 mouse, bool atMouse);
     void                   applyRule(SketchRule r);
+    void                   applyRules(std::vector<SketchRule> rules);  // one step to undo
+    std::vector<SketchRule> rulesFor(int kind, std::vector<SketchRef> refs) const;  // several things picked first, then the constraint
     float*                 sizeRule(Shape& s, RuleType t, SketchRef ref);  // the dimension that decides this size of a shape
     void                   ruleMenuPick(int id);
     const char*            ruleHint() const;
