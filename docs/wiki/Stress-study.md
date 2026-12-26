@@ -215,7 +215,7 @@ TPU and other rubber are left out on purpose. They bend far more than this way o
 
 - Keep a safety factor of 2 or more.
 - Sharp inside corners show very high stress in a tiny spot. A fillet there helps both in the program and in real life.
-- Round parts that are twisted can show a bit too much stress, 5 to 15% in our tests. The part is built from small cubes, and a circle made of cubes has steps.
+- Round parts that are twisted can show a bit too much stress, 5 to 20% in our tests. The part is built from small cubes, and a circle made of cubes has steps.
 - Finer cubes are more exact but slower.
 - How many times it lasts is the roughest number of all. Read it as thousands or millions, not as a count.
 - Buckling, vibration, heat and drops are not looked at in the ordinary stress study. Choose them in the list.
