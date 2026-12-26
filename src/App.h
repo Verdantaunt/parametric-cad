@@ -244,6 +244,7 @@ private:
     Polygon2 chainPreview(Vector2 p) const; // the chain so far plus the segment to p
     int     thinArea(const Feature& sketch, Vector2 p, int under) const;
     int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
+    int     pickLine(const Feature& sketch, Vector2 p) const;  // the open line within a few pixels, or -1
     void    deleteSelectedShape();
     Feature* currentSketch();
 
@@ -352,6 +353,32 @@ private:
     bool    writeStep(const std::string& path, const std::set<int>& bodies, step::WriteReport& rep, std::string& error);
     void    exportStep(const std::string& path, const std::set<int>& bodies);
     void    startSplitScale(FeatureType type);
+    // Emboss, web, split and replace face, bounding solid, and the picking of a drawing for them (AppSolids.cpp)
+    struct Drawn { int sketch = -1; std::vector<int> shapes; };
+    const Feature* drawnTool() const;
+    bool           pickingDrawing() const;
+    bool           offersDrawing(const Feature& sketch) const;
+    Drawn          takeDrawing(FeatureType type) const;
+    void           useDrawing(Feature& f, int sketchId, std::vector<int> shapes);
+    void           webWay();
+    bool           solidPicks() const;
+    void           solidHover();
+    void           solidClick();
+    void           drawingClick();
+    void           splitAnew(Feature& f);
+    void           splitWith(Feature& f, int what);
+    void           splitMiddle(Feature& f);
+    void           drawPickedDrawing();
+    void           startSolidTool(FeatureType type);  // web and bounding solid
+    void           panelDrawing(Feature* f, const char* label);
+    void           panelSplitWith(Feature* f);
+    void           panelRails(Feature* f);
+    void           panelTwoSizes(Feature* f);
+    bool           drawSolidDialog(Feature* f);
+    std::string    solidHint() const;
+    std::string    solidSummary(const Feature& f) const;
+    bool           m_drawPick = false;  // the slot for the drawing was clicked: the next click in the view is for it
+    int            m_drawHid = -1;      // the sketch that this dialog hid
     void    startLayFlat();
     bool    editingLayFlat() const;
     // Press pull, delete face, draft and thicken, and how far an extrude goes (AppFaces.cpp)
@@ -370,7 +397,7 @@ private:
     void           panelExtent(Feature* f);
     std::string    faceSummary(const Feature& f) const;
     std::string    faceHint() const;
-    bool                 m_pickOneFace = false;  // the next click picks the face that stays (draft), or where the extrude ends
+    bool                 m_pickOneFace = false;  // the next click picks the face that stays (draft), where the extrude ends, or where faces go (replace)
     const Triangle3*     m_pickedOf = nullptr;   // what m_pickedFaces was worked out for
     std::vector<EdgeRef> m_pickedKey;
     std::set<int>        m_pickedFaces;

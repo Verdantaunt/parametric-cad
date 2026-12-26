@@ -84,6 +84,9 @@ public:
 
     // The feature that made each triangle of a mesh of this body (-1 = unknown).
     std::vector<int> owners(int body, const manifold::MeshGL& mesh) const;
+    // Split face puts a line on a face that is the same shape on both sides: for each triangle a number that is different on
+    // the two sides of it. Empty when nothing on this body is split.
+    std::vector<int> splits(int body, const manifold::MeshGL& mesh) const;
 
     EdgeResult findEdges(const std::vector<EdgeRef>& picks, int body, const manifold::Manifold& solid) const;
     // Find a picked face by its name in any of these bodies; false when it is gone.
@@ -114,6 +117,7 @@ public:
 private:
     friend class Surface;
     Surface&     surface(int body, const manifold::Manifold& solid) const;  // kept until the body changes
+    bool         splitter(const Piece& p) const;  // is it from a Split face?
     const Piece* piece(int body, uint32_t mark, const manifold::mat3x4& pose) const;
     const Piece* pieceOf(int body, const FaceName& name) const;  // the piece that a face with this name is on
     std::string  role(const Piece& p, manifold::vec3 at, manifold::vec3 normal) const;

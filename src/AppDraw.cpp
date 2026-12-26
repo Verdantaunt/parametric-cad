@@ -684,6 +684,11 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::DeleteFace: return "Delete face";
     case FeatureType::Draft:      return "Draft";
     case FeatureType::Thicken:    return "Thicken";
+    case FeatureType::Emboss:     return "Emboss";
+    case FeatureType::SplitFace:  return "Split face";
+    case FeatureType::ReplaceFace: return "Replace face";
+    case FeatureType::Web:        return "Web";
+    case FeatureType::Bounding:   return "Bounding solid";
     case FeatureType::Construct:
         switch (f.conKind) {
         case ConKind::OffsetPlane:  return "Offset plane";
@@ -709,7 +714,23 @@ const char* App::cantFinish() const {
     switch (f->type) {
     case FeatureType::EdgeFillet:
         if (f->edges.empty()) return "Click at least one edge of the part first.";
-        return f->edgeSize > 1e-4f ? "" : "The size must be more than 0.";
+        return f->edgeSize > 1e-4f && (!f->edgeTwo || f->edgeSize2 > 1e-4f) ? "" : "The size must be more than 0.";
+    case FeatureType::Emboss:
+        if (f->sketchId < 0) return "Click the text or the shape to emboss first.";
+        if (f->edges.empty()) return "Click the face it goes on first.";
+        return f->distance > 1e-4f ? "" : "The height must be more than 0.";
+    case FeatureType::SplitFace:
+        if (f->edges.empty()) return "Click the faces to split first.";
+        return f->conId < 0 && f->splitBy == 2 && f->sketchId < 0 ? "Click the line or shape to split along first." : "";
+    case FeatureType::ReplaceFace:
+        if (f->edges.size() <= firstFace(*f)) return "Click the faces to move first.";
+        return firstFace(*f) && Vector3Length(f->edges[0].n1) < 0.5f ? "Click the flat face or the plane they should go to first." : "";
+    case FeatureType::Split:
+        if (f->conId >= 0) return "";
+        return f->splitBy == 2 && f->sketchId < 0 ? "Click the line or shape to split along first." : f->splitBy == 1 && f->edges.empty() ? "Click the flat face to split along first." : "";
+    case FeatureType::Web:
+        if (f->sketchId < 0) return "Click the line the web stands on first.";
+        return f->distance > 1e-4f ? "" : "The thickness must be more than 0.";
     case FeatureType::PressPull:
         if (f->edges.empty()) return "Click a face of the part first.";
         return std::fabs(f->distance) > 1e-4f ? "" : "The distance can't be 0.";
@@ -2212,7 +2233,7 @@ void App::drawToolbar() {
             }
         }
     }
-    if (m_menuPick >= 5000 && m_menuPick < 5100) {  // right-click menu
+    if (m_menuPick >= 5000 && m_menuPick < 5200) {  // right-click menu
         int id = m_menuPick;
         m_menuPick = -1;
         runContextPick(id);
@@ -2690,6 +2711,10 @@ void App::drawToolbar() {
             startFeature(FeatureType::Thread);
         bool ribOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Rib);
         if (listTool(77, Icon::Rib, "Rib", ribOn, part)) startFeature(FeatureType::Rib);
+        auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
+        if (listTool(9301, Icon::Web, "Web (thin walls)", editing(FeatureType::Web), part)) startSolidTool(FeatureType::Web);
+        if (listTool(9300, Icon::Emboss, "Emboss (text on a face)", editing(FeatureType::Emboss), part)) startFaceTool(FeatureType::Emboss);
+        if (listTool(9304, Icon::Bounding, "Bounding solid", editing(FeatureType::Bounding), part)) startSolidTool(FeatureType::Bounding);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
@@ -2707,9 +2732,9 @@ void App::drawToolbar() {
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nClick a face to drill in, and two edges to measure from.\nSimple, threaded, or with room for the head of a screw.\nOne or several in one go. Circles in a sketch work too.", holeOn, part)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or one step of it:\na hole, a rib, a cut.", false, part)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or one step of it:\na hole, a rib, a cut.", false, part)) startCopy(FeatureType::Mirror);
-        groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77},   // from a sketch
+        groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77, 9301, 9300},   // from a sketch
                                {54, 58, 73},               // holes and threads
-                               {85, 86, 98, 87, 88},       // basic shapes
+                               {85, 86, 98, 87, 88, 9304}, // basic shapes
                                {91, 92, 93, 96, 100},      // ready-made parts
                                {43, 44}});                 // copies
         g = groupStart();
@@ -2725,20 +2750,21 @@ void App::drawToolbar() {
             startMove();
         if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.\n(Make a second body with Operation: New body.)", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Combine, two))
             startCombine();
-        auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
         if (listTool(64, Icon::Split, "Split body", editing(FeatureType::Split), part)) startSplitScale(FeatureType::Split);
         if (listTool(65, Icon::Scale, "Scale body", editing(FeatureType::Scale), part)) startSplitScale(FeatureType::Scale);
         if (listTool(71, Icon::PressPull, "Press pull faces  (Q)", editing(FeatureType::PressPull), part)) startPressPull();
         if (listTool(350, Icon::DeleteFace, "Delete face", editing(FeatureType::DeleteFace), part)) startFaceTool(FeatureType::DeleteFace);
         if (listTool(351, Icon::Draft, "Draft (lean faces)", editing(FeatureType::Draft), part)) startFaceTool(FeatureType::Draft);
         if (listTool(352, Icon::Thicken, "Thicken faces", editing(FeatureType::Thicken), part)) startFaceTool(FeatureType::Thicken);
+        if (listTool(9303, Icon::ReplaceFace, "Replace face", editing(FeatureType::ReplaceFace), part)) startFaceTool(FeatureType::ReplaceFace);
+        if (listTool(9302, Icon::SplitFace, "Split face", editing(FeatureType::SplitFace), part)) startFaceTool(FeatureType::SplitFace);
         if (listTool(70, Icon::LayFlat, "Lay flat on face", editing(FeatureType::LayFlat), part)) startLayFlat();
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::EditFeature) finishFeature(true);
             enterModel();
             m_mode = Mode::Parameters;
         }
-        groupEnd(g, "MODIFY", {{49, 50, 51}, {71, 350, 351, 352}, {56, 59, 64, 65, 70}, {53}});
+        groupEnd(g, "MODIFY", {{49, 50, 51}, {71, 350, 9303, 351, 352}, {56, 59, 64, 9302, 65, 70}, {53}});
         g = groupStart();
         const Feature* ec = editingConstruct() ? m_doc.find(m_featureId) : nullptr;
         if (tool(310, Icon::ConOffset, "Offset plane", "Offset plane\nA plane at a distance from a flat face or another plane.\nSketch on it, mirror across it or split along it.\nMore planes, axes and points are in the list below.", ec && ec->conKind == ConKind::OffsetPlane))
@@ -3451,7 +3477,7 @@ void App::drawTimelineStrip() {
                 : f.type == FeatureType::Revolve ? Icon::Revolve : f.type == FeatureType::Pattern ? Icon::Pattern
                 : f.type == FeatureType::Loft ? Icon::Loft : f.type == FeatureType::Hole ? Icon::Hole : f.type == FeatureType::Sweep ? Icon::Sweep
                 : f.type == FeatureType::EdgeFillet ? (f.edgeChamfer ? Icon::Chamfer : Icon::Fillet)
-                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::DeleteFace ? Icon::DeleteFace : f.type == FeatureType::Draft ? Icon::Draft : f.type == FeatureType::Thicken ? Icon::Thicken : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : f.type == FeatureType::Remove ? Icon::Bin : Icon::Mirror;
+                : f.type == FeatureType::BodyShell ? Icon::Shell : f.type == FeatureType::Move ? Icon::Move : f.type == FeatureType::Thread ? Icon::Thread : f.type == FeatureType::Combine ? Icon::Combine : f.type == FeatureType::Joint ? Icon::Joint : f.type == FeatureType::Import ? (!f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep) : f.type == FeatureType::Split ? Icon::Split : f.type == FeatureType::Scale ? Icon::Scale : f.type == FeatureType::LayFlat ? Icon::LayFlat : f.type == FeatureType::PressPull ? Icon::PressPull : f.type == FeatureType::DeleteFace ? Icon::DeleteFace : f.type == FeatureType::Draft ? Icon::Draft : f.type == FeatureType::Thicken ? Icon::Thicken : f.type == FeatureType::Emboss ? Icon::Emboss : f.type == FeatureType::SplitFace ? Icon::SplitFace : f.type == FeatureType::ReplaceFace ? Icon::ReplaceFace : f.type == FeatureType::Web ? Icon::Web : f.type == FeatureType::Bounding ? Icon::Bounding : f.type == FeatureType::Coil ? Icon::Coil : f.type == FeatureType::Rib ? Icon::Rib : f.type == FeatureType::SheetMetal ? Icon::Sheet : f.type == FeatureType::Flange ? Icon::Flange : f.type == FeatureType::Bend ? Icon::Bend : f.type == FeatureType::Remove ? Icon::Bin : Icon::Mirror;
         icon(ic, {r.x + 4, r.y + 4, 22, 22}, err && !m_build.warning(i, f.id) ? col::error : (f.suppressed || (int)i >= std::min(marker, built)) ? col::faint : col::text);
         if (err && (m_build.warning(i, f.id) || m_build.lostEdges.count(f.id))) {  // it lost a face or edge it was made on: a warning sign on the icon
             float wx = r.x + r.width - 7, wy = r.y + 1;
@@ -4192,6 +4218,10 @@ void App::drawPropertiesBody(float x) {
             if (drawFaceDialog(f)) return;
             break;
         }
+        if (f->type == FeatureType::Web || f->type == FeatureType::Bounding) {
+            if (drawSolidDialog(f)) return;
+            break;
+        }
         if (f->type == FeatureType::LayFlat) {
             panelText(f->edges.empty() ? "Click the face of the part that should lie on the print bed." : "Click another face to lay it on that one instead.",
                       f->edges.empty() ? kText : kSubtle);
@@ -4414,8 +4444,9 @@ void App::drawPropertiesBody(float x) {
                     std::string t = "then " + (sk ? sk->name : std::string("?"));
                     panelText(t.c_str(), kSubtle);
                 }
-                if (panelButton(m_loftAdding ? "Click a shape... (Esc: stop)" : "Add a shape to go through")) m_loftAdding = !m_loftAdding;
+                if (panelButton(m_loftAdding ? "Click a shape... (Esc: stop)" : "Add a shape to go through")) { m_loftAdding = !m_loftAdding; m_drawPick = false; }
                 if (!f->loftMore.empty() && panelButton("Remove the last shape")) { f->loftMore.pop_back(); m_dirty = true; rebuild(); }
+                panelRails(f);
             }
             if (f->type == FeatureType::Sweep) {
                 const bool pipe = f->pipeD > 0;  // (a round one looks the same however it is turned)
@@ -4459,35 +4490,7 @@ void App::drawPropertiesBody(float x) {
                                       : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
         } else if (f->type == FeatureType::Split) {
             panelBody(*f, "Body", f->body, false, false);
-            const bool was = f->conId >= 0;
-            bool middle = false;
-            int across = swapUpAxis(f->moveAxis);
-            if (panelCon(*f, "Cut across", {"X", "Y", "Z (up)"}, across, f->conId, ConGeom::Plane)) {
-                if (const int plane = f->conId; plane < 0 || !was) {  // (a plane has no axis: back to Z, with the same half kept)
-                    f->conId = -1;
-                    setUserAxis(*f, plane < 0 ? across : 2);
-                    f->conId = plane;
-                }
-                if (f->conId >= 0 && !was) { f->distance = 0; f->exprs.erase("distance"); }  // measured from the plane now
-                middle = was && f->conId < 0;
-                rebuild();
-                focusMainField(*f);
-            }
-            panelNumber(1, f->conId >= 0 ? "Distance from it" : "Position (mm)", f->distance);
-            if (middle || (f->conId < 0 && panelButton("Middle of the body"))) {
-                // put the plane halfway through the body as it is before this split
-                BuildResult before = buildModelBefore(m_doc, f->id);
-                float lo = 1e30f, hi = -1e30f;
-                for (size_t b = 0; b < before.bodyIds.size(); b++) {
-                    if (before.bodyIds[b] != std::max(1, f->body)) continue;
-                    for (size_t t = before.bodyTris[b].first; t < before.bodyTris[b].second; t++)
-                        for (Vector3 v : {before.tris[t].a, before.tris[t].b, before.tris[t].c}) {
-                            float c = f->moveAxis == 0 ? v.x : f->moveAxis == 1 ? v.y : v.z;
-                            lo = std::min(lo, c); hi = std::max(hi, c);
-                        }
-                }
-                if (lo <= hi) { f->distance = (lo + hi) / 2; f->exprs.erase("distance"); m_dirty = true; rebuild(); }
-            }
+            panelSplitWith(f);
             int keep = f->combineOp;
             if (panelToggle("Other half", "New body", "Throw away", keep)) { f->combineOp = keep; m_dirty = true; rebuild(); }
             if (panelButton("Swap halves")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
@@ -4507,15 +4510,15 @@ void App::drawPropertiesBody(float x) {
             panelLostPicks(*f);
             if (!f->edges.empty() && panelButton("Close all faces")) { f->edges.clear(); rebuild(); }
         } else if (f->type == FeatureType::EdgeFillet) {
-            panelNumber(1, f->edgeChamfer ? "Distance (mm)" : "Radius (mm)", f->edgeSize);
-            panelCheck("Tangent chain", m_edgeChain);
             int ch = f->edgeChamfer ? 1 : 0;
             if (panelToggle("Style", "Round", "Bevel", ch)) { f->edgeChamfer = ch == 1; rebuild(); }
+            panelTwoSizes(f);
+            panelCheck("Tangent chain", m_edgeChain);
             int ne = edgeCount(f->edges);
             if (auto gone = m_build.lostEdges.find(f->id); gone != m_build.lostEdges.end()) ne = std::max(0, ne - edgeCount(gone->second));
             std::string t = ne ? std::to_string(ne) + (ne == 1 ? " edge" : " edges") + " picked. Click one again to take it out." : "Click the edges, or a flat face for every edge around it.";
             panelText(t.c_str(), f->edges.empty() ? kText : kSubtle);
-            if (const float room = edgeRoom(*f); room > 0 && f->edgeSize > room * 1.001f)
+            if (const float room = edgeRoom(*f); room > 0 && std::max(f->edgeSize, f->edgeTwo ? f->edgeSize2 : 0.0f) > room * 1.001f)
                 panelText(("There is only room for about " + fmt(std::floor(room * 100) / 100) + " mm here. Bigger than that eats into the part.").c_str(), kError);
             panelLostPicks(*f);
             if (panelButton("All edges of the body")) {
@@ -4590,6 +4593,7 @@ void App::drawPropertiesBody(float x) {
         int idx = m_doc.indexOf(f->id);
         if (idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() &&
             !(m_build.lostEdges.count(f->id) && (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell)) &&
+            !(f->type == FeatureType::Split && cantFinish()[0]) &&
             !(f->type == FeatureType::EdgeFillet && f->edges.empty()) &&               // the text over the button says it
             !(f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty()))  // panelLostPicks said it
             panelText(m_build.errors[idx].c_str(), problemColor(idx));
@@ -5208,11 +5212,11 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::EdgeFillet) {
             std::string t = std::string(f->edgeChamfer ? "Chamfer " : "Fillet ") + std::to_string(edgeCount(f->edges)) + " edge(s), " +
-                            fmt(f->edgeSize) + " mm";
+                            fmt(f->edgeSize) + (f->edgeTwo ? (f->edgeChamfer ? " x " : " to ") + fmt(f->edgeSize2) : "") + " mm";
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Split) {
             const char* axes[3] = {"X", "Y", "Z"};
-            std::string t = "Split " + m_doc.bodyName(std::max(1, f->body)) + (f->conId >= 0 ? " along " + (m_doc.find(f->conId) ? m_doc.find(f->conId)->name : "a deleted plane") + (f->distance ? ", " + fmt(f->distance) + " mm from it" : std::string())
+            std::string t = "Split " + m_doc.bodyName(std::max(1, f->body)) + (f->conId < 0 && f->splitBy ? std::string(f->splitBy == 2 ? " along " + (m_doc.find(f->sketchId) ? m_doc.find(f->sketchId)->name : "a deleted sketch") : " along a flat face") : f->conId >= 0 ? " along " + (m_doc.find(f->conId) ? m_doc.find(f->conId)->name : "a deleted plane") + (f->distance ? ", " + fmt(f->distance) + " mm from it" : std::string())
                                                : std::string(" across ") + axes[swapUpAxis(std::clamp(f->moveAxis, 0, 2))] + " at " + fmt(shownNumber(f->distance)) + " mm") +
                             (f->combineOp == 0 ? ", other half to " + m_doc.bodyName(f->sourceId) : std::string(", other half removed"));
             panelText(t.c_str(), kSubtle);
@@ -5226,6 +5230,8 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else if (isFaceFeature(f->type)) {
             panelText(faceSummary(*f).c_str(), kSubtle);
+        } else if (f->type == FeatureType::Web || f->type == FeatureType::Bounding) {
+            panelText(solidSummary(*f).c_str(), kSubtle);
         } else if (f->type == FeatureType::LayFlat) {
             std::string t = m_doc.bodyName(std::max(1, f->body)) + " laid flat on a face" + (f->angle != 0 && f->angle != 360 ? ", turned " + fmt(f->angle) + "\xC2\xB0" : std::string());
             panelText(t.c_str(), kSubtle);
@@ -5304,6 +5310,7 @@ void App::drawStatus() {
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
+             : solidPicks() ? solidHint()
              : editingMirror() ? "Click a flat face or a construction plane to mirror across. Enter: OK, Esc: cancel."
              : conWanted() == ConGeom::Plane ? "Click a construction plane to use it. Enter: OK, Esc: cancel."
              : editingPattern() ? (m_doc.find(m_featureId)->circular ? "Type a number. Click something round to go around it, or a construction axis. Enter: OK, Esc: cancel."
@@ -5722,7 +5729,8 @@ void App::draw() {
             rlDrawRenderBatchActive();
             rlEnableDepthTest();
         }
-    if (faceTool() || pickingEnd()) drawPickedFaces();
+    const Feature* cutting = m_mode == Mode::EditFeature ? m_doc.find(m_featureId) : nullptr;
+    if (faceTool() || pickingEnd() || (cutting && cutting->type == FeatureType::Split)) drawPickedFaces();
     else if (pickingFace() || pulling || editingMirror()) {
         // open faces in blue, the face under the mouse in orange (drawn on the part as it was before the shell)
         rlDrawRenderBatchActive();
@@ -5808,15 +5816,16 @@ void App::draw() {
         if (m_mode == Mode::EditFeature && m_builtUpTo >= 0 && (int)i >= m_builtUpTo) continue;  // comes later than what is edited
         bool isActive = (m_mode == Mode::Sketch && f.id == m_sketchId);
         bool show = !f.hidden || isActive || (m_mode == Mode::PickProfile && offersHidden()) || (m_holeCircle && toolOpen() == ToolKind::Hole) || f.id == m_selectedFeature ||
-                    (pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id);
+                    (pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id) || (pickingDrawing() && offersDrawing(f));
         if (!show || isActive) continue;
         drawCanvas(f, false);
         // while areas are picked it shows through the part: what can be clicked can be seen
-        const bool through = m_mode == Mode::PickProfile ? !f.hidden : pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id;
+        const bool through = m_mode == Mode::PickProfile ? !f.hidden : pickingDrawing() ? offersDrawing(f) : pickingAreas() && !pickingEnd() && m_doc.find(m_featureId)->sketchId == f.id;
         if (through) { rlDrawRenderBatchActive(); rlDisableDepthTest(); }
         drawSketch(f, false);
         if (through) { rlDrawRenderBatchActive(); rlEnableDepthTest(); }
     }
+    drawPickedDrawing();
     // The sketch being edited is drawn on top of everything, so it never hides inside the part.
     if (m_mode == Mode::Sketch && active) {
         rlDrawRenderBatchActive();
@@ -5840,9 +5849,9 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlEnableDepthTest();
     }
-    if ((m_mode == Mode::Model || m_mode == Mode::PickProfile || (m_mode == Mode::EditFeature && (m_loftAdding || pickingAreas() || toolOpen() == ToolKind::Hole))) && m_hoverSketch >= 0)
+    if ((m_mode == Mode::Model || m_mode == Mode::PickProfile || (m_mode == Mode::EditFeature && (m_loftAdding || pickingDrawing() || pickingAreas() || toolOpen() == ToolKind::Hole))) && m_hoverSketch >= 0)
         if (const Feature* f = m_doc.find(m_hoverSketch)) {
-            if (pickingAreas() || m_mode == Mode::PickProfile || m_mode == Mode::Model) {  // the part made so far lies on top of the sketch
+            if (pickingAreas() || pickingDrawing() || m_mode == Mode::PickProfile || m_mode == Mode::Model) {  // the part made so far lies on top of the sketch
                 rlDrawRenderBatchActive();
                 rlDisableDepthTest();
                 drawSketch(*f, false);

@@ -804,6 +804,27 @@ def FileCsv(i):
     for y in(17.4,21.2): i.add(rect(9,y,14,.9),'gT')
     i.add(rect(14.6,14,.9,11.5),'gT')
 @ico
+def Emboss(i):                         # a letter that stands out of a block
+    i.solid(rect(2.5,8.5,21,20.5),5.5,'g',0)
+    i.solid(poly((8,26),(11.4,13),(14.6,13),(18,26),(14.8,26),(14.2,23.2),(11.8,23.2),(11.2,26)),2.2,'b',.8)
+@ico
+def SplitFace(i):                      # one side of the front face
+    i.solid(rect(3,8.5,20.5,20.5),5.5,'g',0); i.add(poly((3,8.5),(10,8.5),(16.5,29),(3,29)),'bF')
+    i.line([(9.4,6.6),(17.1,30.9)],'or',1.5,.7)
+@ico
+def ReplaceFace(i):                    # the top goes up to a leaning plane
+    i.solid(poly((3,20),(22,20),(22,29),(3,29)),5.5,'g',0)
+    i.add(poly((3,12.4),(22,6.4),(27.5,.9),(8.5,6.9)),'bF')
+    for x,y in((6.6,15.2),(16.6,12)): i.arrow((x,20.4),(x,y),w=1.5,h=3.8,gap=.7)
+@ico
+def Web(i):                            # walls across a tray
+    i.solid(poly((2,13),(5,13),(5,26),(24,26),(24,13),(27,13),(27,29),(2,29)),3.4,'g',0)
+    i.solid(rect(10,13,2.6,11.8),3.4,'b',.7); i.solid(rect(17,13,2.6,11.8),3.4,'b',.7)
+@ico
+def Bounding(i):                       # a part in a box of dashes
+    cyl(i,8,14,11,13,'b',2.6,0)
+    for a,b in(((3,9),(23,9)),((23,9),(23,29.5)),((23,29.5),(3,29.5)),((3,29.5),(3,9)),((3,9),(8.5,3)),((23,9),(28.5,3)),((8.5,3),(28.5,3)),((28.5,3),(28.5,23.5)),((28.5,23.5),(23,29.5))): dash(i,a,b,'or',1.4,3,1.7,.3)
+@ico
 def DeleteFace(i):
     i.solid(rect(3,8.5,20.5,20.5),5.5,'g',0); i.add(ell(13.2,18.8,5.6,5.6),'bF')
     i.line([(20.5,20.5),(30,30)],'rd',2.6,1.2); i.line([(30,20.5),(20.5,30)],'rd',2.6,1.2)

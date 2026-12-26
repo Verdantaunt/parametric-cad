@@ -53,6 +53,10 @@ bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm)
         a = Vector3Add(f->edges[0].a, Vector3Scale(n, f->distance));
         b = Vector3Add(a, n);
         side = f->distance >= 0 ? 1.0f : -1.0f;
+    } else if (f->type == FeatureType::Emboss && !f->edges.empty() && f->sketchId >= 0) {
+        const Vector3 n = Vector3Scale(Vector3Normalize(f->edges[0].n1), f->cut ? -1.0f : 1.0f);
+        a = Vector3Add(f->edges[0].a, Vector3Scale(n, f->distance));
+        b = Vector3Add(a, n);
     } else if (f->type == FeatureType::Construct && f->conKind == ConKind::OffsetPlane) {  // from the middle of the plane
         const ConGeom* g = conGeom(f->id);
         Vector3 c[4];

@@ -209,7 +209,8 @@ enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, 
                          SheetMetal, Flange, Bend,  // sheet metal (src/SheetMetal.cpp)
                          Construct,                 // a construction plane, axis or point (src/Construct.cpp)
                          Remove,                    // takes bodies away from here on (Delete on a body)
-                         DeleteFace, Draft, Thicken };  // on picked faces, curved ones too (src/FaceEdit.cpp)
+                         DeleteFace, Draft, Thicken,  // on picked faces, curved ones too (src/FaceEdit.cpp)
+                         Emboss, SplitFace, ReplaceFace, Web, Bounding };  // src/SolidTools.cpp
 
 // The construction tools. The numbers are saved in files: new ones go at the end of their own kind's numbers.
 enum class ConKind { OffsetPlane, AnglePlane, TangentPlane, MidPlane, PointsPlane, CylinderAxis, PointsAxis, EdgeAxis, VertexPoint, CentrePoint };
@@ -260,6 +261,7 @@ struct Feature {
     float pipeD = 0;     // sweep: a round pipe this wide along the path, no shape needed (0 = sweep the shape)
     float pipeWall = 0;  // pipe: wall thickness for a hollow pipe (0 = solid rod)
     std::vector<std::pair<int, int>> loftMore;  // loft: more shapes after the second (sketch id, shape id), in order
+    std::vector<std::pair<int, int>> loftRails; // loft: lines that the skin follows on its way (sketch id, shape id)
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
@@ -318,6 +320,10 @@ struct Feature {
     std::vector<EdgeRef> edges;
     float edgeSize = 2;         // radius (round) or distance (chamfer)
     bool  edgeChamfer = false;
+    // edgeTwo: a second size. Chamfer: the distance on the other face. Fillet: the radius at the other end of the edge,
+    // growing evenly from one to the other. holeFlip swaps them.
+    bool  edgeTwo = false;
+    float edgeSize2 = 4;
     // Move: turn the whole part by `angle` around world axis `moveAxis` (0 X, 1 Y, 2 Z) through the origin, then turn
     // it by `turn` (degrees about the axes of the world: X, then Y, then Z) around the pivot, then shift it
     Vector3 move{0, 0, 0};
@@ -372,6 +378,15 @@ struct Feature {
     // Split: cut body `body` with a plane square to world axis `moveAxis` (0 X, 1 Y up, 2 Z) at
     // `distance`. The side the axis points to stays; the other goes to body `sourceId` (combineOp 0)
     // or is thrown away (combineOp 1). holeFlip swaps the sides. Scale: grow body `body` by `scale`.
+    // splitBy: with what. 0 that plane (or conId), 1 the plane of the flat face in edges[0] (only Split), 2 what is drawn: a closed
+    // area cuts out what is in it, an open line goes on straight past its ends (sketchId, shapeId, moreShapes).
+    // SplitFace: the same for the faces in `edges`, and the body stays whole.
+    int     splitBy = 0;
+    // Emboss: puts the areas of a sketch on the faces in `edges`, `distance` high, or that deep with `cut`.
+    // ReplaceFace: brings faces to a plane: `distance` from conId, or else from the flat face in edges[0]; the faces are the rest.
+    // Web: walls `distance` thick on open lines of a sketch, down to the part (holeFlip: the other way).
+    // Bounding: a box (combineOp 1: a cylinder along moveAxis) round body `sourceId` (0 = all), `distance` bigger all round.
+    bool    straight = false;   // emboss: straight on, also on a round face, where it is wound round it otherwise
     int     motion = 0;
     float   motionMin = 0, motionMax = 90;
     Vector3 hingeA{0, 0, 0}, hingeB{0, 0, 0};
@@ -431,7 +446,9 @@ struct Feature {
 };
 // Features that change picked faces of a body: edges[...] holds a point and the normal of each of them. (Draft: the
 // first one is the face that stays. Thicken: the faces are on body `sourceId`.)
-inline bool isFaceFeature(FeatureType t) { return t == FeatureType::PressPull || t == FeatureType::DeleteFace || t == FeatureType::Draft || t == FeatureType::Thicken; }
+inline bool isFaceFeature(FeatureType t) { return t == FeatureType::PressPull || t == FeatureType::DeleteFace || t == FeatureType::Draft || t == FeatureType::Thicken || t == FeatureType::Emboss || t == FeatureType::SplitFace || t == FeatureType::ReplaceFace; }
+// Where the picked faces start in edges: some have the face they are measured from first.
+inline size_t firstFace(const Feature& f) { return f.type == FeatureType::Draft || (f.type == FeatureType::ReplaceFace && f.conId < 0) ? 1 : 0; }
 inline bool isSheetFeature(FeatureType t) { return t == FeatureType::SheetMetal || t == FeatureType::Flange || t == FeatureType::Bend; }
 
 // A named number the user can use in any field, like "wall = 2" or "width = 40 + wall * 2".

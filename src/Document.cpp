@@ -857,7 +857,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : t == FeatureType::Emboss ? "Emboss" : t == FeatureType::SplitFace ? "SplitFace" : t == FeatureType::ReplaceFace ? "ReplaceFace" : t == FeatureType::Web ? "Web" : t == FeatureType::Bounding ? "Bounding" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -1222,7 +1222,7 @@ void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
-    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize);
+    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize); fn("edgeSize2", f.edgeSize2);
     for (int k = 1; k < holeCount(f); k++)
         for (int e = 0; e < 2; e++) fn(holeOffKey(f, k, e), holeOff(f, k, e));
     fn("offX", f.offX); fn("offY", f.offY);
@@ -1326,6 +1326,7 @@ int ownSketch(const Document& doc, const Feature& f) {
         if (o.id == f.id) continue;
         if (o.sketchId == sk->id || o.sketchId2 == sk->id) return -1;
         for (auto [s, shape] : o.loftMore) if (s == sk->id) return -1;
+        for (auto [s, shape] : o.loftRails) if (s == sk->id) return -1;
         for (const ConRef& r : o.conRefs) if (!r.onPart() && r.kind != ConRef::None && r.id == sk->id) return -1;
     }
     return sk->id;
@@ -1357,8 +1358,8 @@ void deleteStep(Document& doc, int id) {
     for (size_t i = 0; i < doc.features.size();)
         if (doc.features[i].sketchId == id || doc.features[i].sketchId2 == id) doc.features.erase(doc.features.begin() + i);
         else {
-            auto& lm = doc.features[i].loftMore;  // a loft just loses that one shape
-            lm.erase(std::remove_if(lm.begin(), lm.end(), [id](const std::pair<int, int>& p) { return p.first == id; }), lm.end());
+            for (auto* list : {&doc.features[i].loftMore, &doc.features[i].loftRails})  // a loft just loses that one shape or rail
+                list->erase(std::remove_if(list->begin(), list->end(), [id](const std::pair<int, int>& p) { return p.first == id; }), list->end());
             i++;
         }
 }
@@ -1372,7 +1373,8 @@ bool builtFrom(const Feature& late, const Feature& early) {
         return false;
     };
     if (late.sketchId == id || late.sketchId2 == id || late.attachFeature == id || late.conId == id || late.conId2 == id) return true;
-    if (std::any_of(late.loftMore.begin(), late.loftMore.end(), [&](const std::pair<int, int>& p) { return p.first == id; })) return true;
+    for (const auto* list : {&late.loftMore, &late.loftRails})
+        if (std::any_of(list->begin(), list->end(), [&](const std::pair<int, int>& p) { return p.first == id; })) return true;
     if (std::any_of(late.conRefs.begin(), late.conRefs.end(), [&](const ConRef& r) { return (r.id == id && r.kind != ConRef::Origin && r.kind != ConRef::None); })) return true;
     // (for these, sourceId is a step; for others it is a body)
     if ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror || late.type == FeatureType::Flange || late.type == FeatureType::Bend) && late.sourceId == id) return true;
@@ -1480,13 +1482,13 @@ bool shownFlipped(const Feature& f, const std::string& key) {
     const bool placed = f.type == FeatureType::Move || f.type == FeatureType::Import;
     if (key == "moveZ" || key == "turnZ") return placed;
     if (key == "angle") return placed && f.moveAxis == 2;
-    return key == "distance" && f.type == FeatureType::Split && f.moveAxis == 2 && f.conId < 0;  // (from a plane: along its normal)
+    return key == "distance" && (f.type == FeatureType::Split || f.type == FeatureType::SplitFace) && f.moveAxis == 2 && f.conId < 0 && f.splitBy == 0;  // (from a plane: along its normal)
 }
 
 bool shownFlipped(const Document& doc, const float* p) {
     if (!p) return false;
     for (const Feature& f : doc.features) {
-        if (f.type != FeatureType::Move && f.type != FeatureType::Import && f.type != FeatureType::Split) continue;
+        if (f.type != FeatureType::Move && f.type != FeatureType::Import && f.type != FeatureType::Split && f.type != FeatureType::SplitFace) continue;
         if (p == &f.move.z) return shownFlipped(f, "moveZ");
         if (p == &f.turn.z) return shownFlipped(f, "turnZ");
         if (p == &f.angle) return shownFlipped(f, "angle");
@@ -1517,7 +1519,7 @@ void flipNumber(Feature& f, const std::string& key, float& value) {
 }
 
 void setUserAxis(Feature& f, int axis) {
-    const bool split = f.type == FeatureType::Split;
+    const bool split = f.type == FeatureType::Split || f.type == FeatureType::SplitFace;
     const char* key = split ? "distance" : "angle";
     const bool was = shownFlipped(f, key);
     f.moveAxis = swapUpAxis(axis);
@@ -1762,7 +1764,7 @@ std::string saveDocument(const Document& doc) {
             if (f.conId >= 0) jf["conId"] = f.conId;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : f.type == FeatureType::Emboss ? "emboss" : f.type == FeatureType::SplitFace ? "splitface" : f.type == FeatureType::ReplaceFace ? "replaceface" : f.type == FeatureType::Web ? "web" : f.type == FeatureType::Bounding ? "bounding" : "mirror";
             if (f.type == FeatureType::Remove) jf["bodies"] = f.moveBodies;
             if (f.type == FeatureType::Construct) {
                 jf["conKind"] = (int)f.conKind;
@@ -1775,6 +1777,10 @@ std::string saveDocument(const Document& doc) {
             if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
+            if (f.edgeTwo) { jf["edgeTwo"] = true; jf["edgeSize2"] = f.edgeSize2; }
+            if (f.splitBy) jf["splitBy"] = f.splitBy;
+            if (f.straight) jf["straight"] = true;
+            if (f.type == FeatureType::SplitFace || f.type == FeatureType::Bounding) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
             if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; if (!f.moveBodies.empty()) jf["bodies"] = f.moveBodies;
                 if (!f.copyBodies.empty()) jf["copyBodies"] = f.copyBodies;
                 if (f.turn.x || f.turn.y || f.turn.z) jf["turn"] = vec3(f.turn);
@@ -1843,6 +1849,7 @@ std::string saveDocument(const Document& doc) {
                 for (auto [a, b] : f.loftMore) lm.push_back({a, b});
                 jf["loftMore"] = lm;
             }
+            for (auto [a, b] : f.loftRails) jf["loftRails"].push_back({a, b});
             jf["taper"] = f.taper; if (f.twist != 0) jf["twist"] = f.twist; if (f.endScale != 100) jf["endScale"] = f.endScale; if (f.wrapRadius > 0) { jf["wrapRadius"] = f.wrapRadius; jf["wrapAxis"] = f.wrapAxis; } if (f.knurl > 0) { jf["knurl"] = f.knurl; jf["knurlStraight"] = f.knurlStraight; } if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd; if (f.shellOpenStart) jf["shellOpenStart"] = true;
@@ -2322,7 +2329,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : type == "emboss" ? FeatureType::Emboss : type == "splitface" ? FeatureType::SplitFace : type == "replaceface" ? FeatureType::ReplaceFace : type == "web" ? FeatureType::Web : type == "bounding" ? FeatureType::Bounding : FeatureType::Extrude;
                 if (f.type == FeatureType::Construct) {
                     f.conKind = (ConKind)std::clamp(jf.value("conKind", 0), 0, kConKinds - 1);
                     if (jf.contains("conRefs"))
@@ -2339,6 +2346,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("edges")) f.edges = edgesFromJson(jf.at("edges"));
                 f.edgeSize = jf.value("edgeSize", 2.0f);
                 f.edgeChamfer = jf.value("edgeChamfer", false);
+                f.edgeTwo = jf.value("edgeTwo", false);
+                f.edgeSize2 = jf.value("edgeSize2", 4.0f);
+                f.splitBy = std::clamp(jf.value("splitBy", 0), 0, 2);
+                f.straight = jf.value("straight", false);
                 if (jf.contains("move")) f.move = toVec3(jf.at("move"));
                 f.moveAxis = jf.value("moveAxis", 1);
                 f.copyBody = jf.value("copyBody", 0);
@@ -2440,6 +2451,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.shapeId2  = jf.value("shapeId2", -1);
                 f.pipeD = jf.value("pipeD", 0.0f);
                 f.pipeWall = jf.value("pipeWall", 0.0f);
+                if (jf.contains("loftRails"))
+                    for (const auto& e : jf["loftRails"])
+                        if (e.is_array() && e.size() == 2) f.loftRails.push_back({e[0].get<int>(), e[1].get<int>()});
                 if (jf.contains("loftMore"))
                     for (const auto& e : jf["loftMore"])
                         if (e.is_array() && e.size() == 2) f.loftMore.push_back({e[0].get<int>(), e[1].get<int>()});
