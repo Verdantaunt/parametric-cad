@@ -88,7 +88,7 @@ Change any number later and everything after it rebuilds.
 | Select | click / drag in the 3D view | Click a body to select it (`Shift`/`Ctrl` adds). Drag a box over empty space: left to right picks what is inside, right to left also what it touches. Right-click for a menu. |
 | 3MF export | ribbon, MAKE | Like STL but keeps millimetres and the colour. |
 | STEP files | `Ctrl+I`, `Ctrl+O`, MAKE > OTHER CAD | Move parts to and from Fusion and other CAD programs. Flat faces, holes, cylinders, cones, balls and rounded rims are real surfaces in the file. Threads and twists are saved as small flat pieces, and the program says so. |
-| Thread | ribbon, CREATE | Click a sketch circle: an M-size thread (8 = M8, pitch filled in). Outside on a rod (bolt) or Inside in solid material (nut, with clearance). |
+| Thread | ribbon, CREATE | Click a rod or the inside of a hole: size, pitch and length come from it, and the thread follows when it changes. Or click a sketch circle (8 = M8): outside on a rod, or inside in solid material (nut, with clearance). |
 | Section view | ribbon, INSPECT | Cuts the part open on screen along X, Y or Z (slide it with - / +). View only. |
 | Sketch fillet | `F` | Set a radius in the panel, then click corners of line shapes to round them. |
 | Project | `P` | In a sketch, hover the part and click a flat face: its outline (and holes) are copied into the sketch as lines. **Intersect** (in the CREATE list) does the same where a face or edge goes through the sketch plane. |

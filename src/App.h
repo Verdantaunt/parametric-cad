@@ -536,6 +536,8 @@ private:
     void    tellDeleted(const Document& before, const std::set<int>& failedBefore, const std::string& name);
     std::set<int> failedSteps() const;
     std::string openingIn(const Feature& sketch) const;  // why a sketch has no closed area ("" = it has one)
+    bool    threadOnRound(int tri, bool sayWhy = true);  // a thread on this round face of m_edgeBuild. False when it isn't one.
+    static float coarsePitch(float diameter, bool hole);  // ISO coarse pitch for the nearest size; hole: for one drilled for a thread
     bool    pickFaceToPull();   // extrude: a face of the part instead of a sketch
     void    faceUnderExtrude(); // which one the mouse is on
     float   edgeRoom(const Feature& f);  // the biggest fillet or chamfer there is room for (0 = not known)

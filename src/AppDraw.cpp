@@ -2694,7 +2694,7 @@ void App::drawToolbar() {
         if (tool(55, Icon::Sweep, "Sweep", "Sweep\nSlide a shape along a path: pipes, handles, rails.\nClick the shape, then the path (a line or arcs).", sweepOn)) startFeature(FeatureType::Sweep);
         bool holeOn = toolOpen() == ToolKind::Hole;
         bool threadOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Thread;
-        if (tool(58, Icon::Thread, "Thread", "Thread\nA metric screw thread at a sketch circle:\noutside (bolt) on a rod, or inside (nut).", threadOn))
+        if (tool(58, Icon::Thread, "Thread", "Thread\nA metric screw thread on a rod\nor in a hole: click its round face.", threadOn))
             startFeature(FeatureType::Thread);
         bool ribOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Rib);
         if (listTool(77, Icon::Rib, "Rib", ribOn, part)) startFeature(FeatureType::Rib);
@@ -4041,8 +4041,8 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (m_newFeatureType == FeatureType::Thread) {
-            panelText("Click a circle in a sketch. Its diameter is the thread size (8 = M8).", kText);
-            panelText("Bolt: extrude the circle into a rod first, then thread it. Nut: draw the circle on solid material (no hole needed): the thread cuts its own hole.", kSubtle);
+            panelText("Click a round face: a rod, or the inside of a hole.", kText);
+            panelText("Or click a circle in a sketch. Its diameter is the thread size (8 = M8), and on solid material it cuts its own hole.", kSubtle);
             if (panelButton("Cancel")) enterModel();
             break;
         }
@@ -4455,20 +4455,23 @@ void App::drawPropertiesBody(float x) {
             if (sk)
                 for (const Shape& s : sk->shapes)
                     if (s.id == f->shapeId) dia = s.diameter;
+            if (f->threadOnFace && f->threadInside) dia += f->pitch;
+            if (std::fabs(dia - std::round(dia)) < 0.16f) dia = std::round(dia);  // (a hole for M8 is 6.8 mm, not exactly 6.75)
             std::string t = "M" + fmt(dia) + " x " + fmt(f->pitch) + (f->threadInside ? "  (nut)" : "  (bolt)");
             panelText(t.c_str(), kText);
             int in = f->threadInside ? 1 : 0;
-            if (panelToggle("Kind", "Outside", "Inside", in)) { f->threadInside = in == 1; m_dirty = true; rebuild(); }
-            panelNumber(1, "Length (mm)", f->distance);
+            if (!f->threadOnFace && panelToggle("Kind", "Outside", "Inside", in)) { f->threadInside = in == 1; m_dirty = true; rebuild(); }
+            if (f->threadOnFace && panelCheck("Full length", f->threadFull)) { m_dirty = true; rebuild(); if (!f->threadFull) focusNumber(1, f->distance); }
+            if (!f->threadFull) panelNumber(1, "Length (mm)", f->distance);
             panelNumber(2, "Pitch (mm)", f->pitch);
             if (f->threadInside) panelNumber(3, "Clearance (mm)", f->clearance);
-            if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
+            if (!f->threadOnFace && panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
             if (!f->threadRight && !f->holeFlip) {
                 panelText("This thread is from an older version and winds left. Normal screws don't fit it.", kSubtle);
                 if (panelButton("Make it wind right")) { f->threadRight = true; m_dirty = true; rebuild(); }
             }
             panelText(f->threadInside ? "The nut thread is cut a little larger (clearance) so a printed bolt fits. 0.2 mm suits most printers."
-                                      : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
+                      : f->threadOnFace ? "The thread follows the rod when you change its thickness or length." : "Replaces the rod's surface with the thread, starting at the sketch.", kSubtle);
         } else if (f->type == FeatureType::Split) {
             panelBody(*f, "Body", f->body, false, false);
             const bool was = f->conId >= 0;
@@ -5186,7 +5189,7 @@ void App::drawPropertiesBody(float x) {
         } else if (f->type == FeatureType::Construct) {
             panelText(conSummary(*f).c_str(), kSubtle);
         } else if (f->type == FeatureType::Thread) {
-            std::string t = std::string(f->threadInside ? "Nut thread, pitch " : "Bolt thread, pitch ") + fmt(f->pitch) + " mm, " + fmt(f->distance) + " mm long";
+            std::string t = std::string(f->threadInside ? "Nut thread, pitch " : "Bolt thread, pitch ") + fmt(f->pitch) + " mm, " + (f->threadFull ? "full length" : fmt(f->distance) + " mm long");
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Move) {
             const bool one = f->angle != 0;
@@ -5291,7 +5294,7 @@ void App::drawStatus() {
     case Mode::Model:
         break;  // the keys, below
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
-    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
+    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Thread ? "Click a round face, or a circle in a sketch. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."

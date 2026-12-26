@@ -1080,6 +1080,8 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         // A sketch that is shown wins over a hidden one, then the nearest, then (in the same plane) the smallest area
         const float same = std::max(0.01f, dist * 1e-4f);
+        if (m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Thread || m_newFeatureType == FeatureType::Coil) &&
+            std::none_of(f.shapes.begin(), f.shapes.end(), [&](const Shape& s) { return s.id == id && s.type == ShapeType::Circle; })) continue;  // these go around a circle
         const bool shown = f.id == m_pickSketch || (!f.hidden && dist < wall + std::max(0.05f, dist * 2e-3f));
         bool wins = !had || (shown != hadShown ? shown : dist < best - same || (dist < best + same && size(f, id) < size(*had, shapeId) * 0.999f));
         if (wins) { best = dist; had = &f; hadShown = shown; sketchId = f.id; shapeId = id; }
@@ -1903,6 +1905,8 @@ void App::setSketchTool(SketchTool t) {
 void App::startFeature(FeatureType type) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (type == FeatureType::Extrude && !takePicks(false, true).empty()) { startPressPull(); return; }  // a face is pulled out
+    if (type == FeatureType::Thread)
+        if (const std::vector<PartPick> faces = takePicks(false, true); faces.size() == 1 && threadOnRound(faces[0].tri, false)) return;
     // If a sketch is open with a closed shape selected, use that shape directly.
     int sketchId = -1, shapeId = -1;
     if (m_mode == Mode::Sketch && m_selectedShape >= 0) {
@@ -2095,14 +2099,7 @@ void App::createFeature(int sketchId, int shapeId) {
     f.angle    = 360.0f;
     if (f.type == FeatureType::Thread) {
         f.holeFlip = holeFlip;
-        // ISO coarse pitch for the nearest metric size
-        static const float sizes[][2] = {{2, 0.4f}, {2.5f, 0.45f}, {3, 0.5f}, {4, 0.7f}, {5, 0.8f}, {6, 1.0f}, {8, 1.25f},
-                                         {10, 1.5f}, {12, 1.75f}, {14, 2.0f}, {16, 2.0f}, {20, 2.5f}, {24, 3.0f}, {30, 3.5f}};
-        f.pitch = 0.5f;
-        float best = 1e9f;
-        for (auto& sz : sizes)
-            if (std::fabs(sz[0] - holeD) < best) { best = std::fabs(sz[0] - holeD); f.pitch = sz[1]; }
-        if (holeD > 30) f.pitch = 3.5f;
+        f.pitch = coarsePitch(holeD, false);
         f.distance = 10.0f;
         // Inside (nut) when the circle sits in solid material seen from above, outside (bolt) when there is a rod
         f.threadInside = false;
@@ -4534,6 +4531,10 @@ void App::handleViewportClick() {
         break;
     case Mode::PickProfile: {
         if (m_hoverSketch < 0 && pickFaceToPull()) break;
+        if (m_newFeatureType == FeatureType::Thread && m_hoverSketch < 0) {
+            if (m_hoverFace < 0 || !threadOnRound(m_hoverFace)) message("Click a round face, like a rod or a hole, or a circle in a sketch");
+            break;
+        }
         if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : offersHidden() ? "Click inside a closed shape" : "Click inside a closed shape. A hidden sketch: click its eye in the browser first"); break; }
         bool twoPicks = (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && !m_newPipe;
         if (twoPicks && m_loftFirstSketch < 0) {

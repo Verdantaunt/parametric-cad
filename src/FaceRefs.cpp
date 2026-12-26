@@ -613,8 +613,8 @@ public:
         const FaceName& name = nameOf(s);
         if (name != nameOf(t) || name.role.rfind("c", 0) == 0) return false;
         const Feature* f = tracker.m_doc.find(name.source);
-        if (f && (f->type == FeatureType::Import || f->type == FeatureType::BodyShell)) {
-            // these have no names to tell a flat side from the rounding that runs into it: the size does
+        if (f && (f->type == FeatureType::Import || f->type == FeatureType::BodyShell || f->type == FeatureType::Thread)) {
+            // these have no names to tell a flat side from the rounding that runs into it, or the end of a screw from its thread: the size does
             const float x = faces[a.face].area, y = faces[b.face].area;
             return std::max(x, y) < 6 * std::min(x, y);
         }
