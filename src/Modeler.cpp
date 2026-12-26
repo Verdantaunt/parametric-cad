@@ -2097,6 +2097,9 @@ void rememberPicks(Document& doc, const BuildResult& r) {
     for (int k = 0; k < 2; k++)
         for (auto& [id, off] : r.snapNow[k])
             if (Feature* f = doc.find(id)) f->snaps[k].off = off;
+    if (r.lookFaces.size() == doc.render.faces.size() + doc.render.decals.size())
+        for (size_t k = 0; k < r.lookFaces.size(); k++)
+            (k < doc.render.faces.size() ? doc.render.faces[k].face : doc.render.decals[k - doc.render.faces.size()].face) = r.lookFaces[k].pick;
     // Joints follow their faces, and so do their hinge lines: the next change starts from where they are now.
     for (auto& [id, h] : r.jointHinges)
         if (Feature* j = doc.find(id); j && j->motion == 3) { j->hingeA = h.a; j->hingeB = h.b; }
@@ -4324,6 +4327,30 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         const int next = faceCount;
         for (int k : *b.mark->faces) { r.triFace.push_back(k + next); faceCount = std::max(faceCount, k + next + 1); }
     }
+    r.lookFaces.clear();
+    auto lookFace = [&](const EdgeRef& pick, int body) {
+        BuildResult::LookFace l;
+        l.pick = pick;
+        if (auto b = bodies.find(body); b != bodies.end() && !b->second.m.IsEmpty()) {
+            const refs::Tracker::Bodies mine = {{body, &b->second.m}};
+            refs::FaceHit hit;
+            if (l.pick.names.empty()) track.nameFace(l.pick, pick.a, pick.n1, mine, false);
+            if (track.findFace(l.pick, mine, hit)) {
+                l.middle = l.on = hit.centre;
+                l.normal = hit.normal;
+                l.found = true;
+                float most = 0;  // (the middle of a ring isn't on it: the middle of its biggest triangle is)
+                for (const auto& t : hit.tris)
+                    if (const float a = Vector3Length(Vector3CrossProduct(Vector3Subtract(t[1], t[0]), Vector3Subtract(t[2], t[0]))); a > most) {
+                        most = a;
+                        l.on = Vector3Scale(Vector3Add(Vector3Add(t[0], t[1]), t[2]), 1.0f / 3);
+                    }
+            }
+        }
+        r.lookFaces.push_back(l);
+    };
+    for (const RenderFace& f : doc.render.faces) lookFace(f.face, f.body);
+    for (const RenderDecal& d : doc.render.decals) lookFace(d.face, d.body);
     auto kept = std::make_shared<BodySolids>();
     for (auto& [id, b] : bodies)
         if (!b.empty()) kept->bodies[id] = b;

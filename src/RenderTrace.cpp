@@ -3,6 +3,7 @@
 #include "RenderPatterns.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -767,12 +768,15 @@ struct Ready {
         return p + up + side * g.off;
     }
 
-    struct Seen { V light{0.0f}; float alpha = 1; V colour{0.0f}, normal{0.0f}; };
-    Seen trace(V o, V d, Dice& dice, float px) const;
+    struct Seen {
+        V light{0.0f}; float alpha = 1; V colour{0.0f}, normal{0.0f};
+        float aimed = 0, reached = 0;  // floor seen by the eye: light that was looked for, and how much of it got there
+    };
+    Seen trace(V o, V d, Dice& dice, float px, float open) const;
 };
 
-// Follows one path of light backwards from the eye.
-Ready::Seen Ready::trace(V o, V d, Dice& dice, float px) const {
+// Follows one path of light backwards from the eye. open: how much of its light the floor gets in this pixel, as far as known.
+Ready::Seen Ready::trace(V o, V d, Dice& dice, float px, float open) const {
     Seen out;
     const rnd::Around& ar = *sc.around;
     V beta(1.0f);
@@ -784,8 +788,9 @@ Ready::Seen Ready::trace(V o, V d, Dice& dice, float px) const {
     bool  marked = false;    // colour and normal for smoothing the grain are noted
     int   bounces = 0;
     // A free floor looks exactly like the backdrop under the horizon. A ray from it only tells what the part takes away:
-    // so an empty floor has no grain at all.
-    struct { bool on = false; V shows{0.0f}, back{0.0f}, share{0.0f}, pass{1.0f}; bool catches = false; float dark = 0; } floor;
+    // so an empty floor has no grain at all. In shadow it is the other way round, and the ray tells what gets there: `open` is
+    // how much of each. (Any mix gives the same picture in the end.)
+    struct { bool on = false; V shows{0.0f}, share{0.0f}, pass{1.0f}; bool catches = false, first = false; float open = 1; } floor;
 
     auto add = [&](V c) {
         if (bounces > 0) { const float l = lum(c), most = soft ? roof * 0.25f : roof; if (l > most) c *= most / l; }
@@ -848,6 +853,8 @@ Ready::Seen Ready::trace(V o, V d, Dice& dice, float px) const {
             floor.share = {got.x / std::max(e.x, 1e-6f), got.y / std::max(e.y, 1e-6f), got.z / std::max(e.z, 1e-6f)};
             floor.pass = V(1.0f);
             floor.catches = catches;
+            floor.first = straight;
+            floor.open = straight ? open : 1.0f;
             // what the part sends to the floor
             beta = beta * shows / V(std::max(e.x, 1e-6f), std::max(e.y, 1e-6f), std::max(e.z, 1e-6f)) * (w.y / PI / q);
             o = from; d = w;
@@ -858,7 +865,8 @@ Ready::Seen Ready::trace(V o, V d, Dice& dice, float px) const {
         if (h.tri < 0) {
             // ---- out of the scene ----
             if (floor.on) {
-                const V left = V(1.0f) - floor.share * (V(1.0f) - floor.pass);
+                const V left = V(floor.open) + floor.share * (floor.pass - V(floor.open));
+                if (floor.first) { out.aimed = lum(floor.share); out.reached = lum(floor.share * floor.pass); }
                 if (floor.catches) out.alpha = 1 - lum(left);
                 else out.light += floor.shows * left;
                 return out;
@@ -890,7 +898,8 @@ Ready::Seen Ready::trace(V o, V d, Dice& dice, float px) const {
             continue;
         }
         if (floor.on) {
-            const V left = V(1.0f) - floor.share;
+            const V left = (V(1.0f) - floor.share) * floor.open;
+            if (floor.first) out.aimed = lum(floor.share);
             if (floor.catches) { out.alpha = 1 - lum(left); return out; }
             out.light += floor.shows * left;
             floor.on = false;
@@ -1017,7 +1026,7 @@ void Tracer::start(std::shared_ptr<const Scene> scene, int w, int h, int passes,
     m_clean = clean;
     m_px.assign((size_t)m_w * m_h, Pixel{});
     m_tiles.reset(new Tile[(size_t)m_tw * m_th]);
-    m_next = 0; m_work = 0; m_lowest = 0;
+    m_next = 0; m_work = 0; m_first = 0;
     m_left = m_tw * m_th;
     m_quit = false;
     const int n = threads > 0 ? threads : cores();
@@ -1037,6 +1046,8 @@ float Tracer::progress() const {
     return (float)((double)m_work / ((double)m_tw * m_th * m_goal));
 }
 
+int Tracer::passes() const { return !m_w || m_first < m_tw * m_th ? 0 : std::max<int>(1, (int)(m_work / (m_tw * m_th))); }
+
 void Tracer::work() {
     const Ready r(*m_scene);
     const Eye& e = m_scene->eye;
@@ -1048,7 +1059,6 @@ void Tracer::work() {
         // from the middle of the picture outwards would be nicer to look at, but rows are kinder to the memory
         const int64_t job = m_next++;
         const int ti = (int)(job % tiles);
-        if (ti == 0) m_lowest = std::max<int>(m_lowest, (int)std::min<int64_t>(job / tiles - 1, m_goal));
         Tile& t = m_tiles[ti];
         if (t.done) { if (++idle > tiles) { std::this_thread::yield(); idle = 0; } continue; }
         if (t.busy.test_and_set(std::memory_order_acquire)) continue;  // somebody is still at the pass before this one
@@ -1077,21 +1087,22 @@ void Tracer::work() {
                         o = o + r.eyeX * (rr * std::cos(f)) + r.eyeY * (rr * std::sin(f));
                         d = normalize(sharp - o);
                     }
-                    const Ready::Seen s = r.trace(o, d, dice, e.flat ? 0.0f : px);
+                    Pixel& p = m_px[(size_t)y * m_w + x];
+                    const float open = pass > 1 && p.reached < p.aimed ? p.reached / p.aimed : 1.0f;  // (only from passes before this one)
+                    const Ready::Seen s = r.trace(o, d, dice, e.flat ? 0.0f : px, open);
                     const float l = lum(s.light);
                     if (!std::isfinite(l)) continue;
-                    Pixel& p = m_px[(size_t)y * m_w + x];
+                    p.aimed += s.aimed; p.reached += s.reached;
                     p.r += s.light.x; p.g += s.light.y; p.b += s.light.z; p.a += s.alpha; p.sq += l * l;
                     p.cr += s.colour.x; p.cg += s.colour.y; p.cb += s.colour.z;
                     p.nx += s.normal.x; p.ny += s.normal.y; p.nz += s.normal.z;
                 }
-            t.passes++;
+            if (t.passes++ == 0) m_first++;
             m_work++;
         }
         settle(t, tx, ty);
         t.busy.clear(std::memory_order_release);
     }
-    if (m_left == 0) m_lowest = m_goal;
 }
 
 // Is the tile good enough?
@@ -1157,7 +1168,7 @@ Vector3 lightFor(Color shown, float exposure) {
     return {back(y.x), back(y.y), back(y.z)};
 }
 
-std::vector<Color> Tracer::picture(const Tone& t, bool smooth) const {
+std::vector<Color> Tracer::picture(const Tone& t, bool smooth, const std::atomic<bool>* quit) const {
     const int W = m_w, H = m_h;
     const size_t N = (size_t)W * H;
     struct Dot { V c; float a, var; V col, n; };
@@ -1184,7 +1195,7 @@ std::vector<Color> Tracer::picture(const Tone& t, bool smooth) const {
     auto rows = [&](auto f) {
         std::vector<std::thread> pool;
         std::atomic<int> next{0};
-        for (int k = 0; k < threads; k++) pool.emplace_back([&] { for (int y; (y = next++) < H;) f(y); });
+        for (int k = 0; k < threads; k++) pool.emplace_back([&] { for (int y; (y = next++) < H && !(quit && *quit);) f(y); });
         for (std::thread& th : pool) th.join();
     };
     if (smooth) {
@@ -1283,6 +1294,82 @@ std::vector<Color> Tracer::picture(const Tone& t, bool smooth) const {
         }
     });
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// In the background
+// ---------------------------------------------------------------------------
+void Job::start(std::function<std::shared_ptr<const Scene>()> make, int w, int h, int passes, float clean, const Tone& tone, double every) {
+    stop();
+    m_make = std::move(make);
+    m_w = w; m_h = h; m_passes = passes; m_clean = clean; m_every = every;
+    m_tone = tone;
+    m_picture.clear();
+    m_fresh = false;
+    m_quit = m_done = m_enough = false;
+    m_seconds = 0;
+    m_thread = std::thread([this] { run(); });
+}
+
+void Job::stop() {
+    m_quit = true;
+    if (m_thread.joinable()) m_thread.join();
+    m_tracer.stop();
+}
+
+void Job::setTone(const Tone& t) {
+    std::lock_guard<std::mutex> g(m_lock);
+    m_tone = t;
+    m_toneNo++;
+}
+
+bool Job::take(std::vector<Color>& picture) {
+    std::lock_guard<std::mutex> g(m_lock);
+    if (!m_fresh) return false;
+    m_fresh = false;
+    picture.swap(m_picture);
+    return true;
+}
+
+void Job::run() {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point begun = Clock::now();
+    auto since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
+    const std::shared_ptr<const Scene> scene = m_make();
+    if (m_quit || !scene) return;
+    m_tracer.start(scene, m_w, m_h, m_passes, m_clean);
+    Clock::time_point last = begun;
+    int shaped = 0, toneNo = -1;
+    bool whole = false;  // the picture of all passes is out
+    while (!m_quit) {
+        const bool end = m_tracer.done() || m_enough;
+        if (end && m_tracer.running()) m_tracer.stop();
+        const int passes = m_tracer.passes();
+        Tone tone;
+        int no;
+        {
+            std::lock_guard<std::mutex> g(m_lock);
+            tone = m_tone;
+            no = m_toneNo;
+        }
+        // the first picture as soon as every pixel has something, then when there is clearly more to see
+        const bool more = m_every > 0 && passes > 0 && (shaped == 0 || (passes >= shaped * 3 / 2 && since(last) > m_every));
+        if ((end && !whole) || more || (no != toneNo && shaped > 0)) {
+            std::vector<Color> px = m_tracer.picture(tone, true, &m_quit);
+            if (m_quit) return;
+            if (end && !whole) { whole = true; m_seconds = since(begun); }
+            shaped = std::max(1, passes);
+            toneNo = no;
+            {
+                std::lock_guard<std::mutex> g(m_lock);
+                m_picture.swap(px);
+                m_fresh = true;
+            }
+            if (whole) m_done = true;
+            last = Clock::now();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(whole ? 25 : 8));
+    }
 }
 
 }  // namespace pt

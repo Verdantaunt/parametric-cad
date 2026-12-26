@@ -10,7 +10,9 @@
 #include "raylib.h"
 
 #include <atomic>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -94,15 +96,15 @@ public:
     bool  running() const { return m_running > 0; }
     bool  done() const { return m_w > 0 && m_left == 0; }
     float progress() const;            // 0..1
-    int   passes() const { return m_lowest; }  // every pixel has had at least this many
+    int   passes() const;                      // on average; 0 until every pixel has had one
     int   width() const { return m_w; }
     int   height() const { return m_h; }
     // The picture as it is now (also while it runs). smooth: take the grain away.
-    std::vector<Color> picture(const Tone& t, bool smooth) const;
+    std::vector<Color> picture(const Tone& t, bool smooth, const std::atomic<bool>* quit = nullptr) const;  // quit: gives up when it turns true
     // The light in one pixel, averaged (tests)
     Vector3 light(int x, int y) const;
 private:
-    struct Pixel { float r = 0, g = 0, b = 0, a = 0, sq = 0; float cr = 0, cg = 0, cb = 0, nx = 0, ny = 0, nz = 0; };
+    struct Pixel { float r = 0, g = 0, b = 0, a = 0, sq = 0; float cr = 0, cg = 0, cb = 0, nx = 0, ny = 0, nz = 0, aimed = 0, reached = 0; };
     struct Tile { std::atomic_flag busy = ATOMIC_FLAG_INIT; int passes = 0; bool done = false; };
     void work();
     void settle(Tile& t, int tx, int ty);
@@ -114,8 +116,45 @@ private:
     std::vector<std::thread> m_threads;
     std::atomic<int64_t> m_next{0};
     std::atomic<int64_t> m_work{0};       // tile passes done or not needed
-    std::atomic<int> m_left{0}, m_running{0}, m_lowest{0};
+    std::atomic<int> m_left{0}, m_running{0}, m_first{0};
     std::atomic<bool> m_quit{false};
+};
+
+// A render that looks after itself in the background: makes the scene, traces it and shapes the picture now and then.
+class Job {
+public:
+    Job() = default;
+    ~Job() { stop(); }
+    Job(const Job&) = delete;
+    Job& operator=(const Job&) = delete;
+    // make: called in the background. every: seconds between pictures while it runs (0: only the finished one)
+    void  start(std::function<std::shared_ptr<const Scene>()> make, int w, int h, int passes, float clean, const Tone& tone, double every);
+    void  stop();
+    void  finish() { m_enough = true; }     // no more passes: shape the picture from what there is
+    void  setTone(const Tone& t);           // also when it is done
+    bool  take(std::vector<Color>& picture);  // true: here is a newer picture (w x h)
+    bool  active() const { return m_thread.joinable(); }
+    bool  done() const { return m_done; }     // traced to the end, and the picture is ready to take or taken
+    float progress() const { return m_done ? 1.0f : m_tracer.progress(); }
+    int   passes() const { return m_tracer.passes(); }
+    int   width() const { return m_w; }
+    int   height() const { return m_h; }
+    double seconds() const { return m_seconds; }
+private:
+    void run();
+    std::function<std::shared_ptr<const Scene>()> m_make;
+    Tracer m_tracer;
+    int    m_w = 0, m_h = 0, m_passes = 0;
+    float  m_clean = 0;
+    double m_every = 0;
+    std::thread m_thread;
+    std::mutex  m_lock;               // for what is below
+    Tone   m_tone;
+    int    m_toneNo = 0;
+    std::vector<Color> m_picture;
+    bool   m_fresh = false;
+    std::atomic<bool> m_quit{false}, m_done{false}, m_enough{false};
+    std::atomic<double> m_seconds{0};
 };
 
 const char* patternSource();  // the surfaces of RenderPatterns.h as GLSL

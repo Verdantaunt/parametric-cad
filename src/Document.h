@@ -586,20 +586,59 @@ struct DrawingSheet {
 };
 
 // RENDER workspace: materials and the scene around the part. Saved in the design.
+struct RenderTweak {            // a material changed by hand
+    Color colour{0, 0, 0, 0};   // alpha 0 = its own (or the body's)
+    float rough = -1;           // below 0 = its own
+    float scale = 1;            // size of its pattern, times
+    bool  used() const { return colour.a || rough >= 0 || scale != 1; }
+    bool  operator==(const RenderTweak& o) const { return colour.r == o.colour.r && colour.g == o.colour.g && colour.b == o.colour.b && colour.a == o.colour.a && rough == o.rough && scale == o.scale; }
+};
+struct RenderFace {             // a face with a material of its own
+    EdgeRef     face;           // a: a point on it, n1: the way it looks there, and its name (FaceRefs.h)
+    int         body = 0;
+    int         material = 0;   // rnd::kMaterials index
+    RenderTweak tweak;
+};
+struct RenderDecal {            // a picture on a face
+    std::string         name;   // of the file it came from
+    Shared<std::string> data;   // the file, base64
+    std::string         ext;    // ".png"
+    EdgeRef     face;
+    int         body = 0;
+    Vector2     move{0, 0};     // mm from the middle of the face, right and up
+    float       width = 30;     // mm
+    float       turn = 0;       // degrees
+    float       opacity = 100;  // %
+    bool        mirrored = false;
+};
 struct RenderScene {
     int   env = 0;              // rnd::kEnvNames
     bool  floor = true;         // a floor under the part that catches its shadow
     int   reflect = 1;          // floor reflection: 0 off, 1 soft, 2 mirror
-    bool  plainBack = false;    // plain backdrop instead of the blurred environment
+    int   back = 0;             // rnd::Back: what is behind the part
+    Color backColour{236, 238, 240, 255};
     float lightTurn = 80;       // degrees round the part
     float lightHeight = 50;     // degrees above the floor
     float softness = 0.45f;     // 0 hard shadows .. 1 very soft
     float brightness = 1.0f;    // exposure
+    float contrast = 0, warmth = 0, saturation = 1;
+    float edge = 0.2f;          // sharp corners look rounded by this radius, mm
+    float lens = 29;            // focal length, mm on full frame. 29 = like the DESIGN workspace
+    float blur = 0;             // 0..100: how much is out of focus
+    bool  focusSet = false;
+    Vector3 focus{0, 0, 0};     // the point that is sharp (otherwise what the camera turns round)
     int   size = 2;             // rnd::kSizeNames
+    int   ownW = 1920, ownH = 1080;
     int   quality = 1;          // rnd::kQualityNames
-    std::map<int, int> materials;  // body -> rnd::kMaterials index (missing = glossy plastic)
-    bool used() const { return env || !floor || reflect != 1 || plainBack || lightTurn != 80 || lightHeight != 50 ||
-                               softness != 0.45f || brightness != 1.0f || size != 2 || quality != 1 || !materials.empty(); }
+    std::string         ownName;  // the user's own surroundings: the name of the .hdr file ...
+    Shared<std::string> ownData;  // ... and a small copy of it (base64)
+    std::map<int, int>         materials;  // body -> rnd::kMaterials index (missing = glossy plastic)
+    std::map<int, RenderTweak> tweaks;     // by body
+    std::vector<RenderFace>    faces;
+    std::vector<RenderDecal>   decals;
+    bool used() const { return env || !floor || reflect != 1 || back || lightTurn != 80 || lightHeight != 50 ||
+                               softness != 0.45f || brightness != 1.0f || contrast != 0 || warmth != 0 || saturation != 1 || edge != 0.2f || lens != 29 || blur != 0 ||
+                               size != 2 || quality != 1 || !ownData.empty() || !materials.empty() || !tweaks.empty() || !faces.empty() || !decals.empty(); }
 };
 
 // Stress study (SIMULATE > Stress): what is held and what pushes. Saved in the design; the answer is

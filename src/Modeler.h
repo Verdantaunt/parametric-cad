@@ -50,6 +50,8 @@ struct BuildResult {
     std::map<int, std::vector<Vector2>>        holeAt;     // holes placed from edges: the middle of each, in their sketch
     std::map<int, std::map<int, EdgeRef>>      holeRound;  // ... and the round edges some of them are in the middle of (Feature::holeRound)
     std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
+    struct LookFace { EdgeRef pick; Vector3 middle{0, 0, 0}, on{0, 0, 0}, normal{0, 1, 0}; bool found = false; };
+    std::vector<LookFace>                      lookFaces;  // faces with a material of their own, then those with decals (RenderScene): where they are now
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
     std::shared_ptr<const BodySolids>          solids;
     std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
