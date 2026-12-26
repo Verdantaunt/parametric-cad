@@ -3077,6 +3077,13 @@ int checkSketchAids() {
     want(kind(a, RuleType::Horizontal) && std::fabs(a.to.y - 100) < 1e-4f, "a nearly flat line becomes flat");
     a = aimLine(sk, {{100, 100}, {120, 110}}, {0}, {115.1f, 120}, 1, 0, {});
     want(kind(a, RuleType::Perpendicular), "square to the line before it");
+    // still short, with a grid of 1 mm: straight up from a start that isn't on the grid (10 pixels are 2.25 mm)
+    a = aimLine(sk, {{100.4f, 100}}, {}, {100.85f, 105}, 2.25f, 1, {});
+    want(kind(a, RuleType::Vertical) && std::fabs(a.to.x - 100.4f) < 1e-4f && std::fabs(a.to.y - 105) < 1e-4f, "a short line goes straight up, not to the next grid line");
+    a = aimLine(sk, {{100.4f, 100}}, {}, {103, 100.4f}, 2.25f, 1, {});
+    want(kind(a, RuleType::Horizontal) && std::fabs(a.to.y - 100) < 1e-4f, "a short line goes flat");
+    a = aimLine(sk, {{100, 100}}, {}, {105, 101}, 2.25f, 1, {});
+    want(a.rules.empty() && near2(a.to, {105, 101}), "one step up on purpose is not flat");
     // a line that starts at the end of another holds on to it
     {
         Feature f = sk;
