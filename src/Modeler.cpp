@@ -2888,6 +2888,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     // again so that it goes a bit further past the faces beside it.
     auto cleanest = [](const Manifold& part, faces::Change& c, const std::function<bool(double hair, faces::Change& next)>& make) {
         Manifold best = c.on(part);
+        if (best.IsEmpty() || best.Volume() < 1e-6 * part.Volume()) return Manifold();  // (nothing but a film left)
         int least = faces::films(best);
         if (least) least -= std::min(least, faces::films(part));
         for (const double hair : {1e-3, 4e-3}) {
