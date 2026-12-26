@@ -916,6 +916,7 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
                 std::vector<int> fresh;
                 for (int k : longer) if (taken.insert(k).second) fresh.push_back(k);
                 for (EdgeRef& n : sf.joined(fresh)) out.found.push_back(n);
+                measure(e, on);
                 out.stored.push_back(e);
                 continue;
             }
