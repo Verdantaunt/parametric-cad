@@ -324,10 +324,12 @@ LineAim aimLine(const Feature& sk, const std::vector<Vector2>& chain, const std:
     // free: does it point one of those ways?
     const Way* way = nullptr;
     float bestOff = std::min(tol * 1.2f, l * 0.07f);
+    // Flat and upright also catch a line that is still short, where a few pixels are many degrees: else the grid pulls it askew.
+    const float shortOff = std::max(bestOff, std::min({l * 0.3f, tol * 0.5f, std::max(step * 0.5f, tol * 0.3f)}));
     for (const Way& w : ways) {
         if (w.type == RuleType::Tangent && dot(v, w.d) < 0) continue;  // back along the arc
         float off = std::fabs(cross(w.d, v));
-        if (off < bestOff - 1e-5f) { bestOff = off; way = &w; }
+        if (off < (w.alone && !way ? shortOff : bestOff) - 1e-5f) { bestOff = off; way = &w; }
     }
     std::vector<Vector2> pts = linePoints(sk, o);
     pts.insert(pts.end(), chain.begin(), chain.end() - 1);
