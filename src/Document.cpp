@@ -791,22 +791,28 @@ Component* Document::component(int id) {
     return nullptr;
 }
 
-std::vector<int> Document::mates(int body) const {
-    const Component* c = componentOf(body);
-    return c ? c->bodies : std::vector<int>{body};
+int Document::heldFrom(int after) const {
+    if (after <= 0) return 0;
+    const int i = indexOf(after);
+    return i < 0 ? (int)features.size() : i + 1;  // (that step is gone: from the end)
 }
 
-std::vector<int> Document::together(int body) const {
-    std::vector<int> out = mates(body);
+std::vector<int> Document::mates(int body, int at) const {
+    const Component* c = componentOf(body);
+    return c && (!c->after || heldFrom(c->after) <= at) ? c->bodies : std::vector<int>{body};
+}
+
+std::vector<int> Document::together(int body, int at) const {
+    std::vector<int> out = mates(body, at);
     if (groups.empty()) return out;
     auto has = [&](int b) { return std::find(out.begin(), out.end(), b) != out.end(); };
     for (bool more = true; more;) {
         more = false;
         for (const RigidGroup& g : groups) {
-            if (g.off || std::none_of(g.bodies.begin(), g.bodies.end(), has)) continue;
+            if (g.off || std::none_of(g.bodies.begin(), g.bodies.end(), has) || heldFrom(g.after) > at) continue;
             for (int b : g.bodies)
                 if (!has(b))
-                    for (int m : mates(b)) if (!has(m)) { out.push_back(m); more = true; }
+                    for (int m : mates(b, at)) if (!has(m)) { out.push_back(m); more = true; }
         }
     }
     return out;
@@ -818,10 +824,13 @@ bool Document::sameComponent(int a, int b) const {
     return c && c == componentOf(b);
 }
 
-bool Document::sameUnit(int a, int b) const {
-    if (sameComponent(a, b)) return true;
-    if (groups.empty()) return false;
-    const std::vector<int> all = together(a);
+bool Document::sameUnit(int a, int b, int at) const {
+    if (a == b) return true;
+    if (groups.empty()) {
+        const Component* c = componentOf(a);
+        return c && c == componentOf(b) && (!c->after || heldFrom(c->after) <= at);
+    }
+    const std::vector<int> all = together(a, at);
     return std::find(all.begin(), all.end(), b) != all.end();
 }
 
@@ -849,7 +858,7 @@ void syncComponents(Document& doc) {
         if (f.type != FeatureType::Import || f.cut || f.linkPath.empty()) continue;
         Component* c = doc.component(f.id);
         if (!c) {
-            list.push_back({f.id, f.name, {}, false, true});
+            list.push_back({f.id, f.name, {}, false, true, 0, {}});
             c = &list.back();
         }
         c->inserted = true;
@@ -1932,11 +1941,15 @@ std::string saveDocument(const Document& doc) {
         json jc = {{"id", c.id}, {"name", c.name}, {"bodies", c.bodies}};
         if (c.fixed) jc["fixed"] = true;
         if (c.inserted) jc["inserted"] = true;
+        if (c.after) jc["after"] = c.after;
+        for (auto [key, v] : c.then) jc["then"].push_back({key, v});
         root["components"].push_back(jc);
     }
     for (const RigidGroup& g : doc.groups) {
         json jg = {{"id", g.id}, {"name", g.name}, {"bodies", g.bodies}};
         if (g.off) jg["off"] = true;
+        if (g.after) jg["after"] = g.after;
+        for (auto [key, v] : g.then) jg["then"].push_back({key, v});
         root["rigidGroups"].push_back(jg);
     }
     for (const auto& [a, b] : doc.okTouch) root["okTouch"].push_back({a, b});
@@ -2187,6 +2200,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 c.bodies = jc.value("bodies", std::vector<int>());
                 c.fixed = jc.value("fixed", false);
                 c.inserted = jc.value("inserted", false);
+                c.after = jc.value("after", 0);
+                if (jc.contains("then")) c.then = jc["then"].get<std::vector<std::pair<int, float>>>();
                 d.components.push_back(c);
             }
         if (root.contains("rigidGroups"))
@@ -2196,6 +2211,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 g.name = jg.value("name", std::string());
                 g.bodies = jg.value("bodies", std::vector<int>());
                 g.off = jg.value("off", false);
+                g.after = jg.value("after", 0);
+                if (jg.contains("then")) g.then = jg["then"].get<std::vector<std::pair<int, float>>>();
                 d.groups.push_back(g);
             }
         if (root.contains("okTouch"))
@@ -2473,9 +2490,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.closes = jf.value("closes", false);
                 f.posed = jf.value("posed", false);
                 f.builtAt = jf.value("builtAt", 0.0f);
-                if (jf.contains("ringAt"))
-                    for (const json& p : jf["ringAt"])
-                        if (p.is_array() && p.size() == 2) f.ringAt.push_back({p[0].get<int>(), p[1].get<float>()});
+                if (jf.contains("ringAt")) f.ringAt = jf["ringAt"].get<std::vector<std::pair<int, float>>>();
                 f.tiltX = jf.value("tiltX", 0.0f);
                 f.tiltY = jf.value("tiltY", 0.0f);
                 f.axesTurn = jf.value("axesTurn", 0.0f);

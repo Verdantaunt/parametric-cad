@@ -164,10 +164,10 @@ Matrix bodyMotion(const Document& doc, const BuildResult& r, int body, const Joi
 // Loops
 // ---------------------------------------------------------------------------
 // The joints from a body down to what everything stands on
-static std::vector<LoopModel::Step> stepsOf(const Document& doc, const BuildResult& r, int body) {
+static std::vector<LoopModel::Step> stepsOf(const Document& doc, const BuildResult& r, int body, int end = 1 << 30, int at = 1 << 30) {
     std::vector<LoopModel::Step> out;
     for (int depth = 0; depth < 16; depth++) {
-        const Feature* j = placingJoint(doc, r, body);
+        const Feature* j = placingJoint(doc, r, body, end, at);
         if (!j) break;
         out.push_back({j, placedJoint(*j, r)});
         if (j->sourceId < 1 || j->sourceId == body) break;
@@ -365,13 +365,17 @@ LoopModel prepareLoops(const Document& doc, const BuildResult& r) {
     return out;
 }
 
-void rememberRing(const Document& doc, const BuildResult& r, Feature& joint) {
-    joint.ringAt.clear();
-    for (int body : {std::max(1, joint.body), joint.sourceId})
-        for (const LoopModel::Step& s : stepsOf(doc, r, body))
-            for (int k = 0; k < dofCount(*s.joint); k++)
-                if (const int key = keyBehind(doc, *s.joint, k); std::none_of(joint.ringAt.begin(), joint.ringAt.end(), [&](const auto& p) { return p.first == key; }))
-                    joint.ringAt.push_back({key, jointValue(doc, *doc.find(dofJoint(key)), {}, dofWay(key))});
+std::vector<std::pair<int, float>> valuesUnder(const Document& doc, const BuildResult& r, const std::vector<int>& bodies) {
+    std::vector<std::pair<int, float>> out;
+    for (int body : bodies)
+        for (int key : keysOf(doc, r, body))
+            if (std::none_of(out.begin(), out.end(), [&](const auto& p) { return p.first == key; }))
+                out.push_back({key, jointValue(doc, *doc.find(dofJoint(key)), {}, dofWay(key))});
+    return out;
+}
+
+Matrix poseThen(const Document& doc, const BuildResult& r, int body, const std::vector<std::pair<int, float>>& then, int end, int at) {
+    return poseOf(doc, stepsOf(doc, r, body, end, at), JointValues(then.begin(), then.end()));
 }
 
 bool closeLoops(const Document& doc, const BuildResult& r, JointValues& values, std::vector<int>& open) {

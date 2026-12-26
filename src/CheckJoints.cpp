@@ -87,7 +87,7 @@ int join(Document& doc, const BuildResult& r, Grip a, Grip b, int motion, bool a
     f.closes = closes;
     f.edges.resize(2);
     if (!pick(r, a.body, a.way, a.hole, a.at, f.edges[0], f.snaps[0]) || !pick(r, b.body, b.way, b.hole, b.at, f.edges[1], f.snaps[1])) { report(false, "joint-pick", "no such place"); return -1; }
-    if (closes && asBuilt) rememberRing(doc, r, f);
+    if (asBuilt) f.ringAt = valuesUnder(doc, r, closes ? std::vector<int>{a.body, b.body} : std::vector<int>{b.body});
     doc.features.push_back(f);
     return f.id;
 }
@@ -255,7 +255,7 @@ int checkJoints() {
         const int inner = join(d, r, {2, kDown, true, 0}, {1, kUp, true, 40}, 1, false);
         r = build(d);
         const Vector3 before[3] = {middle(r, 1), middle(r, 2), middle(r, 3)};
-        d.groups.push_back({d.nextId++, "Group1", {2, 3}, false});
+        d.groups.push_back({d.nextId++, "Group1", {2, 3}, false, inner, valuesUnder(d, r, {2, 3})});
         r = build(d);
         std::string why = errorsOf(r);
         for (int k = 0; k < 3; k++) if (!near(middle(r, k + 1), before[k])) why += " body " + std::to_string(k + 1) + " moved when the group was made";
@@ -263,6 +263,10 @@ int checkJoints() {
         const Vector3 turned = Vector3Transform(middle(r, 3), bodyMotion(d, r, 3, {{inner, 90.0f}}));
         const Vector3 arm = Vector3Subtract(middle(r, 3), {40, 0, 0});
         if (!near(turned, {40 + arm.z, arm.y, -arm.x})) why += " the group doesn't turn as one: " + say(turned);
+        setRest(*d.find(inner), 0, 90);  // the same turn in the model
+        r = build(d);
+        if (!near(middle(r, 3), turned)) why += " turned in the model it is at " + say(middle(r, 3)) + ", not " + say(turned);
+        setRest(*d.find(inner), 0, 0);
         d.groups[0].bodies = {1, 2, 3};
         r = build(d);
         for (int k = 0; k < 3; k++) if (!near(middle(r, k + 1), before[k])) why += " body " + std::to_string(k + 1) + " moved in the bigger group";

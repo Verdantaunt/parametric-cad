@@ -393,7 +393,8 @@ struct Feature {
     // This joint closes a loop: both parts are held by other joints already. It moves nothing itself, but those joints are
     // set so that its two faces meet, in the model and while something moves (solveLoops in Motion.h).
     bool    closes = false;
-    // Closing a loop as built: the values (dofKey) the joints of the loop had when it was made. With those, it is closed.
+    // As built: the values (dofKey) of the joints under it when it was made. When those move, the part moves along; and a loop
+    // that is closed as built is closed with them.
     std::vector<std::pair<int, float>> ringAt;
     // As built, and the part follows its turn and slide from there. (False in files from before v1.29: there it stays where it
     // was modelled, whatever they say.) builtAt: what the turn or slide was where it was modelled.
@@ -686,6 +687,10 @@ struct Component {
     std::vector<int> bodies;
     bool             fixed = false;     // locked in place: it can't be dragged, and in a joint the other part moves
     bool             inserted = false;  // from a file: goes away with its Import feature
+    // From where in the timeline it holds: after the step `after` (0 = all of it), when the joints had the values in `then`.
+    // What was put in place before that stays where it was put.
+    int                                after = 0;
+    std::vector<std::pair<int, float>> then;
 };
 
 // Parts that keep their places to each other, without joints between them. What moves one moves them all. Joints between
@@ -695,6 +700,10 @@ struct RigidGroup {
     std::string      name;
     std::vector<int> bodies;
     bool             off = false;  // switched off: kept, but it holds nothing
+    // From where in the timeline it holds: after the step `after` (0 = all of it), when the joints had the values in `then`.
+    // What was put in place before that stays where it was put.
+    int                                after = 0;
+    std::vector<std::pair<int, float>> then;
 };
 
 struct Document {
@@ -736,10 +745,12 @@ struct Document {
     const Component* componentOf(int body) const;       // nullptr when it is a loose body
     Component*       component(int id);
     const Component* component(int id) const { return const_cast<Document*>(this)->component(id); }
-    std::vector<int> mates(int body) const;             // the bodies of its component, or just the body
-    std::vector<int> together(int body) const;          // everything that always moves with it: its component and rigid groups
+    // at: as it is while step number `at` of the timeline is built (default: at the end)
+    int              heldFrom(int after) const;         // the first step at which a component or group with this `after` holds
+    std::vector<int> mates(int body, int at = 1 << 30) const;     // the bodies of its component, or just the body
+    std::vector<int> together(int body, int at = 1 << 30) const;  // everything that always moves with it: its component and rigid groups
     bool             sameComponent(int a, int b) const; // one body, or two of the same component
-    bool             sameUnit(int a, int b) const;      // ... or held together by a rigid group
+    bool             sameUnit(int a, int b, int at = 1 << 30) const;  // ... or held together by a rigid group
     RigidGroup*      group(int id);
     int              maxBody(int exceptId = -1) const;  // the highest body number any feature uses
 

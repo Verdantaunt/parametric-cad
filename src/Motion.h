@@ -54,8 +54,8 @@ struct LoopModel {
     bool follows(int key) const { return std::find(followers.begin(), followers.end(), key) != followers.end(); }
 };
 LoopModel prepareLoops(const Document& doc, const BuildResult& r);
-// Fills in Feature::ringAt of a joint that closes a loop as built.
-void rememberRing(const Document& doc, const BuildResult& r, Feature& joint);
+// The values of all the joints that these bodies stand on: for Feature::ringAt, and `then` of a component or group.
+std::vector<std::pair<int, float>> valuesUnder(const Document& doc, const BuildResult& r, const std::vector<int>& bodies);
 // Changes the values that aren't in `hold` until every loop is closed, starting from where they are. Returns how far apart
 // the worst one still is, in mm: under kLoopClosed it worked.
 constexpr float kLoopClosed = 0.01f;
@@ -68,6 +68,10 @@ void pullTo(const Document& doc, const BuildResult& r, const LoopModel& model, J
             int body, Vector3 at, Vector3 eye, Vector3 dir, const std::map<int, std::pair<float, float>>& limits);
 // The values that decide where a body is, its own joint's first, and then what the rest of its loops hangs on.
 std::vector<int> keysOf(const Document& doc, const BuildResult& r, int body);
+
+// Where the joints under `body` put it with the values in `then`, seen from where they put it now with all hinges shut.
+// Only the joints before step `end` count, with components and groups as they are at step `at`.
+Matrix poseThen(const Document& doc, const BuildResult& r, int body, const std::vector<std::pair<int, float>>& then, int end, int at);
 
 // Gravity: each moving joint (not driven by a link) swings or slides like a real part of even
 // density, with a little friction, stopping (and bouncing a bit) at its limits.

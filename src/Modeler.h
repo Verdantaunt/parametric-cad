@@ -169,7 +169,8 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
 Matrix jointMotion(const Feature& joint, float value, float second = 0, float third = 0);
 Feature placedJoint(const Feature& joint, const BuildResult& r);
 // The joint that places `body` last (nullptr if none, or if that joint has an error).
-const Feature* placingJoint(const Document& doc, const BuildResult& r, int body);
+// Of those before step `end`, with components and groups as they are at step `at`.
+const Feature* placingJoint(const Document& doc, const BuildResult& r, int body, int end = 1 << 30, int at = 1 << 30);
 // Bodies that ride along when `body` moves: those jointed onto it, and onto them, and so on.
 std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int body);
 // How far a moving joint can go from where it rests before its body (with the bodies it carries)
