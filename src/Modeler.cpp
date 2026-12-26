@@ -4887,15 +4887,28 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                             if (now.distance <= 0) error = "The round face it was on is gone. Edit this and turn off Full length, or delete it";
                         }
                 if (!error.empty()) { r.errors[i] = error; continue; }
+                const bool groove = f.threadOnFace && !f.threadInside;
                 const std::vector<BodySolid> both = cache.tools(SolidKey("thread").add(stepKey(i)).add(stepKey(si)).add(now.distance), 2, {}, [&]() -> std::vector<Manifold> {
-                    Manifold clear, m = makeThread(now, doc.features[si], clear, error);
+                    // On a rod that was clicked only the groove is cut, so that a tube stays open and a flat side stays flat. The
+                    // tops of the thread are a hair outside it: they are the rod's own surface, with no slivers where the two
+                    // are divided differently.
+                    Feature round = doc.features[si];
+                    if (groove) for (Shape& c : round.shapes) if (c.id == f.shapeId) c.diameter = c.diameter * 1.0025f + 0.01f;
+                    Manifold clear, m = makeThread(now, round, clear, error);
                     if (!error.empty()) return {};
+                    if (groove) return {m, clear - m};
                     return {m, clear};
                 });
                 if (!both.empty()) solid = both[0];
                 if (error.empty() && !f.threadInside) {
                     const BodySolid& clear = both[1];
                     if (blank(partId)) { r.errors[i] = noBody(i, partId, "Make the rod first (extrude the circle), then thread it"); continue; }
+                    if (groove) {
+                        part = cache.make(SolidKey("grooved").add(part).add(clear).add(f.id), part.m - clear.m, {&part, &clear});
+                        track.add(std::max(1, f.body), f.id, clear);
+                        solids[f.id] = {clear, true};
+                        continue;
+                    }
                     part = cache.make(SolidKey("threaded").add(part).add(clear).add(solid).add(f.id), part.m - clear.m + solid.m, {&part, &clear, &solid});
                     track.add(std::max(1, f.body), f.id, clear);
                     track.add(std::max(1, f.body), f.id, solid);

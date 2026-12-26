@@ -557,10 +557,16 @@ void threadsOnFaces() {
     // its end is a face of its own, that can be clicked and sketched on
     const BuildResult r = buildModelBefore(doc, -1);
     std::set<int> ends;
-    for (size_t k = 0; k < r.tris.size() && k < r.triFace.size(); k++) if (r.tris[k].normal.y < -0.9999f) ends.insert(r.triFace[k]);
+    auto sliver = [&](size_t k) { return Vector3Length(Vector3CrossProduct(Vector3Subtract(r.tris[k].b, r.tris[k].a), Vector3Subtract(r.tris[k].c, r.tris[k].a))) < 1e-3f; };  // (its direction says nothing)
+    for (size_t k = 0; k < r.tris.size() && k < r.triFace.size(); k++) if (r.tris[k].normal.y < -0.9999f && !sliver(k)) ends.insert(r.triFace[k]);
     bool alone = ends.size() == 1;
-    for (size_t k = 0; k < r.tris.size() && alone; k++) alone = !ends.count(r.triFace[k]) || Vector3Length(Vector3CrossProduct(Vector3Subtract(r.tris[k].b, r.tris[k].a), Vector3Subtract(r.tris[k].c, r.tris[k].a))) < 1e-3f || r.tris[k].normal.y < -0.9999f;
+    for (size_t k = 0; k < r.tris.size() && alone; k++) alone = !ends.count(r.triFace[k]) || sliver(k) || r.tris[k].normal.y < -0.9999f;
     if (!alone) wrong += " the end of the screw is not a face of its own";
+    // on a tube: it stays open
+    Document tube = doc;
+    tube.features[1].shell = true; tube.features[1].wall = 2; tube.features[1].shellOpenStart = tube.features[1].shellOpenEnd = true;
+    const double open = volume(build(tube)), solidRod = volume(r);
+    if (std::fabs(solidRod - open - PI * 4 * 63) > 3) wrong += " a tube gets " + std::to_string(open) + " mm3, the rod " + std::to_string(solidRod);
     // no rod: it says so
     Document gone = doc;
     gone.features[0].shapes[0].diameter = 8;
