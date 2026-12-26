@@ -22,8 +22,9 @@
 
 ![Picking edges for a fillet](images/fillet.png)
 
-- **An extrude is selected:** `F` rounds the ends of that extrude.
-- **Nothing is selected:** `F` lets you click any edge. Press `Esc` first if you want this.
+Press `F` and click edges, or click a flat face to take every edge round it. It works the other way round too: click the edges or the face first, and then press `F`. Click an edge once more to take it out.
+
+To round only the ends of one extrude, double-click it in the timeline and use **End edges** and **Start edges** under *More*.
 
 Drag the arrow or type the radius. If a fillet won't work, try a smaller radius. It can't be bigger than the material beside the edge has room for. The panel says about how much that is when you go over.
 
@@ -31,7 +32,7 @@ Put fillets late in the timeline. They are the steps that break most easily when
 
 ## Working on faces
 
-Press pull, Delete face, Draft and Thicken work the same way: click faces, click one again to take it out, and type the number. A hole, a post or a rounding counts as one face. All the faces have to be on one body.
+Press pull, Delete face, Draft and Thicken work the same way. Pick the faces first and then the tool, or the tool first. Click faces, click one again to take it out, and type the number. A hole, a post or a rounding counts as one face. All the faces have to be on one body.
 
 With **Tangent chain** on, one click takes all the faces that flow into each other, like the walls and the round corners of a box. Fillet and Chamfer have it too, for edges.
 

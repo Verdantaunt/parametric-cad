@@ -7,10 +7,10 @@ Will the part hold? You say what is held and what pushes, and the program works 
 ## How
 
 1. **SIMULATE > Stress**.
-2. **+ Held**, then click the faces that are screwed or glued down. They turn blue.
-3. **+ Force**, then click the face something pushes on, and type how many newtons. 10 N is about the weight of 1 kg.
+2. Click the first face that is screwed or glued down. It turns blue. For more faces in the same hold, such as the other screw holes, press the button that says **1 face**, click them, and press **Done**.
+3. Click the face something pushes on. It gets a force. Type how many newtons. 10 N is about the weight of 1 kg.
 4. Choose the material, and which way the layers go.
-5. Read the answer.
+5. Read the answer. **+ Held** and **+ Force** add more.
 
 The list at the top of the panel chooses **what** is worked out. It starts at **Stress**, which this page is mostly about. The others are under [More than stress](#more-than-stress).
 

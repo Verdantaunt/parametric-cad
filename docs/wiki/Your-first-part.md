@@ -9,15 +9,16 @@ Everything is in millimetres. If you get lost, `Ctrl+Z` takes back one step and 
 ## 1. Draw the plate
 
 1. Press `K` for a new sketch. Click the blue **Top** plane, or **Top (ground)** in the panel. You now look straight down at the ground.
-2. Press `R` for rectangle. Click a corner a bit down and to the left of the middle, so that the middle ends up inside. Type `90`, press `Tab`, type `60`, press `Enter`.
-3. Press `C` for circle. Click near the left side of the plate, type `6`, press `Enter`.
-4. Click near the right side, type `6`, press `Enter`.
-5. Press `Enter` twice: once to put the circle tool away, once to finish the sketch.
+2. Press `S`, type `centre rect` and press `Enter`. `S` finds any tool by name.
+3. Click where the red and the green line cross. Type `90`, press `Tab`, type `60`, press `Enter`. The plate has its middle exactly in the middle of the world, which helps in step 3.
+4. Press `C` for circle. Click on the red line near the left side, at X -35 (the numbers are at the bottom right). Type `6`, press `Enter`.
+5. Do the same at X 35.
+6. Press `Enter` twice: once to put the circle tool away, once to finish the sketch. The view turns back by itself.
 
 ## 2. Make it solid
 
 1. Press `E` for extrude.
-2. Click inside the rectangle, outside the circles. The area that turns orange is what you get.
+2. Click inside the rectangle, outside the circles. The area that lights up is what you get.
 
    ![The plate lights up when you point at it](images/first-extrude.png)
 
@@ -39,12 +40,11 @@ The circles became holes on their own. A shape drawn inside another one always d
 
 ## 4. Round the edges
 
-1. Press `Esc` so that nothing is selected. (With the collar selected, `F` rounds the ends of the collar instead. Try that too.)
-2. Press `F` and click the flat top of the plate. All the edges round that face are picked at once.
+1. Press `F` and click the flat top of the plate. All the edges round that face are picked at once.
 
    ![Every edge round the face is picked](images/first-fillet.png)
 
-3. The radius is 2 mm, which is fine. Press `Enter`.
+2. The radius is 2 mm, which is fine. Press `Enter`.
 
 ## 5. Change your mind
 
@@ -60,11 +60,13 @@ The plate is thicker, the collar moved up with it and the rounded edges are stil
 
 ## 6. Save and print
 
-- `Ctrl+S` asks for a name the first time. After that it just saves.
+- `Ctrl+S` asks for a name and a project the first time. After that it just saves.
 - `Ctrl+E` opens the export window. Click **Export 1 body...** and you have an STL file for your slicer.
 
 ## What next
 
 - [A box that changes size](Tutorial-box-that-changes-size.md)
 - [A lid that swings](Tutorial-lid-that-swings.md)
+- [A shelf bracket](Tutorial-shelf-bracket.md)
+- [A box with a screwed-on lid](Tutorial-box-with-screwed-lid.md)
 - Open one of the [examples](Examples.md) and double-click the steps in its timeline to see how it was made.

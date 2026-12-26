@@ -6,14 +6,14 @@ A CAD program for Windows, made for designing parts you can 3D print. You draw a
 
 **[Download the newest version](https://github.com/Verdantaunt/parametric-cad/releases/latest)**. It is one file, `ParametricCAD.exe`, and there is nothing to install.
 
-> This wiki describes v1.24. If your program is older, a few things are missing or look different. The version number is at the top right of the window.
+> This wiki describes v1.28. If your program is older, a few things are missing or look different. The version number is at the top right of the window.
 
 ## Start here
 
 | Page | What you get |
 | --- | --- |
 | [Installing and updating](Installing-and-updating.md) | Getting the program to run, and keeping it new |
-| [Your first part](Your-first-part.md) | A bracket from start to finish, about ten minutes |
+| [Your first part](Your-first-part.md) | A plate with holes and a collar, from start to finish, in about ten minutes |
 | [The window](The-window.md) | What all the buttons and panels are |
 | [Keyboard shortcuts](Keyboard-shortcuts.md) | Every key, on one page |
 
@@ -36,6 +36,10 @@ A CAD program for Windows, made for designing parts you can 3D print. You draw a
 
 - [A box that changes size](Tutorial-box-that-changes-size.md): parameters and variants
 - [A lid that swings](Tutorial-lid-that-swings.md): two bodies, a hinge and the motion study
+- [A shelf bracket](Tutorial-shelf-bracket.md): a rib, screw holes, and how much it holds
+- [A box with a screwed-on lid](Tutorial-box-with-screwed-lid.md): a case for electronics
+- [A knob](Tutorial-knob.md): grip all the way round and a D-shaped hole
+- [A workshop drawing](Tutorial-workshop-drawing.md): views, sizes, a section and a PDF
 
 ## If something is wrong
 

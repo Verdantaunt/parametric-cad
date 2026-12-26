@@ -32,7 +32,7 @@ If a cut seems to do nothing, press **Flip direction**.
 | Setting | Does |
 | --- | --- |
 | Extent | How far: a distance, to a face you click, or through the whole part |
-| Direction | One side, two sides with a distance each, or the same both ways |
+| Direction | One side, two sides with a distance each, or **Symmetric**: the same both ways. The distance is for each way, so 20 makes it 40 thick. |
 | Start offset | Starts this far from the sketch |
 | Taper | Leans the sides, in degrees |
 | Twist | Turns the shape on its way up |
