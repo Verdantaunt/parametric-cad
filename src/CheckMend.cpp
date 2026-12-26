@@ -3,6 +3,8 @@
 #include "Check.h"
 #include "CheckMaker.h"
 
+bool drillsForward(const BuildResult& part, const SketchPlane& p, const Shape& circle);  // AppTools.cpp
+
 namespace {
 
 void checkOneOfARing() {
@@ -115,10 +117,42 @@ void checkRoundingsFollow() {
     }
 }
 
+// A hole at a circle goes into the part, wherever its sketch is and whichever way that faces.
+void checkDrillsIntoThePart() {
+    Maker m;  // a floor of 5 with a thicker roof over it, on a wall
+    m.box(60, 40, 5);
+    m.extrude(m.sketch(0, {{-28, 0, 4, 40}}), 50);
+    m.extrude(m.sketch(30, {{0, 0, 60, 40}}), 20);
+    const BuildResult r = m.build();
+    Shape c;
+    c.type = ShapeType::Circle; c.diameter = 6;
+    struct Try { const char* name; float high; bool up; };
+    for (const Try t : {Try{"on-the-floor", 5, false}, Try{"under-the-roof", 30, true}, Try{"on-the-roof", 50, false}, Try{"below-it-all", 0, true}, Try{"nearer-the-floor", 8, false},
+                        Try{"nearer-the-roof", 26, true}, Try{"high-above", 90, false}, Try{"in-the-roof", 45, false}})
+        for (const bool turned : {false, true}) {
+            SketchPlane p = topPlane();
+            p.origin.y = t.high;
+            if (turned) { p.n = Vector3Negate(p.n); p.v = Vector3Negate(p.v); }
+            report(drillsForward(r, p, c) == (t.up != turned), std::string("drill-") + t.name + (turned ? "-turned" : ""), t.up ? "should go up" : "should go down");
+        }
+}
+
+void checkThreadsStay() {
+    Maker m;  // the wall of a threaded hole is not pushed about
+    m.box(30, 30, 20);
+    Feature h;
+    h.sketchId = m.sketch(20, {{0, 0, 8, 0}}); h.shapeId = 1; h.cut = true; h.distance = 12; h.holeKind = kHoleThread; h.pitch = 1.25f;
+    m.add(h, FeatureType::Hole);
+    const int pull = m.onFaces(FeatureType::PressPull, {m.face({-4, 14, 0}, Vector3Normalize({1, 0.6f, 0}))}, 0.4f);
+    refuses("thread-not-pulled", m, pull, "That is a thread");
+}
+
 }  // namespace
 
 int checkMend() {
     s_failures = 0;
+    checkDrillsIntoThePart();
+    checkThreadsStay();
     checkRoundingsFollow();
     checkOneOfARing();
     checkEdgeComesBack();

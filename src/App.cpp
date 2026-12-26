@@ -2039,11 +2039,7 @@ void App::createFeature(int sketchId, int shapeId) {
     float holeD = circle ? circle->diameter : 0.0f;
     bool holeFlip = false;
     if (circle && !m_build.empty) {
-        // Drill toward the part (sketches on a face point out of it, origin planes can face either way).
-        const Feature* sk = m_doc.find(sketchId);
-        bool onFace = sk->attachFeature >= 0 || sk->planeName == "Face";  // face normals point out of the part
-        Vector3 c = Vector3Scale(Vector3Add(m_build.boundsMin, m_build.boundsMax), 0.5f);
-        holeFlip = !onFace && Vector3DotProduct(Vector3Subtract(c, sk->plane.origin), sk->plane.n) > 0.01f;
+        holeFlip = drillsForward(m_build, m_doc.find(sketchId)->plane, *circle);
     }
     beginChange();
     Feature f;

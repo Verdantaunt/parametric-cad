@@ -131,6 +131,8 @@ struct SketchPart {
 
 std::string fmt(float v);  // a number as it is shown: at most two decimals (AppDraw.cpp)
 
+bool drillsForward(const BuildResult& part, const SketchPlane& p, const Shape& circle);  // AppTools.cpp
+
 class App {
 public:
     App(int argc, char** argv);
@@ -1137,6 +1139,9 @@ private:
     int      m_areasBuilt = -1, m_areasSketch = -1;
     std::vector<int> pickedAreas() const;     // empty when something else was selected since
     void     areaClick(int sketch, int shape, bool add);
+    bool     sketchWaits(const Feature& sketch);  // hidden, but drawn while a tool asks for a shape
+    std::set<int> m_waiting;                     // those that nothing is made from yet, or else the last one
+    int      m_waitingBuilt = -1, m_waitingFor = -1;
     bool     offersHidden() const;            // Extrude and Revolve: hidden sketches can be picked, because no other is there
     // The tools used last, newest first: Repeat in the right-click menu, and the top of the S list
     std::vector<int> m_lastTools;
