@@ -2543,6 +2543,7 @@ void App::drawToolbar() {
         g = groupStart();
         pick(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick an edge, two points, a circle or a round corner,\nthen where the number goes. Two edges that are not\nparallel give the angle between them.", kDwgDim);
         pick(708, Icon::DimOrdinate, "Ordinate", "Ordinate dimension  (O)\nClick the zero point first. Then every point you click\ngets its distance from it, sideways or upwards.", kDwgOrdinate);
+        pick(10200, Icon::HoleNote, "Hole note", "Hole note  (N)\nAll about a hole in one note: size or thread, how deep,\ncounterbore or countersink, and how many are alike.\nClick the hole, then where the note goes.", kDwgHoleNote);
         pickList(709, Icon::DimLinear, "Linear", kDwgLinear);
         pickList(710, Icon::DimAligned, "Aligned", kDwgAligned);
         pickList(711, Icon::DimAngle, "Angular", kDwgAngle);
@@ -2557,7 +2558,7 @@ void App::drawToolbar() {
         }
         if (listTool(729, Icon::DimGap, "Dimension break", m_dwgTool == kDwgGap, part)) setDwgTool(kDwgGap);
         if (listTool(112, Icon::AutoDims, "Automatic dimensions", sh.autoDims)) { beginChange(); sh.autoDims = !sh.autoDims; m_dirty = true; }
-        groupEnd(g, "DIMENSIONS", {{111}, {708, 709, 710, 711, 712, 713}, {714, 715}, {716, 729, 112}});
+        groupEnd(g, "DIMENSIONS", {{111, 10200}, {708, 709, 710, 711, 712, 713}, {714, 715}, {716, 729, 112}});
         g = groupStart();
         pick(717, Icon::Text, "Text", "Text\nClick where it goes, then type.", kDwgText);
         pick(255, Icon::Leader, "Leader", "Leader  (T)\nText with an arrow: click what it is about, then\nwhere the text goes.", kDwgNote);
@@ -2566,13 +2567,14 @@ void App::drawToolbar() {
         pick(718, Icon::SurfaceTexture, "Surface texture", "Surface texture\nHow smooth a face must be. Click its edge, then where the\nsign goes; close to the edge it stands right on it.", kDwgSurface);
         pick(719, Icon::FeatureFrame, "Feature control frame", "Feature control frame\nHow flat, upright, round or well placed something must be.\nClick it, then where the frame goes.", kDwgFrame);
         pick(720, Icon::DatumSign, "Datum", "Datum identifier\nNames an edge or a face A, B, C, for the feature\ncontrol frames to measure from.", kDwgDatum);
+        pickList(10201, Icon::Weld, "Weld", kDwgWeld);
         groupEnd(g, "SYMBOLS");
         g = groupStart();
         if (tool(734, Icon::Picture, "Picture", "Picture\nA logo or a photo on the sheet (PNG, JPG or BMP).\nYou can also drop the file on it.", m_dwgTool == kDwgPicture)) dwgAddPicture();
         groupEnd(g, "INSERT");
         g = groupStart();
         if (tool(252, Icon::PartsList, "Parts list", "Parts list  (P)\nA table of the bodies over the title block, with a\nnumbered balloon on each. Equal bodies share a line\nand are counted. On / off.", sh.partsList, part)) { beginChange(); sh.partsList = !sh.partsList; if (sh.partsList) sh.autoBalloons = true; }
-        if (tool(721, Icon::HoleTable, "Hole table", "Hole table  (H)\nEvery hole in a view with its place and size. Uses the\npicked view, or the one with the most holes. On / off.", sh.holeView >= 0, part)) dwgHoleTable();
+        if (tool(721, Icon::HoleTable, "Hole table", "Hole table  (H)\nEvery hole in a view: where it is, how big, how deep. Uses the\npicked view, or the one with the most holes. On / off.", sh.holeView >= 0, part)) dwgHoleTable();
         pick(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", kDwgBalloon);
         if (listTool(722, Icon::Revisions, "Revision history", !sh.revisions.empty())) dwgAddRevision();
         if (listTool(253, Icon::AutoBalloons, "Balloons on every part", sh.autoBalloons, part)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }

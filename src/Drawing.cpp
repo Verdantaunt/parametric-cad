@@ -13,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -1735,7 +1736,7 @@ std::vector<PartItem> partItems(const Document& doc, const std::vector<BodyShape
 // ---------------------------------------------------------------------------
 static const float kPartsCol[4] = {12, 12, 52, 34};  // item, quantity, name, material
 static const float kPartsW = 110;
-static const float kHoleCol[4] = {16, 18, 18, 18}, kHoleW = 70;    // name, X, Y, diameter
+static float titleHeight(const DrawingSheet& s) { return s.titleStyle ? 46.0f + 10 * (((int)s.fields.size() + 3) / 4) : 32.0f; }
 static const float kRevCol[4] = {12, 60, 24, 24}, kRevW = 120;     // number, what changed, date, by
 
 Rectangle Layout::partsRow(int i) const {
@@ -1860,7 +1861,8 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
     if (!sheet.breaks.empty()) for (int i = 0; i < (int)g.size(); i++) l.cuts[i] = cutouts(sheet, g, i);
     l.paper = paperSize(sheet.paper, sheet.portrait);
     l.frame = {20, 10, l.paper.x - 30, l.paper.y - 20};
-    l.titleBlock = {l.frame.x + l.frame.width - 180, l.frame.y + l.frame.height - 32, 180, 32};
+    const float titleH = titleHeight(sheet);
+    l.titleBlock = {l.frame.x + l.frame.width - 180, l.frame.y + l.frame.height - titleH, 180, titleH};
     if (sheet.partsList && items > 0) {
         l.partsCount = items;
         l.partsRows = std::min(items, (int)((l.titleBlock.y - l.frame.y) / l.partsRowH) - 1);
@@ -1967,6 +1969,8 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
 }
 
 // How big a text is on paper, without a painter: for finding room
+static const char* const kTimes = "\xC3\x97";  // ×
+static float signWidth(const std::string& s, float h, const Measure& width);
 static const Measure kPaper = [](const std::string& t, float h) { return helveticaWidth(t, h); };
 
 // Automatic hole notes that were not dragged anywhere: the nearest place where they cover nothing.
@@ -2099,7 +2103,18 @@ Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const
     for (size_t i = 0; i < s.dims.size(); i++) {
         DrawingDim& d = s.dims[i];
         const bool note = d.hole < 0 ? (int)i < s.autoCount && sheet.holeNotes : d.hole == 1;
-        if (note && d.kind == 3 && d.view >= 0 && d.view < (int)m.views.size()) describeHole(d, m.views[d.view], s.l.units);
+        if (!note || d.kind != 3 || d.view < 0 || d.view >= (int)m.views.size() || !describeHole(d, m.views[d.view], s.l.units) || (int)i < s.autoCount) continue;
+        if (d.prefix.empty())
+            if (const int n = sameHoles(m.views[d.view], boreAt(m.views[d.view], d.a, d.b.x)); n > 1) d.prefix = std::to_string(n) + kTimes + " ";
+        // placed by hand: the automatic one about the same holes is not needed any more
+        for (int k = s.autoCount - 1; k >= 0; k--) {
+            const DrawingDim& a = s.dims[k];
+            if (a.kind != 3 || a.view != d.view || a.holeDia <= 0 || std::fabs(a.holeDia - d.holeDia) > 0.01f || a.holeSize != d.holeSize || a.holeMore != d.holeMore) continue;
+            s.dims.erase(s.dims.begin() + k);
+            s.autoCount--;
+            i--;
+            break;
+        }
     }
     // Dimensions placed by hand that have nothing to measure any more
     s.loose.assign(s.dims.size(), 0);
@@ -2122,10 +2137,27 @@ Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const
     }
     const Rectangle fr = s.l.frame;
     if (s.l.has(sheet.holeView)) {
-        s.holes = holeRows(m.views[sheet.holeView]);
+        const Units& u = s.l.units;
+        s.holes = holeRows(m.views[sheet.holeView], sheet.holeNotes, u);
+        std::vector<std::vector<std::string>>& cells = s.holeCells;
+        const char* const size = sheet.holeNotes ? "Size" : "\xC3\x98";
+        auto what = [&](const HoleRow& h) { return sheet.holeNotes ? h.what : lengthText(h.d, u, false); };
+        if (sheet.holeGroup) {
+            cells = {{"Hole", "Qty", size}};
+            for (HoleRow& h : s.holes) {
+                h.tag.erase(h.tag.find_first_of("0123456789"));
+                if (cells.size() > 1 && cells.back()[0] == h.tag) cells.back()[1] = std::to_string(std::stoi(cells.back()[1]) + 1);
+                else cells.push_back({h.tag, "1", what(h)});
+            }
+        } else {
+            cells = {{"Hole", "X", "Y", size}};
+            for (const HoleRow& h : s.holes) cells.push_back({h.tag, lengthText(h.x, u, false), lengthText(h.y, u, false), what(h)});
+        }
+        s.holeCols = sheet.holeGroup ? std::vector<float>{16, 12, 18} : std::vector<float>{16, 18, 18, 18};
+        for (const auto& row : cells) s.holeCols.back() = std::clamp(signWidth(row.back(), 3, kPaper) + 3.5f, s.holeCols.back(), 120.0f);
         Table& t = s.holeTable;
-        t.rows = std::min((int)s.holes.size(), (int)(fr.height / t.rowH) - 1);
-        t.box = {fr.x + sheet.holeMove.x, fr.y + sheet.holeMove.y, kHoleW, (t.rows + 1) * t.rowH};
+        t.rows = std::min((int)cells.size() - 1, (int)(fr.height / t.rowH) - 1);
+        t.box = {fr.x + sheet.holeMove.x, fr.y + sheet.holeMove.y, std::accumulate(s.holeCols.begin(), s.holeCols.end(), 0.0f), (t.rows + 1) * t.rowH};
     }
     if (!sheet.revisions.empty()) {
         Table& t = s.revTable;
@@ -2150,7 +2182,29 @@ std::unique_ptr<SheetWork> workOut(const Document& doc, int index, const BuildRe
     return w;
 }
 
-std::vector<HoleRow> holeRows(const ViewGeom& g) {
+std::string weightText(const DrawingSheet& sheet, const std::vector<PartItem>& items, const std::vector<BodyShape>& bodies) {
+    static const std::pair<const char*, float> known[] = {  // g/cm3; the first word that is found counts
+        {"nylon-cf", 1.06f}, {"pla-cf", 1.22f}, {"petg", 1.27f}, {"pla", 1.24f}, {"abs", 1.04f}, {"asa", 1.07f}, {"nylon", 1.12f}, {"pa6", 1.14f}, {"pa12", 1.01f},
+        {"pom", 1.41f}, {"delrin", 1.41f}, {"polycarb", 1.2f}, {"acryl", 1.18f}, {"pmma", 1.18f}, {"hdpe", 0.95f}, {"ptfe", 2.2f}, {"resin", 1.18f},
+        {"alumin", 2.7f}, {"6061", 2.7f}, {"6082", 2.7f}, {"7075", 2.81f}, {"stainless", 7.9f}, {"304", 7.9f}, {"316", 7.98f}, {"steel", 7.85f}, {"s235", 7.85f}, {"s355", 7.85f},
+        {"cast iron", 7.2f}, {"brass", 8.5f}, {"bronze", 8.8f}, {"copper", 8.96f}, {"titan", 4.43f}, {"gold", 19.3f}, {"oak", 0.7f}, {"pine", 0.5f}, {"plywood", 0.65f}, {"mdf", 0.75f}, {"glass", 2.5f}};
+    double grams = 0;
+    for (const PartItem& it : items) {
+        std::string m = it.material.empty() || !sheet.partMaterials.count(it.bodies[0]) ? (sheet.material.empty() ? it.material : sheet.material) : it.material;
+        for (char& c : m) c = (char)std::tolower((unsigned char)c);
+        float density = 0;
+        for (const auto& [word, d] : known) if (density <= 0 && m.find(word) != std::string::npos) density = d;
+        if (density <= 0) return "";
+        for (const BodyShape& b : bodies) if (std::find(it.bodies.begin(), it.bodies.end(), b.body) != it.bodies.end()) grams += b.volume / 1000 * density;
+    }
+    if (grams <= 0) return "";
+    char buf[32];
+    if (grams < 1000) std::snprintf(buf, sizeof buf, grams < 10 ? "%.1f g" : "%.0f g", grams);
+    else std::snprintf(buf, sizeof buf, grams < 100000 ? "%.2f kg" : "%.0f kg", grams / 1000);
+    return buf;
+}
+
+std::vector<HoleRow> holeRows(const ViewGeom& g, bool what, const Units& u) {
     std::vector<Circle> holes;
     for (const Circle& c : g.circles) {
         if (!c.hole) continue;
@@ -2160,18 +2214,35 @@ std::vector<HoleRow> holeRows(const ViewGeom& g) {
         if (!inside) holes.push_back(c);
     }
     // by size, then from left to right and upwards
-    std::sort(holes.begin(), holes.end(), [](const Circle& a, const Circle& b) {
+    struct Item { Circle c; std::string what; };
+    std::vector<Item> list;
+    for (const Circle& c : holes) {
+        DrawingDim d;
+        d.kind = 3;
+        d.a = c.c;
+        d.b = {c.r, 0};
+        std::string text = "\xC3\x98" + lengthText(c.r * 2, u, false);
+        if (what && describeHole(d, g, u)) {
+            text = d.holeSize.empty() ? "\xC3\x98" + lengthText(d.holeDia, u, false) + d.holeMore : d.holeSize + d.holeMore;
+            for (size_t k; (k = text.find('\n')) != std::string::npos;) text.replace(k, 1, "  ");
+        }
+        list.push_back({c, text});
+    }
+    std::sort(list.begin(), list.end(), [&](const Item& p, const Item& q) {
+        const Circle &a = p.c, &b = q.c;
         if (std::fabs(a.r - b.r) > 5e-3f) return a.r < b.r;
+        if (what && p.what != q.what) return p.what < q.what;
         if (std::fabs(a.c.x - b.c.x) > 5e-3f) return a.c.x < b.c.x;
         return a.c.y < b.c.y;
     });
     std::vector<HoleRow> out;
     int size = -1, n = 0;
-    for (size_t i = 0; i < holes.size(); i++) {
-        if (!i || std::fabs(holes[i].r - holes[i - 1].r) > 5e-3f) { size++; n = 0; }
+    for (size_t i = 0; i < list.size(); i++) {
+        const Circle& c = list[i].c;
+        if (!i || std::fabs(c.r - list[i - 1].c.r) > 5e-3f || (what && list[i].what != list[i - 1].what)) { size++; n = 0; }
         std::string letter(1, (char)('A' + size % 26));
         if (size >= 26) letter = std::string(1, (char)('A' + size / 26 - 1)) + letter;
-        out.push_back({letter + std::to_string(++n), holes[i].c, holes[i].c.x - g.lo.x, holes[i].c.y - g.lo.y, holes[i].r * 2});
+        out.push_back({letter + std::to_string(++n), c.c, c.c.x - g.lo.x, c.c.y - g.lo.y, c.r * 2, list[i].what});
     }
     return out;
 }
@@ -2294,7 +2365,6 @@ int boreAt(const ViewGeom& g, Vector2 c, float r) {
     return best;
 }
 
-static const char* const kTimes = "\xC3\x97";  // ×
 
 // "M8", "M8x1" when it isn't the usual pitch
 static std::string threadName(const ThreadInfo& t) {
@@ -2886,6 +2956,7 @@ void giveWay(DimShape& s, const std::vector<const DimShape*>& others) {
     s.lines.swap(kept);
 }
 
+const char* const kWeldNames[6] = {"Fillet", "V", "Bevel", "Square", "Plug", "Spot"};
 const char* const kGeoNames[14] = {"Straightness", "Flatness", "Circularity", "Cylindricity", "Profile of a line", "Profile of a surface", "Angularity",
                                    "Perpendicularity", "Parallelism", "Position", "Concentricity", "Symmetry", "Circular runout", "Total runout"};
 
@@ -2935,6 +3006,11 @@ DimShape symbolShape(const DrawingSymbol& y, const Layout& l, const Measure& let
         s.arrows.push_back({at, Vector2Add(back, n), Vector2Subtract(back, n)});
     };
     auto box = [&](Rectangle r) { s.curves.push_back({{r.x, r.y}, {r.x + r.width, r.y}, {r.x + r.width, r.y + r.height}, {r.x, r.y + r.height}, {r.x, r.y}}); };
+    auto ringAt = [&](Vector2 c, float r) {
+        std::vector<Vector2> ring;
+        for (int i = 0; i <= 32; i++) ring.push_back({c.x + r * std::cos(i * PI / 16), c.y + r * std::sin(i * PI / 16)});
+        s.curves.push_back(ring);
+    };
     if (y.kind == 0) {  // a tick standing on the surface, or at the end of a leader
         const Vector2 v = Vector2Length(y.pos) > 3 ? pos : at;
         const float up = 5, high = 10.5f, lean = 0.577f;
@@ -2952,6 +3028,45 @@ DimShape symbolShape(const DrawingSymbol& y, const Layout& l, const Measure& let
         float w = width(y.text, h);
         s.lines.push_back({right, {right.x + w + 2, right.y}});
         if (!y.text.empty()) s.texts.push_back({y.text, {right.x + 1, right.y + h + 0.6f}, h, 0, w, 0});
+        if (y.around) ringAt(right, 1.4f);
+        return s;
+    }
+    if (y.kind == 3) {  // a weld (ISO 2553, the way with a dashed line)
+        const bool ahead = at.x <= pos.x;  // the line runs away from what it points at
+        const float gap = 1.6f, under = y.side == 1 ? gap : 0;
+        const std::string one = y.text, two = y.side == 2 && !y.text2.empty() ? y.text2 : y.text;
+        const float w = std::max(width(one, h), y.side == 2 ? width(two, h) : 0.0f), all = 5 + w + 1.2f + 5 + 4;
+        const float x0 = ahead ? pos.x : pos.x - all, x1 = x0 + all, sx = x0 + 5 + w + 1.2f;
+        leader(pos);
+        s.lines.push_back({{x0, pos.y}, {x1, pos.y}});
+        if (y.side < 2) for (float x = x0; x < x1 - 0.1f; x += 2.4f) s.lines.push_back({{x, pos.y + gap}, {std::min(x + 1.5f, x1), pos.y + gap}});
+        auto sign = [&](float base, float up) {  // up = -1: standing on the line, 1: hanging under it
+            auto line = [&](float ax, float ay, float bx, float by) { s.lines.push_back({{sx + ax, base + ay * up}, {sx + bx, base + by * up}}); };
+            switch (y.type) {
+            case 0: line(0, 0, 0, 3.6f); line(0, 3.6f, 3.6f, 0); break;
+            case 1: line(0, 3.6f, 2.1f, 0); line(2.1f, 0, 4.2f, 3.6f); break;
+            case 2: line(0, 0, 0, 3.6f); line(0, 0, 3.2f, 3.6f); break;
+            case 3: line(0.8f, 0, 0.8f, 3.6f); line(2.4f, 0, 2.4f, 3.6f); break;
+            case 4: line(0, 0, 0, 2.4f); line(0, 2.4f, 4.4f, 2.4f); line(4.4f, 2.4f, 4.4f, 0); break;
+            default: ringAt({sx + 1.8f, base + 1.8f * up}, 1.8f); break;
+            }
+        };
+        if (y.side != 1) sign(pos.y, -1);
+        if (y.side) sign(pos.y + under, 1);
+        if (!one.empty()) s.texts.push_back({one, {x0 + 5, y.side == 1 ? pos.y + gap + h * 0.72f + 0.9f : pos.y - 0.9f}, h, 0, width(one, h), 0});
+        if (y.side == 2 && !two.empty()) s.texts.push_back({two, {x0 + 5, pos.y + h * 0.72f + 0.9f}, h, 0, width(two, h), 0});
+        if (y.around) ringAt(pos, 1.4f);
+        if (y.site) {
+            s.lines.push_back({pos, {pos.x, pos.y - 7}});
+            s.arrows.push_back({{pos.x, pos.y - 7}, {pos.x, pos.y - 4.4f}, {pos.x + (ahead ? 3.2f : -3.2f), pos.y - 5.7f}});
+        }
+        if (!y.datums.empty()) {  // a fork at the end, and what is written in it
+            const float end = ahead ? x1 : x0, way = ahead ? 1.0f : -1.0f;
+            s.lines.push_back({{end, pos.y}, {end + 2.4f * way, pos.y - 2.4f}});
+            s.lines.push_back({{end, pos.y}, {end + 2.4f * way, pos.y + 2.4f}});
+            const float tw = width(y.datums, h);
+            s.texts.push_back({y.datums, {end + 3 * way - (ahead ? 0 : tw), pos.y + 1.25f}, h, 0, tw, 0});
+        }
         return s;
     }
     if (y.kind == 2) {  // a filled triangle on the surface, and the letter in a square
@@ -2966,33 +3081,38 @@ DimShape symbolShape(const DrawingSymbol& y, const Layout& l, const Measure& let
     }
     // Feature control frame: sign, tolerance, datums
     const float H = 7;
-    float x = pos.x;
-    const float top = pos.y - H / 2;
-    auto cell = [&](float w) { box({x, top, w, H}); x += w; };
-    geoSign(s, std::clamp(y.type, 0, 13), {x + H / 2, pos.y});
-    cell(H);
-    std::string tol = (y.dia ? "\xC3\x98" : "") + y.text;
-    float w = width(tol, h);
-    s.texts.push_back({tol, {x + 1.5f, pos.y + 1.25f}, h, 0, w, 0});
-    if (y.material) {
-        Vector2 c = {x + w + 4.4f, pos.y};
-        std::vector<Vector2> ring;
-        for (int i = 0; i <= 32; i++) ring.push_back({c.x + 2.1f * std::cos(i * PI / 16), c.y + 2.1f * std::sin(i * PI / 16)});
-        s.curves.push_back(ring);
-        const char* sign = y.material == 1 ? "M" : "L";
-        s.texts.push_back({sign, {c.x, c.y + 1}, 2.8f, 0, width(sign, 2.8f), 1});
-    }
-    cell(w + 3 + (y.material ? 5.0f : 0));
-    std::istringstream in(y.datums);
-    for (std::string d; in >> d;) {
-        float dw = width(d, h);
-        s.texts.push_back({d, {x + std::max(H, dw + 3) / 2, pos.y + 1.25f}, h, 0, dw, 1});
-        cell(std::max(H, dw + 3));
-    }
-    bool left = at.x < (pos.x + x) / 2;
-    Vector2 end = {left ? pos.x : x, pos.y}, knee = {end.x + (left ? -4.0f : 4.0f), pos.y};
+    float right = pos.x;
+    auto row = [&](int type, bool dia, const std::string& text, int material, const std::string& datums, float mid) {
+        float x = pos.x;
+        auto cell = [&](float w) { box({x, mid - H / 2, w, H}); x += w; };
+        geoSign(s, std::clamp(type, 0, 13), {x + H / 2, mid});
+        cell(H);
+        const std::string tol = (dia ? "\xC3\x98" : "") + text;
+        const float w = width(tol, h);
+        s.texts.push_back({tol, {x + 1.5f, mid + 1.25f}, h, 0, w, 0});
+        if (material) {
+            Vector2 c = {x + w + 4.4f, mid};
+            ringAt(c, 2.1f);
+            const char* sign = material == 1 ? "M" : "L";
+            s.texts.push_back({sign, {c.x, c.y + 1}, 2.8f, 0, width(sign, 2.8f), 1});
+        }
+        cell(w + 3 + (material ? 5.0f : 0));
+        std::istringstream in(datums);
+        for (std::string d; in >> d;) {
+            float dw = width(d, h);
+            s.texts.push_back({d, {x + std::max(H, dw + 3) / 2, mid + 1.25f}, h, 0, dw, 1});
+            cell(std::max(H, dw + 3));
+        }
+        right = std::max(right, x);
+    };
+    row(y.type, y.dia, y.text, y.material, y.datums, pos.y);
+    const float first = right;
+    if (y.two) row(y.type2, y.dia2, y.text2, 0, y.datums2, pos.y + H);
+    bool left = at.x < (pos.x + first) / 2;
+    Vector2 end = {left ? pos.x : first, pos.y}, knee = {end.x + (left ? -4.0f : 4.0f), pos.y};
     leader(knee);
     s.lines.push_back({knee, end});
+    if (y.around) ringAt(knee, 1.4f);
     return s;
 }
 
@@ -3248,7 +3368,7 @@ static std::string fitText(Painter& p, std::string s, float h, float w) {
     return s + "...";
 }
 
-static void writeText(Painter& p, const std::string& s, Vector2 at, float h, float angle, int align, Color c) {
+void writeText(Painter& p, const std::string& s, Vector2 at, float h, float angle, int align, Color c) {
     if (s.empty()) return;
     if (s.find("\xE2") == std::string::npos) { p.text(s, at, h, angle, align, c); return; }
     const Measure width = [&](const std::string& t, float hh) { return p.textWidth(t, hh); };
@@ -3525,10 +3645,8 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
     }
 
     if (sc.holeTable.rows || !sc.holes.empty() || sheet.holeView >= 0) {
-        std::vector<std::vector<std::string>> rows = {{"Hole", "X", "Y", "\xC3\x98"}};
-        for (const HoleRow& h : sc.holes) rows.push_back({h.tag, lengthText(h.x, l.units, false), lengthText(h.y, l.units, false), lengthText(h.d, l.units, false)});
         Color c = ink(Pick::Holes, 0);
-        if (sc.holeTable.box.width > 0) table(sc.holeTable, kHoleCol, 4, rows, c);
+        if (sc.holeTable.box.width > 0) table(sc.holeTable, sc.holeCols.data(), (int)sc.holeCols.size(), sc.holeCells, c);
         p.layer(5);
         for (const HoleRow& h : sc.holes) {  // the name, just outside the hole
             if (l.gone(sheet.holeView, h.at)) continue;
@@ -3547,7 +3665,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         table(sc.revTable, kRevCol, 4, rows, ink(Pick::Revs, 0));
     }
 
-    // Title block (after ISO 7200): 180 x 32 mm in the bottom right corner
+    // Title block (after ISO 7200) in the bottom right corner: 180 x 32 mm, or the big one
     p.layer(4);
     Rectangle tb = l.titleBlock;
     auto box = [&](float x, float y, float w, float h) {
@@ -3561,7 +3679,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         box(x, y, w, h);
         p.layer(5);
         p.text(label, {x + 1.2f, y + 2.6f}, 1.8f, 0, 0, Color{90, 90, 90, 255});
-        if (!value.empty()) p.text(value, {x + 1.5f, y + h - 1.6f}, vh, 0, 0, titleInk);
+        if (!value.empty()) writeText(p, fitText(p, value, vh, w - 2.5f), {x + 1.5f, y + h - 1.6f}, vh, 0, 0, titleInk);
     };
     float x = tb.x, y = tb.y;
     std::string title = sheet.title.empty() ? sc.title : sheet.title;
@@ -3571,6 +3689,56 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
         char buf[16];
         std::strftime(buf, sizeof buf, "%Y-%m-%d", std::localtime(&now));
         date = buf;
+    }
+    const std::string units = std::string(l.units.inch() ? "inches" : "mm") + (l.units.unit == 2 ? " [inches]" : l.units.unit == 3 ? " [mm]" : "");
+    const std::string sheetOf = std::to_string(sc.sheetNo) + " / " + std::to_string(sc.sheetCount);
+    if (sheet.titleStyle) {
+        const float whole = tb.width;
+        // row 1: who made it, title, part number
+        cell(x, y, 50, 16, sheet.logo.data.empty() || !sheet.company.empty() ? "Company" : "", "", 3);
+        if (const auto shade = sheet.logo.data.empty() ? nullptr : pictureShade(sheet.logo)) {
+            const float top = y + (sheet.company.empty() ? 1.2f : 3.4f), room = y + (sheet.company.empty() ? 14.8f : 11) - top, high = std::min(room, 47 * sheet.logo.ratio), w = high / sheet.logo.ratio;
+            p.image(*shade, {x + 25 - w / 2, top + (room - high) / 2, w, high});
+            p.layer(5);
+            if (!sheet.company.empty()) writeText(p, fitText(p, sheet.company, 3, 47), {x + 25, y + 14.6f}, 3, 0, 1, titleInk);
+        } else if (!sheet.company.empty()) writeText(p, fitText(p, sheet.company, 4, 47), {x + 1.5f, y + 11}, 4, 0, 0, titleInk);
+        cell(x + 50, y, 90, 16, "Title", title, 5);
+        cell(x + 140, y, 40, 16, "Part number", sheet.partNo, 4);
+        y += 16;
+        // row 2: what it is made of and how well
+        cell(x, y, 60, 10, "Material", sheet.material, 3);
+        cell(x + 60, y, 30, 10, "Weight", sheet.weight.empty() ? weightText(sheet, sc.items, sc.model->bodies) : sheet.weight, 3);
+        cell(x + 90, y, 45, 10, "Surface, where nothing else is said", "", 3);
+        if (!sheet.surface.empty()) {
+            p.layer(4);
+            p.polyline({{x + 92, y + 6}, {x + 93.4f, y + 8.4f}, {x + 96, y + 3.9f}}, kThin, 0, titleInk);
+            p.polyline({{x + 92, y + 6}, {x + 94.8f, y + 6}}, kThin, 0, titleInk);
+            p.layer(5);
+            writeText(p, fitText(p, sheet.surface, 3, 35), {x + 97.5f, y + 8.4f}, 3, 0, 0, titleInk);
+        }
+        cell(x + 135, y, 45, 10, "General tolerances", kGeneralTol[std::clamp(sheet.generalTol, 0, 4)], 3);
+        y += 10;
+        for (size_t i = 0; i < sheet.fields.size(); i++) {  // boxes of one's own, four in a row
+            const size_t in = std::min<size_t>(4, sheet.fields.size() - i / 4 * 4);
+            cell(x + whole / in * (i % 4), y + 10.0f * (i / 4), whole / in, 10, sheet.fields[i].first.c_str(), sheet.fields[i].second, 3);
+        }
+        y += 10 * (((int)sheet.fields.size() + 3) / 4);
+        // names
+        cell(x, y, 45, 10, "Drawn by", sheet.drawnBy, 3);
+        cell(x + 45, y, 45, 10, "Checked by", sheet.checkedBy, 3);
+        cell(x + 90, y, 45, 10, "Approved by", sheet.approvedBy, 3);
+        cell(x + 135, y, 45, 10, "Date", date, 3);
+        y += 10;
+        cell(x, y, 40, 10, "Projection", "", 3);
+        projectionSymbol(p, {x + 17, y + 5.7f}, sheet.projection == 0);
+        p.layer(5);
+        p.text(sheet.projection == 0 ? "1st" : "3rd", {x + 32.5f, y + 8.2f}, 2, 0, 0, kInk);
+        cell(x + 40, y, 30, 10, "Scale", scaleText(l.scale), 3);
+        cell(x + 70, y, 25, 10, "Size", paperName(sheet.paper), 3);
+        cell(x + 95, y, 35, 10, "Units", units, 3);
+        cell(x + 130, y, 25, 10, "Revision", sheet.revisions.empty() ? "" : sheet.revisions.back().rev, 3);
+        cell(x + 155, y, 25, 10, "Sheet", sheetOf, 3);
+        return;
     }
     // row 1: title (wide), part number
     cell(x, y, 120, 13, "Title", title, 5);
@@ -3586,8 +3754,8 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
     p.layer(5);
     p.text(sheet.projection == 0 ? "1st" : "3rd", {x + 32.5f, y + 23 + 7.4f}, 2, 0, 0, kInk);
     cell(x + 40, y + 23, 25, 9, "Size", paperName(sheet.paper), 3);
-    cell(x + 65, y + 23, 25, 9, "Sheet", std::to_string(sc.sheetNo) + " / " + std::to_string(sc.sheetCount), 3);
-    cell(x + 90, y + 23, 90, 9, (std::string("Units: ") + (l.units.inch() ? "inches" : "mm") + (l.units.unit == 2 ? " [inches]" : l.units.unit == 3 ? " [mm]" : "") + (sheet.generalTol ? ".  General tolerances" : "")).c_str(), kGeneralTol[std::clamp(sheet.generalTol, 0, 4)], 3);
+    cell(x + 65, y + 23, 25, 9, "Sheet", sheetOf, 3);
+    cell(x + 90, y + 23, 90, 9, (std::string("Units: ") + units + (sheet.generalTol ? ".  General tolerances" : "")).c_str(), kGeneralTol[std::clamp(sheet.generalTol, 0, 4)], 3);
     p.text("ParametricCAD", {x + 178, y + 23 + 7.2f}, 2.5f, 0, 2 /*right*/, Color{90, 90, 90, 255});
 }
 
@@ -3808,8 +3976,12 @@ std::string writeCsv(const std::string& path, const Scene& sc) {
     }
     if (!sc.holes.empty()) {
         gap();
-        line({"Hole", "X", "Y", "Diameter"});
-        for (const HoleRow& h : sc.holes) line({h.tag, lengthText(h.x, sc.l.units, false), lengthText(h.y, sc.l.units, false), lengthText(h.d, sc.l.units, false)});
+        for (size_t i = 0; i < sc.holeCells.size(); i++) {
+            std::vector<std::string> cells = sc.holeCells[i];
+            for (std::string& c : cells) c = plainSigns(c);
+            if (!i && !sc.sheet->holeNotes) cells.back() = "Diameter";
+            line(cells);
+        }
     }
     if (!sc.sheet->revisions.empty()) {
         gap();

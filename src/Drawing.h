@@ -262,6 +262,7 @@ DimShape dimShape(const DrawingDim& d, const Layout& l, const Measure& width);
 // A note: its lines of text, and the leader when it points at something.
 DimShape noteShape(const DrawingNote& n, const Layout& l, const Measure& width);
 DimShape markShape(const DrawingMark& m, const Layout& l, const ViewGeom& g);
+extern const char* const kWeldNames[6];
 extern const char* const kGeoNames[14];  // straightness, flatness, ... for feature control frames
 std::vector<std::vector<Vector2>> shapeLines(const DrawingShape& s, const Layout& l);  // on the sheet
 // The two break lines, the one at `from` first
@@ -289,8 +290,10 @@ constexpr float kBalloonR = 4;
 std::vector<Balloon> placeBalloons(const DrawingSheet& sheet, const Layout& l, const std::vector<ViewGeom>& g, const std::vector<PartItem>& items);
 
 // Hole table: one line per hole, named by size (A1, A2, B1), measured from the lower left corner of the view.
-struct HoleRow { std::string tag; Vector2 at{0, 0}; float x = 0, y = 0, d = 0; };
-std::vector<HoleRow> holeRows(const ViewGeom& g);
+struct HoleRow { std::string tag; Vector2 at{0, 0}; float x = 0, y = 0, d = 0; std::string what; };  // what = depth, thread, counterbore
+std::vector<HoleRow> holeRows(const ViewGeom& g, bool what = false, const Units& u = {});
+// What the shown bodies weigh, "1.24 kg", when all their materials are ones we know. Else "".
+std::string weightText(const DrawingSheet& sheet, const std::vector<PartItem>& items, const std::vector<BodyShape>& bodies);
 struct Table {
     Rectangle box{};
     float     rowH = 6;
@@ -311,6 +314,8 @@ struct Scene {
     std::vector<char>       loose;     // by dimension: what it measured is not there any more
     std::vector<HoleRow>    holes;
     Table                   holeTable, revTable;
+    std::vector<std::vector<std::string>> holeCells;  // the hole table as it is written, the header first
+    std::vector<float>      holeCols;                 // how wide its columns are
     std::map<int, Color>    colours;   // by body, for shaded views
     int                     sheetNo = 1, sheetCount = 1;
 };
@@ -354,6 +359,7 @@ struct Highlight {
     bool  marksLoose = false;  // show dimensions that lost what they measured in red (on screen)
 };
 // The whole sheet: frame, views, centre marks, hatching, dimensions, notes, balloons, parts list, title block.
+void writeText(Painter& p, const std::string& s, Vector2 at, float h, float angle, int align, Color c);  // with the drawn signs in it
 void paintSheet(Painter& p, const Scene& s, const Highlight& hl = {});
 
 // Files. Return "" when fine, or what went wrong.

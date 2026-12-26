@@ -1585,6 +1585,8 @@ int Document::addSheet() {
     n.title = o.title; n.partNo = o.partNo; n.material = o.material; n.drawnBy = o.drawnBy; n.date = o.date;
     n.hidden = o.hidden; n.centreLines = o.centreLines; n.units = o.units; n.decimals = o.decimals;
     n.holeNotes = o.holeNotes; n.axes = o.axes; n.threads = o.threads;
+    n.titleStyle = o.titleStyle; n.company = o.company; n.checkedBy = o.checkedBy; n.approvedBy = o.approvedBy; n.surface = o.surface; n.weight = o.weight;
+    n.fields = o.fields; n.logo = o.logo;
     n.made = true;
     n.iso = n.autoDims = false;  // blank: the views are put on it by hand
     n.off[0] = n.off[1] = n.off[2] = true;
@@ -1666,18 +1668,44 @@ static json sheetToJson(const DrawingSheet& dw) {
     if (dw.style[0] >= 0 || dw.style[1] >= 0 || dw.style[2] >= 0 || dw.style[3] >= 0) jd["style"] = {dw.style[0], dw.style[1], dw.style[2], dw.style[3]};
     for (const DrawingMark& m : dw.marks)
         jd["marks"].push_back({{"kind", m.kind}, {"view", m.view}, {"a", vec2(m.a)}, {"b", vec2(m.b)}, {"c", vec2(m.c)}});
-    for (const DrawingSymbol& y : dw.symbols)
+    for (const DrawingSymbol& y : dw.symbols) {
         jd["symbols"].push_back({{"kind", y.kind}, {"view", y.view}, {"at", vec2(y.at)}, {"pos", vec2(y.pos)}, {"type", y.type}, {"text", y.text},
                                  {"dia", y.dia}, {"material", y.material}, {"datums", y.datums}});
+        json& j = jd["symbols"].back();
+        if (y.around) j["around"] = true;
+        if (y.side) j["side"] = y.side;
+        if (y.site) j["site"] = true;
+        if (y.two) { j["two"] = true; j["type2"] = y.type2; j["dia2"] = y.dia2; j["datums2"] = y.datums2; }
+        if (!y.text2.empty()) j["text2"] = y.text2;
+    }
     for (const DrawingRevision& v : dw.revisions)
         jd["revisions"].push_back({{"rev", v.rev}, {"text", v.text}, {"date", v.date}, {"by", v.by}});
     if (dw.holeView >= 0) { jd["holeView"] = dw.holeView; jd["holeMove"] = vec2(dw.holeMove); }
+    if (dw.holeGroup) jd["holeGroup"] = true;
+    if (dw.titleStyle) jd["titleStyle"] = dw.titleStyle;
+    if (!dw.company.empty()) jd["company"] = dw.company;
+    if (!dw.checkedBy.empty()) jd["checkedBy"] = dw.checkedBy;
+    if (!dw.approvedBy.empty()) jd["approvedBy"] = dw.approvedBy;
+    if (!dw.surface.empty()) jd["surface"] = dw.surface;
+    if (!dw.weight.empty()) jd["weight"] = dw.weight;
+    for (const auto& [name, value] : dw.fields) jd["fields"].push_back({name, value});
+    if (!dw.logo.data.empty()) jd["logo"] = {{"data", dw.logo.data.get()}, {"ext", dw.logo.ext}, {"ratio", dw.logo.ratio}};
     for (const auto& [slot, f] : dw.follow) {
         json round = json::array();
         for (Vector3 c : f.round) round.push_back({c.x, c.y, c.z});
         jd["follow"][std::to_string(slot)] = {{"x", f.x}, {"y", f.y}, {"round", round}};
     }
     return jd;
+}
+
+static const char* const kLook[] = {"paper", "portrait", "zones", "projection", "hidden", "iso", "autoDims", "centreLines", "holeNotes", "axes", "threads", "units", "decimals", "generalTol",
+                                    "titleStyle", "company", "drawnBy", "checkedBy", "approvedBy", "surface", "fields", "logo"};
+
+std::string sheetLook(const DrawingSheet& sheet) {
+    const json all = sheetToJson(sheet);
+    json out = {{"app", "ParametricCAD drawing template"}};
+    for (const char* k : kLook) if (all.contains(k)) out[k] = all[k];
+    return out.dump(1, ' ', false, json::error_handler_t::replace);
 }
 
 std::string saveDocument(const Document& doc) {
@@ -1975,6 +2003,9 @@ bool sameDocument(const Document& a, const Document& b) {
     if (x.sheetCount() != y.sheetCount() || x.sheetAt != y.sheetAt) return false;
     for (int i = 0; i < x.sheetCount(); i++) {
         std::vector<DrawingPicture> &p = x.sheet(i).pictures, &q = y.sheet(i).pictures;
+        if (x.sheet(i).logo.data != y.sheet(i).logo.data) return false;
+        x.sheet(i).logo.data.clear();
+        y.sheet(i).logo.data.clear();
         if (p.size() != q.size()) return false;
         for (size_t k = 0; k < p.size(); k++) {
             if (p[k].data != q[k].data) return false;
@@ -2113,13 +2144,37 @@ static DrawingSheet sheetFromJson(const json& jd) {
         for (const json& j : jd.at("marks"))
             dw.marks.push_back({std::clamp(j.value("kind", 0), 0, 3), j.value("view", 0), toVec2(j.at("a")), toVec2(j.at("b")), toVec2(j.at("c"))});
     if (jd.contains("symbols"))
-        for (const json& j : jd.at("symbols"))
-            dw.symbols.push_back({std::clamp(j.value("kind", 0), 0, 2), j.value("view", 0), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("type", 0), j.value("text", ""),
+        for (const json& j : jd.at("symbols")) {
+            dw.symbols.push_back({std::clamp(j.value("kind", 0), 0, 3), j.value("view", 0), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("type", 0), j.value("text", ""),
                                   j.value("dia", false), std::clamp(j.value("material", 0), 0, 2), j.value("datums", "")});
+            DrawingSymbol& y = dw.symbols.back();
+            y.around = j.value("around", false);
+            y.side = std::clamp(j.value("side", 0), 0, 2);
+            y.site = j.value("site", false);
+            y.two = j.value("two", false);
+            y.type2 = std::clamp(j.value("type2", 0), 0, 13);
+            y.dia2 = j.value("dia2", false);
+            y.text2 = j.value("text2", "");
+            y.datums2 = j.value("datums2", "");
+        }
     if (jd.contains("revisions"))
         for (const json& j : jd.at("revisions")) dw.revisions.push_back({j.value("rev", ""), j.value("text", ""), j.value("date", ""), j.value("by", "")});
     dw.holeView = jd.value("holeView", -1);
     if (jd.contains("holeMove")) dw.holeMove = toVec2(jd.at("holeMove"));
+    dw.holeGroup = jd.value("holeGroup", false);
+    dw.titleStyle = std::clamp(jd.value("titleStyle", 0), 0, 1);
+    dw.company = jd.value("company", "");
+    dw.checkedBy = jd.value("checkedBy", "");
+    dw.approvedBy = jd.value("approvedBy", "");
+    dw.surface = jd.value("surface", "");
+    dw.weight = jd.value("weight", "");
+    if (jd.contains("fields"))
+        for (const json& j : jd.at("fields")) if (j.is_array() && j.size() == 2 && dw.fields.size() < 8) dw.fields.push_back({j[0].get<std::string>(), j[1].get<std::string>()});
+    if (jd.contains("logo")) {
+        dw.logo.data = jd.at("logo").value("data", std::string());
+        dw.logo.ext = jd.at("logo").value("ext", ".png");
+        dw.logo.ratio = std::clamp(jd.at("logo").value("ratio", 1.0f), 0.01f, 100.0f);
+    }
     if (jd.contains("follow"))
         for (const auto& [k, j] : jd.at("follow").items()) {
             DrawingFollow& f = dw.follow[std::stoi(k)];
@@ -2128,6 +2183,25 @@ static DrawingSheet sheetFromJson(const json& jd) {
             for (const json& c : j.at("round")) f.round.push_back({c.at(0).get<float>(), c.at(1).get<float>(), c.at(2).get<float>()});
         }
     return dw;
+}
+
+bool applyLook(DrawingSheet& sheet, const std::string& look) {
+    try {
+        json from = json::parse(look);
+        dropNulls(from);
+        if (from.value("app", "") != "ParametricCAD drawing template") return false;
+        json to = sheetToJson(sheet);
+        // what is typed in a box of the same name stays
+        if (from.contains("fields") && to.contains("fields"))
+            for (json& f : from["fields"])
+                for (const json& had : to["fields"]) if (had.at(0) == f.at(0) && !had.at(1).get<std::string>().empty()) f = had;
+        for (const char* k : kLook) {
+            to.erase(k);
+            if (from.contains(k)) to[k] = from[k];
+        }
+        sheet = sheetFromJson(to);
+        return true;
+    } catch (const std::exception&) { return false; }
 }
 
 bool loadDocument(const std::string& text, Document& doc, std::string& error) {

@@ -505,15 +505,22 @@ struct DrawingMark {
     Vector2 c{0, 0};         // edge extension: the corner the lines from a and b run to
 };
 struct DrawingSymbol {
-    int     kind = 0;        // 0 surface texture, 1 feature control frame, 2 datum
+    int     kind = 0;        // 0 surface texture, 1 feature control frame, 2 datum, 3 weld
     int     view = 0;
     Vector2 at{0, 0};        // what it points at (view mm)
     Vector2 pos{0, 0};       // sheet mm from there to the symbol
-    int     type = 0;        // surface: 0 any way, 1 machined, 2 left as it is. Frame: dwg::kGeoNames
-    std::string text;        // surface: "Ra 3.2". Frame: the tolerance. Datum: its letter
+    int     type = 0;        // surface: 0 any way, 1 machined, 2 left as it is. Frame: dwg::kGeoNames. Weld: dwg::kWeldNames
+    std::string text;        // surface: "Ra 3.2". Frame: the tolerance. Datum: its letter. Weld: its size, "a4"
     bool    dia = false;     // frame: a round tolerance zone
     int     material = 0;    // frame: 0 none, 1 maximum material (M), 2 least material (L)
-    std::string datums;      // frame: letters, "A B C"
+    std::string datums;      // frame: letters, "A B C". Weld: what stands at the end of it, "111"
+    // Frame: a second line under the first one
+    bool        two = false, dia2 = false;
+    int         type2 = 0;
+    std::string text2{}, datums2{};  // (weld: text2 = the size on the other side)
+    bool        around = false;  // counts all the way round
+    int         side = 0;        // weld: 0 the side the arrow is on, 1 the other side, 2 both
+    bool        site = false;    // weld: made where it is put up, not in the workshop
 };
 // A long view made shorter: a stretch of it is left out, and the rest moves together.
 struct DrawingBreak {
@@ -558,6 +565,11 @@ struct DrawingSheet {
     bool  centreLines = true; // centre marks on circles
     Vector2 move[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};  // sheet mm each view was dragged from its place
     std::string title, partNo, material, drawnBy, date;
+    int   titleStyle = 0;       // title block: 0 small, 1 big, with the ones below in it too
+    std::string company, checkedBy, approvedBy, surface;
+    std::string weight;         // "" = worked out, when the material is one we know
+    std::vector<std::pair<std::string, std::string>> fields;  // boxes of one's own: name, text
+    DrawingPicture logo;        // (only the picture itself counts)
     std::vector<DrawingDim> dims;  // dimensions added by hand
     std::vector<DrawingDim> autoEdits;  // changes to automatic dimensions (tolerance, text, place), found by key
     std::vector<DrawingView> views;     // section and detail views
@@ -576,6 +588,7 @@ struct DrawingSheet {
     int   style[4] = {-1, -1, -1, -1};            // dwg::Style of the standard views, -1 = like the sheet
     int   holeView = -1;        // the view the hole table counts, -1 = no table
     Vector2 holeMove{0, 0};     // sheet mm it was dragged
+    bool  holeGroup = false;    // one line for equal holes, without their places
     bool  partsList = false;    // table over the title block
     bool  autoBalloons = false; // a numbered balloon on every item
     bool  exploded = false;     // isometric view with the bodies pulled apart
@@ -591,7 +604,7 @@ struct DrawingSheet {
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y ||
                                !autoEdits.empty() || !views.empty() || !balloons.empty() || !notes.empty() || partsList || autoBalloons ||
-                               exploded || !holeNotes || !axes || threads || generalTol || !partMaterials.empty(); }
+                               exploded || holeGroup || titleStyle || !company.empty() || !checkedBy.empty() || !approvedBy.empty() || !surface.empty() || !weight.empty() || !fields.empty() || !logo.data.empty() || !holeNotes || !axes || threads || generalTol || !partMaterials.empty(); }
 };
 
 // RENDER workspace: materials and the scene around the part. Saved in the design.
@@ -817,3 +830,7 @@ void        setUserAxis(Feature& f, int axis);
 std::string saveDocument(const Document& doc);
 bool        sameDocument(const Document& a, const Document& b);  // would they be saved as the same file?
 bool        loadDocument(const std::string& text, Document& doc, std::string& error);
+
+// What a drawing looks like, without what is on it: paper, projection, units, title block, logo. For templates.
+std::string sheetLook(const DrawingSheet& sheet);
+bool applyLook(DrawingSheet& sheet, const std::string& look);  // false = not one of those

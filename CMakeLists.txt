@@ -124,6 +124,8 @@ add_executable(ParametricCAD
     src/Drawing.cpp
     src/Bores.cpp
     src/Fits.cpp
+    src/DrawTemplates.cpp
+    src/AppDrawSheet.cpp
     src/CheckDrawing.cpp
     src/AppDrawing.cpp
     src/Render.cpp
