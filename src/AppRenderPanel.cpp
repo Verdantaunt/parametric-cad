@@ -239,7 +239,7 @@ void App::drawRenderPanel() {
         label(name);
         const Rectangle b = box();
         DrawRectangleRec(b, usable ? c : col::panel);
-        DrawRectangleLinesEx(b, m_renderColour == id ? 2.0f : 1.0f, m_renderColour == id ? col::accent : CheckCollisionPointRec(mouse, b) ? col::text : col::border);
+        DrawRectangleLinesEx(b, m_renderColour == id ? 2.0f : 1.0f, m_renderColour == id ? col::accent : usable && CheckCollisionPointRec(mouse, b) ? col::text : col::border);
         if (usable && clicked(b)) { m_mouseUsed = true; m_renderColour = m_renderColour == id ? 0 : id; m_renderHsv = ColorToHSV(c); if (m_focusField == 9900) m_focusField = -1; }
         y += kRowH;
     };
@@ -583,7 +583,8 @@ void App::drawRenderWindow() {
         if (act("Delete", now ? g.bigSaved : true)) {
             int i = g.shown;
             if (now) for (int k = 0; k < (int)g.shots.size(); k++) if (g.shots[k].name == g.bigName) i = k;
-            later([this, i] { deleteShot(i); });
+            if (i >= 0 && i < (int)g.shots.size())
+                askConfirm("Delete picture", "Delete " + g.shots[i].name + " for good?\nThis can't be undone.", "Delete", [this, i] { deleteShot(i); });
         }
     }
     std::string info = std::to_string(now ? g.bigW : g.shots[g.shown].w) + " x " + std::to_string(now ? g.bigH : g.shots[g.shown].h);

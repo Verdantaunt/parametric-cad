@@ -1356,7 +1356,8 @@ void App::deleteShot(int i) {
     freeTexture(g.shots[i].small);
     g.shots.erase(g.shots.begin() + i);
     g.shown = -1;
-    g.bigOpen = false;
+    if (g.shots.empty()) g.bigOpen = false;
+    else openShot(std::min(i, (int)g.shots.size() - 1));  // the next one
 }
 
 // The view as it is now, without waiting for a render
@@ -1377,7 +1378,18 @@ void App::captureView() {
                 px[(size_t)y * img.width + x] = {b(c.x), b(c.y), b(c.z), 255};
             }
     }
-    const bool ok = writePicture(path, px, img.width, img.height);
+    // Only what is seen: not what is behind the ribbon and the panel
+    const float kx = img.width / ui::screenW(), ky = img.height / ui::screenH();
+    const int y0 = std::clamp((int)std::round(kToolbarH * ky), 0, img.height - 1);
+    const int w = std::clamp((int)std::round((ui::screenW() - kRenderPanelW) * kx), 1, img.width);
+    const int h = std::clamp((int)std::round((ui::screenH() - kToolbarH - kStatusBarH) * ky), 1, img.height - y0);
+    std::vector<Color> seen;
+    seen.reserve((size_t)w * h);
+    for (int y = 0; y < h; y++) {
+        const Color* row = px.data() + (size_t)(y0 + y) * img.width;
+        seen.insert(seen.end(), row, row + w);
+    }
+    const bool ok = writePicture(path, seen, w, h);
     UnloadImage(img);
     message(ok ? "Saved " + path : "Could not write " + path);
 }
