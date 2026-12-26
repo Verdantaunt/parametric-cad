@@ -3979,7 +3979,11 @@ std::string writeCsv(const std::string& path, const Scene& sc) {
         for (size_t i = 0; i < sc.holeCells.size(); i++) {
             std::vector<std::string> cells = sc.holeCells[i];
             for (std::string& c : cells) c = plainSigns(c);
-            if (!i && !sc.sheet->holeNotes) cells.back() = "Diameter";
+            // the diameter as a number of its own, to sort by and count with
+            std::string d = "Diameter";
+            if (i) for (const HoleRow& h : sc.holes) if (h.tag == cells[0]) { d = lengthText(h.d, sc.l.units, false); break; }
+            if (sc.sheet->holeNotes) cells.insert(cells.end() - 1, d);
+            else cells.back() = d;
             line(cells);
         }
     }
