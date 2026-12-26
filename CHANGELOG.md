@@ -4,6 +4,27 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: assemblies that move like the real thing
+
+**Joints**
+- Four new kinds next to fixed, turn, slide and hinge: **cylinder** (turns and slides, or a screw with so many mm per turn), **pin in slot**, **planar** and **ball**.
+- A turn can go **all the way round** without a From and To. New turn joints start like that.
+- **Loops.** Joints in a ring work now: a crank, a rod and a piston, or four bars. When both parts are held already, the new joint closes the loop and the others follow. New example: *Crank, rod and piston*.
+- **As-built joint** (Shift+J) for parts that are modelled in place. The part follows its turn or slide from there.
+- **Rigid group**: parts that keep their places to each other without a joint between each pair. In the browser under Joints, and on the right-click menu.
+- **Insert another, joined the same way** (right-click an inserted design): a screw in the next hole is one click.
+- "Driven by" lists every joint, not just the first three.
+
+**Moving things**
+- Drag any part of a mechanism and everything it hangs on moves: pull the hand of a robot arm, or the piston to turn the crank. Hold Shift to move only the nearest joint.
+- Motion study: type exact values, **Keep this pose** in the model, and **Save as GIF**. Wheels go round and round, loops stay closed, and gravity works on loops too.
+- Exploded view: parts go straight off the face they are joined to, with dashed lines back to where they belong. It has a Play button and saves as GIF.
+
+**Components**
+- **Edit in place** (right-click an inserted design): it opens where it stands, with the rest of the assembly faint round it. *Save and return* updates the assembly.
+- **Work on this one only** for a component made here: the rest is faded, and new bodies go into it.
+- Components can lie in other components. Select them and press Make component.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early
