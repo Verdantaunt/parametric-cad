@@ -552,6 +552,47 @@ void checkByHand() {
         m.at(post).shapes[0].pos = {-10, -14};
         expect("hole-in-post-moves", m, want);
     }
+    {   // four holes in the middle of four posts, while the width is typed: 110 is 1 and 11 on the way, where the posts are one lump
+        Maker m;
+        m.doc.params.push_back({"w", "80", 0, ""});
+        const int base = m.sketch(0, {{0, 0, 80, 60}}), posts = m.sketch(5, {{34, 24, 8, 0}, {-34, 24, 8, 0}, {-34, -24, 8, 0}, {34, -24, 8, 0}});
+        m.at(base).shapes[0].exprs["w"] = "w";
+        m.at(base).shapes[0].exprs["x"] = "-w/2";
+        for (int k : {0, 3}) m.at(posts).shapes[k].exprs["x"] = "w/2-6";
+        for (int k : {1, 2}) m.at(posts).shapes[k].exprs["x"] = "6-w/2";
+        m.extrude(base, 5);
+        m.at(m.extrude(posts, 10)).moreShapes = {2, 3, 4};
+        const BuildResult before = m.build();
+        const int at = m.sketch(15, {{34, 24, 3, 0}, {-34, 24, 3, 0}, {-34, -24, 3, 0}, {34, -24, 3, 0}});
+        Feature f;
+        f.sketchId = at; f.shapeId = 1; f.cut = true; f.holeDia = 3;
+        for (int k = 0; k < 4; k++) {
+            const Vector2 c = m.at(at).shapes[k].pos;
+            auto rim = edgesWhere(before, [&](Vector3 p) { return is(p.y, 15) && p.x * c.x > 0 && p.z * c.y < 0; });
+            if (!rim.empty()) f.holeRound[k + 1] = rim[0];
+            if (k) f.holeMore.push_back({k + 1, 10, 10});
+        }
+        const int hole = m.add(f, FeatureType::Hole);
+        m.build();
+        FirmPicks firm;
+        std::string line;
+        bool ok = m.at(hole).holeRound.size() == 4;
+        for (const char* typed : {"1", "11", "110", "5", "50"}) {
+            firm.beforeBuild(m.doc, typed[0] != '1' || typed[1]);
+            m.doc.params[0].expr = typed;
+            applyParameters(m.doc);
+            updateAttachedPlanes(m.doc);
+            firm.remember(m.doc, buildModel(m.doc, m.memory.get()));
+            const float want = (float)std::atof(typed) / 2 - 6;
+            if (want < 10) continue;
+            for (int k = 0; k < 4; k++) {
+                const Vector2 p = m.at(at).shapes[k].pos;
+                ok = ok && is(p.x, k == 0 || k == 3 ? want : -want) && is(p.y, k < 2 ? 24.0f : -24.0f);
+                line += std::to_string((int)std::lround(p.x)) + "," + std::to_string((int)std::lround(p.y)) + " ";
+            }
+        }
+        report(ok, "holes-while-typing", line);
+    }
     {   // round a round edge that isn't at the origin, and along a straight one
         Maker m;
         const int disc = m.sketch(0, {{30, 10, 40, 0}});

@@ -1204,6 +1204,14 @@ std::vector<PartMesh> App::keepMeshes(const BuildResult& next) {
     return out;
 }
 
+bool App::goesOn() {
+    const int field = m_typedFrame == m_frame || m_typedLate ? m_focusField : -1, press = IsMouseButtonDown(MOUSE_BUTTON_LEFT) ? m_presses : -1;
+    const bool same = (field >= 0 && field == m_firmField) || (press >= 0 && press == m_firmPress);
+    m_firmField = field;
+    m_firmPress = press;
+    return same;
+}
+
 void App::rebuild() {
     if (m_buildSeconds > 0.25 && m_typedFrame == m_frame) {  // "12.5" is one change, not three
         m_rebuildAt = GetTime() + 0.45;
@@ -1213,6 +1221,7 @@ void App::rebuild() {
     m_building = true;
     double started = GetTime();
     m_buildCount++;
+    m_firmPicks.beforeBuild(m_doc, goesOn());
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
     keepSolid();
@@ -1242,7 +1251,7 @@ void App::rebuild() {
     }
     m_limitsValid = false;  // the motion study works out where parts touch again
     m_gravityModel.clear();
-    rememberPicks(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
+    m_firmPicks.remember(m_doc, m_build);  // names for new picks; sketches and joints moved along with their faces
     for (auto it = m_lostSeen.begin(); it != m_lostSeen.end();) {  // (features that aren't built now keep their place on the list)
         int at = m_doc.indexOf(*it);
         if (at < 0 || ((m_builtUpTo < 0 || at < m_builtUpTo) && m_build.errors[at].empty())) it = m_lostSeen.erase(it);
@@ -4801,6 +4810,12 @@ void App::handleShortcuts() {
     if (commandKeys()) return;  // the search box takes the keyboard while it's open
     if (ctrl && IsKeyPressed(KEY_COMMA)) { m_settingsOpen = !m_settingsOpen; m_historyOpen = false; return; }
     if (ctrl && IsKeyPressed(KEY_H)) { toggleHistory(); return; }
+    if (m_studyOpen && !m_historyOpen && !fieldFocused && !ctrl && IsKeyPressed(KEY_SPACE) && !movingJoints(m_doc, m_build).empty()) {
+        m_motionPlaying = !m_motionPlaying;
+        m_gravityOn = false;
+        m_motionOnly = -1;
+        return;
+    }
     if (m_historyOpen) {
         // the Version history window takes the keyboard: Enter saves / creates, Esc closes
         bool enterKey = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
@@ -5028,10 +5043,13 @@ void App::handleShortcuts() {
 
 void App::frame() {
     ui::updateScale();  // window may have been resized, maximized or moved to another monitor
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_presses++;
     if (m_rebuildAt > 0 && (GetTime() > m_rebuildAt || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_TAB) || IsKeyPressed(KEY_ESCAPE) ||
                             IsKeyDown(KEY_LEFT_CONTROL) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) {
         m_typedFrame = -1;
+        m_typedLate = true;
         rebuild();
+        m_typedLate = false;
     }
     runLater();
     dropEmptyConstruct();

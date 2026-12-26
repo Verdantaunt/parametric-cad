@@ -2586,6 +2586,33 @@ struct FeatureKey {
         text = saveDocument(d);
     }
 };
+void FirmPicks::beforeBuild(Document& doc, bool goesOn) {
+    if (!goesOn) m_kept.clear();
+    for (auto it = m_kept.begin(); it != m_kept.end();) {
+        Feature* f = doc.find(it->first);
+        if (!f || FeatureKey(*f).text != it->second.became) { it = m_kept.erase(it); continue; }  // changed by hand meanwhile
+        const Feature& was = it->second.was;
+        f->plane = was.plane; f->shapes = was.shapes; f->rules = was.rules;
+        f->edges = was.edges; f->holeRound = was.holeRound;
+        f->spanSet = was.spanSet; f->spanStart = was.spanStart; f->spanEnd = was.spanEnd;
+        for (int k = 0; k < 2; k++) f->snaps[k].off = was.snaps[k].off;
+        f->hingeA = was.hingeA; f->hingeB = was.hingeB;
+        ++it;
+    }
+}
+
+void FirmPicks::remember(Document& doc, const BuildResult& r) {
+    std::set<int> ids;  // what rememberPicks may change
+    auto add = [&](const auto& list) { for (const auto& entry : list) ids.insert(entry.first); };
+    add(r.sketchPlanes); add(r.sketches); add(r.picks); add(r.holeRound); add(r.spans); add(r.snapNow[0]); add(r.snapNow[1]); add(r.jointHinges);
+    for (const auto& [id, at] : r.holeAt) if (const Feature* h = doc.find(id)) ids.insert(h->sketchId);
+    for (int id : ids)
+        if (const Feature* f = doc.find(id); f && !m_kept.count(id)) m_kept[id].was = *f;
+    rememberPicks(doc, r);
+    for (auto& [id, kept] : m_kept)
+        if (const Feature* f = doc.find(id)) kept.became = FeatureKey(*f).text;
+}
+
 struct BuildMemory {
     struct Run {
         std::vector<FeatureKey>              keys;  // what each feature was

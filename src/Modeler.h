@@ -73,6 +73,17 @@ float featureArea(const Feature& f, const Feature& sketch);
 bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vector<int>& kept);
 // After building: put what the build learned about picked faces and edges back into the document it was built from.
 void rememberPicks(Document& doc, const BuildResult& r);
+// While a number is typed, "110" is 1 and 11 on the way, and while something is dragged it passes through every size.
+// On a part that small, a pick can end up on the wrong edge, and what is drawn on faces in the wrong place. So each
+// build in one go starts from what was picked before the first of them. Use it in place of rememberPicks:
+class FirmPicks {
+public:
+    void beforeBuild(Document& doc, bool goesOn);  // goesOn: still the same typing or dragging as at the last build
+    void remember(Document& doc, const BuildResult& r);
+private:
+    struct Kept { Feature was; std::string became; };
+    std::map<int, Kept> m_kept;  // by feature id
+};
 // The bodies as solids for a STEP file, with what is known about their surfaces. which: only these (empty = all).
 std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which = {});
 // The other way: a body from a STEP file as an Import feature (id, name and body are for the caller to fill in).

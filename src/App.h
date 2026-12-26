@@ -931,7 +931,11 @@ private:
     mutable std::vector<float> m_thinValues;  // wall thickness per triangle of m_build (worked out when shown)
     mutable int     m_thinFor = -1;           // the build m_thinValues belong to
     double          m_buildSeconds = 0;       // how long the last rebuild took
+    FirmPicks       m_firmPicks;              // picks as they were before the typing or dragging that goes on
+    int             m_firmField = -1, m_firmPress = -1, m_presses = 0;  // ... which field, or which press of the left button
+    bool            goesOn();                 // is this rebuild part of the same typing or dragging as the last one?
     int             m_typedFrame = -1;        // a number was typed in this frame
+    bool            m_typedLate = false;      // this rebuild is for what was typed a moment ago
     double          m_rebuildAt = 0;          // slow designs: rebuild at this time, when the typing has stopped (0 = nothing waits)
     int             m_buildCount = 0;         // goes up on every rebuild
     void            drawThinPanel();
