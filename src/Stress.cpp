@@ -1,5 +1,6 @@
 // Stress simulation: linear elastic FEA on voxels (see Stress.h).
 #include "Stress.h"
+#include "Contact.h"
 
 #include <raymath.h>
 
@@ -374,7 +375,11 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     auto setP = [&](float v) { if (progress) progress->store(v); };
     auto stop = [&] { return cancel && cancel->load(); };
     if (s.tris.empty()) { R.error = "Nothing to simulate"; return R; }
-    if (s.supports.empty()) { R.error = "Pick a face that is held first"; return R; }
+    // things that push but don't pull: see Contact.h
+    bool touching = !s.screws.empty() || s.meet != Meet::Glued;
+    for (const Support& q : s.supports) touching |= q.lean;
+    for (const Pair& q : s.pairs) touching |= q.how != Meet::Glued;
+    if (s.supports.empty() && s.screws.empty()) { R.error = "Pick a face that is held first"; return R; }
     if (s.loads.empty() && !s.noLoads) { R.error = "Add a load first"; return R; }
     auto loadName = [&](size_t l) { return s.loads[l].name.empty() ? "Load " + std::to_string(l + 1) : s.loads[l].name; };
     setP(0.01f);
@@ -623,7 +628,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
             for (size_t o = 0; o < c; o++) group[o] = (int)o;
             for (size_t o = 0; o < c; o++)
                 for (size_t u = o + 1; u < c; u++)
-                    if (m.gap[o * c + u] <= join && group[o] != group[u]) {
+                    if (m.gap[o * c + u] <= join && group[o] != group[u] && s.meets(m.part[o], m.part[u]) == Meet::Glued) {
                         const int from = group[u], to = group[o];
                         for (int& g : group) if (g == from) g = to;
                     }
@@ -652,6 +657,8 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     std::vector<int> holdOf(slots, -1);
     std::vector<Hold> holds;
     std::vector<int> supportOf;  // per hold: the support that got there first
+    struct Rest { size_t slot; Vector3 n; int support; };  // corners that lean on something solid
+    std::vector<Rest> rests;
     auto addDir = [](Hold& H, Vector3 d) {
         for (int i = 0; i < H.n; i++) d = Vector3Subtract(d, Vector3Scale(H.d[i], Vector3DotProduct(d, H.d[i])));
         if (H.n < 3 && Vector3Length(d) > 0.05f) H.d[H.n++] = Vector3Normalize(d);
@@ -686,7 +693,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         }
         Vector3 ap, ad;
         float ar = 0;
-        bool round = sup.slide && faceAxis(places, sup.tris, ap, ad, ar) && ar > 0;
+        bool round = (sup.slide || sup.lean) && faceAxis(places, sup.tris, ap, ad, ar) && ar > 0;
         // Only the outermost layer of corners: where one lies further out and at least as near, the one behind it is free
         auto behind = [&](size_t slot, float d, Vector3 out, int part) {
             const size_t n = latOf(slot);
@@ -705,19 +712,109 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         };
         for (const auto& [n, hit] : close) {
             if (behind(n, hit.first, places[hit.second].normal, R.trisPart[hit.second])) continue;
-            if (holdOf[n] < 0) { holdOf[n] = (int)holds.size(); holds.push_back({}); supportOf.push_back((int)si); }
-            Hold& H = holds[holdOf[n]];
-            if (!sup.slide) { H.n = 3; H.d[0] = {1, 0, 0}; H.d[1] = {0, 1, 0}; H.d[2] = {0, 0, 1}; continue; }
+            if (!sup.lean && holdOf[n] < 0) { holdOf[n] = (int)holds.size(); holds.push_back({}); supportOf.push_back((int)si); }
+            if (!sup.slide && !sup.lean) {
+                Hold& H = holds[holdOf[n]]; H.n = 3; H.d[0] = {1, 0, 0}; H.d[1] = {0, 1, 0}; H.d[2] = {0, 0, 1}; continue; }
             Vector3 d = places[hit.second].normal;
             if (round) {  // straight out from the axis, so the facets of the mesh do not stop it turning
                 Vector3 q = Vector3Subtract(slotPos(n), ap);
                 q = Vector3Subtract(q, Vector3Scale(ad, Vector3DotProduct(q, ad)));
                 if (Vector3Length(q) > 1e-5f) d = Vector3Normalize(q);
             }
-            addDir(H, d);
+            if (sup.lean) rests.push_back({n, d, (int)si});
+            else addDir(holds[holdOf[n]], d);
         }
     }
 
+    // --- where parts lean on each other, and which corners the screws hold -----------------------------------
+    struct Lean { size_t a, b; int pa, pb; Vector3 n; float gap, area; };  // corners, parts, way out of a
+    std::vector<Lean> leans;
+    if (touching && many) {
+        std::unordered_map<size_t, float> area;  // per corner and pair of parts
+        for (size_t c = 0; c < cellElem.size(); c++) {
+            if (cellElem[c] < 0) continue;
+            const int at[3] = {(int)(c % nx), (int)((c / nx) % ny), (int)(c / ((size_t)nx * ny))}, most[3] = {nx, ny, nz};
+            for (int d = 0; d < 3; d++) {
+                if (at[d] + 1 >= most[d]) continue;
+                const size_t o = cellId(at[0] + (d == 0), at[1] + (d == 1), at[2] + (d == 2));
+                if (cellElem[o] < 0 || cellPart[o] == cellPart[c]) continue;
+                const size_t pair = (size_t)std::min(cellPart[c], cellPart[o]) * 32 + std::max(cellPart[c], cellPart[o]);
+                for (int q = 0; q < 4; q++) {
+                    int p[3] = {at[0], at[1], at[2]};
+                    p[d]++;
+                    p[(d + 1) % 3] += q & 1;
+                    p[(d + 2) % 3] += q >> 1;
+                    area[nodeId(p[0], p[1], p[2]) * 1024 + pair] += h * h / 4;
+                }
+            }
+        }
+        const float join = std::max(1e-3f, s.join);
+        for (const Meeting& m : meetings)
+            for (size_t o = 0; o < m.part.size(); o++)
+                for (size_t u = o + 1; u < m.part.size(); u++) {
+                    const float gap = m.gap[o * m.part.size() + u];
+                    if (m.slot[o] == m.slot[u] || s.meets(m.part[o], m.part[u]) == Meet::Glued || gap > std::max(join, h)) continue;
+                    if (Vector3DotProduct(m.normal[o], m.normal[u]) > -0.3f) continue;  // only past each other's edge
+                    const auto it = area.find(m.n * 1024 + (size_t)m.part[o] * 32 + m.part[u]);
+                    leans.push_back({m.slot[o], m.slot[u], m.part[o], m.part[u], Vector3Normalize(Vector3Subtract(m.normal[o], m.normal[u])), gap <= join ? 0 : gap,
+                                     std::max(it == area.end() ? 0.0f : it->second, h * h / 16)});
+                }
+    }
+    using Spread = std::vector<std::pair<size_t, float>>;  // corners, and how much each of them takes: 1 in all
+    struct Grab { Spread head, thread, near, far; float deep = 0; };
+    std::vector<Grab> grabs;
+    for (const Screw& q : s.screws) {
+        // corners of one part around the screw, `from` to `to` along it, at least four of them
+        auto around = [&](int part, float from, float to, float reach, float& deep) {
+            Spread out;
+            deep = 0;
+            const float far = reach + 3 * h;
+            const Vector3 p0 = Vector3Add(q.head, Vector3Scale(q.dir, from)), p1 = Vector3Add(q.head, Vector3Scale(q.dir, to));
+            const Vector3 a = Vector3SubtractValue(Vector3Min(p0, p1), far), b = Vector3AddValue(Vector3Max(p0, p1), far);
+            struct Near { size_t n; float r, t; Vector3 off; };
+            std::vector<Near> all;
+            for (int k = std::max(0, (int)((a.z - org.z) / h)); k <= std::min(nz, (int)((b.z - org.z) / h) + 1); k++)
+                for (int j = std::max(0, (int)((a.y - org.y) / h)); j <= std::min(ny, (int)((b.y - org.y) / h) + 1); j++)
+                    for (int i = std::max(0, (int)((a.x - org.x) / h)); i <= std::min(nx, (int)((b.x - org.x) / h) + 1); i++) {
+                        const size_t n = nodeId(i, j, k);
+                        if (!(partsAt[n] >> part & 1)) continue;
+                        const Vector3 v = Vector3Subtract(nodePos(i, j, k), q.head);
+                        const float t = Vector3DotProduct(v, q.dir);
+                        if (t < from - 1e-3f || t > to + 1e-3f) continue;
+                        const Vector3 off = Vector3Subtract(v, Vector3Scale(q.dir, t));
+                        if (const float r = Vector3Length(off); r <= far) all.push_back({slotOf(n, part), r, t, off});
+                    }
+            std::sort(all.begin(), all.end(), [](const Near& x, const Near& y) { return x.r != y.r ? x.r < y.r : x.n < y.n; });
+            size_t count = 0;
+            while (count < all.size() && (all[count].r <= reach || count < 4 || all[count].r < all[count - 1].r + h * 1e-3f)) count++;
+            all.resize(count);
+            if (all.empty()) return out;
+            // the shares: even, but so that their middle is on the screw and tilting the part doesn't stretch it
+            const Vector3 u = Vector3Normalize(Vector3Perpendicular(q.dir)), w = Vector3CrossProduct(q.dir, u);
+            double mx = 0, my = 0, xx = 0, xy = 0, yy = 0;
+            for (const Near& e : all) { mx += Vector3DotProduct(e.off, u) / count; my += Vector3DotProduct(e.off, w) / count; }
+            for (const Near& e : all) { const double x = Vector3DotProduct(e.off, u) - mx, y = Vector3DotProduct(e.off, w) - my; xx += x * x; xy += x * y; yy += y * y; }
+            const double det = xx * yy - xy * xy;
+            const double ka = det > 1e-6 * (xx + yy) * (xx + yy) ? (-mx * yy + my * xy) / det : 0, kb = det > 1e-6 * (xx + yy) * (xx + yy) ? (-my * xx + mx * xy) / det : 0;
+            for (const Near& e : all) {
+                deep = std::max(deep, e.t - from);
+                out.push_back({e.n, (float)(1.0 / count + ka * (Vector3DotProduct(e.off, u) - mx) + kb * (Vector3DotProduct(e.off, w) - my))});
+            }
+            return out;
+        };
+        Grab g;
+        float skip;
+        g.head = around(q.part, -0.6f * h, 0.6f * h, q.radius * 1.75f, skip);
+        g.near = around(q.part, q.length - 0.6f * h, q.length + 0.6f * h, q.radius + 0.9f * h, skip);
+        if (q.into >= 0) {
+            g.thread = around(q.into, q.length - 0.1f * h, q.length + 6 * q.radius, q.radius + 0.75f * h, g.deep);
+            g.far = around(q.into, q.length - 0.6f * h, q.length + 0.6f * h, q.radius + 0.9f * h, skip);
+        }
+        if (g.head.empty() || g.near.empty() || (q.into >= 0 && (g.thread.empty() || g.far.empty()))) { R.error = q.name + " is too small for the cubes: try Fine"; return R; }
+        grabs.push_back(std::move(g));
+    }
+
+    std::vector<std::pair<size_t, int>> loose;  // corners that get a very soft spring, and their part
     // --- keep only the material joined to the held faces (loose bits would float away) ------------
     // Each lump of joined cubes must be held so well that it can neither slide nor turn.
     {
@@ -807,7 +904,7 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
             lumps(true, [&](const std::vector<size_t>& lump) {
                 auto joined = [&](size_t n) { return (joinedAt[n] & (joinedAt[n] - 1)) != 0; };
                 const std::vector<size_t> held = cornersOf(lump, [&](size_t n) { return holdOf[n] >= 0 || joined(n); });
-                if (held.empty() || isFirm(held, [&](size_t n) { return joined(n) ? Hold{3, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}} : holds[holdOf[n]]; })) return;
+                if (touching || held.empty() || isFirm(held, [&](size_t n) { return joined(n) ? Hold{3, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}} : holds[holdOf[n]]; })) return;
                 const int p = cellPart[lump[0]];
                 if (lump.size() * 20 < cells[p]) { for (size_t c : lump) cellElem[c] = -1; return; }  // a crumb from the filling
                 if (swings.empty()) swings = parts[p].name;
@@ -817,7 +914,43 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
         std::vector<char> keep(cellElem.size(), 0);
         size_t biggest = 0;
         bool biggestLoose = false, any = false;
-        lumps(false, [&](const std::vector<size_t>& lump) {
+        if (touching) {  // everything that leans on, or is screwed to, something that is held
+            std::vector<std::vector<size_t>> all;
+            std::vector<int> lumpAt(slots, -1);
+            std::vector<char> firm;
+            lumps(false, [&](const std::vector<size_t>& lump) {
+                for (size_t n : cornersOf(lump, [](size_t) { return true; })) lumpAt[n] = (int)all.size();
+                const std::vector<size_t> held = cornersOf(lump, [&](size_t n) { return holdOf[n] >= 0; });
+                firm.push_back(isFirm(held, [&](size_t n) { return holds[holdOf[n]]; }));
+                all.push_back(lump);
+            });
+            std::vector<int> same(all.size() + 1);  // the last one is the ground
+            const int ground = (int)all.size();
+            for (size_t i = 0; i < same.size(); i++) same[i] = (int)i;
+            auto root = [&](int i) { while (same[i] != i) i = same[i]; return i; };
+            for (size_t n = 0; n < slots; n++) if (holdOf[n] >= 0 && lumpAt[n] >= 0) same[root(lumpAt[n])] = root(ground);
+            for (const Rest& q : rests) same[root(lumpAt[q.slot])] = root(ground);
+            for (const Lean& q : leans) same[root(lumpAt[q.a])] = root(lumpAt[q.b]);
+            for (size_t i = 0; i < grabs.size(); i++) {
+                auto tie = [&](const Spread& from, int to) { for (const auto& e : from) same[root(lumpAt[e.first])] = root(to); };
+                const int to = grabs[i].thread.empty() ? ground : lumpAt[grabs[i].thread[0].first];
+                tie(grabs[i].head, to);
+                tie(grabs[i].thread, to);
+            }
+            for (size_t i = 0; i < all.size(); i++) {
+                if (root((int)i) != root(ground)) continue;
+                any = true;
+                for (size_t c : all[i]) keep[c] = 1;
+                if (firm[i]) continue;
+                const std::vector<size_t> at = cornersOf(all[i], [](size_t) { return true; });
+                for (int q = 0; q < 8; q++) {  // the corner that sticks out most in each of eight ways
+                    const Vector3 way = {(q & 1) ? 1.0f : -1.0f, (q & 2) ? 1.0f : -1.0f, (q & 4) ? 1.0f : -1.0f};
+                    size_t best = at[0];
+                    for (size_t n : at) if (Vector3DotProduct(slotPos(n), way) > Vector3DotProduct(slotPos(best), way)) best = n;
+                    loose.push_back({best, cellPart[all[i][0]]});
+                }
+            }
+        } else lumps(false, [&](const std::vector<size_t>& lump) {
             const std::vector<size_t> held = cornersOf(lump, [&](size_t n) { return holdOf[n] >= 0; });
             const bool firm = isFirm(held, [&](size_t n) { return holds[holdOf[n]]; });
             if (lump.size() > biggest) { biggest = lump.size(); biggestLoose = !held.empty() && !firm; }
@@ -1106,9 +1239,155 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     R.yield = parts[0].material.yield;
 
     // --- solve K u = f for each load at size 1 (Grid.h) ------------------------------------------
-    const GridSolver solver(*grid);
+    GridSolver solver(*grid);
     std::vector<double> u(N), r(N), Ap(N);
-    for (size_t l = 0; l < nl; l++) {
+    if (touching) {
+        // The loads together, at the sizes they have
+        std::vector<std::vector<double>> each, eachOn;
+        for (size_t l = 0; l < nl; l++) {
+            if (!loadForces(l, r)) return R;
+            each.push_back(given);
+            eachOn.push_back(pushed);
+        }
+        std::vector<Touch> touches;
+        std::vector<float> size;  // mm2 of each
+        auto dropped = [&](size_t slot) { return nodeIdx[slot] < 0; };
+        std::vector<Lean> used;
+        for (const Lean& q : leans) {
+            if (dropped(q.a) || dropped(q.b)) continue;
+            const double E = std::min(parts[q.pa].material.E, parts[q.pb].material.E);
+            touches.push_back({nodeIdx[q.a], nodeIdx[q.b], q.n, q.gap, 10 * E * q.area / h, s.meets(q.pa, q.pb) == Meet::Leans ? s.grip : 0.0});
+            size.push_back(q.area);
+            used.push_back(q);
+        }
+        std::vector<Rest> restsUsed;
+        for (const Rest& q : rests) {
+            if (dropped(q.slot)) continue;
+            // as much of the face as the cubes behind it show: a quarter each
+            const size_t n = latOf(q.slot);
+            const int at[3] = {(int)(n % NX), (int)((n / NX) % NY), (int)(n / ((size_t)NX * NY))};
+            int cubes = 0;
+            for (int a = 0; a < 8; a++) {
+                const int x = at[0] - (a & 1), y = at[1] - ((a >> 1) & 1), z = at[2] - ((a >> 2) & 1);
+                cubes += x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz && cellElem[cellId(x, y, z)] >= 0;
+            }
+            const float area = h * h * std::min(cubes, 4) / 4;
+            touches.push_back({nodeIdx[q.slot], -1, q.n, 0, 10 * parts[0].material.E * area / h, s.supports[q.support].grip});
+            size.push_back(area);
+            restsUsed.push_back(q);
+        }
+        std::vector<Bolt> bolts;
+        std::vector<int> grabbed;
+        for (size_t i = 0; i < grabs.size(); i++) {
+            const Screw& q = s.screws[i];
+            Bolt b;
+            auto put = [&](std::vector<Tie::End>& to, const Spread& from, Vector3 way) {
+                for (const auto& [slot, share] : from) if (!dropped(slot)) { to.push_back({nodeIdx[slot], Vector3Scale(way, share)}); grabbed.push_back(nodeIdx[slot]); }
+            };
+            const Vector3 across = Vector3Normalize(Vector3Perpendicular(q.dir)), ways[2] = {across, Vector3CrossProduct(q.dir, across)};
+            put(b.along, grabs[i].head, Vector3Negate(q.dir));
+            put(b.along, grabs[i].thread, q.dir);
+            for (int d = 0; d < 2; d++) {
+                put(b.side[d], grabs[i].near, Vector3Negate(ways[d]));
+                put(b.side[d], grabs[i].far, ways[d]);
+            }
+            const double steel = 0.75 * PI * q.radius * q.radius;  // mm2, inside the thread
+            b.k = 210000 * steel / (q.length + 2 * q.radius);
+            b.kSide = std::min(b.k, 20.0 * parts[q.part].material.E * q.radius);
+            b.tight = q.tight;
+            b.bothWays = q.bothWays;
+            bolts.push_back(b);
+        }
+        std::vector<Soft> soft;
+        float E = parts[0].material.E;
+        for (const Part& p : parts) E = std::min(E, p.material.E);
+        for (const auto& [slot, part] : loose) if (!dropped(slot)) soft.push_back({nodeIdx[slot], part});
+
+        std::vector<std::vector<float>> sizes = s.cases;  // the ones that are only tried, and then the one that is shown
+        sizes.emplace_back();
+        for (const Load& L : s.loads) sizes.back().push_back(L.amount);
+        std::vector<double> f(N);
+        R.whole = true;
+        for (size_t c = 0; c < sizes.size(); c++) {
+            const bool shown = c + 1 == sizes.size();
+            std::fill(f.begin(), f.end(), 0.0);
+            std::fill(pushed.begin(), pushed.end(), 0.0);
+            for (size_t l = 0; l < nl && l < sizes[c].size(); l++) {
+                for (size_t q = 0; q < N; q++) f[q] += sizes[c][l] * each[l][q];
+                for (size_t q = 0; q < pushed.size(); q++) pushed[q] += sizes[c][l] * eachOn[l][q];
+            }
+            const Settled a = settle(solver, touches, bolts, soft, 3e-6 * E * h, f, R.iterations, cancel, [&](float v) { setP(0.05f + 0.93f * ((float)c + v) / sizes.size()); });
+            if (stop()) { R.error = "Stopped"; return R; }
+            // did it take one of the soft springs to keep a part in place?
+            double all = 0;
+            for (size_t q = 0; q < N; q += 3) all += std::sqrt(f[q] * f[q] + f[q + 1] * f[q + 1] + f[q + 2] * f[q + 2]);
+            for (const Bolt& b : bolts) all += 0.1 * b.tight;
+            std::vector<double> hung(np, 0.0);
+            for (size_t q = 0; q < a.soft.size(); q++) hung[soft[q].owner] += Vector3Length(a.soft[q]);
+            const int worst = (int)(std::max_element(hung.begin(), hung.end()) - hung.begin());
+            std::string wrong;
+            if (!a.ok) wrong = "Could not work out what presses where: hold the parts better, or try Fine";
+            else if (hung[worst] > 0.02 * all) wrong = (many ? parts[worst].name : std::string("It")) + " can slide, turn or tip away: nothing holds it there";
+            if (!shown && !wrong.empty()) { R.tried.push_back({}); R.tried.back().safety = 0; R.tried.back().error = wrong; continue; }
+            if (!wrong.empty()) { R.error = wrong; return R; }
+            Result::Unit unit;
+            fillUnit(R, solver, a.u, pushed, {}, unit);
+            if (!shown) {
+                R.units.assign(1, std::move(unit));
+                R.ok = true;
+                R.tried.push_back(tryAmounts(R, {1}));
+                R.ok = false;
+                continue;
+            }
+            // what the supports push back with: whatever is missing at the held corners, and what leans
+            unit.react.assign(s.supports.size(), {0, 0, 0});
+            solver.setTies({});
+            solver.apply(a.u, Ap, true);
+            for (size_t q = 0; q < held.size(); q++) {
+                const size_t n = (size_t)held[q].first * 3;
+                Vector3& v = unit.react[heldBy[q]];
+                v = Vector3Add(v, {(float)(Ap[n] - f[n] - a.outer[n]), (float)(Ap[n + 1] - f[n + 1] - a.outer[n + 1]), (float)(Ap[n + 2] - f[n + 2] - a.outer[n + 2])});
+            }
+            std::vector<float> spread(s.supports.size(), 0.0f), up(s.supports.size(), 0.0f);
+            for (size_t q = 0; q < restsUsed.size(); q++) {
+                const size_t t = used.size() + q;
+                const int by = restsUsed[q].support;
+                unit.react[by] = Vector3Add(unit.react[by], a.force[t]);
+                spread[by] += size[t];
+                if (a.push[t] <= 0) up[by] += size[t];
+            }
+            for (size_t q = 0; q < spread.size(); q++) R.lifted.push_back(spread[q] > 0 ? up[q] / spread[q] : 0);
+            for (size_t q = 0; q < bolts.size(); q++) {
+                ScrewAnswer w;
+                w.pull = (float)a.pull[q];
+                w.side = a.side[q];
+                const int into = s.screws[q].into;
+                if (into >= 0 && parts[into].material.layer > 0)
+                    w.takes = 0.5f * PI * 2 * s.screws[q].radius * std::min(grabs[q].deep, 6 * s.screws[q].radius) * parts[into].material.yield / std::sqrt(3.0f);
+                R.screws.push_back(w);
+                if (into < 0 && s.screws[q].support >= 0) {
+                    Vector3& v = unit.react[s.screws[q].support];
+                    v = Vector3Add(v, Vector3Add(w.side, Vector3Scale(s.screws[q].dir, w.pull)));
+                }
+            }
+            std::map<std::pair<int, int>, int> which;
+            for (size_t q = 0; q < used.size(); q++) {
+                auto [it, fresh] = which.try_emplace({used[q].pa, used[q].pb}, (int)R.joints.size());
+                if (fresh) { R.joints.emplace_back(); R.joints.back().a = used[q].pa; R.joints.back().b = used[q].pb; R.joints.back().how = s.meets(used[q].pa, used[q].pb); }
+                Joint& J = R.joints[it->second];
+                J.area += size[q];
+                J.at = Vector3Add(J.at, Vector3Scale(slotPos(used[q].a), size[q]));
+                J.force = Vector3Add(J.force, a.force[q]);
+                if (a.push[q] > 0) J.worst = std::max(J.worst, (float)a.push[q] / size[q]);
+                else J.open += size[q];
+            }
+            for (Joint& J : R.joints) if (J.how != Meet::Glued) { J.at = Vector3Scale(J.at, 1 / J.area); J.open /= J.area; }
+            unit.force.assign(f.begin(), f.end());
+            R.units.assign(1, std::move(unit));
+        }
+        for (int n : grabbed)
+            for (int k = 0; k < nc; k++) if (R.cornerNode[k] == n) R.nodeHeld[k] = 1;
+    } else for (size_t l = 0; l < nl; l++) {
         if (!loadForces(l, r)) return R;
         std::fill(u.begin(), u.end(), 0.0);
         const bool fine = solver.solve(r, u, 1e-6, R.iterations, cancel, [&](float v) { setP(0.05f + 0.93f * ((float)l + v) / nl); });
@@ -1178,7 +1457,8 @@ void showShape(Result& R, const std::vector<float>& shape) {
     shade(R, R.skin);
 }
 
-void combine(Result& R, const std::vector<float>& amounts) {
+void combine(Result& R, const std::vector<float>& sizes) {
+    const std::vector<float> amounts = R.whole ? std::vector<float>{1} : sizes;
     if (!R.ok || amounts.size() != R.units.size()) return;
     const size_t nn = R.nodeAt.size();
     std::vector<float>& sum = R.tensor;
@@ -1251,7 +1531,7 @@ void combine(Result& R, const std::vector<float>& amounts) {
             float most = 0;
             for (size_t l = 0; l < R.units.size(); l++) {
                 float v = std::fabs(amounts[l]) * vonMises(&R.units[l].stress[(size_t)n * 6]);
-                if (v > most) { most = v; s.load = (int)l; }
+                if (v > most && !R.whole) { most = v; s.load = (int)l; }
             }
             R.spots.push_back(s);
         }
@@ -1262,6 +1542,7 @@ void combine(Result& R, const std::vector<float>& amounts) {
     // what the joints have to hold
     size_t bit = 0;
     for (Joint& J : R.joints) {
+        if (J.how != Meet::Glued) continue;  // worked out with the contact
         J.force = {0, 0, 0};
         J.pull = J.worst = 0;
         for (const Joint::Bit& b : J.bits) {
@@ -1380,7 +1661,7 @@ Tried tryAmounts(const Result& R, const std::vector<float>& amounts) {
     float share = 0;
     for (size_t l = 0; l < R.units.size(); l++) {
         const float v = std::fabs(amounts[l]) * vonMises(&R.units[l].stress[(size_t)top * 6]);
-        if (v > share) { share = v; out.load = (int)l; }
+        if (v > share && !R.whole) { share = v; out.load = (int)l; }
     }
     return out;
 }
@@ -1405,7 +1686,7 @@ std::vector<float> useShares(const Result& R, const std::vector<float>& limits) 
 }
 
 float mostAmount(const Result& R, const std::vector<float>& amounts, int l, float target) {
-    if (!R.ok || l < 0 || l >= (int)R.units.size() || amounts.size() != R.units.size() || target <= 0) return -1;
+    if (!R.ok || R.whole || l < 0 || l >= (int)R.units.size() || amounts.size() != R.units.size() || target <= 0) return -1;
     const std::vector<float>& one = R.units[l].stress;
     std::vector<float> rest = R.tensor;
     for (size_t q = 0; q < rest.size(); q++) rest[q] -= amounts[l] * one[q];

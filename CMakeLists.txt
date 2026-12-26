@@ -101,7 +101,9 @@ add_executable(ParametricCAD
     src/Studies.cpp
     src/LighterShape.cpp
     src/CheckStudies.cpp
-    src/CheckParts.cpp src/CheckLoads.cpp
+    src/CheckParts.cpp
+    src/CheckLoads.cpp
+    src/Contact.cpp
     src/StressStudy.cpp
     src/StressReport.cpp
     src/AppStress.cpp

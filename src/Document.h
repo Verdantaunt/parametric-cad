@@ -620,7 +620,7 @@ struct StressLoad {
     int   dir = 0;                  // force: 0 push in, 1 pull out, 2 down, 3 up, 4 +X, 5 -X, 6 +Z, 7 -Z, 8 along `way`
                                     // pressure: 0 push, 1 suck. twist: 0 clockwise seen from outside, 1 the other way
     Vector3 way{0, -1, 0};          // force with dir 8: which way it points (any length)
-    std::vector<float> sizes;       // its amount in each of StressStudy::cases (0 = not there); that of the open case is `amount`
+    std::vector<float> sizes{};     // its amount in each of StressStudy::cases (0 = not there); that of the open case is `amount`
 };
 // One situation the part has to stand: the same loads, each with a size of its own.
 struct StressCase {
