@@ -15,7 +15,9 @@ so **add a section here before releasing a new version**.
 - **Holes stay on their posts while you type a new size.** Typing 110 goes by way of 1 and 11, and on a part that small they could jump to another edge
   and stay there. The same goes for everything else that is placed on faces and edges, and while you drag.
 - **Very long timelines** (hundreds of steps) rebuild up to twice as fast after a change.
+- **The motion study opens faster.** Finding out where the parts of the robot arm stop took 6 seconds, now 1. *Interference* is more than twice as fast too.
 - The Construct tools could read a step that was already gone. Fixed.
+- **Delete face** on a part with more than 32 faces around the hole could mix some of them up. Fixed.
 - `Space` plays and pauses the motion study, as the tip always claimed.
 
 ## v1.28.0

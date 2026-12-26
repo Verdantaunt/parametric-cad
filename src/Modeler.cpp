@@ -24,6 +24,8 @@
 #include <stdexcept>
 #include <cstdio>
 #include <climits>
+#include <cstring>
+#include <thread>
 #include <numeric>
 #include <tuple>
 #include <map>
@@ -2352,6 +2354,28 @@ static Manifold placed(const Manifold& m, const Matrix& t) {
     return m.Transform(x);
 }
 
+// Could what is in box `a`, moved by `t`, touch box `b`? Quick, and never no when it does.
+static bool mayMeet(const manifold::Box& a, const Matrix& t, const manifold::Box& b) {
+    manifold::Box now;
+    for (int k = 0; k < 8; k++) {
+        const double x = k & 1 ? a.max.x : a.min.x, y = k & 2 ? a.max.y : a.min.y, z = k & 4 ? a.max.z : a.min.z;
+        now.Union(vec3(t.m0 * x + t.m4 * y + t.m8 * z + t.m12, t.m1 * x + t.m5 * y + t.m9 * z + t.m13, t.m2 * x + t.m6 * y + t.m10 * z + t.m14));
+    }
+    return manifold::Box(now.min - vec3(0.01), now.max + vec3(0.01)).DoesOverlap(b);
+}
+
+// The first of count steps for which hit(step) is true, or count. Tries a few at a time side by side.
+static int firstHit(int count, const std::function<bool(int)>& hit) {
+    const int at_once = (int)std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    for (int from = 0; from < count; from += at_once) {
+        const int n = std::min(at_once, count - from);
+        std::vector<char> hits(n, 0);
+        sideBySide(n, [&](size_t k) { hits[k] = hit(from + (int)k); });
+        for (int k = 0; k < n; k++) if (hits[k]) return from + k;
+    }
+    return count;
+}
+
 static std::vector<Triangle3> trianglesOf(const Manifold& m) {
     std::vector<Triangle3> out;
     manifold::MeshGL mesh = m.GetMeshGL();
@@ -2445,16 +2469,24 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
         Manifold whole = self->second;  // with the rest of its component
         for (int b : doc.together(body))
             if (auto m = bodies.find(b); b != body && m != bodies.end()) whole = whole + m->second;
-        bool hit = false;
-        for (int s = 0; s <= steps && !hit; s++) {
-            float v = j.motionMin + (j.motionMax - j.motionMin) * s / (float)steps;
-            Manifold moved = placed(whole, bodyMotion(doc, r, body, {{j.id, v}}));
-            for (auto& [other, solid] : bodies) {
-                if (other == body || solid.IsEmpty() || std::find(carried.begin(), carried.end(), other) != carried.end()) continue;
-                const double vol = sharedVolume(moved ^ solid);
-                if (vol > 0) { out.push_back({j.id, other, v, vol}); hit = true; break; }
+        if (whole.IsEmpty()) continue;
+        const manifold::Box box = whole.BoundingBox();
+        std::vector<std::pair<int, const Manifold*>> others;
+        for (auto& [other, solid] : bodies)
+            if (other != body && !solid.IsEmpty() && std::find(carried.begin(), carried.end(), other) == carried.end()) others.push_back({other, &solid});
+        std::vector<MotionHit> found(steps + 1);
+        const int s = firstHit(steps + 1, [&](int s) {
+            const float v = j.motionMin + (j.motionMax - j.motionMin) * s / (float)steps;
+            const Matrix way = bodyMotion(doc, r, body, {{j.id, v}});
+            const Manifold moved = placed(whole, way);
+            for (const auto& [other, solid] : others) {
+                if (!mayMeet(box, way, solid->BoundingBox())) continue;
+                const double vol = sharedVolume(moved ^ *solid);
+                if (vol > 0) { found[s] = {j.id, other, v, vol}; return true; }
             }
-        }
+            return false;
+        });
+        if (s <= steps) out.push_back(found[s]);
     }
     return out;
 }
@@ -2518,27 +2550,29 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
     if (mover.IsEmpty() || rest.IsEmpty()) return true;
     if (sharedVolume(mover ^ rest) > 0) return false;  // stuck in something already: can't tell
     float start = std::clamp(jointRest(joint), lo, hi);
+    const manifold::Box around = mover.BoundingBox(), there = rest.BoundingBox();
     auto hits = [&](float v) {
         JointValues values = {{joint.id, v}};
+        std::vector<Matrix> ways;
+        for (auto& [id, solid] : movers) ways.push_back(bodyMotion(doc, r, id, values));
+        const bool together = std::all_of(ways.begin(), ways.end(), [&](const Matrix& m) { return std::memcmp(&m, &ways[0], sizeof m) == 0; });
+        if (together) return mayMeet(around, ways[0], there) && sharedVolume(placed(mover, ways[0]) ^ rest) > 0;  // (one piece: no need to join them each time)
         Manifold moved;
-        for (auto& [id, solid] : movers) moved = moved + placed(*solid, bodyMotion(doc, r, id, values));
+        for (size_t k = 0; k < movers.size(); k++) moved = moved + placed(*movers[k].second, ways[k]);
         return sharedVolume(moved ^ rest) > 0;
     };
     // walk out from where it rests to each end; at the first hit, narrow down where contact starts
     for (int side = 0; side < 2; side++) {
         float end = side ? hi : lo;
-        float freeV = start;
-        for (int s = 1; s <= steps; s++) {
-            float v = start + (end - start) * s / (float)steps;
-            if (!hits(v)) { freeV = v; continue; }
-            float a = freeV, b = v;
-            for (int k = 0; k < 10; k++) {
-                float m = (a + b) / 2;
-                (hits(m) ? b : a) = m;
-            }
-            (side ? hi : lo) = a;
-            break;
+        auto at = [&](int s) { return start + (end - start) * s / (float)steps; };
+        const int s = 1 + firstHit(steps, [&](int k) { return hits(at(k + 1)); });
+        if (s > steps) continue;
+        float a = at(s - 1), b = at(s);
+        for (int k = 0; k < 10; k++) {
+            float m = (a + b) / 2;
+            (hits(m) ? b : a) = m;
         }
+        (side ? hi : lo) = a;
     }
     return true;
 }
