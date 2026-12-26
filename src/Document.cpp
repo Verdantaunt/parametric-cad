@@ -1938,7 +1938,7 @@ std::string saveDocument(const Document& doc) {
             }
         }
         if (!st.probes.empty()) js["probes"] = faces(st.probes);
-        if (st.kind) js["kind"] = st.kind;
+        if (st.kind && st.kind != 5) js["kind"] = st.kind;  // (older versions don't know the drop test: they open it as a stress study)
         if (!st.cases.empty()) {
             js["cases"] = json::array();
             for (size_t c = 0; c < st.cases.size(); c++) js["cases"].push_back({{"name", st.cases[c].name}, {"weight", (int)c == st.caseAt ? st.weight : st.cases[c].weight}});
@@ -1957,6 +1957,10 @@ std::string saveDocument(const Document& doc) {
             for (const StressTouch& t : st.touches) js["touches"].push_back({t.a, t.b, t.how});
         }
         if (st.keep != 50) js["keep"] = st.keep;
+        if (st.kind == 5 || st.dropHigh != 1000 || st.dropOn) {
+            js["drop"] = {{"open", st.kind == 5}, {"high", st.dropHigh}, {"on", st.dropOn}};
+            if (st.dropOn == 6) js["drop"]["spot"] = faces({st.dropSpot});
+        }
         if (!st.warm.empty() || st.air != 20 || st.cooling != 10) {
             json warm = json::array();
             for (const StressHeat& w : st.warm) warm.push_back({{"fixed", w.fixed}, {"amount", w.amount}, {"faces", faces(w.faces)}});
@@ -2208,6 +2212,15 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             st.kind = std::clamp(js.value("kind", 0), 0, 4);
             st.bothWays = js.value("bothWays", false);
             st.keep = std::clamp(js.value("keep", 50.0f), 10.0f, 95.0f);
+            if (js.contains("drop")) {
+                const json& d = js.at("drop");
+                if (d.value("open", false)) st.kind = 5;
+                st.dropHigh = std::clamp(d.value("high", 1000.0f), 1.0f, 1e6f);
+                st.dropOn = std::clamp(d.value("on", 0), 0, 6);
+                const std::vector<StressFace> spot = faces(d, "spot");
+                if (!spot.empty()) st.dropSpot = spot[0];
+                else if (st.dropOn == 6) st.dropOn = 0;
+            }
             st.air = std::clamp(js.value("air", 20.0f), -273.0f, 5000.0f);
             st.cooling = std::clamp(js.value("cooling", 10.0f), 0.0f, 1e5f);
             if (js.contains("warm"))

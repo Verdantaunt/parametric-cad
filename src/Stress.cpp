@@ -380,8 +380,8 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
     for (const Support& q : s.supports) touching |= q.lean;
     for (const Pair& q : s.pairs) touching |= q.how != Meet::Glued;
     if (!s.wrong.empty()) { R.error = s.wrong; return R; }
-    if (s.supports.empty() && s.screws.empty()) { R.error = "Pick a face that is held first"; return R; }
-    if (s.loads.empty() && !s.noLoads) { R.error = "Add a load first"; return R; }
+    if (s.supports.empty() && s.screws.empty() && !s.free) { R.error = "Pick a face that is held first"; return R; }
+    if (s.loads.empty() && !s.noLoads && !s.free) { R.error = "Add a load first"; return R; }
     auto loadName = [&](size_t l) { return s.loads[l].name.empty() ? "Load " + std::to_string(l + 1) : s.loads[l].name; };
     setP(0.01f);
 
@@ -951,6 +951,11 @@ Result solve(const Setup& s, std::atomic<float>* progress, std::atomic<bool>* ca
                     loose.push_back({best, cellPart[all[i][0]]});
                 }
             }
+        } else if (s.free) {
+            std::vector<size_t> most;
+            lumps(false, [&](const std::vector<size_t>& lump) { if (lump.size() > most.size()) most = lump; });
+            any = !most.empty();
+            for (size_t c : most) keep[c] = 1;
         } else lumps(false, [&](const std::vector<size_t>& lump) {
             const std::vector<size_t> held = cornersOf(lump, [&](size_t n) { return holdOf[n] >= 0; });
             const bool firm = isFirm(held, [&](size_t n) { return holds[holdOf[n]]; });

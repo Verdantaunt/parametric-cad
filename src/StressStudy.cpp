@@ -330,7 +330,7 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
         for (int c = 0; c < (int)s.cases.size(); c++) if (c != s.caseAt) out.cases.push_back(amounts(openCase(s, c)));
     }
     const std::vector<Triangle3>& all = found.from(tris);
-    for (size_t i = 0; i < s.holds.size(); i++) {
+    for (size_t i = 0; i < s.holds.size() && s.kind != 5; i++) {
         const StressHold& h = s.holds[i];
         fea::Support sup;
         if (h.kind < 3) sup.tris = local(allTris(found.holds[i]));
@@ -379,7 +379,8 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
     }
     std::vector<float> size = amounts(s);
     out.noLoads = s.kind == 1 || s.kind == 3;
-    for (size_t i = 0; i < s.loads.size() && s.kind != 1; i++) {
+    out.free = s.kind == 5;
+    for (size_t i = 0; i < s.loads.size() && s.kind != 1 && s.kind != 5; i++) {
         fea::Load l;
         std::vector<int> face = allTris(found.loads[i]);
         l.kind = s.loads[i].kind == 1 ? fea::LoadKind::Pressure : s.loads[i].kind == 2 ? fea::LoadKind::Twist : fea::LoadKind::Force;
@@ -394,7 +395,7 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
         }
         out.loads.push_back(l);
     }
-    if (anyWeight(s) && s.kind != 1) {
+    if (anyWeight(s) && s.kind != 1 && s.kind != 5) {
         fea::Load l;
         l.kind = fea::LoadKind::Weight;
         l.name = "Own weight";
@@ -410,8 +411,24 @@ fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector
     return out;
 }
 
+const std::vector<std::string> dropSides = {"Its bottom", "Its top", "Its front", "Its back", "Its left side", "Its right side", "A place you pick"};
+Vector3 dropWay(const StressStudy& s, Vector3 middle) {
+    static const Vector3 ways[] = {{0, 0, -1}, {0, 0, 1}, {0, -1, 0}, {0, 1, 0}, {-1, 0, 0}, {1, 0, 0}};
+    if (s.dropOn < 6) return fromUser(ways[std::clamp(s.dropOn, 0, 5)]);
+    const Vector3 to = Vector3Subtract(s.dropSpot.p, middle);  // the place right under where its weight is
+    return Vector3Length(to) > 1e-4f ? Vector3Normalize(to) : Vector3{0, -1, 0};
+}
+std::string dropText(const StressStudy& s) {
+    if (s.dropOn == 6) return "on the place you picked";
+    std::string t = dropSides[std::clamp(s.dropOn, 0, 5)];
+    t[0] = 'i';
+    return "on " + t;
+}
+std::string metres(float mm) { return mm < 995 ? num3(mm / 10) + " cm" : num3(mm / 1000) + " m"; }
+
 std::vector<float> amounts(const StressStudy& s) {
     std::vector<float> out;
+    if (s.kind == 5) return {1};  // the fall
     if (s.kind == 1) return out;  // vibration: how it shakes does not depend on the loads
     for (const StressLoad& l : s.loads)
         // twist: Nm -> N mm, and clockwise seen from outside is against the right-hand rule

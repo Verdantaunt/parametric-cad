@@ -646,7 +646,7 @@ struct StressTouch {
     int how = 0;                    // 0 glued, 1 leans (friction), 2 slides
 };
 struct StressStudy {
-    int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape
+    int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape, 5 a drop
     int  body = -1;                 // the body studied (from the first face picked)
     std::vector<StressPart> more;   // ... and the bodies that are tested together with it
     float join = 0.05f;             // bodies closer than this are glued to each other, mm
@@ -668,7 +668,10 @@ struct StressStudy {
     std::vector<StressHeat> warm;   // heat study
     float air = 20, cooling = 10;   // degrees C round the part, W/m2K it takes away
     float keep = 50;                // lighter shape: % of the material to keep
-    bool used() const { return kind || !more.empty() || join != 0.05f || touch || !touches.empty() || grip != 0.3f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || !cases.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
+    float dropHigh = 1000;          // drop test: from how high, mm
+    int   dropOn = 0;               // ... what it lands on: 0 bottom, 1 top, 2 front, 3 back, 4 left, 5 right, 6 dropSpot
+    StressFace dropSpot;            // a place on the part
+    bool used() const { return dropHigh != 1000 || dropOn || kind || !more.empty() || join != 0.05f || touch || !touches.empty() || grip != 0.3f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || !cases.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.

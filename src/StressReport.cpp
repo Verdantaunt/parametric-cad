@@ -332,7 +332,7 @@ struct Writer {
             b.row({"Screw", "Pulled by", "Sideways", "Thread is torn out at"}, to, kLeft, true);
             for (size_t i = 0; i < res.screws.size(); i++) {
                 const fea::ScrewAnswer& q = res.screws[i];
-                b.row({i < res.screwNames.size() ? res.screwNames[i] : "", num3(q.pull) + " N", num3(Vector3Length(q.side)) + " N", q.takes > 0 ? "about " + shortNum(q.takes) + " N" : "not known"}, to, kLeft,
+                b.row({i < res.screwNames.size() ? res.screwNames[i] : "", num3(q.pull) + " N", num3(Vector3Length(q.side)) + " N", q.takes > 0 ? "about " + shortNum(q.takes) + " N" : "not known here"}, to, kLeft,
                       false, q.takes > 0 ? safetyInk(q.takes / std::max(1.0f, q.pull)) : kInk);
             }
             b.words("With the tightening counted in. Where the thread is torn out is a rough guess for a screw in plastic. The strength of the screw itself is not checked.", kLeft, kWide, kSmall, kGrey);
@@ -348,7 +348,7 @@ struct Writer {
     {
         const std::vector<float> ends = {80, 104, 126, 152, kWide};
         if (res.whole) {  // they can't be taken apart
-            for (int i = 0; i < (int)s.loads.size(); i++) { b.p().text(shortened(loadText(s, i), kText, kWide), kLeft, b.y, kText); b.y += kRow; }
+            for (int i = 0; i < (int)s.loads.size(); i++) if (s.loads[i].amount != 0 || s.cases.empty()) { b.p().text(shortened(loadText(s, i), kText, kWide), kLeft, b.y, kText); b.y += kRow; }
             if (s.weight) { b.p().text("Own weight: pulls down", kLeft, b.y, kText); b.y += kRow; }
             b.words("All together, as what presses where depends on all of them. Twice the loads is not always twice the stress here.", kLeft, kWide, kSmall, kGrey);
             return;
@@ -370,7 +370,7 @@ struct Writer {
         b.room(20 + kRow * tried.size(), "Load cases");
         b.heading("Load cases", kLeft, kWide);
         const std::vector<float> ends = {74, 100, 124, 148, kWide};
-        b.row({"Case", "Stress", "Moves", "Safety factor", "Mostly from"}, ends, kLeft, true);
+        b.row({"Case", "Stress", "Moves", "Safety factor", res.whole ? "" : "Mostly from"}, ends, kLeft, true);
         for (int c = 0; c < (int)tried.size(); c++)
             b.row({shortened(s.cases[c].name + (c == s.caseAt ? "  (this report)" : ""), kText, 58), num3(tried[c].stress) + " MPa", num3(tried[c].disp) + " mm", factorText(tried[c].safety),
                    tried[c].load >= 0 ? solvedName(s, tried[c].load) : ""}, ends, kLeft, false, safetyInk(tried[c].safety), c == worst);
@@ -553,7 +553,7 @@ struct Writer {
         for (const fea::Joint& j : res.joints)
             for (const fea::Joint::Bit& q : j.bits) byJoint |= Vector3Distance(res.nodeAt[q.a], h.at) < res.h * 1.6f;
         if (byJoint) say += " It is at a joint: the edge of one is sharp here, and glue or a rounded edge takes some of that away.";
-        if (byHold) say += " It is right beside a held face, where the numbers are least certain.";
+        if (byHold) say += s.kind == 5 ? " It is close to where the part lands: a bigger rounding there helps, and the numbers are least certain." : " It is right beside a held face, where the numbers are least certain.";
         bool byPoint = false;
         auto close = [&](const std::vector<StressFace>& faces) { for (const StressFace& f : faces) byPoint |= f.spot > 0 && Vector3Distance(f.p, h.at) < f.spot / 2 + res.h * 2; };
         for (const StressHold& q : s.holds) close(q.faces);
@@ -564,7 +564,7 @@ struct Writer {
     }
     }
     void otherWays() {
-    b.page("Other ways to make it", many ? "The same shape and the same loads, worked out for other print directions." : "The same shape and the same loads, worked out for other print directions and materials.");
+    b.page("Other ways to make it", "The same shape and the same " + std::string(s.kind == 5 ? "fall" : "loads") + ", worked out for other print directions" + (many ? "." : " and materials."));
     if (printed) {
         b.heading("Print direction", kLeft, kWide);
         const std::vector<float> ends = {84, 104};
@@ -589,13 +589,15 @@ struct Writer {
                 const fea::Material& o = fea::materials()[m];
                 if ((o.layer <= 0) != (metal == 1)) continue;
                 const float bond = o.layer > 0 && (layered || !printed) && s.layers ? o.yield * o.layer : 0;
-                const float q = fea::safetyWithLayers(res, layerDir(s.layers), o.yield, bond);
+                // in a fall a stiff or heavy material is hit harder: the stress follows the root of both
+                const float hit = s.kind == 5 ? std::sqrt(o.E * o.density / (mat.E * mat.density)) : 1, bend = s.kind == 5 ? std::sqrt(mat.E * o.density / (o.E * mat.density)) : mat.E / o.E;
+                const float q = fea::safetyWithLayers(res, layerDir(s.layers), o.yield / hit, bond / hit);
                 bars(kLeft + 112, q);
-                b.row({std::string(o.name) + ((int)m == s.material ? "  (now)" : ""), num3(res.maxDisp * mat.E / o.E) + " mm", num3(res.mass * o.density / mat.density) + " g", factorText(q)},
+                b.row({std::string(o.name) + ((int)m == s.material ? "  (now)" : ""), num3(res.maxDisp * bend) + " mm", num3(res.mass * o.density / mat.density) + " g", factorText(q)},
                       ends, kLeft, false, kInk, (int)m == s.material);
             }
         b.y += 1;
-        b.words("Bars show the safety factor from 0 to 5, the thin line is at 2. The other materials are close estimates: the same stress held up against their strength.", kLeft, kWide, kSmall, kGrey);
+        b.words(std::string("Bars show the safety factor from 0 to 5, the thin line is at 2. The other materials are close estimates: ") + (s.kind == 5 ? "stiff and heavy ones are hit harder by the same fall." : "the same stress held up against their strength."), kLeft, kWide, kSmall, kGrey);
     }
     }
     void points() {
@@ -652,6 +654,7 @@ struct Writer {
     void vibration();
     void buckling();
     void heat();
+    void drop();
 };
 
 void Writer::stress() {
@@ -996,9 +999,49 @@ void Writer::heat() {
         "Counted: how it ends up after a long time. Not counted: how fast it gets there, heat that shines from one thing to another, plastic that gets weaker as it warms up, and plastic that slowly sags.");
 }
 
+// ---------------------------------------------------------------------------
+// Drop test
+// ---------------------------------------------------------------------------
+void Writer::drop() {
+    const fea::Drop& d = *r.drop;
+    const float sf = res.safety, most = s.dropHigh * sf * sf;
+    const std::string high = metres(s.dropHigh), from = most > 20000 ? "more than 20 m" : "about " + metres(most);
+    front("Drop test");
+    answer("Safety factor", factorText(sf), safetyInk(sf), sf >= 2 ? "Survives" : sf >= 1 ? "Just survives" : "Breaks",
+           "Dropped from " + high + " " + dropText(s) + ", on a floor as hard as concrete. " + (sf >= 1 ? "It would break from " + from + "." : "It takes a fall from " + from + "."));
+    b.y += b.picture(r.stress, kLeft, b.y, kWide, "The highest stress each place is under at any time. The numbers are the weakest spots.") + 3;
+    stressScale(kLeft, b.y, kWide);
+    b.y += 13;
+    figures({{"Highest stress", num3(res.maxStress) + " MPa"}, {"Lands at", num3(d.speed) + " m/s"}, {"Pushed with", num3(d.force) + " N"}, {"Brakes with", num3(d.g) + " g"}, {"On the floor", num3(d.time) + " ms"}});
+    {
+        std::vector<std::string> say;
+        if (!res.spots.empty()) {
+            const Vector3 at = toUser(res.spots[0].at);
+            std::snprintf(buf, sizeof buf, "The weakest spot is at X %.1f, Y %.1f, Z %.1f (up) mm", at.x, at.y, at.z);
+            say.push_back(std::string(buf) + (many ? ", in " + partText(res.spots[0].part) + "." : "."));
+        }
+        if (d.dent > 0.1f) say.push_back("About " + num3(d.dent) + " mm is squeezed flat where it lands. That place is not counted in the safety factor.");
+        say.push_back("Things inside or screwed on hit just as hard: " + num3(d.g) + " g makes 10 grams push like " + num3(d.g * 0.01f) + " kg.");
+        inShort(say);
+    }
+    setup("How it lands", "The square is the floor.");
+    b.words("It falls from " + high + " and lands " + dropText(s) + ". It weighs " + num3(res.mass) + " g.", kLeft, kWide, kText);
+    b.y += 5;
+    material();
+    parts();
+    allRound();
+    safetyAndMovement();
+    inside();
+    weakest();
+    otherWays();
+    how("the fall was followed in " + std::to_string(d.steps) + " tiny steps of time, from when it touches the floor until it is off it again.",
+        "Counted: how the part squeezes together, shakes and springs back. Not counted: bending for good, a floor that gives way, the next bounces, that plastic is more brittle when it is hit "
+        "fast, and that a part which lands flat always tips a little first.");
+}
+
 }  // namespace
 
-const char* reportName(int kind) { return kind == 1 ? "vibration" : kind == 2 ? "buckling" : kind == 3 ? "heat" : "stress"; }
+const char* reportName(int kind) { return kind == 1 ? "vibration" : kind == 2 ? "buckling" : kind == 3 ? "heat" : kind == 5 ? "drop" : "stress"; }
 
 std::string reportPdf(const Report& r, const StressStudy& s, const fea::Result& res, std::string& pdf) {
     if (!res.ok) return "The study has no answer yet";
@@ -1016,6 +1059,10 @@ std::string reportPdf(const Report& r, const StressStudy& s, const fea::Result& 
     case 3:
         if (!r.heat || !r.heat->ok) return "The study has no answer yet";
         w.heat();
+        break;
+    case 5:
+        if (!r.drop || !r.drop->ok) return "The study has no answer yet";
+        w.drop();
         break;
     default: return "Press Use this shape first: the report is about the finished part";
     }

@@ -1004,7 +1004,7 @@ private:
     // What is held and what pushes is m_doc.stress; this is the panel and the answer.
     struct StressJob;                        // the solve running in the background
     bool            m_stressOpen = false;
-    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load, 3 a point to read, 4 a warm face, 5 which bodies are tested
+    int             m_stressPick = 0;        // clicking faces adds to: 1 a held item, 2 a load, 3 a point to read, 4 a warm face, 5 which bodies are tested, 6 where it lands
     int             m_stressItem = 0;        // ... number this one; one past the end = a new one
     int             m_stressNewKind = 0;     // the kind of that new load
     int             m_stressView = 1;        // 0 setup, 1 stress, 2 safety factor, 3 movement, 4 between the layers, 5 temperature, 6 the lighter shape
@@ -1039,6 +1039,7 @@ private:
     void            openStress(bool open);
     void            stressClick();
     void            stressPick(int which, int item, int kind = 0);
+    void            stressPicked();
     bool            stressBody(size_t& first, size_t& end) const;
     study::Bodies   stressBodies() const;    // every body that is tested
     bool            stressTests(int body) const;
@@ -1059,6 +1060,7 @@ private:
     fea::Buckles    m_buckles;
     fea::Heat       m_heat;
     fea::Lighter    m_lighter;
+    fea::Drop       m_drop;
     std::vector<Triangle3> m_lighterTris;
     int             m_stressKind = -1;       // the kind of study shown last
     int             m_stressShape = 0;       // which way of shaking or buckling is shown
@@ -1079,6 +1081,7 @@ private:
     const fea::Skin& stressCutSkin() const;
     void            drawStressOverlay() const;
     void            drawStressLoads() const;
+    void            drawStressFloor() const;
     void            stressAuto();            // --stress: picks the two ends of the first body and solves (tests)
     void            exportStressReport();
     std::string     writeStressReport(const std::string& path);

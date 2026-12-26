@@ -258,6 +258,126 @@ void screws() {
     report(ok, "screw-turns", "loose: " + (turns.empty() ? "holds" : turns) + ". Tightened: " + (r.ok ? "holds" : r.error));
 }
 
+// Which way a screw goes, found from the hole that was clicked; and that everything new survives being saved.
+void clicked() {
+    char buf[320];
+    // an L: a plate against a wall with a hole through it, and a shelf that sticks out the other way
+    std::vector<Triangle3> tris;
+    auto add = [&](const std::vector<Triangle3>& t) { tris.insert(tris.end(), t.begin(), t.end()); };
+    auto tube = [&](float r, float z0, float z1, bool inside) {
+        std::vector<Triangle3> out;
+        for (int k = 0; k < 32; k++) {
+            const float a = k * 2 * PI / 32, b = (k + 1) * 2 * PI / 32, m = (a + b) / 2, way = inside ? -1.0f : 1.0f;
+            auto at = [&](float v, float z) { return Vector3{r * std::cos(v), r * std::sin(v), z}; };
+            const Vector3 n = {way * std::cos(m), way * std::sin(m), 0};
+            out.push_back({at(a, z0), at(b, z0), at(b, z1), n});
+            out.push_back({at(a, z0), at(b, z1), at(a, z1), n});
+        }
+        return out;
+    };
+    add(tube(2, 0, 6, true));
+    const std::vector<int> hole = [] { std::vector<int> all; for (int k = 0; k < 64; k++) all.push_back(k); return all; }();
+    add(box({-10, 10, 0}, {10, 16, 50}));  // (the shelf reaches out along +z)
+    const size_t mine = tris.size();
+    StressHold h;
+    h.kind = 3;
+    h.tight = 100;
+    fea::Screw q;
+    std::string wrong = study::findScrew(tris, {{1, "L", 0, 0, mine}}, 0, hole, h, q);
+    bool ok = wrong.empty() && q.dir.z < -0.99f && about(q.head.z, 6, 0.01) && about(q.length, 6, 0.01) && about(q.radius, 2, 0.03) && q.into < 0 && q.tight == 100;
+    h.turned = true;
+    ok = ok && study::findScrew(tris, {{1, "L", 0, 0, mine}}, 0, hole, h, q).empty() && q.dir.z > 0.99f && std::fabs(q.head.z) < 0.01f;
+    h.turned = false;
+    // a block behind it at the other end: that is what the screw goes into
+    add(box({-10, -10, 6}, {10, 9, 20}));
+    ok = ok && study::findScrew(tris, {{1, "L", 0, 0, mine}, {2, "Block", 0, mine, tris.size()}}, 0, hole, h, q).empty() && q.dir.z > 0.99f && q.into == 1;
+    const std::vector<Triangle3> shaft = tube(2, 0, 6, false);
+    wrong = study::findScrew(shaft, {{1, "Pin", 0, 0, shaft.size()}}, 0, hole, h, q);
+    const std::vector<Triangle3> flat = box({0, 0, 0}, {5, 5, 5});
+    const std::string flatWrong = study::findScrew(flat, {{1, "Box", 0, 0, flat.size()}}, 0, {0, 1}, h, q);
+    ok = ok && !wrong.empty() && !flatWrong.empty();
+    std::snprintf(buf, sizeof buf, "on a shaft: %s; on a flat face: %s", wrong.c_str(), flatWrong.c_str());
+    report(ok, "screw-found", buf);
+
+    Document doc, back;
+    StressStudy& s = doc.stress;
+    s.body = 1;
+    s.kind = 5;
+    s.touch = 1;
+    s.grip = 0.45f;
+    s.touches = {{1, 2, 2}};
+    s.holds = {{3, {{{1, 2, 3}, {0, 0, 1}}}}, {2, {{{4, 5, 6}, {0, 1, 0}}}}};
+    s.holds[0].tight = 250;
+    s.holds[0].turned = true;
+    s.dropHigh = 1500;
+    s.dropOn = 6;
+    s.dropSpot = {{7, 8, 9}, {0, 0, -1}, 1, 3};
+    std::string err;
+    ok = loadDocument(saveDocument(doc), back, err);
+    const StressStudy& b = back.stress;
+    ok = ok && b.kind == 5 && b.touch == 1 && b.grip == 0.45f && b.touches.size() == 1 && b.touches[0].how == 2 && b.holds.size() == 2 && b.holds[0].kind == 3 && b.holds[0].tight == 250 && b.holds[0].turned &&
+         b.holds[1].kind == 2 && !b.holds[1].turned && b.dropHigh == 1500 && b.dropOn == 6 && b.dropSpot.p.y == 8 && b.dropSpot.body == 3;
+    Document plain;  // and a design without a study says nothing about it
+    ok = ok && saveDocument(plain).find("\"drop\"") == std::string::npos && saveDocument(plain).find("\"stress\"") == std::string::npos;
+    report(ok, "loads-saved", err);
+}
+
+// Falls on a hard floor.
+void drops() {
+    char buf[320];
+    const Vector3 down = {0, -1, 0};
+    // A rod on its end: a wave of stress runs up and back down again, sqrt(E x density) times the speed. Then it's off.
+    {
+        fea::Setup s;
+        s.tris = box({0, 0, 0}, {10, 100, 10});
+        s.material.nu = 0;  // the textbook's rod doesn't get thicker when it's pressed
+        s.free = true;
+        s.targetElements = 5000;
+        fea::Result r = fea::solve(s);
+        const fea::Drop d = fea::drop(r, down, 1000);
+        const double E = 3500, rho = 1.24e-9, v = fea::speedFrom(1000), want = std::sqrt(E * rho) * v, ms = 2 * 100 / std::sqrt(E / rho) * 1000;
+        const float mid = r.ok ? fea::sampleAt(r, {10, 50, 5}, {1, 0, 0}).stress : 0;
+        const bool ok = d.ok && about(v, 4429, 0.001) && about(mid, want, 0.12) && about(d.time, ms, 0.08) && about(d.force, want * 100, 0.12);
+        std::snprintf(buf, sizeof buf, "%.2f MPa halfway up (want %.2f), %.3f ms on the floor (want %.3f), %.0f N (want %.0f), %.0f g, %d steps %s", mid, want, d.time, ms, d.force, want * 100, d.g, d.steps, (r.error + d.error).c_str());
+        report(ok, "drop-rod", buf);
+        fea::Result r4 = fea::solve(s);
+        const fea::Drop d4 = fea::drop(r4, down, 4000);
+        std::snprintf(buf, sizeof buf, "four times as high: %.3f times the stress (want 2)", r4.maxStress / std::max(1e-6f, r.maxStress));
+        report(d4.ok && about(r4.maxStress, 2 * r.maxStress, 0.01), "drop-higher", buf);
+    }
+    // A heavy block on a slender leg: a weight on a spring, F = speed x sqrt(k m). The wave in the leg may come on top.
+    {
+        fea::Setup s;
+        std::vector<Triangle3> leg = box({11, 0, 11}, {19, 40, 19}), block = box({0, 40, 0}, {30, 70, 30});
+        s.tris = leg;
+        s.tris.insert(s.tris.end(), block.begin(), block.end());
+        const fea::Material pla = {"PLA", 3500, 0.36f, 45, 1.24f}, steel = {"Steel", 210000, 0.3f, 235, 7.85f};
+        s.parts = {{"Leg", pla, leg.size(), 1, 0}, {"Block", steel, block.size(), 1, 0}};
+        s.free = true;
+        s.targetElements = 5000;
+        fea::Result r = fea::solve(s);
+        const fea::Drop d = fea::drop(r, down, 100);
+        const double k = 3500.0 * 64 / 40, m = 27000 * 7.85e-9 + 2560 * 1.24e-9 / 3, F = fea::speedFrom(100) * std::sqrt(k * m), wave = fea::speedFrom(100) * std::sqrt(3500 * 1.24e-9) * 64, ms = PI * std::sqrt(m / k) * 1000;
+        const bool ok = d.ok && d.force > F * 0.97 && d.force < (F + wave) * 1.05 && about(d.time, ms, 0.08) && r.parts.size() == 2 && r.parts[0].safety < r.parts[1].safety;
+        std::snprintf(buf, sizeof buf, "the floor pushes with %.0f N (want %.0f to %.0f) for %.3f ms (want about %.3f), leg safety %.2f, block %.1f, %d steps %s", d.force, F, F + wave, d.time, ms, r.ok ? r.parts[0].safety : 0, r.ok ? r.parts[1].safety : 0, d.steps, (r.error + d.error).c_str());
+        report(ok, "drop-block-on-leg", buf);
+    }
+    // A cube on its corner: it dents there, and the rest hardly notices
+    {
+        fea::Setup s;
+        s.tris = box({0, 0, 0}, {20, 20, 20});
+        s.free = true;
+        s.targetElements = 5000;
+        fea::Result r = fea::solve(s);
+        const Vector3 middle = fea::weightMiddle(r);
+        const fea::Drop d = fea::drop(r, Vector3Subtract({0, 0, 0}, middle), 1000);
+        const float near = r.ok ? fea::sampleAt(r, {5, 0, 5}, {0, -1, 0}).stress : 0, far = r.ok ? fea::sampleAt(r, {15, 20, 15}, {0, 1, 0}).stress : 0;
+        const bool ok = d.ok && Vector3Distance(middle, {10, 10, 10}) < 0.01f && Vector3Length(d.at) < 1.5f && d.dent > 0.5f && d.dent < 5 && near > 2 * far && d.time > 0.03f;
+        std::snprintf(buf, sizeof buf, "lands at %.1f %.1f %.1f, dent %.1f mm, %.0f N, %.3f ms, stress %.1f near and %.1f far off, safety %.2f, %d steps %s", d.at.x, d.at.y, d.at.z, d.dent, d.force, d.time, near, far, r.safety, d.steps, (r.error + d.error).c_str());
+        report(ok, "drop-corner", buf);
+    }
+}
+
 }  // namespace
 
 int checkLoads() {
@@ -265,5 +385,7 @@ int checkLoads() {
     loadCases();
     contact();
     screws();
+    clicked();
+    drops();
     return s_failures;
 }

@@ -100,6 +100,7 @@ struct Setup {
     Material               material = {"PLA", 3500, 0.36f, 45, 1.24f};
     int                    targetElements = 15000;
     bool                   noLoads = false;   // fine without loads: only the grid is wanted (vibration, heat)
+    bool                   free = false;      // nothing holds it: only the grid of the biggest piece (drop test)
     Vector3                layers{0, 0, 0};   // which way the layers are stacked; zero = the same strength every way
     float                  infill = 1;        // share of plastic inside the walls, 0..1
     float                  walls = 1.2f;      // thickness of walls, floors and roofs, mm (only used with infill < 1)

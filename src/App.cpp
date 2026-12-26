@@ -197,9 +197,9 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--rollback") && i + 1 < argc) m_rollback = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--overhang")) m_overhang = true;  // screenshots
         else if (!std::strcmp(argv[i], "--stress")) { m_stressOpen = m_stressAutoPending = true; }  // screenshots: study the first body
-        else if (!std::strcmp(argv[i], "--stress-kind") && i + 1 < argc) {  // 0 stress, 1 vibration, 2 buckling, 3 heat, 4 lighter
+        else if (!std::strcmp(argv[i], "--stress-kind") && i + 1 < argc) {  // 0 stress, 1 vibration, 2 buckling, 3 heat, 4 lighter, 5 drop
             m_stressOpen = m_stressAutoPending = true;
-            m_scriptKind = std::clamp(std::atoi(argv[++i]), 0, 4);
+            m_scriptKind = std::clamp(std::atoi(argv[++i]), 0, 5);
         }
         else if (!std::strcmp(argv[i], "--stress-bent")) { m_stressOpen = m_stressAutoPending = m_stressDeform = true; }
         else if (!std::strcmp(argv[i], "--stress-view") && i + 1 < argc) m_stressView = std::atoi(argv[++i]);  // 0 setup, 1 stress, 2 safety

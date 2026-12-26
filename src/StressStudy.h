@@ -82,6 +82,11 @@ std::string screwText(const fea::Result& r, int screw);           // "120 N, sid
 // The whole study as something fea::solve can run (only the triangles of the bodies, one after the other).
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies);
 fea::Setup makeSetup(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);
+// Drop test: down, as the part lies when it lands, and what that is called ("on its bottom").
+Vector3 dropWay(const StressStudy& s, Vector3 weightMiddle);
+std::string dropText(const StressStudy& s);
+extern const std::vector<std::string> dropSides;
+std::string metres(float mm);                                     // "1.5 m", "80 cm"
 // Everything a heat study needs beside that; the same triangles.
 fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, const Bodies& bodies);
 fea::HeatSetup makeHeat(const StressStudy& s, const Found& found, const std::vector<Triangle3>& tris, size_t first, size_t end);
@@ -124,6 +129,7 @@ struct Report {
     const fea::Modes*   modes = nullptr;                  // vibration
     const fea::Buckles* buckles = nullptr;                // buckling
     const fea::Heat*    heat = nullptr;                   // heat
+    const fea::Drop*    drop = nullptr;                   // drop test
     std::vector<Picture> shapes;                          // how it moves, one per way of shaking or buckling
     Picture warm;                                         // the temperatures ...
     std::vector<std::pair<std::string, Picture>> warmSides;  // ... from all round and cut open, with captions
