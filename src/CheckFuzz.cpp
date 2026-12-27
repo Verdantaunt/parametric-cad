@@ -75,6 +75,7 @@ int checkDamagedFiles(unsigned seed, int count, bool tell) {
     std::vector<std::string> good;
     for (int d : {1, 2, 3, 5, 6, 8, 10, 12, 14, 15, 17, 18, 20, 23, 24, 25, 28, 32, 33, 36, 37, 38, 39})
         if (d <= kDemoCount) good.push_back(saveDocument(makeDemo(d)));
+    for (int k = 0; k < 6; k++) good.push_back(togetherFile());  // (more often: it holds the most)
     int opened = 0, bad = 0;
     for (int n = 0; n < count; n++) {
         std::mt19937 dice(seed + (unsigned)n);

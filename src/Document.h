@@ -722,8 +722,10 @@ struct StressFace {
     int     body = -1;              // the body it is on; -1 = StressStudy::body
 };
 struct StressHold {
-    int kind = 0;                   // 0 fixed, 1 slides along the face (on a round hole: a pin)
+    int kind = 0;                   // 0 fixed, 1 slides along the face (on a round hole: a pin), 2 leans on something, 3 a screw through each hole
     std::vector<StressFace> faces;
+    float tight = 0;                // screws: tightened with, N
+    bool  turned = false;           // ... with the head at the other end than the program thinks
 };
 struct StressLoad {
     int   kind = 0;                 // 0 force (N), 1 pressure (MPa), 2 twist (N m)
@@ -732,6 +734,12 @@ struct StressLoad {
     int   dir = 0;                  // force: 0 push in, 1 pull out, 2 down, 3 up, 4 +X, 5 -X, 6 +Z, 7 -Z, 8 along `way`
                                     // pressure: 0 push, 1 suck. twist: 0 clockwise seen from outside, 1 the other way
     Vector3 way{0, -1, 0};          // force with dir 8: which way it points (any length)
+    std::vector<float> sizes{};     // its amount in each of StressStudy::cases (0 = not there); that of the open case is `amount`
+};
+// One situation the part has to stand: the same loads, each with a size of its own.
+struct StressCase {
+    std::string name;
+    bool        weight = false;     // the body's own weight counts (that of the open case is StressStudy::weight)
 };
 // Heat study: a face kept at a temperature, or one that heat flows into.
 struct StressHeat {
@@ -744,14 +752,24 @@ struct StressPart {
     int body = 0;
     int material = 0;               // index into fea::materials() (saved by name)
 };
+// How two of the bodies meet, when it is another way than StressStudy::touch.
+struct StressTouch {
+    int a = 0, b = 0;               // bodies
+    int how = 0;                    // 0 glued, 1 leans (friction), 2 slides
+};
 struct StressStudy {
-    int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape
+    int  kind = 0;                  // what is worked out: 0 stress, 1 vibration, 2 buckling, 3 heat, 4 a lighter shape, 5 a drop
     int  body = -1;                 // the body studied (from the first face picked)
     std::vector<StressPart> more;   // ... and the bodies that are tested together with it
     float join = 0.05f;             // bodies closer than this are glued to each other, mm
+    int   touch = 0;                // how bodies that touch meet: 0 glued, 1 lean on each other, 2 slide along each other
+    std::vector<StressTouch> touches;  // ... but these
+    float grip = 0.3f;              // friction
     std::vector<StressHold> holds;
     std::vector<StressLoad> loads;
     bool weight = false;            // the body's own weight pulls too
+    std::vector<StressCase> cases;  // load cases; empty = only one
+    int  caseAt = 0;                // the open one. study::openCase() changes it
     int  material = 0;              // index into fea::materials() (saved by name)
     int  detail = 1;                // 0 coarse, 1 normal, 2 fine
     int  layers = 1;                // how it is printed: 0 don't count the layers, 1 stacked up along Y, 2 along X, 3 along Z
@@ -762,7 +780,10 @@ struct StressStudy {
     std::vector<StressHeat> warm;   // heat study
     float air = 20, cooling = 10;   // degrees C round the part, W/m2K it takes away
     float keep = 50;                // lighter shape: % of the material to keep
-    bool used() const { return kind || !more.empty() || join != 0.05f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
+    float dropHigh = 1000;          // drop test: from how high, mm
+    int   dropOn = 0;               // ... what it lands on: 0 bottom, 1 top, 2 front, 3 back, 4 left, 5 right, 6 dropSpot
+    StressFace dropSpot;            // a place on the part
+    bool used() const { return dropHigh != 1000 || dropOn || kind || !more.empty() || join != 0.05f || touch || !touches.empty() || grip != 0.3f || bothWays || !warm.empty() || air != 20 || cooling != 10 || keep != 50 || !holds.empty() || !loads.empty() || !cases.empty() || weight || material || detail != 1 || layers != 1 || infill != 100 || walls != 1.2f || !probes.empty(); }
 };
 
 // A variant (design table row): a named set of parameter values, like S / M / L of the same part.

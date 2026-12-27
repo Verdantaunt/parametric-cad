@@ -442,6 +442,53 @@ void GridSolver::setStiff(const std::vector<float>& stiff) {
         };
         for (int c = 0; c < F.cells; c++) add(c);
     }
+    finish();
+}
+
+// The springs as every level sees them: each corner follows the corners of the big cube it is in.
+void GridSolver::setTies(const std::vector<Tie>& ties) {
+    m_levels[0].ties = ties;
+    for (size_t l = 1; l < m_levels.size(); l++) {
+        Level& L = m_levels[l];
+        const std::vector<Tie>& fine = m_levels[l - 1].ties;
+        L.ties.assign(fine.size(), {});
+        for (size_t t = 0; t < fine.size(); t++) {
+            Tie& out = L.ties[t];
+            out.k = fine[t].k;
+            for (Tie::End e : fine[t].ends) {
+                if (const int hold = l == 1 ? m_holdOf[e.node] : -1; hold >= 0) {  // only what the supports leave
+                    const GridHold& H = m_g.holds[hold];
+                    if (H.n == 3) continue;
+                    for (int d = 0; d < H.n; d++) {
+                        const float along = e.g.x * H.d[d].x + e.g.y * H.d[d].y + e.g.z * H.d[d].z;
+                        e.g = {e.g.x - along * H.d[d].x, e.g.y - along * H.d[d].y, e.g.z - along * H.d[d].z};
+                    }
+                }
+                for (int a = 0; a < 8; a++)
+                    if (const float w = L.weight[(size_t)e.node * 8 + a]; w != 0) out.ends.push_back({L.parent[(size_t)e.node * 8 + a], {e.g.x * w, e.g.y * w, e.g.z * w}});
+            }
+            std::sort(out.ends.begin(), out.ends.end(), [](const Tie::End& p, const Tie::End& q) { return p.node < q.node; });
+            size_t n = 0;
+            for (const Tie::End& e : out.ends) {
+                if (n && out.ends[n - 1].node == e.node) { Vector3& g = out.ends[n - 1].g; g = {g.x + e.g.x, g.y + e.g.y, g.z + e.g.z}; }
+                else out.ends[n++] = e;
+            }
+            out.ends.resize(n);
+        }
+    }
+    finish();
+}
+
+void GridSolver::pullTies(const Level& L, const Vec& x, Vec& y) {
+    for (const Tie& t : L.ties) {
+        double e = 0;
+        for (const Tie::End& q : t.ends) { const double* v = &x[(size_t)q.node * 3]; e += q.g.x * v[0] + q.g.y * v[1] + q.g.z * v[2]; }
+        e *= t.k;
+        for (const Tie::End& q : t.ends) { double* v = &y[(size_t)q.node * 3]; v[0] += e * q.g.x; v[1] += e * q.g.y; v[2] += e * q.g.z; }
+    }
+}
+
+void GridSolver::finish() {
     for (size_t l = 0; l < m_levels.size(); l++) {
         Level& L = m_levels[l];
         L.inv.assign((size_t)L.nodes * 3, 0.0);
@@ -449,8 +496,13 @@ void GridSolver::setStiff(const std::vector<float>& stiff) {
             for (int a = 0; a < 8; a++)
                 for (int d = 0; d < 3; d++) {
                     const int i = 3 * a + d;
-                    L.inv[(size_t)L.cellNode[(size_t)c * 8 + a] * 3 + d] += l ? L.K[(size_t)c * 576 + i * 25] : brickOf(c).K[i][i] * stiff[c];
+                    L.inv[(size_t)L.cellNode[(size_t)c * 8 + a] * 3 + d] += l ? L.K[(size_t)c * 576 + i * 25] : brickOf(c).K[i][i] * m_g.stiff[c];
                 }
+        for (const Tie& t : L.ties)
+            for (const Tie::End& q : t.ends) {
+                double* v = &L.inv[(size_t)q.node * 3];
+                v[0] += t.k * q.g.x * q.g.x; v[1] += t.k * q.g.y * q.g.y; v[2] += t.k * q.g.z * q.g.z;
+            }
         double most = 0;
         for (double v : L.inv) most = std::max(most, v);
         for (double& v : L.inv) v = v > most * 1e-9 ? 1 / v : 0;
@@ -476,8 +528,14 @@ void GridSolver::setStiff(const std::vector<float>& stiff) {
     for (int c = 0; c < C.cells; c++)
         for (int i = 0; i < 24; i++)
             for (int j = 0; j < 24; j++) {
-                const double v = m_levels.size() > 1 ? (double)C.K[(size_t)c * 576 + i * 24 + j] : brickOf(c).K[i][j] * stiff[c];
+                const double v = m_levels.size() > 1 ? (double)C.K[(size_t)c * 576 + i * 24 + j] : brickOf(c).K[i][j] * m_g.stiff[c];
                 m_direct[(size_t)(C.cellNode[(size_t)c * 8 + i / 3] * 3 + i % 3) * n + C.cellNode[(size_t)c * 8 + j / 3] * 3 + j % 3] += v;
+            }
+    for (const Tie& t : C.ties)
+        for (const Tie::End& p : t.ends)
+            for (const Tie::End& q : t.ends) {
+                const double gp[3] = {p.g.x, p.g.y, p.g.z}, gq[3] = {q.g.x, q.g.y, q.g.z};
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) m_direct[(size_t)(p.node * 3 + i) * n + q.node * 3 + j] += t.k * gp[i] * gq[j];
             }
     double most = 0;
     for (int i = 0; i < n; i++) most = std::max(most, m_direct[(size_t)i * n + i]);
@@ -512,6 +570,7 @@ void GridSolver::applyLevel(int l, const Vec& x, Vec& y) const {
                 for (int d = 0; d < 3; d++) y[(size_t)cn[a] * 3 + d] += s * ye[3 * a + d];
         }
     });
+    pullTies(L, x, y);
     if (l == 0) project(y);
 }
 
@@ -525,6 +584,7 @@ void GridSolver::apply(const Vec& x, Vec& y, bool free) const {
         cellTimes(&brickOf(c).K[0][0], xe, ye);
         for (int i = 0; i < 24; i++) y[(size_t)cn[i / 3] * 3 + i % 3] += m_g.stiff[c] * ye[i];
     }
+    pullTies(m_levels[0], x, y);
 }
 
 // Three steps of Chebyshev: takes away the short waves of the error, the long ones are left to the next level
