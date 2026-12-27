@@ -4975,10 +4975,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 if (error.empty() && !f.threadInside) {
                     const BodySolid& clear = both[1];
                     if (blank(partId)) { r.errors[i] = noBody(i, partId, "Make the rod first (extrude the circle), then thread it"); continue; }
-                    if (groove && f.threadPlain) {  // nothing is cut: only its round face is this step's now
-                        const BodySolid skin = cache.make(SolidKey("skin").add(part).add(clear).add(f.id), part.m ^ clear.m, {&part, &clear});
+                    if (groove && f.threadPlain) {  // the rod stays as it is, but it is this step's now
+                        const BodySolid skin = cache.make(SolidKey("skin").add(part).add(clear).add(f.id), (part.m ^ clear.m).AsOriginal(), {&part, &clear});
+                        part = cache.make(SolidKey("threaded").add(part).add(clear).add(skin).add(f.id), part.m - clear.m + skin.m, {&part, &clear, &skin});
+                        track.add(std::max(1, f.body), f.id, clear);
                         track.add(std::max(1, f.body), f.id, skin);
-                        solids[f.id] = {skin, true};
+                        solids[f.id] = {skin, false};
                         continue;
                     }
                     if (groove) {
