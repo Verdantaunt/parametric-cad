@@ -2221,14 +2221,34 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     }
     const OpenFaces past = open.empty() ? OpenFaces() : openFaces(part, open, wall);
     // The inside is the part shrunk by the wall thickness.
-    Manifold cut;
-    if (past.lids.IsEmpty() || past.beside) cut = shrinkPart(part, wall, segs, limit);
-    if (!past.lids.IsEmpty() && !limit.over()) {
-        const Manifold through = shrinkPart(part + past.lids, wall, segs, limit);
-        cut = past.beside ? limit.settle(cut + (through ^ past.zone)) : through;
+    auto inside = [&](float thick) {
+        Manifold in;
+        if (past.lids.IsEmpty() || past.beside) in = shrinkPart(part, thick, segs, limit);
+        if (!past.lids.IsEmpty() && !limit.over()) {
+            const Manifold through = shrinkPart(part + past.lids, thick, segs, limit);
+            in = past.beside ? limit.settle(in + (through ^ past.zone)) : through;
+        }
+        return in;
+    };
+    // Where the part is exactly two walls thick (a box of 2 mm that gets walls of 1 mm) nothing is left between them but crumbs and films.
+    auto tidied = [&](const Manifold& in) {
+        std::vector<Manifold> pieces = in.Decompose();
+        const size_t all = pieces.size();
+        pieces.erase(std::remove_if(pieces.begin(), pieces.end(), [](const Manifold& m) { return 2 * m.Volume() < 0.02 * m.SurfaceArea(); }), pieces.end());
+        return pieces.size() == all ? in : Manifold::Compose(pieces);
+    };
+    Manifold cut = inside(wall);
+    const bool late = limit.over();  // (what comes after this only makes it neater: no error when there is no time for that)
+    if (!late && !cut.IsEmpty()) {
+        cut = tidied(cut);
+        const int before = faces::films(part);
+        if (const int left = faces::films(part - cut); left > before) {  // (a hair more wall, and the two sides pass each other)
+            const Manifold thicker = tidied(inside(wall + 0.006f));
+            if (!limit.over() && !thicker.IsEmpty() && faces::films(part - thicker) < left) cut = thicker;
+        }
     }
-    if (!limit.over() && cut.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
-    if (limit.over()) { rememberSlow(key); stopped = true; error = slow; return {}; }
+    if (!late && cut.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
+    if (late) { rememberSlow(key); stopped = true; error = slow; return {}; }
     cache.push_back({key, cut});
     if (cache.size() > 6) cache.erase(cache.begin());
     return cut;

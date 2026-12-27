@@ -163,6 +163,33 @@ void checkThroughTheWall() {
     report(thin == 0, "through-lines", std::to_string(thin) + " thin lines");
 }
 
+// A box with rounded corners and walls of 2 mm: bevels as big as the corners are round inside, and a second shell that is exactly
+// as thick as half the wall.
+void checkThinWalls() {
+    const auto box = [] {
+        Maker m;
+        m.box(60, 40, 20);
+        std::vector<EdgeRef>& edges = m.at(m.fillet(5, [](Vector3 p) { return is(std::fabs(p.x), 30) && is(std::fabs(p.z), 20); })).edges;
+        edges.erase(std::remove_if(edges.begin(), edges.end(), [](const EdgeRef& e) { return is(e.a.y, e.b.y); }), edges.end());
+        const int shell = m.onFaces(FeatureType::BodyShell, {m.face({0, 20, 0}, kUp)});
+        m.at(shell).wall = 2;
+        return m;
+    };
+    for (const float size : {2.5f, 3.0f, 4.0f}) {
+        Maker m = box();
+        m.at(m.fillet(size, [](Vector3 p) { return is(p.y, 2) && std::fabs(p.x) < 28.5f && std::fabs(p.z) < 18.5f; })).edgeChamfer = true;
+        const int thin = filmsOf(m);
+        const std::string name = "inside-bevel-" + std::to_string(size).substr(0, 3);
+        report(thin == 0 && openEdges(m.doc) == 0, name, std::to_string(thin) + " thin lines");
+        const std::string said = m.build().errors.back();
+        report(said.empty() == (size < 3.5f), name + "-says", said.empty() ? "no message" : said);
+    }
+    Maker m = box();
+    m.at(m.onFaces(FeatureType::BodyShell, {m.face({0, 2, 0}, kUp)})).wall = 1;
+    const int thin = filmsOf(m);
+    report(thin == 0 && openEdges(m.doc) == 0, "shelled-twice", std::to_string(thin) + " thin lines " + m.build().errors.back());
+}
+
 // A hole at a circle goes into the part, wherever its sketch is and whichever way that faces.
 void checkDrillsIntoThePart() {
     Maker m;  // a floor of 5 with a thicker roof over it, on a wall
@@ -221,6 +248,7 @@ int checkMend() {
     checkRoundingsFollow();
     checkTaperedKnob();
     checkThroughTheWall();
+    checkThinWalls();
     checkOneOfARing();
     checkEdgeComesBack();
     return s_failures;
