@@ -2585,22 +2585,39 @@ void jointAxes(Vector3 normal, Vector3& x, Vector3& y) {
 
 std::vector<FacePoint> facePoints(const std::vector<std::array<Vector3, 3>>& face, Vector3 normal) {
     // The outline: sides that only one triangle has, put in a row
-    auto key = [](Vector3 p) { return std::make_tuple(std::lround(p.x * 2000), std::lround(p.y * 2000), std::lround(p.z * 2000)); };
-    using Key = decltype(key({}));
-    std::map<std::pair<Key, Key>, std::pair<Vector3, Vector3>> sides;
-    for (const auto& t : face)
+    // Corners closer than this are one corner. (Rounding them to a grid is not enough: two that are next to nothing apart can
+    // round to different places, and then the outline of a hole falls to pieces.)
+    const float same = 5e-4f;
+    std::map<std::array<long, 3>, std::vector<int>> cells;
+    std::vector<Vector3> corners;
+    auto key = [&](Vector3 p) {
+        const std::array<long, 3> c = {(long)std::floor(p.x / same), (long)std::floor(p.y / same), (long)std::floor(p.z / same)};
+        for (long x = c[0] - 1; x <= c[0] + 1; x++)
+            for (long y = c[1] - 1; y <= c[1] + 1; y++)
+                for (long z = c[2] - 1; z <= c[2] + 1; z++)
+                    if (auto there = cells.find({x, y, z}); there != cells.end())
+                        for (int k : there->second) if (Vector3Distance(corners[k], p) < same) return k;
+        cells[c].push_back((int)corners.size());
+        corners.push_back(p);
+        return (int)corners.size() - 1;
+    };
+    std::map<std::pair<int, int>, std::pair<Vector3, Vector3>> sides;
+    for (const auto& t : face) {
+        const int c[3] = {key(t[0]), key(t[1]), key(t[2])};
+        if (c[0] == c[1] || c[1] == c[2] || c[2] == c[0]) continue;  // nothing is left of it: the ones beside it meet
         for (int k = 0; k < 3; k++) {
-            Key a = key(t[k]), b = key(t[(k + 1) % 3]);
-            if (a == b) continue;
+            const int a = c[k], b = c[(k + 1) % 3];
             if (auto back = sides.find({b, a}); back != sides.end()) sides.erase(back);
             else sides[{a, b}] = {t[k], t[(k + 1) % 3]};
         }
+    }
     std::vector<FacePoint> out;
     while (!sides.empty()) {
         std::vector<Vector3> loop;
-        Key start = sides.begin()->first.first, at = start;
+        const int start = sides.begin()->first.first;
+        int at = start;
         do {
-            auto it = sides.lower_bound({at, Key{LONG_MIN, LONG_MIN, LONG_MIN}});
+            auto it = sides.lower_bound({at, -1});
             if (it == sides.end() || it->first.first != at) break;
             loop.push_back(it->second.first);
             at = it->first.second;
