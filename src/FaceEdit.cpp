@@ -952,6 +952,22 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
         for (size_t t = 0; t < m.tris.size(); t++) if (!picked[t] && m.face[t] == around[k].face) all.push_back((int)t);
         stay[k] = samples(m, all, 12, 1e-3);
     }
+    // The biggest of all other faces. Some small ones may get lost on the way, but not more than what was picked: one side of a
+    // window taken away would else run on through the whole box.
+    struct Other { double area; std::vector<Sample> spots; };
+    std::vector<Other> others;
+    double pickedArea = 0;
+    for (int t : gone) pickedArea += m.areas[t];
+    {
+        std::map<int, std::pair<double, std::vector<int>>> faces;
+        for (size_t t = 0; t < m.tris.size(); t++)
+            if (!picked[t] && !number.count(m.face[t])) { auto& f = faces[m.face[t]]; f.first += m.areas[t]; f.second.push_back((int)t); }
+        std::vector<std::pair<double, int>> order;
+        for (const auto& [face, f] : faces) order.push_back({-f.first, face});
+        std::sort(order.begin(), order.end());
+        if (order.size() > 60) order.resize(60);
+        for (const auto& [area, face] : order) others.push_back({-area, samples(m, faces[face].second, 6, 1e-3)});
+    }
     // Is this the part, closed again and without the old faces?
     auto works = [&](const Change& c) {
         if (c.add.IsEmpty() && c.cut.IsEmpty()) return false;
@@ -963,6 +979,11 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
             bool there = list.empty();
             for (const Sample& s : list) there = there || (!in(s.out) && in(s.in));
             if (!there) return false;
+        }
+        double lost = 0;
+        for (const Other& o : others) {
+            if (!o.spots.empty() && std::none_of(o.spots.begin(), o.spots.end(), [&](const Sample& s) { return !in(s.out) && in(s.in); })) lost += o.area;
+            if (lost > pickedArea) return false;
         }
         return true;
     };
@@ -1012,9 +1033,13 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
     };
     auto attempt = [&](const Manifold (&want)[3], Change& c) {
         if (!attemptOnce(want, c, false)) return false;
-        if (!hasFilm(c.on(part)) || hasFilm(part)) return true;
+        // (a film can also lie folded on the wall beside it: seen on imported parts, whose walls are not quite where their planes say)
+        const Manifold after = c.on(part);
+        const int thin = films(after);
+        if ((!hasFilm(after) || hasFilm(part)) && (!thin || thin <= films(part))) return true;
         Change wide;
-        if (attemptOnce(want, wide, true) && !hasFilm(wide.on(part))) c = wide;
+        if (!attemptOnce(want, wide, true)) return true;
+        if (const Manifold other = wide.on(part); !hasFilm(other) && films(other) <= thin) c = wide;
         return true;
     };
     // Outside corners: what is inside all of the faces. Inside corners: inside any of them. A mix has a group of

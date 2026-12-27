@@ -47,6 +47,35 @@ void checkOneOfARing() {
     }
 }
 
+// The sides of a window in the wall of a box. The faces around one side of it only meet far away, on the other side of
+// everything: that isn't closing a gap.
+void checkWindow() {
+    Maker m;
+    m.box(100, 60, 40);
+    Feature shell;
+    shell.edges = {m.face({0, 40, 0}, kUp)};
+    shell.wall = 2;
+    m.add(shell, FeatureType::BodyShell);
+    const double whole = volume(m.build());
+    const size_t lines = m.build().edges.size();
+    SketchPlane side = rightPlane();
+    const int hole = m.sketch(0, {{8, 15, 12, 11}}, side);
+    m.extrude(hole, 100, true);
+    const Vector3 u = side.u, v = side.v, n = side.n;
+    const double open = volume(m.build());
+    auto on = [&](float x, float y, Vector3 facing) { return m.face(Vector3Add(Vector3Scale(n, 49), Vector3Add(Vector3Scale(u, x), Vector3Scale(v, y))), facing); };
+    const EdgeRef left = on(2, 15, u), right = on(14, 15, Vector3Negate(u)), low = on(8, 9.5f, v), high = on(8, 20.5f, Vector3Negate(v));
+    m.onFaces(FeatureType::DeleteFace, {right, low});  // two sides at a corner: the faces around those only meet when it is closed
+    expect("window-two-sides", m, whole);
+    m.doc.features.pop_back();
+    refuses("window-one-side", m, m.onFaces(FeatureType::DeleteFace, {left}), "don't meet");
+    m.doc.features.pop_back();
+    m.onFaces(FeatureType::DeleteFace, {left, right, low, high});
+    expect("window-away", m, whole);
+    const size_t after = m.build().edges.size();
+    report(after == lines && volume(m.build()) > open, "window-lines", std::to_string(after) + " lines (want " + std::to_string(lines) + ")");
+}
+
 // Two edges have the same names here: the rod comes out of the post on both sides.
 void checkEdgeComesBack() {
     Maker m;
@@ -174,6 +203,7 @@ int checkMend() {
     checkTightCorners();
     checkRoundingsFollow();
     checkOneOfARing();
+    checkWindow();
     checkEdgeComesBack();
     return s_failures;
 }

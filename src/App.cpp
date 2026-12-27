@@ -4539,7 +4539,7 @@ void App::handleViewportClick() {
             Feature* f = m_doc.find(m_featureId);
             bool removed = false;
             for (size_t i = 0; i < f->edges.size(); i++)
-                if (sameFace(f->edges[i], t.a, t.normal)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
+                if (wholeFace(faceTri(f->edges[i], std::max(1, f->body))) == wholeFace(m_hoverFace)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
             if (!removed) {
                 dropLostPicks(*f);
                 if (f->edges.empty()) f->body = bodyOfTri(m_edgeBuild, m_hoverFace);

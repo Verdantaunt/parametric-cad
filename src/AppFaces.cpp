@@ -115,10 +115,23 @@ int App::faceTri(const EdgeRef& e, int body) const {
         }
     }
     if (found >= 0) return found;
-    // the middle of a ring isn't on it: any triangle in the same plane then
-    for (size_t k = 0; k < m_edgeBuild.tris.size(); k++)
-        if ((body < 0 || bodyOfTri(m_edgeBuild, (int)k) == body) && sameFace(e, m_edgeBuild.tris[k].a, m_edgeBuild.tris[k].normal)) return (int)k;
-    return -1;
+    // The middle of a ring isn't on it: the face in the same plane that has its middle there. (Four screw posts of one height
+    // have four rings in one plane.)
+    struct Middle { Vector3 sum{0, 0, 0}; float area = 0; int tri = -1; };
+    std::map<int, Middle> faces;
+    for (size_t k = 0; k < m_edgeBuild.tris.size(); k++) {
+        const Triangle3& t = m_edgeBuild.tris[k];
+        if ((body >= 0 && bodyOfTri(m_edgeBuild, (int)k) != body) || !sameFace(e, t.a, t.normal)) continue;
+        const float area = 0.5f * Vector3Length(Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a)));
+        Middle& m = faces[wholeFace((int)k)];
+        m.sum = Vector3Add(m.sum, Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), area / 3));
+        m.area += area;
+        if (m.tri < 0) m.tri = (int)k;
+    }
+    float nearest = 1e30f;
+    for (const auto& [face, m] : faces)
+        if (const float d = m.area > 0 ? Vector3Distance(e.a, Vector3Scale(m.sum, 1 / m.area)) : 1e29f; d < nearest) { nearest = d; found = m.tri; }
+    return found;
 }
 
 int App::wholeFace(int tri) const { return tri >= 0 && tri < (int)m_edgeBuild.triFace.size() ? m_edgeBuild.triFace[tri] : -1; }
