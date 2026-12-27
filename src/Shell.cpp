@@ -192,6 +192,14 @@ Manifold shrinkPart(const Manifold& part, double wall, int segs, const TimeLimit
     return limit.settle(part - skin);
 }
 
+Manifold growPart(const Manifold& part, double room, int segs, const TimeLimit& limit) {
+    const Surface s = surfaceOf(part);
+    const manifold::MeshGL64 ball = Manifold::Sphere(room, segs).GetMeshGL64();
+    std::vector<vec3> with;
+    for (size_t i = 0; i < ball.NumVert(); i++) with.push_back(ball.GetVertPos(i));
+    return limit.settle(part + sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with, room, limit));
+}
+
 OpenFaces openFaces(const Manifold& part, const std::vector<std::pair<vec3, vec3>>& faces, double wall) {
     OpenFaces out;
     const Surface s = surfaceOf(part);

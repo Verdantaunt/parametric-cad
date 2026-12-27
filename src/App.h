@@ -12,6 +12,7 @@
 #include "Motion.h"
 #include "PartEdges.h"
 #include "Pick.h"
+#include "Printing.h"
 #include "StressStudy.h"
 #include "ThreeMfExport.h"
 #include "OrbitCamera.h"
@@ -1061,7 +1062,7 @@ private:
     int             m_buildCount = 0;         // goes up on every rebuild
     void            drawThinPanel();
     void            drawExplodePanel();
-    void            bestWayUp();             // adds a Lay flat that turns the body the way needing least support
+    void            bestWayUp(int body = 0);  // 0 = the selected one: adds a Lay flat that turns the body the way needing least support
     bool            m_explodeOn = false;     // exploded view: bodies pushed apart from the middle (view only)
     float           m_explode = 0.5f;        // how far, 0..1
     bool            m_explodeDrag = false;
@@ -1074,6 +1075,31 @@ private:
     Vector3         explodeOffset(int body) const;
     std::vector<Vector3> m_bodyCentres;      // middle of each body's bounding box, in m_build.bodyIds order
     void            drawOverhangPanel();
+    // Parts for a 3D printer (AppPrint.cpp): the print check, room between parts, pegs across a cut, holes that print well
+    void            openPrintCheck(bool open);
+    void            runPrintCheck();          // again when the part has changed
+    void            drawPrintPanel();
+    void            drawPrintSpots() const;
+    void            showPrintIssue(int k);
+    void            fixPrintIssue(int k);
+    void            bevelUnder(const print::Issue& i);
+    void            startFitGap(int in = 0, int part = 0);
+    void            panelRoom(int id, const char* label, Feature& f);
+    bool            drawFitGapDialog(Feature* f);
+    void            startPegCut(int body = 0);
+    void            panelPegs(Feature* f);
+    int             holePrintRows(const Feature& f) const;  // 1 = it can have a roof, 2 = a layer to print on
+    void            panelHolePrint(Feature* f);
+    bool            m_printOpen = false;
+    std::vector<print::Issue> m_printIssues;
+    int             m_printFor = -1;          // the build they belong to
+    int             m_printPick = -1;         // the one that is shown
+    float           m_printScroll = 0;
+    double          m_printSeconds = 0;       // how long the last look took
+    std::set<int>   m_printHidden;
+    Vector3         m_bed{220, 220, 250};     // what the printer can make: X, Y and Z (kept in the settings, as are these)
+    float           m_printWall = 0.8f;       // the thinnest wall
+    float           m_fitRoom = 0.2f;         // room between parts that go together
     bool            m_interference = false;   // the interference panel is open
     std::vector<Gap>     m_gaps;  // interference panel: clearances under 5 mm
     std::vector<Overlap>   m_overlaps;        // found by runInterference, shown in red

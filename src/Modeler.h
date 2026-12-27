@@ -130,7 +130,8 @@ double overhangArea(const BuildResult& r, float angle);
 Vector3 bestWayDown(const BuildResult& r, int body, float angle, double& supportNow, double& supportBest);
 // Wall thickness for 3D printing: for every triangle, how far it is straight through the material to the
 // next surface (from the triangle's middle, against its normal). Values over maxDist come back as maxDist.
-std::vector<float> wallThickness(const BuildResult& r, float maxDist);
+// across: the triangle on that far side (-1 = none that close).
+std::vector<float> wallThickness(const BuildResult& r, float maxDist, std::vector<int>* across = nullptr);
 // Interference: where two bodies take up the same space.
 struct Overlap {
     int                    bodyA = 0, bodyB = 0;

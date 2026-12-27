@@ -881,3 +881,32 @@ def Gallery(i):  # pictures on top of each other
 @ico
 def Capture(i):  # a camera
     i.add(poly((10,9),(12.4,5),(19.6,5),(22,9)),'gS'); i.add(rect(3,9,26,18),'gF'); i.add(rect(3,9,26,3),'gT'); i.dot(16,18.6,7,'gT',.8); i.dot(16,18.6,5.2,'bF'); i.dot(14.4,17,1.5,'hl'); i.add(rect(24,10.6,3,2.2),'or')
+
+# ---- made for printing ---------------------------------------------------------------------------
+@ico
+def PrintCheck(i):
+    i.solid(rect(3,20,17,9),5,'g',0); i.solid(rect(8.5,8,6,12),5,'g',0)
+    i.dot(22.5,20.5,7,'gr',1.1); i.line([(19,20.8),(21.6,23.4),(26.2,17.8)],'wh',2)
+@ico
+def MakeRoom(i):
+    i.add(poly((3,8),(9,8),(9,22),(23,22),(23,8),(29,8),(29,29),(3,29)),'gF'); i.add(rect(3,8,6,1.4),'gT'); i.add(rect(23,8,6,1.4),'gT')
+    i.add(rect(11.6,3,8.8,16.4),'bF'); i.add(rect(11.6,3,8.8,1.4),'bT')
+@ico
+def PegCut(i):
+    i.add(rect(3,20.5,26,8.5),'gF'); i.add(rect(3,20.5,26,1.4),'gT'); i.add(rect(3,3,26,8.5),'bF'); i.add(rect(3,3,26,1.4),'bT')
+    for x in(9.5,22.5):
+        i.add(rect(x-2.1,20,4.2,5.6),'dk'); i.add(rect(x-2.1,8.4,4.2,3.6),'dk'); i.add(rect(x-1.6,13,3.2,6.6),'or')
+@ico
+def FitTest(i):
+    i.solid(rect(3,17,20,9),6,'g',0)
+    for x,r in((8,1.6),(14.3,2.1),(21,2.6)): i.add(ell(x,14,r*1.25,r*.75),'dk')
+    i.add(rect(12.2,2.5,4.2,9),'bF'); i.add(ell(14.3,2.6,2.1,1),'bT')
+@ico
+def HoleNut(i): g=poly((3,6),(7,6),(7,15),(12.6,15),(12.6,26),(3,26)); i.add(g,'ln'); i.add(affinity.scale(g,-1,1,origin=(16,0)),'ln'); i.line([(9.4,6.8),(9.4,12.6),(22.6,12.6),(22.6,6.8)],'ln',1.3)
+def roofed(i,hole): i.add(rect(4,4,24,24).difference(hole),'ln')
+@ico
+def RoofRound(i): roofed(i,circ(16,17,6.6))
+@ico
+def RoofTear(i): roofed(i,unary_union([circ(16,18,6.2),poly((16,18-6.2*2**.5),(16-6.2*.7071,18-6.2*.7071),(16,18),(16+6.2*.7071,18-6.2*.7071))]))
+@ico
+def RoofFlat(i): roofed(i,unary_union([circ(16,17,6.6),poly((16-2.73,10.4),(16-6.6*.7071,17-6.6*.7071),(16,17),(16+6.6*.7071,17-6.6*.7071),(16+2.73,10.4))]))

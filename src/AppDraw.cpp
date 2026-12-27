@@ -687,6 +687,7 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::ReplaceFace: return "Replace face";
     case FeatureType::Web:        return "Web";
     case FeatureType::Bounding:   return "Bounding solid";
+    case FeatureType::FitGap:     return "Make room";
     case FeatureType::Construct:
         switch (f.conKind) {
         case ConKind::OffsetPlane:  return "Offset plane";
@@ -1097,6 +1098,7 @@ void App::drawPart() const {
             }
         }
     }
+    drawPrintSpots();
     drawStressOverlay();
     if (m_interference && !m_overlaps.empty()) {
         // the shared lumps, drawn see-through on top so they show inside the bodies
@@ -2580,13 +2582,14 @@ void App::drawToolbar() {
         if (listTool(93, Icon::LidBox, "Box with lid", false)) addPrimitive(6);
         if (listTool(96, Icon::PrintedHinge, "Hinge (print in place)", false)) addPrimitive(7);
         if (listTool(100, Icon::Hook, "Snap-fit hook", false)) addPrimitive(9);
+        if (listTool(10304, Icon::FitTest, "Fit test piece", false)) addPrimitive(10);
         if (tool(54, Icon::Hole, "Hole", "Hole  (H)\nClick a face to drill in, and two edges to measure from.\nSimple, threaded, or with room for the head of a screw.\nOne or several in one go. Circles in a sketch work too.", holeOn, part)) startFeature(FeatureType::Hole);
         if (tool(43, Icon::Pattern, "Pattern", "Pattern  (Shift+A)\nCopies the whole part, or one step of it:\na hole, a rib, a cut.", false, part)) startCopy(FeatureType::Pattern);
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or one step of it:\na hole, a rib, a cut.", false, part)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77, 9301, 9300},   // from a sketch
                                {54, 58, 73},               // holes and threads
                                {85, 86, 98, 87, 88, 9304}, // basic shapes
-                               {91, 92, 93, 96, 100},      // ready-made parts
+                               {91, 92, 93, 96, 100, 10304},  // ready-made parts
                                {43, 44}});                 // copies
         g = groupStart();
         bool filletOn = editingEdges() && m_doc.find(m_featureId) && !m_doc.find(m_featureId)->edgeChamfer;
@@ -2602,6 +2605,8 @@ void App::drawToolbar() {
         if (tool(59, Icon::Combine, "Combine", "Combine\nJoin, cut or intersect one body with another.\n(Make a second body with Operation: New body.)", m_mode == Mode::EditFeature && m_doc.find(m_featureId) && m_doc.find(m_featureId)->type == FeatureType::Combine, two))
             startCombine();
         if (listTool(64, Icon::Split, "Split body", editing(FeatureType::Split), part)) startSplitScale(FeatureType::Split);
+        if (listTool(10301, Icon::PegCut, "Cut in two with pegs", false, part)) startPegCut();
+        if (listTool(10302, Icon::MakeRoom, "Make room for a part", editing(FeatureType::FitGap), two)) startFitGap();
         if (listTool(65, Icon::Scale, "Scale body", editing(FeatureType::Scale), part)) startSplitScale(FeatureType::Scale);
         if (listTool(71, Icon::PressPull, "Press pull faces  (Q)", editing(FeatureType::PressPull), part)) startPressPull();
         if (listTool(350, Icon::DeleteFace, "Delete face", editing(FeatureType::DeleteFace), part)) startFaceTool(FeatureType::DeleteFace);
@@ -2613,7 +2618,7 @@ void App::drawToolbar() {
         if (tool(53, Icon::Params, "Parameters", "Parameters\nNamed numbers (like width = 40) you can use\nin any box: type width / 2 instead of 20.", m_mode == Mode::Parameters)) {
             if (m_mode == Mode::Parameters) enterModel(); else openParameters();
         }
-        groupEnd(g, "MODIFY", {{49, 50, 51}, {71, 350, 9303, 351, 352}, {56, 59, 64, 9302, 65, 70}, {53}});
+        groupEnd(g, "MODIFY", {{49, 50, 51}, {71, 350, 9303, 351, 352}, {56, 59, 64, 9302, 10301, 10302, 65, 70}, {53}});
         g = groupStart();
         const Feature* made = editingConstruct() ? m_doc.find(m_featureId) : nullptr;
         const int openCon = made ? (int)made->conKind : -1;  // (not the step itself: a click on a tool adds one, and that can move them all)
@@ -2635,13 +2640,14 @@ void App::drawToolbar() {
             m_massPanel = !m_massPanel;
         if (tool(68, Icon::Overhang, "Overhang", "Overhang\nShow in orange the faces that point down too steeply\nto print without support (45\xC2\xB0 by default).", m_overhang, part))
             m_overhang = !m_overhang;
-        if (listTool(97, Icon::ThinWall, "Thin walls (print check)", m_thin, part)) m_thin = !m_thin;
+        if (listTool(10300, Icon::PrintCheck, "Print check", m_printOpen, part)) openPrintCheck(!m_printOpen);
+        if (listTool(97, Icon::ThinWall, "Thin walls", m_thin, part)) m_thin = !m_thin;
         if (tool(63, Icon::Interference, "Interference", "Interference\nFind bodies that take up the same space (shown red),\nand where moving joints bump into something.", m_interference, orOn(m_interference, two))) {
             if (m_interference) { m_interference = false; m_overlaps.clear(); m_motionHits.clear(); }
             else runInterference();
         }
         if (tool(46, Icon::Section, "Section", "Section view\nCut the part open on screen to look inside.\n(Only the view: saving and STL are untouched.)", m_section)) m_section = !m_section;
-        groupEnd(g, "INSPECT", {{45, 69}, {68, 97, 63}, {46, 47}});
+        groupEnd(g, "INSPECT", {{45, 69}, {10300, 68, 97, 63}, {46, 47}});
         insertGroup();
         g = groupStart();
         if (tool(66, Icon::Fit, "Fit", "Fit the part in view  (F6)", false)) fitView();
@@ -2798,8 +2804,16 @@ void App::drawToolbar() {
         }
         groupEnd(g, "LEARN");
     } else {
-        // MAKE: everything that leaves the program
+        // MAKE: getting a part ready for the printer, and everything that leaves the program
         float g = groupStart();
+        const Feature* open = m_mode == Mode::EditFeature ? m_doc.find(m_featureId) : nullptr;
+        if (tool(10300, Icon::PrintCheck, "Print check", "Print check\nFinds what will go wrong on the printer: steep overhangs,\nthin walls, parts that are too big or don't fit together.\nIt points at each spot and can fix most of them.", m_printOpen, part)) openPrintCheck(!m_printOpen);
+        if (tool(10303, Icon::LayFlat, "Best way up", "Best way up\nTurns the body the way that needs the least support.", false, part)) bestWayUp();
+        if (tool(10301, Icon::PegCut, "Cut with pegs", "Cut in two with pegs\nFor parts bigger than the printer. Pegs line the halves\nup, so they only need glue.", open && open->type == FeatureType::Split && open->pegKind, part)) startPegCut();
+        if (tool(10302, Icon::MakeRoom, "Make room", "Make room for a part\nCuts one body away round another, with a gap all round,\nso that they go together when they are printed.", open && open->type == FeatureType::FitGap, two)) startFitGap();
+        if (tool(10304, Icon::FitTest, "Fit test", "Fit test piece\nA pin, and a plate with holes that get wider step by step.\nPrint it once to see how much room your printer needs.", false)) addPrimitive(10);
+        groupEnd(g, "PREPARE");
+        g = groupStart();
         if (tool(48, Icon::Export, "STL", "Export STL  (Ctrl+E)\nPick bodies, then one file or one per body.", m_exportOpen && m_exportFormat == 0, part)) openExportDialog(0);
         if (tool(57, Icon::Export3mf, "3MF", "Export 3MF\nKeeps units and colours. Pick bodies first.", m_exportOpen && m_exportFormat == 1, part)) openExportDialog(1);
         if (tool(101, Icon::PrintBed, "Print layout", "STL laid out for printing\nEvery body on the ground, side by side, in one file.", false, part)) exportPrintLayout();
@@ -3386,6 +3400,7 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::Bounding:   return Icon::Bounding;
     case FeatureType::Unfold:     return Icon::Unfold;
     case FeatureType::Refold:     return Icon::Refold;
+    case FeatureType::FitGap:     return Icon::MakeRoom;
     }
     return Icon::Body;
 }
@@ -4137,6 +4152,10 @@ void App::drawPropertiesBody(float x) {
             if (panelButton("Cancel")) { finishFeature(false); return; }
             break;
         }
+        if (f->type == FeatureType::FitGap) {
+            if (drawFitGapDialog(f)) return;
+            break;
+        }
         if (f->type == FeatureType::Combine) {
             panelBody(*f, "Target", f->body, false, false);
             panelBody(*f, "Tool", f->sourceId, false, false);
@@ -4227,6 +4246,7 @@ void App::drawPropertiesBody(float x) {
             panelSplitWith(f);
             int keep = f->combineOp;
             if (panelToggle("Other half", "New body", "Throw away", keep)) { f->combineOp = keep; m_dirty = true; rebuild(); }
+            panelPegs(f);
             if (panelButton("Swap halves")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
             panelText(f->combineOp == 0 ? "Cuts the body in two: print big parts in pieces, or flat side down. The other half becomes its own body."
                                         : "Cuts the body and keeps one side only.", kSubtle);
@@ -4754,7 +4774,7 @@ void App::drawPropertiesBody(float x) {
             const char* axes[3] = {"X", "Y", "Z"};
             std::string t = "Split " + m_doc.bodyName(std::max(1, f->body)) + (f->conId < 0 && f->splitBy ? std::string(f->splitBy == 2 ? " along " + (m_doc.find(f->sketchId) ? m_doc.find(f->sketchId)->name : "a deleted sketch") : " along a flat face") : f->conId >= 0 ? " along " + (m_doc.find(f->conId) ? m_doc.find(f->conId)->name : "a deleted plane") + (f->distance ? ", " + fmt(f->distance) + " mm from it" : std::string())
                                                : std::string(" across ") + axes[swapUpAxis(std::clamp(f->moveAxis, 0, 2))] + " at " + fmt(shownNumber(f->distance)) + " mm") +
-                            (f->combineOp == 0 ? ", other half to " + m_doc.bodyName(f->sourceId) : std::string(", other half removed"));
+                            (f->combineOp == 0 ? ", other half to " + m_doc.bodyName(f->sourceId) + (f->pegKind ? f->pegKind == 3 ? ", with holes for pegs" : ", with pegs" : "") : std::string(", other half removed"));
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Rib) {
             std::string t = "Rib, " + fmt(f->distance) + " mm thick";
@@ -4784,6 +4804,8 @@ void App::drawPropertiesBody(float x) {
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Remove) {
             panelText(("Takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.").c_str(), kSubtle);
+        } else if (f->type == FeatureType::FitGap) {
+            panelText((fmt(f->clearance) + " mm of room in " + m_doc.bodyName(f->body) + " for " + m_doc.bodyName(f->sourceId)).c_str(), kSubtle);
         } else if (f->type == FeatureType::Combine) {
             const char* ops[4] = {"Join", "Cut", "Intersect", "Hull round"};
             std::string t = std::string(ops[std::clamp(f->combineOp, 0, 3)]) + " " + m_doc.bodyName(f->sourceId) + (f->combineOp == 3 ? " and " : " into ") + m_doc.bodyName(f->body);
@@ -4798,7 +4820,7 @@ void App::drawPropertiesBody(float x) {
                             "(" + operationName(*f) + ") from " + (sk ? sk->name : "?");
             panelText(t.c_str(), kSubtle);
         }
-        if (f->type != FeatureType::Sketch && f->type != FeatureType::Construct && f->type != FeatureType::Combine && f->type != FeatureType::Joint && f->parts.empty() && f->moveBodies.empty() && maxBody(-1) > 1) {
+        if (f->type != FeatureType::Sketch && f->type != FeatureType::Construct && f->type != FeatureType::Combine && f->type != FeatureType::FitGap && f->type != FeatureType::Joint && f->parts.empty() && f->moveBodies.empty() && maxBody(-1) > 1) {
             std::string t = f->body == 0 ? std::string("In: all bodies") : "In: " + m_doc.bodyName(f->body);
             panelText(t.c_str(), kSubtle);
         }
@@ -5610,6 +5632,7 @@ void App::draw() {
     drawNavBar();
     drawSectionPanel();
     drawInterferencePanel();
+    drawPrintPanel();
     drawOverhangPanel();
     drawFlatBar();
     drawThinPanel();

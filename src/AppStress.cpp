@@ -1965,7 +1965,7 @@ study::Picture App::stressPicture(int w, int h, const StressShot& shot) {
     const int cutAxis = m_sectionAxis;
     const bool cutFlip = m_sectionFlip;
     const float cutAt = m_sectionOffset;
-    bool* off[] = {&m_stressDeform, &m_section, &m_xray, &m_overhang, &m_thin, &m_interference, &m_explodeOn};
+    bool* off[] = {&m_stressDeform, &m_section, &m_xray, &m_overhang, &m_thin, &m_interference, &m_explodeOn, &m_printOpen};
     std::vector<bool> was;
     for (bool* b : off) { was.push_back(*b); *b = false; }
     m_stressView = shot.view;
