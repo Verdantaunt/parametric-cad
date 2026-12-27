@@ -244,7 +244,7 @@ Outline::Outline(const Feature& sketch) {
     }
 }
 
-std::string Tracker::sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) const {
+std::string Tracker::sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n, float within) const {
     std::shared_ptr<const Outline> kept;
     {
         std::lock_guard<std::mutex> hold(m_outlinesLock);
@@ -263,7 +263,7 @@ std::string Tracker::sideRole(const Feature& sketch, int shapeId, Vector2 p, Vec
         if (r.shape != shapeId) d += 1e-3f;  // two shapes in one place: the feature's own
         if (d < bestD) { bestD = d; best = &r; }
     }
-    if (!best) return "";
+    if (!best || bestD > within) return "";
     const std::string id = "s" + std::to_string(best->shape), of = std::to_string(best->k) + "/" + std::to_string(best->count);
     if (best->kind == Outline::Curve) return id;
     if (best->kind == Outline::Corner) return id + ".r" + of;
@@ -299,6 +299,14 @@ std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
         if (std::fabs(nz) > lean) return std::fabs(z - far) < std::fabs(z - start) ? "eEnd" : "eStart";
         if (f->endScale != 100) return "";
         return sideRole(*sk, f->shapeId, {(float)x, (float)y}, {(float)(nx / len), (float)(ny / len)});
+    }
+    if (f->type == FeatureType::SheetMetal && !f->contour) {  // the plate itself has names; its flanges are found by where they are
+        const double lo = f->holeFlip ? -f->sheetThickness : 0, hi = lo + f->sheetThickness;
+        if (nz > 0.9999 && std::fabs(z - hi) < 1e-2) return "cEnd";
+        if (nz < -0.9999 && std::fabs(z - lo) < 1e-2) return "cStart";
+        const double len = std::sqrt(nx * nx + ny * ny);
+        if (len < 1e-6 || std::fabs(nz) > 0.02 || z < lo - 1e-2 || z > hi + 1e-2) return "";
+        return sideRole(*sk, f->shapeId, {(float)x, (float)y}, {(float)(nx / len), (float)(ny / len)}, 0.05f);
     }
     if (f->type == FeatureType::Revolve) {
         Vector2 o = {0, 0}, dir = f->axis == 0 ? Vector2{1, 0} : Vector2{0, 1};
@@ -345,9 +353,11 @@ bool precise(const FaceName& n) {
 
 // Same feature, and both on the same shape of its sketch (or the same kind of end): what is left of a name when lines were
 // added to or taken from the shape, so that its lines are numbered anew.
-static bool akin(const FaceName& a, const FaceName& b) {
+static bool akin(const Document& doc, const FaceName& a, const FaceName& b) {
     if (a.feature != b.feature || a.source != b.source) return false;
     if (a.role == b.role) return true;
+    if (a.role.empty() || b.role.empty())  // (files from v1.28 and before have no names for the faces of a sheet)
+        if (const Feature* f = doc.find(a.source)) return f->type == FeatureType::SheetMetal;
     if (a.role.empty() || b.role.empty() || a.role[0] != 's' || b.role[0] != 's') return false;
     std::string sa = a.role.substr(0, a.role.find('.')), sb = b.role.substr(0, b.role.find('.'));
     if (sa != sb) return false;
@@ -986,7 +996,7 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             for (int k = 0; k < (int)names.size(); k++)
                 for (const auto& [f1, f2] : e.names) {
                     auto fits = [&, &f1 = f1, &f2 = f2](const FaceName& a, const FaceName& b) {
-                        return loose ? (akin(a, f1) && akin(b, f2)) || (akin(a, f2) && akin(b, f1)) : (a == f1 && b == f2) || (a == f2 && b == f1);
+                        return loose ? (akin(m_doc, a, f1) && akin(m_doc, b, f2)) || (akin(m_doc, a, f2) && akin(m_doc, b, f1)) : (a == f1 && b == f2) || (a == f2 && b == f1);
                     };
                     // (files from before v1.27 have the names of the pieces themselves)
                     if (fits(names[k].f1, names[k].f2) || fits(sf.nameOf(sf.segs[k].t1), sf.nameOf(sf.segs[k].t2))) { s.insert(k); break; }
@@ -1232,7 +1242,7 @@ bool Tracker::findFace(const EdgeRef& pick, const Bodies& bodies, FaceHit& hit) 
                 for (const Surface::Known& k : {known, Surface::Known{sf.nameOf(t), own}}) {  // (older files have the piece's own name)
                     if (k.name.feature != want.feature || k.name.source != want.source) continue;
                     const bool exact = k.name == want;
-                    if (!exact && !akin(k.name, want)) continue;
+                    if (!exact && !akin(m_doc, k.name, want)) continue;
                     const float facing = Vector3DotProduct(toR(turn(k.base->back, toV(f.n))), pick.relN1);
                     if (facing < 0.2f) continue;
                     float d = 1e30f;

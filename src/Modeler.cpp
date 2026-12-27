@@ -3525,6 +3525,24 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             warn(i, "The part changed so much that the constraints in this sketch can't all be met");
         }
     };
+    // A sheet is made with all its flanges and hems at once, so one that is folded later in the timeline takes away the edge
+    // that an earlier step was measured from. Where that edge was on the sheet as it is at step i:
+    auto beforeBends = [&](size_t i, const EdgeRef& pick) {
+        refs::EdgeResult hit;
+        for (const auto& [id, place] : stage.sheets) {
+            sheet::Layout L;
+            std::string err;
+            if (!sheet::layout(doc, id, L, err, -1, (int)i)) continue;
+            const Manifold m = sheet::solid(L, place.flat);
+            if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) continue;
+            refs::Tracker then(doc);
+            then.add(place.body, id, m);
+            then.move(place.body, place.pose);
+            hit = then.findEdges({pick}, place.body, m.Transform(place.pose));
+            if (!hit.found.empty()) break;
+        }
+        return hit;
+    };
     auto moveSheet = [&](int body, const mat3x4& m) {  // everything that has to know that a body went somewhere else
         track.move(body, m);
         for (auto& [id, place] : stage.sheets) if (place.body == body) place.pose = refs::compose(m, place.pose);
@@ -4932,6 +4950,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                             hit = track.findEdges({f.edges[k]}, id, b);
                             if (!hit.found.empty()) break;
                         }
+                        if (hit.found.empty()) hit = beforeBends(i, f.edges[k]);
                         stored.push_back(hit.found.empty() || hit.stored.empty() ? f.edges[k] : hit.stored[0]);
                         if (hit.found.empty()) lost.push_back(f.edges[k]);
                         else now.push_back(hit.found[0]);

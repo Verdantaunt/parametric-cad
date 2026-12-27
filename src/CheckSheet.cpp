@@ -367,5 +367,40 @@ int checkSheet() {
         std::snprintf(buf, sizeof buf, "%.2f x %.2f (want %.2f x %.2f), %zu bends, %zu holes, file %d, follows %d, gone %d", w, h, L.flatW, L.flatH, g.bends.size(), dwg::holeRows(g).size(), kept, follows, gone);
         say(kept && size && bends && follows && gone && dwg::holeRows(g).size() == 1, "sheet-on-a-drawing", buf);
     }
+    {   // a hole measured from two edges keeps its place when a later hem folds one of them, and when the sizes and the flange change
+        Sheet s(80, 50);
+        const int wall = s.flange({{40, 50}, {80, 25}}, 40);
+        Feature sk;
+        sk.plane = topPlane(); sk.plane.origin.y = 2; sk.planeName = "Face"; sk.hidden = true;
+        sk.shapes = {makeCircle(1, {20, 20}, 6)};
+        sk.nextShapeId = 2;
+        Feature f;
+        f.sketchId = s.add(sk, FeatureType::Sketch); f.shapeId = 1;
+        f.holeDia = 6; f.holeThrough = true; f.holePlaced = true; f.holeOff1 = 20; f.holeOff2 = 15; f.cut = true;
+        const Vector3 up = {0, 1, 0};
+        EdgeRef left{{0, 2, 0}, {0, 2, -46}, up, {-1, 0, 0}, false}, front{{0, 2, 0}, {76, 2, 0}, up, {0, 0, 1}, false};
+        left.alone = front.alone = true;
+        f.edges = {left, front};
+        const int hole = s.add(f, FeatureType::Hole);
+        std::string bad;
+        auto look = [&](const char* when) {
+            const BuildResult r = buildModel(s.doc);
+            for (const auto& [id, picks] : r.picks) if (Feature* g = s.doc.find(id); g && id == hole) g->edges = picks;
+            const auto at = r.holeAt.find(hole);
+            const int i = s.doc.indexOf(hole);
+            if (!r.errors[i].empty() || r.lostEdges.count(hole) || at == r.holeAt.end() || at->second.empty() || Vector2Distance(at->second[0], {20, 15}) > 0.01f) bad += std::string(bad.empty() ? "" : ", ") + when;
+        };
+        look("first");
+        const int hem = s.flange({{40, 0}}, 8);
+        s.at(hem).hem = 1;
+        look("hem");
+        s.at(s.sketch).shapes = {makeRect(1, {0, 0}, 120, 70)};
+        look("bigger");
+        s.at(wall).distance = 25;
+        look("lower wall");
+        s.at(wall).suppressed = true;
+        look("no wall");
+        say(bad.empty(), "sheet-hole-then-hem", bad.empty() ? "stays 20, 15 from the edges" : "wrong after: " + bad);
+    }
     return s_failures;
 }

@@ -122,7 +122,7 @@ private:
     const Piece* piece(int body, uint32_t mark, const manifold::mat3x4& pose) const;
     const Piece* pieceOf(int body, const FaceName& name) const;  // the piece that a face with this name is on
     std::string  role(const Piece& p, manifold::vec3 at, manifold::vec3 normal) const;
-    std::string  sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) const;
+    std::string  sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n, float within = 1e30f) const;  // within: "" when no line is that near
 
     const Document&                   m_doc;
     std::map<int, std::vector<Piece>> m_bodies;
