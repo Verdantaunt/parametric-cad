@@ -4,22 +4,34 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
-## Unreleased: sketching
+## v1.29.0
 
-### Every line is its own
+The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,
+renders are ray traced, and drawings are ready for a workshop. If the program crashes, it tries to save your work on the way down.
+Tested automatically on Windows before it was published. Not tried by hand on a real PC yet, and no new STEP file has been opened in Fusion.
+
+**Worth knowing:**
+
+- Your old designs open as they were, but pictures from RENDER look different, and a stress study can show slightly other numbers.
+- A click on a rectangle or a polygon in a sketch now takes one side. Double-click for the whole shape.
+- The buttons at the left of the timeline move the marker now, like in Fusion. Before, they selected steps.
+
+### Sketching
+
+#### Every line is its own
 
 - **Click one side** of a rectangle, a polygon or a chain of lines and you have that side. `Del` removes only it, `X` makes only it a helper line,
   and the length shows at the bottom right. Double-click takes the whole shape. `Ctrl` + click takes several and shows the angle or distance between them.
 - **Pick first, then the constraint:** select any number of lines and points, then click Equal, Parallel, Fix and so on. Fix and Symmetric work on lines and circles too.
 
-### Copies that follow
+#### Copies that follow
 
 - **Mirror** keeps the copy tied to the original: change one side and the other changes too.
 - **Pattern** copies get the size of the original, and a circular pattern goes around any point you click.
 - **Move / Copy** (`M`): type distances, an angle or a scale, or click a point and then where it should go.
 - **Copy and paste** keeps the constraints and dimensions inside what you copied.
 
-### Drawing
+#### Drawing
 
 - **Fillet** rounds the corners of rectangles and polygons, and two lines that don't meet: click one, then the other. The next corners follow the first size.
 - **Trim** cuts everything you run over while you hold the button down. A trimmed rectangle stays straight.
@@ -27,7 +39,7 @@ so **add a section here before releasing a new version**.
 - **Polygon:** `Tab` for the number of sides while you draw, and a size across the flats.
 - **New:** a line from the middle, a point, a circle that touches two or three lines, and Break in two.
 
-## Unreleased: the solid tools that were missing
+### The solid tools that were missing
 
 Five new tools from Fusion's CREATE and MODIFY menus, and more ways to use Fillet, Chamfer, Split body and Loft.
 
@@ -44,7 +56,7 @@ Right-click a face for **Split this face** and **Move this face to another**.
 
 A box, cylinder, tube, sphere or torus now stands on the face or construction plane that was picked before the tool was started.
 
-## Unreleased: sheet metal like Fusion
+### Sheet metal like Fusion
 
 The SHEET METAL tab makes real boxes now: walls that meet are fitted to each other, and everything you cut later is in the flat pattern.
 Designs with sheet metal from before open exactly as they were.
@@ -63,9 +75,9 @@ Designs with sheet metal from before open exactly as they were.
 - **Fixed:** a lip could say that it *runs into the sheet* for some lengths of the flange it sits on, when nothing was in the way.
 - **Fixed:** a long box seen from above could get the diameter of a circle that isn't there in a drawing.
 
-## Unreleased: timeline, parameters and measuring
+### Timeline, parameters and measuring
 
-### Every dimension has a name
+#### Every dimension has a name
 
 - **Use one dimension in another.** Type `Extrude1_distance / 2` in any number box. Names come up while you type, `Tab` or `Enter` takes one.
   When the first one changes, the other follows. In a sketch you can also click a dimension after typing `+` or `*`.
@@ -75,7 +87,7 @@ Designs with sheet metal from before open exactly as they were.
 - **How many copies** a pattern makes can be a formula too. New functions: `min(a; b)`, `max(a; b)`, `asin`, `acos`, `atan`.
 - **Two that need each other** are refused, with the reason. When you delete a dimension that others use, they keep the size they had.
 
-### Timeline
+#### Timeline
 
 - **Groups.** Shift+click several steps and press `Ctrl+G`. A group folds up to one box with a name, and is moved, switched off or deleted as one.
 - **The buttons at the left move the marker**, like in Fusion, and *Play* shows how the part was made, one step at a time.
@@ -84,22 +96,20 @@ Designs with sheet metal from before open exactly as they were.
 - **"2 problems" at the right end** lists what is wrong. A click takes you to the next one.
 - Drag, switch off or delete several steps at once. Right-click has *Rename* and *Its numbers in Parameters*.
 
-### Measure
+#### Measure
 
 - **Between any two things:** faces, edges, corners, whole bodies, sketch lines, construction planes and axes. You see the answer before the second click.
 - It gives the shortest distance, the distance between centres of holes, the angle, and how far it is along X, Y and Z.
 - One click gives diameter, length, area or volume. Click a number in the box to copy it. Three corners still give an angle.
 - Faces and edges that are picked when you press `I` are measured at once.
 
-### Browser
+#### Browser
 
 - **`F2` renames right in the list.** Sketches have a right-click menu there now.
 - **An eye on each folder** hides or shows all of its sketches, bodies or construction.
 - **Save a view:** right-click beside the part, *Save this view*. It gets its own line in the browser.
 
-Your old designs open as before.
-
-## Unreleased: assemblies that move like the real thing
+### Assemblies that move like the real thing
 
 **Joints**
 - Four new kinds next to fixed, turn, slide and hinge: **cylinder** (turns and slides, or a screw with so many mm per turn), **pin in slot**, **planar** and **ball**.
@@ -120,14 +130,14 @@ Your old designs open as before.
 - **Work on this one only** for a component made here: the rest is faded, and new bodies go into it.
 - Components can lie in other components. Select them and press Make component.
 
-## Unreleased: smooth STEP files
+### Smooth STEP files
 
 - **Lofts, twisted and curved sweeps, twisted extrudes, springs, threads and grip patterns are smooth in STEP files.** Before, they were thousands
   of small flat pieces that made Fusion slow. A bottle made with Loft went from 18,243 faces to 4, and a twisted horn from 12,029 to 26.
 - **A grip pattern with crossing grooves is still many faces** (each little diamond has four sides), but about a third of what it was.
 - **New threads follow their crests exactly** and have fewer triangles. Threads in designs you already have stay as they are; make the thread again to get the new kind.
 
-## Unreleased: broken files repaired, 3MF opened
+### Broken files repaired, 3MF opened
 
 - **Broken STL and OBJ files are repaired when they come in.** Holes are covered, small gaps closed, triangles that are the wrong way round are
   turned, and parts pushed into each other become one solid. Before, such a file was refused. The Import window says what was repaired.
@@ -138,7 +148,7 @@ Your old designs open as before.
 - **Make each a body** in the Import window splits a file with several loose pieces.
 - **`Ctrl+O` and dropping on the home screen** open STL, 3MF and OBJ as a new design.
 
-## Unreleased: changing a finished part
+### Changing a finished part
 
 - **Press pull takes the rounded and bevelled edges along.** Pull the top of a rounded box 5 mm up and you get the same part as a box that was 5 mm
   taller from the start. Untick *Edges follow* for the old way. Press pulls in designs you already have stay as they were.
@@ -160,7 +170,7 @@ Your old designs open as before.
 
 Not solved: pulling the plate around a loft with rounded corners (an air duct on its flange) by more than a millimetre or so can still leave short lines beside the loft.
 
-## Unreleased: fewer crashes, no lost work
+### Fewer crashes, no lost work
 
 - **If the program crashes, your unsaved work is saved on the way down** and offered back at the next start. Before, you could lose the last minute.
   If a design makes the program stop every time it is opened, the last step is switched off, so you get in and can fix it.
@@ -176,19 +186,19 @@ Not solved: pulling the plate around a loft with rounded corners (an air duct on
 - **Delete face** on a part with more than 32 faces around the hole could mix some of them up. Fixed.
 - `Space` plays and pauses the motion study, as the tip always claimed.
 
-## Unreleased: an Arduino box, a phone stand and a clamp
+### An Arduino box, a phone stand and a clamp
 
 Three ordinary parts made with real clicks from the first sketch to the 3D print file, and then changed from the first dimension on.
 Everything that broke or annoyed on the way is fixed.
 
-### Threads the way you expect
+#### Threads the way you expect
 
 - **Thread: click the rod or the hole.** The size, the pitch and the length come from the face you click, inside or outside. When the rod gets
   thicker or longer later, the thread follows. Untick *Full length* to type your own. Circles in sketches still work.
 - **The end of a screw** is a face of its own, so you can click it and sketch a knob on it, and the knob sits exactly in the middle.
 - **3D print files of threaded parts** no longer have tiny triangles without area, which some slicers call broken edges.
 
-### Sketches
+#### Sketches
 
 - **Shapes that overlap or share a side** are divided into separate areas, like in Fusion. Draw a small rectangle against the side of a big one
   and pick the C that is left.
@@ -199,7 +209,7 @@ Everything that broke or annoyed on the way is fixed.
   was moved.
 - **Extrude with a sketch selected** lets you click its areas right through the part.
 
-### Easier to click
+#### Easier to click
 
 - **Thin rims:** a click in the middle of a narrow face picks the face, not the edge beside it. At a corner the short edge wins over the long ones.
 - **`F6`** fits the sketch you are working in too, makes room for the dialog, and works while you type. So does `F1`.
@@ -207,7 +217,7 @@ Everything that broke or annoyed on the way is fixed.
 - **Hole on a pin** starts at half the width of the pin, so the pin is still there. `Tab` goes through the fields in the order they stand.
 - **Making a fillet smaller** no longer warns that an edge is gone when it isn't.
 
-## Unreleased: a bracket, a lever and somebody else's box
+### A bracket, a lever and somebody else's box
 
 A sheet metal bracket run by two parameters, an assembly that uses it, and an STL file changed like a part of your own. What got in
 the way is fixed.
@@ -227,11 +237,10 @@ the way is fixed.
 - **Open an STL, OBJ or 3MF file with the program** (Open with, in Windows) and it opens. It showed an empty design.
 - No more ghost of a slot around a rectangle while you draw it.
 
-## Unreleased: renders that look real
+### Renders that look real
 
 The RENDER workspace has a new ray tracer, four times as many materials, decals, more light and focus blur.
 Your old designs open as they were, with the same materials. Their pictures look different: light and colours are truer now.
-Tested automatically and by hand on Linux. Not tried on Windows yet.
 
 - **Ray traced pictures.** Metal and mirror floors reflect the part, glass bends the light, and shadows are soft where they should be. The view does it too, as soon as you stop moving it.
 - **69 materials:** more plastics, paints and metals, carbon fibre, wood, stone, leather, fabric, clear and frosted glass, and things that glow. Search for them, pick a kind,
@@ -244,7 +253,7 @@ Tested automatically and by hand on Linux. Not tried on Windows yet.
 - **Rendering in the background.** A big picture is made in its own window, and you can stop early and keep what is there. The gallery keeps the pictures you have made.
 - **See-through background**, one colour, or the surroundings. Pictures can be square or upright, or any size you type.
 
-## Unreleased: load cases, screws and a drop test in the stress study
+### Load cases, screws and a drop test in the stress study
 
 - **Load cases.** *+ Case* beside LOADS: the same part with other sizes of the loads, each with its own safety factor. *Worst case* opens the
   hardest one, and the report has a table of them all.
@@ -258,7 +267,7 @@ Tested automatically and by hand on Linux. Not tried on Windows yet.
   before can show slightly other numbers.
 - **Fixed:** the click after the first held face became a force. Now it is another held face, until you press Done.
 
-## Unreleased: parts that print the first time
+### Parts that print the first time
 
 The MAKE tab now helps you before you open the slicer. All of it is about the shape of the part, so it works with any printer.
 
@@ -276,9 +285,8 @@ The MAKE tab now helps you before you open the slicer. All of it is about the sh
 Also:
 
 - **Two splits in one design:** the half from the second one landed in the same body as the half from the first. It gets a body of its own now.
-- **Your old designs open exactly as they were.**
 
-## Unreleased: drawings a workshop can use
+### Drawings a workshop can use
 
 - **Holes say all about themselves.** Instead of only *Ø5.5*, a drawing now writes *4× Ø5.5 THRU* with the counterbore and its depth under it, *M8* with how
   deep, and countersinks with their angle. The program places the notes where there is room. **Hole note** (`N`) puts one on the hole you click.
