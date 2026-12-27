@@ -104,6 +104,7 @@
 | `K` | Break view |
 | `R` | Turn a view |
 | `D` | Dimension |
+| `N` | Hole note |
 | `O` | Ordinate dimension |
 | `L` | Line on the sheet. `Enter` when done. |
 | `T` | Leader: text with an arrow |

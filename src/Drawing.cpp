@@ -851,6 +851,24 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
             for (int i = 0; i < n && round; i++)
                 if (std::fabs(Vector2Distance(c, loop[i]) - r) > r * 0.02f + 1e-3f) round = false;
             if (!round) continue;
+            // Where something else meets it there are extra points halfway along its short straight sides, a little
+            // inside the circle: fit it once to all points, then only to the outer ones.
+            for (int pass = 0; pass < 2; pass++) {
+                double xx = 0, xy = 0, yy = 0, xz = 0, yz = 0, sx = 0, sy = 0, sz = 0, count = 0;
+                for (int i = 0; i < n; i++) {
+                    const Vector2 d = Vector2Subtract(loop[i], c);
+                    if (pass && Vector2Length(d) < r * 0.99999f) continue;
+                    const double x = d.x, y = d.y, z = x * x + y * y;
+                    xx += x * x; xy += x * y; yy += y * y; xz += x * z; yz += y * z; sx += x; sy += y; sz += z; count++;
+                }
+                if (count < 6) break;
+                const double a = xx - sx * sx / count, b = xy - sx * sy / count, d = yy - sy * sy / count, e = (xz - sx * sz / count) / 2, f = (yz - sy * sz / count) / 2, det = a * d - b * b;
+                if (det < 1e-6 * a * d || det <= 0) break;
+                const double x = (e * d - f * b) / det, y = (a * f - b * e) / det, rr = std::sqrt((sz - 2 * (x * sx + y * sy)) / count + x * x + y * y);
+                if (std::hypot(x, y) > r * 0.01 || std::fabs(rr - r) > r * 0.01) break;
+                c = {c.x + (float)x, c.y + (float)y};
+                r = (float)rr;
+            }
             // seen or hidden: test points around it
             Circle ci{c, r, false};
             float seen = 0;
