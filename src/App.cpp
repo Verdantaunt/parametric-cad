@@ -313,9 +313,8 @@ App::App(int argc, char** argv) {
     // Unsaved work from a crash comes first, also when the program was started by double-clicking a design
     if (m_autosaveOn) crash::onCrash([this] { autosave(true); });
     bool recovered = m_autosaveOn && !demoNo && recoverAutosave();
-    if (!openPath.empty() && !recovered && step::isStepName(openPath)) {
-        insertStep(openPath);
-        m_suggestName = lib::stem(openPath);
+    if (!openPath.empty() && !recovered && (step::isStepName(openPath) || isMeshName(openPath))) {
+        if (isMeshName(openPath) ? insertMesh(openPath) : insertStep(openPath)) m_suggestName = lib::stem(openPath);
     } else if (!openPath.empty() && !recovered) {
         std::string data, err;
         if (!lib::readFile(openPath, data)) {
