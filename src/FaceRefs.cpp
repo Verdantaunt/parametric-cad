@@ -1039,6 +1039,13 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         if (cands.empty() && whole) { giveNames(e, here); keep(here); continue; }  // the same edge, now made by something else
         if (cands.empty()) { cands = matching(true); loose = true; }
 
+        if (vague) {  // most edges of the sheet, then: only those that go the same way, or its whole outline is one run
+            const Vector3 way = Vector3Normalize(Vector3Subtract(e.b, e.a));
+            std::set<int> along;
+            for (int k : cands) if (std::fabs(Vector3DotProduct(way, Vector3Normalize(Vector3Subtract(sf.segs[k].b, sf.segs[k].a)))) > 0.9999f) along.insert(k);
+            if (!along.empty()) cands = along;
+        }
+
         // Smooth runs among the candidates, and how well each one fits
         std::vector<std::vector<int>> runs;
         std::set<int> left = cands;
@@ -1080,7 +1087,17 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         std::vector<int> fresh;
         for (int k : e.alone ? pieces : sf.chain(pieces, nullptr))
             if (taken.insert(k).second) fresh.push_back(k);
-        for (EdgeRef& n : sf.joined(fresh)) out.found.push_back(n);
+        const std::vector<EdgeRef> now = sf.joined(fresh);
+        out.found.insert(out.found.end(), now.begin(), now.end());
+        if (const std::vector<EdgeRef> self = vague ? sf.joined(pieces) : std::vector<EdgeRef>(); self.size() == 1) {  // found by where it was: from now on by its name, where it is now
+            const bool turned = Vector3DotProduct(Vector3Subtract(self[0].b, self[0].a), Vector3Subtract(e.b, e.a)) < 0;
+            const EdgeRef old = e;
+            e.a = turned ? self[0].b : self[0].a;
+            e.b = turned ? self[0].a : self[0].b;
+            giveNames(e, pieces);
+            if (e.names.empty()) e = old;
+            else e = leaning(e, pieces);
+        }
         out.stored.push_back(e);
     }
     // The roundings along a rim are gone because the step that rounded those corners was deleted or switched off. The rim is

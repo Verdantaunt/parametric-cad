@@ -201,6 +201,26 @@ Everything that broke or annoyed on the way is fixed.
 - **Hole on a pin** starts at half the width of the pin, so the pin is still there. `Tab` goes through the fields in the order they stand.
 - **Making a fillet smaller** no longer warns that an edge is gone when it isn't.
 
+## Unreleased: a bracket, a lever and somebody else's box
+
+A sheet metal bracket run by two parameters, an assembly that uses it, and an STL file changed like a part of your own. What got in
+the way is fixed.
+
+- **Type formulas while you draw.** The size boxes at the mouse take your own names: draw a rectangle and type `width`, `Tab`, `width/2+10`.
+  The dimension keeps the formula. (`=` or `(` starts one that doesn't begin with a name.)
+- **Holes in a sheet go right through** by themselves, and they can be measured from an edge that runs on into a bend.
+- **A hole or a sketch on a sheet stays where it was** when you fold a hem or a flange later, change one or delete it. Before, the hole said that
+  its edge was gone.
+- **Inserting a bracket that was saved as a flat pattern** puts in the folded part, and Edit in place shows it folded.
+- **A joint holds on to the hole you clicked.** On some inserted parts it jumped to the hole beside it.
+- **Press pull, Delete face, Draft and Thicken take the ring you clicked.** With several screw posts of one height, another one could grow.
+  Shell can open two faces at the same height, and lights up only the one under the mouse.
+- **Delete face doesn't eat the part.** One side of a window taken away could take most of the box with it. Now two or more sides close the
+  window, and one alone says why it can't be done. No outline is left behind on an imported part either.
+- **The collision warning colours only what overlaps**, not the sides that just touch.
+- **Open an STL, OBJ or 3MF file with the program** (Open with, in Windows) and it opens. It showed an empty design.
+- No more ghost of a slot around a rectangle while you draw it.
+
 ## Unreleased: renders that look real
 
 The RENDER workspace has a new ray tracer, four times as many materials, decals, more light and focus blur.

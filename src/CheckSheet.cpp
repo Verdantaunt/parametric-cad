@@ -417,6 +417,8 @@ int checkSheet() {
         s.at(hole).edges = old;
         s.at(s.sketch).shapes = {makeRect(1, {0, 0}, 120, 70)};
         look("old file, bigger");
+        s.at(wall).suppressed = true;
+        look("old file, no wall");
         say(bad.empty(), "sheet-hole-then-hem", bad.empty() ? "stays 20, 15 from the edges" : "wrong after: " + bad);
     }
     {   // saved while the flat pattern was on the screen, and inserted in another design: the folded part goes in
