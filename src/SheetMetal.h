@@ -58,7 +58,7 @@ float bendAllowance(float angleDeg, float R, float k, float t);
 
 // Work out sheet `sheetId` (a SheetMetal feature) with its flanges and bends (suppressed ones and those
 // listed in `skip` left out). False (with a reason) if the plate itself can't be made.
-bool layout(const Document& doc, int sheetId, Layout& out, std::string& error, int skip = -1);
+bool layout(const Document& doc, int sheetId, Layout& out, std::string& error, int skip = -1, int upTo = -1);  // upTo: without what is done to it after that step (its place in the timeline)
 
 // What later steps cut out of the sheet: compares it with `body`, the part as it is now (folded, or flat). From then on the
 // flat pattern and solid() have those holes too. False: `body` also has material that the sheet didn't have.

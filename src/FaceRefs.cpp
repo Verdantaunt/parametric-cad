@@ -244,7 +244,7 @@ Outline::Outline(const Feature& sketch) {
     }
 }
 
-std::string Tracker::sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n) const {
+std::string Tracker::sideRole(const Feature& sketch, int shapeId, Vector2 p, Vector2 n, float within) const {
     std::shared_ptr<const Outline> kept;
     {
         std::lock_guard<std::mutex> hold(m_outlinesLock);
@@ -263,7 +263,7 @@ std::string Tracker::sideRole(const Feature& sketch, int shapeId, Vector2 p, Vec
         if (r.shape != shapeId) d += 1e-3f;  // two shapes in one place: the feature's own
         if (d < bestD) { bestD = d; best = &r; }
     }
-    if (!best) return "";
+    if (!best || bestD > within) return "";
     const std::string id = "s" + std::to_string(best->shape), of = std::to_string(best->k) + "/" + std::to_string(best->count);
     if (best->kind == Outline::Curve) return id;
     if (best->kind == Outline::Corner) return id + ".r" + of;
@@ -299,6 +299,14 @@ std::string Tracker::role(const Piece& piece, vec3 at, vec3 normal) const {
         if (std::fabs(nz) > lean) return std::fabs(z - far) < std::fabs(z - start) ? "eEnd" : "eStart";
         if (f->endScale != 100) return "";
         return sideRole(*sk, f->shapeId, {(float)x, (float)y}, {(float)(nx / len), (float)(ny / len)});
+    }
+    if (f->type == FeatureType::SheetMetal && !f->contour) {  // the plate itself has names; its flanges are found by where they are
+        const double lo = f->holeFlip ? -f->sheetThickness : 0, hi = lo + f->sheetThickness;
+        if (nz > 0.9999 && std::fabs(z - hi) < 1e-2) return "cEnd";
+        if (nz < -0.9999 && std::fabs(z - lo) < 1e-2) return "cStart";
+        const double len = std::sqrt(nx * nx + ny * ny);
+        if (len < 1e-6 || std::fabs(nz) > 0.02 || z < lo - 1e-2 || z > hi + 1e-2) return "";
+        return sideRole(*sk, f->shapeId, {(float)x, (float)y}, {(float)(nx / len), (float)(ny / len)}, 0.05f);
     }
     if (f->type == FeatureType::Revolve) {
         Vector2 o = {0, 0}, dir = f->axis == 0 ? Vector2{1, 0} : Vector2{0, 1};
@@ -343,11 +351,20 @@ bool precise(const FaceName& n) {
     return n.feature == kCutFace || n.role.rfind("cEnd", 0) == 0 || n.role.rfind("cStart", 0) == 0 || n.role.find('.') != std::string::npos;
 }
 
+// A face of a sheet without a name of its own: one of a flange, or any of them in a file from v1.28 and before. Only where it
+// is can tell, so it may be one that has a name now.
+static bool unnamed(const Document& doc, const FaceName& n) {
+    if (!n.role.empty()) return false;
+    const Feature* f = doc.find(n.source);
+    return f && f->type == FeatureType::SheetMetal;
+}
+
 // Same feature, and both on the same shape of its sketch (or the same kind of end): what is left of a name when lines were
 // added to or taken from the shape, so that its lines are numbered anew.
-static bool akin(const FaceName& a, const FaceName& b) {
+static bool akin(const Document& doc, const FaceName& a, const FaceName& b) {
     if (a.feature != b.feature || a.source != b.source) return false;
     if (a.role == b.role) return true;
+    if (unnamed(doc, a) || unnamed(doc, b)) return true;
     if (a.role.empty() || b.role.empty() || a.role[0] != 's' || b.role[0] != 's') return false;
     std::string sa = a.role.substr(0, a.role.find('.')), sb = b.role.substr(0, b.role.find('.'));
     if (sa != sb) return false;
@@ -991,7 +1008,7 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             for (int k = 0; k < (int)names.size(); k++)
                 for (const auto& [f1, f2] : e.names) {
                     auto fits = [&, &f1 = f1, &f2 = f2](const FaceName& a, const FaceName& b) {
-                        return loose ? (akin(a, f1) && akin(b, f2)) || (akin(a, f2) && akin(b, f1)) : (a == f1 && b == f2) || (a == f2 && b == f1);
+                        return loose ? (akin(m_doc, a, f1) && akin(m_doc, b, f2)) || (akin(m_doc, a, f2) && akin(m_doc, b, f1)) : (a == f1 && b == f2) || (a == f2 && b == f1);
                     };
                     // (files from before v1.27 have the names of the pieces themselves)
                     if (fits(names[k].f1, names[k].f2) || fits(sf.nameOf(sf.segs[k].t1), sf.nameOf(sf.segs[k].t2))) { s.insert(k); break; }
@@ -1007,7 +1024,8 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             measure(e, on);
             out.stored.push_back(e);
         };
-        std::set<int> cands = matching(false);
+        const bool vague = std::any_of(e.names.begin(), e.names.end(), [&](const auto& n) { return unnamed(m_doc, n.first) || unnamed(m_doc, n.second); });
+        std::set<int> cands = matching(vague);
         if (!cands.empty()) {
             bool all = false;
             std::vector<int> on = onPick(e, &cands, all);
@@ -1022,9 +1040,16 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
                 continue;
             }
         }
-        bool loose = false;
+        bool loose = vague;
         if (cands.empty() && whole) { giveNames(e, here); keep(here); continue; }  // the same edge, now made by something else
         if (cands.empty()) { cands = matching(true); loose = true; }
+
+        if (vague) {  // most edges of the sheet, then: only those that go the same way, or its whole outline is one run
+            const Vector3 way = Vector3Normalize(Vector3Subtract(e.b, e.a));
+            std::set<int> along;
+            for (int k : cands) if (std::fabs(Vector3DotProduct(way, Vector3Normalize(Vector3Subtract(sf.segs[k].b, sf.segs[k].a)))) > 0.9999f) along.insert(k);
+            if (!along.empty()) cands = along;
+        }
 
         // Smooth runs among the candidates, and how well each one fits
         std::vector<std::vector<int>> runs;
@@ -1067,7 +1092,17 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
         std::vector<int> fresh;
         for (int k : e.alone ? pieces : sf.chain(pieces, nullptr))
             if (taken.insert(k).second) fresh.push_back(k);
-        for (EdgeRef& n : sf.joined(fresh)) out.found.push_back(n);
+        const std::vector<EdgeRef> now = sf.joined(fresh);
+        out.found.insert(out.found.end(), now.begin(), now.end());
+        if (const std::vector<EdgeRef> self = vague ? sf.joined(pieces) : std::vector<EdgeRef>(); self.size() == 1) {  // found by where it was: from now on by its name, where it is now
+            const bool turned = Vector3DotProduct(Vector3Subtract(self[0].b, self[0].a), Vector3Subtract(e.b, e.a)) < 0;
+            const EdgeRef old = e;
+            e.a = turned ? self[0].b : self[0].a;
+            e.b = turned ? self[0].a : self[0].b;
+            giveNames(e, pieces);
+            if (e.names.empty()) e = old;
+            else e = leaning(e, pieces);
+        }
         out.stored.push_back(e);
     }
     // The roundings along a rim are gone because the step that rounded those corners was deleted or switched off. The rim is
@@ -1299,8 +1334,8 @@ bool Tracker::findFace(const EdgeRef& pick, const Bodies& bodies, FaceHit& hit) 
                 const Surface::Known known = sf.knownAs(t);
                 for (const Surface::Known& k : {known, Surface::Known{sf.nameOf(t), own}}) {  // (older files have the piece's own name)
                     if (k.name.feature != want.feature || k.name.source != want.source) continue;
-                    const bool exact = k.name == want;
-                    if (!exact && !akin(k.name, want)) continue;
+                    const bool exact = k.name == want && !unnamed(m_doc, want);
+                    if (!exact && !akin(m_doc, k.name, want)) continue;
                     const float facing = Vector3DotProduct(toR(turn(k.base->back, toV(f.n))), pick.relN1);
                     if (facing < 0.2f) continue;
                     float d = 1e30f;

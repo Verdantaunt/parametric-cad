@@ -5308,14 +5308,16 @@ void App::draw() {
         const Triangle3* hov = m_hoverFace >= 0 && m_hoverFace < (int)m_edgeBuild.tris.size() ? &m_edgeBuild.tris[m_hoverFace] : nullptr;
         EdgeRef hf = hov ? EdgeRef{hov->a, hov->a, hov->normal, {}} : EdgeRef{};
         const bool joint = editingJoint();
-        const int whole = pulling ? wholeFace(m_hoverFace) : -1;
+        const int whole = joint ? -1 : wholeFace(m_hoverFace);  // this one, not all that lie as high
+        std::set<int> chosen;
+        if (f && !joint) for (const EdgeRef& e : f->edges) if (const int at = wholeFace(faceTri(e, -1)); at >= 0) chosen.insert(at);
         const std::set<int> under(m_facePointTris.begin(), m_facePointTris.end());
         for (int k = 0; k < (int)m_edgeBuild.tris.size(); k++) {
             const Triangle3& t = m_edgeBuild.tris[k];
             bool picked = false;
-            if (f && !(joint && f->edges.size() >= 2)) for (size_t e = 0; e < f->edges.size(); e++)
-                if (sameFace(f->edges[e], t.a, t.normal) && (!joint || bodyOfTri(m_edgeBuild, k) == (e == 0 ? f->body : f->sourceId))) picked = true;
-            // (a joint takes one face of one part, not all that lie as high)
+            if (!joint) picked = chosen.count(wholeFace(k)) > 0;
+            else if (f && f->edges.size() < 2) for (size_t e = 0; e < f->edges.size(); e++)
+                if (sameFace(f->edges[e], t.a, t.normal) && bodyOfTri(m_edgeBuild, k) == (e == 0 ? f->body : f->sourceId)) picked = true;
             bool hovered = hov && (joint ? under.count(k) > 0 : whole >= 0 ? wholeFace(k) == whole : sameFace(hf, t.a, t.normal));
             if (!picked && !hovered) continue;
             Color c = hovered ? Color{kHighlight.r, kHighlight.g, kHighlight.b, 110} : Color{40, 140, 255, 90};

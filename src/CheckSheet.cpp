@@ -2,6 +2,7 @@
 // part that have to be in the right place in the flat pattern. With K-factor 0.5 bending keeps the volume, so the folded part
 // must weigh what its flat pattern does.
 #include "Check.h"
+#include "Components.h"
 #include "Drawing.h"
 #include "Demos.h"
 #include "DxfIO.h"
@@ -11,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <tuple>
@@ -366,6 +369,70 @@ int checkSheet() {
         char buf[160];
         std::snprintf(buf, sizeof buf, "%.2f x %.2f (want %.2f x %.2f), %zu bends, %zu holes, file %d, follows %d, gone %d", w, h, L.flatW, L.flatH, g.bends.size(), dwg::holeRows(g).size(), kept, follows, gone);
         say(kept && size && bends && follows && gone && dwg::holeRows(g).size() == 1, "sheet-on-a-drawing", buf);
+    }
+    {   // a hole measured from two edges keeps its place when a later hem folds one of them, and when the sizes and the flange change
+        Sheet s(80, 50);
+        const int wall = s.flange({{40, 50}, {80, 25}}, 40);
+        Feature sk;
+        sk.plane = topPlane(); sk.plane.origin.y = 2; sk.planeName = "Face"; sk.hidden = true;
+        sk.shapes = {makeCircle(1, {20, 20}, 6)};
+        sk.nextShapeId = 2;
+        Feature f;
+        f.sketchId = s.add(sk, FeatureType::Sketch); f.shapeId = 1;
+        f.holeDia = 6; f.holeThrough = true; f.holePlaced = true; f.holeOff1 = 20; f.holeOff2 = 15; f.cut = true;
+        const Vector3 up = {0, 1, 0};
+        EdgeRef left{{0, 2, 0}, {0, 2, -46}, up, {-1, 0, 0}, false}, front{{0, 2, 0}, {76, 2, 0}, up, {0, 0, 1}, false};
+        left.alone = front.alone = true;
+        f.edges = {left, front};
+        const int hole = s.add(f, FeatureType::Hole);
+        std::string bad;
+        auto look = [&](const char* when) {
+            const BuildResult r = buildModel(s.doc);
+            for (const auto& [id, picks] : r.picks) if (Feature* g = s.doc.find(id); g && id == hole) g->edges = picks;
+            const auto at = r.holeAt.find(hole);
+            const int i = s.doc.indexOf(hole);
+            if (!r.errors[i].empty() || r.lostEdges.count(hole) || at == r.holeAt.end() || at->second.empty() || Vector2Distance(at->second[0], {20, 15}) > 0.01f) bad += std::string(bad.empty() ? "" : ", ") + when;
+        };
+        look("first");
+        const int hem = s.flange({{40, 0}}, 8);
+        s.at(hem).hem = 1;
+        look("hem");
+        s.at(s.sketch).shapes = {makeRect(1, {0, 0}, 120, 70)};
+        look("bigger");
+        s.at(wall).distance = 25;
+        look("lower wall");
+        s.at(wall).suppressed = true;
+        look("no wall");
+        // the same in a file from before the faces of a sheet had names
+        s.at(s.sketch).shapes = {makeRect(1, {0, 0}, 80, 50)};
+        s.at(wall).suppressed = false;
+        s.at(wall).distance = 40;
+        s.at(hem).suppressed = true;
+        s.at(hole).edges = {left, front};
+        look("again");
+        for (EdgeRef& e : s.at(hole).edges) for (auto& [f1, f2] : e.names) f1.role = f2.role = "";
+        const std::vector<EdgeRef> old = s.at(hole).edges;
+        s.at(hem).suppressed = false;
+        look("old file");
+        s.at(hole).edges = old;
+        s.at(s.sketch).shapes = {makeRect(1, {0, 0}, 120, 70)};
+        look("old file, bigger");
+        s.at(wall).suppressed = true;
+        look("old file, no wall");
+        say(bad.empty(), "sheet-hole-then-hem", bad.empty() ? "stays 20, 15 from the edges" : "wrong after: " + bad);
+    }
+    {   // saved while the flat pattern was on the screen, and inserted in another design: the folded part goes in
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        s.at(s.sheet).flatView = true;
+        const std::filesystem::path file = std::filesystem::temp_directory_path() / "pcad-check-flat-bracket.pcad";
+        std::ofstream(file, std::ios::binary) << saveDocument(s.doc);
+        ComponentData data;
+        std::string err;
+        const bool in = componentData(file.string(), data, err);
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+        say(in && std::fabs(data.hi.y - data.lo.y - 20) < 0.01f, "sheet-insert-folded", in ? std::to_string(data.hi.y - data.lo.y) + " high (want 20)" : err);
     }
     return s_failures;
 }

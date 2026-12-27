@@ -883,6 +883,7 @@ void App::editInPlace(int id) {
     if (tab == before) { for (PartMesh& p : a.parts) dropPart(p); return; }
     if (auto old = m_around.find(tab); old != m_around.end()) for (PartMesh& p : old->second.parts) dropPart(p);
     m_around[tab] = a;
+    if (std::any_of(m_doc.features.begin(), m_doc.features.end(), [](const Feature& g) { return g.flatView; })) { foldAgain(); rebuild(); }  // it stands there folded
     m_orbit.setView(eye, yaw, pitch, far);
     message("This is " + a.what + " where it stands in " + a.where + ". Save, and it changes there too.");
 }

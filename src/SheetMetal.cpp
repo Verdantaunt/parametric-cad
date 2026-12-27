@@ -238,7 +238,7 @@ struct Corner {
 };
 }  // namespace
 
-bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int skip) {
+bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int skip, int upTo) {
     L = Layout{};
     L.sheetId = sheetId;
     int si = doc.indexOf(sheetId);
@@ -375,7 +375,7 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
     };
     auto counts = [&](size_t gi) {
         const Feature& g = doc.features[gi];
-        return !g.suppressed && g.id != skip && g.sourceId == sheetId;
+        return !g.suppressed && g.id != skip && g.sourceId == sheetId && (upTo < 0 || doc.indexOf(g.id) < upTo);
     };
     // Which edges get a flange, and does it go on to the end there? Flanges that meet at a corner are fitted to each other.
     struct Mount { int feature = 0, key = 0; bool full[2] = {true, true}; };

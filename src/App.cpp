@@ -313,9 +313,8 @@ App::App(int argc, char** argv) {
     // Unsaved work from a crash comes first, also when the program was started by double-clicking a design
     if (m_autosaveOn) crash::onCrash([this] { autosave(true); });
     bool recovered = m_autosaveOn && !demoNo && recoverAutosave();
-    if (!openPath.empty() && !recovered && step::isStepName(openPath)) {
-        insertStep(openPath);
-        m_suggestName = lib::stem(openPath);
+    if (!openPath.empty() && !recovered && (step::isStepName(openPath) || isMeshName(openPath))) {
+        if (isMeshName(openPath) ? insertMesh(openPath) : insertStep(openPath)) m_suggestName = lib::stem(openPath);
     } else if (!openPath.empty() && !recovered) {
         std::string data, err;
         if (!lib::readFile(openPath, data)) {
@@ -814,8 +813,32 @@ float App::typed(int field, bool& has) const {
     has = false;
     const std::string& s = m_fields[field];
     if (s.empty() || s == "-" || s == ".") return 0.0f;
-    has = true;
-    return (float)std::atof(s.c_str());
+    float v = 0;
+    std::string why;
+    has = typedValue(s, v, why);
+    return v;
+}
+
+// A number or a formula, like "width / 2" or "2 cm". An = in front is for one that starts with a letter: that would pick another tool.
+bool App::typedValue(const std::string& s, float& v, std::string& why) const {
+    if (s.find_first_not_of("0123456789.-") == std::string::npos) { v = (float)std::atof(s.c_str()); return true; }
+    double d = 0;
+    if (!evalWithParams(m_doc, s[0] == '=' ? s.substr(1) : s, d, why) || !std::isfinite(d) || std::fabs(d) > 1e5) return false;
+    v = (float)d;
+    return true;
+}
+
+// The formula that was typed for this new dimension goes with it.
+void App::keepFormula(SketchRule& r) const {
+    for (const std::string& s : m_fields) {
+        double d = 0, plain = 0;
+        std::string why;
+        const std::string f = s.empty() || s[0] != '=' ? s : s.substr(1);
+        if (f.find_first_not_of("0123456789.-") == std::string::npos || !evalWithParams(m_doc, f, d, why) || std::fabs(std::fabs(d) - r.value) > 1e-3) continue;
+        if (evalExpr(f, NameLookup{}, plain, why)) continue;  // ("2 cm" is just a number)
+        r.exprs["value"] = d < 0 ? "-(" + f + ")" : f;
+        return;
+    }
 }
 
 std::string App::designName() const { return m_path.empty() ? "Untitled" : lib::stem(m_path); }
@@ -3216,6 +3239,11 @@ void App::sketchCommit(bool fromEnter) {
     if (!sk) return;
     bool hasA, hasB;
     float a = typed(0, hasA), b = typed(1, hasB);
+    for (const std::string& s : m_fields) {
+        float v = 0;
+        std::string why;
+        if (s.size() > 1 && !typedValue(s, v, why)) { message("Can't use \"" + s + "\": " + (why.empty() ? "that number is too big" : why)); return; }
+    }
 
     auto addShape = [&](Shape s) { addDrawn(s); };
     // a size that was typed becomes a dimension
@@ -3225,6 +3253,7 @@ void App::sketchCommit(bool fromEnter) {
         r.type = t;
         r.refs = {ref};
         r.value = std::fabs(value);
+        keepFormula(r);
         m_newRules.push_back(r);
     };
     // One side of a rectangle was typed. The other one ended where the mouse snapped, and stays tied to that.
@@ -3330,7 +3359,7 @@ void App::sketchCommit(bool fromEnter) {
                 SketchRule r;
                 r.type = std::fabs(v.y) < 1e-4f ? RuleType::Horizontal : std::fabs(v.x) < 1e-4f ? RuleType::Vertical : RuleType::Angle;
                 r.refs = {me};
-                if (r.type == RuleType::Angle) { r.refs = {{0, RefKind::AxisX, 0}, me}; r.value = std::fabs(std::atan2(v.y, v.x)) * RAD2DEG; }
+                if (r.type == RuleType::Angle) { r.refs = {{0, RefKind::AxisX, 0}, me}; r.value = std::fabs(std::atan2(v.y, v.x)) * RAD2DEG; keepFormula(r); }
                 m_newRules.push_back(r);
             }
             sized(hasA, RuleType::Distance, me, a);
@@ -4510,7 +4539,7 @@ void App::handleViewportClick() {
             Feature* f = m_doc.find(m_featureId);
             bool removed = false;
             for (size_t i = 0; i < f->edges.size(); i++)
-                if (sameFace(f->edges[i], t.a, t.normal)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
+                if (wholeFace(faceTri(f->edges[i], std::max(1, f->body))) == wholeFace(m_hoverFace)) { f->edges.erase(f->edges.begin() + i); removed = true; break; }
             if (!removed) {
                 dropLostPicks(*f);
                 if (f->edges.empty()) f->body = bodyOfTri(m_edgeBuild, m_hoverFace);
@@ -4771,16 +4800,25 @@ void App::handleShortcuts() {
     bool drawing = m_mode == Mode::Sketch && (m_started || !m_linePts.empty());
     if (drawing) {
         // Typed dimensions while drawing
+        // The first letter of one of your parameters starts its name, like in Fusion. (A and L switch between arcs and lines.)
+        const bool lines = m_tool == SketchTool::Line || m_tool == SketchTool::Arc;
+        auto startsName = [&](int ch) {
+            const int low = std::tolower(ch);
+            if (!std::isalpha(ch) || (lines && (low == 'a' || low == 'l'))) return false;
+            return std::any_of(m_doc.params.begin(), m_doc.params.end(), [&](const Param& p) { return !p.name.empty() && std::tolower((unsigned char)p.name[0]) == low; });
+        };
         for (int ch : m_chars) {
             std::string& f = m_fields[m_activeField];
             if (ch >= '0' && ch <= '9') f += (char)ch;
+            else if (ch < 128 && (f.empty() ? ch == '=' || ch == '(' || startsName(ch) : std::isalnum(ch) || std::strchr(" _+-*/^();\"", ch) || (ch == '.' && f.find_first_not_of("0123456789.-") != std::string::npos))) f += (char)ch;  // a formula
             else if ((ch == '.' || ch == ',') && f.find('.') == std::string::npos) f += '.';
             else if (ch == '-' && f.empty()) f += '-';
         }
-        if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !m_fields[m_activeField].empty())
+        const bool writing = !m_fields[m_activeField].empty();  // letters belong to the formula then
+        if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && writing)
             m_fields[m_activeField].pop_back();
         if (IsKeyPressed(KEY_TAB) && (m_tool == SketchTool::Line || m_tool == SketchTool::Rect || m_tool == SketchTool::RectCenter || (slotTool() && m_tool != SketchTool::SlotArc) || m_tool == SketchTool::Polygon || m_tool == SketchTool::Ellipse)) m_activeField = 1 - m_activeField;
-        if (m_tool == SketchTool::Line || m_tool == SketchTool::Arc) {
+        if (!writing && (m_tool == SketchTool::Line || m_tool == SketchTool::Arc)) {
             // Switch between straight and curved without breaking the chain.
             if (IsKeyPressed(KEY_A)) setSketchTool(SketchTool::Arc);
             if (IsKeyPressed(KEY_L)) setSketchTool(SketchTool::Line);
@@ -4788,7 +4826,7 @@ void App::handleShortcuts() {
         if (enter) sketchCommit(true);
         else if (esc) sketchCancel();
         // another tool: like in Fusion the lines drawn so far stay, and a shape with only its first point goes
-        else if (sketchToolKey()) {}
+        else if (writing || sketchToolKey()) {}
         else if (!shift && IsKeyPressed(KEY_S)) openCommandSearch(true, true);
         else if (!shift && IsKeyPressed(KEY_E)) { sketchCancel(); startFeature(FeatureType::Extrude); }
         return;

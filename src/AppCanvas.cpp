@@ -167,6 +167,7 @@ void App::drawSketchSizes() {
     auto box = [&](int field, Vector2 at, float live, const char* unit, const char* name) {
         bool on = field == m_activeField;
         std::string v = !m_fields[field].empty() ? m_fields[field] : fmt(live);
+        if (std::any_of(v.begin(), v.end(), [](unsigned char c) { return std::isalpha(c) || c == '"'; })) unit = "";  // ("2 cm" says it itself)
         float w = textWidth(v, 14) + textWidth(unit, 14) + 24;
         w = std::max(w, 76.0f);
         Rectangle r = {at.x - w / 2, at.y - 13, w, 26};

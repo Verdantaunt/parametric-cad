@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace ui;
 
@@ -332,6 +333,9 @@ void App::holeOnFace(int tri, Vector3 point) {
         }
         if (!f->holeMore.empty()) { message("These holes all sit on one face. Press OK, then make a new hole for this one"); return; }
     }
+    if (m_featureIsNew && !f->holePlaced && !f->holeThrough && f->distance == 10)  // in a sheet it goes through: nobody drills 10 mm into 2
+        for (const auto& [step, place] : m_edgeBuild.sheets)
+            if (place.body == body) f->holeThrough = true;
     if (f->sketchId >= 0) { dropHoleSketch(*f); f = m_doc.find(m_featureId); }
     int at = m_doc.indexOf(f->id);
     Feature lean;  // round: a hidden plane against it, for the sketch to lie on
@@ -512,7 +516,10 @@ void App::holeEdgePick(int seg) {
     Vector3 at, dir;
     SketchPlane p;
     if (!f || !holeSpot(*f, at, dir, p)) return;
-    if (edgePick(seg).size() > 1) { message("Pick a straight edge to measure from"); return; }
+    const bool chain = std::exchange(m_edgeChain, false);  // a straight edge that runs on into a bend or a rounding is still straight
+    const bool round = edgePick(seg).size() > 1;
+    m_edgeChain = chain;
+    if (round) { message("Pick a straight edge to measure from"); return; }
     const EdgeRef e = edgeChain(seg);
     Vector2 on, in;
     if (!holeEdge(e, p, on, in)) return;

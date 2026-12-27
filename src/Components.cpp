@@ -80,6 +80,7 @@ bool componentData(const std::string& file, ComponentData& out, std::string& err
     ss << in.rdbuf();
     Document sub;
     if (!loadDocument(ss.str(), sub, error)) return false;
+    for (Feature& f : sub.features) f.flatView = false;  // saved while its flat pattern was on the screen: the part is still the folded one
     g_building.push_back(key);
     std::string notes;
     refreshComponents(sub, file, false, notes);  // its own components first
