@@ -88,6 +88,7 @@ bool App::drawnNow(Shape& s, bool& half) const {
         s.closed = true;
         return true;
     }
+    if (!slotTool()) return false;  // rectangles, circles... are drawn elsewhere
     // straight slots
     half = m_c3Pts.empty() && !hasB;
     float l = hasA ? a : Vector2Distance(second, m_start) * (m_tool == SketchTool::SlotCentre ? 2 : 1);
