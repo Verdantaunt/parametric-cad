@@ -4,7 +4,7 @@ A drawing on paper with sizes, the way a workshop wants it. Pick **Drawing** in 
 
 ![The gearbox as a drawing](images/drawing.png)
 
-You get front, top and side views and an isometric one, with the overall sizes and hole diameters filled in. Add views, dimensions, signs and tables from the ribbon. The drawing is saved in the design and follows the part when it changes.
+You get front, top and side views and an isometric one, with the overall sizes and a note on every kind of hole filled in. Add views, dimensions, signs and tables from the ribbon. The drawing is saved in the design and follows the part when it changes.
 
 ![The DRAWING tab](images/ribbon-drawing.png)
 
@@ -40,6 +40,7 @@ Move sideways between the clicks to make the view shorter, up or down to make it
 | --- | --- | --- | --- |
 | <img src="icons/Dimension.png" width="32" alt=""> | Dimension | `D` | Finds out what you mean: two corners give a length, a circle its diameter, a round corner its radius, two edges their angle. |
 | <img src="icons/DimOrdinate.png" width="32" alt=""> | Ordinate | `O` | Click a zero point, then the points to measure from it. The numbers line up. |
+| <img src="icons/HoleNote.png" width="32" alt=""> | Hole note | `N` | Click a hole seen from above, then where the note goes. It says everything about the hole. |
 | <img src="icons/DimLinear.png" width="32" alt=""> | Linear | list | Always straight across or straight up |
 | <img src="icons/DimAligned.png" width="32" alt=""> | Aligned | list | Along the slope between two points |
 | <img src="icons/DimAngle.png" width="32" alt=""> | Angular | list | Click two edges. The mouse decides which corner. |
@@ -53,9 +54,19 @@ Move sideways between the clicks to make the view shorter, up or down to make it
 
 Dimensions, signs and balloons hold on to the part. Make the plate wider and the number follows. When what a dimension measured is gone, it turns **red** on the screen: drag or delete it.
 
+### Holes and threads
+
+![Notes on every hole](images/drawing-holes.png)
+
+The notes on holes come by themselves: how many are alike, the diameter or the thread, and how deep. *THRU* means all the way through. The small signs are those every workshop knows: an arrow down is the depth, a square cup a counterbore, a V a countersink. Drag a note to move it. To have only the diameter, click it and choose that under *Says*.
+
+A thread is drawn with a thin line, and round things seen from the side have a middle line. All three can be switched off in the sheet settings. Drawings made before this look as they did: switch it on there.
+
 ### Tolerances
 
-Click a dimension, also an automatic one, and choose ±, upper and lower, or limits. *ISO 2768* in the sheet settings puts a general tolerance in the title block (f fine, m medium, c coarse, v very coarse) that counts for every size without one of its own.
+Click a dimension, also an automatic one, and choose ±, upper and lower, limits, or a fit. **Fit** takes a class such as *H7* for a hole, *g6* for a shaft, or *H7/g6* for the two together, and the card says what that is in millimetres. *Common ones* is a short list with what they are for. A thread has classes of its own, such as 6H.
+
+ *ISO 2768* in the sheet settings puts a general tolerance in the title block (f fine, m medium, c coarse, v very coarse) that counts for every size without one of its own.
 
 ## Centre lines, text and signs
 
@@ -68,8 +79,11 @@ Click a dimension, also an automatic one, and choose ±, upper and lower, or lim
 | <img src="icons/Text.png" width="32" alt=""> | Text | ribbon | Text anywhere on the sheet |
 | <img src="icons/Leader.png" width="32" alt=""> | Leader | `T` | Text with an arrow. A `\|` in the text starts a new line. |
 | <img src="icons/SurfaceTexture.png" width="32" alt=""> | Surface texture | ribbon | How smooth a face must be, such as Ra 3.2 |
-| <img src="icons/FeatureFrame.png" width="32" alt=""> | Feature control frame | ribbon | Geometric tolerances: 14 kinds, with zone, condition and datums |
+| <img src="icons/FeatureFrame.png" width="32" alt=""> | Feature control frame | ribbon | Geometric tolerances: 14 kinds, with zone, condition and datums, and a second line if you need it |
 | <img src="icons/DatumSign.png" width="32" alt=""> | Datum | ribbon | The letter the frames refer to |
+| <img src="icons/Weld.png" width="32" alt=""> | Weld | list | Click the joint, then where the sign goes. The card has the kind, the size, the side, and whether it goes all round. |
+
+The card of a text has *Ready-made* notes, such as *Break sharp edges*.
 
 ## Lines and pictures of your own
 
@@ -90,7 +104,7 @@ The card sets the kind of line: thick, thin, dashed or centre line. Drag the sha
 |  | Tool | Key | What it does |
 | --- | --- | --- | --- |
 | <img src="icons/PartsList.png" width="32" alt=""> | Parts list | `P` | The bodies, with a numbered balloon on each |
-| <img src="icons/HoleTable.png" width="32" alt=""> | Hole table | `H` | Click a flat view: every hole gets a name, a place and a diameter. Measured from the lower left corner of the view. |
+| <img src="icons/HoleTable.png" width="32" alt=""> | Hole table | `H` | Every hole in the picked view gets a name, a place and what it is. Measured from the lower left corner of the view. The card can turn it into one line for each kind. |
 | <img src="icons/Revisions.png" width="32" alt=""> | Revision history | list | What changed, when and by whom |
 | <img src="icons/Balloon.png" width="32" alt=""> | Balloon | `B` | Puts a number where you want it |
 | <img src="icons/AutoBalloons.png" width="32" alt=""> | Balloons on every part | list | On or off |
@@ -114,9 +128,20 @@ The sheets are along the bottom. **+** makes a new, blank one: press `V` to put 
 | Units | mm, inches, or both: `25 [.984]`. Only what is written changes. The part and the paper stay the same. |
 | Decimals | How many the dimensions get. Automatic writes mm as they are, and inches with three. |
 | Hidden lines | Dashed, for edges behind the part |
+| All about the holes | The automatic notes say depth, thread and counterbore, not only the diameter |
+| Middle lines | Through holes and round parts seen from the side |
+| Threads | Thin lines, or every turn |
 | Zones on the edge | The numbers and letters round the frame |
 
 1st and 3rd angle decide where the views stand. Get it wrong and somebody makes your part mirrored, so ask if you are sending the drawing to others.
+
+### Title block and templates
+
+![The big title block](images/drawing-title.png)
+
+**Title block** is the second page of the sheet settings. *Big* has room for the company and its logo, the weight, the surface finish, who checked and approved it, and up to eight boxes of your own. The weight is worked out when the material is one the program knows, such as steel, aluminium 6082 or PETG. Type over it if you know better.
+
+Fill it in once, write a name under *Save as*, and save it as a **template**. *Use a template* puts that look on the open sheet, and *New drawings* makes every new drawing begin with it. A template keeps the paper, units, title block and logo. The title, the material and what is on the sheet stay out of it.
 
 ## Export
 

@@ -5,6 +5,7 @@
 #include "Construct.h"
 #include "Document.h"
 #include "Drawing.h"
+#include "DrawTemplates.h"
 #include "SheetMetal.h"
 #include "Expr.h"
 #include "Measure.h"
@@ -1589,6 +1590,11 @@ private:
 
     // DRAWING workspace (AppDrawing.cpp): a paper sheet with views of the part, dimensions, title block
     bool            m_drawingWs = false;
+    // The part the way a sheet shows it: with smooth threads, or as it is
+    const BuildResult& dwgBuild(const DrawingSheet& sheet);
+    BuildResult     m_dwgPlain;             // with smooth threads, of build m_dwgPlainAt
+    int             m_dwgPlainAt = -1;
+    std::shared_ptr<BuildMemory> m_dwgMemory;
     dwg::Model      m_dwgModel;             // the views and what is in them
     int             m_dwgBuild = -1;        // m_buildCount the views were checked at
     double          m_dwgSum = 0;           // ...and a checksum of the triangles they came from
@@ -1600,9 +1606,10 @@ private:
     enum DwgTool { kDwgSelect, kDwgDim, kDwgSection, kDwgDetail, kDwgBalloon, kDwgNote, kDwgText, kDwgBase, kDwgProjected,
                    kDwgLinear, kDwgAligned, kDwgAngle, kDwgRadius, kDwgDiameter, kDwgOrdinate, kDwgBaseline, kDwgChain,  // (with kDwgDim: dwgMeasures)
                    kDwgCentreLine, kDwgCentreMark, kDwgPattern, kDwgExtend, kDwgSurface, kDwgFrame, kDwgDatum,
-                   kDwgBreak, kDwgLine, kDwgRect, kDwgCircle, kDwgArc, kDwgGap, kDwgPicture };
-    bool            dwgMeasures() const { return m_dwgTool == kDwgDim || (m_dwgTool >= kDwgLinear && m_dwgTool <= kDwgChain); }
+                   kDwgBreak, kDwgLine, kDwgRect, kDwgCircle, kDwgArc, kDwgGap, kDwgPicture, kDwgHoleNote, kDwgWeld };
+    bool            dwgMeasures() const { return m_dwgTool == kDwgDim || m_dwgTool == kDwgHoleNote || (m_dwgTool >= kDwgLinear && m_dwgTool <= kDwgChain); }
     bool            dwgDraws() const { return m_dwgTool >= kDwgLine && m_dwgTool <= kDwgArc; }  // lines by hand
+    bool            dwgSigns() const { return m_dwgTool == kDwgWeld || (m_dwgTool >= kDwgSurface && m_dwgTool <= kDwgDatum); }
     int             m_dwgTool = kDwgSelect;
     dwg::Pick       m_dwgSel, m_dwgHover;
     dwg::Pick       m_dwgDrag;              // being dragged with the button down
@@ -1659,7 +1666,18 @@ private:
     std::map<uint64_t, Texture2D> m_dwgPictures;  // shaded views on the graphics card
     std::vector<Texture2D> m_dwgOldPictures;      // ...not used any more: freed before the next frame
     size_t          m_dwgThumbUndo = 0;
-    void            drawDwgSheetSettings(const dwg::Layout& l);
+    void            drawDwgSheetSettings(const dwg::Scene& sc);
+    void            drawDwgTitleSettings(const dwg::Scene& sc);
+    bool            m_dwgTitleTab = false;      // the sheet settings show the title block
+    float           m_dwgCardScroll = 0;
+    std::vector<std::pair<int, std::string>> m_dwgTexts;  // the text boxes in the card, for Tab
+    dwg::Templates  m_dwgTemplates;
+    bool            m_dwgTemplatesRead = false;
+    std::string     m_dwgTemplateName;          // typed or used last
+    dwg::Templates& dwgTemplates();
+    void            dwgStartFromTemplate();
+    bool            dwgReadPicture(const std::string& given, DrawingPicture& p);
+    void            dwgAddLogo(const std::string& given = "");
     int             m_dwgThumbAt = 0;           // the frame to redo the open one's
     void            dwgUpdateThumbs();
     void            dwgForgetThumbs();

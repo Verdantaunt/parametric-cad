@@ -245,6 +245,21 @@ Also:
 - **Two splits in one design:** the half from the second one landed in the same body as the half from the first. It gets a body of its own now.
 - **Your old designs open exactly as they were.**
 
+## Unreleased: drawings a workshop can use
+
+- **Holes say all about themselves.** Instead of only *Ø5.5*, a drawing now writes *4× Ø5.5 THRU* with the counterbore and its depth under it, *M8* with how
+  deep, and countersinks with their angle. The program places the notes where there is room. **Hole note** (`N`) puts one on the hole you click.
+- **Threads** are drawn the way drawings do it, with thin lines, and not as every single turn. **Middle lines** run through holes and round parts seen from the side.
+- **Fits.** Choose *Fit* as the tolerance of a dimension, H7 or g6 or H7/g6, and the card says what it means in millimetres (ISO 286). Write the class alone,
+  with its deviations, or with its limits.
+- **A big title block** with company, logo, weight (worked out from the material), surface finish, checked by, approved by, revision, and up to eight boxes of your own.
+- **Templates.** Save the look of a sheet under a name, use it on another one, or let every new drawing begin with it.
+- **The hole table** says what each hole is, and can have one line for each kind instead of one for each hole.
+- **Weld signs**, a second line in feature control frames, *all round* on signs, and ready-made notes such as *Break sharp edges*.
+- `Tab` goes to the next box in the card, and a card that is taller than the window scrolls.
+- **Fixed:** a round part with something against it could be written as Ø29.99 when it was Ø30.
+- **Old drawings look exactly as before.** Turn the new things on in the sheet settings: *All about the holes*, *Middle lines* and *Threads*.
+
 ## v1.28.0
 
 Z is up everywhere, a click picks the face or edge you point at, big designs rebuild much faster, and you can go back and change an early

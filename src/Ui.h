@@ -121,6 +121,7 @@ enum class Icon {
     CylinderJoint, PinSlot, PlanarJoint, BallJoint, AsBuiltJoint, RigidGroup,
     Decal, Focus, Gallery, Capture,
     PrintCheck, MakeRoom, PegCut, FitTest, HoleNut, RoofRound, RoofTear, RoofFlat,
+    HoleNote, Weld,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.

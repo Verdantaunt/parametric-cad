@@ -531,7 +531,7 @@ static Manifold drillShape(const Feature& f, double diameter, double reach, mani
         if (pitch < 0.2) { error = "Pitch must be at least 0.2 mm"; return Manifold(); }
         if (deep > r * 0.8) { error = "The pitch is too big for this screw"; return Manifold(); }
         if (room < 0 || room > deep * 0.8) { error = "The room must be from 0 to " + std::string(TextFormat("%.2f", deep * 0.8)) + " mm, or the screw falls through"; return Manifold(); }
-        r += room;
+        if (!f.threadPlain) r += room;
         bore = r - deep;
         if (f.holeThrough) depth = std::max(reach, 0.0) + 1;
         if (f.holeType == 1 || f.holeType == 3) start = std::max(0.0, (double)f.holeDepth2);
@@ -539,7 +539,8 @@ static Manifold drillShape(const Feature& f, double diameter, double reach, mani
         if ((depth - start) / pitch > 500) { error = "That is over 500 turns of thread: use a depth, or a bigger pitch"; return Manifold(); }
         // 45 degrees at the mouth: the screw finds its way in, and the first turn has no thin edge that prints badly
         const double lead = deep + 0.05 * pitch;
-        m = threadCutter(r, bore, pitch, depth - start + lift).Translate({0, 0, start - lift}) +
+        if (f.threadPlain) m = Manifold::Cylinder(depth - start + lift, bore, bore, seg).Translate({0, 0, start - lift});
+        else m = threadCutter(r, bore, pitch, depth - start + lift).Translate({0, 0, start - lift}) +
             Manifold::Cylinder(lead + lift, bore + lead + lift, bore, seg).Translate({0, 0, start - lift});
     } else {
         // Built along +z (the drilling direction), from z = -lift.
@@ -675,7 +676,11 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
     if (pitch * 0.55 > r * 0.8) { error = "The pitch is too big for this diameter"; return Manifold(); }
     if (len < pitch) { error = "Make the thread at least one pitch long"; return Manifold(); }
     Manifold rod;
-    if (f.threadInside) {
+    if (f.threadPlain) {
+        const double lift = f.threadInside ? 0.05 : 0, wide = !f.threadInside ? r : f.threadOnFace ? (r - pitch / 2) * 1.0006 + 0.005 : r - threadDepth(pitch);  // (on a clicked hole: that hole, a hair wider)
+        rod = Manifold::Cylinder(len + 2 * lift, wide, wide, 96).Translate({0, 0, -lift});
+        if (!f.threadInside) clearOut = Manifold::Cylinder(len, r + 0.01, r + 0.01, 96);
+    } else if (f.threadInside) {
         // a cutter shaped like a bolt, a bit larger so the printed nut fits
         rod = threadRod(r + std::max(0.0f, f.clearance), pitch, len + 0.1).Translate({0, 0, -0.05});
     } else {
@@ -4962,6 +4967,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (groove) for (Shape& c : round.shapes) if (c.id == f.shapeId) c.diameter = c.diameter * 1.0025f + 0.01f;
                     Manifold clear, m = makeThread(now, round, clear, error);
                     if (!error.empty()) return {};
+                    if (groove && f.threadPlain) return {m, clear};
                     if (groove) return {m, clear - m};
                     return {m, clear};
                 });
@@ -4969,6 +4975,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 if (error.empty() && !f.threadInside) {
                     const BodySolid& clear = both[1];
                     if (blank(partId)) { r.errors[i] = noBody(i, partId, "Make the rod first (extrude the circle), then thread it"); continue; }
+                    if (groove && f.threadPlain) {  // nothing is cut: only its round face is this step's now
+                        const BodySolid skin = cache.make(SolidKey("skin").add(part).add(clear).add(f.id), part.m ^ clear.m, {&part, &clear});
+                        track.add(std::max(1, f.body), f.id, skin);
+                        solids[f.id] = {skin, true};
+                        continue;
+                    }
                     if (groove) {
                         part = cache.make(SolidKey("grooved").add(part).add(clear).add(f.id), part.m - clear.m, {&part, &clear});
                         track.add(std::max(1, f.body), f.id, clear);
@@ -5344,8 +5356,33 @@ static BuildResult buildSafely(const Document& doc, BuildMemory* memory, bool fa
     return r;
 }
 
+static std::map<int, ThreadInfo> threadsOf(const Document& doc) {
+    std::map<int, ThreadInfo> out;
+    for (const Feature& f : doc.features) {
+        if (f.suppressed) continue;
+        ThreadInfo t;
+        if (holeThreaded(f) || f.type == FeatureType::Thread) {
+            t.pitch = f.pitch;
+            t.inside = f.type == FeatureType::Hole || f.threadInside;
+            t.d = f.type == FeatureType::Hole ? f.holeDia : 0;
+            if (const Feature* sketch = t.d > 0 ? nullptr : doc.find(f.sketchId))
+                for (const Shape& s : sketch->shapes) if (s.id == f.shapeId) t.d = s.diameter;
+            if (f.type == FeatureType::Thread && f.threadOnFace) {  // (its circle is the hole: 6.8 mm for M8)
+                if (f.threadInside) t.d += f.pitch;
+                if (std::fabs(t.d - std::round(t.d)) < 0.16f) t.d = std::round(t.d);
+            }
+            if (t.d <= 0) continue;
+        } else if (f.type == FeatureType::Hole && f.holeKind == 3 && f.holeScrew >= 0 && f.holeScrew < kScrewCount) {
+            t.note = std::string("INSERT ") + kScrewNames[f.holeScrew];
+        } else continue;
+        out[f.id] = t;
+    }
+    return out;
+}
+
 BuildResult buildModel(const Document& doc, BuildMemory* memory) {
     BuildResult r = buildSafely(doc, memory, false);
+    r.threads = threadsOf(doc);
     if (std::none_of(doc.features.begin(), doc.features.end(), [](const Feature& f) { return f.type == FeatureType::Joint && f.closes && !f.suppressed; })) return r;
     // Joints in a ring: when the last one doesn't meet, the others are set so that it does, and it is built again.
     Document now = doc;
@@ -5356,6 +5393,7 @@ BuildResult buildModel(const Document& doc, BuildMemory* memory) {
         for (auto [key, v] : change)
             if (Feature* j = now.find(dofJoint(key))) setRest(*j, dofWay(key), v);
         r = buildSafely(now, memory, false);
+        r.threads = threadsOf(doc);
         r.loopRest = change;
     }
     for (int id : open) {
@@ -5363,6 +5401,22 @@ BuildResult buildModel(const Document& doc, BuildMemory* memory) {
         if (i < 0 || i >= (int)r.errors.size() || !r.errors[i].empty()) continue;
         r.warned[id] = r.errors[i] = "The loop can't close: with these sizes the two faces never meet, however the other joints stand";
     }
+    return r;
+}
+
+bool hasThreads(const Document& doc) {
+    return std::any_of(doc.features.begin(), doc.features.end(), [](const Feature& f) { return !f.suppressed && (holeThreaded(f) || f.type == FeatureType::Thread); });
+}
+
+BuildResult buildPlainThreads(const Document& doc, const BuildResult& real, BuildMemory* memory) {
+    if (!hasThreads(doc)) return real;
+    Document plain = doc;
+    for (Feature& f : plain.features) f.threadPlain = holeThreaded(f) || f.type == FeatureType::Thread;
+    const int preview = g_previewShell;
+    g_previewShell = -1;
+    BuildResult r = buildModel(plain, memory);
+    g_previewShell = preview;
+    if (r.bodyIds != real.bodyIds || r.errors != real.errors) return real;  // something is made from the turns themselves
     return r;
 }
 
