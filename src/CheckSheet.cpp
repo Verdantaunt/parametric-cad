@@ -2,6 +2,7 @@
 // part that have to be in the right place in the flat pattern. With K-factor 0.5 bending keeps the volume, so the folded part
 // must weigh what its flat pattern does.
 #include "Check.h"
+#include "Components.h"
 #include "Drawing.h"
 #include "Demos.h"
 #include "DxfIO.h"
@@ -11,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <tuple>
@@ -401,6 +404,19 @@ int checkSheet() {
         s.at(wall).suppressed = true;
         look("no wall");
         say(bad.empty(), "sheet-hole-then-hem", bad.empty() ? "stays 20, 15 from the edges" : "wrong after: " + bad);
+    }
+    {   // saved while the flat pattern was on the screen, and inserted in another design: the folded part goes in
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        s.at(s.sheet).flatView = true;
+        const std::filesystem::path file = std::filesystem::temp_directory_path() / "pcad-check-flat-bracket.pcad";
+        std::ofstream(file, std::ios::binary) << saveDocument(s.doc);
+        ComponentData data;
+        std::string err;
+        const bool in = componentData(file.string(), data, err);
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+        say(in && std::fabs(data.hi.y - data.lo.y - 20) < 0.01f, "sheet-insert-folded", in ? std::to_string(data.hi.y - data.lo.y) + " high (want 20)" : err);
     }
     return s_failures;
 }
