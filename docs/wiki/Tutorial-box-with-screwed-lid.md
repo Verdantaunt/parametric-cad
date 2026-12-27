@@ -73,6 +73,6 @@ The lid has the same outline as the box, so use the first sketch once more.
 
 ## Make it yours
 
-- Change the size: double-click the first sketch and set other numbers. The walls, the posts and the lid follow. Look at the holes in the posts afterwards: in v1.28 they can stay behind, and then you delete that step and do part 4 once more. If you change the **height**, change **Start offset** of the lid too, or give both the same [parameter](Parameters-and-variants.md).
+- Change the size: double-click the first sketch and set other numbers. The walls, the posts, the holes and the lid follow. If you change the **height**, change **Start offset** of the lid too, or give both the same [parameter](Parameters-and-variants.md).
 - Make an opening for a cable: `K` on one of the sides, draw a circle or a rectangle, `E`, and point it inwards.
 - In a hurry? Press `S` and type `box with lid`. That makes a box with a lid you press on, in one step.

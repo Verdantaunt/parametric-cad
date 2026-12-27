@@ -35,11 +35,19 @@ This gives a lot for free. Undo is a copy of an older list. Saving is writing th
 | Area | Maths | Screen |
 | --- | --- | --- |
 | Sketch constraints (`SketchRule` in the code) | `SketchSolver` | `AppRules` |
+| Single lines in a sketch, trimming, breaking | `SketchLines`, `SketchEdit` | `AppLines`, `AppDrawTools` |
+| Parameters and named numbers | `Parameters` | `AppParams` |
+| Timeline and groups | `Document` | `AppTimeline` |
+| Measure | `Measure` | `AppMeasure` |
+| Emboss, web, split face and others | `SolidTools`, `FaceEdit` | `AppSolids`, `AppFaces` |
+| Mesh files: repair, simplify, 3MF | `MeshRepair`, `MeshReduce`, `ThreeMfImport` | `AppImport` |
+| 3D printing | `Printing`, `PrintCheck` | `AppPrint` |
+| Saving the work when the program crashes | `CrashSave` | `App` |
 | Snapping | `SketchSnap` | `AppSketch` |
 | Clicking faces and edges, then the tool | `FaceRefs` | `AppPicks` |
 | Shell | `Shell` | `AppDraw` |
 | Edges of the part in a sketch | `PartEdges` | `AppSketch` |
-| Motion | `Motion` | `AppAssembly`, `AppDraw` |
+| Motion | `Motion` | `AppAssembly`, `AppMotion` |
 | Stress | `Stress`, `Contact`, `Drop`, `StressStudy` | `AppStress` |
 | Sheet metal | `SheetMetal` | `AppSheet` |
 | Drawings | `Drawing` | `AppDrawing` |

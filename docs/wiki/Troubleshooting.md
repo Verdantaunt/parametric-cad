@@ -50,8 +50,6 @@
 
 **The wrong part moves.** Click the part that should move first. Or lock the one that should stand still.
 
-**The stress study made a force where I wanted a second screw hole.** Take the force away with its **x**. Then press the button that says *1 face* on the held line, click the other hole and press *Done*.
-
 **Nothing moves in the motion study.** A plain *Joint* is fixed. Set its *Motion* to turn, slide or hinge.
 
 ## Files
