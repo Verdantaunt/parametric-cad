@@ -151,8 +151,14 @@ Your old designs open as before.
 - **Extrude, Revolve and the others show only the sketches nothing is made from yet**, plus the one under the mouse. The rest can still be clicked.
 - **Inside a shelled part a whole face lights up**, not one small triangle.
 - **A warning when a radius is bigger than the rounded corner it goes around**, with the biggest one that fits.
+- **A pulled or pushed face right after a rounding gets that rounding made again.** A tapered knob with grips and a rounded top is exactly the same
+  part as one drawn that tall, without stray lines.
+- **Countersunk holes get wider when the face around them is pulled out**, also when they run into each other or past the side.
+- **Pushing a face exactly as far as a wall is thick opens the part there**, without lines left on the other side.
+- **Bevels and roundings as big as an inside corner is round** come out clean, and so does a shell in a part that is already hollow.
+- **No line across a flat face** where a groove and a slanted side meet.
 
-Not solved: a tapered knob with grips can get short stray lines at the sharp edges when its rounded top is pulled.
+Not solved: pulling the plate around a loft with rounded corners (an air duct on its flange) by more than a millimetre or so can still leave short lines beside the loft.
 
 ## Unreleased: fewer crashes, no lost work
 
