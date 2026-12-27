@@ -1045,7 +1045,7 @@ static std::vector<std::pair<std::vector<EdgeRef>, bool>> edgeChains(std::vector
     // Where two round faces cross there can be crumbs between the pieces, too short to have a direction: their ends become one point
     for (size_t k = 0; k < edges.size(); k++) {
         const Vector3 a = edges[k].a, b = edges[k].b;
-        if (edges.size() < 4 || Vector3Distance(a, b) > 0.01f) continue;
+        if (edges.size() < 4 || Vector3Distance(a, b) > 0.02f) continue;
         const Vector3 mid = Vector3Lerp(a, b, 0.5f);
         for (EdgeRef& e : edges)
             for (Vector3* v : {&e.a, &e.b})
@@ -1218,6 +1218,23 @@ static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool f
         }
     }
     return true;
+}
+
+// What a fillet or chamfer takes off at these edges, and what it adds at inside ones. Nothing when something is wrong.
+static std::vector<Manifold> edgeRoundings(const std::vector<EdgeRef>& edges, float size, bool chamfer, const Manifold& part, std::string& error) {
+    std::vector<Manifold> cutters, fillers;
+    for (const auto& [chain, closed] : edgeChains(edges)) {
+      bool concave = chain[0].concave;
+      for (const EdgeRef& e : chain)
+          if (e.concave != concave) { error = "A curved edge can't be inside and outside at once"; break; }
+      if (!error.empty()) break;
+      Manifold c = chain.size() == 1 ? edgePiece(chain[0], size, chamfer, part, error)
+                                     : edgeSweep(chain, closed, size, chamfer, part, error);
+      if (!error.empty()) break;
+      (concave ? fillers : cutters).push_back(c);
+    }
+    if (!error.empty()) return {};
+    return {Manifold::BatchBoolean(cutters, manifold::OpType::Add), Manifold::BatchBoolean(fillers, manifold::OpType::Add)};
 }
 
 static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::string& error, bool flip, const Bends& bends) {
@@ -2555,6 +2572,16 @@ struct BuildStage {  // everything the features before one place in the timeline
     std::map<int, Matrix> jointCarried;  // joints whose two sides moved on together later (see BuildResult)
     std::vector<std::pair<int, manifold::mat3x4>> swings;  // opened hinges: body and its swing, done at the end
     std::set<int> made;              // bodies known to have material without working them out (see buildSteps)
+    // A body whose last step rounded edges, and what it was before that: a face pulled out now is pulled out there, and rounded
+    // again. `after`: the body that came out of it, to see that nothing else was done to it since.
+    struct Rounded {
+        std::shared_ptr<SolidMark> after;
+        BodySolid                  sharp;
+        std::shared_ptr<const refs::Tracker::State> makers;
+        int                        step = -1;
+        std::vector<EdgeRef>       edges;
+    };
+    std::map<int, Rounded> rounded;
 };
 // Everything about a feature that can change the part: how it is saved, without its name. (Anything that
 // isn't saved can't matter: the design has to be the same part when it is opened again.)
@@ -2899,6 +2926,23 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         return best;
     };
+    // A face pushed in exactly as far as the other side of a wall leaves thin lines there, and roundings on both sides of that wall
+    // run out into next to nothing beside it. Then it goes a little further: as little as does the job.
+    auto wellThrough = [](const Manifold& part, const Manifold& after, faces::Change& c, const faces::Mesh& mesh, const std::vector<char>& picked, double distance,
+                          const std::function<bool(double by, faces::Change& next)>& make) {
+        Manifold best = after;
+        if (after.IsEmpty() || !faces::through(mesh, picked, distance)) return best;
+        const int before = faces::films(part);
+        int least = faces::films(best);
+        for (const double more : {0.003, 0.02, 0.06, 0.12}) {
+            faces::Change next;
+            if (least <= before) break;
+            if (!make(distance - more, next)) continue;
+            const Manifold thinner = next.on(part);
+            if (const int left = faces::films(thinner); !thinner.IsEmpty() && left < least) { least = left; best = thinner; c = next; }
+        }
+        return best;
+    };
     // What a step makes of these faces is still the same faces: moved out by `by`, or leaning up to `lean` degrees more.
     auto standsFor = [](const std::vector<EdgeRef>& picks, size_t from, float by, float lean) {
         std::vector<refs::Stand> out;
@@ -2906,6 +2950,75 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (!picks[k].names.empty() && refs::precise(picks[k].names[0].first))
                 out.push_back({picks[k].names[0].first, v3(picks[k].n1), Vector3DotProduct(picks[k].a, picks[k].n1) + by, lean});
         return out;
+    };
+    // Press pull right after a rounding that is beside the face: the face moves as if the edges were still sharp, and they are rounded
+    // after that. The result is the part as it would be if it had been that size when it was rounded. False: not here, or not possible.
+    auto pullUnderRounding = [&](size_t i, int body, const faces::Mesh& mesh, const std::vector<char>& picked) {
+        const Feature& f = doc.features[i];
+        const auto last = stage.rounded.find(body);
+        if (last == stage.rounded.end() || last->second.after != bodies[body].mark) return false;
+        const BuildStage::Rounded was = last->second;
+        const Feature* rounding = doc.find(was.step);
+        if (!rounding) return false;
+        const std::vector<int> owner = track.owners(body, bodies[body].m.GetMeshGL());
+        bool beside = false;
+        for (size_t t = 0; t < picked.size() && !beside; t++)
+            for (int o : mesh.beside[t]) beside = beside || (picked[t] && o >= 0 && !picked[o] && o < (int)owner.size() && owner[o] == was.step);
+        if (!beside) return false;
+
+        const refs::Tracker::State now = track.state();
+        track.restore(*was.makers);
+        const auto pulled = [&] {
+            BodySolid sharp = was.sharp;
+            sharp.settle();
+            const refs::Tracker::Bodies mine = {{body, &sharp.m}};
+            const std::vector<int> whole = track.wholeFaces(body, sharp);
+            const faces::Mesh all = faces::meshOf(sharp, whole);
+            std::set<int> take;
+            for (const EdgeRef& e : r.picks[f.id]) {
+                refs::FaceHit hit;
+                if (e.names.empty() || !track.findFace(e, mine, hit)) return false;
+                take.insert(whole[hit.tri]);
+            }
+            std::vector<char> on(all.tris.size());
+            for (size_t t = 0; t < on.size() && t < whole.size(); t++) on[t] = take.count(whole[t]) > 0;
+            faces::Change c;
+            std::string error;
+            auto move = [&](double hair, faces::Change& next) {
+                std::string bad;
+                if (hair == faces::kHair && faces::slice(sharp, all, on, f.distance, next)) return true;
+                if (faces::carry(all, on, std::vector<char>(on.size()), f.distance, hair, next)) return true;
+                next = faces::offset(all, on, f.distance, hair, bad);
+                return bad.empty();
+            };
+            if (!move(faces::kHair, c)) return false;
+            BodySolid next = cleanest(sharp, c, move);
+            if (next.empty()) return false;
+            const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
+            track.add(body, f.id, c.add, moved);
+            track.add(body, f.id, c.cut, moved);
+            const auto makers = std::make_shared<const refs::Tracker::State>(track.state());
+            const Vector3 way = r.picks[f.id][0].n1;
+            // (the rounded floor of a pocket: `carry` takes that along without a hair of a step in the walls)
+            for (const EdgeRef& e : was.edges) if (e.concave && std::max(Vector3DotProduct(e.n1, way), Vector3DotProduct(e.n2, way)) > 0.999f) return false;
+            const refs::EdgeResult edges = track.followEdges(was.edges, way, f.distance, body, next);
+            if (!edges.lost.empty() || edges.found.empty()) return false;
+            const float size = std::max(0.01f, rounding->edgeSize);
+            if (size > track.roomFor(edges.found, rounding->edgeChamfer, body, next) * 1.0005f + 1e-3f) return false;
+            const std::vector<Manifold> pieces = edgeRoundings(edges.found, size, rounding->edgeChamfer, next, error);
+            if (!error.empty()) return false;
+            Manifold out = next;
+            if (!pieces[1].IsEmpty()) { out = out + pieces[1]; track.add(body, was.step, pieces[1]); }
+            if (!pieces[0].IsEmpty()) { out = out - pieces[0]; track.add(body, was.step, pieces[0]); }
+            if (out.IsEmpty()) return false;
+            bodies[body] = out;
+            made.erase(body);
+            stage.rounded[body] = {bodies[body].mark, next, makers, was.step, edges.stored};
+            return true;
+        }();
+        if (!pulled) track.restore(now);
+        else r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
+        return pulled;
     };
     // Where an extrude starts and ends, when that is more than a distance from its sketch. Trims it afterwards if it ends at
     // a face that leans or curves.
@@ -3776,14 +3889,16 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     std::vector<char> picked;
                     faces::Change c;
                     if (!pickedFaces(i, partId, 0, mesh, picked)) continue;
+                    if (pullUnderRounding(i, partId, mesh, picked)) continue;
                     std::vector<char> bevel(mesh.tris.size());
                     const std::vector<int> owner = track.owners(partId, part.m.GetMeshGL());
                     bool bevels = false;  // (a layer pulled out earlier has the bevels that came along then)
                     for (size_t k = 0; k < i; k++) bevels = bevels || (doc.features[k].type == FeatureType::EdgeFillet && doc.features[k].edgeChamfer);
                     for (size_t t = 0; bevels && t < bevel.size() && t < owner.size(); t++)
                         if (const Feature* by = doc.find(owner[t]); by) bevel[t] = by->type == FeatureType::EdgeFillet ? by->edgeChamfer : by->type == FeatureType::PressPull && by->pullRound;
-                    if (faces::carry(mesh, picked, bevel, f.distance, faces::kHair, c)) {
-                        const Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, f.distance, hair, next); });
+                    if (faces::slice(part, mesh, picked, f.distance, c) || faces::carry(mesh, picked, bevel, f.distance, faces::kHair, c)) {
+                        Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, f.distance, hair, next); });
+                        after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, faces::Change& next) { return faces::carry(mesh, picked, bevel, by, faces::kHair, next); });
                         if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
                         r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
                         const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
@@ -3809,11 +3924,18 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     if (!pickedFaces(i, partId, 0, mesh, picked) || std::fabs(f.distance) < 1e-6f) continue;
                     r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};  // follow the face as earlier features change
                     std::string error;
-                    faces::Change c = faces::offset(mesh, picked, f.distance, faces::kHair, error);
+                    faces::Change c;
+                    const bool straight = faces::slice(part, mesh, picked, f.distance, c);
+                    if (!straight) c = faces::offset(mesh, picked, f.distance, faces::kHair, error);
                     if (!error.empty() && !single) { r.errors[i] = error; continue; }
-                    const Manifold after = !error.empty() ? Manifold() : cleanest(part, c, [&](double hair, faces::Change& next) {
+                    Manifold after = !error.empty() ? Manifold() : cleanest(part, c, [&](double hair, faces::Change& next) {
                         std::string bad;
                         next = faces::offset(mesh, picked, f.distance, hair, bad);
+                        return bad.empty();
+                    });
+                    after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, faces::Change& next) {
+                        std::string bad;
+                        next = faces::offset(mesh, picked, by, faces::kHair, bad);
                         return bad.empty();
                     });
                     if (error.empty() && after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
@@ -4041,19 +4163,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             key.add(part).add(size).add(f.edgeChamfer);  // (the part too: on round faces the rounding follows the faces beside the edge)
             for (const EdgeRef& e : now.found) addEdge(key, e);
             const std::vector<BodySolid> pieces = cache.tools(key, 2, {&part}, [&]() -> std::vector<Manifold> {
-              std::vector<Manifold> cutters, fillers;
-              for (const auto& [chain, closed] : edgeChains(now.found)) {
-                bool concave = chain[0].concave;
-                for (const EdgeRef& e : chain)
-                    if (e.concave != concave) { error = "A curved edge can't be inside and outside at once"; break; }
-                if (!error.empty()) break;
-                Manifold c = chain.size() == 1 ? edgePiece(chain[0], size, f.edgeChamfer, part, error)
-                                               : edgeSweep(chain, closed, size, f.edgeChamfer, part, error);
-                if (!error.empty()) break;
-                (concave ? fillers : cutters).push_back(c);
-              }
-              if (!error.empty()) return {};
-              return {Manifold::BatchBoolean(cutters, manifold::OpType::Add), Manifold::BatchBoolean(fillers, manifold::OpType::Add)};
+              return edgeRoundings(now.found, size, f.edgeChamfer, part, error);
             });
             if (!error.empty()) { r.errors[i] = error; continue; }
             if (const float room = track.roomFor(now.found, f.edgeChamfer, partId, part); size > room * 1.0005f + 1e-3f && r.errors[i].empty()) {
@@ -4063,8 +4173,11 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             }
             const BodySolid &cut = pieces[0], &fill = pieces[1];
             solids[f.id] = {cut, true};
+            const BodySolid sharp = part;
+            const auto makers = std::make_shared<const refs::Tracker::State>(track.state());
             if (anyFill) { part = cache.make(SolidKey("filled").add(part).add(fill).add(f.id), part.m + fill.m, {&part, &fill}); track.add(std::max(1, f.body), f.id, fill); }
             if (anyCut) { part = cache.make(SolidKey("rounded").add(part).add(cut).add(f.id), part.m - cut.m, {&part, &cut}); track.add(std::max(1, f.body), f.id, cut); }
+            if (now.lost.empty() && r.errors[i].empty()) stage.rounded[partId] = {part.mark, sharp, makers, f.id, now.stored};
             continue;
         }
         if (f.type == FeatureType::Flange || f.type == FeatureType::Bend) {

@@ -86,6 +86,8 @@ public:
     std::vector<int> owners(int body, const manifold::MeshGL& mesh) const;
 
     EdgeResult findEdges(const std::vector<EdgeRef>& picks, int body, const manifold::Manifold& solid) const;
+    // The same edges after a face with this normal was moved this far: found by where they must have gone, not by their names.
+    EdgeResult followEdges(const std::vector<EdgeRef>& edges, Vector3 normal, float distance, int body, const manifold::Manifold& solid) const;
     // Find a picked face by its name in any of these bodies; false when it is gone.
     using Bodies = std::vector<std::pair<int, const manifold::Manifold*>>;
     bool findFace(const EdgeRef& pick, const Bodies& bodies, FaceHit& hit) const;

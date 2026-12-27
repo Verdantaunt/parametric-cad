@@ -390,15 +390,19 @@ std::vector<int> speakers(const std::vector<std::array<int, 3>>& beside, const s
         speaks[t] = areas[t] < 1e-3f || 2 * areas[t] < kSliver * longest ? -1 : (int)t;
         if (speaks[t] < 0) slivers.push_back((int)t);
     }
-    for (bool more = !slivers.empty(); more;) {
+    // Long sides first: a needle that lies in one face can end at another one, and still lie in line with that.
+    for (bool more = !slivers.empty(), ends = false; more || !ends;) {
+        if (!more) ends = true;
         more = false;
         std::vector<std::pair<int, int>> next;
         for (int t : slivers) {
             if (speaks[t] >= 0) continue;
+            float side[3], longest = 0;
+            for (int c = 0; c < 3; c++) longest = std::max(longest, side[c] = Vector3Distance(corner(t, c), corner(t, (c + 1) % 3)));
             int best = -1;
-            for (int o : beside[t]) {
-                const int s = o < 0 ? -1 : speaks[o];
-                if (s < 0 || (best >= 0 && areas[s] <= areas[best])) continue;
+            for (int k = 0; k < 3; k++) {
+                const int o = beside[t][k], s = o < 0 ? -1 : speaks[o];
+                if (s < 0 || (best >= 0 && areas[s] <= areas[best]) || (!ends && side[k] < 0.5f * longest)) continue;
                 bool flat = true;
                 for (int c = 0; c < 3; c++) flat = flat && std::fabs(Vector3DotProduct(normals[s], Vector3Subtract(corner(t, c), corner(s, 0)))) < kSliver;
                 if (flat) best = s;
@@ -406,6 +410,7 @@ std::vector<int> speakers(const std::vector<std::array<int, 3>>& beside, const s
             if (best >= 0) next.push_back({t, best});
         }
         for (auto [t, s] : next) { speaks[t] = s; more = true; }
+        if (more) ends = false;
     }
     return speaks;
 }
@@ -1047,6 +1052,58 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
     return out;
 }
 
+EdgeResult Tracker::followEdges(const std::vector<EdgeRef>& edges, Vector3 normal, float distance, int body, const Manifold& solid) const {
+    EdgeResult out;
+    Surface& sf = surface(body, solid);
+    std::set<int> taken;
+    std::vector<std::pair<EdgeRef, Vector3>> missing;  // and where its middle should be
+    bool alone = false;
+    for (const EdgeRef& e : edges) {
+        const float len = Vector3Distance(e.a, e.b);
+        if (len < 5 * kNear) continue;  // (a crumb: it comes along with the edge it is part of, or is gone)
+        // Where it may be now: slid along the wall beside the moved face, moved together with it, or where it was.
+        std::vector<Vector3> ways;
+        for (const auto& [top, wall] : {std::pair{e.n1, e.n2}, std::pair{e.n2, e.n1}}) {
+            if (Vector3DotProduct(top, normal) < 0.9999f) continue;
+            const float c = Vector3DotProduct(top, wall);
+            if (std::fabs(c) < 0.99f) ways.push_back(Vector3Scale(Vector3Subtract(top, Vector3Scale(wall, c)), distance / (1 - c * c)));
+        }
+        if (ways.empty()) ways = {{0, 0, 0}, Vector3Scale(normal, distance)};
+        std::vector<int> on;
+        for (size_t w = 0; w < ways.size() && on.empty(); w++) {
+            const Vector3 a = Vector3Add(e.a, ways[w]), d = Vector3Scale(Vector3Subtract(e.b, e.a), 1 / len);
+            for (int k = 0; k < (int)sf.segs.size(); k++) {
+                const Surface::Seg& s = sf.segs[k];
+                const Vector3 pa = Vector3Subtract(s.a, a), pb = Vector3Subtract(s.b, a);
+                const float ta = Vector3DotProduct(pa, d), tb = Vector3DotProduct(pb, d);
+                const float both = std::min(len, std::max(ta, tb)) - std::max(0.0f, std::min(ta, tb));
+                if (both < 0.5f * std::min(len, Vector3Distance(s.a, s.b)) || both < kNear) continue;
+                if (Vector3Distance(pa, Vector3Scale(d, ta)) > 2 * kNear || Vector3Distance(pb, Vector3Scale(d, tb)) > 2 * kNear) continue;
+                if (std::max(std::min(Vector3DotProduct(s.n1, e.n1), Vector3DotProduct(s.n2, e.n2)),
+                             std::min(Vector3DotProduct(s.n1, e.n2), Vector3DotProduct(s.n2, e.n1))) > 0.995f) on.push_back(k);
+            }
+        }
+        if (on.empty()) for (Vector3 w : ways) missing.push_back({e, Vector3Add(Vector3Lerp(e.a, e.b, 0.5f), w)});
+        alone = alone || e.alone;
+        taken.insert(on.begin(), on.end());
+    }
+    if (!alone && !taken.empty())  // walls that lean apart: the edges run on further than they did
+        for (int k : sf.chain({taken.begin(), taken.end()}, nullptr)) taken.insert(k);
+    // Walls that lean towards each other can close in over a bit of the edge: then there is no edge at all where it should be.
+    for (const auto& [e, mid] : missing)
+        for (int k = 0; k < (int)sf.segs.size(); k++) {
+            const Surface::Seg& s = sf.segs[k];
+            if (taken.count(k) || pointSegment(mid, s.a, s.b) > 0.2f + 0.5f * Vector3Distance(e.a, e.b)) continue;
+            if (std::max(std::min(Vector3DotProduct(s.n1, e.n1), Vector3DotProduct(s.n2, e.n2)),
+                         std::min(Vector3DotProduct(s.n1, e.n2), Vector3DotProduct(s.n2, e.n1))) < 0.8f) continue;
+            out.lost.push_back(e);
+            break;
+        }
+    out.found = sf.joined({taken.begin(), taken.end()});
+    out.stored = out.found;
+    return out;
+}
+
 bool Tracker::findEdge(EdgeRef& pick, const Bodies& bodies, EdgeRef& now, std::vector<std::pair<Vector3, Vector3>>& curve) const {
     curve.clear();
     for (const auto& [id, solid] : bodies) {
@@ -1123,17 +1180,28 @@ float Tracker::roomFor(const std::vector<EdgeRef>& edges, bool bevel, int body, 
             room = std::min(room, across / (s.per + o.per));
         }
         // An edge that curves around the face (a box with rounded corners): past the middle of that curve the pieces beside each
-        // other would cross.
-        for (const Side& o : sides) {
-            if (o.face != s.face || &o == &s) continue;
-            const bool ahead = Vector3Distance(s.b, o.a) < kNear;
-            if (!ahead && Vector3Distance(s.b, o.b) >= kNear) continue;
-            const Vector3 on = ahead ? o.dir : Vector3Negate(o.dir);
-            const float turn = std::acos(Clamp(Vector3DotProduct(s.dir, on), -1, 1));
-            if (turn < 1e-3f || turn > 0.6f || Vector3DotProduct(on, s.in) < 0) continue;  // (straight, a corner, or it curves away)
-            const float radius = std::min(Vector3Distance(s.a, s.b), Vector3Distance(o.a, o.b)) / (2 * std::sin(turn / 2));
-            room = std::min(room, radius / s.per);
+        // other would cross. Measured over a good bit of the curve, because a crumb in it can point anywhere.
+        const Side* at = &s;
+        Vector3 end = s.b, dir = s.dir;
+        float turned = 0, length = Vector3Distance(s.a, s.b) / 2;
+        for (int step = 0; step < 64 && turned < 0.35f; step++) {
+            const Side* next = nullptr;
+            for (const Side& o : sides) {
+                if (o.face != s.face || &o == at || (Vector3Distance(end, o.a) >= kNear && Vector3Distance(end, o.b) >= kNear)) continue;
+                next = &o;
+                break;
+            }
+            if (!next) break;
+            const bool ahead = Vector3Distance(end, next->a) < kNear;
+            const Vector3 on = ahead ? next->dir : Vector3Negate(next->dir);
+            const float turn = std::acos(Clamp(Vector3DotProduct(dir, on), -1, 1));
+            if (turn > 0.6f) break;  // (a corner)
+            turned += Vector3DotProduct(on, at->in) < 0 ? -turn : turn;
+            const float l = Vector3Distance(next->a, next->b);
+            length += turned < 0.35f ? l : l / 2;
+            at = next; end = ahead ? next->b : next->a; dir = on;
         }
+        if (turned >= 0.35f) room = std::min(room, length / turned / s.per);
     }
     return room;
 }

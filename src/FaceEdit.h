@@ -40,6 +40,12 @@ Change offset(const Mesh& m, const std::vector<char>& picked, double distance, d
 // pulled up. So do the bevels beside them (`bevel`: the triangles of those). False when there are none beside them, or when
 // it can't be done that way; then `offset` is right.
 bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, double hair, Change& out);
+// Pushing a flat face in where the part ends at that face: one straight cut across. Exact, and no crumbs at the walls beside it.
+// False when it isn't that simple: `carry` or `offset` then.
+bool slice(const manifold::Manifold& part, const Mesh& m, const std::vector<char>& picked, double distance, Change& out);
+// Would the picked flat faces end up exactly at the other side of a wall when they go in this far? A film as thin as nothing is
+// left there then, so it should go a little further.
+bool through(const Mesh& m, const std::vector<char>& picked, double distance);
 // Are the picked triangles one flat face with everything around it square to it?
 bool upright(const Mesh& m, const std::vector<char>& picked);
 // A plate on these faces, this thick, with sides square to them (thickness < 0: on the inside).

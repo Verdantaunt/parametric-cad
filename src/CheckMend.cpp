@@ -117,6 +117,52 @@ void checkRoundingsFollow() {
     }
 }
 
+int filmsOf(Maker& m) {  // short pieces don't count: nobody sees them
+    const BuildResult r = m.build();
+    int count = 0;
+    for (size_t k = 0; k < r.edges.size(); k++)
+        count += Vector3Distance(r.edges[k].first, r.edges[k].second) > 0.2f && Vector3DotProduct(r.edgeNormals[k].first, r.edgeNormals[k].second) < -0.995f;
+    return count;
+}
+
+// A knob that gets narrower upwards, with grooves for the fingers and a rounded top: the rounding is made again on the moved top.
+void checkTaperedKnob() {
+    const auto made = [](float pull, bool rounded) {
+        Maker m;
+        m.extrude(m.sketch(0, {{0, 0, 30, 0}}), 16);
+        m.onFaces(FeatureType::Draft, {m.face({0, 0, 0}, kDown), m.face({15, 8, 0}, kX)}, 4);
+        for (const Vector2 p : {Vector2{17, 0}, Vector2{-17, 0}, Vector2{0, 17}, Vector2{0, -17}}) m.extrude(m.sketch(-1, {{p.x, p.y, 8, 0}}), 80, true);
+        const auto top = [&](float high) {
+            m.onFaces(FeatureType::PressPull, {m.face({0, high, 0}, kUp)}, pull);
+            m.doc.features.back().pullRound = true;
+        };
+        if (!rounded) top(16);  // (first the height, then the rounding)
+        const float high = rounded ? 16 : 16 + pull;
+        m.fillet(1.5f, [=](Vector3 p) { return is(p.y, high); });
+        if (rounded) top(16);
+        return m;
+    };
+    for (const float pull : {-9.0f, -0.4f, 3.0f, 25.0f}) {
+        Maker m = made(pull, true), fresh = made(pull, false);
+        const std::string name = "knob" + std::to_string((int)std::floor(pull));
+        expect(name, m, volume(fresh.build()), 2e-4);
+        const int thin = filmsOf(m);
+        report(thin == 0, name + "-lines", std::to_string(thin) + " thin lines");
+    }
+}
+
+// A face pushed in exactly as far as the wall is thick opens the part there.
+void checkThroughTheWall() {
+    Maker m;
+    m.box(50, 40, 20);
+    m.extrude(m.sketch(20, {{0, 0, 44, 34}}), -17, true);
+    m.onFaces(FeatureType::PressPull, {m.face({0, 0, 0}, kDown)}, -3);
+    m.doc.features.back().pullRound = true;
+    expect("through-the-floor", m, (50 * 40 - 44 * 34) * 17, 1e-3);
+    const int thin = filmsOf(m);
+    report(thin == 0, "through-lines", std::to_string(thin) + " thin lines");
+}
+
 // A hole at a circle goes into the part, wherever its sketch is and whichever way that faces.
 void checkDrillsIntoThePart() {
     Maker m;  // a floor of 5 with a thicker roof over it, on a wall
@@ -173,6 +219,8 @@ int checkMend() {
     checkThreadsStay();
     checkTightCorners();
     checkRoundingsFollow();
+    checkTaperedKnob();
+    checkThroughTheWall();
     checkOneOfARing();
     checkEdgeComesBack();
     return s_failures;
