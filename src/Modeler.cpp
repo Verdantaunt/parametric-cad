@@ -991,6 +991,29 @@ static Manifold edgeSweep(const std::vector<EdgeRef>& chain, bool closed, float 
         if (i == 0) K = poly.size();
         else if (poly.size() != K) { error = "The edge changes too much along its length"; return Manifold(); }
     }
+    // Around a tight corner the sections come together, and as far in as the corner is round they meet in one point. Further than that
+    // (or that far, with rounded numbers) they would pass each other, and the piece would lie folded there. What passes stays together.
+    for (size_t k = 0; k < K; k++) {
+        struct Group { size_t first, count; Vector3 at; };
+        std::vector<Group> groups;
+        for (size_t s = 0; s < S; s++) groups.push_back({s, 1, sections[s][k]});
+        for (size_t g = 0; groups.size() > 2 && g + (closed ? 0 : 1) < groups.size();) {
+            const size_t next = (g + 1) % groups.size();
+            const Group &p = groups[g], &q = groups[next];
+            const size_t last = (p.first + p.count - 1) % S;
+            if (Vector3DotProduct(Vector3Subtract(q.at, p.at), Vector3Subtract(pts[q.first], pts[last])) >= 0) { g++; continue; }
+            const float share = (float)q.count / (p.count + q.count);
+            groups[g] = {p.first, p.count + q.count, Vector3Lerp(p.at, q.at, share)};
+            groups.erase(groups.begin() + next);
+            g = g > 1 ? std::min(g, groups.size()) - 1 : 0;
+        }
+        if (groups.size() <= 2 && S > 2 && closed) {  // (all the way round a small circle: a point in the middle)
+            Vector3 middle{0, 0, 0};
+            for (size_t s = 0; s < S; s++) middle = Vector3Add(middle, Vector3Scale(sections[s][k], 1.0f / S));
+            for (size_t s = 0; s < S; s++) sections[s][k] = middle;
+        } else if (groups.size() < S)
+            for (const Group& g : groups) if (g.count > 1) for (size_t n = 0; n < g.count; n++) sections[(g.first + n) % S][k] = g.at;
+    }
     manifold::MeshGL mg;
     mg.numProp = 3;
     for (const auto& sec : sections)
@@ -3013,7 +3036,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (out.IsEmpty()) return false;
             bodies[body] = out;
             made.erase(body);
-            stage.rounded[body] = {bodies[body].mark, next, makers, was.step, edges.stored};
+            stage.rounded[body] = {bodies[body].mark, next, makers, was.step, edges.found};
             return true;
         }();
         if (!pulled) track.restore(now);
@@ -4177,7 +4200,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             const auto makers = std::make_shared<const refs::Tracker::State>(track.state());
             if (anyFill) { part = cache.make(SolidKey("filled").add(part).add(fill).add(f.id), part.m + fill.m, {&part, &fill}); track.add(std::max(1, f.body), f.id, fill); }
             if (anyCut) { part = cache.make(SolidKey("rounded").add(part).add(cut).add(f.id), part.m - cut.m, {&part, &cut}); track.add(std::max(1, f.body), f.id, cut); }
-            if (now.lost.empty() && r.errors[i].empty()) stage.rounded[partId] = {part.mark, sharp, makers, f.id, now.stored};
+            if (now.lost.empty() && r.errors[i].empty()) stage.rounded[partId] = {part.mark, sharp, makers, f.id, now.found};
             continue;
         }
         if (f.type == FeatureType::Flange || f.type == FeatureType::Bend) {
