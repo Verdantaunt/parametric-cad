@@ -11,6 +11,7 @@
 #include "MeshRepair.h"
 #include "Motion.h"
 #include "SheetMetal.h"
+#include "Skin.h"
 #include "PartEdges.h"
 #include "SketchEdit.h"
 #include "SketchSolver.h"
@@ -201,11 +202,94 @@ static Manifold loftExtrude(const Polygon2& outerIn, const std::vector<Polygon2>
 // ---------------------------------------------------------------------------
 // Loft: a skin between two closed shapes on different planes.
 // ---------------------------------------------------------------------------
-static Polygon2 resample(const Polygon2& loop, int n) {
+// Outlines are drawn with short straight pieces where they are round. This tells the round pieces from the real straight
+// ones, and knows the curve they stand in for (for Skin.h).
+struct RoundLine {
+    std::vector<Vector3> p, along;  // the corners, and which way the curve runs there (only where it is round)
+    std::vector<char>    corner;    // a real corner, or an end
+    std::vector<char>    round;     // by piece: from each corner to the next
+    bool                 closed;
+
+    static constexpr float kTurn = 16.6f * DEG2RAD;  // as in StepWrite.cpp: a round line turns less than this at each corner
+    RoundLine(std::vector<Vector3> points, bool loop) : p(std::move(points)), closed(loop) {
+        const size_t n = p.size(), pieces = loop ? n : n - 1;
+        along.assign(n, Vector3{});
+        corner.assign(n, 1);
+        round.assign(pieces, 0);
+        std::vector<Vector3> d(pieces);
+        std::vector<float> len(pieces);
+        for (size_t i = 0; i < pieces; i++) {
+            d[i] = Vector3Subtract(p[(i + 1) % n], p[i]);
+            len[i] = Vector3Length(d[i]);
+            d[i] = Vector3Scale(d[i], 1 / std::max(len[i], 1e-9f));
+        }
+        std::vector<char> bends(n, 0);
+        std::vector<float> turn(n, -1);  // (-1: an end)
+        for (size_t i = loop ? 0 : 1; i < pieces; i++) {
+            const size_t b = (i + pieces - 1) % pieces;
+            turn[i] = std::atan2(Vector3Length(Vector3CrossProduct(d[b], d[i])), Vector3DotProduct(d[b], d[i]));
+        }
+        for (size_t i = loop ? 0 : 1; i < pieces; i++) {
+            const size_t b = (i + pieces - 1) % pieces;
+            float one = turn[b], two = turn[(i + 1) % n];
+            if (one < 0) one = two;
+            if (two < 0) two = one;
+            // Where something straight runs smoothly into an arc, it turns half as much as at the next corners. More is a small corner.
+            const float most = std::max(one, two), may = std::min(one, two) < 1e-3f ? 0.8f * most : 1.6f * most;
+            corner[i] = turn[i] > kTurn || turn[i] > std::max(may, 5e-3f);
+            bends[i] = !corner[i] && turn[i] > 1e-3f;
+            // the way of the circle through the three corners
+            along[i] = Vector3Normalize(Vector3Add(Vector3Scale(d[b], len[i]), Vector3Scale(d[i], len[b])));
+        }
+        // A piece is round when the line bends at one of its ends and goes on with a piece about as long. (An arc's first piece
+        // after a small corner bends at its other end.)
+        auto like = [&](size_t i, size_t o) { return len[i] < 2.2f * len[o]; };
+        for (size_t i = 0; i < pieces; i++) {
+            const size_t e = (i + 1) % n;
+            round[i] = (bends[i] && like(i, (i + pieces - 1) % pieces)) || (bends[e] && like(i, e));
+        }
+        // Where a straight piece runs into a round one, the curve starts out along the straight piece
+        for (size_t i = loop ? 0 : 1; i < pieces; i++) {
+            const size_t b = (i + pieces - 1) % pieces;
+            if (!corner[i] && round[b] != round[i]) along[i] = round[b] ? d[i] : d[b];
+        }
+    }
+    // Does a smooth surface along the line have to end here? At a corner, and where something straight runs into something round.
+    bool ends(size_t i) const {
+        const size_t pieces = round.size(), b = (i + pieces - 1) % pieces;
+        return corner[i] || i >= pieces || round[b] != round[i];
+    }
+    // Where the curve is, a part t of the way along a piece
+    Vector3 at(size_t i, float t) const {
+        const Vector3 a = p[i], b = p[(i + 1) % p.size()], d = Vector3Subtract(b, a);
+        const Vector3 on = Vector3Lerp(a, b, t);
+        if (!round[i]) return on;
+        const size_t e = (i + 1) % p.size();
+        // a piece with a corner at one end is the start of an arc: it leaves that end the way it doesn't come in at the other
+        auto mirrored = [&](Vector3 v) { const Vector3 u = Vector3Normalize(d); return Vector3Subtract(Vector3Scale(u, 2 * Vector3DotProduct(u, v)), v); };
+        const Vector3 from = corner[i] ? mirrored(along[e]) : along[i], to = corner[e] ? mirrored(along[i]) : along[e];
+        const float l = Vector3Length(d), u = 1 - t;
+        return Vector3Add(on, Vector3Add(Vector3Scale(Vector3Subtract(Vector3Scale(from, l), d), t * u * u), Vector3Scale(Vector3Subtract(d, Vector3Scale(to, l)), t * t * u)));
+    }
+};
+
+// `points` spread evenly along the loop. curve: the same on the curve that the loop's short pieces stand in for, and
+// corners: the ones on or beside a real corner.
+static Polygon2 resample(const Polygon2& loop, int n, Polygon2& curve, std::vector<char>& corners) {
     size_t m = loop.size();
     std::vector<float> acc(m + 1, 0.0f);
     for (size_t i = 0; i < m; i++) acc[i + 1] = acc[i] + Vector2Distance(loop[i], loop[(i + 1) % m]);
     float total = acc[m];
+    std::vector<Vector3> flat;
+    for (Vector2 q : loop) flat.push_back({q.x, q.y, 0});
+    const RoundLine line(flat, true);
+    curve.clear();
+    corners.assign(n, 0);
+    for (size_t i = 0; i < m; i++) {
+        if (!line.corner[i]) continue;
+        const float at = acc[i] / total * n;
+        corners[(int)std::floor(at + 1e-3f) % n] = corners[(int)std::ceil(at - 1e-3f) % n] = 1;
+    }
     Polygon2 out;
     size_t seg = 0;
     for (int k = 0; k < n; k++) {
@@ -214,6 +298,8 @@ static Polygon2 resample(const Polygon2& loop, int n) {
         float len = acc[seg + 1] - acc[seg];
         float t = len > 1e-9f ? (d - acc[seg]) / len : 0.0f;
         out.push_back(Vector2Lerp(loop[seg], loop[(seg + 1) % m], t));
+        const Vector3 q = line.at(seg, t);
+        curve.push_back({q.x, q.y});
     }
     return out;
 }
@@ -229,16 +315,56 @@ static Vector3 newellNormal(const std::vector<Vector3>& r) {
     return n;
 }
 
+// The triangles that fill a ring of points (by number), with the outline running the way the ring does.
+static std::vector<std::array<uint32_t, 3>> ringTriangles(const Polygon2& ring) {
+    const uint32_t n = (uint32_t)ring.size();
+    const bool left = signedArea(ring) > 0;
+    std::vector<std::array<uint32_t, 3>> out;
+    std::map<std::pair<float, float>, uint32_t> number;
+    for (uint32_t i = 0; i < n; i++) number.insert({{ring[i].x, ring[i].y}, i});
+    const std::vector<Vector2> t = triangulate(ring, {});
+    for (size_t i = 0; i + 2 < t.size(); i += 3) {
+        uint32_t c[3] = {0, 0, 0};
+        for (int k = 0; k < 3; k++) if (auto it = number.find({t[i + k].x, t[i + k].y}); it != number.end()) c[k] = it->second;
+        const auto [x, y, z] = c;
+        const bool turnsLeft = signedArea({t[i], t[i + 1], t[i + 2]}) > 0;
+        if (turnsLeft == left) out.push_back({x, y, z});
+        else out.push_back({x, z, y});
+    }
+    // Points in a row along a straight side can leave a gap or a triangle that is turned over. Then the other way, which can't.
+    std::set<std::pair<uint32_t, uint32_t>> open;
+    bool whole = out.size() == n - 2;
+    for (auto& c : out)
+        for (int k = 0; k < 3; k++) {
+            const uint32_t a = c[k], b = c[(k + 1) % 3];
+            if (!open.erase({b, a})) whole = open.insert({a, b}).second && whole;
+        }
+    for (auto [a, b] : open) whole = whole && b == (a + 1) % n;
+    if (whole) return out;
+    out.clear();
+    SimplePolygon p;
+    for (Vector2 q : ring) p.push_back({q.x, q.y});
+    if (!left) std::reverse(p.begin(), p.end());
+    for (const manifold::ivec3& c : manifold::Triangulate({p})) {
+        if (left) out.push_back({(uint32_t)c[0], (uint32_t)c[1], (uint32_t)c[2]});
+        else out.push_back({n - 1 - (uint32_t)c[0], n - 1 - (uint32_t)c[2], n - 1 - (uint32_t)c[1]});
+    }
+    return out;
+}
+
 // Loft through two or more shapes, in order. With more than two the skin bends smoothly through the
 // middle ones (Catmull-Rom between matching points).
 // rails: lines from the first shape to the last (or from one in the middle to another). The skin goes through them, and what is
 // between two rails goes along evenly.
-static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs, const std::vector<std::vector<Vector3>>& rails, std::string& error) {
+static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs, const std::vector<std::vector<Vector3>>& rails, std::string& error, Skins* skins) {
     const int N = 192;
     size_t K = secs.size();
     std::vector<Polygon2> r2(K);
     std::vector<std::vector<Vector3>> R(K, std::vector<Vector3>(N));
     std::vector<Vector3> c(K, Vector3{});
+    std::vector<std::vector<Vector3>> smooth(K);  // R on the curves that the outlines stand in for
+    std::vector<char> cuts(N, 0);                 // points with a corner in one of the shapes
+    std::vector<std::vector<char>> corners(K);
     for (size_t k = 0; k < K; k++) {
         Polygon2 o;
         std::vector<Polygon2> hs;
@@ -248,7 +374,9 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
             return Manifold();
         }
         if (k > 0 && secs[k].first->id == secs[k - 1].first->id) { error = "Pick each shape from a different sketch"; return Manifold(); }
-        r2[k] = resample(orient(o, true), N);
+        Polygon2 curve;
+        r2[k] = resample(orient(o, true), N, curve, corners[k]);
+        for (Vector2 q : curve) smooth[k].push_back(secs[k].first->plane.to3D(q));
         for (int i = 0; i < N; i++) {
             R[k][i] = secs[k].first->plane.to3D(r2[k][i]);
             c[k] = Vector3Add(c[k], R[k][i]);
@@ -269,6 +397,8 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         if (Vector3DotProduct(newellNormal(R[k]), dirAt(k)) < 0) {
             std::reverse(R[k].begin(), R[k].end());
             std::reverse(r2[k].begin(), r2[k].end());
+            std::reverse(smooth[k].begin(), smooth[k].end());
+            std::reverse(corners[k].begin(), corners[k].end());
         }
         if (k == 0) continue;
         int shift = 0;
@@ -281,6 +411,18 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         }
         std::rotate(R[k].begin(), R[k].begin() + shift, R[k].end());
         std::rotate(r2[k].begin(), r2[k].begin() + shift, r2[k].end());
+        std::rotate(smooth[k].begin(), smooth[k].begin() + shift, smooth[k].end());
+        std::rotate(corners[k].begin(), corners[k].begin() + shift, corners[k].end());
+    }
+    auto skin = std::make_shared<Skin>();
+    for (auto& one : corners) for (int i = 0; i < N; i++) cuts[i] |= one[i];
+    const std::vector<int> cut = ringCuts(cuts);
+    // Between two circles in line it is a cone, and saving sees that
+    bool cone = K == 2 && std::fabs(Vector3DotProduct(secs[0].first->plane.n, secs[1].first->plane.n)) > 0.999999f;
+    for (size_t k = 0; k < K && cone; k++) {
+        const float r = Vector3Distance(smooth[k][0], c[k]);
+        cone = Vector3Length(Vector3CrossProduct(Vector3Normalize(dirAt(0)), secs[k].first->plane.n)) < 1e-4f;
+        for (Vector3 q : smooth[k]) cone = cone && std::fabs(Vector3Distance(q, c[k]) - r) < 1e-3f;
     }
     manifold::MeshGL mesh;
     mesh.numProp = 3;
@@ -319,7 +461,7 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         }
     }
     // Moves a ring between shapes k and k + 1 (t of the way) onto the rails
-    auto onRails = [&](std::vector<Vector3>& ring, size_t k, float t) {
+    auto onRails = [&](std::vector<Vector3>& ring, size_t k, float t, const std::vector<std::vector<Vector3>>& rails) {
         Vector3 mid{0, 0, 0};
         for (const Vector3& p : ring) mid = Vector3Add(mid, Vector3Scale(p, 1.0f / N));
         Vector3 na = secs[k].first->plane.n, nb = secs[k + 1].first->plane.n;
@@ -374,28 +516,66 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
         add(p3, 0.5f * t3 - 0.5f * t2);
         return r;
     };
+    // The ring at step l of the way from shape k to the next
+    auto ringAt = [&](const std::vector<std::vector<Vector3>>& R, const std::vector<std::vector<Vector3>>& rails, size_t k, int l) {
+        const float t = (float)l / levels;
+        std::vector<Vector3> ring(N);
+        for (int i = 0; i < N; i++) {
+            Vector3 p1 = R[k][i], p2 = R[k + 1][i];
+            if (K == 2) { ring[i] = Vector3Lerp(p1, p2, t); continue; }
+            Vector3 p0 = k > 0 ? R[k - 1][i] : Vector3Subtract(Vector3Scale(p1, 2), p2);
+            Vector3 p3 = k + 2 < K ? R[k + 2][i] : Vector3Subtract(Vector3Scale(p2, 2), p1);
+            ring[i] = cr(p0, p1, p2, p3, t);
+        }
+        if (l && !rails.empty()) onRails(ring, k, t, rails);
+        return ring;
+    };
     uint32_t rings = 0;
     for (size_t k = 0; k + 1 < K; k++) {
         for (int l = 0; l < levels; l++) {
-            float t = (float)l / levels;
-            std::vector<Vector3> ring(N);
-            for (int i = 0; i < N; i++) {
-                Vector3 p1 = R[k][i], p2 = R[k + 1][i];
-                if (K == 2) { ring[i] = Vector3Lerp(p1, p2, t); continue; }
-                Vector3 p0 = k > 0 ? R[k - 1][i] : Vector3Subtract(Vector3Scale(p1, 2), p2);
-                Vector3 p3 = k + 2 < K ? R[k + 2][i] : Vector3Subtract(Vector3Scale(p2, 2), p1);
-                ring[i] = cr(p0, p1, p2, p3, t);
-            }
-            if (l && !rails.empty()) onRails(ring, k, t);
-            for (const Vector3& p : ring) addVert(p);
+            for (const Vector3& p : ringAt(R, rails, k, l)) addVert(p);
             rings++;
         }
     }
     for (int i = 0; i < N; i++) addVert(R[K - 1][i]);
     const uint32_t lastRing = rings * N;
-    auto vert = [&](uint32_t i) {
-        return Vector3{mesh.vertProperties[3 * i], mesh.vertProperties[3 * i + 1], mesh.vertProperties[3 * i + 2]};
-    };
+    std::vector<uint32_t> patchAt(N);
+    for (size_t g = 0; g + 1 < cut.size(); g++) for (int i = cut[g]; i < cut[g + 1]; i++) patchAt[i % N] = (uint32_t)g;
+    if (rails.empty()) {
+        for (size_t g = 0; g + 1 < cut.size(); g++) {
+            SkinPatch patch;
+            patch.way = cone ? SkinPatch::Known : K == 2 ? SkinPatch::Ruled : SkinPatch::Flowing;
+            patch.rows = (int)K;
+            patch.cols = cut[g + 1] - cut[g] + 1;
+            patch.band[1] = (int)g;
+            for (auto& ring : smooth)
+                for (int i = cut[g]; i <= cut[g + 1]; i++) patch.at.push_back({ring[i % N].x, ring[i % N].y, ring[i % N].z});
+            skin->patches.push_back(patch);
+        }
+    } else {
+        // With rails there is no short way to write the surface down: it goes through all the rings, on the curves that the
+        // rails stand in for. (A rail with a corner in it: left as flat pieces.)
+        std::vector<std::vector<Vector3>> curves;
+        bool even = true;
+        for (const auto& rail : rails) {
+            const RoundLine line(rail, false);
+            curves.push_back({rail[0]});
+            for (size_t i = 0; i + 1 < rail.size(); i++) {
+                even = even && (i == 0 || !line.corner[i]);
+                for (int j = 1; j <= 8; j++) curves.back().push_back(line.at(i, j / 8.0f));
+            }
+        }
+        std::vector<std::vector<Vector3>> all;
+        std::vector<int> joints = {0};
+        for (size_t k = 0; k + 1 < K; k++) {
+            for (int l = 0; l < levels; l++) all.push_back(ringAt(smooth, curves, k, l));
+            joints.push_back((int)all.size());
+        }
+        all.push_back(smooth[K - 1]);
+        if (even) addNet(*skin, joints, cut, [&](int row, int col) { const Vector3 p = all[row][col % N]; return manifold::vec3(p.x, p.y, p.z); });
+        else skin->patches.resize((K - 1) * (cut.size() - 1));
+    }
+    const uint32_t wide = (uint32_t)cut.size() - 1;
     auto tri = [&](uint32_t x, uint32_t y, uint32_t z) {
         mesh.triVerts.push_back(x); mesh.triVerts.push_back(y); mesh.triVerts.push_back(z);
     };
@@ -405,27 +585,15 @@ static Manifold makeLoft(const std::vector<std::pair<const Feature*, int>>& secs
             uint32_t j = (i + 1) % N;
             tri(a0 + i, a0 + j, b0 + j);
             tri(a0 + i, b0 + j, b0 + i);
+            mesh.faceID.insert(mesh.faceID.end(), 2, patchAt[i] + (rails.empty() ? 0 : k / levels * wide));
         }
     }
     // Caps, each facing out of the part.
-    auto cap = [&](const Polygon2& ring2D, uint32_t base, Vector3 outward) {
-        std::vector<Vector2> t = triangulate(ring2D, {});
-        auto indexOf = [&](Vector2 p) -> int64_t {
-            for (int i = 0; i < N; i++)
-                if (ring2D[i].x == p.x && ring2D[i].y == p.y) return base + (uint32_t)i;
-            return -1;
-        };
-        for (size_t i = 0; i + 2 < t.size(); i += 3) {
-            int64_t x = indexOf(t[i]), y = indexOf(t[i + 1]), z = indexOf(t[i + 2]);
-            if (x < 0 || y < 0 || z < 0) continue;
-            Vector3 nrm = Vector3CrossProduct(Vector3Subtract(vert((uint32_t)y), vert((uint32_t)x)),
-                                              Vector3Subtract(vert((uint32_t)z), vert((uint32_t)x)));
-            if (Vector3DotProduct(nrm, outward) > 0) tri((uint32_t)x, (uint32_t)y, (uint32_t)z);
-            else tri((uint32_t)x, (uint32_t)z, (uint32_t)y);
-        }
-    };
-    cap(r2[0], 0, Vector3Negate(dirAt(0)));
-    cap(r2[K - 1], lastRing, dirAt(K - 1));
+    for (auto [x, y, z] : ringTriangles(r2[0])) tri(x, z, y);
+    mesh.faceID.resize(mesh.triVerts.size() / 3, (uint32_t)skin->patches.size());
+    for (auto [x, y, z] : ringTriangles(r2[K - 1])) tri(lastRing + x, lastRing + y, lastRing + z);
+    mesh.faceID.resize(mesh.triVerts.size() / 3, (uint32_t)skin->patches.size() + 1);
+    wear(mesh, skin, skins);
     Manifold m(mesh);
     if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) {
         error = "Could not loft between these shapes";
@@ -471,10 +639,9 @@ static bool holeFromEdges(const std::vector<EdgeRef>& edges, const float off[2],
     return true;
 }
 
-// What a thread is cut out of a hole with: a bolt that turns right as it goes along +z, from z = 0 to `length`. Only
-// the corners of the profile are points, so it has far fewer triangles than threadRod.
-static Manifold threadCutter(double rMajor, double rMinor, double pitch, double length) {
-    const int seg = 64;
+// A bolt that turns right as it goes along +z, from z = 0 to `length`: a thread, or what one is cut out of a hole with. Only
+// the corners of the profile are points. seg: points in a turn (a multiple of 4).
+static Manifold threadCutter(double rMajor, double rMinor, double pitch, double length, int seg, Skins* skins) {
     const int turns = (int)std::ceil(length / pitch) + 3;
     // Rows wind round the axis, four for each turn: root, crest, crest, root. The last point of a row meets the
     // first one of the row a turn higher up. The first and the last turn are plain, and are cut off afterwards.
@@ -495,25 +662,36 @@ static Manifold threadCutter(double rMajor, double rMinor, double pitch, double 
         }
     at[seg].assign(at[0].begin() + 4, at[0].end());
     const uint32_t low = point(0, 0, -3 * pitch), high = point(0, 0, pitch * turns);
-    auto tri = [&](uint32_t a, uint32_t b, uint32_t c) { mesh.triVerts.insert(mesh.triVerts.end(), {a, b, c}); };
+    // The smooth surfaces: each side of the profile, half a turn long
+    auto skin = std::make_shared<Skin>();
+    std::vector<int> sides;
+    for (int k = 0; k < rows; k++) sides.push_back(k);
+    const uint32_t patch = addNet(*skin, {0, seg / 2, seg}, sides, [&](int i, int k) {
+        const int t = k / 4, j = k % 4;
+        const double r = (j == 1 || j == 2) && t >= 1 && t < turns ? rMajor : rMinor, a = 2 * PI * i / seg;
+        return manifold::vec3(r * std::cos(a), r * std::sin(a), pitch * (t + along[j] + (double)i / seg - 2));
+    }), flat = (uint32_t)skin->patches.size();
+    auto tri = [&](uint32_t a, uint32_t b, uint32_t c, uint32_t face) { mesh.triVerts.insert(mesh.triVerts.end(), {a, b, c}); mesh.faceID.push_back(face); };
     for (int i = 0; i < seg; i++) {
         for (int k = 0; k + 1 < rows; k++) {
-            tri(at[i][k], at[i + 1][k], at[i + 1][k + 1]);
-            tri(at[i][k], at[i + 1][k + 1], at[i][k + 1]);
+            const uint32_t face = patch + (i < seg / 2 ? 0 : rows - 1) + k;
+            tri(at[i][k], at[i + 1][k], at[i + 1][k + 1], face);
+            tri(at[i][k], at[i + 1][k + 1], at[i][k + 1], face);
         }
-        tri(low, at[i + 1][0], at[i][0]);
-        tri(high, at[i][rows - 1], at[i + 1][rows - 1]);
+        tri(low, at[i + 1][0], at[i][0], flat);
+        tri(high, at[i][rows - 1], at[i + 1][rows - 1], flat + 1);
     }
     for (int k = 0; k < 4; k++) {  // the step where a turn ends
-        tri(low, at[0][k], at[0][k + 1]);
-        tri(high, at[0][rows + k], at[0][rows + k - 1]);
+        tri(low, at[0][k], at[0][k + 1], flat + 2);
+        tri(high, at[0][rows + k], at[0][rows + k - 1], flat + 3);
     }
+    wear(mesh, skin, skins);
     return Manifold(mesh).TrimByPlane({0, 0, 1}, 0).TrimByPlane({0, 0, -1}, -length);
 }
 
 // One hole, drilled along +z from the face at z = 0. reach: how far a through hole has to go at most.
 // up: where up is, seen along the hole (nothing: the hole itself goes up or down).
-static Manifold drillShape(const Feature& f, double diameter, double reach, manifold::vec2 up, std::string& error) {
+static Manifold drillShape(const Feature& f, double diameter, double reach, manifold::vec2 up, std::string& error, Skins* skins) {
     double r = diameter / 2;
     if (r <= 0.01) { error = "The circle is too small"; return Manifold(); }
     double depth = f.holeThrough ? 20000.0 : std::fabs(f.distance);
@@ -540,7 +718,7 @@ static Manifold drillShape(const Feature& f, double diameter, double reach, mani
         // 45 degrees at the mouth: the screw finds its way in, and the first turn has no thin edge that prints badly
         const double lead = deep + 0.05 * pitch;
         if (f.threadPlain) m = Manifold::Cylinder(depth - start + lift, bore, bore, seg).Translate({0, 0, start - lift});
-        else m = threadCutter(r, bore, pitch, depth - start + lift).Translate({0, 0, start - lift}) +
+        else m = threadCutter(r, bore, pitch, depth - start + lift, seg, skins).Translate({0, 0, start - lift}) +
             Manifold::Cylinder(lead + lift, bore + lead + lift, bore, seg).Translate({0, 0, start - lift});
     } else {
         // Built along +z (the drilling direction), from z = -lift.
@@ -566,7 +744,7 @@ static Manifold drillShape(const Feature& f, double diameter, double reach, mani
 }
 
 // All the holes of a Hole step. placed: where their middles are, when they are measured from edges.
-static Manifold makeHole(const Feature& f, const Feature& sk, const std::vector<Vector2>* placed, double reach, std::string& error) {
+static Manifold makeHole(const Feature& f, const Feature& sk, const std::vector<Vector2>* placed, double reach, std::string& error, Skins* skins) {
     std::map<float, Manifold> sizes;  // circles of one size share the same shape
     std::vector<Manifold> all;
     for (int k = 0; k < holeCount(f); k++) {
@@ -577,7 +755,7 @@ static Manifold makeHole(const Feature& f, const Feature& sk, const std::vector<
         if (c->type != ShapeType::Circle) { error = "A hole needs a circle"; return Manifold(); }
         const float dia = f.holeDia > 0 ? f.holeDia : c->diameter;
         auto it = sizes.find(dia);
-        if (it == sizes.end()) it = sizes.emplace(dia, drillShape(f, dia, reach, {sk.plane.u.y, sk.plane.v.y * (holeThreaded(f) && !f.holeFlip ? -1 : 1)}, error)).first;
+        if (it == sizes.end()) it = sizes.emplace(dia, drillShape(f, dia, reach, {sk.plane.u.y, sk.plane.v.y * (holeThreaded(f) && !f.holeFlip ? -1 : 1)}, error, skins)).first;
         if (!error.empty()) return Manifold();
         Vector2 at = placed && k < (int)placed->size() ? (*placed)[k] : c->pos;
         // Drill against the sketch normal (into the face it sits on), unless flipped. A thread is turned over instead
@@ -594,9 +772,10 @@ static Manifold makeHole(const Feature& f, const Feature& sk, const std::vector<
 }
 
 // ---------------------------------------------------------------------------
-// Thread: a metric (60 degree) screw thread, built as a ring-by-ring mesh around the z axis.
+// Thread: a metric (60 degree) screw thread. In files from before this was made with threadCutter it is a ring-by-ring mesh
+// around the z axis, that goes along its crests in small steps.
 // ---------------------------------------------------------------------------
-static Manifold threadRod(double rMajor, double pitch, double length) {
+static Manifold oldThreadRod(double rMajor, double pitch, double length) {
     const int seg = 64;                                    // points per turn
     const double depth = 0.5413 * pitch;                   // 5/8 of the sharp-V height: 60 degree flanks
     const double rMinor = rMajor - depth;
@@ -663,7 +842,7 @@ static float roundLength(const Manifold& part, Vector3 at, Vector3 dir, float ra
     return far;
 }
 
-static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearOut, std::string& error) {
+static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearOut, std::string& error, Skins* skins) {
     const Shape* c = nullptr;
     for (const Shape& s : sk.shapes)
         if (s.id == f.shapeId) c = &s;
@@ -676,6 +855,9 @@ static Manifold makeThread(const Feature& f, const Feature& sk, Manifold& clearO
     if (pitch * 0.55 > r * 0.8) { error = "The pitch is too big for this diameter"; return Manifold(); }
     if (len < pitch) { error = "Make the thread at least one pitch long"; return Manifold(); }
     Manifold rod;
+    auto threadRod = [&](double rMajor, double p, double length) {
+        return f.threadExact ? threadCutter(rMajor, rMajor - 0.5413 * p, p, length, 96, skins) : oldThreadRod(rMajor, p, length);  // (5/8 of the sharp-V height: 60 degree flanks. As many points round as a circle has, so the crests lie right on the rod)
+    };
     if (f.threadPlain) {
         const double lift = f.threadInside ? 0.05 : 0, wide = !f.threadInside ? r : f.threadOnFace ? (r - pitch / 2) * 1.0006 + 0.005 : r - threadDepth(pitch);  // (on a clicked hole: that hole, a hair wider)
         rod = Manifold::Cylinder(len + 2 * lift, wide, wide, 96).Translate({0, 0, -lift});
@@ -750,7 +932,7 @@ static Manifold makeRib(const Feature& f, const Feature& sk, const Manifold& par
 }
 
 // Coil: a round or square wire wound around the axis of a sketch circle, rising one pitch per turn.
-static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error) {
+static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error, Skins* skins) {
     const Shape* c = nullptr;
     for (const Shape& s : sk.shapes)
         if (s.id == f.shapeId) c = &s;
@@ -780,8 +962,21 @@ static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error
         }
     }
     auto tri = [&](uint32_t a, uint32_t b, uint32_t c2) { mesh.triVerts.insert(mesh.triVerts.end(), {a, b, c2}); };
-    for (int i = 0; i < steps; i++)
+    // Smooth surfaces: half a turn long, and each side of a square wire or half of a round one wide
+    auto skin = std::make_shared<Skin>();
+    std::vector<int> ends = {0}, sides;
+    const int half = std::max(2, (int)(steps / turns / 2));
+    for (int i = half; i + half / 4 < steps; i += half) ends.push_back(i);
+    ends.push_back(steps);
+    for (size_t k = 0; k <= m; k += f.coilSquare ? 1 : m / 2) sides.push_back((int)k);
+    addNet(*skin, ends, sides, [&](int i, int k) {
+        const double a = turns * 2 * PI * i / steps, rr = R + prof[k % m].first;
+        return manifold::vec3(rr * std::cos(a), rr * std::sin(a), pitch * turns * i / steps + w / 2 + prof[k % m].second);
+    });
+    for (int i = 0, along = 0; i < steps; i++)
         for (size_t k = 0; k < m; k++) {
+            if (i >= ends[along + 1]) along++;
+            mesh.faceID.insert(mesh.faceID.end(), 2, (uint32_t)(along * (sides.size() - 1) + k * (sides.size() - 1) / m));
             uint32_t a = i * m + k, b = i * m + (k + 1) % m, a2 = a + m, b2 = b + m;
             tri(a, b, b2);
             tri(a, b2, a2);
@@ -790,6 +985,7 @@ static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error
         tri(0, k + 1, k);
         uint32_t e = steps * m;
         tri(e, e + k, e + k + 1);
+        mesh.faceID.insert(mesh.faceID.end(), {(uint32_t)skin->patches.size(), (uint32_t)skin->patches.size() + 1});
     }
     // wind the triangles so they face out
     double vol = 0;
@@ -798,6 +994,7 @@ static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error
         vol += Vector3DotProduct(V(mesh.triVerts[t]), Vector3CrossProduct(V(mesh.triVerts[t + 1]), V(mesh.triVerts[t + 2])));
     if (vol < 0)
         for (size_t t = 0; t < mesh.triVerts.size(); t += 3) std::swap(mesh.triVerts[t + 1], mesh.triVerts[t + 2]);
+    wear(mesh, skin, skins);
     Manifold coil(mesh);
     if (coil.Status() != Manifold::Error::NoError) { error = "Could not make the coil"; return Manifold(); }
     coil = coil.Translate({c->pos.x, c->pos.y, 0});
@@ -811,7 +1008,7 @@ static Manifold makeCoil(const Feature& f, const Feature& sk, std::string& error
 // ---------------------------------------------------------------------------
 // pipeR > 0: sweep a circle of that radius instead of the shape (a pipe), with the path's ends pushed
 // out by extendEnds (so a hollow pipe's bore cuts cleanly through its end faces).
-static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error, float pipeR = 0, float extendEnds = 0) {
+static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& skPath, std::string& error, Skins* skins, float pipeR = 0, float extendEnds = 0) {
     Polygon2 prof;
     std::vector<Polygon2> holes;
     if (pipeR <= 0 && !regionFor(skP, f.shapeId, prof, holes)) { error = "Its shape in " + skP.name + " is gone, or isn't closed any more. Edit this and click another"; return Manifold(); }
@@ -829,6 +1026,9 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
     }
     if (closedPath && P.size() > 2 && Vector3Distance(P.front(), P.back()) < 1e-4f) P.pop_back();
     if (P.size() < 2) { error = "The path is too short"; return Manifold(); }
+    const RoundLine way(P, closedPath);
+    std::vector<int> wayAt;  // which corner of it each point of the path is, or -1: a point in between
+    for (size_t i = 0; i < P.size(); i++) wayAt.push_back((int)i);
     bool twisted = std::fabs(f.twist) > 0.01f;
     bool scaled = std::fabs(f.endScale - 100.0f) > 0.01f && f.endScale > 0;
     if ((twisted || scaled) && closedPath) {
@@ -842,11 +1042,16 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
         int steps = std::max(8, (int)std::ceil(std::fabs(f.twist) / 3.0f));
         float maxStep = len / steps;
         std::vector<Vector3> fine;
+        wayAt.clear();
         for (size_t i = 0; i + 1 < P.size(); i++) {
             int k = std::max(1, (int)std::ceil(Vector3Distance(P[i], P[i + 1]) / maxStep));
-            for (int j = 0; j < k; j++) fine.push_back(Vector3Lerp(P[i], P[i + 1], (float)j / k));
+            for (int j = 0; j < k; j++) {
+                fine.push_back(Vector3Lerp(P[i], P[i + 1], (float)j / k));
+                wayAt.push_back(j ? -1 : (int)i);
+            }
         }
         fine.push_back(P.back());
+        wayAt.push_back((int)way.p.size() - 1);
         P = fine;
     }
     if (extendEnds > 0 && !closedPath) {
@@ -901,13 +1106,26 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
     if (signedArea(local) < 0) {  // keep the rings turning the same way as the path
         std::reverse(local.begin(), local.end());
     }
+    std::vector<Vector3> outline;
+    for (Vector2 q : local) outline.push_back({q.x, q.y, 0});
+    const RoundLine edge(outline, true);
+    std::vector<int> edgeAt;  // as wayAt
+    Polygon2 onCurve = local;  // `local` on the curves that its short pieces stand in for
+    for (size_t i = 0; i < local.size(); i++) edgeAt.push_back((int)i);
     if (twisted) {
         // a twisted wall is curved: split long edges so the curve has points to follow
         Polygon2 fine;
+        edgeAt.clear();
+        onCurve.clear();
         for (size_t i = 0; i < local.size(); i++) {
             Vector2 a = local[i], b = local[(i + 1) % local.size()];
             int k = std::min(40, std::max(1, (int)std::ceil(std::hypot(b.x - a.x, b.y - a.y) / 1.0f)));
-            for (int j = 0; j < k; j++) fine.push_back({a.x + (b.x - a.x) * j / k, a.y + (b.y - a.y) * j / k});
+            for (int j = 0; j < k; j++) {
+                fine.push_back({a.x + (b.x - a.x) * j / k, a.y + (b.y - a.y) * j / k});
+                const Vector3 q = edge.at(i, (float)j / k);
+                onCurve.push_back({q.x, q.y});
+                edgeAt.push_back(j ? -1 : (int)i);
+            }
         }
         local = fine;
     }
@@ -950,29 +1168,120 @@ static Manifold makeSweep(const Feature& f, const Feature& skP, const Feature& s
         mesh.triVerts.push_back(a); mesh.triVerts.push_back(b); mesh.triVerts.push_back(c);
     };
     size_t rings = closedPath ? n : n - 1;
+
+    // The smooth surfaces: patches between the corners of the shape one way, and those of the path the other way.
+    auto skin = std::make_shared<Skin>();
+    // Is it a straight line or part of a circle? Then saving finds the surface out from the triangles.
+    auto plain = [](const std::vector<Vector3>& p) {
+        const Vector3 a = p.front(), b = Vector3Subtract(p[p.size() / 2], a), c = Vector3Subtract(p.back(), a), x = Vector3CrossProduct(b, c);
+        const float xx = Vector3LengthSqr(x);
+        if (p.size() < 3 || Vector3Length(x) < 1e-5f * Vector3Length(b) * Vector3Length(c)) {
+            for (Vector3 q : p) if (Vector3Length(Vector3CrossProduct(Vector3Subtract(q, a), Vector3Normalize(c))) > 1e-3f) return false;
+            return true;
+        }
+        const Vector3 mid = Vector3Scale(Vector3Add(Vector3Scale(Vector3CrossProduct(x, b), Vector3LengthSqr(c)), Vector3Scale(Vector3CrossProduct(c, x), Vector3LengthSqr(b))), 0.5f / xx);
+        const float r = Vector3Length(mid);
+        for (Vector3 q : p) if (std::fabs(Vector3Length(Vector3Subtract(Vector3Subtract(q, a), mid)) - r) > 1e-3f + 1e-5f * r || std::fabs(Vector3DotProduct(Vector3Subtract(q, a), Vector3Normalize(x))) > 1e-3f) return false;
+        return true;
+    };
+    std::vector<char> cutEdge(m, 0), cutWay(n, 0);
+    for (size_t i = 0; i < m; i++) cutEdge[i] = edgeAt[i] >= 0 && edge.ends(edgeAt[i]);
+    float turned = 0;  // a patch goes round half a turn at most
+    for (size_t i = 0; i < n; i++) {
+        cutWay[i] = wayAt[i] >= 0 && way.ends(wayAt[i]);
+        if (i) turned += Vector3Angle(T[i - 1], T[i]) + std::fabs(f.twist) * DEG2RAD * (along[i] - along[i - 1]);
+        if (turned > PI && wayAt[i] >= 0) cutWay[i] = 1;
+        if (cutWay[i]) turned = 0;
+    }
+    const std::vector<int> aroundCuts = ringCuts(cutEdge);
+    std::vector<int> alongCuts;
+    if (closedPath) alongCuts = ringCuts(cutWay);
+    else for (size_t i = 0; i < n; i++) if (cutWay[i] || i == 0 || i + 1 == n) alongCuts.push_back((int)i);
+    // The shape at a point of the path, on the smooth surface.
+    auto ringAt = [&](size_t i, std::vector<manifold::vec3>& out, int from, int to) {
+        const int w = wayAt[i];
+        const bool own = w < 0 || way.corner[w];  // where the path has a corner, the ring is as it was made (and in a straight piece there is no other)
+        const Vector3 t = own ? T[i] : way.along[w];
+        Vector3 across = Vector3Subtract(N[i], Vector3Scale(t, Vector3DotProduct(N[i], t)));
+        across = Vector3Normalize(across);
+        const Vector3 up = Vector3CrossProduct(t, across);
+        const float ang = f.twist * DEG2RAD * along[i], sc = scaled ? 1.0f + (f.endScale / 100.0f - 1.0f) * along[i] : 1.0f;
+        const float ca = std::cos(ang) * sc, sa = std::sin(ang) * sc;
+        Vector3 segOut = seg[std::min(i, nseg - 1)];
+        const float k = std::max(0.3f, Vector3DotProduct(T[i], segOut));
+        Vector3 bend = Vector3Subtract(segOut, Vector3Scale(T[i], Vector3DotProduct(segOut, T[i])));
+        const bool bent = own && Vector3Length(bend) > 1e-5f;
+        if (bent) bend = Vector3Normalize(bend);
+        for (int c = from; c <= to; c++) {
+            const Vector2 q0 = onCurve[c % m], q = {q0.x * ca - q0.y * sa, q0.x * sa + q0.y * ca};
+            Vector3 off = Vector3Add(Vector3Scale(across, q.x), Vector3Scale(up, q.y));
+            if (bent) off = Vector3Add(off, Vector3Scale(bend, Vector3DotProduct(off, bend) * (1.0f / k - 1.0f)));
+            const Vector3 v = Vector3Add(P[i], off);
+            out.push_back({v.x, v.y, v.z});
+        }
+    };
+    const size_t wide = aroundCuts.size() - 1;
+    std::vector<uint32_t> patchAround(m), patchAlong(n);
+    for (size_t g = 0; g < wide; g++) for (int i = aroundCuts[g]; i < aroundCuts[g + 1]; i++) patchAround[i % m] = (uint32_t)g;
+    for (size_t g = 0; g + 1 < alongCuts.size(); g++) {
+        std::vector<Vector3> line;
+        std::vector<size_t> rows;
+        std::vector<double> v;
+        double far = 0;
+        for (int i = alongCuts[g]; i <= alongCuts[g + 1]; i++) {
+            if (i < alongCuts[g + 1]) patchAlong[i % n] = (uint32_t)g;
+            if (i > alongCuts[g]) far += Vector3Distance(P[i % n], P[(i - 1) % n]);
+            // points in between are only on the path where that is straight
+            if (wayAt[i % n] < 0) {
+                int w = i % (int)n;
+                while (wayAt[w] < 0) w--;
+                if (way.round[wayAt[w]]) continue;
+            }
+            line.push_back(P[i % n]);
+            rows.push_back(i % n);
+            v.push_back(far);
+        }
+        const bool simple = !twisted && !scaled && plain(line);
+        const bool straight = simple && (line.size() < 3 || Vector3Length(Vector3CrossProduct(Vector3Subtract(line[1], line[0]), Vector3Subtract(line.back(), line[0]))) < 1e-5f * Vector3DistanceSqr(line[0], line.back()));
+        for (size_t h = 0; h < wide; h++) {
+            SkinPatch patch;
+            std::vector<Vector3> shape;
+            double wideFar = 0;
+            for (int c = aroundCuts[h]; c <= aroundCuts[h + 1]; c++) {
+                const Vector2 q = onCurve[c % m];
+                if (!shape.empty()) wideFar += Vector2Distance(q, {shape.back().x, shape.back().y});
+                shape.push_back({q.x, q.y, 0});
+                patch.u.push_back(wideFar);
+            }
+            if (straight || (simple && plain(shape))) { skin->patches.push_back({}); continue; }
+            patch.way = SkinPatch::Fitted;
+            patch.band[0] = (int)g;
+            patch.band[1] = (int)h;
+            patch.cols = (int)shape.size();
+            patch.v = v;
+            for (size_t i : rows) ringAt(i, patch.at, aroundCuts[h], aroundCuts[h + 1]);
+            patch.rows = (int)patch.v.size();
+            skin->patches.push_back(patch);
+        }
+    }
     for (size_t k = 0; k < rings; k++) {
         uint32_t a0 = (uint32_t)(k * m), b0 = (uint32_t)(((k + 1) % n) * m);
         for (uint32_t i = 0; i < (uint32_t)m; i++) {
             uint32_t j = (i + 1) % m;
             tri(a0 + i, a0 + j, b0 + j);
             tri(a0 + i, b0 + j, b0 + i);
+            mesh.faceID.insert(mesh.faceID.end(), 2, patchAlong[k] * (uint32_t)wide + patchAround[i]);
         }
     }
     if (!closedPath) {
-        std::vector<Vector2> t = triangulate(local, {});
-        auto indexOf = [&](Vector2 p) -> int64_t {
-            for (size_t i = 0; i < m; i++)
-                if (local[i].x == p.x && local[i].y == p.y) return (int64_t)i;
-            return -1;
-        };
-        uint32_t last = (uint32_t)((n - 1) * m);
-        for (size_t i = 0; i + 2 < t.size(); i += 3) {
-            int64_t x = indexOf(t[i]), y = indexOf(t[i + 1]), z = indexOf(t[i + 2]);
-            if (x < 0 || y < 0 || z < 0) continue;
-            tri((uint32_t)x, (uint32_t)z, (uint32_t)y);                     // start cap faces back
-            tri(last + (uint32_t)x, last + (uint32_t)y, last + (uint32_t)z); // end cap faces forward
+        const uint32_t last = (uint32_t)((n - 1) * m);
+        for (auto [x, y, z] : ringTriangles(local)) {
+            tri(x, z, y);                       // start cap faces back
+            tri(last + x, last + y, last + z);  // end cap faces forward
+            mesh.faceID.insert(mesh.faceID.end(), {(uint32_t)skin->patches.size(), (uint32_t)skin->patches.size() + 1});
         }
     }
+    wear(mesh, skin, skins);
     Manifold result(mesh);
     if (result.Status() != Manifold::Error::NoError || result.IsEmpty()) {
         error = "Could not sweep along this path (sharp corners? try arcs)";
@@ -1406,7 +1715,7 @@ static Manifold edgeCutter(const EdgeRef& e, float size, bool chamfer, std::stri
     return m.Transform(frame(x, y, Vector3Normalize(d), e.a));
 }
 
-static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 outer, std::vector<Polygon2> holes, std::string& error);
+static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 outer, std::vector<Polygon2> holes, std::string& error, Skins* skins);
 
 // The areas of a feature, put together where they touch: areas side by side become one piece without a seam.
 static bool featureAreas(const Feature& f, const Feature& sketch, CrossSection& all) {
@@ -1548,11 +1857,11 @@ static std::string noShape(const Feature& sketch, int id, const std::string& wha
     return what + " is gone from " + sketch.name + ". Edit this and click another";
 }
 
-static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error) {
+static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error, Skins* skins) {
     if (f.moreShapes.empty()) {
         Polygon2 outer;
         std::vector<Polygon2> holes;
-        if (featureRegion(sketch, f, outer, holes)) return solidFrom(f, sketch, outer, holes, error);
+        if (featureRegion(sketch, f, outer, holes)) return solidFrom(f, sketch, outer, holes, error, skins);
         error = noShape(sketch, f.shapeId, "The area it was made from");
         return Manifold();
     }
@@ -1571,13 +1880,61 @@ static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& 
             if (signedArea(q) > 0) outer = q; else holes.push_back(q);
         }
         if (outer.size() < 3) continue;
-        pieces.push_back(solidFrom(f, sketch, outer, holes, error));
+        pieces.push_back(solidFrom(f, sketch, outer, holes, error, skins));
         if (!error.empty()) return Manifold();
     }
     return Manifold::BatchBoolean(pieces, manifold::OpType::Add);
 }
 
-static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 outer, std::vector<Polygon2> holes, std::string& error) {
+// Manifold::Extrude, with the smooth surfaces. smooth: where the points of the loops are on the curves they stand in for;
+// cuts: which of them are corners.
+static Manifold twistedExtrude(const Polygons& loops, const Polygons& smooth, const std::vector<std::vector<char>>& cuts, double height, int divs, double degrees, double top, Skins* skins) {
+    const int layers = divs + 1;
+    auto placed = [&](manifold::vec2 q, int layer) {
+        const double part = layer / (double)layers, angle = part * degrees, c = manifold::cosd(angle), s = manifold::sind(angle), size = 1 + (top - 1) * part;
+        return manifold::vec3(size * (c * q.x - s * q.y), size * (s * q.x + c * q.y), height * part);
+    };
+    std::vector<int> high = {0};
+    const int half = std::max(1, (int)(180 / (std::fabs(degrees) / layers)));  // a patch goes round half a turn at most
+    for (int k = half; k < layers; k += half) high.push_back(k);
+    high.push_back(layers);
+    std::vector<uint32_t> bandOf(layers);
+    for (size_t g = 0; g + 1 < high.size(); g++) for (int k = high[g]; k < high[g + 1]; k++) bandOf[k] = (uint32_t)g;
+
+    manifold::MeshGL64 mesh;
+    mesh.numProp = 3;
+    size_t round = 0;
+    for (const auto& loop : loops) round += loop.size();
+    for (int k = 0; k <= layers; k++)
+        for (const auto& loop : loops)
+            for (manifold::vec2 q : loop) { const manifold::vec3 p = placed(q, k); mesh.vertProperties.insert(mesh.vertProperties.end(), {p.x, p.y, p.z}); }
+    auto tri = [&](uint64_t a, uint64_t b, uint64_t c, uint64_t face) { mesh.triVerts.insert(mesh.triVerts.end(), {a, b, c}); mesh.faceID.push_back(face); };
+    auto skin = std::make_shared<Skin>();
+    size_t start = 0;
+    for (size_t l = 0; l < loops.size(); l++) {
+        const int n = (int)loops[l].size();
+        const std::vector<int> around = ringCuts(cuts[l]);
+        const uint32_t first = addNet(*skin, high, around, [&](int row, int col) { return placed(smooth[l][col % n], row); });
+        std::vector<uint32_t> patchOf(n);
+        for (size_t h = 0; h + 1 < around.size(); h++) for (int i = around[h]; i < around[h + 1]; i++) patchOf[i % n] = (uint32_t)h;
+        for (int k = 1; k <= layers; k++)
+            for (int i = 0; i < n; i++) {
+                const uint64_t here = start + round * k + i, last = start + round * k + (i + n - 1) % n;
+                const uint64_t face = first + bandOf[k - 1] * (around.size() - 1) + patchOf[(i + n - 1) % n];
+                tri(here, last, here - round, face);
+                tri(last, last - round, here - round, face);
+            }
+        start += n;
+    }
+    for (const manifold::ivec3& t : manifold::Triangulate(loops)) {
+        tri(t[0], t[2], t[1], skin->patches.size());
+        tri(t[0] + round * layers, t[1] + round * layers, t[2] + round * layers, skin->patches.size() + 1);
+    }
+    wear(mesh, skin, skins);
+    return Manifold(mesh);
+}
+
+static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 outer, std::vector<Polygon2> holes, std::string& error, Skins* skins) {
     const SketchPlane& p = sketch.plane;
 
     if (f.type == FeatureType::Extrude) {
@@ -1608,19 +1965,33 @@ static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 oute
         auto twistExtrude = [&](const Polygons& polys, double height, double degrees, double pre = 1.0, double top = 1.0) {
             // Long straight sides are cut into short pieces first: a turned side is a curved surface, and
             // wide flat triangles across it would fold into visible creases.
-            Polygons moved;
+            Polygons moved, smooth;  // smooth: on the curves that the short pieces stand in for
+            std::vector<std::vector<char>> cuts;
             for (const auto& sp : polys) {
-                manifold::SimplePolygon out;
+                manifold::SimplePolygon out, curve;
+                std::vector<char> cut;
+                std::vector<Vector3> corners;
+                for (manifold::vec2 q : sp) corners.push_back({(float)q.x, (float)q.y, 0});
+                const RoundLine line(corners, true);
                 for (size_t i = 0; i < sp.size(); i++) {
                     manifold::vec2 a = sp[i], b = sp[(i + 1) % sp.size()];
                     int pieces = std::fabs(degrees) > 1e-3 ? std::clamp((int)std::ceil(std::hypot(b.x - a.x, b.y - a.y) / 1.0), 1, 200) : 1;
-                    for (int k = 0; k < pieces; k++) out.push_back(a + (b - a) * (double(k) / pieces));
+                    for (int k = 0; k < pieces; k++) {
+                        out.push_back(a + (b - a) * (double(k) / pieces));
+                        const Vector3 q = line.at(i, (float)k / pieces);
+                        curve.push_back({q.x, q.y});
+                        cut.push_back(k == 0 && line.ends(i));
+                    }
                 }
                 moved.push_back(out);
+                smooth.push_back(curve);
+                cuts.push_back(cut);
             }
-            for (auto& sp : moved)
-                for (auto& v : sp) { v.x = (v.x - mid.x) * pre; v.y = (v.y - mid.y) * pre; }
+            for (Polygons* all : {&moved, &smooth})
+                for (auto& sp : *all)
+                    for (auto& v : sp) { v.x = (v.x - mid.x) * pre; v.y = (v.y - mid.y) * pre; }
             int divs = std::max(1, (int)std::ceil(std::fabs(degrees) / 3.0));
+            if (std::fabs(degrees) > 1e-3 && top > 0) return twistedExtrude(moved, smooth, cuts, height, divs, degrees, top, skins).Translate({mid.x, mid.y, 0});
             return Manifold::Extrude(moved, height, divs, degrees, manifold::vec2(top, top)).Translate({mid.x, mid.y, 0});
         };
         double total0 = f.symmetric ? 2 * h : h;
@@ -1706,8 +2077,27 @@ static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 oute
                 return straight ? tri(sArc / pitch) : std::max(tri((sArc + z) / pitch), tri((sArc - z) / pitch));
             };
             std::vector<double> gv;
+            const double zLow = z0i * step, zHigh = z1i * step;
             manifold::MeshGL km;
             km.numProp = 3;
+            // The smooth surfaces: the slopes between a groove and the ridge beside it. With crossing grooves that is a side of
+            // a diamond, and which one it is comes from where it lies in both rows of grooves (counted in half pitches).
+            auto skin = std::make_shared<Skin>();
+            std::map<std::array<int, 3>, uint32_t> slopes;
+            auto slopeAt = [&](double sArc, double z) {
+                const double p = (straight ? sArc : sArc + z) / pitch, q = (straight ? 0 : sArc - z) / pitch;
+                const bool first = straight || tri(p) >= tri(q);
+                const int along = (int)std::floor((first ? p : q) * 2), across = straight ? 0 : (int)std::floor(first ? q : p);
+                auto [it, fresh] = slopes.insert({{first, along, across}, 0});
+                if (fresh)
+                    it->second = addNet(*skin, {0, 4}, {0, 4}, [&](int row, int col) {
+                        const double u = (along + row / 4.0) / 2, v = across + col / 4.0, a = first ? u : v, b = first ? v : u;
+                        const double s = straight ? u * pitch : (a + b) / 2 * pitch, h = straight ? zLow + (zHigh - zLow) * col / 4 : (a - b) / 2 * pitch;
+                        const double r = R - depth * tri(u), angle = s / R;
+                        return manifold::vec3(c.x + r * std::cos(angle), c.y + r * std::sin(angle), h);
+                    });
+                return it->second;
+            };
             for (int iz = 0; iz <= nZ; iz++) {
                 double z = (z0i + iz) * step;
                 for (int ia = 0; ia < nA; ia++) {
@@ -1724,18 +2114,21 @@ static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 oute
             uint32_t bottomC = (uint32_t)((nZ + 1) * nA), topC = bottomC + 1;
             km.vertProperties.insert(km.vertProperties.end(), {c.x, c.y, (float)zBot, c.x, c.y, (float)zTop});
             auto t3 = [&](uint32_t a, uint32_t b, uint32_t d) { km.triVerts.insert(km.triVerts.end(), {a, b, d}); };
+            auto slope = [&](double ia, double iz) { km.faceID.push_back(slopeAt(ia * step, (z0i + iz) * step)); };
             for (int iz = 0; iz < nZ; iz++)
                 for (int ia = 0; ia < nA; ia++) {
                     uint32_t a0 = iz * nA + ia, a1 = iz * nA + (ia + 1) % nA, b0 = a0 + nA, b1 = a1 + nA;
                     // split along the diagonal the pattern folds on (the one that gets the middle right)
                     double mid = grooveAt((ia + 0.5) * step, (z0i + iz + 0.5) * step);
-                    if (std::fabs((gv[a0] + gv[b1]) / 2 - mid) <= std::fabs((gv[a1] + gv[b0]) / 2 - mid)) { t3(a0, a1, b1); t3(a0, b1, b0); }
-                    else { t3(a0, a1, b0); t3(a1, b1, b0); }
+                    if (std::fabs((gv[a0] + gv[b1]) / 2 - mid) <= std::fabs((gv[a1] + gv[b0]) / 2 - mid)) { t3(a0, a1, b1); slope(ia + 2 / 3.0, iz + 1 / 3.0); t3(a0, b1, b0); slope(ia + 1 / 3.0, iz + 2 / 3.0); }
+                    else { t3(a0, a1, b0); slope(ia + 1 / 3.0, iz + 1 / 3.0); t3(a1, b1, b0); slope(ia + 2 / 3.0, iz + 2 / 3.0); }
                 }
             for (int ia = 0; ia < nA; ia++) {
                 t3(bottomC, (ia + 1) % nA, ia);
                 t3(topC, nZ * nA + ia, nZ * nA + (ia + 1) % nA);
+                km.faceID.insert(km.faceID.end(), {(uint32_t)skin->patches.size(), (uint32_t)skin->patches.size() + 1});
             }
+            wear(km, skin, skins);
             Manifold grip(km);
             if (grip.Status() != Manifold::Error::NoError) { error = "Could not make the grip pattern"; return Manifold(); }
             m = m ^ grip;
@@ -2981,10 +3374,10 @@ static void behind(Feature& f, Feature& sketch) {
     sketch.plane.origin = Vector3Subtract(sketch.plane.origin, Vector3Scale(sketch.plane.n, hair));
     f.distance += hair;
 }
-static Manifold gripped(const Feature& f, const Feature& sketch, std::string& error) {
+static Manifold gripped(const Feature& f, const Feature& sketch, std::string& error, Skins* skins) {
     Feature g = f, sk = sketch;
     behind(g, sk);
-    return makeSolid(g, sk, error);
+    return makeSolid(g, sk, error, skins);
 }
 
 // Is a number in this step so large that nothing useful can come of it? A part the size of a country has corners the
@@ -3085,6 +3478,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         if (auto s = was.snapNow[k].find(id); s != was.snapNow[k].end()) r.snapNow[k].insert(*s);
                     if (auto s = was.jointHinges.find(id); s != was.jointHinges.end()) r.jointHinges.insert(*s);
                     for (auto& [mark, feature] : was.importMarks) if (feature == id) r.importMarks[mark] = feature;
+                    for (auto& [mark, skin] : was.skins) if (skin.first == id) r.skins[mark] = skin;
                     if (auto s = was.picks.find(id); s != was.picks.end()) r.picks.insert(*s);
                     if (auto s = was.foundEdges.find(id); s != was.foundEdges.end()) r.foundEdges.insert(*s);
                     if (auto s = was.construct.find(id); s != was.construct.end()) r.construct.insert(*s);
@@ -4894,7 +5288,11 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         }
         std::string error;
         BodySolid solid;
+        auto keepSkins = [&](const BodySolid& of) {
+            if (of.mark->skins) for (auto& [mark, skin] : *of.mark->skins) r.skins[mark] = {f.id, skin};
+        };
         // Makes the solid with `work`, unless it is there from an earlier build. `more`: what else it depends on besides this step and its sketch.
+        Skins skins;  // of what `work` made
         auto solidBy = [&](const SolidKey& more, const std::vector<const BodySolid*>& from, const std::function<Manifold()>& work) {
             Manifold failed;
             const std::vector<BodySolid> one = cache.tools(SolidKey("step").add(stepKey(i)).add(stepKey(si)).add(more.text()), 1, from, [&]() -> std::vector<Manifold> {
@@ -4904,6 +5302,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 return {};
             });
             solid = one.empty() ? BodySolid(failed) : one[0];
+            if (!skins.empty()) solid.mark->skins = std::make_shared<const Skins>(std::move(skins));
+            keepSkins(solid);
         };
         if (f.type == FeatureType::Loft || f.type == FeatureType::Sweep) {
             int si2 = doc.indexOf(f.sketchId2);
@@ -4930,22 +5330,22 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     more.add(stepKey(sx)).add(sh);
                 }
                 if (!error.empty()) { r.errors[i] = error; continue; }
-                solidBy(more, {}, [&] { return makeLoft(secs, rails, error); });
+                solidBy(more, {}, [&] { return makeLoft(secs, rails, error, &skins); });
             } else if (f.pipeD > 0) {
                 solidBy(SolidKey("pipe").add(stepKey(si2)), {}, [&] {
                     float R = f.pipeD / 2;
-                    Manifold pipe = makeSweep(f, doc.features[si], doc.features[si2], error, R);
+                    Manifold pipe = makeSweep(f, doc.features[si], doc.features[si2], error, &skins, R);
                     if (error.empty() && f.pipeWall > 0) {
                         if (f.pipeWall >= R) error = "The wall is as thick as the pipe";
                         else {
-                            Manifold bore = makeSweep(f, doc.features[si], doc.features[si2], error, R - f.pipeWall, 0.5f);
+                            Manifold bore = makeSweep(f, doc.features[si], doc.features[si2], error, &skins, R - f.pipeWall, 0.5f);
                             if (error.empty()) pipe = pipe - bore;
                         }
                     }
                     return pipe;
                 });
             } else {
-                solidBy(SolidKey("sweep").add(stepKey(si2)), {}, [&] { return makeSweep(f, doc.features[si], doc.features[si2], error); });
+                solidBy(SolidKey("sweep").add(stepKey(si2)), {}, [&] { return makeSweep(f, doc.features[si], doc.features[si2], error, &skins); });
             }
         } else {
             if (f.type == FeatureType::Thread) {
@@ -4965,13 +5365,15 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     // are divided differently.
                     Feature round = doc.features[si];
                     if (groove) for (Shape& c : round.shapes) if (c.id == f.shapeId) c.diameter = c.diameter * 1.0025f + 0.01f;
-                    Manifold clear, m = makeThread(now, round, clear, error);
+                    Manifold clear, m = makeThread(now, round, clear, error, &skins);
                     if (!error.empty()) return {};
                     if (groove && f.threadPlain) return {m, clear};
                     if (groove) return {m, clear - m};
                     return {m, clear};
                 });
                 if (!both.empty()) solid = both[0];
+                if (!skins.empty() && !both.empty()) solid.mark->skins = std::make_shared<const Skins>(std::move(skins));
+                keepSkins(solid);
                 if (error.empty() && !f.threadInside) {
                     const BodySolid& clear = both[1];
                     if (blank(partId)) { r.errors[i] = noBody(i, partId, "Make the rod first (extrude the circle), then thread it"); continue; }
@@ -5078,7 +5480,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     std::vector<const BodySolid*> from;
                     if (far.trim && far.curved) { from = {&bodies[far.body]}; more.add(*from[0]); }
                     solidBy(more, from, [&] {
-                    Manifold solid = makeSolid(g, sk, error);
+                    Manifold solid = makeSolid(g, sk, error, &skins);
                     if (error.empty() && far.trim) {
                         const manifold::Box whole = solid.BoundingBox();
                         const Vector3 up = Vector3Scale(n, g.distance < 0 ? -1.0f : 1.0f);
@@ -5116,10 +5518,10 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     more.add(placed).add(reach);
                     for (Vector2 q : at) more.add(q.x).add(q.y);
                     solidBy(more, {}, [&] {
-                        return f.type == FeatureType::Hole ? makeHole(f, doc.features[si], placed ? &at : nullptr, reach, error)
-                      : f.type == FeatureType::Coil ? makeCoil(f, doc.features[si], error)
-                      : f.type == FeatureType::Extrude && doc.features[si].grip && !f.symmetric ? gripped(f, doc.features[si], error)
-                                                    : makeSolid(f, doc.features[si], error);
+                        return f.type == FeatureType::Hole ? makeHole(f, doc.features[si], placed ? &at : nullptr, reach, error, &skins)
+                      : f.type == FeatureType::Coil ? makeCoil(f, doc.features[si], error, &skins)
+                      : f.type == FeatureType::Extrude && doc.features[si].grip && !f.symmetric ? gripped(f, doc.features[si], error, &skins)
+                                                    : makeSolid(f, doc.features[si], error, &skins);
                     });
                 }
             }
@@ -5460,7 +5862,7 @@ bool meshFeature(MeshBody part, const std::string& file, Feature& f) {
 std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which) {
     std::vector<step::Solid> out;
     if (!r.solids) return out;
-    std::map<int, std::vector<step::Surface>> given;  // the surfaces that came with each opened file
+    std::map<int64_t, std::vector<step::Surface>> given;  // the surfaces that came with each opened file, and those of each skin
     for (auto& [id, body] : r.solids->bodies) {
         if (!which.empty() && !which.count(id)) continue;
         step::Solid s;
@@ -5483,17 +5885,20 @@ std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, c
         for (uint64_t v : mesh.triVerts) s.tris.push_back(number[same[v]]);
         s.triSurface.assign(s.tris.size() / 3, -1);
         for (size_t run = 0; run < mesh.runOriginalID.size() && run + 1 < mesh.runIndex.size(); run++) {
+            if (mesh.faceID.size() != s.triSurface.size()) continue;
             auto mark = r.importMarks.find(mesh.runOriginalID[run]);
+            auto worn = r.skins.find(mesh.runOriginalID[run]);
             const Feature* f = mark == r.importMarks.end() ? nullptr : doc.find(mark->second);
-            if (!f || f->meshSurfaces.empty() || mesh.faceID.size() != s.triSurface.size()) continue;
-            auto [known, fresh] = given.insert({f->id, {}});
-            if (fresh) known->second = step::unpackSurfaces(f->meshSurfaces);
+            const Skin* skin = worn == r.skins.end() ? nullptr : worn->second.second.get();
+            if (!skin && (!f || f->meshSurfaces.empty())) continue;
+            auto [known, fresh] = given.insert({skin ? -(int64_t)mesh.runOriginalID[run] : f->id, {}});
+            if (fresh) known->second = skin ? skin->surfaces() : step::unpackSurfaces(f->meshSurfaces);
             const std::vector<step::Surface>& from = known->second;
-            // from the file it came from (Z-up, before scaling) through all its moves to the file being written
+            // from the file it came from (Z-up, before scaling), or the mesh it was made as (Y-up), through all its moves to the file being written
             const double* t = mesh.runTransform.size() >= 12 * (run + 1) ? &mesh.runTransform[12 * run] : nullptr;
-            const double size = f->scale > 0 ? f->scale : 1;
+            const double size = !skin && f->scale > 0 ? f->scale : 1;
             auto turn = [&](const double q[3], double to[3], bool shift) {
-                double p[3] = {q[0], q[2], -q[1]}, m[3] = {p[0], p[1], p[2]};
+                double p[3] = {q[0], skin ? q[1] : q[2], skin ? q[2] : -q[1]}, m[3];
                 for (double& x : p) x *= shift ? size : 1;
                 if (t) for (int k = 0; k < 3; k++) m[k] = t[k] * p[0] + t[3 + k] * p[1] + t[6 + k] * p[2] + (shift ? t[9 + k] : 0);
                 else for (int k = 0; k < 3; k++) m[k] = p[k];
@@ -5502,7 +5907,7 @@ std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, c
             std::map<uint64_t, int> moved;
             for (size_t tri = mesh.runIndex[run] / 3; tri < mesh.runIndex[run + 1] / 3; tri++) {
                 uint64_t face = mesh.faceID[tri];
-                if (face >= from.size()) continue;
+                if (face >= from.size() || (skin && from[face].type == step::Surface::Other)) continue;
                 auto [at, first] = moved.insert({face, (int)s.surfaces.size()});
                 if (first) {
                     step::Surface g = from[face];

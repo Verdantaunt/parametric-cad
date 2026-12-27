@@ -3664,9 +3664,9 @@ int runCheck(int argc, char** argv) {
     if (!only.empty()) {  // one group of checks, while working on what it is about
         const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"mend", checkMend}, {"together", checkTogether}, {"solids", checkSolids}, {"construct", checkConstruct}, {"tools", checkTools}, {"print", checkPrint},
                                                          {"assembly", checkAssembly}, {"joints", checkJoints}, {"studies", checkStudies}, {"parts", checkParts}, {"loads", checkLoads}, {"render", checkRenderScene}, {"speed", checkSpeed},
-                                                         {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines(); }}, {"drawing", checkWorkshop}, {"sheet", checkSheet}, {"params", checkParams}, {"import", checkImport}, {"damaged", [] { return checkDamagedFiles(); }}};
+                                                         {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines(); }}, {"drawing", checkWorkshop}, {"sheet", checkSheet}, {"params", checkParams}, {"import", checkImport}, {"skin", checkSkin}, {"damaged", [] { return checkDamagedFiles(); }}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, edits, faces, mend, together, solids, construct, tools, print, assembly, joints, studies, parts, loads, render, speed, sketch, drawing, sheet, params, import or damaged\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, mend, together, solids, construct, tools, print, assembly, joints, studies, parts, loads, render, speed, sketch, drawing, sheet, params, import, skin or damaged\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3751,6 +3751,7 @@ int runCheck(int argc, char** argv) {
     failures += checkFaces();
     failures += checkSolids();
     failures += checkImport();
+    failures += checkSkin();
     failures += checkMend();
     failures += checkTogether();
     failures += checkWorkshop();

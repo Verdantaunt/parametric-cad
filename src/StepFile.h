@@ -21,7 +21,8 @@ struct Surface {
     int    type = Other;
     double at[3] = {0, 0, 0};     // a point on the plane or the axis; the centre; the tip of a cone
     double axis[3] = {0, 0, 1};   // unit length: the plane's normal, the axis; a cone opens this way
-    double r = 0;                 // radius; a cone: half its opening angle (radians); a torus: the big radius
+    double r = 0;                 // radius; a cone: half its opening angle (radians); a torus: the big radius;
+                                  // a free shape: how far its triangles are from it at most, when that is much
     double r2 = 0;                // a torus: the small radius
     std::vector<double> shape;    // a free shape (B-spline), see FreeIn::pack in StepMath.h
 };

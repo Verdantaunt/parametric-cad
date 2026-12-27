@@ -118,7 +118,7 @@ void App::exportStep(const std::string& path, const std::set<int>& bodies) {
         lines.push_back("Very close: " + many(rep.curved, "other curved face", "other curved faces") + ", as smooth free shapes.");
     if (rep.facets)
         lines.push_back("Not smooth: " + many(rep.facets, "small flat piece stands", "small flat pieces stand") +
-                        " in for curves such as threads and twists. They look right, but other programs can't treat them as one curved face.");
+                        " in for curves it couldn't make smooth, such as those of a mesh. They look right, but other programs can't treat them as one curved face.");
     if (rep.roughBodies)
         lines.push_back(many(rep.roughBodies, "body has", "bodies have") + " only flat faces, because the round version did not come out right.");
     if (rep.facets > 3000) lines.push_back("That many small faces can make Fusion slow when it opens the file.");

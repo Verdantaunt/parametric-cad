@@ -2039,7 +2039,7 @@ std::string saveDocument(const Document& doc) {
             }
             if (isSheetFeature(f.type) && f.ownRadius >= 0) jf["ownRadius"] = f.ownRadius;
             if (f.type == FeatureType::Bend && f.bendLine) jf["bendLine"] = f.bendLine;
-            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; if (f.threadOnFace) jf["threadOnFace"] = true; if (f.threadFull) jf["threadFull"] = true; }
+            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; jf["threadExact"] = f.threadExact; if (f.threadOnFace) jf["threadOnFace"] = true; if (f.threadFull) jf["threadFull"] = true; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
             if (f.pipeD > 0) { jf["pipeD"] = f.pipeD; jf["pipeWall"] = f.pipeWall; }
@@ -2897,6 +2897,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("bodies")) f.moveBodies = jf["bodies"].get<std::vector<int>>();
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadRight = jf.value("threadRight", false);
+                f.threadExact = jf.value("threadExact", false);
                 f.threadOnFace = jf.value("threadOnFace", false);
                 f.threadFull = jf.value("threadFull", false);
                 f.threadInside = jf.value("threadInside", false);

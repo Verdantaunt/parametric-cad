@@ -81,7 +81,7 @@ The part is filled with small cubes. Each cube is stiff like the material, and e
 
 ### Round surfaces in STEP
 
-The program works with triangles, but a STEP file should say *cylinder*. `StepWrite` finds the round surfaces behind the triangles and writes those.
+The program works with triangles, but a STEP file should say *cylinder*. `StepWrite` finds the round surfaces behind the triangles and writes those. Lofts, sweeps, springs and threads write down their own smooth surfaces while they are made (`Skin`).
 
 ## Good to know before you change something
 

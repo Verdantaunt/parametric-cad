@@ -346,6 +346,7 @@ struct Feature {
     float   pitch = 1.25f;
     bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
     float   clearance = 0.2f;      // extra room in nut threads so printed parts fit
+    bool    threadExact = true;    // false in files from before v1.29: made with small steps along the crests (see makeThread)
     bool    threadOnFace = false;  // made by clicking a round face: a hole's face is the inside of its thread, so that is cut outwards
     bool    threadFull = false;    // as long as the round face is, whatever `distance` says
     bool    threadPlain = false;   // for drawings: this step and a threaded hole make only a smooth wall (never in a saved design)

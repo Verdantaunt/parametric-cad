@@ -120,6 +120,13 @@ Your old designs open as before.
 - **Work on this one only** for a component made here: the rest is faded, and new bodies go into it.
 - Components can lie in other components. Select them and press Make component.
 
+## Unreleased: smooth STEP files
+
+- **Lofts, twisted and curved sweeps, twisted extrudes, springs, threads and grip patterns are smooth in STEP files.** Before, they were thousands
+  of small flat pieces that made Fusion slow. A bottle made with Loft went from 18,243 faces to 4, and a twisted horn from 12,029 to 26.
+- **A grip pattern with crossing grooves is still many faces** (each little diamond has four sides), but about a third of what it was.
+- **New threads follow their crests exactly** and have fewer triangles. Threads in designs you already have stay as they are; make the thread again to get the new kind.
+
 ## Unreleased: broken files repaired, 3MF opened
 
 - **Broken STL and OBJ files are repaired when they come in.** Holes are covered, small gaps closed, triangles that are the wrong way round are
