@@ -5,6 +5,7 @@
 // Sheet coordinates are millimetres on the paper, x to the right and y DOWN from the top-left corner.
 // View coordinates are millimetres on the part, seen along the view direction: x to the right, y UP.
 
+#include "Bores.h"
 #include "Document.h"
 #include "Geometry.h"
 #include "Modeler.h"
@@ -42,6 +43,7 @@ Axes projectedAxes(const Axes& parent, Vector2 side, bool firstAngle);
 struct Mesh {
     std::vector<Triangle3> tris;
     std::vector<int>       body;
+    std::vector<Bore>      bores;   // holes and shafts in it (sections: in the part before it was cut)
 };
 
 struct Circle {
@@ -70,18 +72,26 @@ struct CutFace {
 };
 
 // What one view shows: lines joined into polylines where they meet.
+struct BendMark {            // on a flat pattern: where it is bent, and "UP 90 R1.5"
+    Vector2 a{0, 0}, b{0, 0};
+    std::string note;
+};
 struct ViewGeom {
     std::vector<std::vector<Vector2>> visible, hidden;
     std::vector<Circle> circles;
     std::vector<Arc>    arcs;                          // round pieces of the lines you see (fillets)
     std::vector<std::pair<Vector2, Vector2>> straight; // and the straight ones: edges the tools can pick
     Vector2 lo{0, 0}, hi{0, 0};   // bounding box of everything (view mm)
+    std::vector<std::vector<Vector2>> thin;            // threads: the thin lines
+    struct Axis { Vector2 a{0, 0}, b{0, 0}; bool seen = true; };
+    std::vector<Axis>   axisLines;                     // the middles of holes and shafts seen from the side; seen = not of a hidden hole
     bool empty = true;
     std::vector<Vector2> points;  // line ends: where the dimension tool snaps
     Axes axes;
     std::shared_ptr<const Mesh> mesh;  // what was projected
     std::map<int, Vector2> anchors;    // body -> a point on it you can see (where a balloon can point)
     std::vector<CutFace> cut;          // section views
+    std::vector<BendMark> bends;       // flat patterns
     bool    clipped = false;           // detail views: only what is inside this circle
     Vector2 clipC{0, 0};
     float   clipR = 0;
@@ -114,10 +124,19 @@ BodyShape bodyShape(int body, const std::vector<Triangle3>& tris);
 bool sameShape(const BodyShape& a, const BodyShape& b);
 
 // Everything worked out from the part: the views of a sheet and the shapes of the bodies.
+struct FlatSheet {
+    std::shared_ptr<const Mesh> mesh;  // in the world, where the plate lies
+    Axes axes;                         // looking down on it
+    struct Bend { Vector3 a, b; std::string note; };
+    std::vector<Bend> bends;
+};
 struct Model {
     std::vector<ViewGeom>  views;   // by slot
     std::vector<BodyShape> bodies;  // the bodies that are shown
+    std::map<int, FlatSheet> flats; // by sheet metal step
 };
+// Work out the flat patterns that views of `sheet` show and that aren't in `m` yet. Before refresh; clear m.flats when the part changed.
+void readFlats(Model& m, const Document& doc, const BuildResult& b, const DrawingSheet& sheet);
 void buildViews(Model& m, const BuildResult& b, const std::set<int>& hidden, bool exploded);          // slots 0..3, bodies
 void buildExtraViews(Model& m, const BuildResult& b, const std::set<int>& hidden, const DrawingSheet& sheet);  // slots 4..
 // The same for a sheet that is open: everything that sits on a view first moves along with the corners it was placed on,
@@ -220,6 +239,18 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
 // Overall sizes and hole diameters for the three flat views, with the changes in sheet.autoEdits.
 std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vector<ViewGeom>& g);
 
+// The hole that a circle in a view is part of (index in g.mesh->bores), -1 = none. A counterbore belongs to its hole.
+int boreAt(const ViewGeom& g, Vector2 c, float r);
+// Fill in what a diameter says about its hole. false = there is no hole there (any more).
+bool describeHole(DrawingDim& d, const ViewGeom& g, const Units& u);
+// How often the same hole is in this view
+int sameHoles(const ViewGeom& g, int bore);
+// Texts can have the signs for depth, counterbore and countersink in them. No font has those, so they are drawn as lines.
+#define SIGN_DEPTH "\xE2\x86\xA7"
+#define SIGN_BORE  "\xE2\x8C\xB4"
+#define SIGN_SINK  "\xE2\x8C\xB5"
+std::string plainSigns(const std::string& s);  // the same in words, for places that only have letters
+
 // The value a dimension shows, as text (prefix, number, suffix, tolerance).
 std::string dimText(const DrawingDim& d, const Units& u = {});
 std::string fmtMm(float v);
@@ -245,6 +276,7 @@ DimShape dimShape(const DrawingDim& d, const Layout& l, const Measure& width);
 // A note: its lines of text, and the leader when it points at something.
 DimShape noteShape(const DrawingNote& n, const Layout& l, const Measure& width);
 DimShape markShape(const DrawingMark& m, const Layout& l, const ViewGeom& g);
+extern const char* const kWeldNames[6];
 extern const char* const kGeoNames[14];  // straightness, flatness, ... for feature control frames
 std::vector<std::vector<Vector2>> shapeLines(const DrawingShape& s, const Layout& l);  // on the sheet
 // The two break lines, the one at `from` first
@@ -272,8 +304,10 @@ constexpr float kBalloonR = 4;
 std::vector<Balloon> placeBalloons(const DrawingSheet& sheet, const Layout& l, const std::vector<ViewGeom>& g, const std::vector<PartItem>& items);
 
 // Hole table: one line per hole, named by size (A1, A2, B1), measured from the lower left corner of the view.
-struct HoleRow { std::string tag; Vector2 at{0, 0}; float x = 0, y = 0, d = 0; };
-std::vector<HoleRow> holeRows(const ViewGeom& g);
+struct HoleRow { std::string tag; Vector2 at{0, 0}; float x = 0, y = 0, d = 0; std::string what; };  // what = depth, thread, counterbore
+std::vector<HoleRow> holeRows(const ViewGeom& g, bool what = false, const Units& u = {});
+// What the shown bodies weigh, "1.24 kg", when all their materials are ones we know. Else "".
+std::string weightText(const DrawingSheet& sheet, const std::vector<PartItem>& items, const std::vector<BodyShape>& bodies);
 struct Table {
     Rectangle box{};
     float     rowH = 6;
@@ -294,6 +328,8 @@ struct Scene {
     std::vector<char>       loose;     // by dimension: what it measured is not there any more
     std::vector<HoleRow>    holes;
     Table                   holeTable, revTable;
+    std::vector<std::vector<std::string>> holeCells;  // the hole table as it is written, the header first
+    std::vector<float>      holeCols;                 // how wide its columns are
     std::map<int, Color>    colours;   // by body, for shaded views
     int                     sheetNo = 1, sheetCount = 1;
 };
@@ -337,6 +373,7 @@ struct Highlight {
     bool  marksLoose = false;  // show dimensions that lost what they measured in red (on screen)
 };
 // The whole sheet: frame, views, centre marks, hatching, dimensions, notes, balloons, parts list, title block.
+void writeText(Painter& p, const std::string& s, Vector2 at, float h, float angle, int align, Color c);  // with the drawn signs in it
 void paintSheet(Painter& p, const Scene& s, const Highlight& hl = {});
 
 // Files. Return "" when fine, or what went wrong.

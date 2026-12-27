@@ -44,6 +44,8 @@ public:
 
     // Orthographic: no perspective, parallel lines stay parallel (like a drawing).
     void setOrtho(bool on) { m_ortho = on; recalculatePosition(); }
+    // Angle of view, degrees up and down. What is at the target stays the same size: the eye moves closer or further away.
+    void setLens(float degrees) { if (degrees != m_lens) { m_lens = degrees; recalculatePosition(); } }
     bool orthoChosen() const { return m_ortho; }
     // What is on the screen now. The perspective is also left out while looking straight at a side of the part or at a sketch, as in
     // Fusion: a sketch at the bottom of a tall part would otherwise look smaller than the part drawn from it.
@@ -65,6 +67,7 @@ private:
     float    m_pitch    = 35.0f;   // degrees, how far above the ground we look from
     bool     m_enabled  = true;
     bool     m_ortho    = false;
+    float    m_lens     = 45.0f;
     float    m_faceYaw = 0, m_facePitch = 0;
     std::optional<Vector3> m_zoomTo;
 };

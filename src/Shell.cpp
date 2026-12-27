@@ -109,7 +109,7 @@ std::vector<Piece> piecesOf(const Surface& s, const std::vector<bool>& wanted) {
         bool sharp = true;
         for (int f : face)
             for (int o : s.next[f])
-                if (const double same = o < 0 ? 0 : linalg::dot(s.normals[o], s.normals[t]); same > 0.9 && same <= 1 - 1e-10) sharp = false;
+                if (const double same = o < 0 ? 0 : linalg::dot(s.normals[o], s.normals[t]); same > 0.9 && same <= 1 - 1e-6) sharp = false;  // (less than that is only rounded numbers)
         auto alone = [&](int f) { out.push_back({{s.verts[s.tris[f][0]], s.verts[s.tris[f][1]], s.verts[s.tris[f][2]]}, s.normals[t], sharp}); };
         if (face.size() == 1) { alone((int)t); continue; }
         std::vector<vec3> points;
@@ -190,6 +190,14 @@ Manifold shrinkPart(const Manifold& part, double wall, int segs, const TimeLimit
     for (size_t i = 0; i < ball.NumVert(); i++) with.push_back(ball.GetVertPos(i));
     Manifold skin = sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with, wall, limit);
     return limit.settle(part - skin);
+}
+
+Manifold growPart(const Manifold& part, double room, int segs, const TimeLimit& limit) {
+    const Surface s = surfaceOf(part);
+    const manifold::MeshGL64 ball = Manifold::Sphere(room, segs).GetMeshGL64();
+    std::vector<vec3> with;
+    for (size_t i = 0; i < ball.NumVert(); i++) with.push_back(ball.GetVertPos(i));
+    return limit.settle(part + sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with, room, limit));
 }
 
 OpenFaces openFaces(const Manifold& part, const std::vector<std::pair<vec3, vec3>>& faces, double wall) {

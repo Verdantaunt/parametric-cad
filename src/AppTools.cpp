@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace ui;
 
@@ -211,6 +212,7 @@ const char* App::toolUnfinished(const Feature& f) const {
     if (f.type == FeatureType::Hole) {
         if (f.sketchId < 0) return m_holeCircle ? "Click a circle in a sketch first." : "Click a face of the part first.";
         if (f.holePlaced && f.holeDia <= 0) return "The diameter must be more than 0.";
+        if (!f.holeThrough && f.holeTip != 0 && (f.holeTip < 10 || f.holeTip > 179)) return "The drill point must be between 10 and 179 degrees.";
         return !f.holeThrough && std::fabs(f.distance) < 1e-4f ? "The depth can't be 0." : "";
     }
     if (f.type == FeatureType::Move) return m_moveCleared ? "Click the body to move first." : "";
@@ -331,6 +333,9 @@ void App::holeOnFace(int tri, Vector3 point) {
         }
         if (!f->holeMore.empty()) { message("These holes all sit on one face. Press OK, then make a new hole for this one"); return; }
     }
+    if (m_featureIsNew && !f->holePlaced && !f->holeThrough && f->distance == 10)  // in a sheet it goes through: nobody drills 10 mm into 2
+        for (const auto& [step, place] : m_edgeBuild.sheets)
+            if (place.body == body) f->holeThrough = true;
     if (f->sketchId >= 0) { dropHoleSketch(*f); f = m_doc.find(m_featureId); }
     int at = m_doc.indexOf(f->id);
     Feature lean;  // round: a hidden plane against it, for the sketch to lie on
@@ -395,6 +400,42 @@ void App::holeOnFace(int tri, Vector3 point) {
     focusTool();
 }
 
+// Which way into the part from a circle on this plane: true = the way the plane points, false = the other way. Where the nearest
+// material is, and when it is just as near on both sides, where there is most of it.
+bool drillsForward(const BuildResult& part, const SketchPlane& p, const Shape& circle) {
+    double gap[2] = {}, deep[2] = {};  // behind the plane, in front of it
+    const double none = 1e6;
+    for (int k = 0; k < 9; k++) {  // in the middle and around it, so that a hole that is there already isn't all it sees
+        const float turn = k * 0.7f + 0.13f, r = k ? 0.45f * circle.diameter : 0.0f;
+        const Vector2 at = {circle.pos.x + r * std::cos(turn), circle.pos.y + r * std::sin(turn)};
+        std::vector<std::pair<double, int>> hits;  // where the line through it goes in (1) and out (-1)
+        for (const Triangle3& t : part.tris) {
+            const float way = Vector3DotProduct(t.normal, p.n);
+            if (std::fabs(way) < 1e-5f) continue;
+            const Vector2 a = p.to2D(t.a), b = p.to2D(t.b), c = p.to2D(t.c);
+            const auto side = [&](Vector2 u, Vector2 v) { return ((double)v.x - u.x) * ((double)at.y - u.y) - ((double)v.y - u.y) * ((double)at.x - u.x); };
+            const double s0 = side(a, b), s1 = side(b, c), s2 = side(c, a);
+            if ((s0 < 0 || s1 < 0 || s2 < 0) && (s0 > 0 || s1 > 0 || s2 > 0)) continue;
+            hits.push_back({Vector3DotProduct(Vector3Subtract(t.a, p.to3D(at)), t.normal) / way, way < 0 ? 1 : -1});
+        }
+        std::sort(hits.begin(), hits.end());
+        double near[2] = {none, none};
+        int in = 0;
+        for (size_t h = 0; h + 1 < hits.size(); h++) {
+            in += hits[h].second;
+            const double from = hits[h].first, to = hits[h + 1].first;
+            if (in <= 0 || to - from < 1e-3) continue;
+            if (to > 1e-3) { deep[1] += to - std::max(from, 0.0); near[1] = std::min(near[1], std::max(from, 0.0)); }
+            if (from < -1e-3) { deep[0] += std::min(to, 0.0) - from; near[0] = std::min(near[0], std::max(-to, 0.0)); }
+        }
+        for (int s = 0; s < 2; s++) gap[s] += near[s] / 9;
+    }
+    if (std::fabs(gap[0] - gap[1]) > 1e-2) return gap[1] < gap[0];
+    if (std::fabs(deep[0] - deep[1]) > 1e-2) return deep[1] > deep[0];
+    const Vector3 middle = Vector3Scale(Vector3Add(part.boundsMin, part.boundsMax), 0.5f);  // (the circle is beside the part)
+    return Vector3DotProduct(Vector3Subtract(middle, p.origin), p.n) > 0.01f;
+}
+
 void App::holeOnCircle(int sketchId, int shapeId) {
     Feature* f = m_doc.find(m_featureId);
     const Feature* sk = m_doc.find(sketchId);
@@ -412,11 +453,9 @@ void App::holeOnCircle(int sketchId, int shapeId) {
     dropHoleSketch(*f);
     f = m_doc.find(m_featureId);
     const Feature& on = *m_doc.find(sketchId);
-    const bool face = on.attachFeature >= 0 || on.planeName == "Face";  // face normals point out of the part
-    const Vector3 middle = Vector3Scale(Vector3Add(m_edgeBuild.boundsMin, m_edgeBuild.boundsMax), 0.5f);
     f->sketchId   = sketchId;
     f->shapeId    = shapeId;
-    f->holeFlip   = !face && Vector3DotProduct(Vector3Subtract(middle, on.plane.origin), on.plane.n) > 0.01f;
+    f->holeFlip   = drillsForward(m_edgeBuild, on.plane, *c);
     f->holePlaced = false;
     if (f->holeScrew < 0) { f->holeDia = 0; f->exprs.erase("holeDia"); }  // the size of the circle
     m_doc.find(sketchId)->hidden = true;
@@ -477,7 +516,10 @@ void App::holeEdgePick(int seg) {
     Vector3 at, dir;
     SketchPlane p;
     if (!f || !holeSpot(*f, at, dir, p)) return;
-    if (edgePick(seg).size() > 1) { message("Pick a straight edge to measure from"); return; }
+    const bool chain = std::exchange(m_edgeChain, false);  // a straight edge that runs on into a bend or a rounding is still straight
+    const bool round = edgePick(seg).size() > 1;
+    m_edgeChain = chain;
+    if (round) { message("Pick a straight edge to measure from"); return; }
     const EdgeRef e = edgeChain(seg);
     Vector2 on, in;
     if (!holeEdge(e, p, on, in)) return;
@@ -558,6 +600,11 @@ void App::roundUnderMouse(const SketchPlane& p, const TriangleHit& hit) {
 void App::holeOnRound() {
     const PartEdge on = m_holeRounds[m_holeRound];
     Feature* f = m_doc.find(m_featureId);
+    bool pin = false;  // clicked on top of a pin, not beside a hole
+    if (m_hoverFace >= 0 && m_hoverFace < (int)m_edgeBuild.tris.size()) {
+        const Triangle3& t = m_edgeBuild.tris[m_hoverFace];
+        pin = Vector3Distance(Vector3Scale(Vector3Add(Vector3Add(t.a, t.b), t.c), 1.0f / 3), on.centre) < on.radius;
+    }
     Vector3 at, dir;
     SketchPlane p;
     auto fits = [&] { return f->holePlaced && holeSpot(*f, at, dir, p) && std::fabs(Vector3DotProduct(p.n, m_holeRoundsOn.n)) > 0.9999f && std::fabs(Vector3DotProduct(Vector3Subtract(on.centre, p.origin), p.n)) < 1e-2f; };
@@ -581,6 +628,8 @@ void App::holeOnRound() {
     const int shape = holeShape(*f, m_holeActive);
     for (Shape& s : sk->shapes) if (s.id == shape) s.pos = p.to2D(on.centre);
     f->holeRound[shape] = on.ref;
+    // On top of a pin: the size it starts out with would drill the whole pin away. Half the pin is a hole you can see and change.
+    if (pin && m_featureIsNew && f->holeScrew < 0 && f->holeKind == 0 && f->holeDia >= on.radius * 1.8f) f->holeDia = std::max(0.5f, std::round(on.radius * 2) / 2);
     m_dirty = true;
     rebuild();
     focusTool();
@@ -1248,7 +1297,7 @@ void App::drawTool3D() {
             const float bore = thread ? std::max(0.1f, r + f->clearance - (float)threadDepth(f->pitch)) : r;
             std::vector<Vector2> rings;
             const float r2 = std::max(r, f->holeD2 / 2);
-            if (f->holeType == 1) { const float d = std::min(f->holeDepth2, depth); rings = {{r2, 0}, {r2, d}, {r, d}}; }
+            if (f->holeType == 1 || f->holeType == 3) { const float d = std::min(f->holeDepth2, depth); rings = {{r2, 0}, {r2, d}, {r, d}}; }
             else if (f->holeType == 2) rings = {{r2, 0}, {r, (r2 - r) / std::tan(std::clamp(f->holeSink, 10.0f, 170.0f) * DEG2RAD / 2)}};
             else rings = {{r, 0}};
             const float from = rings.back().y;
@@ -1474,13 +1523,14 @@ void App::drawHoleSection(Feature* f, float height) {
     const bool blind = !f->holeThrough, tip = blind && f->holeTip > 0, thread = holeThreaded(*f);
     const float top = y0 + 30, bottom = y0 + height - 8, tall = bottom - top;
     const float r = 26, r2 = 50, wide = 95;
-    const float d2 = f->holeType == 1 ? 0.24f * tall : f->holeType == 2 ? 0.17f * tall : 0;
+    const bool step = f->holeType == 1 || f->holeType == 3;  // a counterbore, or a pocket for a nut
+    const float d2 = step ? 0.24f * tall : f->holeType == 2 ? 0.17f * tall : 0;
     const float deep = blind ? 0.72f * tall : tall, end = tip ? deep + 0.10f * tall : deep;
     auto at = [&](float x, float y) { return Vector2{cx + x, top + y}; };
     // the outline of the material on the right side, from the top edge of the hole down
     std::vector<Vector2> side;
     if (f->holeType == 0) side = {{r, 0}};
-    if (f->holeType == 1) side = {{r2, 0}, {r2, d2}, {r, d2}};
+    if (step) side = {{r2, 0}, {r2, d2}, {r, d2}};
     if (f->holeType == 2) side = {{r2, 0}, {r, d2}};
     const float in = thread ? r - 8 : r;  // the hole inside the thread
     if (thread) {
@@ -1529,6 +1579,7 @@ void App::drawHoleSection(Feature* f, float height) {
     // sizes
     const Color c = col::dimension;
     const float fw = 60, left = m_dialogRect.x + 8, right = m_dialogRect.x + m_dialogRect.width - fw - 8;
+    const size_t firstNumber = m_numbersShown.size();
     auto field = [&](int id, float x, float y, const char* unitText) {
         if (float* v = toolNumber(id)) numberAt(id, {x, y, fw, 24}, *v, unitText, [&](float was) { toolChanged(id, was); });
     };
@@ -1539,7 +1590,7 @@ void App::drawHoleSection(Feature* f, float height) {
         for (float s : {-r2, r2}) { tick(cx + s, y); DrawLineEx({cx + s, y + 4}, {cx + s, top - 3}, 1, Fade(c, 0.6f)); }
         field(HoleD2, cx - fw / 2, y0, "mm");
     }
-    if (f->holeType == 1) {
+    if (step) {
         const float x = left + 14;
         for (float y : {top, top + d2}) DrawLineEx({x, y}, {cx - (y == top ? wide + 3 : r2 + 3), y}, 1.2f, c);
         DrawLineEx({x, top}, {x, top + d2}, 1.2f, c);
@@ -1583,13 +1634,15 @@ void App::drawHoleSection(Feature* f, float height) {
         }
     }
     if (tip) field(HoleTip, cx - fw / 2, top + end + 4, "\xC2\xB0");
+    // Tab goes from the width to the depth to the cone, whatever order they are drawn in
+    std::sort(m_numbersShown.begin() + std::min(firstNumber, m_numbersShown.size()), m_numbersShown.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     m_panelY = y0 + height;
 }
 
 bool App::drawHoleDialog(Feature* f) {
     // on a low window the distances go beside their edges and the picture gets smaller, so OK is always there
     const float room = ui::screenH() - kToolbarH - kStatusH - 16;
-    const bool tight = room < 690 + (m_holeMany && f->sketchId >= 0 ? 30 : 0) + (holeThreaded(*f) ? 30 : 0);
+    const bool tight = room < 690 + (m_holeMany && f->sketchId >= 0 ? 30 : 0) + (holeThreaded(*f) ? 30 : 0) + (holePrintRows(*f) ? 34 : 0);
     const int placeNow = m_holeCircle ? 2 : m_holeMany ? 1 : 0;
     const int place = panelDrop("Placement", {"Single hole", "Several holes", "At sketch circles"}, placeNow);
     if (place < 2 && placeNow < 2 && place != placeNow) {
@@ -1698,12 +1751,12 @@ bool App::drawHoleDialog(Feature* f) {
     }
     int thr = panelDrop("Extent", {"To a depth", "Through"}, f->holeThrough ? 1 : 0);
     if ((thr == 1) != f->holeThrough) { f->holeThrough = thr == 1; m_dirty = true; rebuild(); focusTool(); }
-    const int type = panelIcons("Type", 2300, {Icon::HoleSimple, Icon::HoleBore, Icon::HoleSink},
-                                {{"Simple", "The same width all the way."}, {"Counterbore", "A wider step at the top, so the head of a screw goes below the face."}, {"Countersink", "A cone at the top, for screws with a flat head."}}, f->holeType);
+    const int type = panelIcons("Type", 10336, {Icon::HoleSimple, Icon::HoleBore, Icon::HoleSink, Icon::HoleNut},
+                                {{"Simple", "The same width all the way."}, {"Counterbore", "A wider step at the top, so the head of a screw goes below the face."}, {"Countersink", "A cone at the top, for screws with a flat head."}, {"Nut pocket", "A pocket with six sides that holds a nut, so it can't turn.\nIts width is measured across the flats of the nut."}}, f->holeType);
     if (type != f->holeType) {
         const bool thrWas = f->holeThrough;
         const float deep = f->distance;
-        if (f->holeScrew >= 0 && f->holeKind < 3) applyHolePreset(*f, f->holeScrew, type);  // the sizes of that screw's head
+        if (f->holeScrew >= 0 && f->holeKind < 3) { applyHolePreset(*f, f->holeScrew, type == 3 ? 0 : type); applyHoleHead(*f, type); }  // the sizes of that screw's head, or of its nut
         else if (holeThreaded(*f)) applyHoleHead(*f, type);
         f->holeType = type;
         const Feature* sk = m_doc.find(f->sketchId);
@@ -1738,8 +1791,8 @@ bool App::drawHoleDialog(Feature* f) {
             } else {
                 const bool thrWas = f->holeThrough;
                 const int typeWas = f->holeType;
-                applyHolePreset(*f, next - 1, fit > 0 ? fit + 2 : f->holeType);
-                if (fit == 3) applyHoleHead(*f, typeWas);
+                applyHolePreset(*f, next - 1, fit > 0 ? fit + 2 : typeWas == 3 ? 0 : typeWas);
+                if (fit == 3 || (fit == 0 && typeWas == 3)) applyHoleHead(*f, typeWas);
                 if (fit != 1) f->holeThrough = thrWas;
                 toolChanged(HoleDia, 0);
             }
@@ -1764,6 +1817,7 @@ bool App::drawHoleDialog(Feature* f) {
         const int tip = panelIcons("Drill point", 2303, {Icon::TipFlat, Icon::TipAngled}, {{"Flat", "A flat bottom."}, {"Angled", "The cone a drill leaves. 118\xC2\xB0 is a normal drill."}}, f->holeTip > 0 ? 1 : 0);
         if (tip != (f->holeTip > 0 ? 1 : 0)) { f->holeTip = tip ? 118.0f : 0.0f; f->exprs.erase("holeTip"); m_dirty = true; rebuild(); }
     }
+    panelHolePrint(f);
     if (f->sketchId < 0) {
         panelText(m_holeCircle ? "Click a circle in a sketch: the hole goes there, straight into the part."
                                : m_holeMany ? "Click the face once for each hole. Then click up to two edges to measure them from."
@@ -1827,6 +1881,7 @@ bool App::panelMore(const Feature& f, const char* what) {
     if (m_moreFor != f.id) {
         m_moreFor = f.id;
         if (f.type == FeatureType::Revolve) m_moreOpen = std::fabs(f.angle) < 359.99f;
+        else if (f.type == FeatureType::SheetMetal) m_moreOpen = f.cornerKind != 0;
         else m_moreOpen = f.twist != 0 || f.endScale != 100 || f.wrapRadius > 0 || f.knurl > 0 || f.endEdge || f.startEdge || f.shell ||
                           (f.primitive && (f.taper != 0 || f.symmetric));
     }

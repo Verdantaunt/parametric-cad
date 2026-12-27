@@ -80,6 +80,7 @@ bool componentData(const std::string& file, ComponentData& out, std::string& err
     ss << in.rdbuf();
     Document sub;
     if (!loadDocument(ss.str(), sub, error)) return false;
+    for (Feature& f : sub.features) f.flatView = false;  // saved while its flat pattern was on the screen: the part is still the folded one
     g_building.push_back(key);
     std::string notes;
     refreshComponents(sub, file, false, notes);  // its own components first
@@ -103,7 +104,7 @@ bool componentData(const std::string& file, ComponentData& out, std::string& err
         part.first = (uint32_t)out.tris.size();
         if (auto n = sub.bodyNames.find(part.source); n != sub.bodyNames.end()) part.name = n->second;
         if (const Component* c = sub.componentOf(part.source)) {
-            part.path.push_back(c->name);
+            for (const Component* k = c; k && part.path.size() < 32; k = k->parent >= 0 ? sub.component(k->parent) : nullptr) part.path.insert(part.path.begin(), k->name);
             if (const Feature* in = sub.find(c->id); in && c->inserted)  // it may hold components of its own
                 for (const LinkPart& p : in->parts)
                     if (p.body == part.source) part.path.insert(part.path.end(), p.path.begin(), p.path.end());
@@ -210,7 +211,7 @@ static bool touches(const Feature& f, const std::set<int>& bodies) {
     for (int b : f.copyBodies) if (bodies.count(b)) return true;
     if (!f.parts.empty() || !f.moveBodies.empty()) return false;
     if (bodies.count(std::max(1, f.body)) || (f.type == FeatureType::Move && bodies.count(f.copyBody))) return true;
-    return (f.type == FeatureType::Joint || f.type == FeatureType::Combine || f.type == FeatureType::Split || f.type == FeatureType::Thicken) && bodies.count(f.sourceId);
+    return (f.type == FeatureType::Joint || f.type == FeatureType::Combine || f.type == FeatureType::Split || f.type == FeatureType::Thicken || f.type == FeatureType::FitGap || (f.type == FeatureType::Bounding && f.sourceId > 0)) && bodies.count(f.sourceId);
 }
 
 int placeBodies(Document& doc, const std::vector<int>& bodies, Vector3 by, int end) {
@@ -266,7 +267,11 @@ int placeBodies(Document& doc, const std::vector<int>& bodies, Vector3 by, int e
 void deleteComponent(Document& doc, int id) {
     const Component* c = doc.component(id);
     if (!c) return;
-    const std::set<int> all(c->bodies.begin(), c->bodies.end());
+    const std::vector<int> bodies = doc.inside(*c);
+    const std::set<int> all(bodies.begin(), bodies.end());
+    std::set<int> gone;
+    for (const Component& k : doc.components)
+        if (k.id == id || (!k.bodies.empty() && all.count(k.bodies[0]))) gone.insert(k.id);
     std::vector<Feature>& list = doc.features;
     for (Feature& f : list)
         if (f.moveBodies.size() > 1) {  // a move of more than this goes on with the others
@@ -274,12 +279,13 @@ void deleteComponent(Document& doc, int id) {
             for (int b : f.moveBodies) if (!all.count(b)) rest.push_back(b);
             if (!rest.empty()) { f.moveBodies = rest; f.body = rest[0]; }
         }
-    list.erase(std::remove_if(list.begin(), list.end(), [&](const Feature& f) { return f.id == id || (f.body != 0 && touches(f, all)); }), list.end());
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Feature& f) { return gone.count(f.id) || (f.body != 0 && touches(f, all)); }), list.end());
     for (int b : all) {
         doc.bodyNames.erase(b);
         doc.bodyColors.erase(b);
         if (b == 1) doc.color = {0, 0, 0, 0};
     }
     doc.okTouch.erase(std::remove_if(doc.okTouch.begin(), doc.okTouch.end(), [&](const std::pair<int, int>& p) { return all.count(p.first) || all.count(p.second); }), doc.okTouch.end());
-    doc.components.erase(std::remove_if(doc.components.begin(), doc.components.end(), [&](const Component& k) { return k.id == id; }), doc.components.end());
+    for (RigidGroup& g : doc.rigidGroups) g.bodies.erase(std::remove_if(g.bodies.begin(), g.bodies.end(), [&](int b) { return all.count(b) > 0; }), g.bodies.end());
+    doc.components.erase(std::remove_if(doc.components.begin(), doc.components.end(), [&](const Component& k) { return gone.count(k.id) > 0; }), doc.components.end());
 }

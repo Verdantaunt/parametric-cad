@@ -47,6 +47,7 @@ embed_file(${CMAKE_SOURCE_DIR}/assets/logo/logo-256.png        logo_png      ${C
 add_executable(ParametricCAD
     src/main.cpp
     src/Desktop.cpp
+    src/CrashSave.cpp
     src/App.cpp
     src/AppConstruct.cpp
     src/AppTools.cpp
@@ -57,11 +58,26 @@ add_executable(ParametricCAD
     src/CheckRefs.cpp
     src/CheckEdits.cpp
     src/CheckFaces.cpp
+    src/CheckSolids.cpp
+    src/CheckSheet.cpp
+    src/CheckImport.cpp
+    src/CheckSkin.cpp
+    src/CheckMend.cpp
+    src/CheckTogether.cpp
     src/CheckSpeed.cpp
+    src/CheckFuzz.cpp
     src/CheckAssembly.cpp
+    src/CheckJoints.cpp
     src/CheckTools.cpp
-    src/MeshImport.cpp src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp
+    src/CheckRender.cpp
+    src/CheckSketch.cpp
+    src/CheckParams.cpp
+    src/MeshImport.cpp src/ThreeMfImport.cpp src/MeshRepair.cpp src/MeshReduce.cpp src/Skin.cpp
+    src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp src/AppImport.cpp
     src/SketchEdit.cpp
+    src/SketchLines.cpp
+    src/AppLines.cpp
+    src/AppDrawTools.cpp
     src/SketchSolver.cpp
     src/DxfIO.cpp
     src/SheetMetal.cpp
@@ -72,6 +88,10 @@ add_executable(ParametricCAD
     src/AppSelect.cpp
     src/AppEveryday.cpp
     src/AppRules.cpp
+    src/AppParams.cpp
+    src/AppMeasure.cpp
+    src/Measure.cpp
+    src/AppTimeline.cpp
     src/AppCommands.cpp
     src/AppHome.cpp
     src/AppTabs.cpp
@@ -84,27 +104,35 @@ add_executable(ParametricCAD
     src/Note.cpp
     src/Components.cpp
     src/Document.cpp
+    src/Parameters.cpp
     src/Modeler.cpp
     src/BuildCache.cpp
     src/EdgeLines.cpp
     src/Monkey.cpp
     src/Shell.cpp
+    src/Printing.cpp src/PrintCheck.cpp src/AppPrint.cpp src/CheckPrint.cpp
     src/TimeLimit.cpp
     src/Pick.cpp
     src/PartEdges.cpp
     src/Construct.cpp
     src/FaceRefs.cpp
     src/FaceEdit.cpp
+    src/SolidTools.cpp
+    src/AppSolids.cpp
     src/Motion.cpp
     src/Stress.cpp
     src/Grid.cpp
     src/Studies.cpp
+    src/Drop.cpp
     src/LighterShape.cpp
     src/CheckStudies.cpp
     src/CheckParts.cpp
+    src/CheckLoads.cpp
+    src/Contact.cpp
     src/StressStudy.cpp
     src/StressReport.cpp
     src/AppStress.cpp
+    src/AppMotion.cpp
     src/OrbitCamera.cpp
     src/Geometry.cpp
     src/StlExport.cpp
@@ -122,9 +150,16 @@ add_executable(ParametricCAD
     src/VersionStore.cpp
     src/Updater.cpp
     src/Drawing.cpp
+    src/Bores.cpp
+    src/Fits.cpp
+    src/DrawTemplates.cpp
+    src/AppDrawSheet.cpp
+    src/CheckDrawing.cpp
     src/AppDrawing.cpp
     src/Render.cpp
+    src/RenderTrace.cpp
     src/AppRender.cpp
+    src/AppRenderPanel.cpp
     src/AppSheet.cpp
     ${CMAKE_BINARY_DIR}/gen/font_ui.cpp
     ${CMAKE_BINARY_DIR}/gen/font_ui_bold.cpp

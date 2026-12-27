@@ -107,15 +107,21 @@ enum class Icon {
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
     Component, MakeComponent, Lock, Unlock, Collide,
     Rect3, Circle2, ArcCentre, Collinear, SketchFillet, Intersect,
+    SlotOverall, SlotCentre, SlotArc, MidLine, TanCircle, SketchPoint, Break,
     InsertStep, ExportStep,
     ConOffset, ConAngle, ConTangent, ConMid, ConThree, ConCylinder, ConTwoPoints, ConEdge, ConVertex, ConCentre,
+    Hem, Refold, FlatPattern,
     HoleSimple, HoleBore, HoleSink, TipFlat, TipAngled, MoveAlong, MoveTurn, MovePoints,
     Import,
     BaseView, ProjectedView, TurnView, CentreLine, CentreMark, MarkPattern, EdgeExtend,
     DimOrdinate, DimLinear, DimAligned, DimAngle, DimRadius, DimDiameter, DimBaseline, DimChain, DimArrange,
     SurfaceTexture, FeatureFrame, DatumSign, HoleTable, Revisions, AlignBalloons, SheetSetup, FileCsv,
-    DeleteFace, Draft, Thicken,
+    DeleteFace, Draft, Thicken, Emboss, SplitFace, ReplaceFace, Web, Bounding,
     BreakView, DimGap, MarkAll,
+    CylinderJoint, PinSlot, PlanarJoint, BallJoint, AsBuiltJoint, RigidGroup,
+    Decal, Focus, Gallery, Capture,
+    PrintCheck, MakeRoom, PegCut, FitTest, HoleNut, RoofRound, RoofTear, RoofFlat,
+    HoleNote, Weld,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.

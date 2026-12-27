@@ -13,6 +13,7 @@
 | `Q` | Press pull |
 | `M` | Move/Copy |
 | `J` | Joint |
+| `Shift+J` | As-built joint: the parts stay where they are |
 | `I` | Measure |
 | `A` | Colour |
 | `V` | Hide or show the selected. With nothing selected it shows all hidden bodies. |
@@ -23,7 +24,8 @@
 | `Shift+I` | Mirror |
 | `Ctrl+C`, `Ctrl+V` | Copy the selected bodies, put the copy beside them |
 | `Ctrl+D` | Duplicate the selected step or bodies |
-| `F2` | Rename the selected step, body or component |
+| `Ctrl+G` | Group the selected steps in the timeline |
+| `F2` | Rename the selected step, sketch, body, component or view |
 | `Enter` | Edit the selected step, or OK |
 | `Esc` | Cancel |
 | `Del` or `Backspace` | Delete the picked faces, or the selected step, component or bodies |
@@ -49,7 +51,9 @@
 | `Shift+P` | Polygon |
 | `Shift+T` | Text |
 | `Shift+I` | Mirror |
-| `Tab` | Next number while drawing |
+| `M` | Move or copy |
+| `Tab` | Next number while drawing. Number of sides while drawing a polygon |
+| `Ctrl` or `Alt`, held | Draw freely, without snapping |
 | `Ctrl+C`, `Ctrl+V`, `Ctrl+D` | Copy, paste, duplicate |
 | `Esc` | Select. It does not leave the sketch. |
 | `Enter` | Put the tool away. With no tool: finish the sketch |
@@ -90,7 +94,7 @@
 | Double-click | Select the whole part, or open the sketch |
 | Right click | Menu |
 | `Shift` or `Ctrl` and click | Add to the selection |
-| Drag a part | Move it. `Shift` goes up and down, `Alt` switches off snapping. |
+| Drag a part | Move it. `Shift` goes up and down, `Alt` switches off snapping. In a mechanism everything it hangs on moves, and `Shift` moves only the nearest joint. |
 
 ## Drawing workspace
 
@@ -104,6 +108,7 @@
 | `K` | Break view |
 | `R` | Turn a view |
 | `D` | Dimension |
+| `N` | Hole note |
 | `O` | Ordinate dimension |
 | `L` | Line on the sheet. `Enter` when done. |
 | `T` | Leader: text with an arrow |
@@ -117,5 +122,9 @@
 
 | Key | |
 | --- | --- |
-| `R` | Save a picture |
+| `R` | Render a picture |
+| `A` | The material library |
 | `F` | Fit |
+| `0` `1` `2` `3` | Standard views |
+| `Del` | Remove the picked decal |
+| `Esc` | Let go of what is picked |

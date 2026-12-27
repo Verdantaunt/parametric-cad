@@ -1,6 +1,7 @@
 // Self-checks (--check) for putting parts together: inserted designs with several bodies, placing them, joints between
 // them, and finding what runs into what.
 #include "Check.h"
+#include "Parameters.h"
 #include "Components.h"
 #include "Expr.h"
 #include "Modeler.h"
@@ -131,6 +132,21 @@ int join(Document& doc, const BuildResult& r, int moves, bool top, int stays, in
 int checkAssembly() {
     s_failures = 0;
     std::error_code ec;
+    {   // a hole whose corners are double, next to nothing apart and on each side of where they would be rounded, is still a hole
+        std::vector<std::array<Vector3, 3>> face;
+        const int n = 48;
+        auto rim = [&](int k, float r, float off) { const float t = 2 * PI * k / n; return Vector3{r * std::cos(t) + off, 0, r * std::sin(t)}; };
+        for (int k = 0; k < n; k++) {
+            const float off = 4e-5f;
+            const Vector3 a = rim(k, 4, 0), b = rim(k + 1, 4, 0), a2 = rim(k, 4, off), c = rim(k, 9, 0), d = rim(k + 1, 9, 0);
+            face.push_back({a, b, c});
+            face.push_back({a2, c, a});  // nearly nothing
+            face.push_back({b, d, c});
+        }
+        int holes = 0;
+        for (const FacePoint& p : facePoints(face, {0, 1, 0})) holes += p.kind == 1 && near(p.at, {0, 0, 0});
+        report(holes == 2 && facePoints(face, {0, 1, 0}).size() == 2, "double corners", std::to_string(holes) + " round edges (want 2)");
+    }
     fs::path dir = fs::temp_directory_path(ec) / "pcad-assembly-check";
     fs::create_directories(dir, ec);
     const std::string baseFile = (dir / "base.pcad").u8string(), pinFile = (dir / "pin.pcad").u8string(), halfFile = (dir / "half.pcad").u8string();
@@ -263,6 +279,17 @@ int checkAssembly() {
         const Feature* f = outer.find(a);
         bool ok = o.bodyIds.size() == 8 && f->parts.size() == 4 && f->parts[0].path == std::vector<std::string>{"base:1"} && outer.component(b)->bodies.front() == 5 && outer.component(b)->bodies.size() == 4;
         report(ok, "assembly-nested", ok ? "components inside a component keep their place" : std::to_string(o.bodyIds.size()) + " bodies");
+    }
+    {
+        // a bar lies on a plate and runs into the wall on it: only what is in the wall is shown, not the side that touches
+        Document d;
+        addBlock(d, 1, {0, 0, 40, 40}, 0, 10);
+        addBlock(d, 1, {30, 0, 10, 40}, 0, 30);
+        addBlock(d, 2, {2, 10, 32, 20}, 9.99995f, 6);
+        const std::vector<Overlap> o = findOverlaps(build(d));
+        float from = 1e9f, to = -1e9f;
+        if (o.size() == 1) for (const Triangle3& t : o[0].tris) for (Vector3 v : {t.a, t.b, t.c}) { from = std::min(from, v.x); to = std::max(to, v.x); }
+        report(o.size() == 1 && std::fabs(from - 30) < 0.02f && std::fabs(to - 34) < 0.02f, "assembly-overlap", std::to_string(o.size()) + " overlap from " + std::to_string(from) + " to " + std::to_string(to) + " (want 1, 30 to 34)");
     }
     {
         // the pin (d 8) stands on the plate over the hole (d 10): straight down it goes in, a bit aside it doesn't

@@ -22,6 +22,8 @@
 
 **My lines jump to places I don't want.** Hold `Ctrl` while you draw.
 
+**A line I typed the length of came out a bit tilted.** The mouse wasn't quite straight above or beside. Wait for the small yellow mark before you type.
+
 **I drew a circle in the part, and it didn't become a hole.** What you add inside something that is already extruded leaves it solid. Press `E`, click the circle and pull it through the part.
 
 **A dimension is refused.** Something else in the sketch holds that size already. Remove a constraint or a dimension that is in the way. See [Dimensions and constraints](Dimensions-and-constraints.md).
@@ -33,6 +35,8 @@
 ## Solids
 
 **The cut does nothing.** It goes the wrong way. Press *Flip direction*, or put a minus in front of the distance. Also check which body it cuts.
+
+**A hole stayed behind when I changed the size.** Double-click the hole step and look at what it is measured from. If it isn't tied to an edge, delete it and place it again on the new size.
 
 **A fillet fails or turns yellow.** Try a smaller radius, or take fewer edges at a time. The warning says how much room there is.
 

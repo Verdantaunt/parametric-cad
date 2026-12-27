@@ -76,8 +76,8 @@ void OrbitCamera::recalculatePosition() {
         m_camera.position   = Vector3Add(m_target, Vector3Scale(offset, (m_distance * 4 + 2000.0f) / m_distance));
     } else {
         m_camera.projection = CAMERA_PERSPECTIVE;
-        m_camera.fovy       = 45.0f;
-        m_camera.position   = Vector3Add(m_target, offset);
+        m_camera.fovy       = m_lens;
+        m_camera.position   = Vector3Add(m_target, Vector3Scale(offset, tanf(22.5f * DEG2RAD) / tanf(m_lens / 2 * DEG2RAD)));
     }
 }
 

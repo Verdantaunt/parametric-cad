@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "Parameters.h"
 #include "Construct.h"
 #include "Render.h"
 #include "Stress.h"
@@ -9,6 +10,7 @@
 #include "TextOutline.h"
 #include "Demos.h"
 #include "Expr.h"
+#include <tuple>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -425,23 +427,27 @@ std::string filletCorner(Shape& s, int vertex, float radius, bool chamfer) {
         kept.push_back(k);
     }
     s.cons = kept;
-    std::map<std::string, std::string> exprs;
-    for (const auto& [key, val] : s.exprs) {
-        int idx = -1;
-        char axis = 0;
-        if (std::sscanf(key.c_str(), "len%d", &idx) == 1) {
-            int ns = shift(idx);
-            bool stillLocked = false;
-            for (const SketchConstraint& k : s.cons) stillLocked |= k.type == ConstraintType::Length && k.seg == ns;
-            if (stillLocked) exprs["len" + std::to_string(ns)] = val;
-        } else if (std::sscanf(key.c_str(), "p%d%c", &idx, &axis) == 2) {
-            if (idx == vertex) continue;  // the corner point is gone
-            exprs["p" + std::to_string(idx > vertex ? idx + 1 : idx) + axis] = val;
-        } else {
-            exprs[key] = val;
+    auto renumber = [&](const std::map<std::string, std::string>& old) {
+        std::map<std::string, std::string> exprs;
+        for (const auto& [key, val] : old) {
+            int idx = -1;
+            char axis = 0;
+            if (std::sscanf(key.c_str(), "len%d", &idx) == 1) {
+                int ns = shift(idx);
+                bool stillLocked = false;
+                for (const SketchConstraint& k : s.cons) stillLocked |= k.type == ConstraintType::Length && k.seg == ns;
+                if (stillLocked) exprs["len" + std::to_string(ns)] = val;
+            } else if (std::sscanf(key.c_str(), "p%d%c", &idx, &axis) == 2) {
+                if (idx == vertex) continue;  // the corner point is gone
+                exprs["p" + std::to_string(idx > vertex ? idx + 1 : idx) + axis] = val;
+            } else {
+                exprs[key] = val;
+            }
         }
-    }
-    s.exprs = exprs;
+        return exprs;
+    };
+    s.exprs = renumber(s.exprs);
+    s.numberNames = renumber(s.numberNames);
     return "";
 }
 
@@ -457,6 +463,7 @@ Shape mirrorShape(const Shape& s, Vector2 o, Vector2 d, std::string& error) {
     m.link.clear();  // a copy is not where the part's edge is
     m.borrowed = m.section = false;
     m.exprs.clear();  // formulas described the original's position
+    m.numberNames.clear();
     switch (s.type) {
     case ShapeType::Text:   error = "Text can't be mirrored (it would read backwards)"; return s;
     case ShapeType::Offset: error = "Mirror the original shape, then offset the copy"; return s;
@@ -507,6 +514,7 @@ Shape scaleShape(const Shape& s, Vector2 c, float k, std::string& error) {
     m.link.clear();  // a copy is not where the part's edge is
     m.borrowed = m.section = false;
     m.exprs.clear();
+    m.numberNames.clear();
     m.pos = S(s.pos);
     m.pos2 = S(s.pos2);
     m.w = s.w * k;
@@ -530,6 +538,7 @@ Shape rotateShape(const Shape& s, Vector2 c, float degrees, std::string& error) 
     m.link.clear();  // a copy is not where the part's edge is
     m.borrowed = m.section = false;
     m.exprs.clear();
+    m.numberNames.clear();
     float quarter = std::fmod(std::fabs(degrees), 90.0f);
     bool square = quarter < 1e-3f || quarter > 90 - 1e-3f;  // a quarter turn keeps lines flat or upright
     switch (s.type) {
@@ -791,15 +800,80 @@ Component* Document::component(int id) {
     return nullptr;
 }
 
-std::vector<int> Document::together(int body) const {
-    const Component* c = componentOf(body);
-    return c ? c->bodies : std::vector<int>{body};
+int Document::heldFrom(int after) const {
+    if (after <= 0) return 0;
+    const int i = indexOf(after);
+    return i < 0 ? (int)features.size() : i + 1;  // (that step is gone: from the end)
 }
 
-bool Document::sameUnit(int a, int b) const {
+std::vector<int> Document::inside(const Component& c) const {
+    std::vector<int> out = c.bodies, open = {c.id};
+    std::set<int> seen = {c.id};
+    while (!open.empty()) {
+        const int id = open.back();
+        open.pop_back();
+        for (const Component& k : components)
+            if (k.parent == id && seen.insert(k.id).second) {
+                out.insert(out.end(), k.bodies.begin(), k.bodies.end());
+                open.push_back(k.id);
+            }
+    }
+    return out;
+}
+
+const Component* Document::outermost(int body) const {
+    const Component* c = componentOf(body);
+    for (int depth = 0; c && depth < 32; depth++) {
+        const Component* up = c->parent >= 0 ? component(c->parent) : nullptr;
+        if (!up) break;
+        c = up;
+    }
+    return c;
+}
+
+std::vector<int> Document::mates(int body, int at) const {
+    const Component* best = nullptr;
+    const Component* c = componentOf(body);
+    for (int depth = 0; c && depth < 32; depth++) {  // the outermost one that holds at that step already
+        if (!c->after || heldFrom(c->after) <= at) best = c;
+        c = c->parent >= 0 ? component(c->parent) : nullptr;
+    }
+    return best ? inside(*best) : std::vector<int>{body};
+}
+
+std::vector<int> Document::together(int body, int at) const {
+    std::vector<int> out = mates(body, at);
+    if (rigidGroups.empty()) return out;
+    auto has = [&](int b) { return std::find(out.begin(), out.end(), b) != out.end(); };
+    for (bool more = true; more;) {
+        more = false;
+        for (const RigidGroup& g : rigidGroups) {
+            if (g.off || std::none_of(g.bodies.begin(), g.bodies.end(), has) || heldFrom(g.after) > at) continue;
+            for (int b : g.bodies)
+                if (!has(b))
+                    for (int m : mates(b, at)) if (!has(m)) { out.push_back(m); more = true; }
+        }
+    }
+    return out;
+}
+
+bool Document::sameComponent(int a, int b) const {
     if (a == b) return true;
-    const Component* c = componentOf(a);
-    return c && c == componentOf(b);
+    const Component* c = outermost(a);
+    return c && c == outermost(b);
+}
+
+bool Document::sameUnit(int a, int b, int at) const {
+    if (a == b) return true;
+    if (rigidGroups.empty() && !componentOf(a)) return false;
+    const std::vector<int> all = together(a, at);
+    return std::find(all.begin(), all.end(), b) != all.end();
+}
+
+RigidGroup* Document::group(int id) {
+    for (RigidGroup& g : rigidGroups)
+        if (g.id == id) return &g;
+    return nullptr;
 }
 
 int Document::maxBody(int exceptId) const {
@@ -807,6 +881,7 @@ int Document::maxBody(int exceptId) const {
     for (const Feature& f : features) {
         if (f.id == exceptId || f.type == FeatureType::Sketch || f.type == FeatureType::Construct) continue;
         m = std::max({m, f.body, f.type == FeatureType::Move ? f.copyBody : 0});
+        if (f.type == FeatureType::Split) m = std::max({m, f.combineOp == 0 ? f.sourceId : 0, f.pegKind == 1 ? f.pegBody : 0});
         for (int b : f.copyBodies) m = std::max(m, b);
         for (const LinkPart& p : f.parts) m = std::max(m, p.body);
     }
@@ -820,7 +895,7 @@ void syncComponents(Document& doc) {
         if (f.type != FeatureType::Import || f.cut || f.linkPath.empty()) continue;
         Component* c = doc.component(f.id);
         if (!c) {
-            list.push_back({f.id, f.name, {}, false, true});
+            list.push_back({f.id, f.name, {}, false, true, 0, {}, -1});
             c = &list.back();
         }
         c->inserted = true;
@@ -835,7 +910,15 @@ void syncComponents(Document& doc) {
             if (c.inserted != (own == 1)) continue;
             c.bodies.erase(std::remove_if(c.bodies.begin(), c.bodies.end(), [&](int b) { return !taken.insert(b).second; }), c.bodies.end());
         }
-    list.erase(std::remove_if(list.begin(), list.end(), [](const Component& c) { return c.bodies.empty(); }), list.end());
+    for (Component& c : list) {  // one that holds itself, or lies in something that is gone, stands on its own
+        int up = c.parent;
+        for (int depth = 0; up >= 0 && depth < 32 && up != c.id; depth++) { const Component* k = doc.component(up); up = k ? k->parent : -1; }
+        if (up >= 0 || !doc.component(c.parent)) c.parent = -1;
+    }
+    std::set<int> hollow;
+    for (const Component& c : list) if (doc.inside(c).empty()) hollow.insert(c.id);
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Component& c) { return hollow.count(c.id) > 0; }), list.end());
+    doc.rigidGroups.erase(std::remove_if(doc.rigidGroups.begin(), doc.rigidGroups.end(), [](const RigidGroup& g) { return g.bodies.size() < 2; }), doc.rigidGroups.end());
 }
 
 int Document::indexOf(int id) const {
@@ -857,7 +940,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : t == FeatureType::Emboss ? "Emboss" : t == FeatureType::SplitFace ? "SplitFace" : t == FeatureType::ReplaceFace ? "ReplaceFace" : t == FeatureType::Web ? "Web" : t == FeatureType::Bounding ? "Bounding" : t == FeatureType::Unfold ? "Unfold" : t == FeatureType::Refold ? "Refold" : t == FeatureType::FitGap ? "Room" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -982,6 +1065,8 @@ static const float kBoreH[kScrewCount]     = {2.3f, 2.8f, 3.3f, 4.3f, 5.3f, 6.3f
 static const float kSinkD[kScrewCount]     = {4.7f, 5.8f, 7.0f, 9.3f, 11.5f, 13.7f, 18.2f, 22.8f, 27.3f, 34.1f, 40.9f};   // flat head, 90 degrees
 static const float kInsertD[kScrewCount]   = {3.2f, 3.6f, 4.0f, 5.6f, 6.4f, 8.0f, 9.7f};    // heat-set inserts, up to M8
 static const float kInsertH[kScrewCount]   = {4.5f, 5.1f, 6.2f, 8.6f, 10.0f, 13.2f, 13.2f};
+static const float kNutW[kScrewCount]      = {4.2f, 5.2f, 5.7f, 7.2f, 8.2f, 10.2f, 13.3f, 17.3f, 19.3f, 24.4f, 30.4f};      // across the flats of a nut + room
+static const float kNutH[kScrewCount]      = {1.9f, 2.3f, 2.7f, 3.5f, 5.0f, 5.5f, 7.1f, 8.7f, 11.1f, 15.1f, 18.3f};       // how high it is + room
 static const float kTap[kScrewCount]       = {1.7f, 2.1f, 2.5f, 3.3f, 4.2f, 5.0f, 6.8f, 8.5f, 10.2f, 14.0f, 17.5f};       // screw cuts its own thread
 
 bool   screwHasInsert(int screw) { return screw >= 0 && screw < kScrewCount && kInsertD[screw] > 0; }
@@ -990,10 +1075,10 @@ double threadDepth(double pitch) { return 0.5413 * pitch; }  // 5/8 of the sharp
 void applyHoleHead(Feature& f, int type) {
     f.holeType = type;
     if (type == 0 || f.holeScrew < 0 || f.holeScrew >= kScrewCount) return;
-    f.holeD2 = type == 1 ? kBoreD[f.holeScrew] : kSinkD[f.holeScrew];
+    f.holeD2 = type == 1 ? kBoreD[f.holeScrew] : type == 3 ? kNutW[f.holeScrew] : kSinkD[f.holeScrew];
     f.exprs.erase("holeD2");
-    if (type != 1) return;
-    f.holeDepth2 = kBoreH[f.holeScrew];
+    if (type == 2) return;
+    f.holeDepth2 = type == 3 ? kNutH[f.holeScrew] : kBoreH[f.holeScrew];
     f.exprs.erase("holeDepth2");
 }
 
@@ -1169,6 +1254,32 @@ bool isOpenCurve(const Feature& sketch, int shapeId) {
     return false;
 }
 
+std::vector<int> linesJoined(const Feature& sketch, int shapeId) {
+    std::vector<int> all;
+    if (!isOpenCurve(sketch, shapeId)) return all;
+    std::vector<std::pair<int, Polygon2>> lines;
+    for (const Shape& s : sketch.shapes)
+        if (isOpenCurve(sketch, s.id)) lines.push_back({s.id, shapeOutline(s)});
+    auto on = [](Vector2 p, const Polygon2& line) {
+        for (size_t i = 0; i + 1 < line.size(); i++) {
+            const Vector2 d = Vector2Subtract(line[i + 1], line[i]);
+            const float t = Clamp(Vector2DotProduct(Vector2Subtract(p, line[i]), d) / std::max(Vector2LengthSqr(d), 1e-12f), 0, 1);
+            if (Vector2Distance(p, Vector2Add(line[i], Vector2Scale(d, t))) < 2e-3f) return true;
+        }
+        return false;
+    };
+    auto touch = [&](const Polygon2& a, const Polygon2& b) {
+        return a.size() > 1 && b.size() > 1 && (on(a.front(), b) || on(a.back(), b) || on(b.front(), a) || on(b.back(), a));
+    };
+    all.push_back(shapeId);
+    for (size_t k = 0; k < all.size(); k++) {
+        const auto at = std::find_if(lines.begin(), lines.end(), [&](const auto& l) { return l.first == all[k]; });
+        for (const auto& [id, line] : lines)
+            if (std::find(all.begin(), all.end(), id) == all.end() && touch(at->second, line)) all.push_back(id);
+    }
+    return all;
+}
+
 bool thinRegion(const Feature& sketch, int shapeId, float thickness, Polygon2& outer, std::vector<Polygon2>& holes) {
     if (!isOpenCurve(sketch, shapeId) || thickness <= 1e-4f) return false;
     const Shape* s = nullptr;
@@ -1219,10 +1330,10 @@ bool featureRegion(const Feature& sketch, const Feature& f, Polygon2& outer, std
 // Parameters and formulas
 // ---------------------------------------------------------------------------
 void visitNumbers(Feature& f, const NumberVisitor& fn) {
-    fn("distance", f.distance); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
+    fn("distance", f.distance); fn("distance2", f.distance2); fn("startOffset", f.startOffset); fn("thin", f.thin); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
-    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize);
+    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeSkin", f.holeSkin); fn("pegD", f.pegD); fn("pegDeep", f.pegDeep); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize); fn("edgeSize2", f.edgeSize2);
     for (int k = 1; k < holeCount(f); k++)
         for (int e = 0; e < 2; e++) fn(holeOffKey(f, k, e), holeOff(f, k, e));
     fn("offX", f.offX); fn("offY", f.offY);
@@ -1230,7 +1341,12 @@ void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("turnX", f.turn.x); fn("turnY", f.turn.y); fn("turnZ", f.turn.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
     fn("sheetThickness", f.sheetThickness); fn("bendRadius", f.bendRadius); fn("kFactor", f.kFactor);
-    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio); fn("scale", f.scale);
+    fn("sheetWidth", f.sheetWidth); fn("widthOff1", f.widthOff1); fn("widthOff2", f.widthOff2); fn("ownRadius", f.ownRadius); fn("hemGap", f.hemGap);
+    fn("cornerGap", f.cornerGap); fn("reliefWidth", f.reliefWidth); fn("reliefDepth", f.reliefDepth); fn("cornerSize", f.cornerSize);
+    fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio);
+    fn("tiltX", f.tiltX); fn("tiltY", f.tiltY); fn("axesTurn", f.axesTurn); fn("screwPitch", f.screwPitch);
+    fn("wayMin0", f.wayMin[0]); fn("wayMax0", f.wayMax[0]); fn("wayMin1", f.wayMin[1]); fn("wayMax1", f.wayMax[1]);
+    fn("scale", f.scale); fn("meshReduce", f.meshReduce);
 }
 
 void visitNumbers(Shape& s, const NumberVisitor& fn) {
@@ -1243,15 +1359,6 @@ void visitNumbers(Shape& s, const NumberVisitor& fn) {
         fn("p" + std::to_string(i) + "x", s.pts[i].x);
         fn("p" + std::to_string(i) + "y", s.pts[i].y);
     }
-}
-
-bool evalWithParams(const Document& doc, const std::string& text, double& out, std::string& error) {
-    NameLookup lookup = [&](const std::string& name, double& v) {
-        for (const Param& p : doc.params)
-            if (p.name == name && p.error.empty()) { v = p.value; return true; }
-        return false;
-    };
-    return evalExpr(text, lookup, out, error);
 }
 
 void sizeSphere(Shape& s, float diameter) {
@@ -1326,6 +1433,7 @@ int ownSketch(const Document& doc, const Feature& f) {
         if (o.id == f.id) continue;
         if (o.sketchId == sk->id || o.sketchId2 == sk->id) return -1;
         for (auto [s, shape] : o.loftMore) if (s == sk->id) return -1;
+        for (auto [s, shape] : o.loftRails) if (s == sk->id) return -1;
         for (const ConRef& r : o.conRefs) if (!r.onPart() && r.kind != ConRef::None && r.id == sk->id) return -1;
     }
     return sk->id;
@@ -1344,6 +1452,8 @@ int ownPlane(const Document& doc, int sketchId) {
 void deleteStep(Document& doc, int id) {
     const int idx = doc.indexOf(id);
     if (idx < 0) return;
+    const Document before = doc;
+    struct Formulas { const Document& was; Document& now; ~Formulas() { dropGoneNumbers(was, now); } } formulas{before, doc};  // (at every return)
     const bool isSketch = doc.features[idx].type == FeatureType::Sketch;
     const int own = ownSketch(doc, doc.features[idx]), from = isSketch ? -1 : doc.features[idx].sketchId;
     const int plane = ownPlane(doc, isSketch ? id : own);
@@ -1357,8 +1467,8 @@ void deleteStep(Document& doc, int id) {
     for (size_t i = 0; i < doc.features.size();)
         if (doc.features[i].sketchId == id || doc.features[i].sketchId2 == id) doc.features.erase(doc.features.begin() + i);
         else {
-            auto& lm = doc.features[i].loftMore;  // a loft just loses that one shape
-            lm.erase(std::remove_if(lm.begin(), lm.end(), [id](const std::pair<int, int>& p) { return p.first == id; }), lm.end());
+            for (auto* list : {&doc.features[i].loftMore, &doc.features[i].loftRails})  // a loft just loses that one shape or rail
+                list->erase(std::remove_if(list->begin(), list->end(), [id](const std::pair<int, int>& p) { return p.first == id; }), list->end());
             i++;
         }
 }
@@ -1372,10 +1482,15 @@ bool builtFrom(const Feature& late, const Feature& early) {
         return false;
     };
     if (late.sketchId == id || late.sketchId2 == id || late.attachFeature == id || late.conId == id || late.conId2 == id) return true;
-    if (std::any_of(late.loftMore.begin(), late.loftMore.end(), [&](const std::pair<int, int>& p) { return p.first == id; })) return true;
+    for (const auto* list : {&late.loftMore, &late.loftRails})
+        if (std::any_of(list->begin(), list->end(), [&](const std::pair<int, int>& p) { return p.first == id; })) return true;
     if (std::any_of(late.conRefs.begin(), late.conRefs.end(), [&](const ConRef& r) { return (r.id == id && r.kind != ConRef::Origin && r.kind != ConRef::None); })) return true;
     // (for these, sourceId is a step; for others it is a body)
-    if ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror || late.type == FeatureType::Flange || late.type == FeatureType::Bend) && late.sourceId == id) return true;
+    if ((late.type == FeatureType::Pattern || late.type == FeatureType::Mirror || isSheetFeature(late.type)) && late.sourceId == id) return true;
+    if (late.type == FeatureType::Flange) {
+        if (late.edgeOwner == id) return true;
+        for (const Feature::SheetEdge& e : late.moreEdges) if (e.owner == id) return true;
+    }
     if (named(late.edges)) return true;
     for (const auto& [shape, pick] : late.holeRound) if (named({pick})) return true;
     for (const Shape& s : late.shapes) if (named(s.link)) return true;
@@ -1407,57 +1522,69 @@ std::string moveStep(Document& doc, int id, int to) {
     return "";
 }
 
-std::string applyParameters(Document& doc) {
-    std::string first;
-    // Params can use params listed above them.
-    for (size_t i = 0; i < doc.params.size(); i++) {
-        Param& p = doc.params[i];
-        p.error.clear();
-        NameLookup lookup = [&](const std::string& name, double& v) {
-            for (size_t j = 0; j < i; j++)
-                if (doc.params[j].name == name && doc.params[j].error.empty()) { v = doc.params[j].value; return true; }
-            return false;
-        };
-        double v;
-        std::string err;
-        if (!isValidName(p.name)) p.error = "Name must start with a letter (letters, digits, _)";
-        else if (!evalExpr(p.expr, lookup, v, err)) p.error = err;
-        else p.value = v;
-        if (!p.error.empty() && first.empty()) first = p.name + ": " + p.error;
+std::string moveSteps(Document& doc, const std::vector<int>& ids, int gap) {
+    const int n = (int)doc.features.size();
+    std::set<int> moving(ids.begin(), ids.end());
+    for (int id : ids)  // (a sketch that only this step uses goes along)
+        if (const Feature* f = doc.find(id)) if (const int own = ownSketch(doc, *f); own >= 0) moving.insert(own);
+    gap = std::clamp(gap, 0, n);
+    std::vector<Feature> list, take;
+    int at = 0;
+    for (int i = 0; i < n; i++) {
+        if (moving.count(doc.features[i].id)) { take.push_back(doc.features[i]); continue; }
+        if (i < gap) at++;
+        list.push_back(doc.features[i]);
     }
-    auto apply = [&](std::map<std::string, std::string>& exprs, const std::string& key, float& v) {
-        auto it = exprs.find(key);
-        if (it == exprs.end()) return;
-        double r;
-        std::string err;
-        if (evalWithParams(doc, it->second, r, err)) v = (float)r;
-        else if (first.empty()) first = it->second + ": " + err;
-    };
-    for (Feature& f : doc.features) {
-        if (!f.exprs.empty()) {
-            float oldOffset = f.planeOffset, oldTilt = f.planeTilt;
-            visitNumbers(f, [&](const std::string& k, float& v) { apply(f.exprs, k, v); });
-            if (f.type == FeatureType::Sketch && f.planeOffset != oldOffset)
-                f.plane.origin = Vector3Add(f.plane.origin, Vector3Scale(f.plane.n, f.planeOffset - oldOffset));
-            if (f.type == FeatureType::Sketch && f.planeTilt != oldTilt) tiltPlane(f.plane, f.planeTilt - oldTilt);
-        }
-        for (Shape& s : f.shapes) {
-            if (!s.exprs.empty()) {
-                const float w = s.w, h = s.h, d = s.diameter;
-                visitNumbers(s, [&](const std::string& k, float& v) { apply(s.exprs, k, v); });
-                sizeChanged(s, w, h, d);
-            }
-            if (!s.cons.empty() && !solveConstraints(s) && first.empty())
-                first = f.name + ": its constraints can't all be met";
-        }
-        if (f.type == FeatureType::Sketch && !f.dims.empty()) applySketchDims(f);
-        if (f.type == FeatureType::Sketch && !f.rules.empty()) {
-            for (SketchRule& r : f.rules) apply(r.exprs, "value", r.value);
-            if (!solveSketchRules(f) && first.empty()) first = f.name + ": its constraints can't all be met";
-            measureDriven(f);
+    if (take.empty()) return "";
+    const int before = at > 0 ? list[at - 1].id : -1, after = at < (int)list.size() ? list[at].id : -1;
+    list.insert(list.begin() + at, take.begin(), take.end());
+    for (size_t late = 0; late < list.size(); late++)  // everything still comes after what it is made from
+        for (size_t k = late + 1; k < list.size(); k++)
+            if (builtFrom(list[late], list[k]) && doc.indexOf(list[k].id) < doc.indexOf(list[late].id))
+                return list[late].name + " is made from " + list[k].name + ", so it has to come after it";
+    for (StepGroup& g : doc.groups) {
+        const bool whole = std::all_of(g.steps.begin(), g.steps.end(), [&](int s) { return moving.count(s) > 0; });
+        if (whole || g.has(before) || g.has(after)) continue;  // still beside one of its own
+        g.steps.erase(std::remove_if(g.steps.begin(), g.steps.end(), [&](int s) { return moving.count(s) > 0; }), g.steps.end());
+    }
+    doc.features = std::move(list);
+    tidyGroups(doc);
+    return "";
+}
+
+int groupOf(const Document& doc, int step) {
+    for (size_t g = 0; g < doc.groups.size(); g++) if (doc.groups[g].has(step)) return (int)g;
+    return -1;
+}
+
+void tidyGroups(Document& doc) {
+    if (doc.groups.empty()) return;
+    std::set<int> taken;
+    for (StepGroup& g : doc.groups) {
+        int first = -1, last = -1;
+        for (size_t i = 0; i < doc.features.size(); i++)
+            if (g.has(doc.features[i].id) && !taken.count(doc.features[i].id)) { if (first < 0) first = (int)i; last = (int)i; }
+        g.steps.clear();
+        for (int i = first; i >= 0 && i <= last && !taken.count(doc.features[i].id); i++) {
+            g.steps.push_back(doc.features[i].id);
+            taken.insert(doc.features[i].id);
         }
     }
-    return first;
+    doc.groups.erase(std::remove_if(doc.groups.begin(), doc.groups.end(), [](const StepGroup& g) { return g.steps.empty(); }), doc.groups.end());
+}
+
+int makeGroup(Document& doc, const std::vector<int>& ids) {
+    StepGroup made;
+    made.steps = ids;
+    for (StepGroup& g : doc.groups)  // groups that are all in it are taken up in it, the others keep the rest
+        g.steps.erase(std::remove_if(g.steps.begin(), g.steps.end(), [&](int s) { return made.has(s); }), g.steps.end());
+    int number = 1;
+    while (std::any_of(doc.groups.begin(), doc.groups.end(), [&](const StepGroup& g) { return g.name == "Group" + std::to_string(number); })) number++;
+    made.name = "Group" + std::to_string(number);
+    made.id   = doc.nextId++;
+    doc.groups.insert(doc.groups.begin(), made);  // (first: it may take what lies between its steps)
+    tidyGroups(doc);
+    return doc.groups.empty() ? -1 : 0;
 }
 
 std::map<std::string, std::string>* exprSlot(Document& doc, const float* p, std::string& key) {
@@ -1480,13 +1607,13 @@ bool shownFlipped(const Feature& f, const std::string& key) {
     const bool placed = f.type == FeatureType::Move || f.type == FeatureType::Import;
     if (key == "moveZ" || key == "turnZ") return placed;
     if (key == "angle") return placed && f.moveAxis == 2;
-    return key == "distance" && f.type == FeatureType::Split && f.moveAxis == 2 && f.conId < 0;  // (from a plane: along its normal)
+    return key == "distance" && (f.type == FeatureType::Split || f.type == FeatureType::SplitFace) && f.moveAxis == 2 && f.conId < 0 && f.splitBy == 0;  // (from a plane: along its normal)
 }
 
 bool shownFlipped(const Document& doc, const float* p) {
     if (!p) return false;
     for (const Feature& f : doc.features) {
-        if (f.type != FeatureType::Move && f.type != FeatureType::Import && f.type != FeatureType::Split) continue;
+        if (f.type != FeatureType::Move && f.type != FeatureType::Import && f.type != FeatureType::Split && f.type != FeatureType::SplitFace) continue;
         if (p == &f.move.z) return shownFlipped(f, "moveZ");
         if (p == &f.turn.z) return shownFlipped(f, "turnZ");
         if (p == &f.angle) return shownFlipped(f, "angle");
@@ -1517,7 +1644,7 @@ void flipNumber(Feature& f, const std::string& key, float& value) {
 }
 
 void setUserAxis(Feature& f, int axis) {
-    const bool split = f.type == FeatureType::Split;
+    const bool split = f.type == FeatureType::Split || f.type == FeatureType::SplitFace;
     const char* key = split ? "distance" : "angle";
     const bool was = shownFlipped(f, key);
     f.moveAxis = swapUpAxis(axis);
@@ -1531,8 +1658,9 @@ void setUserAxis(Feature& f, int axis) {
 // ---------------------------------------------------------------------------
 static json vec3(Vector3 v) { return {v.x, v.y, v.z}; }
 static json vec2(Vector2 v) { return {v.x, v.y}; }
-static Vector3 toVec3(const json& j) { return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>()}; }
-static Vector2 toVec2(const json& j) { return {j[0].get<float>(), j[1].get<float>()}; }
+static Vector3 toVec3(const json& j) { return {j.at(0).get<float>(), j.at(1).get<float>(), j.at(2).get<float>()}; }  // (at: a list that is too short is an error, with [] it reads what lies behind it)
+static Vector2 toVec2(const json& j) { return {j.at(0).get<float>(), j.at(1).get<float>()}; }
+static Color toColor(const json& j) { return {j.at(0).get<unsigned char>(), j.at(1).get<unsigned char>(), j.at(2).get<unsigned char>(), 255}; }
 
 // Picked edges and faces: [a, b, n1, n2, concave, {names, rel}]. Programs from before names read the first five.
 static json edgesToJson(const std::vector<EdgeRef>& edges) {
@@ -1554,7 +1682,7 @@ static json edgesToJson(const std::vector<EdgeRef>& edges) {
 static std::vector<EdgeRef> edgesFromJson(const json& es) {
     std::vector<EdgeRef> out;
     for (const json& je : es) {
-        EdgeRef e{toVec3(je[0]), toVec3(je[1]), toVec3(je[2]), toVec3(je[3]), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()};
+        EdgeRef e{toVec3(je.at(0)), toVec3(je.at(1)), toVec3(je.at(2)), toVec3(je.at(3)), je.size() > 4 && je[4].is_boolean() && je[4].get<bool>()};
         if (je.size() > 5 && je[5].is_object() && je[5].contains("names") && je[5].contains("rel")) {
             for (const json& n : je[5].at("names"))
                 e.names.push_back({{n.at(0).get<int>(), n.at(1).get<int>(), n.at(2).get<std::string>()}, {n.at(3).get<int>(), n.at(4).get<int>(), n.at(5).get<std::string>()}});
@@ -1584,6 +1712,9 @@ int Document::addSheet() {
     n.paper = o.paper; n.portrait = o.portrait; n.zones = o.zones; n.projection = o.projection; n.generalTol = o.generalTol;
     n.title = o.title; n.partNo = o.partNo; n.material = o.material; n.drawnBy = o.drawnBy; n.date = o.date;
     n.hidden = o.hidden; n.centreLines = o.centreLines; n.units = o.units; n.decimals = o.decimals;
+    n.holeNotes = o.holeNotes; n.axes = o.axes; n.threads = o.threads;
+    n.titleStyle = o.titleStyle; n.company = o.company; n.checkedBy = o.checkedBy; n.approvedBy = o.approvedBy; n.surface = o.surface; n.weight = o.weight;
+    n.fields = o.fields; n.logo = o.logo;
     n.made = true;
     n.iso = n.autoDims = false;  // blank: the views are put on it by hand
     n.off[0] = n.off[1] = n.off[2] = true;
@@ -1612,6 +1743,8 @@ static json sheetToJson(const DrawingSheet& dw) {
                   {"prefix", d.prefix}, {"suffix", d.suffix}};
         if (d.c.x != 0 || d.c.y != 0) j["c"] = vec2(d.c);
         if (d.tol) { j["tol"] = d.tol; j["tolUp"] = d.tolUp; j["tolLo"] = d.tolLo; }
+        if (!d.fit.empty()) j["fit"] = d.fit;
+        if (d.hole >= 0) j["hole"] = d.hole;
         if (!d.note.empty()) j["note"] = d.note;
         if (!d.key.empty()) j["key"] = d.key;
         if (d.moved) j["moved"] = true;
@@ -1626,6 +1759,7 @@ static json sheetToJson(const DrawingSheet& dw) {
         json j = {{"kind", v.kind}, {"parent", v.parent}, {"a", vec2(v.a)}, {"b", vec2(v.b)}, {"flip", v.flip},
                   {"scale", v.scale}, {"pos", vec2(v.pos)}, {"letter", v.letter}};
         if (v.kind == 2) j["orient"] = v.orient;
+        if (v.kind == 2 && v.sheet > 0) j["sheet"] = v.sheet;
         if (v.turn != 0) j["turn"] = v.turn;
         if (v.style >= 0) j["style"] = v.style;
         jd["views"].push_back(j);
@@ -1650,6 +1784,9 @@ static json sheetToJson(const DrawingSheet& dw) {
     if (dw.partsList) { jd["partsList"] = true; jd["partsMove"] = vec2(dw.partsMove); }
     if (dw.autoBalloons) jd["autoBalloons"] = true;
     if (dw.exploded) jd["exploded"] = true;
+    jd["holeNotes"] = dw.holeNotes;
+    jd["axes"] = dw.axes;
+    jd["threads"] = dw.threads;
     if (dw.generalTol) jd["generalTol"] = dw.generalTol;
     for (const auto& [b, m] : dw.partMaterials) jd["partMaterials"][std::to_string(b)] = m;
     if (dw.made) jd["made"] = true;
@@ -1660,18 +1797,44 @@ static json sheetToJson(const DrawingSheet& dw) {
     if (dw.style[0] >= 0 || dw.style[1] >= 0 || dw.style[2] >= 0 || dw.style[3] >= 0) jd["style"] = {dw.style[0], dw.style[1], dw.style[2], dw.style[3]};
     for (const DrawingMark& m : dw.marks)
         jd["marks"].push_back({{"kind", m.kind}, {"view", m.view}, {"a", vec2(m.a)}, {"b", vec2(m.b)}, {"c", vec2(m.c)}});
-    for (const DrawingSymbol& y : dw.symbols)
+    for (const DrawingSymbol& y : dw.symbols) {
         jd["symbols"].push_back({{"kind", y.kind}, {"view", y.view}, {"at", vec2(y.at)}, {"pos", vec2(y.pos)}, {"type", y.type}, {"text", y.text},
                                  {"dia", y.dia}, {"material", y.material}, {"datums", y.datums}});
+        json& j = jd["symbols"].back();
+        if (y.around) j["around"] = true;
+        if (y.side) j["side"] = y.side;
+        if (y.site) j["site"] = true;
+        if (y.two) { j["two"] = true; j["type2"] = y.type2; j["dia2"] = y.dia2; j["datums2"] = y.datums2; }
+        if (!y.text2.empty()) j["text2"] = y.text2;
+    }
     for (const DrawingRevision& v : dw.revisions)
         jd["revisions"].push_back({{"rev", v.rev}, {"text", v.text}, {"date", v.date}, {"by", v.by}});
     if (dw.holeView >= 0) { jd["holeView"] = dw.holeView; jd["holeMove"] = vec2(dw.holeMove); }
+    if (dw.holeGroup) jd["holeGroup"] = true;
+    if (dw.titleStyle) jd["titleStyle"] = dw.titleStyle;
+    if (!dw.company.empty()) jd["company"] = dw.company;
+    if (!dw.checkedBy.empty()) jd["checkedBy"] = dw.checkedBy;
+    if (!dw.approvedBy.empty()) jd["approvedBy"] = dw.approvedBy;
+    if (!dw.surface.empty()) jd["surface"] = dw.surface;
+    if (!dw.weight.empty()) jd["weight"] = dw.weight;
+    for (const auto& [name, value] : dw.fields) jd["fields"].push_back({name, value});
+    if (!dw.logo.data.empty()) jd["logo"] = {{"data", dw.logo.data.get()}, {"ext", dw.logo.ext}, {"ratio", dw.logo.ratio}};
     for (const auto& [slot, f] : dw.follow) {
         json round = json::array();
         for (Vector3 c : f.round) round.push_back({c.x, c.y, c.z});
         jd["follow"][std::to_string(slot)] = {{"x", f.x}, {"y", f.y}, {"round", round}};
     }
     return jd;
+}
+
+static const char* const kLook[] = {"paper", "portrait", "zones", "projection", "hidden", "iso", "autoDims", "centreLines", "holeNotes", "axes", "threads", "units", "decimals", "generalTol",
+                                    "titleStyle", "company", "drawnBy", "checkedBy", "approvedBy", "surface", "fields", "logo"};
+
+std::string sheetLook(const DrawingSheet& sheet) {
+    const json all = sheetToJson(sheet);
+    json out = {{"app", "ParametricCAD drawing template"}};
+    for (const char* k : kLook) if (all.contains(k)) out[k] = all[k];
+    return out.dump(1, ' ', false, json::error_handler_t::replace);
 }
 
 std::string saveDocument(const Document& doc) {
@@ -1687,7 +1850,9 @@ std::string saveDocument(const Document& doc) {
         jf["hidden"] = f.hidden;
         if (f.suppressed) jf["suppressed"] = true;
         if (f.runToEnd) jf["runToEnd"] = true;
+        if (f.threadPlain) jf["threadPlain"] = true;  // (only in what builds are compared by)
         if (!f.exprs.empty()) jf["exprs"] = f.exprs;
+        if (!f.numberNames.empty()) jf["numberNames"] = f.numberNames;
         if (f.type == FeatureType::Sketch) {
             jf["type"]  = "sketch";
             jf["planeName"] = f.planeName;
@@ -1728,6 +1893,7 @@ std::string saveDocument(const Document& doc) {
                 js["pts"] = pts;
                 if (hasArcs(s)) js["bulges"] = s.bulges;
                 if (!s.exprs.empty()) js["exprs"] = s.exprs;
+                if (!s.numberNames.empty()) js["numberNames"] = s.numberNames;
                 if (!s.cons.empty()) {
                     json cs = json::array();
                     for (const SketchConstraint& c : s.cons)
@@ -1754,6 +1920,7 @@ std::string saveDocument(const Document& doc) {
                     if (!r.exprs.empty()) jr["e"] = r.exprs;
                     if (r.labelOffset.x != 0 || r.labelOffset.y != 0) jr["lo"] = vec2(r.labelOffset);
                     if (r.driven) jr["d"] = true;
+                    if (!r.name.empty()) jr["n"] = r.name;
                     rs.push_back(jr);
                 }
                 jf["rules"] = rs;
@@ -1762,7 +1929,7 @@ std::string saveDocument(const Document& doc) {
             if (f.conId >= 0) jf["conId"] = f.conId;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Unfold ? "unfold" : f.type == FeatureType::Refold ? "refold" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : f.type == FeatureType::Emboss ? "emboss" : f.type == FeatureType::SplitFace ? "splitface" : f.type == FeatureType::ReplaceFace ? "replaceface" : f.type == FeatureType::Web ? "web" : f.type == FeatureType::Bounding ? "bounding" : f.type == FeatureType::FitGap ? "fitgap" : "mirror";
             if (f.type == FeatureType::Remove) jf["bodies"] = f.moveBodies;
             if (f.type == FeatureType::Construct) {
                 jf["conKind"] = (int)f.conKind;
@@ -1775,6 +1942,10 @@ std::string saveDocument(const Document& doc) {
             if (!f.edges.empty()) jf["edges"] = edgesToJson(f.edges);
             jf["edgeSize"] = f.edgeSize;
             jf["edgeChamfer"] = f.edgeChamfer;
+            if (f.edgeTwo) { jf["edgeTwo"] = true; jf["edgeSize2"] = f.edgeSize2; }
+            if (f.splitBy) jf["splitBy"] = f.splitBy;
+            if (f.straight) jf["straight"] = true;
+            if (f.type == FeatureType::SplitFace || f.type == FeatureType::Bounding) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
             if (f.type == FeatureType::Move) { jf["move"] = vec3(f.move); jf["moveAxis"] = f.moveAxis; if (f.copyBody) jf["copyBody"] = f.copyBody; if (!f.moveBodies.empty()) jf["bodies"] = f.moveBodies;
                 if (!f.copyBodies.empty()) jf["copyBodies"] = f.copyBodies;
                 if (f.turn.x || f.turn.y || f.turn.z) jf["turn"] = vec3(f.turn);
@@ -1783,6 +1954,8 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Hole) {
                 if (f.holeTip != 0) jf["holeTip"] = f.holeTip;
                 if (f.holeSink != 90) jf["holeSink"] = f.holeSink;
+                if (f.holeRoof) jf["holeRoof"] = f.holeRoof;
+                if (f.holeSkin > 0) jf["holeSkin"] = f.holeSkin;
                 if (!f.edges.empty()) { jf["holeOff1"] = f.holeOff1; jf["holeOff2"] = f.holeOff2; }
                 if (holeThreaded(f)) { jf["pitch"] = f.pitch; jf["clearance"] = f.clearance; }
                 for (const Feature::HoleSpot& h : f.holeMore) jf["holeMore"].push_back({{"shape", h.shapeId}, {"off1", h.off1}, {"off2", h.off2}});
@@ -1790,7 +1963,13 @@ std::string saveDocument(const Document& doc) {
             }
             if (f.primitive) jf["primitive"] = f.primitive;
             if (f.holePlaced) jf["holePlaced"] = true;
+            if (f.pullRound) jf["pullRound"] = true;
             if (f.type == FeatureType::Split) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
+            if (f.type == FeatureType::Split && f.pegKind) {
+                jf["pegKind"] = f.pegKind; jf["pegCount"] = f.pegCount; jf["pegBody"] = f.pegBody;
+                jf["pegD"] = f.pegD; jf["pegDeep"] = f.pegDeep; jf["clearance"] = f.clearance;
+            }
+            if (f.type == FeatureType::FitGap) jf["clearance"] = f.clearance;
             if (f.type == FeatureType::Scale) jf["scale"] = f.scale;
             if (f.body != 1) jf["body"] = f.body;
             if (f.type == FeatureType::Combine) { jf["combineOp"] = f.combineOp; jf["keepTool"] = f.keepTool; }
@@ -1805,6 +1984,8 @@ std::string saveDocument(const Document& doc) {
                 if (!f.meshSurfaces.empty()) { jf["meshFaces"] = meshToText(f.meshFaces); jf["meshSurfaces"] = meshToText(f.meshSurfaces); }
                 jf["scale"] = f.scale;
                 jf["meshPlace"] = f.meshPlace;
+                if (f.meshReduce > 0) jf["meshReduce"] = f.meshReduce;
+                if (!f.meshFixed.empty()) jf["meshFixed"] = f.meshFixed;
                 if (!f.linkPath.empty()) { jf["linkPath"] = f.linkPath; jf["linkRel"] = f.linkRel; jf["linkStamp"] = f.linkStamp; }
                 if (f.move.x || f.move.y || f.move.z) jf["move"] = vec3(f.move);
                 if (f.moveAxis != 1) jf["moveAxis"] = f.moveAxis;
@@ -1823,18 +2004,42 @@ std::string saveDocument(const Document& doc) {
                     jf["hingeAngle"] = f.hingeAngle;
                 }
                 if (f.linkJoint >= 0) { jf["linkJoint"] = f.linkJoint; jf["linkRatio"] = f.linkRatio; }
+                if (f.motion >= 4) { jf["wayMin"] = {f.wayMin[0], f.wayMin[1]}; jf["wayMax"] = {f.wayMax[0], f.wayMax[1]}; }
+                if (f.endless) jf["endless"] = true;
+                if (f.screwPitch) jf["screwPitch"] = f.screwPitch;
             }
             if (f.type == FeatureType::Joint) {
                 if (f.asBuilt) jf["asBuilt"] = true;
                 if (f.jointFlip) jf["flip"] = true;
+                if (f.closes) jf["closes"] = true;
+                for (auto [key, v] : f.ringAt) jf["ringAt"].push_back({key, v});
+                if (f.posed) jf["posed"] = true;
+                if (f.builtAt) jf["builtAt"] = f.builtAt;
+                if (f.tiltX || f.tiltY) { jf["tiltX"] = f.tiltX; jf["tiltY"] = f.tiltY; }
+                if (f.axesTurn) jf["axesTurn"] = f.axesTurn;
                 if (f.offX || f.offY) { jf["offX"] = f.offX; jf["offY"] = f.offY; }
                 if (f.snaps[0].kind || f.snaps[1].kind)
                     for (const JointSnap& s : f.snaps) jf["snaps"].push_back({{"kind", s.kind}, {"off", vec3(s.off)}});
             }
             if (f.type == FeatureType::Coil) { jf["pitch"] = f.pitch; jf["coilTurns"] = f.coilTurns; jf["coilWire"] = f.coilWire; jf["coilSquare"] = f.coilSquare; }
-            if (f.type == FeatureType::SheetMetal) { jf["sheetThickness"] = f.sheetThickness; jf["bendRadius"] = f.bendRadius; jf["kFactor"] = f.kFactor; if (f.sheetFlat) jf["sheetFlat"] = true; }
-            if (f.type == FeatureType::Flange) { jf["edgeOwner"] = f.edgeOwner; jf["edgeSeg"] = f.edgeSeg; }
-            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; }
+            if (f.type == FeatureType::SheetMetal) { jf["sheetThickness"] = f.sheetThickness; jf["bendRadius"] = f.bendRadius; jf["kFactor"] = f.kFactor; if (f.sheetFlat) jf["sheetFlat"] = true;
+                if (f.flatView) jf["flatView"] = true;
+                if (f.contour) jf["contour"] = true;
+                if (f.cornerGap >= 0) jf["cornerGap"] = f.cornerGap;
+                if (f.reliefKind) { jf["reliefKind"] = f.reliefKind; jf["reliefWidth"] = f.reliefWidth; jf["reliefDepth"] = f.reliefDepth; }
+                if (f.cornerKind) { jf["cornerKind"] = f.cornerKind; jf["cornerSize"] = f.cornerSize; }
+            }
+            if (f.type == FeatureType::Flange) { jf["edgeOwner"] = f.edgeOwner; jf["edgeSeg"] = f.edgeSeg;
+                for (const Feature::SheetEdge& e : f.moreEdges) jf["moreEdges"].push_back({e.owner, e.seg, e.key});
+                if (f.edgeKey) jf["edgeKey"] = f.edgeKey;
+                if (f.bendPos) jf["bendPos"] = f.bendPos;
+                if (f.heightFrom) jf["heightFrom"] = f.heightFrom;
+                if (f.widthKind) { jf["widthKind"] = f.widthKind; jf["sheetWidth"] = f.sheetWidth; jf["widthOff1"] = f.widthOff1; jf["widthOff2"] = f.widthOff2; }
+                if (f.hem) { jf["hem"] = f.hem; jf["hemGap"] = f.hemGap; }
+            }
+            if (isSheetFeature(f.type) && f.ownRadius >= 0) jf["ownRadius"] = f.ownRadius;
+            if (f.type == FeatureType::Bend && f.bendLine) jf["bendLine"] = f.bendLine;
+            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; jf["threadExact"] = f.threadExact; if (f.threadOnFace) jf["threadOnFace"] = true; if (f.threadFull) jf["threadFull"] = true; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
             if (f.pipeD > 0) { jf["pipeD"] = f.pipeD; jf["pipeWall"] = f.pipeWall; }
@@ -1843,6 +2048,7 @@ std::string saveDocument(const Document& doc) {
                 for (auto [a, b] : f.loftMore) lm.push_back({a, b});
                 jf["loftMore"] = lm;
             }
+            for (auto [a, b] : f.loftRails) jf["loftRails"].push_back({a, b});
             jf["taper"] = f.taper; if (f.twist != 0) jf["twist"] = f.twist; if (f.endScale != 100) jf["endScale"] = f.endScale; if (f.wrapRadius > 0) { jf["wrapRadius"] = f.wrapRadius; jf["wrapAxis"] = f.wrapAxis; } if (f.knurl > 0) { jf["knurl"] = f.knurl; jf["knurlStraight"] = f.knurlStraight; } if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd; if (f.shellOpenStart) jf["shellOpenStart"] = true;
@@ -1871,8 +2077,23 @@ std::string saveDocument(const Document& doc) {
     }
     root["features"] = feats;
     json params = json::array();
-    for (const Param& p : doc.params) params.push_back({{"name", p.name}, {"expr", p.expr}});
+    for (const Param& p : doc.params) {
+        json jp = {{"name", p.name}, {"expr", p.expr}};
+        if (!p.unit.empty()) jp["unit"] = p.unit;
+        if (!p.comment.empty()) jp["comment"] = p.comment;
+        params.push_back(jp);
+    }
     root["params"] = params;
+    if (!doc.views.empty()) {
+        json views = json::array();
+        for (const SavedView& v : doc.views) views.push_back({{"name", v.name}, {"target", {v.target.x, v.target.y, v.target.z}}, {"yaw", v.yaw}, {"pitch", v.pitch}, {"distance", v.distance}});
+        root["views"] = views;
+    }
+    if (!doc.groups.empty()) {
+        json groups = json::array();
+        for (const StepGroup& g : doc.groups) groups.push_back({{"id", g.id}, {"name", g.name}, {"steps", g.steps}, {"folded", g.folded}});
+        root["groups"] = groups;
+    }
     if (!doc.variants.empty()) {
         json vs = json::array();
         for (const Variant& v : doc.variants) vs.push_back({{"name", v.name}, {"values", v.values}});
@@ -1890,7 +2111,17 @@ std::string saveDocument(const Document& doc) {
         json jc = {{"id", c.id}, {"name", c.name}, {"bodies", c.bodies}};
         if (c.fixed) jc["fixed"] = true;
         if (c.inserted) jc["inserted"] = true;
+        if (c.parent >= 0) jc["parent"] = c.parent;
+        if (c.after) jc["after"] = c.after;
+        for (auto [key, v] : c.then) jc["then"].push_back({key, v});
         root["components"].push_back(jc);
+    }
+    for (const RigidGroup& g : doc.rigidGroups) {
+        json jg = {{"id", g.id}, {"name", g.name}, {"bodies", g.bodies}};
+        if (g.off) jg["off"] = true;
+        if (g.after) jg["after"] = g.after;
+        for (auto [key, v] : g.then) jg["then"].push_back({key, v});
+        root["rigidGroups"].push_back(jg);
     }
     for (const auto& [a, b] : doc.okTouch) root["okTouch"].push_back({a, b});
     if (doc.hasDrawing()) {
@@ -1900,12 +2131,38 @@ std::string saveDocument(const Document& doc) {
     }
     if (doc.render.used()) {
         const RenderScene& rs = doc.render;
-        json jr = {{"env", rs.env}, {"floor", rs.floor}, {"reflect", rs.reflect}, {"plainBack", rs.plainBack},
+        json jr = {{"env", rs.env < rnd::kEnvFile ? rs.env : 0}, {"floor", rs.floor}, {"reflect", rs.reflect}, {"plainBack", rs.back == rnd::kBackPlain},
                    {"lightTurn", rs.lightTurn}, {"lightHeight", rs.lightHeight}, {"softness", rs.softness},
                    {"brightness", rs.brightness}, {"size", rs.size}, {"quality", rs.quality}};
+        // (programs before v1.29 read what is above; the rest is only there when it isn't as usual)
+        if (rs.env >= rnd::kEnvFile) jr["ownLight"] = true;
+        if (rs.back > rnd::kBackPlain) jr["back"] = rs.back;
+        if (const RenderScene usual; !ColorIsEqual(rs.backColour, usual.backColour)) jr["backColour"] = {rs.backColour.r, rs.backColour.g, rs.backColour.b};
+        for (auto [key, v, usual] : std::initializer_list<std::tuple<const char*, float, float>>{{"contrast", rs.contrast, 0.0f}, {"warmth", rs.warmth, 0.0f}, {"saturation", rs.saturation, 1.0f},
+                                                                                                {"edge", rs.edge, 0.2f}, {"lens", rs.lens, 29.0f}, {"blur", rs.blur, 0.0f}})
+            if (v != usual) jr[key] = v;
+        if (rs.focusSet) jr["focus"] = vec3(rs.focus);
+        if (rs.size == rnd::kSizeOwn) jr["ownSize"] = {rs.ownW, rs.ownH};
+        if (!rs.ownData.empty()) { jr["ownName"] = rs.ownName; jr["ownData"] = rs.ownData; }
         json mats = json::object();  // by name, so the library can grow and change order
         for (const auto& [b, m] : rs.materials) mats[std::to_string(b)] = rnd::material(m).name;
         jr["materials"] = mats;
+        auto tweak = [](const RenderTweak& t) {
+            json j = json::object();
+            if (t.colour.a) j["colour"] = {t.colour.r, t.colour.g, t.colour.b};
+            if (t.rough >= 0) j["rough"] = t.rough;
+            if (t.scale != 1) j["scale"] = t.scale;
+            return j;
+        };
+        for (const auto& [b, t] : rs.tweaks) if (t.used()) jr["tweaks"][std::to_string(b)] = tweak(t);
+        for (const RenderFace& f : rs.faces) {
+            json j = {{"body", f.body}, {"face", edgesToJson({f.face})}, {"material", rnd::material(f.material).name}};
+            if (f.tweak.used()) j["tweak"] = tweak(f.tweak);
+            jr["faces"].push_back(j);
+        }
+        for (const RenderDecal& d : rs.decals)
+            jr["decals"].push_back({{"name", d.name}, {"data", d.data}, {"ext", d.ext}, {"body", d.body}, {"face", edgesToJson({d.face})}, {"move", vec2(d.move)},
+                                    {"width", d.width}, {"turn", d.turn}, {"opacity", d.opacity}, {"mirrored", d.mirrored}});
         root["render"] = jr;
     }
     if (doc.stress.used()) {
@@ -1922,20 +2179,45 @@ std::string saveDocument(const Document& doc) {
         json js = {{"body", st.body}, {"weight", st.weight}, {"material", fea::materials()[std::clamp(st.material, 0, (int)fea::materials().size() - 1)].name}, {"detail", st.detail},
                    {"layers", st.layers}, {"infill", st.infill}, {"walls", st.walls}};
         json holds = json::array(), loads = json::array();
-        for (const StressHold& h : st.holds) holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
+        for (const StressHold& h : st.holds) {
+            holds.push_back({{"kind", h.kind}, {"faces", faces(h.faces)}});
+            if (h.tight != 0) holds.back()["tight"] = h.tight;
+            if (h.turned) holds.back()["turned"] = true;
+        }
         for (const StressLoad& l : st.loads) {
             loads.push_back({{"kind", l.kind}, {"amount", l.amount}, {"dir", l.dir}, {"faces", faces(l.faces)}});
             if (l.kind == 0 && l.dir == 8) loads.back()["way"] = {l.way.x, l.way.y, l.way.z};
+            if (!st.cases.empty()) {
+                std::vector<float> sizes = l.sizes;
+                sizes.resize(st.cases.size(), 0.0f);
+                sizes[std::clamp(st.caseAt, 0, (int)sizes.size() - 1)] = l.amount;
+                loads.back()["sizes"] = sizes;
+            }
         }
         if (!st.probes.empty()) js["probes"] = faces(st.probes);
-        if (st.kind) js["kind"] = st.kind;
+        if (st.kind && st.kind != 5) js["kind"] = st.kind;  // (older versions don't know the drop test: they open it as a stress study)
+        if (!st.cases.empty()) {
+            js["cases"] = json::array();
+            for (size_t c = 0; c < st.cases.size(); c++) js["cases"].push_back({{"name", st.cases[c].name}, {"weight", (int)c == st.caseAt ? st.weight : st.cases[c].weight}});
+            js["caseAt"] = st.caseAt;
+        }
         if (st.bothWays) js["bothWays"] = true;
         if (!st.more.empty()) {
             js["more"] = json::array();
             for (const StressPart& p : st.more) js["more"].push_back({{"body", p.body}, {"material", fea::materials()[std::clamp(p.material, 0, (int)fea::materials().size() - 1)].name}});
         }
         if (st.join != 0.05f) js["join"] = st.join;
+        if (st.touch) js["touch"] = st.touch;
+        if (st.grip != 0.3f) js["grip"] = st.grip;
+        if (!st.touches.empty()) {
+            js["touches"] = json::array();
+            for (const StressTouch& t : st.touches) js["touches"].push_back({t.a, t.b, t.how});
+        }
         if (st.keep != 50) js["keep"] = st.keep;
+        if (st.kind == 5 || st.dropHigh != 1000 || st.dropOn) {
+            js["drop"] = {{"open", st.kind == 5}, {"high", st.dropHigh}, {"on", st.dropOn}};
+            if (st.dropOn == 6) js["drop"]["spot"] = faces({st.dropSpot});
+        }
         if (!st.warm.empty() || st.air != 20 || st.cooling != 10) {
             json warm = json::array();
             for (const StressHeat& w : st.warm) warm.push_back({{"fixed", w.fixed}, {"amount", w.amount}, {"faces", faces(w.faces)}});
@@ -1968,6 +2250,9 @@ bool sameDocument(const Document& a, const Document& b) {
     if (x.sheetCount() != y.sheetCount() || x.sheetAt != y.sheetAt) return false;
     for (int i = 0; i < x.sheetCount(); i++) {
         std::vector<DrawingPicture> &p = x.sheet(i).pictures, &q = y.sheet(i).pictures;
+        if (x.sheet(i).logo.data != y.sheet(i).logo.data) return false;
+        x.sheet(i).logo.data.clear();
+        y.sheet(i).logo.data.clear();
         if (p.size() != q.size()) return false;
         for (size_t k = 0; k < p.size(); k++) {
             if (p[k].data != q[k].data) return false;
@@ -1975,6 +2260,10 @@ bool sameDocument(const Document& a, const Document& b) {
             q[k].data.clear();
         }
     }
+    if (x.render.ownData != y.render.ownData || x.render.decals.size() != y.render.decals.size()) return false;
+    for (size_t k = 0; k < x.render.decals.size(); k++)
+        if (x.render.decals[k].data != y.render.decals[k].data) return false;
+    for (Document* d : {&x, &y}) for (RenderDecal& c : d->render.decals) c.data.clear();
     return saveDocument(x) == saveDocument(y);
 }
 
@@ -2021,10 +2310,12 @@ static DrawingSheet sheetFromJson(const json& jd) {
             dd.offset = j.value("offset", 10.0f);
             dd.prefix = j.value("prefix", "");
             dd.suffix = j.value("suffix", "");
-            dd.tol = j.value("tol", 0);
+            dd.tol = std::clamp(j.value("tol", 0), 0, 6);
             dd.tolUp = j.value("tolUp", 0.1f);
             dd.tolLo = j.value("tolLo", -0.1f);
             dd.note = j.value("note", "");
+            dd.fit = j.value("fit", "");
+            dd.hole = std::clamp(j.value("hole", -1), -1, 1);
             dd.key = j.value("key", "");
             dd.moved = j.value("moved", false);
             dd.hide = j.value("hide", false);
@@ -2040,6 +2331,7 @@ static DrawingSheet sheetFromJson(const json& jd) {
             v.kind = std::clamp(j.value("kind", 0), 0, 3);
             v.parent = v.kind == 2 ? -1 : std::clamp(j.value("parent", 0), 0, 3 + (int)dw.views.size());  // only views before it
             v.orient = std::clamp(j.value("orient", 0), 0, 9);
+            if (v.kind == 2) v.sheet = std::max(j.value("sheet", 0), 0);
             v.turn = j.value("turn", 0.0f);
             v.style = std::clamp(j.value("style", -1), -1, 3);
             v.a = toVec2(j.at("a"));
@@ -2087,6 +2379,9 @@ static DrawingSheet sheetFromJson(const json& jd) {
     if (jd.contains("partsMove")) dw.partsMove = toVec2(jd.at("partsMove"));
     dw.autoBalloons = jd.value("autoBalloons", false);
     dw.exploded = jd.value("exploded", false);
+    dw.holeNotes = jd.value("holeNotes", false);
+    dw.axes = jd.value("axes", false);
+    dw.threads = std::clamp(jd.value("threads", 1), 0, 1);
     dw.generalTol = jd.value("generalTol", 0);
     if (jd.contains("partMaterials"))
         for (const auto& [k, m] : jd.at("partMaterials").items()) dw.partMaterials[std::stoi(k)] = m.get<std::string>();
@@ -2101,13 +2396,37 @@ static DrawingSheet sheetFromJson(const json& jd) {
         for (const json& j : jd.at("marks"))
             dw.marks.push_back({std::clamp(j.value("kind", 0), 0, 3), j.value("view", 0), toVec2(j.at("a")), toVec2(j.at("b")), toVec2(j.at("c"))});
     if (jd.contains("symbols"))
-        for (const json& j : jd.at("symbols"))
-            dw.symbols.push_back({std::clamp(j.value("kind", 0), 0, 2), j.value("view", 0), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("type", 0), j.value("text", ""),
+        for (const json& j : jd.at("symbols")) {
+            dw.symbols.push_back({std::clamp(j.value("kind", 0), 0, 3), j.value("view", 0), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("type", 0), j.value("text", ""),
                                   j.value("dia", false), std::clamp(j.value("material", 0), 0, 2), j.value("datums", "")});
+            DrawingSymbol& y = dw.symbols.back();
+            y.around = j.value("around", false);
+            y.side = std::clamp(j.value("side", 0), 0, 2);
+            y.site = j.value("site", false);
+            y.two = j.value("two", false);
+            y.type2 = std::clamp(j.value("type2", 0), 0, 13);
+            y.dia2 = j.value("dia2", false);
+            y.text2 = j.value("text2", "");
+            y.datums2 = j.value("datums2", "");
+        }
     if (jd.contains("revisions"))
         for (const json& j : jd.at("revisions")) dw.revisions.push_back({j.value("rev", ""), j.value("text", ""), j.value("date", ""), j.value("by", "")});
     dw.holeView = jd.value("holeView", -1);
     if (jd.contains("holeMove")) dw.holeMove = toVec2(jd.at("holeMove"));
+    dw.holeGroup = jd.value("holeGroup", false);
+    dw.titleStyle = std::clamp(jd.value("titleStyle", 0), 0, 1);
+    dw.company = jd.value("company", "");
+    dw.checkedBy = jd.value("checkedBy", "");
+    dw.approvedBy = jd.value("approvedBy", "");
+    dw.surface = jd.value("surface", "");
+    dw.weight = jd.value("weight", "");
+    if (jd.contains("fields"))
+        for (const json& j : jd.at("fields")) if (j.is_array() && j.size() == 2 && dw.fields.size() < 8) dw.fields.push_back({j[0].get<std::string>(), j[1].get<std::string>()});
+    if (jd.contains("logo")) {
+        dw.logo.data = jd.at("logo").value("data", std::string());
+        dw.logo.ext = jd.at("logo").value("ext", ".png");
+        dw.logo.ratio = std::clamp(jd.at("logo").value("ratio", 1.0f), 0.01f, 100.0f);
+    }
     if (jd.contains("follow"))
         for (const auto& [k, j] : jd.at("follow").items()) {
             DrawingFollow& f = dw.follow[std::stoi(k)];
@@ -2118,6 +2437,25 @@ static DrawingSheet sheetFromJson(const json& jd) {
     return dw;
 }
 
+bool applyLook(DrawingSheet& sheet, const std::string& look) {
+    try {
+        json from = json::parse(look);
+        dropNulls(from);
+        if (from.value("app", "") != "ParametricCAD drawing template") return false;
+        json to = sheetToJson(sheet);
+        // what is typed in a box of the same name stays
+        if (from.contains("fields") && to.contains("fields"))
+            for (json& f : from["fields"])
+                for (const json& had : to["fields"]) if (had.at(0) == f.at(0) && !had.at(1).get<std::string>().empty()) f = had;
+        for (const char* k : kLook) {
+            to.erase(k);
+            if (from.contains(k)) to[k] = from[k];
+        }
+        sheet = sheetFromJson(to);
+        return true;
+    } catch (const std::exception&) { return false; }
+}
+
 bool loadDocument(const std::string& text, Document& doc, std::string& error) {
     try {
         json root = json::parse(text);
@@ -2126,8 +2464,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         Document d;
         d.nextId = root.value("nextId", 1);
         if (root.contains("color")) {
-            const json& c = root.at("color");
-            d.color = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
+            d.color = toColor(root.at("color"));
         }
         if (root.contains("hiddenBodies")) d.hiddenBodies = root.at("hiddenBodies").get<std::set<int>>();
         if (root.contains("bodyNames"))
@@ -2140,7 +2477,21 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 c.bodies = jc.value("bodies", std::vector<int>());
                 c.fixed = jc.value("fixed", false);
                 c.inserted = jc.value("inserted", false);
+                c.parent = jc.value("parent", -1);
+                c.after = jc.value("after", 0);
+                if (jc.contains("then")) c.then = jc["then"].get<std::vector<std::pair<int, float>>>();
                 d.components.push_back(c);
+            }
+        if (root.contains("rigidGroups"))
+            for (const json& jg : root.at("rigidGroups")) {
+                RigidGroup g;
+                g.id = jg.value("id", 0);
+                g.name = jg.value("name", std::string());
+                g.bodies = jg.value("bodies", std::vector<int>());
+                g.off = jg.value("off", false);
+                g.after = jg.value("after", 0);
+                if (jg.contains("then")) g.then = jg["then"].get<std::vector<std::pair<int, float>>>();
+                d.rigidGroups.push_back(g);
             }
         if (root.contains("okTouch"))
             for (const json& p : root.at("okTouch"))
@@ -2151,17 +2502,64 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             rs.env = std::clamp(jr.value("env", 0), 0, rnd::kEnvCount - 1);
             rs.floor = jr.value("floor", true);
             rs.reflect = std::clamp(jr.value("reflect", 1), 0, 2);
-            rs.plainBack = jr.value("plainBack", false);
+            rs.back = std::clamp(jr.value("back", jr.value("plainBack", false) ? 1 : 0), 0, (int)rnd::kBackNone);
             rs.lightTurn = jr.value("lightTurn", 80.0f);
             rs.lightHeight = jr.value("lightHeight", 50.0f);
             rs.softness = jr.value("softness", 0.45f);
             rs.brightness = jr.value("brightness", 1.0f);
             rs.size = std::clamp(jr.value("size", 2), 0, rnd::kSizeCount - 1);
             rs.quality = std::clamp(jr.value("quality", 1), 0, rnd::kQualityCount - 1);
+            rs.contrast = std::clamp(jr.value("contrast", 0.0f), -1.0f, 1.0f);
+            rs.warmth = std::clamp(jr.value("warmth", 0.0f), -1.0f, 1.0f);
+            rs.saturation = std::clamp(jr.value("saturation", 1.0f), 0.0f, 2.0f);
+            rs.edge = std::clamp(jr.value("edge", 0.2f), 0.0f, 5.0f);
+            rs.lens = std::clamp(jr.value("lens", 29.0f), 10.0f, 300.0f);
+            rs.blur = std::clamp(jr.value("blur", 0.0f), 0.0f, 100.0f);
+            if (jr.contains("backColour")) rs.backColour = toColor(jr.at("backColour"));
+            if (jr.contains("focus")) { rs.focusSet = true; rs.focus = toVec3(jr.at("focus")); }
+            if (jr.contains("ownSize")) { rs.ownW = std::clamp(jr.at("ownSize").at(0).get<int>(), 16, 8192); rs.ownH = std::clamp(jr.at("ownSize").at(1).get<int>(), 16, 8192); }
+            rs.ownName = jr.value("ownName", "");
+            rs.ownData = jr.value("ownData", "");
+            if (jr.value("ownLight", false) && !rs.ownData.empty()) rs.env = rnd::kEnvFile;
             if (jr.contains("materials"))
                 for (const auto& [k, n] : jr.at("materials").items()) {
                     int m = rnd::findMaterial(n.get<std::string>());
                     if (m >= 0) rs.materials[std::stoi(k)] = m;
+                }
+            auto tweak = [&](const json& j) {
+                RenderTweak t;
+                if (j.contains("colour")) t.colour = toColor(j.at("colour"));
+                t.rough = std::min(j.value("rough", -1.0f), 1.0f);
+                t.scale = std::clamp(j.value("scale", 1.0f), 0.05f, 50.0f);
+                return t;
+            };
+            if (jr.contains("tweaks"))
+                for (const auto& [k, t] : jr.at("tweaks").items()) rs.tweaks[std::stoi(k)] = tweak(t);
+            if (jr.contains("faces"))
+                for (const json& j : jr.at("faces")) {
+                    RenderFace f;
+                    const std::vector<EdgeRef> face = edgesFromJson(j.at("face"));
+                    if (face.empty()) continue;
+                    f.face = face[0];
+                    f.body = j.value("body", 0);
+                    f.material = std::max(0, rnd::findMaterial(j.value("material", "")));
+                    if (j.contains("tweak")) f.tweak = tweak(j.at("tweak"));
+                    rs.faces.push_back(f);
+                }
+            if (jr.contains("decals"))
+                for (const json& j : jr.at("decals")) {
+                    RenderDecal d;
+                    const std::vector<EdgeRef> face = edgesFromJson(j.at("face"));
+                    if (face.empty()) continue;
+                    d.face = face[0];
+                    d.name = j.value("name", ""); d.data = j.value("data", ""); d.ext = j.value("ext", ".png");
+                    d.body = j.value("body", 0);
+                    if (j.contains("move")) d.move = toVec2(j.at("move"));
+                    d.width = std::clamp(j.value("width", 30.0f), 0.1f, 10000.0f);
+                    d.turn = j.value("turn", 0.0f);
+                    d.opacity = std::clamp(j.value("opacity", 100.0f), 0.0f, 100.0f);
+                    d.mirrored = j.value("mirrored", false);
+                    rs.decals.push_back(d);
                 }
         }
         if (root.contains("stress")) {
@@ -2187,6 +2585,15 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             st.kind = std::clamp(js.value("kind", 0), 0, 4);
             st.bothWays = js.value("bothWays", false);
             st.keep = std::clamp(js.value("keep", 50.0f), 10.0f, 95.0f);
+            if (js.contains("drop")) {
+                const json& d = js.at("drop");
+                if (d.value("open", false)) st.kind = 5;
+                st.dropHigh = std::clamp(d.value("high", 1000.0f), 1.0f, 1e6f);
+                st.dropOn = std::clamp(d.value("on", 0), 0, 6);
+                const std::vector<StressFace> spot = faces(d, "spot");
+                if (!spot.empty()) st.dropSpot = spot[0];
+                else if (st.dropOn == 6) st.dropOn = 0;
+            }
             st.air = std::clamp(js.value("air", 20.0f), -273.0f, 5000.0f);
             st.cooling = std::clamp(js.value("cooling", 10.0f), 0.0f, 1e5f);
             if (js.contains("warm"))
@@ -2204,11 +2611,19 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             if (js.contains("more"))
                 for (const json& j : js.at("more"))
                     if (st.more.size() < 19) st.more.push_back({j.value("body", 0), material(j)});
+            st.touch = std::clamp(js.value("touch", 0), 0, 2);
+            st.grip = std::clamp(js.value("grip", 0.3f), 0.0f, 2.0f);
+            if (js.contains("touches"))
+                for (const json& j : js.at("touches")) st.touches.push_back({j.at(0).get<int>(), j.at(1).get<int>(), std::clamp(j.at(2).get<int>(), 0, 2)});
             if (js.contains("holds"))
                 for (const json& j : js.at("holds")) {
-                    StressHold h{std::clamp(j.value("kind", 0), 0, 1), faces(j)};
+                    StressHold h{std::clamp(j.value("kind", 0), 0, 3), faces(j), std::clamp(j.value("tight", 0.0f), 0.0f, 1e6f), j.value("turned", false)};
                     if (!h.faces.empty()) st.holds.push_back(h);
                 }
+            if (js.contains("cases"))
+                for (const json& j : js.at("cases"))
+                    if (st.cases.size() < 6) st.cases.push_back({j.value("name", ""), j.value("weight", false)});
+            st.caseAt = std::clamp(js.value("caseAt", 0), 0, std::max(0, (int)st.cases.size() - 1));
             if (js.contains("loads"))
                 for (const json& j : js.at("loads")) {
                     StressLoad l;
@@ -2216,6 +2631,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     l.faces = faces(j);
                     l.amount = std::clamp(j.value("amount", 100.0f), 0.0f, 1e7f);
                     l.dir = std::clamp(j.value("dir", 0), 0, l.kind == 0 ? 8 : 1);
+                    if (j.contains("sizes"))
+                        for (const json& v : j.at("sizes")) if (l.sizes.size() < st.cases.size()) l.sizes.push_back(std::clamp(v.get<float>(), 0.0f, 1e7f));
                     if (j.contains("way")) l.way = {j.at("way").at(0).get<float>(), j.at("way").at(1).get<float>(), j.at("way").at(2).get<float>()};
                     if (!l.faces.empty()) st.loads.push_back(l);
                 }
@@ -2226,7 +2643,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         d.sheetAt = std::clamp(root.value("sheetAt", 0), 0, (int)d.otherSheets.size());
         if (root.contains("bodyColors"))
             for (const auto& [k, c] : root.at("bodyColors").items())
-                d.bodyColors[std::stoi(k)] = {c[0].get<unsigned char>(), c[1].get<unsigned char>(), c[2].get<unsigned char>(), 255};
+                d.bodyColors[std::stoi(k)] = toColor(c);
         if (root.contains("fonts"))
             for (const auto& [name, data] : root.at("fonts").items()) {
                 d.fonts[name] = data.get<std::string>();
@@ -2237,7 +2654,29 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 Param p;
                 p.name = jp.value("name", "");
                 p.expr = jp.value("expr", "0");
+                p.unit = jp.value("unit", "");
+                p.comment = jp.value("comment", "");
                 d.params.push_back(p);
+            }
+        if (root.contains("views"))
+            for (const json& jv : root.at("views")) {
+                SavedView v;
+                v.name     = jv.value("name", "View");
+                const std::vector<float> t = jv.value("target", std::vector<float>());
+                if (t.size() == 3) v.target = {t[0], t[1], t[2]};
+                v.yaw      = jv.value("yaw", 0.0f);
+                v.pitch    = jv.value("pitch", 0.0f);
+                v.distance = std::clamp(jv.value("distance", 100.0f), 0.01f, 1e6f);
+                d.views.push_back(v);
+            }
+        if (root.contains("groups"))
+            for (const json& jg : root.at("groups")) {
+                StepGroup g;
+                g.id     = jg.value("id", 0);
+                g.name   = jg.value("name", "Group");
+                g.steps  = jg.value("steps", std::vector<int>());
+                g.folded = jg.value("folded", false);
+                d.groups.push_back(g);
             }
         if (root.contains("variants"))
             for (const json& jv : root.at("variants")) {
@@ -2254,6 +2693,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             f.suppressed = jf.value("suppressed", false);
             f.runToEnd = jf.value("runToEnd", false);
             if (jf.contains("exprs")) f.exprs = jf.at("exprs").get<std::map<std::string, std::string>>();
+            if (jf.contains("numberNames")) f.numberNames = jf.at("numberNames").get<std::map<std::string, std::string>>();
             std::string type = jf.at("type").get<std::string>();
             if (type == "sketch") {
                 f.type = FeatureType::Sketch;
@@ -2273,19 +2713,20 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.attachCap = jf.value("attachCap", 1);
                 if (jf.contains("dims"))
                     for (const json& jd : jf.at("dims"))
-                        f.dims.push_back({jd[0].get<int>(), jd[1].get<int>(), jd[2].get<int>(), jd[3].get<int>(), jd[4].get<float>(), jd[5].get<float>()});
+                        f.dims.push_back({jd.at(0).get<int>(), jd.at(1).get<int>(), jd.at(2).get<int>(), jd.at(3).get<int>(), jd.at(4).get<float>(), jd.at(5).get<float>()});
                 if (jf.contains("face")) f.edges = edgesFromJson(jf.at("face"));
                 if (jf.contains("rules"))
                     for (const json& jr : jf.at("rules")) {
                         SketchRule r;
                         r.type = (RuleType)jr.value("t", 0);
-                        for (const json& ref : jr.at("r")) r.refs.push_back({ref[0].get<int>(), (RefKind)ref[1].get<int>(), ref[2].get<int>()});
+                        for (const json& ref : jr.at("r")) r.refs.push_back({ref.at(0).get<int>(), (RefKind)std::clamp(ref.at(1).get<int>(), 0, (int)RefKind::AxisY), ref.at(2).get<int>()});
                         r.value = jr.value("v", 0.0f);
                         r.flag = jr.value("f", 0);
                         if (jr.contains("at")) r.at = toVec2(jr.at("at"));
                         if (jr.contains("e")) r.exprs = jr.at("e").get<std::map<std::string, std::string>>();
                         if (jr.contains("lo")) r.labelOffset = toVec2(jr.at("lo"));
                         r.driven = jr.value("d", false);
+                        r.name = jr.value("n", "");
                         f.rules.push_back(r);
                     }
                 for (const json& js : jf.at("shapes")) {
@@ -2295,6 +2736,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     s.type = st == "rect" ? ShapeType::Rect : st == "circle" ? ShapeType::Circle
                            : st == "slot" ? ShapeType::Slot : st == "polygon" ? ShapeType::Polygon
                            : st == "text" ? ShapeType::Text : st == "offset" ? ShapeType::Offset : st == "ellipse" ? ShapeType::Ellipse : st == "gear" ? ShapeType::Gear : ShapeType::Polyline;
+                    if (s.type == ShapeType::Polyline && st != "polyline") { error = "This design was made with a newer version of ParametricCAD (it has a shape called \"" + st + "\"). Update the program to open it."; return false; }
                     s.text = js.value("text", "");
                     s.font = js.value("font", "");
                     s.sourceShape = js.value("sourceShape", -1);
@@ -2315,6 +2757,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     for (const json& p2 : js.at("pts")) s.pts.push_back(toVec2(p2));
                     if (js.contains("bulges")) s.bulges = js.at("bulges").get<std::vector<float>>();
                     if (js.contains("exprs")) s.exprs = js.at("exprs").get<std::map<std::string, std::string>>();
+                    if (js.contains("numberNames")) s.numberNames = js.at("numberNames").get<std::map<std::string, std::string>>();
                     if (js.contains("cons"))
                         for (const json& jc : js.at("cons"))
                             s.cons.push_back({(ConstraintType)jc.value("type", 0), jc.value("seg", 0), jc.value("value", 0.0f), jc.value("seg2", -1)});
@@ -2322,7 +2765,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "unfold" ? FeatureType::Unfold : type == "refold" ? FeatureType::Refold : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : type == "emboss" ? FeatureType::Emboss : type == "splitface" ? FeatureType::SplitFace : type == "replaceface" ? FeatureType::ReplaceFace : type == "web" ? FeatureType::Web : type == "bounding" ? FeatureType::Bounding : type == "fitgap" ? FeatureType::FitGap : FeatureType::Extrude;
+                // Not a step this version knows: opened as something else, the next save would destroy it
+                if (f.type == FeatureType::Extrude && type != "extrude") { error = "This design was made with a newer version of ParametricCAD (it has a step called \"" + type + "\"). Update the program to open it."; return false; }
                 if (f.type == FeatureType::Construct) {
                     f.conKind = (ConKind)std::clamp(jf.value("conKind", 0), 0, kConKinds - 1);
                     if (jf.contains("conRefs"))
@@ -2339,6 +2784,10 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("edges")) f.edges = edgesFromJson(jf.at("edges"));
                 f.edgeSize = jf.value("edgeSize", 2.0f);
                 f.edgeChamfer = jf.value("edgeChamfer", false);
+                f.edgeTwo = jf.value("edgeTwo", false);
+                f.edgeSize2 = jf.value("edgeSize2", 4.0f);
+                f.splitBy = std::clamp(jf.value("splitBy", 0), 0, 2);
+                f.straight = jf.value("straight", false);
                 if (jf.contains("move")) f.move = toVec3(jf.at("move"));
                 f.moveAxis = jf.value("moveAxis", 1);
                 f.copyBody = jf.value("copyBody", 0);
@@ -2348,10 +2797,18 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("pivot")) f.pivot = toVec3(jf.at("pivot"));
                 f.holeTip = jf.value("holeTip", 0.0f);
                 f.holeSink = jf.value("holeSink", 90.0f);
+                f.holeRoof = std::clamp(jf.value("holeRoof", 0), 0, 2);
+                f.holeSkin = jf.value("holeSkin", 0.0f);
+                f.pegKind = std::clamp(jf.value("pegKind", 0), 0, 3);
+                f.pegCount = std::clamp(jf.value("pegCount", 2), 1, 12);
+                f.pegBody = jf.value("pegBody", 0);
+                f.pegD = jf.value("pegD", 5.0f);
+                f.pegDeep = jf.value("pegDeep", 8.0f);
                 f.holeOff1 = jf.value("holeOff1", 10.0f);
                 f.holeOff2 = jf.value("holeOff2", 10.0f);
                 f.primitive = jf.value("primitive", 0);
                 f.holePlaced = jf.value("holePlaced", false);
+                f.pullRound = jf.value("pullRound", false);
                 if (jf.contains("holeRound"))
                     for (const json& h : jf.at("holeRound"))
                         if (const std::vector<EdgeRef> e = edgesFromJson(h.at("edge")); !e.empty()) f.holeRound[h.value("shape", -1)] = e[0];
@@ -2388,6 +2845,8 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     f.linkRel = jf.value("linkRel", std::string());
                     f.linkStamp = jf.value("linkStamp", 0LL);
                     f.meshPlace = jf.value("meshPlace", true);
+                    f.meshReduce = jf.value("meshReduce", 0.0f);
+                    f.meshFixed = jf.value("meshFixed", std::string());
                     if (jf.contains("parts"))
                         for (const json& jp : jf.at("parts")) {
                             LinkPart p;
@@ -2414,6 +2873,19 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.linkRatio = jf.value("linkRatio", 1.0f);
                 f.asBuilt = jf.value("asBuilt", false);
                 f.jointFlip = jf.value("flip", false);
+                f.closes = jf.value("closes", false);
+                f.posed = jf.value("posed", false);
+                f.builtAt = jf.value("builtAt", 0.0f);
+                if (jf.contains("ringAt")) f.ringAt = jf["ringAt"].get<std::vector<std::pair<int, float>>>();
+                f.tiltX = jf.value("tiltX", 0.0f);
+                f.tiltY = jf.value("tiltY", 0.0f);
+                f.axesTurn = jf.value("axesTurn", 0.0f);
+                f.endless = jf.value("endless", false);
+                f.screwPitch = jf.value("screwPitch", 0.0f);
+                for (int k = 0; k < 2; k++) {
+                    if (jf.contains("wayMin") && jf["wayMin"].is_array() && jf["wayMin"].size() == 2) f.wayMin[k] = jf["wayMin"][k].get<float>();
+                    if (jf.contains("wayMax") && jf["wayMax"].is_array() && jf["wayMax"].size() == 2) f.wayMax[k] = jf["wayMax"][k].get<float>();
+                }
                 f.offX = jf.value("offX", 0.0f);
                 f.offY = jf.value("offY", 0.0f);
                 if (jf.contains("snaps") && jf["snaps"].is_array() && jf["snaps"].size() == 2)
@@ -2425,6 +2897,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("bodies")) f.moveBodies = jf["bodies"].get<std::vector<int>>();
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadRight = jf.value("threadRight", false);
+                f.threadExact = jf.value("threadExact", false);
+                f.threadOnFace = jf.value("threadOnFace", false);
+                f.threadFull = jf.value("threadFull", false);
                 f.threadInside = jf.value("threadInside", false);
                 f.clearance = jf.value("clearance", 0.2f);
                 f.coilTurns = jf.value("coilTurns", 5.0f);
@@ -2436,10 +2911,35 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.sheetFlat = jf.value("sheetFlat", false);
                 f.edgeOwner = jf.value("edgeOwner", 0);
                 f.edgeSeg = jf.value("edgeSeg", 0);
+                if (jf.contains("moreEdges"))
+                    for (const json& e : jf["moreEdges"])
+                        if (e.is_array() && e.size() == 3) f.moreEdges.push_back({e[0].get<int>(), e[1].get<int>(), e[2].get<int>()});
+                f.edgeKey = jf.value("edgeKey", 0);
+                f.bendPos = std::clamp(jf.value("bendPos", 0), 0, 2);
+                f.heightFrom = std::clamp(jf.value("heightFrom", 0), 0, 2);
+                f.widthKind = std::clamp(jf.value("widthKind", 0), 0, 2);
+                f.sheetWidth = jf.value("sheetWidth", 20.0f);
+                f.widthOff1 = jf.value("widthOff1", 5.0f);
+                f.widthOff2 = jf.value("widthOff2", 5.0f);
+                f.ownRadius = jf.value("ownRadius", -1.0f);
+                f.hem = std::clamp(jf.value("hem", 0), 0, 4);
+                f.hemGap = jf.value("hemGap", 1.0f);
+                f.bendLine = std::clamp(jf.value("bendLine", 0), 0, 2);
+                f.cornerGap = jf.value("cornerGap", -1.0f);
+                f.reliefKind = std::clamp(jf.value("reliefKind", 0), 0, 2);
+                f.cornerKind = std::clamp(jf.value("cornerKind", 0), 0, 2);
+                f.reliefWidth = jf.value("reliefWidth", 1.5f);
+                f.reliefDepth = jf.value("reliefDepth", 1.5f);
+                f.cornerSize = jf.value("cornerSize", 3.0f);
+                f.contour = jf.value("contour", false);
+                f.flatView = jf.value("flatView", false);
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
                 f.pipeD = jf.value("pipeD", 0.0f);
                 f.pipeWall = jf.value("pipeWall", 0.0f);
+                if (jf.contains("loftRails"))
+                    for (const auto& e : jf["loftRails"])
+                        if (e.is_array() && e.size() == 2) f.loftRails.push_back({e[0].get<int>(), e[1].get<int>()});
                 if (jf.contains("loftMore"))
                     for (const auto& e : jf["loftMore"])
                         if (e.is_array() && e.size() == 2) f.loftMore.push_back({e[0].get<int>(), e[1].get<int>()});
@@ -2485,6 +2985,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
             }
             d.features.push_back(f);
         }
+        for (const Feature& f : d.features) d.nextId = std::max(d.nextId, f.id < 2147483647 ? f.id + 1 : f.id);  // a new step never gets a number that is taken
         syncComponents(d);
         doc = d;
         return true;
@@ -2743,6 +3244,53 @@ static int addSnapHook(Document& doc, int body, int insertAt) {
     return first;
 }
 
+// A plate with holes that have 0.1 to 0.4 mm of room round a 10 mm pin, each with its number beside it, and the pin.
+static int addFitTest(Document& doc, int insertAt) {
+    const int body = doc.maxBody() + 1;  // never a piece of the part that is there
+    auto sketch = [&](const char* name, float up) {
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = name; sk.hidden = true;
+        sk.plane = topPlane(); sk.planeName = "Top";
+        sk.plane.origin.y = up;
+        return sk;
+    };
+    auto pull = [&](const char* name, const Feature& sk, int first, float by) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = name;
+        e.sketchId = sk.id; e.shapeId = first; e.distance = by; e.body = body; e.cut = by < 0;
+        return e;
+    };
+    Feature under = sketch("Fit test outline", 0), above = sketch("Fit test holes", 6);
+    under.shapes.push_back(makeRect(under.nextShapeId++, {-33, -10}, 66, 24));
+    Shape pin;
+    pin.id = under.nextShapeId++; pin.type = ShapeType::Circle; pin.pos = {44, 0}; pin.diameter = 10;
+    under.shapes.push_back(pin);
+    std::vector<int> holes, words;
+    for (int k = 1; k <= 4; k++) {
+        Shape c;
+        c.id = above.nextShapeId++; c.type = ShapeType::Circle; c.pos = {-40.0f + 16 * k, 0}; c.diameter = 10 + 0.2f * k;
+        above.shapes.push_back(c);
+        holes.push_back(c.id);
+    }
+    for (int k = 1; k <= 4; k++) {
+        Shape t;
+        t.id = above.nextShapeId++; t.type = ShapeType::Text; t.pos = {-43.8f + 16 * k, 7.6f}; t.h = 4; t.text = "0." + std::to_string(k);
+        above.shapes.push_back(t);
+        words.push_back(t.id);
+    }
+    Feature plate = pull("Fit test plate", under, under.shapes[0].id, 6), rod = pull("Fit test pin", under, pin.id, 16);
+    Feature bores = pull("Fit test bores", above, holes[0], -6), marks = pull("Fit test numbers", above, words[0], -0.6f);
+    rod.body = body + 1;
+    rod.endEdge = 2; rod.endSize = 0.6f;
+    bores.moreShapes.assign(holes.begin() + 1, holes.end());
+    marks.moreShapes.assign(words.begin() + 1, words.end());
+    const std::vector<Feature> fs = {under, plate, rod, above, bores, marks};
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return plate.id;
+}
+
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
     if (kind == 8) {  // a tube: a cylinder hollowed out with both ends open
         int id = addPrimitiveFeatures(doc, 1, body, insertAt);
@@ -2750,6 +3298,7 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
             if (f.id == id) { f.primitive = 5; f.shell = true; f.wall = 2; f.shellOpenEnd = true; f.shellOpenStart = true; f.name = "Tube" + std::to_string(id); }
         return id;
     }
+    if (kind == 10) return addFitTest(doc, insertAt);
     if (kind == 9) return addSnapHook(doc, body, insertAt);
     if (kind == 7) return addHinge(doc, body, insertAt);
     if (kind == 6) return addEnclosure(doc, body, insertAt);

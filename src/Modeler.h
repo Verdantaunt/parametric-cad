@@ -1,9 +1,14 @@
 #pragma once
 // Rebuilds the solid part from the document's features, in order.
 
+#include "Bores.h"
 #include "Construct.h"
 #include "Document.h"
+#include "MeshImport.h"
+#include "Skin.h"
 #include <array>
+#include <manifold/manifold.h>
+#include "SheetMetal.h"
 #include "StepFile.h"
 #include <map>
 #include <memory>
@@ -35,7 +40,9 @@ struct BuildResult {
     struct Hinge { Vector3 a{0, 0, 0}, b{0, 0, 0}; bool flip = false; };
     std::map<int, Matrix>                      jointCarried; // joints whose bodies were moved on afterwards, both together: by how much
     std::map<int, Vector3>                     snapNow[2];   // where a joint takes hold on its first / second face, from the face's middle
+    std::map<int, float>                       loopRest;     // joint values (dofKey) that were changed to close the loops
     std::map<int, Hinge>                       jointHinges; // hinge joints: the hinge line now (moved with its face); flip = opens from b to a
+    std::map<int, Matrix>                      partPose;    // inserted designs (by the id of their step): from their own file to where they are here
     std::map<int, Matrix>                      bodyPose;    // bodies swung by opened hinges: from the closed assembly to how they are shown
     std::vector<int>                           triFeature;  // the feature that made each triangle (-1 = not known)
     std::vector<int>                           triFace;     // which face each triangle is on, curved ones too (only from buildModelBefore)
@@ -50,10 +57,17 @@ struct BuildResult {
     std::map<int, std::vector<Vector2>>        holeAt;     // holes placed from edges: the middle of each, in their sketch
     std::map<int, std::map<int, EdgeRef>>      holeRound;  // ... and the round edges some of them are in the middle of (Feature::holeRound)
     std::set<int>                              timedOut;   // steps that were stopped (TimeLimit.h): the part is built without them
+    struct LookFace { EdgeRef pick; Vector3 middle{0, 0, 0}, on{0, 0, 0}, normal{0, 1, 0}; bool found = false; };
+    std::vector<LookFace>                      lookFaces;  // faces with a material of their own, then those with decals (RenderScene): where they are now
     std::map<int, std::vector<EdgeRef>>        lostEdges;  // picks that are gone (where they last were)
+    // Sheet metal: where the sheet with this feature id is now, and whether it lies flat. (Until something else is done to its body than cutting it.)
+    struct SheetPlace { int body = 1; bool flat = false; manifold::mat3x4 pose = manifold::mat3x4(manifold::la::identity); };
+    std::map<int, SheetPlace>                  sheets;
     std::shared_ptr<const BodySolids>          solids;
     std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
+    std::map<uint32_t, std::pair<int, std::shared_ptr<const Skin>>> skins;  // ... and for lofts, sweeps and the like: the feature, and its smooth surfaces
     mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
+    std::map<int, ThreadInfo>                  threads;   // what drawings say about a step: its thread, or the insert its holes are for
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
 };
@@ -64,6 +78,12 @@ struct BuildMemory;
 std::shared_ptr<BuildMemory> makeBuildMemory();
 std::shared_ptr<BuildMemory> copyBuildMemory(const BuildMemory& m);
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
+bool hasThreads(const Document& doc);
+// The same with every thread as a smooth wall: a drawing shows threads with thin lines, not with their turns.
+BuildResult buildPlainThreads(const Document& doc, const BuildResult& real, BuildMemory* memory = nullptr);
+
+// The flat pattern of a sheet as the part is now, with the holes that later steps made in it. `note`: what isn't in it ("" = all is).
+bool flatPattern(const Document& doc, const BuildResult& r, int sheetId, sheet::Layout& out, std::string& error, std::string& note);
 
 // Square millimetres of the areas a feature uses. What two areas share counts once.
 float featureArea(const Feature& f, const Feature& sketch);
@@ -73,10 +93,24 @@ float featureArea(const Feature& f, const Feature& sketch);
 bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vector<int>& kept);
 // After building: put what the build learned about picked faces and edges back into the document it was built from.
 void rememberPicks(Document& doc, const BuildResult& r);
+// While a number is typed, "110" is 1 and 11 on the way, and while something is dragged it passes through every size.
+// On a part that small, a pick can end up on the wrong edge, and what is drawn on faces in the wrong place. So each
+// build in one go starts from what was picked before the first of them. Use it in place of rememberPicks:
+class FirmPicks {
+public:
+    void beforeBuild(Document& doc, bool goesOn);  // goesOn: still the same typing or dragging as at the last build
+    void remember(Document& doc, const BuildResult& r);
+private:
+    struct Kept { Feature was; std::string became; };
+    std::map<int, Kept> m_kept;  // by feature id
+    std::vector<EdgeRef> m_looks, m_looksBecame;  // the faces with a material or a decal of their own
+};
 // The bodies as solids for a STEP file, with what is known about their surfaces. which: only these (empty = all).
 std::vector<step::Solid> stepBodies(const Document& doc, const BuildResult& r, const std::set<int>& which = {});
 // The other way: a body from a STEP file as an Import feature (id, name and body are for the caller to fill in).
 Feature stepFeature(const step::Solid& s, const std::string& file);
+// The same for a part from a mesh file: repaired, its flat sides made straight, and in mm. False when it can't be closed.
+bool meshFeature(MeshBody part, const std::string& file, Feature& f);
 // The line of an edge on the plane of a hole that is measured from it: a point on it, and the way into the face.
 bool holeEdge(const EdgeRef& e, const SketchPlane& p, Vector2& on, Vector2& in);
 // How many separate edges the picked pieces make (a curved edge is many pieces but one edge).
@@ -103,7 +137,8 @@ double overhangArea(const BuildResult& r, float angle);
 Vector3 bestWayDown(const BuildResult& r, int body, float angle, double& supportNow, double& supportBest);
 // Wall thickness for 3D printing: for every triangle, how far it is straight through the material to the
 // next surface (from the triangle's middle, against its normal). Values over maxDist come back as maxDist.
-std::vector<float> wallThickness(const BuildResult& r, float maxDist);
+// across: the triangle on that far side (-1 = none that close).
+std::vector<float> wallThickness(const BuildResult& r, float maxDist, std::vector<int>* across = nullptr);
 // Interference: where two bodies take up the same space.
 struct Overlap {
     int                    bodyA = 0, bodyB = 0;
@@ -124,6 +159,8 @@ std::vector<FacePoint> facePoints(const std::vector<std::array<Vector3, 3>>& fac
 Matrix jointPlacing(const Feature& joint);
 // The two directions its offsets (offX, offY) go in, along the face with this normal
 void jointAxes(Vector3 normal, Vector3& x, Vector3& y);
+// ... and with the joint's own turn of them, and where its parts went. n: the normal of the second face.
+void jointFrame(const Feature& joint, Vector3& n, Vector3& x, Vector3& y);
 // Clearance: the smallest gap between each pair of bodies that don't touch, when under `searchLength`.
 struct Gap {
     int    bodyA = 0, bodyB = 0;
@@ -155,24 +192,26 @@ BuildResult halfModel(const BuildResult& r, const SketchPlane& plane, const std:
 // its body tested against the others. One entry per joint that hits something.
 struct MotionHit {
     int    jointId = 0, otherBody = 0;
+    int    way = 0;      // which of its ways to move
     float  value = 0;    // first turn (deg) or gap (mm) where they touch
     double volume = 0;
 };
 std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r, int steps = 72);
 // For a joint with motion: how its body moves from where the model puts it to turn (or gap) `value`.
 // Give it placedJoint(joint, r): the joint with its faces and hinge line where the model has them now.
-Matrix jointMotion(const Feature& joint, float value);
+// The other two are for joints that move more than one way (dofCount in Motion.h).
+Matrix jointMotion(const Feature& joint, float value, float second = 0, float third = 0);
 Feature placedJoint(const Feature& joint, const BuildResult& r);
-// The joint value where the model puts the body: turn (deg), gap (mm) or hinge opening (deg).
-float jointRest(const Feature& joint);
 // The joint that places `body` last (nullptr if none, or if that joint has an error).
-const Feature* placingJoint(const Document& doc, const BuildResult& r, int body);
+// Of those before step `end`, with components and groups as they are at step `at`.
+const Feature* placingJoint(const Document& doc, const BuildResult& r, int body, int end = 1 << 30, int at = 1 << 30);
 // Bodies that ride along when `body` moves: those jointed onto it, and onto them, and so on.
 std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int body);
 // How far a moving joint can go from where it rests before its body (with the bodies it carries)
 // runs into another body, inside motionMin..motionMax. Returns false (and the full range) when the
 // bodies already overlap where they rest, so contact can't be judged.
-bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48);
+// way: which of its ways to move (dofCount). An endless turn that meets nothing gets the range kEndless.
+bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48, int way = 0);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
 extern int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges and faces).

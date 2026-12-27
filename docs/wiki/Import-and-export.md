@@ -6,13 +6,16 @@
 
 | File | Becomes |
 | --- | --- |
-| STL, OBJ | A body. It has to be closed (watertight). You can cut, join and fillet it. |
+| STL, OBJ | A body. Holes and gaps in it are repaired. You can cut and join it, round its edges, pull its faces and delete its holes. |
+| 3MF | The same, one body for each part, with names, colours and the right size. Supports and modifiers from the slicer are left out. |
 | STEP | A body for each solid, with name, colour and place. A body has one colour in here, so it gets the one that covers most of it |
 | SVG, DXF | A sketch. Click where it should lie. |
 | .pcad | A linked [component](Bodies-and-components.md) |
 | PNG, JPG | Use **Canvas**, **Trace a picture** or **Lithophane** in the INSERT list |
 
 ![The list under INSERT](images/insert-list.png)
+
+**Slow, or in pieces?** *Simplify* in the Import window leaves out triangles: 0.05 mm is a good start for a scan. *Make each a body* splits a file with several loose pieces.
 
 **Wrong size?** STL and OBJ have no units. If the part comes in 25.4 times too small, set the file units to inches. An SVG with sizes in mm, cm or inches keeps them, and one without is scaled to 50 mm. Turn text into paths before you save the SVG.
 
@@ -40,7 +43,8 @@ This has been tried both ways with Fusion, and the sizes come out right.
 | --- | --- |
 | Flat faces, holes, cylinders, cones, balls, rounded rims | Exact |
 | Splines, ellipses, letters | Smooth curves that follow very closely |
-| Threads, grips, twists, most lofts | Many small flat pieces |
+| Lofts, sweeps, twists, springs, threads and grips | Smooth free shapes that follow very closely |
+| Meshes, and curved sides that the program can't follow | Many small flat pieces |
 
 After saving, the program says what became of the shapes.
 

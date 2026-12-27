@@ -6,6 +6,8 @@
 // and the work is done at the start of the next frame (runLater).
 
 #include "App.h"
+#include "Parameters.h"
+#include "MeshImport.h"
 #include "Desktop.h"
 #include "Demos.h"
 #include "AppFiles.h"
@@ -405,10 +407,21 @@ void App::takeDroppedFiles() {
         for (const std::string& f : files) if (step::isStepName(f)) { if (into) importFile(f); else openStep(f); }
         return;
     }
+    if (isMeshName(files[0]) && !(m_drawingWs && !m_home)) {
+        for (const std::string& f : files) if (isMeshName(f)) { if (into && !m_home) importFile(f); else openMesh(f); }
+        return;
+    }
     if (m_drawingWs && !m_home) {  // onto a drawing: a picture
         for (const char* end : {".png", ".jpg", ".jpeg", ".bmp"})
             if (files[0].size() > std::strlen(end) && lib::sameName(files[0].substr(files[0].size() - std::strlen(end)), end)) { dwgAddPicture(files[0]); return; }
         message("Only pictures (PNG, JPG or BMP) can be dropped on a drawing");
+        return;
+    }
+    if (m_renderWs && !m_home) {  // onto the RENDER workspace: a decal, or surroundings
+        auto ends = [&](const char* end) { return files[0].size() > std::strlen(end) && lib::sameName(files[0].substr(files[0].size() - std::strlen(end)), end); };
+        if (ends(".hdr")) { loadSurroundings(files[0]); return; }
+        for (const char* end : {".png", ".jpg", ".jpeg", ".bmp"}) if (ends(end)) { addDecal(files[0]); return; }
+        message("Here a picture (PNG, JPG or BMP) becomes a decal, and an HDR picture becomes the surroundings");
         return;
     }
     if (into && canImport(files[0])) importFile(files[0]);  // a mesh or a drawing dropped on the open design goes into it

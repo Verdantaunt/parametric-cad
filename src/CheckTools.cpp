@@ -1,6 +1,7 @@
 // Checks for holes placed from edges, drill points, moves around a pivot, copies of several bodies and shapes that
 // grow from their middle. The answers are worked out by hand.
 #include "Check.h"
+#include "Parameters.h"
 #include "Expr.h"
 #include "Modeler.h"
 #include "raymath.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <string>
 
 namespace {
@@ -523,6 +525,73 @@ void upright() {
 
 }  // namespace
 
+// A thread made by clicking a rod or a hole: it is as long and as thick as that is, also after a change.
+void threadsOnFaces() {
+    Document doc;
+    Feature base;
+    base.id = doc.nextId++; base.type = FeatureType::Sketch; base.name = "Sketch1"; base.plane = topPlane(); base.planeName = "Top";
+    Shape c;
+    c.id = base.nextShapeId++; c.type = ShapeType::Circle; c.diameter = 8;
+    base.shapes = {c};
+    doc.features.push_back(base);
+    Feature rod;
+    rod.id = doc.nextId++; rod.type = FeatureType::Extrude; rod.name = "Rod"; rod.sketchId = base.id; rod.shapeId = c.id; rod.distance = 40;
+    doc.features.push_back(rod);
+    Feature t;
+    t.id = doc.nextId++; t.type = FeatureType::Thread; t.name = "Thread1"; t.sketchId = base.id; t.shapeId = c.id; t.pitch = 1.25f;
+    t.holeFlip = t.threadOnFace = t.threadFull = true;
+    t.distance = 1;  // (not looked at)
+    doc.features.push_back(t);
+    std::string wrong;
+    for (float length : {40.0f, 63.0f}) {
+        doc.features[1].distance = length;
+        Document back, fixed;
+        std::string err;
+        if (!loadDocument(saveDocument(doc), back, err) || !back.features[2].threadFull || !back.features[2].threadOnFace) wrong += " not saved";
+        fixed = doc;
+        fixed.features[2].threadFull = false;
+        fixed.features[2].distance = length;
+        const BuildResult a = build(back), b = build(fixed);
+        if (!problems(a).empty() || !is(volume(a), volume(b), 0.05) || volume(a) > PI * 16 * length * 0.95) wrong += " " + std::to_string(length) + ": " + std::to_string(volume(a)) + " mm3, want " + std::to_string(volume(b)) + problems(a);
+    }
+    // its end is a face of its own, that can be clicked and sketched on
+    const BuildResult r = buildModelBefore(doc, -1);
+    std::set<int> ends;
+    auto sliver = [&](size_t k) { return Vector3Length(Vector3CrossProduct(Vector3Subtract(r.tris[k].b, r.tris[k].a), Vector3Subtract(r.tris[k].c, r.tris[k].a))) < 1e-3f; };  // (its direction says nothing)
+    for (size_t k = 0; k < r.tris.size() && k < r.triFace.size(); k++) if (r.tris[k].normal.y < -0.9999f && !sliver(k)) ends.insert(r.triFace[k]);
+    bool alone = ends.size() == 1;
+    for (size_t k = 0; k < r.tris.size() && alone; k++) alone = !ends.count(r.triFace[k]) || sliver(k) || r.tris[k].normal.y < -0.9999f;
+    if (!alone) wrong += " the end of the screw is not a face of its own";
+    // on a tube: it stays open
+    Document tube = doc;
+    tube.features[1].shell = true; tube.features[1].wall = 2; tube.features[1].shellOpenStart = tube.features[1].shellOpenEnd = true;
+    const double open = volume(build(tube)), solidRod = volume(r);
+    if (std::fabs(solidRod - open - PI * 4 * 63) > 3) wrong += " a tube gets " + std::to_string(open) + " mm3, the rod " + std::to_string(solidRod);
+    // no rod: it says so
+    Document gone = doc;
+    gone.features[0].shapes[0].diameter = 8;
+    gone.features[2].holeFlip = false;
+    if (problems(build(gone)).empty()) wrong += " no complaint without a round face";
+    // in a hole of 6.75 mm: M8, cut outwards from the hole
+    Document plate;
+    block(plate, {-30, -20}, 60, 40, 16);
+    plate.features[0].shapes[0].id = 1;
+    Feature hole = base;
+    hole.id = plate.nextId++; hole.shapes[0].diameter = 6.75f;
+    plate.features.push_back(hole);
+    Feature drill = rod;
+    drill.id = plate.nextId++; drill.sketchId = hole.id; drill.cut = true; drill.distance = 16;
+    plate.features.push_back(drill);
+    const double plain = volume(build(plate));
+    Feature nut = t;
+    nut.id = plate.nextId++; nut.sketchId = hole.id; nut.threadInside = nut.cut = true; nut.body = 1;
+    plate.features.push_back(nut);
+    const BuildResult n = build(plate);
+    const double cut = plain - volume(n), most = PI * (4.2 * 4.2 - 3.375 * 3.375) * 16;
+    if (!problems(n).empty() || cut < most * 0.3 || cut > most * 0.8) wrong += " hole: " + std::to_string(cut) + " mm3 cut of at most " + std::to_string(most) + problems(n);
+    report(wrong.empty(), "thread-on-face", wrong.empty() ? "a rod and a hole, over the whole length, also when it is changed" : "wrong:" + wrong);
+}
+
 int checkTools() {
     s_failures = 0;
     upright();
@@ -530,6 +599,7 @@ int checkTools() {
     units();
     holes();
     threads();
+    threadsOnFaces();
     moves();
     centred();
     dialogs();

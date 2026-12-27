@@ -53,6 +53,10 @@ bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm)
         a = Vector3Add(f->edges[0].a, Vector3Scale(n, f->distance));
         b = Vector3Add(a, n);
         side = f->distance >= 0 ? 1.0f : -1.0f;
+    } else if (f->type == FeatureType::Emboss && !f->edges.empty() && f->sketchId >= 0) {
+        const Vector3 n = Vector3Scale(Vector3Normalize(f->edges[0].n1), f->cut ? -1.0f : 1.0f);
+        a = Vector3Add(f->edges[0].a, Vector3Scale(n, f->distance));
+        b = Vector3Add(a, n);
     } else if (f->type == FeatureType::Construct && f->conKind == ConKind::OffsetPlane) {  // from the middle of the plane
         const ConGeom* g = conGeom(f->id);
         Vector3 c[4];
@@ -74,6 +78,8 @@ bool App::dragArrow(Vector2& tip, Vector2& handle, Vector2& dir, float& pxPerMm)
         a = sk->plane.to3D(c, f->startOffset + d);
         b = sk->plane.to3D(c, f->startOffset + d + grow);
         side = d >= 0 ? 1.0f : -1.0f;  // the arrow points the way the extrude grows (towards the far end)
+    } else if (Vector3 out; f->type == FeatureType::Flange && flangeArrow(*f, a, out)) {
+        b = Vector3Add(a, out);
     } else {
         return false;
     }
@@ -124,7 +130,7 @@ void App::drawArrow() {
         float d = f->symmetric ? std::fabs(value) : value;
         Vector2 from = Vector2Subtract(tip, Vector2Scale(dir, d * ppm));
         if (isFaceFeature(f->type)) from = ui::toScreen(f->edges[0].a, cam);
-        if (Vector2Distance(from, tip) > 4) {
+        if (Vector2Distance(from, tip) > 4 && f->type != FeatureType::Flange) {
             Vector2 n = {-dir.y, dir.x};
             DrawLineEx(from, tip, 1.0f, col::text);
             for (Vector2 p : {from, tip}) DrawLineEx(Vector2Subtract(p, Vector2Scale(n, 5)), Vector2Add(p, Vector2Scale(n, 5)), 1.0f, col::text);
@@ -161,6 +167,7 @@ void App::drawSketchSizes() {
     auto box = [&](int field, Vector2 at, float live, const char* unit, const char* name) {
         bool on = field == m_activeField;
         std::string v = !m_fields[field].empty() ? m_fields[field] : fmt(live);
+        if (std::any_of(v.begin(), v.end(), [](unsigned char c) { return std::isalpha(c) || c == '"'; })) unit = "";  // ("2 cm" says it itself)
         float w = textWidth(v, 14) + textWidth(unit, 14) + 24;
         w = std::max(w, 76.0f);
         Rectangle r = {at.x - w / 2, at.y - 13, w, 26};
@@ -211,7 +218,7 @@ void App::drawSketchSizes() {
         auto out = [&](Vector2 p, float by) { Vector2 v = Vector2Subtract(p, c); float l = Vector2Length(v); return l < 1 ? Vector2Add(p, {0, by}) : Vector2Add(p, Vector2Scale(v, by / l)); };
         box(0, out(below, 24), w, "mm", "");
         box(1, out(beside, 52), h, "mm", "");
-    } else if ((m_tool == SketchTool::Circle || m_tool == SketchTool::Polygon) && m_started) {
+    } else if (m_tool == SketchTool::Circle && m_started) {
         float dia = hasA ? std::fabs(a) : 2 * Vector2Length(d);
         Vector2 u = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
         DrawLineEx(screen(Vector2Subtract(m_start, Vector2Scale(u, dia / 2))), screen(Vector2Add(m_start, Vector2Scale(u, dia / 2))), 1.0f, col::subtle);
@@ -220,12 +227,8 @@ void App::drawSketchSizes() {
     } else if (m_tool == SketchTool::Circle2 && m_started) {
         Vector2 c = screen(Vector2Add(m_start, Vector2Scale(d, 0.5f)));
         box(0, {c.x, c.y - 26}, hasA ? std::fabs(a) : Vector2Length(d), "mm", "Diameter");
-    } else if (m_tool == SketchTool::Slot && m_started) {
-        float len = hasA ? std::fabs(a) : Vector2Length(d), w = hasB ? std::fabs(b) : std::max(len * 0.3f, 2.0f);
-        Vector2 u = Vector2Length(d) > 1e-4f ? Vector2Normalize(d) : Vector2{1, 0};
-        Vector2 c = screen(Vector2Add(m_start, Vector2Scale(u, len / 2)));
-        box(0, {c.x - 46, c.y - 34}, len, "mm", "Length");
-        box(1, {c.x + 46, c.y - 34}, w, "mm", "Width");
+    } else if (slotTool() || m_tool == SketchTool::Polygon || m_tool == SketchTool::MidLine || m_tool == SketchTool::TanCircle) {
+        newShapeSizes(box);
     } else if (m_tool == SketchTool::Ellipse && m_started) {
         Vector2 far = m_c3Pts.empty() ? m_mouse2D : m_c3Pts[0];
         Vector2 axis = Vector2Distance(m_start, far) > 1e-4f ? Vector2Normalize(Vector2Subtract(far, m_start)) : Vector2{1, 0};
@@ -312,6 +315,7 @@ std::string App::selectionInfo() const {
     if (m_mode == Mode::Sketch) {
         const Feature* sk = m_doc.find(m_sketchId);
         if (!sk) return "";
+        if (const std::string parts = pickedPartsInfo(*sk); !parts.empty()) return parts;
         if (m_selShapes.size() > 1) return std::to_string(m_selShapes.size()) + " shapes";
         for (const Shape& s : sk->shapes) {
             if (s.id != m_selectedShape) continue;

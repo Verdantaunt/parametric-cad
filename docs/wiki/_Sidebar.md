@@ -9,6 +9,10 @@
 **Tutorials**
 - [A box that changes size](Tutorial-box-that-changes-size.md)
 - [A lid that swings](Tutorial-lid-that-swings.md)
+- [A shelf bracket](Tutorial-shelf-bracket.md)
+- [A box with a screwed-on lid](Tutorial-box-with-screwed-lid.md)
+- [A knob](Tutorial-knob.md)
+- [A workshop drawing](Tutorial-workshop-drawing.md)
 
 **Drawing**
 - [Sketching](Sketching.md)

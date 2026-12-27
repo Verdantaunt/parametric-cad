@@ -16,7 +16,8 @@ struct SketchRegion {
 
 // Every closed area bounded by open curves (lines, arcs, splines that are not closed on their own),
 // possibly together with closed shapes they cross: four separate lines that meet at their ends make a
-// box, a line across a circle splits it in two. Areas that are just a closed shape are left out (the
+// box, a line across a circle splits it in two. Closed shapes that cross, or where one lies in the other
+// along a side, are divided as well: two circles that overlap are three areas. Areas that are just a closed shape are left out (the
 // shape itself is the profile). The result is cached, so calling this every frame is cheap.
 const std::vector<SketchRegion>& sketchRegions(const Feature& sketch);
 const SketchRegion*              findRegion(const Feature& sketch, int id);

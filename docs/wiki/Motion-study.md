@@ -15,10 +15,12 @@ Open it from the **SIMULATE** tab. There is a slider for each joint that moves.
 | Reset | Everything back to where it was |
 | Contact | On: parts stop when they touch another body |
 | - and + | Slower and faster |
+| Keep this pose | Puts the parts in the model the way they stand now |
+| Save as GIF | A small film of the movement |
 
-Drag a slider while gravity is on to lift something up again.
+Type a number beside a slider for an exact place. Drag a slider while gravity is on to lift something up again.
 
-You can also drag a part in the view. It only goes the way the joint lets it, and what sits on it rides along.
+You can also drag a part in the view. It only goes the way the joints let it. Pull the hand of the robot arm, and the whole arm follows. Hold `Shift` to move only the nearest joint. `Space` plays and pauses.
 
 ![A cabinet with the drawer and doors open](images/cabinet-moving.png)
 
@@ -32,4 +34,4 @@ You need two bodies and a hinge, turn or slider between them. The panel says wha
 
 ## Look at the examples
 
-*Robot arm*, *Gear train with crank*, *Cabinet* and *Tower crane* are under **Examples** on the SIMULATE tab.
+*Robot arm*, *Gear train with crank*, *Crank, rod and piston*, *Cabinet* and *Tower crane* are under **Examples** on the SIMULATE tab.
