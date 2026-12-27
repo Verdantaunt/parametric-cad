@@ -131,6 +131,11 @@ int checkSkin() {
             const int s = hole.sketchId;
             Feature& t = m.step(FeatureType::Thread, s); t.pitch = 1.5f; t.threadInside = t.threadOnFace = t.threadFull = t.cut = true; t.distance = 5;
         }},
+        {"thread on a tube", 160, [&](Maker& m) {
+            const int s = extrude(m, makeCircle(1, {0, 0}, 20), 14).sketchId;
+            cut(m, makeCircle(1, {0, 0}, 12));
+            Feature& t = m.step(FeatureType::Thread, s); t.pitch = 1.5f; t.threadOnFace = true; t.distance = 9; t.holeFlip = true;
+        }},
         {"grip, crossing", 1500, [&](Maker& m) { extrude(m, makeCircle(1, {0, 0}, 36), 12).knurl = 0.8f; }},
         {"grip, straight", 400, [&](Maker& m) { Feature& f = extrude(m, makeCircle(1, {0, 0}, 36), 12); f.knurl = 0.8f; f.knurlStraight = true; }},
         {"turned and moved", 8, [&](Maker& m) {

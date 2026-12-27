@@ -70,6 +70,25 @@ Heat heat(const Result& r, const std::vector<Triangle3>& tris, const HeatSetup& 
 // Adds the stress from growing with the heat to r as one more load (amount 1 = this heat). Call combine() after.
 bool addHeatStress(Result& r, const Heat& h, const HeatSetup& s, Progress p = nullptr, Cancel c = nullptr);
 
+// --- Drop test: the part falls on a hard floor ---
+struct Drop {
+    bool ok = false;
+    std::string error;
+    float speed = 0;              // m/s when it lands
+    float time = 0;               // ms on the floor
+    float force = 0;              // N, the hardest push from the floor
+    float g = 0;                  // how hard it brakes, in times its own weight
+    float dent = 0;               // mm: about how deep the place it lands on is squeezed flat (0 = not)
+    Vector3 at{0, 0, 0};          // where the floor pushes
+    int   steps = 0;
+    bool  slow = false;           // it was still bending when the counting stopped
+};
+double speedFrom(double height);  // mm/s after a fall of so many mm
+Vector3 weightMiddle(const Result& r);
+// r: from a setup with Setup::free. way = down, as the part lies when it lands; height in mm. Afterwards r holds the
+// hardest strain each place was under at any time, and the movement when it was bent the most.
+Drop drop(Result& r, Vector3 way, float height, Progress p = nullptr, Cancel c = nullptr);
+
 // --- Can the answer be trusted? The same study with smaller cubes. ---
 struct Trust {
     bool  ok = false;

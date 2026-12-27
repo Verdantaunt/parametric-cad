@@ -157,7 +157,7 @@ public:
     std::vector<int>                hint;  // surface given with the triangle, or -1
     std::vector<Surface>            given;
     bool                            flatOnly = false;
-    std::vector<char>               avoid;   // triangles that have to stay flat: the round version of them went wrong
+    std::vector<char>               avoid;   // triangles whose round version went wrong: 1 = they have to stay flat, 2 = on a cylinder that is cut in two halves
 
     bool build();
     bool dissolve(int face, V3 at);  // give up the round faces beside this place on a face
@@ -1244,7 +1244,7 @@ bool Shell::build() {
         N[t] = unit(c);
     }
     noRound.assign(T.size(), flatOnly);
-    for (size_t t = 0; t < avoid.size(); t++) if (avoid[t]) noRound[t] = true;
+    for (size_t t = 0; t < avoid.size(); t++) if (avoid[t] == 1) noRound[t] = true;
     for (int round = 0; round < 12; round++) {
         surfs.clear();
         triSurf.assign(T.size(), -1);
@@ -1311,6 +1311,15 @@ bool Shell::build() {
             findRings();
             findSweeps();
             joinSame();
+            std::map<int, int> other;  // the second half of a cylinder
+            for (size_t t = 0; t < avoid.size(); t++) {
+                if (avoid[t] != 2 || triSurf[t] < 0 || surfs[triSurf[t]].kind != Surf::Cyl) continue;
+                const V3 a = surfs[triSurf[t]].a;
+                if (dot(N[t], cross(a, across(a))) >= 0) continue;
+                auto [it, fresh] = other.insert({triSurf[t], (int)surfs.size()});
+                if (fresh) surfs.push_back(Surf(surfs[triSurf[t]]));
+                triSurf[t] = it->second;
+            }
         }
         for (size_t f = 0; f < facets.size(); f++) {
             if (facetSurf[f] >= 0) continue;
@@ -1354,7 +1363,15 @@ bool Shell::dissolve(int face, V3 at) {
     for (int round = 0; round < 2 && give.empty(); round++)  // nothing round close by: then all round it
         for (auto [f, off] : near) if (surfs[faces[f].surf].round() && (round || off < 2 * best + 0.1)) give.push_back(f);
     bool any = false;
-    for (int f : give) for (int t : faces[f].tris) { any = any || !avoid[t]; avoid[t] = 1; }
+    for (int f : give) {
+        // What is left of a rod between the turns of a thread winds round and round: programs lose their way on it, but not on
+        // half turns of it
+        bool winds = false, whole = true;
+        for (auto& l : faces[f].loops) for (auto [e, fwd] : l.edges) winds = winds || edges[e].c.kind == Curve::Free;
+        for (int t : faces[f].tris) whole = whole && !avoid[t];
+        const char how = surfs[faces[f].surf].kind == Surf::Cyl && winds && whole ? 2 : 1;
+        for (int t : faces[f].tris) { any = any || avoid[t] != how; avoid[t] = how; }
+    }
     return any;
 }
 

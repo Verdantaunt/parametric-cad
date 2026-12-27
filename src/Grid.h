@@ -26,6 +26,13 @@ struct GridHold {
     Vector3 d[3]{};         // ... those directions, square to each other
 };
 
+// A spring over any number of corners: it feels e = sum of g . movement, and pulls back with k e.
+struct Tie {
+    struct End { int node; Vector3 g; };
+    double           k = 0;     // N per mm
+    std::vector<End> ends;
+};
+
 // A part as cubes. Lattice corner (i, j, k) has number i + (nx+1) (j + (ny+1) k); cells likewise with nx, ny.
 struct Grid {
     int    nx = 0, ny = 0, nz = 0;
@@ -57,6 +64,7 @@ class GridSolver {
 public:
     explicit GridSolver(const Grid& g);
     void setStiff(const std::vector<float>& stiff);  // other stiffness, same shape
+    void setTies(const std::vector<Tie>& ties);      // springs that count in K from now on
 
     const Grid&  grid() const { return m_g; }
     const Brick& brick() const { return m_bricks[0]; }
@@ -83,6 +91,7 @@ private:
         std::vector<char>  eighth;
         std::vector<int>   parent;        // per corner of the next finer level: 8 corners here ...
         std::vector<float> weight;        // ... and their weights
+        std::vector<Tie>   ties;
         std::vector<std::pair<int, int>> blocks;  // cells split for threads: evens first, then odds
         mutable Vec x, b, r, d, t;        // work space
     };
@@ -90,6 +99,8 @@ private:
     void applyLevel(int l, const Vec& x, Vec& y) const;
     void smooth(int l, const Vec& b, Vec& x, bool fromZero) const;
     void cycle(int l) const;
+    void finish();  // what follows from K and the springs, on every level
+    static void pullTies(const Level& L, const Vec& x, Vec& y);  // y += springs x
     static void cutBlocks(Level& L, const std::vector<int>& layerOf);
 
     Grid               m_g;
