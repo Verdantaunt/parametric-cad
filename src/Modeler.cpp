@@ -1,6 +1,7 @@
 #include "Modeler.h"
 #include "BuildCache.h"
 #include "Shell.h"
+#include "Printing.h"
 #include "TimeLimit.h"
 #include "FaceEdit.h"
 #include "SolidTools.h"
@@ -689,7 +690,8 @@ static Manifold threadCutter(double rMajor, double rMinor, double pitch, double 
 }
 
 // One hole, drilled along +z from the face at z = 0. reach: how far a through hole has to go at most.
-static Manifold drillShape(const Feature& f, double diameter, double reach, std::string& error, Skins* skins) {
+// up: where up is, seen along the hole (nothing: the hole itself goes up or down).
+static Manifold drillShape(const Feature& f, double diameter, double reach, manifold::vec2 up, std::string& error, Skins* skins) {
     double r = diameter / 2;
     if (r <= 0.01) { error = "The circle is too small"; return Manifold(); }
     double depth = f.holeThrough ? 20000.0 : std::fabs(f.distance);
@@ -697,6 +699,9 @@ static Manifold drillShape(const Feature& f, double diameter, double reach, std:
     const int seg = 64;
     const double lift = 0.05;  // start just above the face so it cuts cleanly
     const bool thread = holeThreaded(f);
+    const bool sideways = linalg::length(up) > 0.5;
+    const int roof = sideways ? f.holeRoof : 0;
+    if (linalg::length(up) > 1e-6) up = linalg::normalize(up);
     Manifold m;
     double bore = r, start = 0;  // the hole inside the thread, and where the thread starts
     if (thread) {
@@ -707,7 +712,7 @@ static Manifold drillShape(const Feature& f, double diameter, double reach, std:
         r += room;
         bore = r - deep;
         if (f.holeThrough) depth = std::max(reach, 0.0) + 1;
-        if (f.holeType == 1) start = std::max(0.0, (double)f.holeDepth2);
+        if (f.holeType == 1 || f.holeType == 3) start = std::max(0.0, (double)f.holeDepth2);
         if (depth - start < pitch) { error = "The hole is too shallow for a thread: make it deeper"; return Manifold(); }
         if ((depth - start) / pitch > 500) { error = "That is over 500 turns of thread: use a depth, or a bigger pitch"; return Manifold(); }
         // 45 degrees at the mouth: the screw finds its way in, and the first turn has no thin edge that prints badly
@@ -716,7 +721,7 @@ static Manifold drillShape(const Feature& f, double diameter, double reach, std:
             Manifold::Cylinder(lead + lift, bore + lead + lift, bore, seg).Translate({0, 0, start - lift});
     } else {
         // Built along +z (the drilling direction), from z = -lift.
-        m = Manifold::Cylinder(depth + lift, r, r, seg).Translate({0, 0, -lift});
+        m = print::bore(r, depth + lift, roof, up, seg).Translate({0, 0, -lift});
     }
     if (!f.holeThrough && f.holeTip > 0) {  // the cone the drill's point leaves
         if (f.holeTip < 10 || f.holeTip > 179) { error = "The drill point must be between 10 and 179 degrees"; return Manifold(); }
@@ -724,9 +729,10 @@ static Manifold drillShape(const Feature& f, double diameter, double reach, std:
         m = m + Manifold::Cylinder(h, bore, 0, seg).Translate({0, 0, depth});
     }
     double r2 = std::max((double)f.holeD2 / 2, r);
-    if (f.holeType == 1 && f.holeDepth2 > 0) {
+    if ((f.holeType == 1 || f.holeType == 3) && f.holeDepth2 > 0) {
         double d2 = std::min((double)f.holeDepth2, depth);
-        m = m + Manifold::Cylinder(d2 + lift, r2, r2, seg).Translate({0, 0, -lift});
+        if (f.holeSkin > 0 && d2 + f.holeSkin < depth) m = m.TrimByPlane({0, 0, 1}, d2 + f.holeSkin);
+        m = m + (f.holeType == 3 ? print::nutPocket(2 * r2, d2 + lift, sideways ? up : manifold::vec2(1, 0)) : print::bore(r2, d2 + lift, roof, up, seg)).Translate({0, 0, -lift});
     } else if (f.holeType == 2 && r2 > r) {
         if (f.holeSink < 10 || f.holeSink > 170) { error = "The countersink must be between 10 and 170 degrees"; return Manifold(); }
         double slope = std::tan(f.holeSink * DEG2RAD / 2);
@@ -748,7 +754,7 @@ static Manifold makeHole(const Feature& f, const Feature& sk, const std::vector<
         if (c->type != ShapeType::Circle) { error = "A hole needs a circle"; return Manifold(); }
         const float dia = f.holeDia > 0 ? f.holeDia : c->diameter;
         auto it = sizes.find(dia);
-        if (it == sizes.end()) it = sizes.emplace(dia, drillShape(f, dia, reach, error, skins)).first;
+        if (it == sizes.end()) it = sizes.emplace(dia, drillShape(f, dia, reach, {sk.plane.u.y, sk.plane.v.y * (holeThreaded(f) && !f.holeFlip ? -1 : 1)}, error, skins)).first;
         if (!error.empty()) return Manifold();
         Vector2 at = placed && k < (int)placed->size() ? (*placed)[k] : c->pos;
         // Drill against the sketch normal (into the face it sits on), unless flipped. A thread is turned over instead
@@ -2893,7 +2899,7 @@ std::vector<BodyStats> bodyStats(const BuildResult& r) {
 }
 
 bool isOverhang(const Triangle3& t, float angle, float bedY) {
-    float limit = -std::sin(std::clamp(angle, 0.0f, 89.0f) * DEG2RAD);
+    float limit = -std::sin(std::clamp(angle, 0.0f, 89.0f) * DEG2RAD) - 1e-4f;  // (a face at just that angle is fine, however its numbers were rounded)
     if (t.normal.y >= limit) return false;
     float bed = bedY + 0.01f;
     return !(t.a.y < bed && t.b.y < bed && t.c.y < bed);
@@ -3595,7 +3601,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 makes = !m.cut && (!id || std::max(1, m.body) == id);
                 if (!m.parts.empty()) makes = !id || std::any_of(m.parts.begin(), m.parts.end(), [&](const LinkPart& p) { return p.body == id; });
                 break;
-            case FeatureType::Split: makes = id && m.combineOp == 0 && m.sourceId == id; break;
+            case FeatureType::Split: makes = id && m.combineOp == 0 && (m.sourceId == id || (m.pegKind == 1 && m.pegBody == id)); break;
             case FeatureType::Move: makes = id && m.copyBody == id; break;
             default: break;
             }
@@ -4151,6 +4157,36 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (!f.keepTool) { made.erase(s->first); track.drop(s->first); bodies.erase(s); }
             continue;
         }
+        if (f.type == FeatureType::FitGap) {
+            const int on = std::max(1, f.body);
+            auto t = bodies.find(on), s = bodies.find(f.sourceId);
+            if (t == bodies.end() || t->second.empty()) { r.errors[i] = noBody(i, on, "The body that gets the room isn't there"); continue; }
+            if (s == bodies.end() || s->second.empty()) { r.errors[i] = noBody(i, f.sourceId, "The part that goes in isn't there"); continue; }
+            if (t == s) { r.errors[i] = "Pick two different bodies"; continue; }
+            if (f.clearance < 0.01f || f.clearance > 5) { r.errors[i] = "The room must be from 0.01 to 5 mm"; continue; }
+            const BodySolid from = t->second, in = s->second;
+            std::string error;
+            const std::vector<BodySolid> grown = cache.tools(SolidKey("room").add(from).add(in).add(f.clearance).add(f.runToEnd), 1, {&from, &in}, [&]() -> std::vector<Manifold> {
+                std::vector<double> key = partKey(in.m);
+                key.insert(key.end(), {(double)f.clearance, from.m.Volume(), -1});
+                const bool slow = !f.runToEnd && ranOutOfTime(key);
+                TimeLimit limit(f.runToEnd ? 0 : g_stepSeconds);
+                Manifold m = slow ? Manifold() : print::grown(in.m, from.m.BoundingBox(), f.clearance, limit);
+                if (!slow && !limit.over()) return {m};
+                if (!slow) rememberSlow(key);
+                r.timedOut.insert(f.id);
+                error = "The part that goes in is too detailed: stopped after " + std::to_string((int)g_stepSeconds) + " s. Right-click this step in the timeline to let it run to the end";
+                return {};
+            });
+            if (!error.empty()) { r.errors[i] = error; continue; }
+            BodySolid& to = t->second;
+            made.erase(on);
+            to = cache.make(SolidKey("fit").add(from).add(grown[0]).add(f.id), from.m - grown[0].m, {&from, &grown[0]});
+            track.add(on, f.id, grown[0]);
+            if (to.empty()) { r.errors[i] = "Nothing is left of " + doc.bodyName(on); continue; }
+            if (from.m.Volume() - to.m.Volume() < 1e-6 * from.m.Volume()) warn(i, "They are further apart than that already, so nothing was taken away");
+            continue;
+        }
         if (f.type == FeatureType::Remove) {
             bool any = false;
             for (int k : f.moveBodies) {
@@ -4581,14 +4617,44 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             const BodySolid &keep = halves[0], &other = halves[1];
             const double film = 1e-6 * part.m.Volume();  // along a face of the body itself: what is on the other side is rounding, not a half
             if (keep.m.IsEmpty() || other.m.IsEmpty() || keep.m.Volume() < film || other.m.Volume() < film) { r.errors[i] = f.splitBy == 2 ? "The drawing doesn't go through the body, seen square to the sketch" : "The cut plane misses the body: change the position"; continue; }
-            part = keep;
+            std::vector<BodySolid> pegged;  // pegs across the cut: both halves with their holes, and the loose pegs
+            if (f.pegKind && f.combineOp == 0 && f.splitBy != 2) {  // (pegs need a flat cut)
+                print::PegSizes size{f.pegKind, f.pegCount, f.pegD, f.pegDeep, f.clearance};
+                std::string problem;
+                int placed = -1;
+                const SolidKey key = SolidKey("pegs").add(keep).add(other).add(n).add(at).add(size.kind).add(size.count).add(size.d).add(size.deep).add(size.room).add(f.id);
+                pegged = cache.tools(key, 3, {&keep, &other}, [&] {
+                    const print::Pegged p = print::pegs(keep.m, other.m, n, at, size);
+                    problem = p.error;
+                    placed = p.placed;
+                    // (an error, or fewer pegs than asked for, has to be said every time: nothing is kept then)
+                    return problem.empty() && placed == size.count ? std::vector<Manifold>{p.keep, p.other, p.pegs} : std::vector<Manifold>{};
+                });
+                if (!problem.empty()) { r.errors[i] = problem; continue; }
+                if (pegged.size() < 3) {  // the same with the number that does fit
+                    size.count = placed;
+                    pegged = cache.tools(SolidKey("fewer").add(key.text()), 3, {&keep, &other}, [&] {
+                        const print::Pegged p = print::pegs(keep.m, other.m, n, at, size);
+                        return std::vector<Manifold>{p.keep, p.other, p.pegs};
+                    });
+                    warn(i, "Only " + std::to_string(placed) + (placed == 1 ? " peg fits" : " pegs fit") + " here. Thinner pegs leave room for more");
+                }
+            }
+            part = pegged.empty() ? keep : pegged[0];
             made.erase(partId);
             track.add(partId, f.id, part);  // the fresh cut face (the rest is known already)
             if (f.combineOp == 0) {
                 if (f.sourceId < 1 || f.sourceId == std::max(1, f.body)) { r.errors[i] = "Pick a body for the other half"; continue; }
+                const BodySolid& cut = pegged.empty() ? other : pegged[1];
                 BodySolid& to = bodies[f.sourceId];
-                to = cache.make(SolidKey("half").add(f.sourceId).add(to).add(other).add(f.id), to.m + other.m, {&to, &other});
+                to = cache.make(SolidKey("half").add(f.sourceId).add(to).add(cut).add(f.id), to.m + cut.m, {&to, &cut});
                 track.copyTo(std::max(1, f.body), f.sourceId, refs::transformOf([](const Manifold& m) { return m; }));
+                if (!pegged.empty()) track.add(f.sourceId, f.id, to);
+                if (!pegged.empty() && f.pegKind == 1 && f.pegBody > 0 && f.pegBody != partId && f.pegBody != f.sourceId) {
+                    BodySolid& loose = bodies[f.pegBody];
+                    loose = cache.make(SolidKey("half").add(f.pegBody).add(loose).add(pegged[2]).add(f.id), loose.m + pegged[2].m, {&loose, &pegged[2]});
+                    track.add(f.pegBody, f.id, loose);
+                }
             }
             continue;
         }
@@ -5456,10 +5522,12 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (cut) {
             if (f.body == 0 ? !anyBody() : blank(partId)) { r.errors[i] = noBody(i, f.body, "Nothing to cut yet"); continue; }
             cutFrom(f, solid);
+            if (f.type == FeatureType::Hole && f.holeRoof && !holeThreaded(f) && si >= 0 && std::fabs(doc.features[si].plane.n.y) > 0.8661f)
+                warn(i, "This hole goes up and down, so it prints well as it is: it is left round");
             if (f.type == FeatureType::Hole && f.holeType && r.errors[i].empty()) {
                 float dia = f.holeDia;
                 if (si >= 0 && dia <= 0) for (const Shape& c : doc.features[si].shapes) if (c.id == f.shapeId) dia = c.diameter;
-                if (f.holeD2 <= dia) warn(i, f.holeType == 1 ? "The counterbore is not wider than the hole, so it does nothing" : "The countersink is not wider than the hole, so it does nothing");
+                if (f.holeD2 <= dia) warn(i, f.holeType == 1 ? "The counterbore is not wider than the hole, so it does nothing" : f.holeType == 3 ? "The nut is not wider than the hole, so it has nothing to rest on" : "The countersink is not wider than the hole, so it does nothing");
             }
         } else {
             addTo(partId, solid, f.id);
@@ -5911,9 +5979,10 @@ std::vector<Gap> findGaps(const BuildResult& r, double searchLength) {
 // ---------------------------------------------------------------------------------------------------
 // Wall thickness: a ray from each triangle's middle goes inwards; the first surface it meets within
 // maxDist is the far side of the wall. Triangles are put in a grid so each ray only tests its neighbours.
-std::vector<float> wallThickness(const BuildResult& r, float maxDist) {
+std::vector<float> wallThickness(const BuildResult& r, float maxDist, std::vector<int>* across) {
     size_t n = r.tris.size();
     std::vector<float> out(n, maxDist);
+    if (across) across->assign(n, -1);
     if (n == 0 || maxDist <= 0) return out;
     Vector3 lo = r.boundsMin, hi = r.boundsMax;
     float diag = Vector3Distance(lo, hi);
@@ -5960,7 +6029,7 @@ std::vector<float> wallThickness(const BuildResult& r, float maxDist) {
                         float v = Vector3DotProduct(d, qv) * inv;
                         if (v < -1e-5f || u + v > 1 + 1e-5f) continue;
                         float dist = Vector3DotProduct(e2, qv) * inv;
-                        if (dist > 1e-4f && dist < best) best = dist;
+                        if (dist > 1e-4f && dist < best) { best = dist; if (across) (*across)[t] = o; }
                     }
         out[t] = best;
     }

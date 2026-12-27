@@ -1290,7 +1290,7 @@ void App::drawTool3D() {
             const float bore = thread ? std::max(0.1f, r + f->clearance - (float)threadDepth(f->pitch)) : r;
             std::vector<Vector2> rings;
             const float r2 = std::max(r, f->holeD2 / 2);
-            if (f->holeType == 1) { const float d = std::min(f->holeDepth2, depth); rings = {{r2, 0}, {r2, d}, {r, d}}; }
+            if (f->holeType == 1 || f->holeType == 3) { const float d = std::min(f->holeDepth2, depth); rings = {{r2, 0}, {r2, d}, {r, d}}; }
             else if (f->holeType == 2) rings = {{r2, 0}, {r, (r2 - r) / std::tan(std::clamp(f->holeSink, 10.0f, 170.0f) * DEG2RAD / 2)}};
             else rings = {{r, 0}};
             const float from = rings.back().y;
@@ -1516,13 +1516,14 @@ void App::drawHoleSection(Feature* f, float height) {
     const bool blind = !f->holeThrough, tip = blind && f->holeTip > 0, thread = holeThreaded(*f);
     const float top = y0 + 30, bottom = y0 + height - 8, tall = bottom - top;
     const float r = 26, r2 = 50, wide = 95;
-    const float d2 = f->holeType == 1 ? 0.24f * tall : f->holeType == 2 ? 0.17f * tall : 0;
+    const bool step = f->holeType == 1 || f->holeType == 3;  // a counterbore, or a pocket for a nut
+    const float d2 = step ? 0.24f * tall : f->holeType == 2 ? 0.17f * tall : 0;
     const float deep = blind ? 0.72f * tall : tall, end = tip ? deep + 0.10f * tall : deep;
     auto at = [&](float x, float y) { return Vector2{cx + x, top + y}; };
     // the outline of the material on the right side, from the top edge of the hole down
     std::vector<Vector2> side;
     if (f->holeType == 0) side = {{r, 0}};
-    if (f->holeType == 1) side = {{r2, 0}, {r2, d2}, {r, d2}};
+    if (step) side = {{r2, 0}, {r2, d2}, {r, d2}};
     if (f->holeType == 2) side = {{r2, 0}, {r, d2}};
     const float in = thread ? r - 8 : r;  // the hole inside the thread
     if (thread) {
@@ -1582,7 +1583,7 @@ void App::drawHoleSection(Feature* f, float height) {
         for (float s : {-r2, r2}) { tick(cx + s, y); DrawLineEx({cx + s, y + 4}, {cx + s, top - 3}, 1, Fade(c, 0.6f)); }
         field(HoleD2, cx - fw / 2, y0, "mm");
     }
-    if (f->holeType == 1) {
+    if (step) {
         const float x = left + 14;
         for (float y : {top, top + d2}) DrawLineEx({x, y}, {cx - (y == top ? wide + 3 : r2 + 3), y}, 1.2f, c);
         DrawLineEx({x, top}, {x, top + d2}, 1.2f, c);
@@ -1634,7 +1635,7 @@ void App::drawHoleSection(Feature* f, float height) {
 bool App::drawHoleDialog(Feature* f) {
     // on a low window the distances go beside their edges and the picture gets smaller, so OK is always there
     const float room = ui::screenH() - kToolbarH - kStatusH - 16;
-    const bool tight = room < 690 + (m_holeMany && f->sketchId >= 0 ? 30 : 0) + (holeThreaded(*f) ? 30 : 0);
+    const bool tight = room < 690 + (m_holeMany && f->sketchId >= 0 ? 30 : 0) + (holeThreaded(*f) ? 30 : 0) + (holePrintRows(*f) ? 34 : 0);
     const int placeNow = m_holeCircle ? 2 : m_holeMany ? 1 : 0;
     const int place = panelDrop("Placement", {"Single hole", "Several holes", "At sketch circles"}, placeNow);
     if (place < 2 && placeNow < 2 && place != placeNow) {
@@ -1743,12 +1744,12 @@ bool App::drawHoleDialog(Feature* f) {
     }
     int thr = panelDrop("Extent", {"To a depth", "Through"}, f->holeThrough ? 1 : 0);
     if ((thr == 1) != f->holeThrough) { f->holeThrough = thr == 1; m_dirty = true; rebuild(); focusTool(); }
-    const int type = panelIcons("Type", 2300, {Icon::HoleSimple, Icon::HoleBore, Icon::HoleSink},
-                                {{"Simple", "The same width all the way."}, {"Counterbore", "A wider step at the top, so the head of a screw goes below the face."}, {"Countersink", "A cone at the top, for screws with a flat head."}}, f->holeType);
+    const int type = panelIcons("Type", 10336, {Icon::HoleSimple, Icon::HoleBore, Icon::HoleSink, Icon::HoleNut},
+                                {{"Simple", "The same width all the way."}, {"Counterbore", "A wider step at the top, so the head of a screw goes below the face."}, {"Countersink", "A cone at the top, for screws with a flat head."}, {"Nut pocket", "A pocket with six sides that holds a nut, so it can't turn.\nIts width is measured across the flats of the nut."}}, f->holeType);
     if (type != f->holeType) {
         const bool thrWas = f->holeThrough;
         const float deep = f->distance;
-        if (f->holeScrew >= 0 && f->holeKind < 3) applyHolePreset(*f, f->holeScrew, type);  // the sizes of that screw's head
+        if (f->holeScrew >= 0 && f->holeKind < 3) { applyHolePreset(*f, f->holeScrew, type == 3 ? 0 : type); applyHoleHead(*f, type); }  // the sizes of that screw's head, or of its nut
         else if (holeThreaded(*f)) applyHoleHead(*f, type);
         f->holeType = type;
         const Feature* sk = m_doc.find(f->sketchId);
@@ -1783,8 +1784,8 @@ bool App::drawHoleDialog(Feature* f) {
             } else {
                 const bool thrWas = f->holeThrough;
                 const int typeWas = f->holeType;
-                applyHolePreset(*f, next - 1, fit > 0 ? fit + 2 : f->holeType);
-                if (fit == 3) applyHoleHead(*f, typeWas);
+                applyHolePreset(*f, next - 1, fit > 0 ? fit + 2 : typeWas == 3 ? 0 : typeWas);
+                if (fit == 3 || (fit == 0 && typeWas == 3)) applyHoleHead(*f, typeWas);
                 if (fit != 1) f->holeThrough = thrWas;
                 toolChanged(HoleDia, 0);
             }
@@ -1809,6 +1810,7 @@ bool App::drawHoleDialog(Feature* f) {
         const int tip = panelIcons("Drill point", 2303, {Icon::TipFlat, Icon::TipAngled}, {{"Flat", "A flat bottom."}, {"Angled", "The cone a drill leaves. 118\xC2\xB0 is a normal drill."}}, f->holeTip > 0 ? 1 : 0);
         if (tip != (f->holeTip > 0 ? 1 : 0)) { f->holeTip = tip ? 118.0f : 0.0f; f->exprs.erase("holeTip"); m_dirty = true; rebuild(); }
     }
+    panelHolePrint(f);
     if (f->sketchId < 0) {
         panelText(m_holeCircle ? "Click a circle in a sketch: the hole goes there, straight into the part."
                                : m_holeMany ? "Click the face once for each hole. Then click up to two edges to measure them from."

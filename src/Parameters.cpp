@@ -36,7 +36,7 @@ const KeyInfo kFeatureKeys[] = {
     {"spacing", "Spacing", "spacing", L}, {"spacing2", "Row spacing", "row_spacing", L}, {"count", "Count", "count", P}, {"count2", "Rows", "rows", P},
     {"planeOffset", "Plane offset", "offset", L}, {"planeTilt", "Plane tilt", "tilt", A}, {"canvasWidth", "Picture width", "picture", L},
     {"holeDia", "Hole diameter", "diameter", L}, {"holeD2", "Head diameter", "head", L}, {"holeDepth2", "Head depth", "head_depth", L}, {"holeTip", "Drill point", "point", A},
-    {"holeSink", "Countersink angle", "sink", A}, {"holeOff1", "From edge 1", "edge1", L}, {"holeOff2", "From edge 2", "edge2", L}, {"edgeSize", "Size", "size", L}, {"edgeSize2", "Size at the other side", "size2", L},
+    {"holeSink", "Countersink angle", "sink", A}, {"holeSkin", "Layer to print on", "layer", L}, {"pegD", "Peg width", "peg", L}, {"pegDeep", "Peg depth in each half", "peg_depth", L}, {"holeOff1", "From edge 1", "edge1", L}, {"holeOff2", "From edge 2", "edge2", L}, {"edgeSize", "Size", "size", L}, {"edgeSize2", "Size at the other side", "size2", L},
     {"offX", "Shift X", "shift_x", L}, {"offY", "Shift Y", "shift_y", L},
     {"moveX", "X distance", "x", L}, {"moveY", "Z distance", "z", L}, {"moveZ", "Y distance", "y", L},  // (the world has Y up, the user Z)
     {"turnX", "X angle", "x_angle", A}, {"turnY", "Z angle", "z_angle", A}, {"turnZ", "Y angle", "y_angle", A},
@@ -81,7 +81,8 @@ bool inUse(const Feature& f, const std::string& key, float v) {
         if (key == "distance") return !f.holeThrough;
         if (key == "holeDia" || key == "holeTip") return v > 0;
         if (key == "holeD2") return f.holeType != 0;
-        if (key == "holeDepth2") return f.holeType == 1;
+        if (key == "holeDepth2") return f.holeType == 1 || f.holeType == 3;
+        if (key == "holeSkin") return v > 0;
         if (key == "holeSink") return f.holeType == 2;
         if (key.rfind("holeOff1", 0) == 0) return !f.edges.empty();
         if (key.rfind("holeOff2", 0) == 0) return f.edges.size() > 1;
@@ -102,8 +103,10 @@ bool inUse(const Feature& f, const std::string& key, float v) {
         if (key == "canvasWidth" || key == "thin") return !f.canvasData.empty();
         if (key == "meshReduce") return v > 0;
         return (key == "scale" && v != 1) || (key == "angle" && v != 0);
+    case FeatureType::FitGap: return key == "clearance";
     case FeatureType::Split: case FeatureType::PressPull: case FeatureType::Thicken: case FeatureType::Rib:
     case FeatureType::Emboss: case FeatureType::SplitFace: case FeatureType::ReplaceFace: case FeatureType::Web: case FeatureType::Bounding:
+        if (f.type == FeatureType::Split && any({"pegD", "pegDeep", "clearance"})) return f.pegKind && f.combineOp == 0 && f.splitBy != 2;
         return key == "distance" && (f.splitBy != 2 || f.conId >= 0);  // (a drawing has no distance)
     case FeatureType::Scale: return key == "scale";
     case FeatureType::Coil: return any({"pitch", "coilTurns", "coilWire"});

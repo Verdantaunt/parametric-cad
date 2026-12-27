@@ -210,6 +210,7 @@ App::App(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--stress-report") && i + 1 < argc) { m_stressOpen = m_stressAutoPending = true; m_scriptStress = argv[++i]; }
         else if (!std::strcmp(argv[i], "--thin") && i + 1 < argc) { m_thin = true; m_thinLimit = (float)std::atof(argv[++i]); }  // screenshots
         else if (!std::strcmp(argv[i], "--interference")) m_interference = true;  // screenshots
+        else if (!std::strcmp(argv[i], "--printcheck")) m_printOpen = true;  // screenshots
         else if (!std::strcmp(argv[i], "--motion")) { m_motionPlaying = true; m_studyTime = 1.3; }  // screenshots: mid-swing
         else if (!std::strcmp(argv[i], "--study")) m_studyOpen = true;  // screenshots: the motion study panel
         else if (!std::strcmp(argv[i], "--joint") && i + 2 < argc) { m_scriptJoint = std::atoi(argv[i + 1]); m_scriptJointValue = (float)std::atof(argv[i + 2]); i += 2; }
@@ -685,6 +686,12 @@ void App::loadSettings() {
         else if (key == "versions") m_versionOnSave = v != 0;
         else if (key == "datapanel") m_dataOpen = v != 0;
         else if (key == "collisions") m_warnCollisions = v != 0;
+        else if (key == "printx") m_bed.x = std::clamp(v, 10.0f, 5000.0f);
+        else if (key == "printy") m_bed.y = std::clamp(v, 10.0f, 5000.0f);
+        else if (key == "printz") m_bed.z = std::clamp(v, 10.0f, 5000.0f);
+        else if (key == "printwall") m_printWall = std::clamp(v, 0.05f, 10.0f);
+        else if (key == "printlean") m_overhangAngle = std::clamp(v, 0.0f, 89.0f);
+        else if (key == "printroom") m_fitRoom = std::clamp(v, 0.01f, 5.0f);
         else if (key == "liblist") m_libList = v != 0;
         else if (key == "libbyname") m_libByName = v != 0;
         else if (key == "updatecheck") m_updateCheckOnStart = v != 0;
@@ -712,6 +719,12 @@ void App::saveSettings() const {
         << "versions " << (m_versionOnSave ? 1 : 0) << "\n"
         << "datapanel " << (m_dataOpen ? 1 : 0) << "\n"
         << "collisions " << (m_warnCollisions ? 1 : 0) << "\n"
+        << "printx " << m_bed.x << "\n"
+        << "printy " << m_bed.y << "\n"
+        << "printz " << m_bed.z << "\n"
+        << "printwall " << m_printWall << "\n"
+        << "printlean " << m_overhangAngle << "\n"
+        << "printroom " << m_fitRoom << "\n"
         << "liblist " << (m_libList ? 1 : 0) << "\n"
         << "libbyname " << (m_libByName ? 1 : 0) << "\n"
         << "updatecheck " << (m_updateCheckOnStart ? 1 : 0) << "\n";
@@ -730,6 +743,11 @@ void App::resetSettings() {
     m_infill = 20;
     m_versionOnSave = true;
     m_updateCheckOnStart = true;
+    m_bed = {220, 220, 250};
+    m_printWall = 0.8f;
+    m_overhangAngle = 45;
+    m_fitRoom = 0.2f;
+    m_printFor = -1;
     saveSettings();
     if (ui::currentTheme() != 0) pickTheme(0);
     setUiScale(0);
@@ -1988,7 +2006,7 @@ void App::startFeature(FeatureType type) {
 bool App::copiesAlone(FeatureType t) {
     switch (t) {
     case FeatureType::Sketch: case FeatureType::EdgeFillet: case FeatureType::BodyShell: case FeatureType::Move: case FeatureType::Thread:
-    case FeatureType::Combine: case FeatureType::Joint: case FeatureType::Construct: case FeatureType::Remove:
+    case FeatureType::Combine: case FeatureType::Joint: case FeatureType::Construct: case FeatureType::Remove: case FeatureType::FitGap:
     case FeatureType::DeleteFace: case FeatureType::Draft: case FeatureType::SplitFace: case FeatureType::ReplaceFace: return false;
     default: return true;
     }
@@ -2236,6 +2254,10 @@ void App::focusMainField(const Feature& f) {
         if (Feature* s = m_doc.find(f.id)) focusNumber(1, s->distance);
         return;
     }
+    if (f.type == FeatureType::FitGap) {
+        if (Feature* s = m_doc.find(f.id)) focusNumber(10323, s->clearance);  // (FitRoom in AppPrint.cpp)
+        return;
+    }
     const bool offset = f.type == FeatureType::Construct && f.conKind == ConKind::OffsetPlane;
     char buf[32];
     float v = (offset || f.type == FeatureType::Extrude || f.type == FeatureType::Hole || f.type == FeatureType::Thread || f.type == FeatureType::Joint || f.type == FeatureType::PressPull || f.type == FeatureType::Thicken || f.type == FeatureType::Rib) ? f.distance : f.type == FeatureType::Pattern ? (float)f.count : f.angle;
@@ -2468,10 +2490,10 @@ void App::startLayFlat() {
     m_focusField      = -1;
 }
 
-void App::bestWayUp() {
+void App::bestWayUp(int which) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first"); return; }
-    int body = workBody();
+    const int body = which ? which : workBody();
     double now = 0, best = 0;
     Vector3 down = bestWayDown(m_build, body, m_overhangAngle, now, best);
     if (down.y < -0.999f) {
@@ -4009,9 +4031,12 @@ void App::addPrimitive(int kind) {
     size_t before = m_doc.features.size();
     int id = addPrimitiveFeatures(m_doc, kind, currentBody(), at);
     if (at >= 0) m_rollback += (int)(m_doc.features.size() - before);
+    if (kind == 10 && !m_build.empty)  // beside the part that is there
+        for (size_t k = 0, from = at >= 0 ? (size_t)at : before; k < m_doc.features.size() - before; k++)
+            if (Feature& f = m_doc.features[from + k]; f.type == FeatureType::Sketch) f.plane.origin.x = std::ceil(m_build.boundsMax.x) + 45;
     rebuild();
-    if (!m_build.empty && (int)m_doc.features.size() <= 5 && there.tri < 0 && !onPlane) fitView();
-    editFeature(id);
+    if (!m_build.empty && (kind == 10 || ((int)m_doc.features.size() <= 5 && there.tri < 0 && !onPlane))) fitView();
+    if (kind != 10) editFeature(id);  // (nothing to set on the fit test)
     if (m_mode == Mode::EditFeature) {  // adding it and its dialog are one step: Cancel takes it away again
         m_undo.pop_back();
         m_editBase--;
@@ -4026,7 +4051,8 @@ void App::addPrimitive(int kind) {
                                  "Box with lid added. Change box_w, box_d, box_h, box_wall and box_play in Parameters to resize it",
                                  "Hinge added: print it flat in one go, then snap it loose. Change hinge_l, hinge_w and hinge_play in Parameters",
                                  "",
-                                 "Snap-fit hook added. Change snap_l, snap_t, snap_catch and snap_w in Parameters; print it lying on its side for strength"};
+                                 "Snap-fit hook added. Change snap_l, snap_t, snap_catch and snap_w in Parameters; print it lying on its side for strength",
+                                 "Fit test added. Print it once: the tightest hole that the pin goes into tells how much room your printer needs"};
     if (tips[kind][0]) message(tips[kind]);
     if (const Feature* f = m_doc.find(id); f && f->primitive && m_mode == Mode::EditFeature) {  // a plain box, ball...: stands it free, or does it touch the part?
         m_autoOp = id;

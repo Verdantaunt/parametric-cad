@@ -214,7 +214,8 @@ enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, 
                          Remove,                    // takes bodies away from here on (Delete on a body)
                          DeleteFace, Draft, Thicken,  // on picked faces, curved ones too (src/FaceEdit.cpp)
                          Emboss, SplitFace, ReplaceFace, Web, Bounding,  // src/SolidTools.cpp
-                         Unfold, Refold };          // sheet `sourceId` lies flat between these two, so cuts can go across its bends
+                         Unfold, Refold,            // sheet `sourceId` lies flat between these two, so cuts can go across its bends
+                         FitGap };                  // room round body `sourceId` in body `body`, `clearance` mm on every side (src/Printing.cpp)
 
 // The construction tools. The numbers are saved in files: new ones go at the end of their own kind's numbers.
 enum class ConKind { OffsetPlane, AnglePlane, TangentPlane, MidPlane, PointsPlane, CylinderAxis, PointsAxis, EdgeAxis, VertexPoint, CentrePoint };
@@ -300,7 +301,7 @@ struct Feature {
     bool  shellOpenEnd = true;  // leave the far end open (a box), else closed (a hollow block)
     bool  shellOpenStart = false;  // leave the sketch end open too (a tube)
     // Hole (made from a sketch circle; depth in `distance`)
-    int   holeType = 0;         // 0 simple, 1 counterbore, 2 countersink
+    int   holeType = 0;         // 0 simple, 1 counterbore, 2 countersink, 3 a pocket for a nut (holeD2 across its flats, holeDepth2 deep)
     bool  holeThrough = true;   // through everything instead of a set depth
     float holeD2 = 12;          // counterbore / countersink diameter
     float holeDepth2 = 4;       // counterbore depth
@@ -311,6 +312,10 @@ struct Feature {
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
     float holeTip = 0;          // angle of the drill's point in degrees (118 = a normal drill), 0 = a flat bottom
     float holeSink = 90;        // countersink: the angle of its cone, in degrees
+    // 3D printing (src/Printing.cpp). The roof of a hole that lies on its side: 0 round, 1 a teardrop (45 degrees), 2 the same
+    // with its point cut off level. Which way is up is worked out when it is built.
+    int   holeRoof = 0;
+    float holeSkin = 0;         // counterbore or nut pocket that opens downwards: this much is left across the hole, to print on
     // Hole placed from edges: `edges` holds up to two straight edges, and the middle lies this far from each of them,
     // into the face. (The circle in the sketch is moved there.) No edges: where the circle is.
     float holeOff1 = 10, holeOff2 = 10;
@@ -398,6 +403,10 @@ struct Feature {
     // Web: walls `distance` thick on open lines of a sketch, down to the part (holeFlip: the other way).
     // Bounding: a box (combineOp 1: a cylinder along moveAxis) round body `sourceId` (0 = all), `distance` bigger all round.
     bool    straight = false;   // emboss: straight on, also on a round face, where it is wound round it otherwise
+    // Pegs across the cut (src/Printing.cpp): pegKind 0 none, 1 loose ones that become body `pegBody`, 2 fixed to the half that is
+    // cut off, 3 only holes in both halves (for a piece of filament or a dowel). `clearance` mm of room all round them.
+    int     pegKind = 0, pegCount = 2, pegBody = 0;
+    float   pegD = 5, pegDeep = 8;  // how wide, and how deep they go into each half
     int     motion = 0;
     float   motionMin = 0, motionMax = 90;
     Vector3 hingeA{0, 0, 0}, hingeB{0, 0, 0};
@@ -957,7 +966,7 @@ int         makeGroup(Document& doc, const std::vector<int>& ids);  // with ever
 constexpr int kScrewCount = 11;
 extern const char* const kScrewNames[kScrewCount];
 void applyHolePreset(Feature& f, int screw, int kind);
-void applyHoleHead(Feature& f, int type);    // room for that screw's head: 0 none, 1 counterbore, 2 countersink
+void applyHoleHead(Feature& f, int type);    // room for that screw's head: 0 none, 1 counterbore, 2 countersink, 3 a pocket for its nut
 bool screwHasInsert(int screw);              // is there a heat-set insert this size?
 constexpr int kHoleThread = 5;               // Feature::holeKind
 inline bool holeThreaded(const Feature& f) { return f.type == FeatureType::Hole && f.holeKind == kHoleThread; }

@@ -30,6 +30,7 @@ To put holes where you have drawn circles, set **Placement** to **At sketch circ
 | <img src="icons/HoleSimple.png" width="28" alt=""> Simple | Same width all the way |
 | <img src="icons/HoleBore.png" width="28" alt=""> Counterbore | A step, so that the head of a screw goes below the face |
 | <img src="icons/HoleSink.png" width="28" alt=""> Countersink | A cone, for screws with a flat head |
+| <img src="icons/HoleNut.png" width="28" alt=""> Nut pocket | A pocket with six sides, so that the nut can't turn. Its width is measured across the flats. |
 
 A hole goes through everything or to a depth. With a depth, the bottom is flat or pointed like from a drill (118°).
 

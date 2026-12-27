@@ -4,7 +4,7 @@
 
 |  | Tool | Where | What it does |
 | --- | --- | --- | --- |
-| <img src="icons/Measure.png" width="32" alt=""> | Measure | `I` | Click two points for the distance, a third for the angle. Point at a face for its area. |
+| <img src="icons/Measure.png" width="32" alt=""> | Measure | `I` | Click anything for its size, and one more thing for the distance and angle between them. |
 | <img src="icons/Mass.png" width="32" alt=""> | Properties | INSPECT | Size, volume, weight, length of filament and centre of mass, for each body. |
 | <img src="icons/Section.png" width="32" alt=""> | Section | INSPECT | Cuts the part open on screen across X, Y or Z. Z cuts it level. |
 | <img src="icons/XRay.png" width="32" alt=""> | X-ray | INSPECT | See through the part. |
@@ -13,7 +13,19 @@
 | <img src="icons/Overhang.png" width="32" alt=""> | Overhang | INSPECT | Faces that need support when printed. |
 | <img src="icons/ThinWall.png" width="32" alt=""> | Thin walls | INSPECT | Walls that are thinner than you say. |
 
-Select something, and its length, area or volume is written at the bottom right of the view.
+## Measure
+
+![The distance between two screw holes](images/measure.png)
+
+Press `I` and click a face, an edge, a corner, a whole body, a sketch line or a construction plane.
+
+- **One click** gives the diameter, length, area or volume.
+- **Two clicks** give the shortest distance, the distance between the centres of holes, the angle, and how far it is along X, Y and Z. You see the answer before you click the second one.
+- **Three corners** give the angle between them.
+- Click a number in the box to copy it.
+- Faces and edges that are picked before you press `I` are measured at once.
+
+Without a tool: select something, and its length, area or volume is written at the bottom right of the view.
 
 ## Section
 
