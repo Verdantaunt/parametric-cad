@@ -291,6 +291,8 @@ private:
     Rectangle cubeRect() const;  // where the view cube sits (left of the dialog when one is open)
     float pixelSize() const;
     float typed(int field, bool& has) const;
+    bool    typedValue(const std::string& s, float& v, std::string& why) const;  // of what stands in one of those boxes
+    void    keepFormula(SketchRule& r) const;
     void  message(const std::string& text);
     void  lookAt(const SketchPlane& plane);
     bool allInView() const;  // the whole part is on the screen

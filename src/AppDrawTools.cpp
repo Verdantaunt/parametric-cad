@@ -162,7 +162,7 @@ void App::commitNewShape(bool fromEnter) {
         m_activeField = 1;
         return;
     }
-    auto add = [&](RuleType t, std::vector<SketchRef> refs, float value = 0) { m_newRules.push_back(ruleOf(t, std::move(refs), value)); };
+    auto add = [&](RuleType t, std::vector<SketchRef> refs, float value = 0) { m_newRules.push_back(ruleOf(t, std::move(refs), value)); if (value > 0) keepFormula(m_newRules.back()); };
     const std::optional<SketchRef> on = !m_snapHits.empty() && m_snapHits[0].hasRef && Vector2Distance(m_snapHits[0].pos, m_start) < 1e-4f ? std::optional(m_snapHits[0].ref) : std::nullopt;
     const bool onPoint = on && (on->kind == RefKind::Point || on->kind == RefKind::Origin);
     switch (m_tool) {
@@ -308,7 +308,7 @@ void App::tangentClick(bool fromEnter) {
     m_snapHits.clear();
     m_newRules.clear();
     for (const SketchRef& l : m_tanLines) m_newRules.push_back(ruleOf(RuleType::Tangent, {l, kRound}));
-    if (has && m_tanLines.size() == 2) m_newRules.push_back(ruleOf(RuleType::Diameter, {kRound}, size));
+    if (has && m_tanLines.size() == 2) { m_newRules.push_back(ruleOf(RuleType::Diameter, {kRound}, size)); keepFormula(m_newRules.back()); }
     m_tanLines.clear();
     m_tanAt.clear();
     m_started = false;
