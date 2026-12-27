@@ -3064,7 +3064,10 @@ std::vector<Overlap> findOverlaps(const BuildResult& r) {
             Manifold both = i->second ^ j->second;
             double v = sharedVolume(both);
             if (v <= 0) continue;
-            out.push_back({i->first, j->first, v, trianglesOf(both)});
+            // Where the two also just touch, the lump has a film thinner than anything. It is not shown: what is left when the
+            // lump is laid over itself, moved a hair.
+            const Manifold lump = both ^ both.Translate({0.0021, 0.0033, 0.0017});
+            out.push_back({i->first, j->first, v, trianglesOf(sharedVolume(lump) > 0 ? lump : both)});
         }
     return out;
 }

@@ -351,13 +351,20 @@ bool precise(const FaceName& n) {
     return n.feature == kCutFace || n.role.rfind("cEnd", 0) == 0 || n.role.rfind("cStart", 0) == 0 || n.role.find('.') != std::string::npos;
 }
 
+// A face of a sheet without a name of its own: one of a flange, or any of them in a file from v1.28 and before. Only where it
+// is can tell, so it may be one that has a name now.
+static bool unnamed(const Document& doc, const FaceName& n) {
+    if (!n.role.empty()) return false;
+    const Feature* f = doc.find(n.source);
+    return f && f->type == FeatureType::SheetMetal;
+}
+
 // Same feature, and both on the same shape of its sketch (or the same kind of end): what is left of a name when lines were
 // added to or taken from the shape, so that its lines are numbered anew.
 static bool akin(const Document& doc, const FaceName& a, const FaceName& b) {
     if (a.feature != b.feature || a.source != b.source) return false;
     if (a.role == b.role) return true;
-    if (a.role.empty() || b.role.empty())  // (files from v1.28 and before have no names for the faces of a sheet)
-        if (const Feature* f = doc.find(a.source)) return f->type == FeatureType::SheetMetal;
+    if (unnamed(doc, a) || unnamed(doc, b)) return true;
     if (a.role.empty() || b.role.empty() || a.role[0] != 's' || b.role[0] != 's') return false;
     std::string sa = a.role.substr(0, a.role.find('.')), sb = b.role.substr(0, b.role.find('.'));
     if (sa != sb) return false;
@@ -1012,7 +1019,8 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
             measure(e, on);
             out.stored.push_back(e);
         };
-        std::set<int> cands = matching(false);
+        const bool vague = std::any_of(e.names.begin(), e.names.end(), [&](const auto& n) { return unnamed(m_doc, n.first) || unnamed(m_doc, n.second); });
+        std::set<int> cands = matching(vague);
         if (!cands.empty()) {
             bool all = false;
             std::vector<int> on = onPick(e, &cands, all);
@@ -1027,7 +1035,7 @@ EdgeResult Tracker::findEdges(const std::vector<EdgeRef>& picks, int body, const
                 continue;
             }
         }
-        bool loose = false;
+        bool loose = vague;
         if (cands.empty() && whole) { giveNames(e, here); keep(here); continue; }  // the same edge, now made by something else
         if (cands.empty()) { cands = matching(true); loose = true; }
 
@@ -1241,7 +1249,7 @@ bool Tracker::findFace(const EdgeRef& pick, const Bodies& bodies, FaceHit& hit) 
                 const Surface::Known known = sf.knownAs(t);
                 for (const Surface::Known& k : {known, Surface::Known{sf.nameOf(t), own}}) {  // (older files have the piece's own name)
                     if (k.name.feature != want.feature || k.name.source != want.source) continue;
-                    const bool exact = k.name == want;
+                    const bool exact = k.name == want && !unnamed(m_doc, want);
                     if (!exact && !akin(m_doc, k.name, want)) continue;
                     const float facing = Vector3DotProduct(toR(turn(k.base->back, toV(f.n))), pick.relN1);
                     if (facing < 0.2f) continue;

@@ -281,6 +281,17 @@ int checkAssembly() {
         report(ok, "assembly-nested", ok ? "components inside a component keep their place" : std::to_string(o.bodyIds.size()) + " bodies");
     }
     {
+        // a bar lies on a plate and runs into the wall on it: only what is in the wall is shown, not the side that touches
+        Document d;
+        addBlock(d, 1, {0, 0, 40, 40}, 0, 10);
+        addBlock(d, 1, {30, 0, 10, 40}, 0, 30);
+        addBlock(d, 2, {2, 10, 32, 20}, 9.99995f, 6);
+        const std::vector<Overlap> o = findOverlaps(build(d));
+        float from = 1e9f, to = -1e9f;
+        if (o.size() == 1) for (const Triangle3& t : o[0].tris) for (Vector3 v : {t.a, t.b, t.c}) { from = std::min(from, v.x); to = std::max(to, v.x); }
+        report(o.size() == 1 && std::fabs(from - 30) < 0.02f && std::fabs(to - 34) < 0.02f, "assembly-overlap", std::to_string(o.size()) + " overlap from " + std::to_string(from) + " to " + std::to_string(to) + " (want 1, 30 to 34)");
+    }
+    {
         // the pin (d 8) stands on the plate over the hole (d 10): straight down it goes in, a bit aside it doesn't
         auto down = [&](float x) { return bodiesHit(r, {3}, MatrixTranslate(x, -10, 0)); };
         bool ok = bodiesHit(r, {3}, MatrixIdentity()).empty() && down(0).empty() && down(4) == std::vector<int>{1} && findOverlaps(r).empty();

@@ -403,6 +403,20 @@ int checkSheet() {
         look("lower wall");
         s.at(wall).suppressed = true;
         look("no wall");
+        // the same in a file from before the faces of a sheet had names
+        s.at(s.sketch).shapes = {makeRect(1, {0, 0}, 80, 50)};
+        s.at(wall).suppressed = false;
+        s.at(wall).distance = 40;
+        s.at(hem).suppressed = true;
+        s.at(hole).edges = {left, front};
+        look("again");
+        for (EdgeRef& e : s.at(hole).edges) for (auto& [f1, f2] : e.names) f1.role = f2.role = "";
+        const std::vector<EdgeRef> old = s.at(hole).edges;
+        s.at(hem).suppressed = false;
+        look("old file");
+        s.at(hole).edges = old;
+        s.at(s.sketch).shapes = {makeRect(1, {0, 0}, 120, 70)};
+        look("old file, bigger");
         say(bad.empty(), "sheet-hole-then-hem", bad.empty() ? "stays 20, 15 from the edges" : "wrong after: " + bad);
     }
     {   // saved while the flat pattern was on the screen, and inserted in another design: the folded part goes in
