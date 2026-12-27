@@ -10,6 +10,8 @@
 // That is always right, only not as quick. BuildCache::make and BuildCache::tools are for the quick way: their key must hold everything that
 // decides how the result comes out.
 
+#include "Skin.h"
+
 #include <manifold/manifold.h>
 
 #include <cstdint>
@@ -32,6 +34,7 @@ struct SolidMark {
     std::shared_ptr<const std::vector<int>>  faces;       // the face that each of those triangles is on (BuildResult::triFace), once that was asked for
     std::shared_ptr<const SolidPlan>         plan;        // until it is worked out: how
     std::shared_ptr<const void>              keep;        // big data that the key only points at
+    std::shared_ptr<const Skins>             skins;       // the smooth surfaces behind its triangles, for saving (Skin.h)
     uint64_t                                 used = 0;    // the last build that asked for it
 };
 

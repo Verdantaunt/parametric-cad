@@ -120,6 +120,13 @@ Your old designs open as before.
 - **Work on this one only** for a component made here: the rest is faded, and new bodies go into it.
 - Components can lie in other components. Select them and press Make component.
 
+## Unreleased: smooth STEP files
+
+- **Lofts, twisted and curved sweeps, twisted extrudes, springs, threads and grip patterns are smooth in STEP files.** Before, they were thousands
+  of small flat pieces that made Fusion slow. A bottle made with Loft went from 18,243 faces to 4, and a twisted horn from 12,029 to 26.
+- **A grip pattern with crossing grooves is still many faces** (each little diamond has four sides), but about a third of what it was.
+- **New threads follow their crests exactly** and have fewer triangles. Threads in designs you already have stay as they are; make the thread again to get the new kind.
+
 ## Unreleased: broken files repaired, 3MF opened
 
 - **Broken STL and OBJ files are repaired when they come in.** Holes are covered, small gaps closed, triangles that are the wrong way round are
@@ -224,6 +231,41 @@ Tested automatically and by hand on Linux. Not tried on Windows yet.
 - **Round and slanted parts are more exact.** A twisted rod used to show 20 to 90 % too much stress, now it is 5 to 20 %. So a study you had from
   before can show slightly other numbers.
 - **Fixed:** the click after the first held face became a force. Now it is another held face, until you press Done.
+
+## Unreleased: parts that print the first time
+
+The MAKE tab now helps you before you open the slicer. All of it is about the shape of the part, so it works with any printer.
+
+- **Print check.** One list with everything that will go wrong: parts that stick out over nothing, long bridges, roofs of holes that sag, thin
+  walls, parts that are too big or fall over, and parts that are drawn so tight that they don't go together. Each line has a number that you also
+  see on the part. Click it and the view goes there. Most have a button that fixes it. Type in how big your printer is, once.
+- **Cut in two with pegs.** For parts that are too big. The pegs line the halves up. They can be loose, fixed to one half, or only holes for a
+  dowel or a piece of filament. It picks the longest side and the widest pegs that fit. The same settings are in *Split body*.
+- **Make room for a part.** Cuts a body away round another one, with the same gap all round. Change either part later and the gap follows.
+- **Fit test piece.** A pin and a plate with four holes, with 0.1 to 0.4 mm of room. Print it once to see which one your printer needs.
+- **Holes:** a *nut pocket* with the sizes for M2 to M20, a *teardrop* or *flat* roof for holes that lie on their side, and a thin *layer to print
+  on* for a counterbore or nut pocket that opens downwards.
+- **Best way up** has its own button in MAKE.
+
+Also:
+
+- **Two splits in one design:** the half from the second one landed in the same body as the half from the first. It gets a body of its own now.
+- **Your old designs open exactly as they were.**
+
+## Unreleased: drawings a workshop can use
+
+- **Holes say all about themselves.** Instead of only *Ø5.5*, a drawing now writes *4× Ø5.5 THRU* with the counterbore and its depth under it, *M8* with how
+  deep, and countersinks with their angle. The program places the notes where there is room. **Hole note** (`N`) puts one on the hole you click.
+- **Threads** are drawn the way drawings do it, with thin lines, and not as every single turn. **Middle lines** run through holes and round parts seen from the side.
+- **Fits.** Choose *Fit* as the tolerance of a dimension, H7 or g6 or H7/g6, and the card says what it means in millimetres (ISO 286). Write the class alone,
+  with its deviations, or with its limits.
+- **A big title block** with company, logo, weight (worked out from the material), surface finish, checked by, approved by, revision, and up to eight boxes of your own.
+- **Templates.** Save the look of a sheet under a name, use it on another one, or let every new drawing begin with it.
+- **The hole table** says what each hole is, and can have one line for each kind instead of one for each hole.
+- **Weld signs**, a second line in feature control frames, *all round* on signs, and ready-made notes such as *Break sharp edges*.
+- `Tab` goes to the next box in the card, and a card that is taller than the window scrolls.
+- **Fixed:** a round part with something against it could be written as Ø29.99 when it was Ø30.
+- **Old drawings look exactly as before.** Turn the new things on in the sheet settings: *All about the holes*, *Middle lines* and *Threads*.
 
 ## v1.28.0
 

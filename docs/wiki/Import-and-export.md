@@ -43,7 +43,8 @@ This has been tried both ways with Fusion, and the sizes come out right.
 | --- | --- |
 | Flat faces, holes, cylinders, cones, balls, rounded rims | Exact |
 | Splines, ellipses, letters | Smooth curves that follow very closely |
-| Threads, grips, twists, most lofts | Many small flat pieces |
+| Lofts, sweeps, twists, springs, threads and grips | Smooth free shapes that follow very closely |
+| Meshes, and curved sides that the program can't follow | Many small flat pieces |
 
 After saving, the program says what became of the shapes.
 

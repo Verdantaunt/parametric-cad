@@ -1,9 +1,11 @@
 #pragma once
 // Rebuilds the solid part from the document's features, in order.
 
+#include "Bores.h"
 #include "Construct.h"
 #include "Document.h"
 #include "MeshImport.h"
+#include "Skin.h"
 #include <array>
 #include <manifold/manifold.h>
 #include "SheetMetal.h"
@@ -63,7 +65,9 @@ struct BuildResult {
     std::map<int, SheetPlace>                  sheets;
     std::shared_ptr<const BodySolids>          solids;
     std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
+    std::map<uint32_t, std::pair<int, std::shared_ptr<const Skin>>> skins;  // ... and for lofts, sweeps and the like: the feature, and its smooth surfaces
     mutable std::shared_ptr<const PickTree>    pickTree;  // made the first time something is picked
+    std::map<int, ThreadInfo>                  threads;   // what drawings say about a step: its thread, or the insert its holes are for
     Vector3 boundsMin{0, 0, 0}, boundsMax{0, 0, 0};
     bool    empty = true;
 };
@@ -74,6 +78,9 @@ struct BuildMemory;
 std::shared_ptr<BuildMemory> makeBuildMemory();
 std::shared_ptr<BuildMemory> copyBuildMemory(const BuildMemory& m);
 BuildResult buildModel(const Document& doc, BuildMemory* memory = nullptr);
+bool hasThreads(const Document& doc);
+// The same with every thread as a smooth wall: a drawing shows threads with thin lines, not with their turns.
+BuildResult buildPlainThreads(const Document& doc, const BuildResult& real, BuildMemory* memory = nullptr);
 
 // The flat pattern of a sheet as the part is now, with the holes that later steps made in it. `note`: what isn't in it ("" = all is).
 bool flatPattern(const Document& doc, const BuildResult& r, int sheetId, sheet::Layout& out, std::string& error, std::string& note);
@@ -130,7 +137,8 @@ double overhangArea(const BuildResult& r, float angle);
 Vector3 bestWayDown(const BuildResult& r, int body, float angle, double& supportNow, double& supportBest);
 // Wall thickness for 3D printing: for every triangle, how far it is straight through the material to the
 // next surface (from the triangle's middle, against its normal). Values over maxDist come back as maxDist.
-std::vector<float> wallThickness(const BuildResult& r, float maxDist);
+// across: the triangle on that far side (-1 = none that close).
+std::vector<float> wallThickness(const BuildResult& r, float maxDist, std::vector<int>* across = nullptr);
 // Interference: where two bodies take up the same space.
 struct Overlap {
     int                    bodyA = 0, bodyB = 0;

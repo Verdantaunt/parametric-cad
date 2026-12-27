@@ -14,6 +14,9 @@
 // (Empty when `limit` runs out.)
 manifold::Manifold shrinkPart(const manifold::Manifold& part, double wall, int segs, const TimeLimit& limit);
 
+// The part with everything within `room` of it.
+manifold::Manifold growPart(const manifold::Manifold& part, double room, int segs, const TimeLimit& limit);
+
 // Leaving faces of a part open: with the lids put on them, the part goes on past those faces the way its sides were going, so what is
 // left after shrinkPart runs out through them.
 struct OpenFaces {

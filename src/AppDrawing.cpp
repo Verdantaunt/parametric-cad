@@ -4,6 +4,7 @@
 
 #include "App.h"
 #include "Drawing.h"
+#include "Fits.h"
 #include "FileDialog.h"
 #include "Library.h"
 #include "Ui.h"
@@ -127,30 +128,43 @@ void App::enterDrawing(bool on) {
         m_dwgSel = m_dwgHover = m_dwgDrag = {};
         m_dwgCard = false;
         dwgForgetThumbs();
+        dwgStartFromTemplate();
         updateDrawingViews();
         if (m_build.empty) message("Drawing: there is no part yet. Make one in DESIGN, then come back.");
     } else {
         dwgCancel();
         m_drawingWs = false;
-        if ((m_focusField >= 860 && m_focusField < 870) || (m_focusField >= 1800 && m_focusField < 1850)) m_focusField = -1;
+        if ((m_focusField >= 860 && m_focusField < 870) || (m_focusField >= 1800 && m_focusField < 1850) || (m_focusField >= 10200 && m_focusField < 10300)) m_focusField = -1;
     }
 }
 
+const BuildResult& App::dwgBuild(const DrawingSheet& sheet) {
+    if (sheet.threads || !hasThreads(m_doc)) return m_build;
+    if (m_dwgPlainAt == m_buildCount) return m_dwgPlain;
+    m_dwgPlainAt = m_buildCount;
+    if (!m_dwgMemory) m_dwgMemory = makeBuildMemory();
+    Document now = m_doc;  // up to the marker in the timeline, like m_build
+    if (m_builtUpTo >= 0) for (size_t i = m_builtUpTo; i < now.features.size(); i++) now.features[i].suppressed = true;
+    m_dwgPlain = buildPlainThreads(now, m_build, m_dwgMemory.get());
+    return m_dwgPlain;
+}
+
 void App::updateDrawingViews() {
+    DrawingSheet& sh = m_doc.drawing;
+    const BuildResult& b = dwgBuild(sh);
     // Only the bodies that are shown. Worked out again only when the part really changed.
-    double sum = (double)m_build.tris.size() + 1e3 * m_hiddenBodies.size();
-    for (int b : m_hiddenBodies) sum += b * 7.3;
-    for (const Triangle3& t : m_build.tris) sum += t.a.x * 1.1 + t.a.y * 1.3 + t.a.z * 1.7 + t.b.x * 0.7 + t.c.y * 0.3 + t.c.z * 0.9;
-    for (size_t i = 0; i < m_build.bodyIds.size() && i < m_build.bodyTris.size(); i++) sum += m_build.bodyIds[i] * 3.1 * (i + 1) + m_build.bodyTris[i].second * 0.17;
+    double sum = (double)b.tris.size() + 1e3 * m_hiddenBodies.size();
+    for (int h : m_hiddenBodies) sum += h * 7.3;
+    for (const Triangle3& t : b.tris) sum += t.a.x * 1.1 + t.a.y * 1.3 + t.a.z * 1.7 + t.b.x * 0.7 + t.c.y * 0.3 + t.c.z * 0.9;
+    for (size_t i = 0; i < b.bodyIds.size() && i < b.bodyTris.size(); i++) sum += b.bodyIds[i] * 3.1 * (i + 1) + b.bodyTris[i].second * 0.17;
     // a flat pattern can change while the folded part stays the same (another K factor)
     const bool flats = m_dwgBuild != m_buildCount && !m_dwgModel.flats.empty();
     if (m_dwgBuild != m_buildCount) { dwgForgetThumbs(); m_dwgModel.flats.clear(); }
     m_dwgBuild = m_buildCount;
-    DrawingSheet& sh = m_doc.drawing;
     const bool standard = sum != m_dwgSum || !m_dwgHave || m_dwgExploded != sh.exploded;
     if (standard || m_dwgSheet != m_doc.sheetAt || m_dwgProjection != sh.projection || dwgExtrasChanged(m_dwgExtra, sh.views) || flats) {
         dwg::readFlats(m_dwgModel, m_doc, m_build, sh);
-        dwg::refresh(m_dwgModel, m_build, m_hiddenBodies, sh, standard);
+        dwg::refresh(m_dwgModel, b, m_hiddenBodies, sh, standard);
     }
     m_dwgExtra = sh.views;
     m_dwgSum = sum;
@@ -181,7 +195,7 @@ void App::exportDrawing(DwgFile kind, const std::string& given) {
         std::vector<dwg::Scene> pages;
         for (int i = 0; i < m_doc.sheetCount(); i++) {
             if (i == m_doc.sheetAt) { pages.push_back(open); continue; }
-            keep.push_back(dwg::workOut(m_doc, i, m_build, m_hiddenBodies, title, m_doc.sheet(i).exploded == m_dwgExploded ? &m_dwgModel : nullptr));
+            keep.push_back(dwg::workOut(m_doc, i, dwgBuild(m_doc.sheet(i)), m_hiddenBodies, title, m_doc.sheet(i).exploded == m_dwgExploded && m_doc.sheet(i).threads == m_doc.drawing.threads ? &m_dwgModel : nullptr));
             pages.push_back(keep.back()->scene);
         }
         err = dwg::writePdf(path, pages);
@@ -236,6 +250,8 @@ std::string App::drawingHint() const {
     case kDwgSurface: return placing ? "Click where the sign goes." : "Surface texture: click the edge of the face. Esc: back to Select.";
     case kDwgFrame: return placing ? "Click where the frame goes." : "Feature control frame: click what it is about. Esc: back to Select.";
     case kDwgDatum: return placing ? "Click where the letter goes." : "Datum: click the edge to measure from. Esc: back to Select.";
+    case kDwgHoleNote: return placing ? "Click to place the note." : "Hole note: click a hole, seen from above. It says the size, depth, thread and how many there are. Esc: back to Select.";
+    case kDwgWeld: return placing ? "Click where the sign goes." : "Weld: click the joint. Esc: back to Select.";
     case kDwgBreak: return m_dwgStep == 0 ? "Break view: click where the part to leave out begins, in a flat view. Esc: back to Select." : "Click where it ends. Move sideways to make the view shorter, up or down to make it lower.";
     case kDwgLine: return m_dwgStep == 0 ? "Line: click where it starts, on a view or on the sheet. Esc: back to Select." : "Click the next point. Click the first one to close it. Enter or Esc: done. Alt: no snapping.";
     case kDwgRect: return m_dwgStep == 0 ? "Rectangle: click the first corner. Esc: back to Select." : "Click the opposite corner. Alt: no snapping.";
@@ -495,6 +511,7 @@ void App::drawingKeys() {
         if (IsKeyPressed(KEY_O)) setDwgTool(kDwgOrdinate);
         if (IsKeyPressed(KEY_K)) setDwgTool(kDwgBreak);
         if (IsKeyPressed(KEY_H)) dwgHoleTable();
+        if (IsKeyPressed(KEY_N)) setDwgTool(kDwgHoleNote);
         if (IsKeyPressed(KEY_R) && dwgNeedsTurnable().ok) dwgTurn();
         if (IsKeyPressed(KEY_P)) {
             dwgCancel();
@@ -638,7 +655,7 @@ void App::dwgPlace(const dwg::Scene& sc, Vector2 ms) {
     if (m_dwgTool == kDwgPicture && !sh.pictures.empty()) {
         DrawingPicture& p = sh.pictures.back();
         p.pos = {ms.x - p.width / 2, ms.y - p.width * p.ratio / 2};
-    } else if (m_dwgTool >= kDwgSurface && m_dwgTool <= kDwgDatum && !sh.symbols.empty()) {
+    } else if (dwgSigns() && !sh.symbols.empty()) {
         DrawingSymbol& y = sh.symbols.back();
         y.pos = Vector2Subtract(ms, l.toSheet(y.view, y.at));
     } else if (m_dwgTool == kDwgBase && !sh.views.empty()) {
@@ -831,11 +848,11 @@ void App::drawingInput() {
             }
         } else if (m_dwgStep < 2 || (t == kDwgDim && m_dwgHasEdge)) {
             // What this tool can use now: corners (also line ends and hole centres), edges, circles, round corners
-            const bool first = m_dwgStep == 0, placing = m_dwgStep == 2, symbol = t >= kDwgSurface && t <= kDwgDatum;
+            const bool first = m_dwgStep == 0, placing = m_dwgStep == 2, symbol = dwgSigns();
             const bool measures = dwgMeasures(), edgePair = t == kDwgAngle || t == kDwgExtend || (t == kDwgCentreLine && !first && m_dwgHasEdge);
-            const bool corners = !placing && !edgePair && t != kDwgRadius && t != kDwgDiameter && t != kDwgCentreMark && t != kDwgPattern && t != kDwgBalloon && t != kDwgProjected && t != kDwgText;
+            const bool corners = !placing && !edgePair && t != kDwgRadius && t != kDwgDiameter && t != kDwgHoleNote && t != kDwgCentreMark && t != kDwgPattern && t != kDwgBalloon && t != kDwgProjected && t != kDwgText;
             const bool edges = edgePair || placing || symbol || (first && (t == kDwgDim || t == kDwgLinear || t == kDwgAligned || t == kDwgCentreLine));
-            const bool circles = first && (t == kDwgDim || t == kDwgRadius || t == kDwgDiameter || t == kDwgCentreMark || t == kDwgPattern);
+            const bool circles = first && (t == kDwgDim || t == kDwgRadius || t == kDwgDiameter || t == kDwgHoleNote || t == kDwgCentreMark || t == kDwgPattern);
             const bool arcs = first && (t == kDwgDim || t == kDwgRadius || t == kDwgDiameter);
             const bool drawn = measures || t == kDwgCentreLine || t == kDwgCentreMark || t == kDwgPattern || t == kDwgExtend;  // only in flat views
             float best = 9 * pxMm, bestC = 6 * pxMm, bestE = 6 * pxMm;
@@ -1031,15 +1048,16 @@ void App::drawingInput() {
             sh.balloons.push_back({m_dwgHoverBody, m_dwgSnapView, l.toView(m_dwgSnapView, ms), Vector2Subtract(ms, l.centre[m_dwgSnapView]), false});
             break;
         }
-        case kDwgSurface: case kDwgFrame: case kDwgDatum: {
+        case kDwgSurface: case kDwgFrame: case kDwgDatum: case kDwgWeld: {
             if (!m_dwgSnapOk && !m_dwgEdgeOk) { message("Click an edge or a corner of a view"); break; }
             add();
             DrawingSymbol y;
-            y.kind = t - kDwgSurface;
+            y.kind = t == kDwgWeld ? 3 : t - kDwgSurface;
             y.view = m_dwgSnapView;
             y.at = m_dwgSnap;
             if (y.kind == 0) { y.type = 1; y.text = "Ra 3.2"; }
             if (y.kind == 1) { y.type = 7; y.text = "0.1"; y.datums = "A"; }
+            if (y.kind == 3) y.text = "a4";
             if (y.kind == 2) {  // the next letter
                 char c = 'A';
                 for (bool taken = true; taken && c < 'Z'; c += taken) {
@@ -1262,20 +1280,26 @@ void App::dwgToggleGaps(const dwg::Pick& p) {
     message(gaps ? "Its lines break where others cross them" : "Its lines are whole again");
 }
 
-void App::dwgAddPicture(const std::string& given) {
+// Ask for a picture file (or take the one given) and read it. false = there is none, and the user knows why.
+bool App::dwgReadPicture(const std::string& given, DrawingPicture& p) {
     const std::string path = given.empty() ? openFileDialog("Picture", "png;*.jpg;*.jpeg;*.bmp") : given;
-    if (path.empty()) return;
+    if (path.empty()) return false;
     std::string bytes;
-    if (!lib::readFile(path, bytes)) { message("Could not open " + path); return; }
-    if (bytes.size() > 8 * 1024 * 1024) { message("That picture is too big (over 8 MB): make it smaller first"); return; }
+    if (!lib::readFile(path, bytes)) { message("Could not open " + path); return false; }
+    if (bytes.size() > 8 * 1024 * 1024) { message("That picture is too big (over 8 MB): make it smaller first"); return false; }
     const size_t dot = path.find_last_of('.');
-    DrawingPicture p;
     p.ext = dot == std::string::npos ? ".png" : path.substr(dot);
     for (char& c : p.ext) c = (char)std::tolower((unsigned char)c);
     p.data = toBase64(bytes);
     const auto shade = dwg::pictureShade(p);
-    if (!shade) { message("Could not read that picture (PNG, JPG or BMP)"); return; }
+    if (!shade) { message("Could not read that picture (PNG, JPG or BMP)"); return false; }
     p.ratio = (float)shade->h / shade->w;
+    return true;
+}
+
+void App::dwgAddPicture(const std::string& given) {
+    DrawingPicture p;
+    if (!dwgReadPicture(given, p)) return;
     setDwgTool(kDwgSelect);
     DrawingSheet& sh = m_doc.drawing;
     const Vector2 paper = dwg::paperSize(sh.paper, sh.portrait), mouse = GetMousePosition();
@@ -1365,7 +1389,16 @@ void App::dwgMeasureClick(const dwg::Scene& sc) {
     };
     if (m_dwgStep == 0) {
         m_dwgHasEdge = false;
-        if (m_dwgSnapOk) {
+        if (t == kDwgHoleNote) {
+            const std::vector<dwg::ViewGeom>& views = m_dwgModel.views;
+            const int hole = m_dwgCircleOk ? dwg::boreAt(views[m_dwgSnapView], m_dwgCircle.c, m_dwgCircle.r) : -1;
+            if (hole < 0) { message(m_dwgCircleOk ? "This circle is not a hole that goes straight in. Use Diameter for it." : "Click a hole in a view that looks straight into it"); return; }
+            for (const dwg::Circle& c : views[m_dwgSnapView].circles)  // the arrow goes to its widest ring
+                if (!c.hidden && c.r > m_dwgCircle.r && Vector2Distance(c.c, m_dwgCircle.c) < 0.01f && dwg::boreAt(views[m_dwgSnapView], c.c, c.r) == hole) m_dwgCircle = c;
+            start(3, m_dwgCircle.c, {m_dwgCircle.r, 8});
+            m_dwgPending.offset = -45;
+            m_dwgPending.hole = 1;
+        } else if (m_dwgSnapOk) {
             m_dwgP1 = m_dwgSnap;
             m_dwgDimView = m_dwgSnapView;
             m_dwgStep = 1;
@@ -1511,6 +1544,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
         m_dwgSel = {};
         addAction(Icon::BaseView, "Base view", [this] { setDwgTool(kDwgBase); }, !m_build.empty, "V", false, "There is no part yet.");
         addAction(Icon::Dimension, "Dimension", [this] { setDwgTool(kDwgDim); }, !m_build.empty, "D", false, "There is no part yet.");
+        addAction(Icon::HoleNote, "Hole note", [this] { setDwgTool(kDwgHoleNote); }, !m_build.empty, "N", false, "There is no part yet.");
         addAction(Icon::Text, "Text", [this] { setDwgTool(kDwgText); }, !m_build.empty, "", false, "There is no part yet.");
         addAction(Icon::Line, "Line", [this] { setDwgTool(kDwgLine); }, true, "L");
         addAction(Icon::Picture, "Picture...", [this] { dwgAddPicture(); });
@@ -1540,7 +1574,7 @@ void App::dwgUpdateThumbs() {
     if (i < 0) return;
     Image img{};
     if (i == m_doc.sheetAt) img = sheetPicture(dwg::makeScene(m_doc, m_dwgModel, drawingFileTitle()), 260);
-    else img = sheetPicture(dwg::workOut(m_doc, i, m_build, m_hiddenBodies, drawingFileTitle(), m_doc.sheet(i).exploded == m_dwgExploded ? &m_dwgModel : nullptr)->scene, 260);
+    else img = sheetPicture(dwg::workOut(m_doc, i, dwgBuild(m_doc.sheet(i)), m_hiddenBodies, drawingFileTitle(), m_doc.sheet(i).exploded == m_dwgExploded && m_doc.sheet(i).threads == m_doc.drawing.threads ? &m_dwgModel : nullptr)->scene, 260);
     if (!img.data) return;
     if (m_dwgThumbs[i].id) UnloadTexture(m_dwgThumbs[i]);
     m_dwgThumbs[i] = LoadTextureFromImage(img);
@@ -1683,11 +1717,14 @@ void App::drawDrawingSheet() {
                 }
     }
     if (dwgMeasures() && m_dwgStep == 2 && l.has(m_dwgPending.view)) {
-        dwg::DimShape s = dwg::dimShape(m_dwgPending, l, [&](const std::string& t, float h) { return sp.textWidth(t, h); });
+        DrawingDim now = m_dwgPending;
+        if (now.hole == 1 && dwg::describeHole(now, m_dwgModel.views[now.view], l.units))
+            if (const int n = dwg::sameHoles(m_dwgModel.views[now.view], dwg::boreAt(m_dwgModel.views[now.view], now.a, now.b.x)); n > 1) now.prefix = std::to_string(n) + "\xC3\x97 ";
+        dwg::DimShape s = dwg::dimShape(now, l, [&](const std::string& t, float h) { return sp.textWidth(t, h); });
         for (const auto& [a, b] : s.lines) sp.polyline({a, b}, 0.25f, 0, hc);
         for (const auto& c : s.curves) sp.polyline(c, 0.25f, 0, hc);
         for (const auto& ar : s.arrows) sp.fill(ar, hc);
-        for (const dwg::SheetText& t : s.texts) sp.text(t.s, t.at, t.h, t.angle, t.align, hc);
+        for (const dwg::SheetText& t : s.texts) dwg::writeText(sp, t.s, t.at, t.h, t.angle, t.align, hc);
     }
     EndScissorMode();
     // zoom read-out
@@ -1715,6 +1752,7 @@ bool App::dwgText(int id, const char* label, std::string& value, const std::stri
     Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
     std::string tmp = value;
     bool changed = textField(id, r, tmp);
+    m_dwgTexts.push_back({id, tmp});
     if (tmp.empty() && m_focusField != id && !ghost.empty()) text(ghost, r.x + 6, r.y + 4, 13, col::faint);
     m_panelY += kRowH;
     if (changed) {
@@ -1790,27 +1828,70 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
             panelText("What this measured is not on the part any more, so the number may be wrong. Delete it and place a new one.", col::error);
         // An automatic one keeps following the part; what you set here is kept beside it once something changes.
         DrawingDim d = *shown;
-        if (m_dwgSel.kind == P::AutoDim) {
+        if (m_dwgSel.kind == P::Dim) d.prefix = sh.dims[i].prefix;
+        else {
             d.prefix.clear();
             for (const DrawingDim& e : sh.autoEdits) if (e.key == d.key) d.prefix = e.prefix;
         }
         const DrawingDim was = d;
         dwgText(865, "Before (2x, R)", d.prefix, shown->prefix);
-        dwgText(866, "After (H7)", d.suffix);
+        dwgText(866, "After it", d.suffix);
         dwgText(1801, "Text under it", d.note);
-        text("Tolerance", m_panelX, m_panelY + 5, 13, col::subtle);
-        m_panelY += 26;
-        int tol = d.tol;
-        if (choice({"None", "\xC2\xB1", "+ / -", "Limits"}, tol)) { beginChange(); d.tol = tol; }
+        const dwg::ViewGeom& geom = m_dwgModel.views[d.view];
+        const int bore = d.kind == 3 ? dwg::boreAt(geom, d.a, d.b.x) : -1;
+        const bool inside = bore < 0 || geom.mesh->bores[bore].inside;
+        if (bore >= 0 && inside) {
+            const int says = shown->holeDia > 0;
+            if (const int v = pickOne("Says", {"The diameter only", "All about the hole"}, says); v != says) d.hole = v;
+        }
+        std::vector<std::string> ways = {"None", "\xC2\xB1 the same", "+ / -", "Limits"};
+        if (d.kind != 5 && d.kind != 4) for (const char* w : {"Fit (H7)", "Fit with + / -", "Fit with limits"}) ways.push_back(w);
+        if (const int v = pickOne("Tolerance", ways, d.tol); v != d.tol) {
+            d.tol = v;
+            if (v >= 4 && d.fit.empty()) {
+                if (fits::known(d.suffix.substr(d.suffix.find_first_not_of(' ') == std::string::npos ? 0 : d.suffix.find_first_not_of(' ')))) {  // typed after the number, the way it was done before
+                    d.fit = d.suffix.substr(d.suffix.find_first_not_of(' '));
+                    d.suffix.clear();
+                } else d.fit = shown->holeSize.empty() ? inside ? "H7" : "h6" : inside ? "6H" : "6g";
+            }
+        }
+        if (d.tol >= 4) {
+            dwgText(10201, "Fit", d.fit);
+            float lo = 0, up = 0;
+            const float size = d.kind == 3 ? (shown->holeDia > 0 ? shown->holeDia : d.b.x * 2) : d.kind == 0 || d.kind == 6 ? std::fabs(d.b.x - d.a.x) : d.kind == 1 || d.kind == 7 ? std::fabs(d.b.y - d.a.y) : Vector2Distance(d.a, d.b);
+            const bool thread = !shown->holeSize.empty();
+            std::string hole, shaft;
+            auto gives = [&](const std::string& cls) {
+                auto one = [](float v) { char buf[16]; std::snprintf(buf, sizeof buf, "%+.3f", v); return std::fabs(v) < 5e-5f ? std::string("0") : std::string(buf); };
+                shows(cls.c_str(), one(up) + " / " + one(lo));
+            };
+            if (thread) panelText("On a thread this is its own class, like 6H in a hole and 6g on a screw.", col::subtle);
+            else if (fits::pair(d.fit, hole, shaft)) {
+                if (fits::limits(hole, size, lo, up)) gives(hole + " gives");
+                if (fits::limits(shaft, size, lo, up)) gives(shaft + " gives");
+                if (d.tol > 4) panelText("Two parts have no limits together, so only the classes are written.", col::subtle);
+            } else if (fits::limits(d.fit, size, lo, up)) gives("Gives (mm)");
+            else panelText(fits::known(d.fit) ? "There is no such class for this size." : "Not a class like H7, g6 or H7/g6.", col::tooltipWarn);
+            if (!thread) {
+                std::vector<std::string> names = {"Choose..."}, classes = {""};
+                auto offer = [&](const std::vector<fits::Common>& list) { for (const fits::Common& c : list) { names.push_back(std::string(c.cls) + "  " + c.what); classes.push_back(c.cls); } };
+                if (bore < 0 || inside) offer(fits::kHoles);
+                if (bore < 0 || !inside) offer(fits::kShafts);
+                if (m_build.bodyIds.size() > 1) offer(fits::kPairs);
+                if (const int v = panelDrop("Common ones", names, 0); v > 0) { beginChange(); d.fit = classes[v]; }
+            }
+        }
         auto tolerance = [&](int id, const char* label, float& v) { if (d.kind == 5) number(id, label, v); else length(id, label, v); };
         if (d.tol == 1) tolerance(1802, "Plus and minus", d.tolUp);
-        if (d.tol >= 2) { tolerance(1802, "Upper", d.tolUp); tolerance(1803, "Lower", d.tolLo); }
+        if (d.tol == 2 || d.tol == 3) { tolerance(1802, "Upper", d.tolUp); tolerance(1803, "Lower", d.tolLo); }
         d.gaps = pickOne("Crossed by others", {"Whole", "Broken"}, d.gaps) == 1;
-        if (d.prefix != was.prefix || d.suffix != was.suffix || d.note != was.note || d.tol != was.tol || d.tolUp != was.tolUp || d.tolLo != was.tolLo || d.gaps != was.gaps) {
+        if (d.fit != was.fit || d.hole != was.hole || d.prefix != was.prefix || d.suffix != was.suffix || d.note != was.note || d.tol != was.tol || d.tolUp != was.tolUp || d.tolLo != was.tolLo || d.gaps != was.gaps) {
             DrawingDim& e = *dwgSelectedDim();
             e.prefix = d.prefix;
             e.suffix = d.suffix;
             e.note = d.note;
+            e.fit = d.fit;
+            e.hole = d.hole;
             e.tol = d.tol;
             e.tolUp = d.tolUp;
             e.tolLo = d.tolLo;
@@ -1899,6 +1980,18 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         section("NOTE");
         dwgText(1800, "Text", sh.notes[i].text);
         panelText("| starts a new line.", col::subtle);
+        {
+            static const char* const ready[] = {"Break sharp edges 0.2-0.5 mm", "All undimensioned fillets R1", "Remove burrs", "Do not scale the drawing", "Deburr and degrease before painting", "Anodised, natural", "Powder coated, black", "Hardened 58-62 HRC", "3D printed: 0.2 mm layers, 20 % infill", "Tighten to 10 Nm"};
+            std::vector<std::string> names = {"Choose..."};
+            for (const char* r : ready) names.push_back(r);
+            if (const int v = panelDrop("Ready-made", names, 0); v > 0) {
+                beginChange();
+                std::string& t = sh.notes[i].text;
+                t = t.empty() || t == "Note" ? ready[v - 1] : t + "|" + ready[v - 1];
+                m_focusField = -1;
+                m_dirty = true;
+            }
+        }
         if (sh.notes[i].view >= 0) sh.notes[i].gaps = pickOne("Crossed by others", {"Whole", "Broken"}, sh.notes[i].gaps) == 1;
         gone = panelButton("Delete note  (Del)");
         break;
@@ -1918,6 +2011,7 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
             section("SURFACE TEXTURE");
             y.type = pickOne("Made by", {"Any way", "Machining", "Left as it is"}, y.type);
             dwgText(1811, "Roughness", y.text, "Ra 3.2");
+            y.around = pickOne("Counts for", {"This face", "All round"}, y.around) == 1;
         } else if (y.kind == 1) {
             section("FEATURE CONTROL FRAME");
             y.type = pickOne("Kind", std::vector<std::string>(dwg::kGeoNames, dwg::kGeoNames + 14), std::clamp(y.type, 0, 13));
@@ -1925,6 +2019,26 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
             y.dia = pickOne("Zone", {"Flat", "Round (\xC3\x98)"}, y.dia) == 1;
             y.material = pickOne("Condition", {"None", "Most material (M)", "Least material (L)"}, y.material);
             dwgText(1813, "Datums (A B C)", y.datums);
+            y.around = pickOne("Counts for", {"This one", "All round"}, y.around) == 1;
+            const bool had = y.two;
+            y.two = pickOne("Second line", {"None", "Under it"}, y.two) == 1;
+            if (y.two && !had && y.text2.empty()) { y.type2 = y.type; y.text2 = "0.05"; }
+            if (y.two) {
+                y.type2 = pickOne("Kind ", std::vector<std::string>(dwg::kGeoNames, dwg::kGeoNames + 14), std::clamp(y.type2, 0, 13));
+                dwgText(10202, ("Tolerance" + unitName).c_str(), y.text2, "0.05");
+                y.dia2 = pickOne("Zone ", {"Flat", "Round (\xC3\x98)"}, y.dia2) == 1;
+                dwgText(10203, "Datums (A B C)", y.datums2);
+            }
+        } else if (y.kind == 3) {
+            section("WELD");
+            y.type = pickOne("Kind", std::vector<std::string>(dwg::kWeldNames, dwg::kWeldNames + 6), std::clamp(y.type, 0, 5));
+            y.side = pickOne("Which side", {"By the arrow", "The other side", "Both"}, y.side);
+            dwgText(1811, "Size", y.text, "a4");
+            if (y.side == 2) dwgText(10202, "Size, other side", y.text2, y.text);
+            y.around = pickOne("Goes", {"Along the joint", "All the way round"}, y.around) == 1;
+            y.site = pickOne("Made", {"In the workshop", "Where it is put up"}, y.site) == 1;
+            dwgText(10204, "At the end", y.datums, "111, 135");
+            panelText("a4 = a throat of 4 mm, z6 = legs of 6 mm. The dashed line is for the other side of the joint.", col::subtle);
         } else {
             section("DATUM");
             dwgText(1814, "Letter", y.text);
@@ -1997,7 +2111,8 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         section("HOLE TABLE");
         shows("View", dwg::slotName(sh, sh.holeView));
         shows("Holes", std::to_string(sc.holes.size()));
-        panelText("X and Y are measured from the small circle at the lower left of the view. Drag the table to move it.", col::subtle);
+        sh.holeGroup = pickOne("Lines", {"One for each hole", "One for each kind"}, sh.holeGroup) == 1;
+        panelText(sh.holeGroup ? "Equal holes share a letter and are counted. Drag the table to move it." : "X and Y are measured from the small circle at the lower left of the view. Drag the table to move it.", col::subtle);
         gone = panelButton("Remove hole table  (Del)");
         break;
     case P::Revs: {
@@ -2162,7 +2277,6 @@ void App::drawDwgSheets() {
 // The tree, the sheets, and the card with settings on the right: of what is picked, else of the sheet.
 void App::drawDrawingPanel() {
     const dwg::Scene sc = dwg::makeScene(m_doc, m_dwgModel, drawingFileTitle());
-    const dwg::Layout& l = sc.l;
     const bool placingBase = m_dwgTool == kDwgBase && m_dwgStep == 2;
     if (placingBase) m_dwgCard = true;
     if (m_dwgSel.kind != dwg::Pick::None) m_dwgSheetCard = false;
@@ -2174,18 +2288,37 @@ void App::drawDrawingPanel() {
         DrawRectangleLinesEx(r, 1, col::border);
         titleBar({r.x + 1, r.y + 1, r.width - 2, 24}, picked ? "EDIT" : "SHEET SETTINGS");
         const Rectangle shut = {r.x + r.width - 24, r.y + 3, 20, 20};
-        const bool over = CheckCollisionPointRec(GetMousePosition(), shut);
-        if (over) DrawRectangleRec(shut, col::hover);
-        for (float s : {-1.0f, 1.0f}) DrawLineEx({shut.x + 10 - 4 * s, shut.y + 6}, {shut.x + 10 + 4 * s, shut.y + 14}, 1.5f, over ? col::text : col::subtle);
+        const bool onShut = CheckCollisionPointRec(GetMousePosition(), shut);
+        if (onShut) DrawRectangleRec(shut, col::hover);
+        for (float s : {-1.0f, 1.0f}) DrawLineEx({shut.x + 10 - 4 * s, shut.y + 6}, {shut.x + 10 + 4 * s, shut.y + 14}, 1.5f, onShut ? col::text : col::subtle);
         m_panelX = r.x + 12;
         m_panelW = r.width - 24;
         m_panelY = r.y + 34;
-        BeginScissorMode((int)(r.x * ui::scale()), (int)(r.y * ui::scale()), (int)(r.width * ui::scale()), (int)(r.height * ui::scale()));
+        const Rectangle in = {r.x + 1, r.y + 26, r.width - 7, r.height - 28};
+        const float over = std::max(0.0f, m_dwgCardH - r.height);  // what does not fit
+        if (over > 0 && CheckCollisionPointRec(GetMousePosition(), in) && m_menuOpen < 0) m_dwgCardScroll -= GetMouseWheelMove() * 44;
+        m_dwgCardScroll = std::clamp(m_dwgCardScroll, 0.0f, over);
+        m_panelY -= m_dwgCardScroll;
+        clipPanel(in);
+        m_dwgTexts.clear();
+        const int typing = m_focusField;
         if (picked) drawDwgSelection(sc);
-        else drawDwgSheetSettings(l);
-        EndScissorMode();
-        m_dwgCardH = m_panelY - r.y + 8;
-        if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
+        else drawDwgSheetSettings(sc);
+        unclipPanel();
+        if (IsKeyPressed(KEY_TAB))  // on to the next text, or with Shift the one before
+            for (int k = 0, n = (int)m_dwgTexts.size(); k < n; k++)
+                if (m_dwgTexts[k].first == typing) {
+                    const auto& [id, value] = m_dwgTexts[(k + (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) ? n - 1 : 1)) % n];
+                    dwgFocus(id, value);
+                    m_fieldUndoTaken = false;
+                    break;
+                }
+        m_dwgCardH = m_panelY + m_dwgCardScroll - r.y + 8;
+        if (over > 0) {
+            const float room = in.height, h = room * room / (room + over);
+            DrawRectangleRec({r.x + r.width - 5, in.y + (room - h) * m_dwgCardScroll / over, 3, h}, col::faint);
+        }
+        if (onShut && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken) {
             m_mouseUsed = true;
             if (placingBase) setDwgTool(kDwgSelect);
             m_dwgCard = false;
@@ -2195,81 +2328,6 @@ void App::drawDrawingPanel() {
     }
     drawDwgTree(sc);
     drawDwgSheets();
-}
-
-void App::drawDwgSheetSettings(const dwg::Layout& l) {
-    DrawingSheet& sh = m_doc.drawing;
-    auto section = [&](const char* t) {
-        text(t, m_panelX, m_panelY + 2, 12, col::subtle, Weight::Bold);
-        m_panelY += 20;
-    };
-    // (panelChoice builds the part again, which a sheet does not need)
-    auto choice = [&](const char* label, const std::vector<std::string>& names, int now) {
-        int v = panelDrop(label, names, now);
-        if (v == now) return -1;
-        beginChange();
-        m_dirty = true;
-        return v;
-    };
-    auto onOff = [&](const char* label, bool& v) { if (int i = choice(label, {"On", "Off"}, v ? 0 : 1); i >= 0) v = i == 0; };
-    dwgText(1810, "Name", sh.name, "Sheet" + std::to_string(m_doc.sheetAt + 1));
-    std::vector<std::string> papers;
-    for (int i = 0; i < dwg::kPaperCount; i++) papers.push_back(dwg::paperName(i));
-    if (int v = choice("Paper", papers, sh.paper); v >= 0) { sh.paper = v; m_dwgZoom = 0; }
-    if (int v = choice("Orientation", {"Landscape", "Portrait"}, sh.portrait); v >= 0) { sh.portrait = v == 1; m_dwgZoom = 0; }
-    {
-        text("Scale", m_panelX, m_panelY + 5, 13, col::subtle);
-        float bx = m_panelX + m_panelW - 170;
-        int cur = 0;
-        for (int i = 0; i < dwg::kScaleCount; i++)
-            if (std::fabs(dwg::kScales[i] - l.scale) < 1e-6f) cur = i;
-        if (button({bx, m_panelY, 26, 24}, "-", false, cur < dwg::kScaleCount - 1)) { beginChange(); sh.scaleIndex = cur + 1; m_dirty = true; }
-        textCentered(dwg::scaleText(l.scale), {bx + 28, m_panelY, 60, 24}, 14, col::text, Weight::Bold);
-        if (button({bx + 90, m_panelY, 26, 24}, "+", false, cur > 0)) { beginChange(); sh.scaleIndex = cur - 1; m_dirty = true; }
-        if (button({bx + 120, m_panelY, 50, 24}, "Auto", sh.scaleIndex < 0)) { beginChange(); sh.scaleIndex = -1; m_dirty = true; }
-        m_panelY += kRowH;
-    }
-    if (int v = choice("Projection", {"1st angle (ISO)", "3rd angle (US)"}, sh.projection); v >= 0) sh.projection = v;
-    if (int v = choice("Units", {"mm", "inches", "mm [inches]", "inches [mm]"}, sh.units); v >= 0) sh.units = v;
-    if (int v = choice("Decimals", {"Automatic", "0", "1", "2", "3", "4"}, sh.decimals + 1); v >= 0) sh.decimals = v - 1;
-    onOff("Hidden lines", sh.hidden);
-    onOff("Centre marks", sh.centreLines);
-    onOff("Auto dimensions", sh.autoDims);
-    onOff("Zones on the edge", sh.zones);
-    bool moved = false;
-    for (Vector2 m : sh.move) moved |= m.x != 0 || m.y != 0;
-    if (moved && panelButton("Put views back in place")) {
-        beginChange();
-        for (Vector2& m : sh.move) m = {0, 0};
-        m_dirty = true;
-    }
-    int hidden = 0;
-    for (const DrawingDim& e : sh.autoEdits) hidden += e.hide;
-    for (const DrawingBalloon& b : sh.balloons) hidden += b.hide;
-    if (hidden && panelButton(("Show " + std::to_string(hidden) + " hidden again").c_str())) {
-        beginChange();
-        m_dirty = true;
-        for (DrawingDim& e : sh.autoEdits) e.hide = false;
-        sh.balloons.erase(std::remove_if(sh.balloons.begin(), sh.balloons.end(), [](const DrawingBalloon& b) { return b.hide; }), sh.balloons.end());
-    }
-    m_panelY += 4;
-    section("TITLE BLOCK");
-    dwgText(860, "Title", sh.title, drawingFileTitle());
-    dwgText(861, "Part number", sh.partNo);
-    dwgText(862, "Material", sh.material);
-    dwgText(863, "Drawn by", sh.drawnBy);
-    dwgText(864, "Date", sh.date, "today");
-    {
-        text("ISO 2768", m_panelX, m_panelY + 5, 13, col::subtle);
-        static const char* names[5] = {"Off", "f", "m", "c", "v"};
-        float bx = m_panelX + m_panelW - 170;
-        for (int i = 0; i < 5; i++) {
-            Rectangle b = {bx + i * 34.5f, m_panelY, 32, 24};
-            if (button(b, names[i], sh.generalTol == i) && sh.generalTol != i) { beginChange(); sh.generalTol = i; m_dirty = true; }
-            if (CheckCollisionPointRec(GetMousePosition(), b)) setTip(1850 + i, b, "General tolerance", "Goes in the title block and counts for every size\nwithout a tolerance of its own (ISO 2768-1):\nf fine, m medium, c coarse, v very coarse.");
-        }
-        m_panelY += kRowH;
-    }
 }
 
 // A sheet as a picture `w` pixels wide. Not while a frame is being drawn.
@@ -2296,5 +2354,6 @@ Image App::sheetPicture(const dwg::Scene& sc, int w) {
 
 // The open sheet of a design as a picture, for the documentation pages.
 Image App::renderDrawing(const Document& doc, const BuildResult& b, const std::string& title, int w) {
-    return sheetPicture(dwg::workOut(doc, doc.sheetAt, b, {}, title)->scene, w);
+    if (doc.drawing.threads || !hasThreads(doc)) return sheetPicture(dwg::workOut(doc, doc.sheetAt, b, {}, title)->scene, w);
+    return sheetPicture(dwg::workOut(doc, doc.sheetAt, buildPlainThreads(doc, b), {}, title)->scene, w);
 }

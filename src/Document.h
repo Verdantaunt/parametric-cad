@@ -214,7 +214,8 @@ enum class FeatureType { Sketch, Extrude, Revolve, Pattern, Mirror, Loft, Hole, 
                          Remove,                    // takes bodies away from here on (Delete on a body)
                          DeleteFace, Draft, Thicken,  // on picked faces, curved ones too (src/FaceEdit.cpp)
                          Emboss, SplitFace, ReplaceFace, Web, Bounding,  // src/SolidTools.cpp
-                         Unfold, Refold };          // sheet `sourceId` lies flat between these two, so cuts can go across its bends
+                         Unfold, Refold,            // sheet `sourceId` lies flat between these two, so cuts can go across its bends
+                         FitGap };                  // room round body `sourceId` in body `body`, `clearance` mm on every side (src/Printing.cpp)
 
 // The construction tools. The numbers are saved in files: new ones go at the end of their own kind's numbers.
 enum class ConKind { OffsetPlane, AnglePlane, TangentPlane, MidPlane, PointsPlane, CylinderAxis, PointsAxis, EdgeAxis, VertexPoint, CentrePoint };
@@ -300,7 +301,7 @@ struct Feature {
     bool  shellOpenEnd = true;  // leave the far end open (a box), else closed (a hollow block)
     bool  shellOpenStart = false;  // leave the sketch end open too (a tube)
     // Hole (made from a sketch circle; depth in `distance`)
-    int   holeType = 0;         // 0 simple, 1 counterbore, 2 countersink
+    int   holeType = 0;         // 0 simple, 1 counterbore, 2 countersink, 3 a pocket for a nut (holeD2 across its flats, holeDepth2 deep)
     bool  holeThrough = true;   // through everything instead of a set depth
     float holeD2 = 12;          // counterbore / countersink diameter
     float holeDepth2 = 4;       // counterbore depth
@@ -311,6 +312,10 @@ struct Feature {
     bool  holeFlip = false;     // drill along the sketch normal instead of against it
     float holeTip = 0;          // angle of the drill's point in degrees (118 = a normal drill), 0 = a flat bottom
     float holeSink = 90;        // countersink: the angle of its cone, in degrees
+    // 3D printing (src/Printing.cpp). The roof of a hole that lies on its side: 0 round, 1 a teardrop (45 degrees), 2 the same
+    // with its point cut off level. Which way is up is worked out when it is built.
+    int   holeRoof = 0;
+    float holeSkin = 0;         // counterbore or nut pocket that opens downwards: this much is left across the hole, to print on
     // Hole placed from edges: `edges` holds up to two straight edges, and the middle lies this far from each of them,
     // into the face. (The circle in the sketch is moved there.) No edges: where the circle is.
     float holeOff1 = 10, holeOff2 = 10;
@@ -341,8 +346,10 @@ struct Feature {
     float   pitch = 1.25f;
     bool    threadInside = false;  // a nut thread (cut) instead of a bolt thread
     float   clearance = 0.2f;      // extra room in nut threads so printed parts fit
+    bool    threadExact = true;    // false in files from before v1.29: made with small steps along the crests (see makeThread)
     bool    threadOnFace = false;  // made by clicking a round face: a hole's face is the inside of its thread, so that is cut outwards
     bool    threadFull = false;    // as long as the round face is, whatever `distance` says
+    bool    threadPlain = false;   // for drawings: this step and a threaded hole make only a smooth wall (never in a saved design)
     bool    threadRight = true;    // false in files from before v1.25: a thread going into a face then winds left
     // Coil: a spring around a sketch circle (pitch in `pitch`, direction from holeFlip)
     float   coilTurns = 5;
@@ -397,6 +404,10 @@ struct Feature {
     // Web: walls `distance` thick on open lines of a sketch, down to the part (holeFlip: the other way).
     // Bounding: a box (combineOp 1: a cylinder along moveAxis) round body `sourceId` (0 = all), `distance` bigger all round.
     bool    straight = false;   // emboss: straight on, also on a round face, where it is wound round it otherwise
+    // Pegs across the cut (src/Printing.cpp): pegKind 0 none, 1 loose ones that become body `pegBody`, 2 fixed to the half that is
+    // cut off, 3 only holes in both halves (for a piece of filament or a dowel). `clearance` mm of room all round them.
+    int     pegKind = 0, pegCount = 2, pegBody = 0;
+    float   pegD = 5, pegDeep = 8;  // how wide, and how deep they go into each half
     int     motion = 0;
     float   motionMin = 0, motionMax = 90;
     Vector3 hingeA{0, 0, 0}, hingeB{0, 0, 0};
@@ -526,10 +537,15 @@ struct DrawingDim {
     // Sheet mm from point a to the dimension line. Diameter and radius: leader angle, degrees. Angle: radius of the arc.
     float offset = 10;
     std::string prefix, suffix;  // around the number, e.g. "2x " or " H7"
-    // Tolerance: 0 none, 1 plus/minus (tolUp), 2 deviations (tolUp over tolLo, signed), 3 limits (biggest over smallest size)
+    // Tolerance: 0 none, 1 plus/minus (tolUp), 2 deviations (tolUp over tolLo, signed), 3 limits (biggest over smallest size),
+    // 4 a fit (ISO 286): the class, 5 the class with its deviations, 6 ... with its limits
     int   tol = 0;
     float tolUp = 0.1f, tolLo = -0.1f;
+    std::string fit;         // "H7", "g6" or "H7/g6"
     std::string note;        // small text under the dimension line
+    int   hole = -1;         // a diameter of a hole says all about it: depth, thread, counterbore. 0 no, 1 yes, -1 automatic ones: DrawingSheet::holeNotes, others: no
+    std::string holeSize, holeMore;  // ... that text: "M8", and what comes after it ("\n" = a new line). Filled in by dwg::makeScene, not saved
+    float holeDia = 0;
     // In DrawingSheet::autoEdits: which automatic dimension this changes, and whether it is dragged or taken away
     std::string key;
     bool  moved = false, hide = false;
@@ -572,15 +588,22 @@ struct DrawingMark {
     Vector2 c{0, 0};         // edge extension: the corner the lines from a and b run to
 };
 struct DrawingSymbol {
-    int     kind = 0;        // 0 surface texture, 1 feature control frame, 2 datum
+    int     kind = 0;        // 0 surface texture, 1 feature control frame, 2 datum, 3 weld
     int     view = 0;
     Vector2 at{0, 0};        // what it points at (view mm)
     Vector2 pos{0, 0};       // sheet mm from there to the symbol
-    int     type = 0;        // surface: 0 any way, 1 machined, 2 left as it is. Frame: dwg::kGeoNames
-    std::string text;        // surface: "Ra 3.2". Frame: the tolerance. Datum: its letter
+    int     type = 0;        // surface: 0 any way, 1 machined, 2 left as it is. Frame: dwg::kGeoNames. Weld: dwg::kWeldNames
+    std::string text;        // surface: "Ra 3.2". Frame: the tolerance. Datum: its letter. Weld: its size, "a4"
     bool    dia = false;     // frame: a round tolerance zone
     int     material = 0;    // frame: 0 none, 1 maximum material (M), 2 least material (L)
-    std::string datums;      // frame: letters, "A B C"
+    std::string datums;      // frame: letters, "A B C". Weld: what stands at the end of it, "111"
+    // Frame: a second line under the first one
+    bool        two = false, dia2 = false;
+    int         type2 = 0;
+    std::string text2{}, datums2{};  // (weld: text2 = the size on the other side)
+    bool        around = false;  // counts all the way round
+    int         side = 0;        // weld: 0 the side the arrow is on, 1 the other side, 2 both
+    bool        site = false;    // weld: made where it is put up, not in the workshop
 };
 // A long view made shorter: a stretch of it is left out, and the rest moves together.
 struct DrawingBreak {
@@ -625,6 +648,11 @@ struct DrawingSheet {
     bool  centreLines = true; // centre marks on circles
     Vector2 move[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};  // sheet mm each view was dragged from its place
     std::string title, partNo, material, drawnBy, date;
+    int   titleStyle = 0;       // title block: 0 small, 1 big, with the ones below in it too
+    std::string company, checkedBy, approvedBy, surface;
+    std::string weight;         // "" = worked out, when the material is one we know
+    std::vector<std::pair<std::string, std::string>> fields;  // boxes of one's own: name, text
+    DrawingPicture logo;        // (only the picture itself counts)
     std::vector<DrawingDim> dims;  // dimensions added by hand
     std::vector<DrawingDim> autoEdits;  // changes to automatic dimensions (tolerance, text, place), found by key
     std::vector<DrawingView> views;     // section and detail views
@@ -643,10 +671,14 @@ struct DrawingSheet {
     int   style[4] = {-1, -1, -1, -1};            // dwg::Style of the standard views, -1 = like the sheet
     int   holeView = -1;        // the view the hole table counts, -1 = no table
     Vector2 holeMove{0, 0};     // sheet mm it was dragged
+    bool  holeGroup = false;    // one line for equal holes, without their places
     bool  partsList = false;    // table over the title block
     bool  autoBalloons = false; // a numbered balloon on every item
     bool  exploded = false;     // isometric view with the bodies pulled apart
     Vector2 partsMove{0, 0};    // sheet mm the parts list was dragged
+    bool  holeNotes = true;     // automatic hole diameters say all about the hole. (Off in sheets from before this was there, as are the next two)
+    bool  axes = true;          // centre lines along holes and round parts seen from the side
+    int   threads = 0;          // 0 the way drawings show them, with thin lines; 1 every turn
     int   generalTol = 0;       // 0 none, 1..4 = ISO 2768 f, m, c, v (title block)
     std::map<int, std::string> partMaterials;  // body -> material typed in the parts list
     bool  made = false;       // asked for from the project page: listed there even with nothing changed on it
@@ -655,7 +687,7 @@ struct DrawingSheet {
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y ||
                                !autoEdits.empty() || !views.empty() || !balloons.empty() || !notes.empty() || partsList || autoBalloons ||
-                               exploded || generalTol || !partMaterials.empty(); }
+                               exploded || holeGroup || titleStyle || !company.empty() || !checkedBy.empty() || !approvedBy.empty() || !surface.empty() || !weight.empty() || !fields.empty() || !logo.data.empty() || !holeNotes || !axes || threads || generalTol || !partMaterials.empty(); }
 };
 
 // RENDER workspace: materials and the scene around the part. Saved in the design.
@@ -956,7 +988,7 @@ int         makeGroup(Document& doc, const std::vector<int>& ids);  // with ever
 constexpr int kScrewCount = 11;
 extern const char* const kScrewNames[kScrewCount];
 void applyHolePreset(Feature& f, int screw, int kind);
-void applyHoleHead(Feature& f, int type);    // room for that screw's head: 0 none, 1 counterbore, 2 countersink
+void applyHoleHead(Feature& f, int type);    // room for that screw's head: 0 none, 1 counterbore, 2 countersink, 3 a pocket for its nut
 bool screwHasInsert(int screw);              // is there a heat-set insert this size?
 constexpr int kHoleThread = 5;               // Feature::holeKind
 inline bool holeThreaded(const Feature& f) { return f.type == FeatureType::Hole && f.holeKind == kHoleThread; }
@@ -988,3 +1020,7 @@ void        setUserAxis(Feature& f, int axis);
 std::string saveDocument(const Document& doc);
 bool        sameDocument(const Document& a, const Document& b);  // would they be saved as the same file?
 bool        loadDocument(const std::string& text, Document& doc, std::string& error);
+
+// What a drawing looks like, without what is on it: paper, projection, units, title block, logo. For templates.
+std::string sheetLook(const DrawingSheet& sheet);
+bool applyLook(DrawingSheet& sheet, const std::string& look);  // false = not one of those

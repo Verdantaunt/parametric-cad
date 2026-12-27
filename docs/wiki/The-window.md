@@ -68,6 +68,10 @@ Press `S` (or `Ctrl+K`), type part of a name and press `Enter`. It finds every t
 
 Everything in the design, in folders: origin planes, sketches, construction, bodies, components, joints and motion. The **eye** hides and shows. Double-click to edit. Point at a body and it lights up in the view, also when it is hidden.
 
+- The eye on a **folder** hides or shows everything in it.
+- `F2` renames a sketch, body, component or view right in the list.
+- Right-click beside the part and choose **Save this view** to keep the way you look at it now. It gets its own line in the browser. Click it to look from there again.
+
 ## Panels and numbers
 
 A tool opens a panel on the right. Sizes also stand beside the part, and many of them have an arrow to drag. It is the same number in both places.

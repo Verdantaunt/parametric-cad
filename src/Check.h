@@ -25,10 +25,13 @@ int checkLoads();     // load cases, contact, screws and the drop test against t
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
 int checkParams();    // names, units and formulas of dimensions (CheckParams.cpp)
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
+int checkPrint();     // roofs for holes, pegs, room between parts, the print check (CheckPrint.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)
 int checkSketchLines();  // single lines in a sketch, and copies that follow
 int checkSheet();     // sheet metal: flanges, corners, hems, flat patterns (CheckSheet.cpp)
 int tryMeshFile(const std::string& path);  // opens a mesh file and tries to change every face and edge of it (CheckImport.cpp)
 int checkImport();    // broken meshes are repaired, 3MF files are read (CheckImport.cpp)
+int checkSkin();      // lofts, sweeps, threads... are smooth in STEP files (CheckSkin.cpp)
 int checkDamagedFiles(unsigned seed = 1, int count = 150, bool tell = false);  // spoiled files don't crash or hang it (CheckFuzz.cpp)
 int checkRenderScene();  // the RENDER workspace: what is saved, and the ray tracer (CheckRender.cpp)
+int checkWorkshop();  // drawings: hole notes, threads, fits, title blocks (CheckDrawing.cpp)

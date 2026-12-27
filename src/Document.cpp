@@ -881,6 +881,7 @@ int Document::maxBody(int exceptId) const {
     for (const Feature& f : features) {
         if (f.id == exceptId || f.type == FeatureType::Sketch || f.type == FeatureType::Construct) continue;
         m = std::max({m, f.body, f.type == FeatureType::Move ? f.copyBody : 0});
+        if (f.type == FeatureType::Split) m = std::max({m, f.combineOp == 0 ? f.sourceId : 0, f.pegKind == 1 ? f.pegBody : 0});
         for (int b : f.copyBodies) m = std::max(m, b);
         for (const LinkPart& p : f.parts) m = std::max(m, p.body);
     }
@@ -939,7 +940,7 @@ const Feature* Document::find(int id) const {
 std::string Document::newName(FeatureType t) const {
     const char* base = t == FeatureType::Sketch ? "Sketch" : t == FeatureType::Extrude ? "Extrude"
                      : t == FeatureType::Revolve ? "Revolve" : t == FeatureType::Pattern ? "Pattern"
-                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : t == FeatureType::Emboss ? "Emboss" : t == FeatureType::SplitFace ? "SplitFace" : t == FeatureType::ReplaceFace ? "ReplaceFace" : t == FeatureType::Web ? "Web" : t == FeatureType::Bounding ? "Bounding" : t == FeatureType::Unfold ? "Unfold" : t == FeatureType::Refold ? "Refold" : "Mirror";
+                     : t == FeatureType::Loft ? "Loft" : t == FeatureType::Hole ? "Hole" : t == FeatureType::Sweep ? "Sweep" : t == FeatureType::EdgeFillet ? "Fillet" : t == FeatureType::BodyShell ? "Shell" : t == FeatureType::Move ? "Move" : t == FeatureType::Thread ? "Thread" : t == FeatureType::Combine ? "Combine" : t == FeatureType::Joint ? "Joint" : t == FeatureType::Import ? "Mesh" : t == FeatureType::Split ? "Split" : t == FeatureType::Scale ? "Scale" : t == FeatureType::LayFlat ? "LayFlat" : t == FeatureType::PressPull ? "PressPull" : t == FeatureType::Coil ? "Coil" : t == FeatureType::Rib ? "Rib" : t == FeatureType::SheetMetal ? "Sheet" : t == FeatureType::Flange ? "Flange" : t == FeatureType::Bend ? "Bend" : t == FeatureType::Construct ? "Plane" : t == FeatureType::Remove ? "Remove" : t == FeatureType::DeleteFace ? "DeleteFace" : t == FeatureType::Draft ? "Draft" : t == FeatureType::Thicken ? "Thicken" : t == FeatureType::Emboss ? "Emboss" : t == FeatureType::SplitFace ? "SplitFace" : t == FeatureType::ReplaceFace ? "ReplaceFace" : t == FeatureType::Web ? "Web" : t == FeatureType::Bounding ? "Bounding" : t == FeatureType::Unfold ? "Unfold" : t == FeatureType::Refold ? "Refold" : t == FeatureType::FitGap ? "Room" : "Mirror";
     int n = 1;
     for (const Feature& f : features)
         if (f.type == t) n++;
@@ -1064,6 +1065,8 @@ static const float kBoreH[kScrewCount]     = {2.3f, 2.8f, 3.3f, 4.3f, 5.3f, 6.3f
 static const float kSinkD[kScrewCount]     = {4.7f, 5.8f, 7.0f, 9.3f, 11.5f, 13.7f, 18.2f, 22.8f, 27.3f, 34.1f, 40.9f};   // flat head, 90 degrees
 static const float kInsertD[kScrewCount]   = {3.2f, 3.6f, 4.0f, 5.6f, 6.4f, 8.0f, 9.7f};    // heat-set inserts, up to M8
 static const float kInsertH[kScrewCount]   = {4.5f, 5.1f, 6.2f, 8.6f, 10.0f, 13.2f, 13.2f};
+static const float kNutW[kScrewCount]      = {4.2f, 5.2f, 5.7f, 7.2f, 8.2f, 10.2f, 13.3f, 17.3f, 19.3f, 24.4f, 30.4f};      // across the flats of a nut + room
+static const float kNutH[kScrewCount]      = {1.9f, 2.3f, 2.7f, 3.5f, 5.0f, 5.5f, 7.1f, 8.7f, 11.1f, 15.1f, 18.3f};       // how high it is + room
 static const float kTap[kScrewCount]       = {1.7f, 2.1f, 2.5f, 3.3f, 4.2f, 5.0f, 6.8f, 8.5f, 10.2f, 14.0f, 17.5f};       // screw cuts its own thread
 
 bool   screwHasInsert(int screw) { return screw >= 0 && screw < kScrewCount && kInsertD[screw] > 0; }
@@ -1072,10 +1075,10 @@ double threadDepth(double pitch) { return 0.5413 * pitch; }  // 5/8 of the sharp
 void applyHoleHead(Feature& f, int type) {
     f.holeType = type;
     if (type == 0 || f.holeScrew < 0 || f.holeScrew >= kScrewCount) return;
-    f.holeD2 = type == 1 ? kBoreD[f.holeScrew] : kSinkD[f.holeScrew];
+    f.holeD2 = type == 1 ? kBoreD[f.holeScrew] : type == 3 ? kNutW[f.holeScrew] : kSinkD[f.holeScrew];
     f.exprs.erase("holeD2");
-    if (type != 1) return;
-    f.holeDepth2 = kBoreH[f.holeScrew];
+    if (type == 2) return;
+    f.holeDepth2 = type == 3 ? kNutH[f.holeScrew] : kBoreH[f.holeScrew];
     f.exprs.erase("holeDepth2");
 }
 
@@ -1330,7 +1333,7 @@ void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("distance", f.distance); fn("distance2", f.distance2); fn("startOffset", f.startOffset); fn("thin", f.thin); fn("angle", f.angle); fn("taper", f.taper); fn("twist", f.twist); fn("endScale", f.endScale); fn("wrapRadius", f.wrapRadius); fn("knurl", f.knurl); fn("pipeD", f.pipeD); fn("pipeWall", f.pipeWall);
     fn("endSize", f.endSize); fn("startSize", f.startSize); fn("wall", f.wall);
     fn("spacing", f.spacing); fn("spacing2", f.spacing2); fn("planeOffset", f.planeOffset); fn("planeTilt", f.planeTilt); fn("canvasWidth", f.canvasWidth);
-    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize); fn("edgeSize2", f.edgeSize2);
+    fn("holeD2", f.holeD2); fn("holeDepth2", f.holeDepth2); fn("holeDia", f.holeDia); fn("holeTip", f.holeTip); fn("holeSink", f.holeSink); fn("holeSkin", f.holeSkin); fn("pegD", f.pegD); fn("pegDeep", f.pegDeep); fn("holeOff1", f.holeOff1); fn("holeOff2", f.holeOff2); fn("edgeSize", f.edgeSize); fn("edgeSize2", f.edgeSize2);
     for (int k = 1; k < holeCount(f); k++)
         for (int e = 0; e < 2; e++) fn(holeOffKey(f, k, e), holeOff(f, k, e));
     fn("offX", f.offX); fn("offY", f.offY);
@@ -1709,6 +1712,9 @@ int Document::addSheet() {
     n.paper = o.paper; n.portrait = o.portrait; n.zones = o.zones; n.projection = o.projection; n.generalTol = o.generalTol;
     n.title = o.title; n.partNo = o.partNo; n.material = o.material; n.drawnBy = o.drawnBy; n.date = o.date;
     n.hidden = o.hidden; n.centreLines = o.centreLines; n.units = o.units; n.decimals = o.decimals;
+    n.holeNotes = o.holeNotes; n.axes = o.axes; n.threads = o.threads;
+    n.titleStyle = o.titleStyle; n.company = o.company; n.checkedBy = o.checkedBy; n.approvedBy = o.approvedBy; n.surface = o.surface; n.weight = o.weight;
+    n.fields = o.fields; n.logo = o.logo;
     n.made = true;
     n.iso = n.autoDims = false;  // blank: the views are put on it by hand
     n.off[0] = n.off[1] = n.off[2] = true;
@@ -1737,6 +1743,8 @@ static json sheetToJson(const DrawingSheet& dw) {
                   {"prefix", d.prefix}, {"suffix", d.suffix}};
         if (d.c.x != 0 || d.c.y != 0) j["c"] = vec2(d.c);
         if (d.tol) { j["tol"] = d.tol; j["tolUp"] = d.tolUp; j["tolLo"] = d.tolLo; }
+        if (!d.fit.empty()) j["fit"] = d.fit;
+        if (d.hole >= 0) j["hole"] = d.hole;
         if (!d.note.empty()) j["note"] = d.note;
         if (!d.key.empty()) j["key"] = d.key;
         if (d.moved) j["moved"] = true;
@@ -1776,6 +1784,9 @@ static json sheetToJson(const DrawingSheet& dw) {
     if (dw.partsList) { jd["partsList"] = true; jd["partsMove"] = vec2(dw.partsMove); }
     if (dw.autoBalloons) jd["autoBalloons"] = true;
     if (dw.exploded) jd["exploded"] = true;
+    jd["holeNotes"] = dw.holeNotes;
+    jd["axes"] = dw.axes;
+    jd["threads"] = dw.threads;
     if (dw.generalTol) jd["generalTol"] = dw.generalTol;
     for (const auto& [b, m] : dw.partMaterials) jd["partMaterials"][std::to_string(b)] = m;
     if (dw.made) jd["made"] = true;
@@ -1786,18 +1797,44 @@ static json sheetToJson(const DrawingSheet& dw) {
     if (dw.style[0] >= 0 || dw.style[1] >= 0 || dw.style[2] >= 0 || dw.style[3] >= 0) jd["style"] = {dw.style[0], dw.style[1], dw.style[2], dw.style[3]};
     for (const DrawingMark& m : dw.marks)
         jd["marks"].push_back({{"kind", m.kind}, {"view", m.view}, {"a", vec2(m.a)}, {"b", vec2(m.b)}, {"c", vec2(m.c)}});
-    for (const DrawingSymbol& y : dw.symbols)
+    for (const DrawingSymbol& y : dw.symbols) {
         jd["symbols"].push_back({{"kind", y.kind}, {"view", y.view}, {"at", vec2(y.at)}, {"pos", vec2(y.pos)}, {"type", y.type}, {"text", y.text},
                                  {"dia", y.dia}, {"material", y.material}, {"datums", y.datums}});
+        json& j = jd["symbols"].back();
+        if (y.around) j["around"] = true;
+        if (y.side) j["side"] = y.side;
+        if (y.site) j["site"] = true;
+        if (y.two) { j["two"] = true; j["type2"] = y.type2; j["dia2"] = y.dia2; j["datums2"] = y.datums2; }
+        if (!y.text2.empty()) j["text2"] = y.text2;
+    }
     for (const DrawingRevision& v : dw.revisions)
         jd["revisions"].push_back({{"rev", v.rev}, {"text", v.text}, {"date", v.date}, {"by", v.by}});
     if (dw.holeView >= 0) { jd["holeView"] = dw.holeView; jd["holeMove"] = vec2(dw.holeMove); }
+    if (dw.holeGroup) jd["holeGroup"] = true;
+    if (dw.titleStyle) jd["titleStyle"] = dw.titleStyle;
+    if (!dw.company.empty()) jd["company"] = dw.company;
+    if (!dw.checkedBy.empty()) jd["checkedBy"] = dw.checkedBy;
+    if (!dw.approvedBy.empty()) jd["approvedBy"] = dw.approvedBy;
+    if (!dw.surface.empty()) jd["surface"] = dw.surface;
+    if (!dw.weight.empty()) jd["weight"] = dw.weight;
+    for (const auto& [name, value] : dw.fields) jd["fields"].push_back({name, value});
+    if (!dw.logo.data.empty()) jd["logo"] = {{"data", dw.logo.data.get()}, {"ext", dw.logo.ext}, {"ratio", dw.logo.ratio}};
     for (const auto& [slot, f] : dw.follow) {
         json round = json::array();
         for (Vector3 c : f.round) round.push_back({c.x, c.y, c.z});
         jd["follow"][std::to_string(slot)] = {{"x", f.x}, {"y", f.y}, {"round", round}};
     }
     return jd;
+}
+
+static const char* const kLook[] = {"paper", "portrait", "zones", "projection", "hidden", "iso", "autoDims", "centreLines", "holeNotes", "axes", "threads", "units", "decimals", "generalTol",
+                                    "titleStyle", "company", "drawnBy", "checkedBy", "approvedBy", "surface", "fields", "logo"};
+
+std::string sheetLook(const DrawingSheet& sheet) {
+    const json all = sheetToJson(sheet);
+    json out = {{"app", "ParametricCAD drawing template"}};
+    for (const char* k : kLook) if (all.contains(k)) out[k] = all[k];
+    return out.dump(1, ' ', false, json::error_handler_t::replace);
 }
 
 std::string saveDocument(const Document& doc) {
@@ -1813,6 +1850,7 @@ std::string saveDocument(const Document& doc) {
         jf["hidden"] = f.hidden;
         if (f.suppressed) jf["suppressed"] = true;
         if (f.runToEnd) jf["runToEnd"] = true;
+        if (f.threadPlain) jf["threadPlain"] = true;  // (only in what builds are compared by)
         if (!f.exprs.empty()) jf["exprs"] = f.exprs;
         if (!f.numberNames.empty()) jf["numberNames"] = f.numberNames;
         if (f.type == FeatureType::Sketch) {
@@ -1891,7 +1929,7 @@ std::string saveDocument(const Document& doc) {
             if (f.conId >= 0) jf["conId"] = f.conId;
         } else {
             jf["type"]      = f.type == FeatureType::Extrude ? "extrude" : f.type == FeatureType::Revolve ? "revolve"
-                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Unfold ? "unfold" : f.type == FeatureType::Refold ? "refold" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : f.type == FeatureType::Emboss ? "emboss" : f.type == FeatureType::SplitFace ? "splitface" : f.type == FeatureType::ReplaceFace ? "replaceface" : f.type == FeatureType::Web ? "web" : f.type == FeatureType::Bounding ? "bounding" : "mirror";
+                            : f.type == FeatureType::Pattern ? "pattern" : f.type == FeatureType::Loft ? "loft" : f.type == FeatureType::Hole ? "hole" : f.type == FeatureType::Sweep ? "sweep" : f.type == FeatureType::EdgeFillet ? "edgefillet" : f.type == FeatureType::BodyShell ? "bodyshell" : f.type == FeatureType::Move ? "move" : f.type == FeatureType::Thread ? "thread" : f.type == FeatureType::Combine ? "combine" : f.type == FeatureType::Joint ? "joint" : f.type == FeatureType::Import ? "import" : f.type == FeatureType::Split ? "split" : f.type == FeatureType::Scale ? "scale" : f.type == FeatureType::LayFlat ? "layflat" : f.type == FeatureType::PressPull ? "presspull" : f.type == FeatureType::Coil ? "coil" : f.type == FeatureType::Rib ? "rib" : f.type == FeatureType::SheetMetal ? "sheetmetal" : f.type == FeatureType::Flange ? "flange" : f.type == FeatureType::Unfold ? "unfold" : f.type == FeatureType::Refold ? "refold" : f.type == FeatureType::Bend ? "bend" : f.type == FeatureType::Construct ? "construct" : f.type == FeatureType::Remove ? "remove" : f.type == FeatureType::DeleteFace ? "deleteface" : f.type == FeatureType::Draft ? "draft" : f.type == FeatureType::Thicken ? "thicken" : f.type == FeatureType::Emboss ? "emboss" : f.type == FeatureType::SplitFace ? "splitface" : f.type == FeatureType::ReplaceFace ? "replaceface" : f.type == FeatureType::Web ? "web" : f.type == FeatureType::Bounding ? "bounding" : f.type == FeatureType::FitGap ? "fitgap" : "mirror";
             if (f.type == FeatureType::Remove) jf["bodies"] = f.moveBodies;
             if (f.type == FeatureType::Construct) {
                 jf["conKind"] = (int)f.conKind;
@@ -1916,6 +1954,8 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Hole) {
                 if (f.holeTip != 0) jf["holeTip"] = f.holeTip;
                 if (f.holeSink != 90) jf["holeSink"] = f.holeSink;
+                if (f.holeRoof) jf["holeRoof"] = f.holeRoof;
+                if (f.holeSkin > 0) jf["holeSkin"] = f.holeSkin;
                 if (!f.edges.empty()) { jf["holeOff1"] = f.holeOff1; jf["holeOff2"] = f.holeOff2; }
                 if (holeThreaded(f)) { jf["pitch"] = f.pitch; jf["clearance"] = f.clearance; }
                 for (const Feature::HoleSpot& h : f.holeMore) jf["holeMore"].push_back({{"shape", h.shapeId}, {"off1", h.off1}, {"off2", h.off2}});
@@ -1925,6 +1965,11 @@ std::string saveDocument(const Document& doc) {
             if (f.holePlaced) jf["holePlaced"] = true;
             if (f.pullRound) jf["pullRound"] = true;
             if (f.type == FeatureType::Split) { jf["moveAxis"] = f.moveAxis; jf["combineOp"] = f.combineOp; }
+            if (f.type == FeatureType::Split && f.pegKind) {
+                jf["pegKind"] = f.pegKind; jf["pegCount"] = f.pegCount; jf["pegBody"] = f.pegBody;
+                jf["pegD"] = f.pegD; jf["pegDeep"] = f.pegDeep; jf["clearance"] = f.clearance;
+            }
+            if (f.type == FeatureType::FitGap) jf["clearance"] = f.clearance;
             if (f.type == FeatureType::Scale) jf["scale"] = f.scale;
             if (f.body != 1) jf["body"] = f.body;
             if (f.type == FeatureType::Combine) { jf["combineOp"] = f.combineOp; jf["keepTool"] = f.keepTool; }
@@ -1994,7 +2039,7 @@ std::string saveDocument(const Document& doc) {
             }
             if (isSheetFeature(f.type) && f.ownRadius >= 0) jf["ownRadius"] = f.ownRadius;
             if (f.type == FeatureType::Bend && f.bendLine) jf["bendLine"] = f.bendLine;
-            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; if (f.threadOnFace) jf["threadOnFace"] = true; if (f.threadFull) jf["threadFull"] = true; }
+            if (f.type == FeatureType::Thread) { jf["pitch"] = f.pitch; jf["threadInside"] = f.threadInside; jf["clearance"] = f.clearance; jf["threadRight"] = f.threadRight; jf["threadExact"] = f.threadExact; if (f.threadOnFace) jf["threadOnFace"] = true; if (f.threadFull) jf["threadFull"] = true; }
             jf["sketchId2"] = f.sketchId2;
             jf["shapeId2"]  = f.shapeId2;
             if (f.pipeD > 0) { jf["pipeD"] = f.pipeD; jf["pipeWall"] = f.pipeWall; }
@@ -2205,6 +2250,9 @@ bool sameDocument(const Document& a, const Document& b) {
     if (x.sheetCount() != y.sheetCount() || x.sheetAt != y.sheetAt) return false;
     for (int i = 0; i < x.sheetCount(); i++) {
         std::vector<DrawingPicture> &p = x.sheet(i).pictures, &q = y.sheet(i).pictures;
+        if (x.sheet(i).logo.data != y.sheet(i).logo.data) return false;
+        x.sheet(i).logo.data.clear();
+        y.sheet(i).logo.data.clear();
         if (p.size() != q.size()) return false;
         for (size_t k = 0; k < p.size(); k++) {
             if (p[k].data != q[k].data) return false;
@@ -2262,10 +2310,12 @@ static DrawingSheet sheetFromJson(const json& jd) {
             dd.offset = j.value("offset", 10.0f);
             dd.prefix = j.value("prefix", "");
             dd.suffix = j.value("suffix", "");
-            dd.tol = j.value("tol", 0);
+            dd.tol = std::clamp(j.value("tol", 0), 0, 6);
             dd.tolUp = j.value("tolUp", 0.1f);
             dd.tolLo = j.value("tolLo", -0.1f);
             dd.note = j.value("note", "");
+            dd.fit = j.value("fit", "");
+            dd.hole = std::clamp(j.value("hole", -1), -1, 1);
             dd.key = j.value("key", "");
             dd.moved = j.value("moved", false);
             dd.hide = j.value("hide", false);
@@ -2329,6 +2379,9 @@ static DrawingSheet sheetFromJson(const json& jd) {
     if (jd.contains("partsMove")) dw.partsMove = toVec2(jd.at("partsMove"));
     dw.autoBalloons = jd.value("autoBalloons", false);
     dw.exploded = jd.value("exploded", false);
+    dw.holeNotes = jd.value("holeNotes", false);
+    dw.axes = jd.value("axes", false);
+    dw.threads = std::clamp(jd.value("threads", 1), 0, 1);
     dw.generalTol = jd.value("generalTol", 0);
     if (jd.contains("partMaterials"))
         for (const auto& [k, m] : jd.at("partMaterials").items()) dw.partMaterials[std::stoi(k)] = m.get<std::string>();
@@ -2343,13 +2396,37 @@ static DrawingSheet sheetFromJson(const json& jd) {
         for (const json& j : jd.at("marks"))
             dw.marks.push_back({std::clamp(j.value("kind", 0), 0, 3), j.value("view", 0), toVec2(j.at("a")), toVec2(j.at("b")), toVec2(j.at("c"))});
     if (jd.contains("symbols"))
-        for (const json& j : jd.at("symbols"))
-            dw.symbols.push_back({std::clamp(j.value("kind", 0), 0, 2), j.value("view", 0), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("type", 0), j.value("text", ""),
+        for (const json& j : jd.at("symbols")) {
+            dw.symbols.push_back({std::clamp(j.value("kind", 0), 0, 3), j.value("view", 0), toVec2(j.at("at")), toVec2(j.at("pos")), j.value("type", 0), j.value("text", ""),
                                   j.value("dia", false), std::clamp(j.value("material", 0), 0, 2), j.value("datums", "")});
+            DrawingSymbol& y = dw.symbols.back();
+            y.around = j.value("around", false);
+            y.side = std::clamp(j.value("side", 0), 0, 2);
+            y.site = j.value("site", false);
+            y.two = j.value("two", false);
+            y.type2 = std::clamp(j.value("type2", 0), 0, 13);
+            y.dia2 = j.value("dia2", false);
+            y.text2 = j.value("text2", "");
+            y.datums2 = j.value("datums2", "");
+        }
     if (jd.contains("revisions"))
         for (const json& j : jd.at("revisions")) dw.revisions.push_back({j.value("rev", ""), j.value("text", ""), j.value("date", ""), j.value("by", "")});
     dw.holeView = jd.value("holeView", -1);
     if (jd.contains("holeMove")) dw.holeMove = toVec2(jd.at("holeMove"));
+    dw.holeGroup = jd.value("holeGroup", false);
+    dw.titleStyle = std::clamp(jd.value("titleStyle", 0), 0, 1);
+    dw.company = jd.value("company", "");
+    dw.checkedBy = jd.value("checkedBy", "");
+    dw.approvedBy = jd.value("approvedBy", "");
+    dw.surface = jd.value("surface", "");
+    dw.weight = jd.value("weight", "");
+    if (jd.contains("fields"))
+        for (const json& j : jd.at("fields")) if (j.is_array() && j.size() == 2 && dw.fields.size() < 8) dw.fields.push_back({j[0].get<std::string>(), j[1].get<std::string>()});
+    if (jd.contains("logo")) {
+        dw.logo.data = jd.at("logo").value("data", std::string());
+        dw.logo.ext = jd.at("logo").value("ext", ".png");
+        dw.logo.ratio = std::clamp(jd.at("logo").value("ratio", 1.0f), 0.01f, 100.0f);
+    }
     if (jd.contains("follow"))
         for (const auto& [k, j] : jd.at("follow").items()) {
             DrawingFollow& f = dw.follow[std::stoi(k)];
@@ -2358,6 +2435,25 @@ static DrawingSheet sheetFromJson(const json& jd) {
             for (const json& c : j.at("round")) f.round.push_back({c.at(0).get<float>(), c.at(1).get<float>(), c.at(2).get<float>()});
         }
     return dw;
+}
+
+bool applyLook(DrawingSheet& sheet, const std::string& look) {
+    try {
+        json from = json::parse(look);
+        dropNulls(from);
+        if (from.value("app", "") != "ParametricCAD drawing template") return false;
+        json to = sheetToJson(sheet);
+        // what is typed in a box of the same name stays
+        if (from.contains("fields") && to.contains("fields"))
+            for (json& f : from["fields"])
+                for (const json& had : to["fields"]) if (had.at(0) == f.at(0) && !had.at(1).get<std::string>().empty()) f = had;
+        for (const char* k : kLook) {
+            to.erase(k);
+            if (from.contains(k)) to[k] = from[k];
+        }
+        sheet = sheetFromJson(to);
+        return true;
+    } catch (const std::exception&) { return false; }
 }
 
 bool loadDocument(const std::string& text, Document& doc, std::string& error) {
@@ -2669,7 +2765,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 }
             } else {
                 f.type      = type == "revolve" ? FeatureType::Revolve : type == "pattern" ? FeatureType::Pattern
-                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "unfold" ? FeatureType::Unfold : type == "refold" ? FeatureType::Refold : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : type == "emboss" ? FeatureType::Emboss : type == "splitface" ? FeatureType::SplitFace : type == "replaceface" ? FeatureType::ReplaceFace : type == "web" ? FeatureType::Web : type == "bounding" ? FeatureType::Bounding : FeatureType::Extrude;
+                            : type == "mirror" ? FeatureType::Mirror : type == "loft" ? FeatureType::Loft : type == "hole" ? FeatureType::Hole : type == "sweep" ? FeatureType::Sweep : type == "edgefillet" ? FeatureType::EdgeFillet : type == "bodyshell" ? FeatureType::BodyShell : type == "move" ? FeatureType::Move : type == "thread" ? FeatureType::Thread : type == "combine" ? FeatureType::Combine : type == "joint" ? FeatureType::Joint : type == "import" ? FeatureType::Import : type == "split" ? FeatureType::Split : type == "scale" ? FeatureType::Scale : type == "layflat" ? FeatureType::LayFlat : type == "presspull" ? FeatureType::PressPull : type == "coil" ? FeatureType::Coil : type == "rib" ? FeatureType::Rib : type == "sheetmetal" ? FeatureType::SheetMetal : type == "flange" ? FeatureType::Flange : type == "bend" ? FeatureType::Bend : type == "unfold" ? FeatureType::Unfold : type == "refold" ? FeatureType::Refold : type == "construct" ? FeatureType::Construct : type == "remove" ? FeatureType::Remove : type == "deleteface" ? FeatureType::DeleteFace : type == "draft" ? FeatureType::Draft : type == "thicken" ? FeatureType::Thicken : type == "emboss" ? FeatureType::Emboss : type == "splitface" ? FeatureType::SplitFace : type == "replaceface" ? FeatureType::ReplaceFace : type == "web" ? FeatureType::Web : type == "bounding" ? FeatureType::Bounding : type == "fitgap" ? FeatureType::FitGap : FeatureType::Extrude;
                 // Not a step this version knows: opened as something else, the next save would destroy it
                 if (f.type == FeatureType::Extrude && type != "extrude") { error = "This design was made with a newer version of ParametricCAD (it has a step called \"" + type + "\"). Update the program to open it."; return false; }
                 if (f.type == FeatureType::Construct) {
@@ -2701,6 +2797,13 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("pivot")) f.pivot = toVec3(jf.at("pivot"));
                 f.holeTip = jf.value("holeTip", 0.0f);
                 f.holeSink = jf.value("holeSink", 90.0f);
+                f.holeRoof = std::clamp(jf.value("holeRoof", 0), 0, 2);
+                f.holeSkin = jf.value("holeSkin", 0.0f);
+                f.pegKind = std::clamp(jf.value("pegKind", 0), 0, 3);
+                f.pegCount = std::clamp(jf.value("pegCount", 2), 1, 12);
+                f.pegBody = jf.value("pegBody", 0);
+                f.pegD = jf.value("pegD", 5.0f);
+                f.pegDeep = jf.value("pegDeep", 8.0f);
                 f.holeOff1 = jf.value("holeOff1", 10.0f);
                 f.holeOff2 = jf.value("holeOff2", 10.0f);
                 f.primitive = jf.value("primitive", 0);
@@ -2794,6 +2897,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 if (jf.contains("bodies")) f.moveBodies = jf["bodies"].get<std::vector<int>>();
                 f.pitch = jf.value("pitch", 1.25f);
                 f.threadRight = jf.value("threadRight", false);
+                f.threadExact = jf.value("threadExact", false);
                 f.threadOnFace = jf.value("threadOnFace", false);
                 f.threadFull = jf.value("threadFull", false);
                 f.threadInside = jf.value("threadInside", false);
@@ -3140,6 +3244,53 @@ static int addSnapHook(Document& doc, int body, int insertAt) {
     return first;
 }
 
+// A plate with holes that have 0.1 to 0.4 mm of room round a 10 mm pin, each with its number beside it, and the pin.
+static int addFitTest(Document& doc, int insertAt) {
+    const int body = doc.maxBody() + 1;  // never a piece of the part that is there
+    auto sketch = [&](const char* name, float up) {
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = name; sk.hidden = true;
+        sk.plane = topPlane(); sk.planeName = "Top";
+        sk.plane.origin.y = up;
+        return sk;
+    };
+    auto pull = [&](const char* name, const Feature& sk, int first, float by) {
+        Feature e;
+        e.id = doc.nextId++; e.type = FeatureType::Extrude; e.name = name;
+        e.sketchId = sk.id; e.shapeId = first; e.distance = by; e.body = body; e.cut = by < 0;
+        return e;
+    };
+    Feature under = sketch("Fit test outline", 0), above = sketch("Fit test holes", 6);
+    under.shapes.push_back(makeRect(under.nextShapeId++, {-33, -10}, 66, 24));
+    Shape pin;
+    pin.id = under.nextShapeId++; pin.type = ShapeType::Circle; pin.pos = {44, 0}; pin.diameter = 10;
+    under.shapes.push_back(pin);
+    std::vector<int> holes, words;
+    for (int k = 1; k <= 4; k++) {
+        Shape c;
+        c.id = above.nextShapeId++; c.type = ShapeType::Circle; c.pos = {-40.0f + 16 * k, 0}; c.diameter = 10 + 0.2f * k;
+        above.shapes.push_back(c);
+        holes.push_back(c.id);
+    }
+    for (int k = 1; k <= 4; k++) {
+        Shape t;
+        t.id = above.nextShapeId++; t.type = ShapeType::Text; t.pos = {-43.8f + 16 * k, 7.6f}; t.h = 4; t.text = "0." + std::to_string(k);
+        above.shapes.push_back(t);
+        words.push_back(t.id);
+    }
+    Feature plate = pull("Fit test plate", under, under.shapes[0].id, 6), rod = pull("Fit test pin", under, pin.id, 16);
+    Feature bores = pull("Fit test bores", above, holes[0], -6), marks = pull("Fit test numbers", above, words[0], -0.6f);
+    rod.body = body + 1;
+    rod.endEdge = 2; rod.endSize = 0.6f;
+    bores.moreShapes.assign(holes.begin() + 1, holes.end());
+    marks.moreShapes.assign(words.begin() + 1, words.end());
+    const std::vector<Feature> fs = {under, plate, rod, above, bores, marks};
+    if (insertAt >= 0 && insertAt <= (int)doc.features.size()) doc.features.insert(doc.features.begin() + insertAt, fs.begin(), fs.end());
+    else doc.features.insert(doc.features.end(), fs.begin(), fs.end());
+    applyParameters(doc);
+    return plate.id;
+}
+
 int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
     if (kind == 8) {  // a tube: a cylinder hollowed out with both ends open
         int id = addPrimitiveFeatures(doc, 1, body, insertAt);
@@ -3147,6 +3298,7 @@ int addPrimitiveFeatures(Document& doc, int kind, int body, int insertAt) {
             if (f.id == id) { f.primitive = 5; f.shell = true; f.wall = 2; f.shellOpenEnd = true; f.shellOpenStart = true; f.name = "Tube" + std::to_string(id); }
         return id;
     }
+    if (kind == 10) return addFitTest(doc, insertAt);
     if (kind == 9) return addSnapHook(doc, body, insertAt);
     if (kind == 7) return addHinge(doc, body, insertAt);
     if (kind == 6) return addEnclosure(doc, body, insertAt);
