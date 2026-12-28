@@ -382,12 +382,12 @@ void App::openContextMenu(int group) {
 }
 
 void App::runContextPick(int id) {
-    if (id >= 9850) { runTimelinePick(id); return; }
+    if (id >= 9850 && id < 9900) { runTimelinePick(id); return; }
     if (id == 9413) { makeRigidGroup(); return; }
     if (id == 9416) { insertJoined(selectedComponent()); return; }
     if (id == 9414) { editInPlace(selectedComponent()); return; }
     if (id == 9415) { activate(activeComponent() == selectedComponent() ? -1 : selectedComponent()); return; }
-    if (id >= 9410) { groupPick(id); return; }
+    if (id >= 9410 && id < 9430) { groupPick(id); return; }
     switch (id) {
     // sketch
     case 5040:

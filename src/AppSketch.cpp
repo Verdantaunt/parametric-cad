@@ -158,9 +158,10 @@ void App::projectLine() {
     Feature* sk = currentSketch();
     if (!from || !sk) return;
     const std::string name = from->name;
+    const bool all = m_projLine.line < 0;  // (building forgets what is under the mouse)
     for (const Shape& o : sk->shapes)
         if (o.link.size() == 1 && o.link[0].sketch == from->id && o.link[0].shape == m_projLine.shape && o.link[0].line == m_projLine.line && !o.borrowed) {
-            message(m_projLine.line < 0 ? "That shape is in the sketch already" : "That line is in the sketch already");
+            message(all ? "That shape is in the sketch already" : "That line is in the sketch already");
             return;
         }
     Shape s;
@@ -173,7 +174,7 @@ void App::projectLine() {
     sk->shapes.push_back(s);
     m_dirty = true;
     rebuild();
-    message((m_projLine.line < 0 ? "The shape is in the sketch now, and follows " : "The line is in the sketch now, and follows ") + name);
+    message((all ? "The shape is in the sketch now, and follows " : "The line is in the sketch now, and follows ") + name);
 }
 
 // Intersect: the whole outline of the part where the sketch plane cuts it, or one edge of that when the mouse is right on it.

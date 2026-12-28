@@ -26,6 +26,9 @@ The panel says how many things can still change. You don't have to get to zero, 
 | Two lines | The angle, or the distance when they are parallel |
 
 - Click a number to change it, drag it to move it, right-click it for more. There you can switch between radius and diameter.
+- The first dimension in a sketch scales the whole sketch to that size. The next ones change only what they measure. You can turn this off in Settings (**First sketch size**).
+- Right-click a distance to a circle to measure to its near edge, its middle or its far edge.
+- Click a line, then an axis, and put the number on the other side of the axis: it shows the diameter, for shapes that are going to be revolved.
 - Select a line or a circle first and press `D`: then you only have to click where the number goes.
 - Several in a row: type the number and press `D` for the next one.
 - Numbers take formulas and [parameters](Parameters-and-variants.md).
