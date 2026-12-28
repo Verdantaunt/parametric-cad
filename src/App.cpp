@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "BuildCache.h"
 #include "Parameters.h"
 #include "CrashSave.h"
 #include "Desktop.h"
@@ -84,11 +85,10 @@ void dropPart(PartMesh& part) {
     part = PartMesh{};
 }
 
-void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
-    part = PartMesh{};
-    if (tris.empty()) return;
+// The corners and how the light falls on them, ready to be sent to the graphics card. Can be done on any thread.
+static Mesh shadedMesh(const Triangle3* tris, size_t count) {
     Mesh mesh{};
-    mesh.triangleCount = (int)tris.size();
+    mesh.triangleCount = (int)count;
     mesh.vertexCount   = mesh.triangleCount * 3;
     mesh.vertices = (float*)MemAlloc(mesh.vertexCount * 3 * sizeof(float));
     mesh.normals  = (float*)MemAlloc(mesh.vertexCount * 3 * sizeof(float));
@@ -103,9 +103,9 @@ void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shade
         return h ^ h >> 31;
     };
     // the corners, those at the same place next to each other
-    std::vector<std::pair<uint64_t, int>> corners(tris.size() * 3);
-    std::vector<Vector3> weighted(tris.size());
-    for (size_t i = 0; i < tris.size(); i++) {
+    std::vector<std::pair<uint64_t, int>> corners(count * 3);
+    std::vector<Vector3> weighted(count);
+    for (size_t i = 0; i < count; i++) {
         const Triangle3& t = tris[i];
         weighted[i] = Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a));  // length = 2 x area
         int k = (int)i * 3;
@@ -138,10 +138,19 @@ void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shade
             mesh.normals[k] = n.x; mesh.normals[k + 1] = n.y; mesh.normals[k + 2] = n.z;
         }
     }
+    return mesh;
+}
+
+static void sendPart(PartMesh& part, Mesh mesh, Shader shader) {
     UploadMesh(&mesh, false);
     part.model = LoadModelFromMesh(mesh);
     part.model.materials[0].shader = shader;
     part.loaded = true;
+}
+
+void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
+    part = PartMesh{};
+    if (!tris.empty()) sendPart(part, shadedMesh(tris.data(), tris.size()), shader);
 }
 
 
@@ -555,6 +564,13 @@ void App::runBench() {
         while (m_job) step([] {});
         std::printf("%-30s %9.2f ms at worst, ready after %.2f ms\n", beside ? "OK" : "the same, waiting", worst, (GetTime() - t0) * 1000);
     }
+    std::string file;
+    time("making the file's text", 3, [&](int) { file = ::saveDocument(forFile()); });
+    time("reading it", 3, [&](int) { Document d; std::string err; loadDocument(file, d, err); });
+    std::printf("%-30s %9.2f MB\n", "the file", file.size() / 1e6);
+    if (std::ifstream status("/proc/self/status"); status)  // (Linux only)
+        for (std::string line; std::getline(status, line);)
+            if (line.rfind("VmRSS", 0) == 0 || line.rfind("VmHWM", 0) == 0) std::printf("%-30s %9.0f MB\n", line[2] == 'R' ? "memory" : "memory at most", std::atof(line.c_str() + 6) / 1024);
     Vector2 mid = {(float)GetScreenWidth() / 2, (float)GetScreenHeight() / 2};
     int hits = 0;
     time("body under the mouse", 20, [&](int i) { SetMousePosition((int)mid.x + i, (int)mid.y); hits += pickBody() >= 0; });
@@ -1331,12 +1347,17 @@ void App::finishBuild(Built built) {
     for (PartMesh& p : m_parts)
         dropPart(p);
     m_parts = std::move(meshes);
-    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
-        if (m_parts[i].loaded) continue;
-        auto [a, b] = m_build.bodyTris[i];
-        std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
-        uploadPart(m_parts[i], tris, m_shader);
-        uploadEdgesOf(m_parts[i], m_build, m_build.bodyIds[i]);
+    std::vector<size_t> fresh;
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++)
+        if (!m_parts[i].loaded && m_build.bodyTris[i].second > m_build.bodyTris[i].first) fresh.push_back(i);
+    std::vector<Mesh> ready(fresh.size());
+    sideBySide(fresh.size(), [&](size_t k) {
+        const auto [a, b] = m_build.bodyTris[fresh[k]];
+        ready[k] = shadedMesh(&m_build.tris[a], b - a);
+    });
+    for (size_t k = 0; k < fresh.size(); k++) {
+        sendPart(m_parts[fresh[k]], ready[k], m_shader);
+        uploadEdgesOf(m_parts[fresh[k]], m_build, m_build.bodyIds[fresh[k]]);
     }
     m_bodyCentres.assign(m_build.bodyIds.size(), Vector3{});
     for (size_t i = 0; i < m_build.bodyIds.size(); i++) {

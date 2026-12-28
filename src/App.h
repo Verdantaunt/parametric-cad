@@ -1072,7 +1072,6 @@ private:
     void            waitForBuild() const;
     BuildMemory*    buildMemory() const;      // for a build of its own; waits until nobody else is using it
     std::shared_ptr<BuildJob> m_job;          // the part that is being worked out now
-    double          m_jobStarted = 0;
     std::vector<int> m_builtSteps;            // the steps that m_build is made of
     bool            m_carryOn = false;        // this rebuild belongs to the same drag as the last one, whatever goesOn says
     int             m_closing = -1;           // OK or Enter closed a dialog in this frame

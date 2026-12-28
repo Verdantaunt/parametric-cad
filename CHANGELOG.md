@@ -4,6 +4,13 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: big models answer faster
+
+- **The view no longer freezes while a big part is worked out.** Pull an arrow, drag in a sketch, type a number or press OK: you can turn and
+  zoom the part meanwhile, and the new one takes its place when it is ready. A click waits until it is.
+- **Shell is quicker**, about twice as quick on a box and a third quicker on a mug with a handle. The shape is the same.
+- Designs with hundreds of steps are a little quicker to change.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,

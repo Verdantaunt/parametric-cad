@@ -49,7 +49,6 @@ void App::rebuildSoon() {
     auto job = std::make_shared<BuildJob>();
     job->work = std::async(std::launch::async, [this, doc = m_doc, ask, memory = m_buildMemory] { return work(doc, ask, memory.get()); });
     m_job = job;
-    m_jobStarted = GetTime();
     // Most are done before the next picture is due. (The random clicks always go on without it, so that this gets tried.)
     if (m_monkeyCount == 0 && job->work.wait_for(std::chrono::milliseconds(25)) == std::future_status::ready) landBuild();
 }
