@@ -4,6 +4,23 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: a bearing block
+
+Built with real clicks in v1.29.0, then given new sizes early in the timeline.
+
+- **A new number no longer makes half the part disappear.** While you typed 60, the program first built with 6. An area between lines that was
+  gone for that moment was left out of the extrude for good, without a word. Now the areas are worked out from how they were before the change.
+  If one really is gone, the step gets a red sign and says so.
+- An area that is split in two, or grows together with its neighbour, stays in the extrude, also when sizes change in the same go.
+- **A tangent line closes the area at the circle it touches.** Before, it stopped a hair outside, and there was nothing to extrude.
+- Areas closed by separate lines are blue in the sketch too, not only closed shapes.
+- Mirror a tangent across the middle of its circle, and the copy is held on the circle as well. The circle no longer slides sideways.
+- A dimension between two points right above each other, or side by side, measures straight up or across.
+- A tangent is exactly right at once after the circle gets a new size. Before, it could be a third of a degree off until the next change.
+- No more stray thin line on a face where two areas meet, and a rounding along that seam keeps its edge.
+- Mirror a mirrored hole, and the other direction is suggested: one hole becomes four with two clicks on OK.
+- The sketch no longer shows X -0.00.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,
