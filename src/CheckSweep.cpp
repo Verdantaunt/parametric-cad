@@ -75,6 +75,7 @@ struct Spot { double area = 0, big = 0; EdgeRef at; bool flat = true; int body =
 }  // namespace
 
 int sweepPart(const std::string& name, Document doc, const std::string& what) {
+    std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);  // (what it found so far, also when it is stopped)
     using Clock = std::chrono::steady_clock;
     const auto since = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
     applyParameters(doc);

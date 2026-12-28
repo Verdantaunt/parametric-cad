@@ -70,6 +70,13 @@ void checkWindow() {
     m.doc.features.pop_back();
     refuses("window-one-side", m, m.onFaces(FeatureType::DeleteFace, {left}), "don't meet");
     m.doc.features.pop_back();
+    for (const auto& [name, two] : {std::pair{"window-left-and-right", std::pair{left, right}}, std::pair{"window-low-and-high", std::pair{high, low}}}) {
+        m.onFaces(FeatureType::DeleteFace, {two.first, two.second});  // two that never touch: the whole window goes
+        expect(name, m, whole);
+        const size_t now = m.build().edges.size();
+        report(now == lines, std::string(name) + "-lines", std::to_string(now) + " lines (want " + std::to_string(lines) + ")");
+        m.doc.features.pop_back();
+    }
     m.onFaces(FeatureType::DeleteFace, {left, right, low, high});
     expect("window-away", m, whole);
     const size_t after = m.build().edges.size();
