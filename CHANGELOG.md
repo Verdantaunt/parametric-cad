@@ -109,6 +109,16 @@ Tried with an engine with nine cylinders, a chain of 40 links, and 300 bodies on
 - The check for parts that run into each other skips parts that only lie against each other, so it hardly takes any time with hundreds of them.
 - A damaged file with motion links that go round in circles opens without trouble.
 
+## Unreleased: bugs where features meet
+
+- **Deleted things stay deleted.** After you deleted a body's step or a component, the next new body could take over its hidden state, name, colour, material,
+  picture, stress loads, or place in a component or rigid group. Now it starts fresh.
+- Deleting a component no longer mixes up or removes the other copies made by a **Move** with "Create copy".
+- Formulas and variants that used a number from something you deleted keep the value they had.
+- Taking the first body out of a **stress study** also takes away its drop spot and how it touched the others.
+- `Ctrl+D` on a **Move** with "Create copy" gives a new copy with a number of its own, not more of the first copy.
+- A step that has lost its body now also says so when a Move with "Create copy" should have made it, and absurdly large sizes are refused in sheet metal, peg and rounding fields too.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,

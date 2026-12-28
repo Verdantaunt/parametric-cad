@@ -2,6 +2,7 @@
 
 #include "Components.h"
 #include "Motion.h"
+#include "Parameters.h"
 #include "raymath.h"
 
 #include <algorithm>
@@ -274,20 +275,21 @@ void deleteComponent(Document& doc, int id) {
     std::set<int> gone;
     for (const Component& k : doc.components)
         if (k.id == id || (!k.bodies.empty() && all.count(k.bodies[0]))) gone.insert(k.id);
+    const Document before = doc;
     std::vector<Feature>& list = doc.features;
     for (Feature& f : list)
         if (f.moveBodies.size() > 1) {  // a move of more than this goes on with the others
-            std::vector<int> rest;
-            for (int b : f.moveBodies) if (!all.count(b)) rest.push_back(b);
-            if (!rest.empty()) { f.moveBodies = rest; f.body = rest[0]; }
+            const bool copies = f.copyBodies.size() == f.moveBodies.size();
+            std::vector<int> rest, made;
+            for (size_t k = 0; k < f.moveBodies.size(); k++) {
+                if (all.count(f.moveBodies[k]) || (copies && all.count(f.copyBodies[k]))) continue;
+                rest.push_back(f.moveBodies[k]);
+                if (copies) made.push_back(f.copyBodies[k]);  // (each copy keeps its own number)
+            }
+            if (!rest.empty()) { f.moveBodies = rest; f.copyBodies = made; f.body = rest[0]; }
         }
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Feature& f) { return gone.count(f.id) || (f.body != 0 && touches(f, all)); }), list.end());
-    for (int b : all) {
-        doc.bodyNames.erase(b);
-        doc.bodyColors.erase(b);
-        if (b == 1) doc.color = {0, 0, 0, 0};
-    }
-    doc.okTouch.erase(std::remove_if(doc.okTouch.begin(), doc.okTouch.end(), [&](const std::pair<int, int>& p) { return all.count(p.first) || all.count(p.second); }), doc.okTouch.end());
-    for (RigidGroup& g : doc.rigidGroups) g.bodies.erase(std::remove_if(g.bodies.begin(), g.bodies.end(), [&](int b) { return all.count(b) > 0; }), g.bodies.end());
+    dropGoneNumbers(before, doc);
+    forgetBodies(doc, all);
     doc.components.erase(std::remove_if(doc.components.begin(), doc.components.end(), [&](const Component& k) { return gone.count(k.id) > 0; }), doc.components.end());
 }

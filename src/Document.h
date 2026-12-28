@@ -1027,6 +1027,12 @@ inline int holeCount(const Feature& f) { return 1 + (int)f.holeMore.size(); }
 inline int holeShape(const Feature& f, int k) { return k > 0 && k <= (int)f.holeMore.size() ? f.holeMore[k - 1].shapeId : f.shapeId; }
 float&      holeOff(Feature& f, int k, int edge);         // how far hole k is from edge 0 or 1
 std::string holeOffKey(const Feature& f, int k, int edge);  // ... and the name of its formula
+// Takes a body out of the stress study, with what is held and pushed on it. The next one takes its place when it was the first.
+void        dropFromStudy(StressStudy& st, int body);
+// These bodies are gone for good, and the next new body can get one of their numbers: forgets how they looked and what they were part of.
+void        forgetBodies(Document& doc, const std::set<int>& gone);
+void        forgetUnusedBodies(const Document& before, Document& now);  // the same for the numbers that no step uses any more
+void        ownCopies(const Document& doc, Feature& f);      // a second Move that copies makes copies of its own, not more of the first one's
 void        removeHole(Document& doc, Feature& f, int k);   // one of several; its circle goes too when it was made for the hole
 
 // (Parameters and formulas are in Parameters.h.)

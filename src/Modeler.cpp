@@ -3999,7 +3999,8 @@ static bool farTooLarge(const Feature& f) {
         return false;
     }
     for (float v : {f.distance, f.distance2, f.startOffset, f.endScale, f.twist, f.pipeD, f.wrapRadius, f.wall, f.thin, f.holeD2, f.holeDepth2, f.holeDia, f.holeOff1, f.holeOff2,
-                    f.edgeSize, f.endSize, f.startSize, f.pitch, f.coilTurns, f.coilWire, f.scale, f.hingeAngle, f.offX, f.offY, f.angle, f.spacing, f.spacing2, f.sheetThickness, f.bendRadius})
+                    f.edgeSize, f.endSize, f.startSize, f.pitch, f.coilTurns, f.coilWire, f.scale, f.hingeAngle, f.offX, f.offY, f.angle, f.spacing, f.spacing2, f.sheetThickness, f.bendRadius,
+                    f.edgeSize2, f.sheetWidth, f.widthOff1, f.widthOff2, f.ownRadius, f.hemGap, f.cornerGap, f.reliefWidth, f.reliefDepth, f.cornerSize, f.pegD, f.pegDeep, f.clearance})
         if (bad(v)) return true;
     return bad3(f.move) || bad3(f.turn) || bad3(f.pivot);
 }
@@ -4212,7 +4213,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 if (!m.parts.empty()) makes = !id || std::any_of(m.parts.begin(), m.parts.end(), [&](const LinkPart& p) { return p.body == id; });
                 break;
             case FeatureType::Split: makes = id && m.combineOp == 0 && (m.sourceId == id || (m.pegKind == 1 && m.pegBody == id)); break;
-            case FeatureType::Move: makes = id && m.copyBody == id; break;
+            case FeatureType::Move: makes = id && (m.copyBody == id || std::find(m.copyBodies.begin(), m.copyBodies.end(), id) != m.copyBodies.end()); break;
             default: break;
             }
             if (!makes) continue;

@@ -9,6 +9,7 @@
 int runCheck(int argc, char** argv);
 
 int checkSpeed();     // the shortcuts for large designs, broken files (CheckSpeed.cpp)
+int sizeOf(const std::string& name, struct Document doc);  // its bodies with their volumes, to compare two versions of the program
 int timeEdits(const std::string& name, struct Document doc);  // how long that design takes to build after a change
 Document longTimeline(int count);  // a design with this many steps, to try how quick those are (CheckSpeed.cpp)
 int checkAssembly();  // components, joints between them, collisions (CheckAssembly.cpp)
