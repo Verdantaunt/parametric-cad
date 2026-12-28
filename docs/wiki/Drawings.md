@@ -66,7 +66,7 @@ A thread is drawn with a thin line, and round things seen from the side have a m
 
 Click a dimension, also an automatic one, and choose ±, upper and lower, limits, or a fit. **Fit** takes a class such as *H7* for a hole, *g6* for a shaft, or *H7/g6* for the two together, and the card says what that is in millimetres. *Common ones* is a short list with what they are for. A thread has classes of its own, such as 6H.
 
- *ISO 2768* in the sheet settings puts a general tolerance in the title block (f fine, m medium, c coarse, v very coarse) that counts for every size without one of its own.
+ *General tolerance* under *Title block* in the sheet settings (ISO 2768) puts a general tolerance in the title block (f fine, m medium, c coarse, v very coarse) that counts for every size without one of its own.
 
 ## Centre lines, text and signs
 

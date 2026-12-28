@@ -1515,6 +1515,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
     DrawingSheet& sh = m_doc.drawing;
     const int i = m_dwgSel.index;
     const float x = GetMousePosition().x, y = GetMousePosition().y;
+    auto newGroup = [&] { m_menuItems.back().line = m_menuItems.size() > 1; };  // a thin line above the one just added
     if (m_dwgSel.kind == P::View) {
         const int style = i < dwg::FirstExtra ? sh.style[i] : sh.views[i - dwg::FirstExtra].style, now = style < 0 ? dwg::styleOf(sh, i) : style;
         for (int k = 0; k < 4; k++)
@@ -1527,6 +1528,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
             }, true, "", now == k);
         const bool from = dwg::canProject(sh, i);
         addAction(Icon::ProjectedView, "Projected view", [this] { setDwgTool(kDwgProjected); }, from, "J", false, "Only flat views can be projected from.");
+        newGroup();
         Avail turn = dwgNeedsTurnable();
         addAction(Icon::TurnView, "Rotate", [this] { dwgTurn(); }, turn.ok, "R", false, turn.why.c_str());
         addAction(Icon::DimArrange, "Arrange dimensions", [this, i] { beginChange(); m_dirty = true; dwg::arrangeDims(m_doc.drawing, dwg::makeScene(m_doc, m_dwgModel, ""), i); }, dwg::isFlat(sh, i), "", false, "There are no dimensions on a view at an angle.");
@@ -1539,6 +1541,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
     }
     if (m_dwgSel.kind != P::None && m_dwgSel.kind != P::Title) {
         addAction(Icon::Settings, "Edit", [this] { m_dwgCard = true; });
+        newGroup();
         addAction(Icon::Delete, "Delete", [this] { dwgDelete(); }, true, "Del");
     } else {
         m_dwgSel = {};
@@ -1546,11 +1549,14 @@ void App::dwgContextMenu(const dwg::Scene&) {
         addAction(Icon::Dimension, "Dimension", [this] { setDwgTool(kDwgDim); }, !m_build.empty, "D", false, "There is no part yet.");
         addAction(Icon::HoleNote, "Hole note", [this] { setDwgTool(kDwgHoleNote); }, !m_build.empty, "N", false, "There is no part yet.");
         addAction(Icon::Text, "Text", [this] { setDwgTool(kDwgText); }, !m_build.empty, "", false, "There is no part yet.");
+        newGroup();
         addAction(Icon::Line, "Line", [this] { setDwgTool(kDwgLine); }, true, "L");
         addAction(Icon::Picture, "Picture...", [this] { dwgAddPicture(); });
         addAction(Icon::SheetSetup, "Sheet settings", [this] { m_dwgCard = m_dwgSheetCard = true; });
+        newGroup();
         addAction(Icon::New, "New sheet", [this] { dwgOpenSheet(m_doc.sheetCount()); });
         addAction(Icon::Fit, "Fit", [this] { m_dwgZoom = 0; }, true, "F");
+        newGroup();
     }
     openActions(x, y);
 }

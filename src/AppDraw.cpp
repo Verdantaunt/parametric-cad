@@ -3418,7 +3418,7 @@ float App::menuRowH() const {
     int lines = 0;
     for (const MenuItem& it : m_menuItems) lines += it.line;
     const float room = ui::screenH() - (toolMenuOpen() ? kToolbarH : kAppBarH) - 12 - lines * kMenuLineH;
-    return std::clamp(std::floor(room / std::max<size_t>(1, m_menuItems.size())), 15.0f, toolMenuOpen() ? 24.0f : m_menuOpen == 93 ? 26.0f : 30.0f);
+    return std::clamp(std::floor(room / std::max<size_t>(1, m_menuItems.size())), 15.0f, toolMenuOpen() ? 24.0f : m_menuOpen == 93 || m_menuOpen == 96 ? 26.0f : 30.0f);
 }
 
 std::vector<float> App::menuRows() const {
