@@ -3791,26 +3791,53 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (best.IsEmpty() || best.Volume() < 1e-6 * part.Volume()) return Manifold();  // (nothing but a film left)
         int least = faces::films(best);
         if (least) least -= std::min(least, faces::films(part));
-        for (const double hair : {1e-3, 4e-3}) {
+        // (further than a rounded number needs: the walls of a loft or a sweep are not quite where their planes say. The part
+        // must stay the same size then: what is further past those faces is inside it, or in the air.)
+        const double size = best.Volume();
+        for (const double hair : {1e-3, 4e-3, 0.02, 0.08, 0.3}) {
             faces::Change next;
             if (!least || !make(hair, next)) break;
             const Manifold after = next.on(part);
+            if (hair > 0.01 && std::fabs(after.Volume() - size) > 1e-3 * std::fabs(size - part.Volume()) + 1e-4) continue;
             if (const int left = faces::films(after); left < least) { least = left; best = after; c = next; }
+        }
+        // A wall that bends on its way up, like the corner of a loft, can still stand a hundredth of a millimetre clear of what
+        // was added beside it. Such a crack is filled.
+        if (least && !c.add.IsEmpty()) {
+            std::vector<Manifold> cracks;
+            const Manifold room = c.add.Hull();
+            for (const Manifold& gap : (room - best).Decompose()) {
+                if (gap.Volume() <= 0 || 2 * gap.Volume() > 0.05 * gap.SurfaceArea() || gap.Volume() > 0.02 * c.add.Volume()) continue;
+                // (a bit into both sides of it, or the filling itself leaves a film there)
+                const manifold::MeshGL64 g = gap.GetMeshGL64();
+                const auto corner = [&](size_t k) { const double* p = &g.vertProperties[g.triVerts[k] * g.numProp]; return manifold::vec3(p[0], p[1], p[2]); };
+                manifold::vec3 across(0, 0, 0);
+                for (size_t t = 0; t < g.NumTri(); t++)
+                    if (const manifold::vec3 n = linalg::cross(corner(3 * t + 1) - corner(3 * t), corner(3 * t + 2) - corner(3 * t)); linalg::length(n) > linalg::length(across)) across = n;
+                if (linalg::length(across) < 1e-9) continue;
+                across = across / linalg::length(across) * 0.03;
+                cracks.push_back((gap.Translate(across) + gap.Translate(-across)).Hull() ^ room);
+            }
+            if (!cracks.empty()) {
+                cracks.push_back(c.add);
+                const Manifold more = Manifold::BatchBoolean(cracks, manifold::OpType::Add), after = part + more;
+                if (faces::films(after) < least && after.Volume() - best.Volume() < 0.02 * c.add.Volume()) { best = after; c.add = more; }
+            }
         }
         return best;
     };
     // A face pushed in exactly as far as the other side of a wall leaves thin lines there, and roundings on both sides of that wall
     // run out into next to nothing beside it. Then it goes a little further: as little as does the job.
     auto wellThrough = [](const Manifold& part, const Manifold& after, faces::Change& c, const faces::Mesh& mesh, const std::vector<char>& picked, double distance,
-                          const std::function<bool(double by, faces::Change& next)>& make) {
+                          const std::function<bool(double by, double hair, faces::Change& next)>& make) {
         Manifold best = after;
         if (after.IsEmpty() || !faces::through(mesh, picked, distance)) return best;
         const int before = faces::films(part);
         int least = faces::films(best);
-        for (const double more : {0.003, 0.02, 0.06, 0.12}) {
+        for (const double more : {0.003, 0.02, 0.06, 0.12}) for (const double hair : {faces::kHair, 0.02, 0.08}) {
             faces::Change next;
             if (least <= before) break;
-            if (!make(distance - more, next)) continue;
+            if (!make(distance - more, hair, next)) continue;
             const Manifold thinner = next.on(part);
             if (const int left = faces::films(thinner); !thinner.IsEmpty() && left < least) { least = left; best = thinner; c = next; }
         }
@@ -5144,7 +5171,7 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         if (const Feature* by = doc.find(owner[t]); by) bevel[t] = by->type == FeatureType::EdgeFillet ? by->edgeChamfer : by->type == FeatureType::PressPull && by->pullRound;
                     if (faces::slice(part, mesh, picked, f.distance, c) || faces::carry(mesh, picked, bevel, f.distance, faces::kHair, c)) {
                         Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, f.distance, hair, next); });
-                        after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, faces::Change& next) { return faces::carry(mesh, picked, bevel, by, faces::kHair, next); });
+                        after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, by, hair, next); });
                         if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
                         r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
                         const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
@@ -5179,9 +5206,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                         next = faces::offset(mesh, picked, f.distance, hair, bad);
                         return bad.empty();
                     });
-                    after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, faces::Change& next) {
+                    after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, double hair, faces::Change& next) {
                         std::string bad;
-                        next = faces::offset(mesh, picked, by, faces::kHair, bad);
+                        next = faces::offset(mesh, picked, by, hair, bad);
                         return bad.empty();
                     });
                     if (error.empty() && after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }

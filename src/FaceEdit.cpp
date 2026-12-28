@@ -125,7 +125,12 @@ static vec3 slide(const std::vector<Pull>& moved, const std::vector<vec3>& still
         if (sides.size() == 2) {
             const vec3 along = linalg::cross(sides[0], sides[1]);
             const double l = len(along), off = l > 1e-3 ? linalg::dot(along / l, moved[0].n) : 0;
-            if (std::fabs(off) > 0.25) return along / l * (moved[0].by / off);
+            // (Two pieces of a twisted wall, like that of a loft, meet along a line that can run far off to the side: straight up
+            // between them then.)
+            const vec3 mean = unit(sides[0] + sides[1]);
+            const vec3 up = moved[0].n - mean * linalg::dot(moved[0].n, mean);
+            const bool aslant = l < 0.2 && std::fabs(linalg::dot(along / l, unit(up))) < 0.9;
+            if (std::fabs(off) > 0.25 && !aslant) return along / l * (moved[0].by / off);
         }
     }
     std::vector<vec3> open;

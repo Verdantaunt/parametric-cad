@@ -3656,6 +3656,19 @@ int runCheck(int argc, char** argv) {
         }
         return failed ? 1 : 0;
     }
+    if (only == "sweep") {  // pull, push, delete or round everything on these designs, one at a time
+        std::string what;
+        int failed = 0;
+        for (const std::string& f : files) {
+            if (f == "pull" || f == "push" || f == "delete" || f == "round" || f.rfind("near:", 0) == 0) { what += f + " "; continue; }
+            std::string text, err;
+            Document d;
+            if (f.rfind("demo", 0) == 0) d = makeDemo(std::atoi(f.c_str() + 4));
+            else if (!readFile(f, text) || !loadDocument(text, d, err)) { std::printf("could not open %s: %s\n", f.c_str(), err.c_str()); failed++; continue; }
+            failed += sweepPart(f.substr(f.find_last_of("/\\") + 1), d, what);
+        }
+        return failed ? 1 : 0;
+    }
     if (only == "import" && !files.empty()) {  // these mesh files: how well can they be changed?
         int failed = 0;
         for (const std::string& f : files) failed += tryMeshFile(f);
