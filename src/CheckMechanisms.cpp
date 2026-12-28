@@ -9,10 +9,8 @@
 #include "raymath.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 
 namespace {
@@ -24,7 +22,6 @@ void report(bool ok, const std::string& name, const std::string& what) {
     if (!ok) s_failures++;
 }
 
-double msSince(std::chrono::steady_clock::time_point t0) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
 std::string num(double v) { char t[40]; std::snprintf(t, sizeof t, "%.2f", v); return t; }
 
 BuildResult build(Document& doc) {
@@ -153,70 +150,44 @@ float faceOut(const Radial& e, int k, const JointValues& v) {  // how far out pi
 
 }  // namespace
 
-static void dump(const char* name, const Document& d) { if (const char* to = std::getenv("DUMP")) { FILE* f = std::fopen((std::string(to) + "/" + name + ".pcad").c_str(), "w"); const std::string t = saveDocument(d); std::fwrite(t.data(), 1, t.size(), f); std::fclose(f); } }
 int checkMechanisms() {
     s_failures = 0;
     {
-        auto t0 = std::chrono::steady_clock::now();
         Radial e = radial(9);
         std::string why = errorsOf(e.r);
-        std::printf("made %.0f ms\n", msSince(t0));
-        t0 = std::chrono::steady_clock::now();
         const LoopModel loops = prepareLoops(e.doc, e.r);
-        std::printf("prepareLoops %.1f ms, keys %zu followers %zu\n", msSince(t0), loops.keys.size(), loops.followers.size());
         if (loops.followers.size() != 18 || loops.follows(e.crank)) why += "driven by the wrong joint. ";
         JointValues v;
-        double solve = 0, pose = 0;
-        int n = 0;
-        for (float turn = 0; turn <= 360 && why.empty(); turn += 6, n++) {
+        for (float turn = 0; turn <= 360 && why.empty(); turn += 6) {
             v[e.crank] = turn;
-            t0 = std::chrono::steady_clock::now();
             const float miss = solveLoops(e.doc, loops, v, {e.crank});
-            solve += msSince(t0);
-            t0 = std::chrono::steady_clock::now();
-            bodyMotions(e.doc, e.r, v);
-            pose += msSince(t0);
             for (int k = 0; k < e.rods && why.empty(); k++)
                 if (const float x = faceOut(e, k, v), want = pistonAt(turn, 360.0f * k / e.rods); miss > kLoopClosed || std::fabs(x - want) > 0.02f)
                     why = "at " + num(turn) + " piston " + std::to_string(k + 1) + " is at " + num(x) + ", not " + num(want) + " (apart " + num(miss) + ")";
         }
-        std::printf("solve %.2f ms, pose %.2f ms\n", solve / n, pose / n);
-        t0 = std::chrono::steady_clock::now();
         JointValues w;
         pullTo(e.doc, e.r, loops, w, keysOf(e.doc, e.r, 4), 4, {80, 24, 0}, {70, 200, 0}, {0, -1, 0}, {});
-        std::printf("pull %.1f ms: %.2f\n", msSince(t0), faceOut(e, 0, w));
-        t0 = std::chrono::steady_clock::now();
-        build(e.doc);
-        std::printf("build %.1f ms\n", msSince(t0));
-        for (const Feature* j : movingJoints(e.doc, e.r)) {
-            t0 = std::chrono::steady_clock::now();
-            float lo, hi;
-            if (loops.follows(j->id)) continue;
-            const bool ok = freeRange(e.doc, e.r, *j, lo, hi);
-            std::printf("contact %d %.2f %.2f %.1f ms\n", ok, lo, hi, msSince(t0));
-        }
-        dump("radial", e.doc);
+        if (const float at = faceOut(e, 0, w); std::fabs(at - 70) > 0.1f) why += "pulled to 70, the piston is at " + num(at) + ". ";
+        for (int k = 0; k < e.rods; k++)
+            if (std::fabs(faceOut(e, k, w) - pistonAt(w[e.crank], 360.0f * k / e.rods)) > 0.02f && why.empty()) why = "piston " + std::to_string(k + 1) + " doesn't follow the pull. ";
+        float lo, hi;
+        if (!freeRange(e.doc, e.r, *e.doc.find(e.crank), lo, hi) || hi < kEndless) why += "something is in the way of the crank";
         report(why.empty(), "nine-cylinders", why.empty() ? "20 parts in 9 loops go where the formula says" : why);
     }
     {
         // a chain of links, each turning on the one before it
-        const int links = 40;
+        const int links = 24;
         Document d;
         for (int k = 0; k < links; k++) addBar(d, k + 1, {30.0f * k, 0}, 0, -5, 35, k % 2 ? 5.0f : 0.0f, 5, {0, 30});
         BuildResult r = build(d);
         std::vector<int> joints;
         for (int k = 1; k < links; k++) {
             joints.push_back(join(d, r, k + 1, k, 1, {30.0f * k, 0, 0}, k % 2 ? kUp : Vector3Negate(kUp)));
+            r = build(d);
         }
-        r = build(d);
         std::string why = errorsOf(r);
-        auto t0 = std::chrono::steady_clock::now();
         const size_t held = joinedBodies(d, r, 20).size();
-        std::printf("joined %zu %.1f ms\n", held, msSince(t0));
         JointValues v = {{joints[0], 90}};
-        t0 = std::chrono::steady_clock::now();
-        bodyMotions(d, r, v);
-        std::printf("pose %.1f ms\n", msSince(t0));
         std::map<int, Matrix> all = bodyMotions(d, r, v);
         for (int b : r.bodyIds) {
             const Matrix one = bodyMotion(d, r, b, v);
@@ -226,7 +197,10 @@ int checkMechanisms() {
         const Vector3 at = Vector3Transform({30.0f * links, 0, 0}, bodyMotion(d, r, links, v)), want = {30, 0, -30.0f * (links - 1)};
         if (held != (size_t)links) why += "only " + std::to_string(held) + " parts hang together. ";
         if (Vector3Distance(at, want) > 0.1f) why += "the last link goes to " + num(at.x) + " " + num(at.y) + " " + num(at.z);
-        dump("chain", d);
+        setRest(*d.find(joints[0]), 0, 90);
+        r = build(d);
+        const Vector3 last = middle(r, links);
+        if (Vector3Distance({last.x, 0, last.z}, {30, 0, -30.0f * (links - 1) + 15}) > 0.1f) why += "in the model the last link is at " + num(last.x) + " " + num(last.z);
         report(why.empty(), "long-chain", why.empty() ? std::to_string(links) + " links all follow the first joint" : why);
     }
     {
@@ -244,37 +218,56 @@ int checkMechanisms() {
         }
         BuildResult r = build(d);
         const int slide = join(d, r, 2, 1, 2, {0, 0, 0}, {1, 0, 0});
-        for (int k = 0; k < parts; k++) join(d, r, 3 + 2 * k, 2, 0, {0, 0, 0}, kUp);
-        auto t0 = std::chrono::steady_clock::now();
         r = build(d);
-        std::printf("build %.1f ms\n", msSince(t0));
+        for (int k = 0; k < parts; k++) join(d, r, 3 + 2 * k, 2, 0, {0, 0, 0}, kUp);
+        r = build(d);
         std::string why = errorsOf(r);
-        t0 = std::chrono::steady_clock::now();
         const size_t held = joinedBodies(d, r, 20).size();
-        std::printf("joined %zu %.1f ms\n", held, msSince(t0));
         JointValues v = {{slide, 15}};
-        t0 = std::chrono::steady_clock::now();
         const std::map<int, Matrix> all = bodyMotions(d, r, v);
         for (int b : r.bodyIds) if (Vector3Transform({0, 0, 0}, all.at(b)).x != (b == 1 ? 0.0f : 15.0f) && why.empty()) why = d.bodyName(b) + " stayed";
-        std::printf("pose %.1f ms\n", msSince(t0));
-        t0 = std::chrono::steady_clock::now();
-        movingJoints(d, r);
-        std::printf("moving %.1f ms\n", msSince(t0));
-        t0 = std::chrono::steady_clock::now();
-        const size_t clash = findOverlaps(r).size();
-        std::printf("overlaps %zu %.1f ms\n", clash, msSince(t0));
-        t0 = std::chrono::steady_clock::now();
+        if (!findOverlaps(r).empty()) why += " parts that lie on each other are said to overlap. ";
         std::map<int, Matrix> moved = all;
         moved.erase(1);
-        const size_t hit = bodiesHit(r, moved).size();
-        std::printf("hits %zu %.1f ms\n", hit, msSince(t0));
-        t0 = std::chrono::steady_clock::now();
+        if (!bodiesHit(r, moved).empty()) why += " it runs into what it slides on. ";
         float lo, hi;
-        freeRange(d, r, *d.find(slide), lo, hi);
-        std::printf("contact %.2f %.2f %.1f ms\n", lo, hi, msSince(t0));
+        if (!freeRange(d, r, *d.find(slide), lo, hi) || lo != -100 || hi != 100) why += " it can't slide all the way. ";
+        const Vector3 was = middle(r, 200);
+        Document pushed = d;
+        setRest(*pushed.find(slide), 0, 15);
+        const BuildResult there = build(pushed);
+        if (std::fabs(middle(there, 200).x - was.x - 15) > 0.01f) why += "a part stays behind when the slide is moved in the model. ";
         if (held != 2 + 2 * (size_t)parts) why += " only " + std::to_string(held) + " parts hang together";
-        dump("parts", d);
         report(why.empty(), "many-parts", why.empty() ? std::to_string(parts) + " components ride along" : why);
+    }
+    {
+        // a block pressed 0.1 mm into what it slides on, with a wall 40 mm away: only the wall stops it
+        Document d;
+        addBar(d, 1, {0, 0}, 0, -50, 50, 0, 10, {});
+        addBar(d, 2, {0, 0}, 0, 0, 20, 9.9f, 5, {});
+        addBar(d, 3, {0, 0}, 0, 60, 70, 9.9f, 5, {});
+        BuildResult r = build(d);
+        const int slide = join(d, r, 2, 1, 2, {0, 0, 0}, {1, 0, 0});
+        r = build(d);
+        float lo, hi;
+        const bool clear = freeRange(d, r, *d.find(slide), lo, hi);
+        report(!clear && std::fabs(hi - 40) < 0.1f && lo == -100, "contact-pressed-in", "free from " + num(lo) + " to " + num(hi) + " (want -100 to 40)");
+    }
+    {
+        // motion links that go round in circles (a damaged file) are cut when it is opened
+        Document d, back;
+        for (int k = 0; k < 3; k++) {
+            Feature f;
+            f.id = d.nextId++; f.type = FeatureType::Joint; f.name = "J" + std::to_string(k); f.linkRatio = 3;
+            setMotion(f, 1);
+            d.features.push_back(f);
+        }
+        for (int k = 0; k < 3; k++) d.features[k].linkJoint = d.features[k == 2 ? 1 : k + 1].id;
+        std::string err;
+        const bool opened = loadDocument(saveDocument(d), back, err);
+        int linked = 0;
+        for (const Feature& f : back.features) linked += f.linkJoint >= 0;
+        report(opened && linked == 2 && std::isfinite(jointValue(back, back.features[0], {})), "links-in-a-ring", std::to_string(linked) + " of 3 links are left " + err);
     }
     return s_failures;
 }

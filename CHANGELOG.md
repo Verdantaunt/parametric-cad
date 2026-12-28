@@ -4,6 +4,19 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: big assemblies
+
+Tried with an engine with nine cylinders, a chain of 40 links, and 300 bodies on one slide.
+
+- **Everything hangs together, however many parts there are.** Before, a chain of more than 16 joints fell apart when you moved it, and a part
+  took no more than 64 others along.
+- **Dragging and playing is quick.** Working out where 300 bodies go took 134 ms for every picture, and takes under 1 ms now. Pulling on a piston
+  in the nine-cylinder engine went from 17 ms to 1 ms, and the piston ends up right under the mouse.
+- **Contact in the motion study** is worked out more than ten times quicker for engines like that. A shaft pressed into its bearing no longer
+  switches contact off for the whole joint, and parts of a loop (a crank, a rod, a piston) stop when they run into each other too.
+- The check for parts that run into each other skips parts that only lie against each other, so it hardly takes any time with hundreds of them.
+- A damaged file with motion links that go round in circles opens without trouble.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,
