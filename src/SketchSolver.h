@@ -81,3 +81,15 @@ float ruleMeasure(const Feature& sketch, const SketchRule& r);
 float ruleShown(const Feature& sketch, const SketchRule& r);
 // Remove rules that point at shape `id` (or at points/segments past its end).
 void dropRulesFor(Feature& sketch, int shapeId);
+
+// How far the rule is from being true, in mm (its value counts as given).
+float ruleError(const Feature& sketch, const SketchRule& rule);
+// Which of the offered rules take away freedom that is still there, when they are taken one after the other in this order.
+// They must be true, or nearly so. left: how free the sketch is with them (-1 = too big to check).
+std::vector<char> rulesThatHelp(const Feature& sketch, const std::vector<SketchRule>& offers, int& left);
+// The sketch moved in the way number `which` (0 to dof - 1) that it still can. most: how far the point that goes furthest goes (mm).
+bool freeMove(const Feature& sketch, int which, float most, std::vector<Shape>& moved);
+
+// The lines and arcs in `from` (each starts where the one before it ends), moved `by` mm to the left of the way they run.
+// False when that can't be done, or a piece would be gone.
+bool offsetOutline(const Feature& sketch, const std::vector<SketchRef>& from, bool closed, float by, std::vector<Vector2>& pts, std::vector<float>& bulges);

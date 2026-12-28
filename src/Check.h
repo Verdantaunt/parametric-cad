@@ -29,6 +29,7 @@ int checkParams();    // names, units and formulas of dimensions (CheckParams.cp
 int checkParts();     // a stress study of several parts at once (CheckParts.cpp)
 int checkPrint();     // roofs for holes, pegs, room between parts, the print check (CheckPrint.cpp)
 int checkTools();     // holes placed from edges, moves around a pivot, copies (CheckTools.cpp)
+int checkSketchAuto();   // the first size, constrain the rest, what can move
 int checkSketchLines();  // single lines in a sketch, and copies that follow
 int checkSheet();     // sheet metal: flanges, corners, hems, flat patterns (CheckSheet.cpp)
 int tryMeshFile(const std::string& path);  // opens a mesh file and tries to change every face and edge of it (CheckImport.cpp)

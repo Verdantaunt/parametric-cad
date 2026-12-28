@@ -24,6 +24,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "SketchSolver.h"
+#include "SketchAuto.h"
 #include "SketchSnap.h"
 #include "SketchLines.h"
 #include "Components.h"
@@ -136,7 +137,7 @@ struct ConstraintInfo { int id; ui::Icon icon; const char* name; const char* tip
 const ConstraintInfo& constraintInfo(int kind);
 
 enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre, Intersect,
-                        Point, MidLine, SlotOverall, SlotCentre, SlotArc, TanCircle, Break, Move };
+                        Point, MidLine, SlotOverall, SlotCentre, SlotArc, TanCircle, Break, Move, Offset };
 
 // What of a sketch is under the mouse: a point, a line or circle, or a shape as a whole (its inside).
 struct SketchPart {
@@ -880,11 +881,14 @@ private:
     mutable std::vector<PartEdge> m_cutEdges;    // ...the edges it got there: where the plane cuts through the part
     void                 showEdge(const Feature& sk, const PartEdge& p);
     void                 sectionHover();         // Intersect tool
+    bool    otherSketchHover(const Ray& ray);  // Project: a line or shape of an earlier sketch under the mouse
+    void    projectLine();                     // ...becomes lines in this one that follow it
     void                 drawSection(const Feature& sk) const;
     const std::vector<PartEdge>& sketchEdges(const Feature& sk) const;
     Feature              withPart(const Feature& sk, Vector2 at) const;
     void                 tie(Feature& sk, SketchRef& ref) const;
     void                 tie(Feature& sk, SnapHit& hit) const;
+    struct { int sketch = -1, shape = -1, line = -1; } m_projLine;  // Project tool: a line of another sketch under the mouse (line -1: the whole shape)
     int                  m_projEdge = -1;                   // Project tool: the edge under the mouse
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
@@ -965,6 +969,13 @@ private:
     void                 ruleMark(RuleType t, Rectangle r, Color c) const;
     void                 drawAim(const Feature& sk, Vector2 at) const;
     void                 drawSketchDrag(const Feature& sk) const;
+    // ---- offset ----
+    OffsetPlan           m_offset;               // what it goes beside (while it is being placed), or what a click would take
+    int                  m_offsetWall = 0;       // an open line: a wall round it instead of a line beside it
+    float                offsetBy() const;       // how far to the left, from the mouse and what is typed
+    void                 startOffset(int shape);
+    void                 offsetHover(const Feature& sk);
+    void                 commitOffset();
     bool                 sectionOn() const { return m_section || (m_slice && m_mode == Mode::Sketch); }
 
     // measure
@@ -1414,7 +1425,7 @@ private:
     bool     typeText(int id, std::string& buf, float textX, float size, bool any);  // any: other letters than a-z too
     float    caretX(const std::string& buf, float size) const;
     // Offset, Mirror and Pattern without a selection wait for a click on the shape
-    enum class SketchWait { None, Offset, Mirror, Pattern, Move };
+    enum class SketchWait { None, Mirror, Pattern, Move };
     SketchWait m_sketchWait = SketchWait::None;
     void     waitForShape(SketchWait what);
     void     shapeArrived();
@@ -1498,6 +1509,23 @@ private:
     int                    m_editRule = -1;        // the dimension being typed in, and what it was before
     SketchRule             m_editRuleWas;
     std::vector<Shape>     m_editShapesWas;
+    // The first dimension of a sketch sets the size of all of it: what it was before, and how it was looked at
+    int                    m_firstSize = -1;       // the dimension, while its number is being typed
+    Feature                m_firstWas;
+    Vector3                m_firstTarget{};
+    float                  m_firstDistance = 0;
+    bool                   firstSizeFits() const;  // nothing else has a size yet
+    void                   startFirstSize(int index);
+    void                   scaleToFirst(Feature& sk, float value);
+    void                   autoConstrainSketch();
+    int                    m_showFree = -1;        // which of the things that can still move is shown moving (-1 = none)
+    double                 m_showFreeFrom = 0;
+    mutable std::vector<std::vector<Shape>> m_freePoses;  // the sketch on its way from the one end to the other
+    mutable size_t         m_freePosesKey = 0;
+    void                   drawFree(const Feature& sk) const;
+    static bool            roundAt(const Feature& sk, const SketchRef& r);
+    bool                   m_firstScales = true;   // (a setting)
+    std::string            freeWords(const Feature& sk) const;
     void                   updateLabelDrag();
     void                   updateRuleEdit();
     void                   focusRule(int index);

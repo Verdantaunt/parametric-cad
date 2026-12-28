@@ -710,6 +710,7 @@ void App::loadSettings() {
         else if (key == "sketchsnap") m_snapGrid = v != 0;
         else if (key == "sketchareas") m_showProfiles = v != 0;
         else if (key == "sketchpoints") m_showPoints = v != 0;
+        else if (key == "firstscales") m_firstScales = v != 0;
         else if (key == "sketchdims") m_showDims = v != 0;
         else if (key == "sketchrules") m_showRules = v != 0;
         else if (key == "sketchhelpers") m_showConstruction = v != 0;
@@ -743,6 +744,7 @@ void App::saveSettings() const {
         << "sketchsnap " << (m_snapGrid ? 1 : 0) << "\n"
         << "sketchareas " << (m_showProfiles ? 1 : 0) << "\n"
         << "sketchpoints " << (m_showPoints ? 1 : 0) << "\n"
+        << "firstscales " << (m_firstScales ? 1 : 0) << "\n"
         << "sketchdims " << (m_showDims ? 1 : 0) << "\n"
         << "sketchrules " << (m_showRules ? 1 : 0) << "\n"
         << "sketchhelpers " << (m_showConstruction ? 1 : 0) << "\n"
@@ -774,6 +776,7 @@ void App::resetSettings() {
     m_orbit.setOrtho(false);
     m_orbit.orbitSpeed = 1.0f;
     m_orbit.invertZoom = false;
+    m_firstScales = true;
     m_showStart = true;
     m_material = 0;
     m_infill = 20;
@@ -1422,6 +1425,7 @@ void App::finishBuild(Built built) {
         if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), *it) == m_build.bodyIds.end()) it = m_selBodies.erase(it);
         else ++it;
     m_projTri = m_projEdge = -1;  // triangle numbers change with the mesh
+    m_projLine = {};
     m_projLoops.clear();
     forgetMeasure();
     for (PartMesh& p : m_parts)
@@ -3318,7 +3322,8 @@ void App::projectFace() {
     if (!sk) return;
     const bool cut = m_tool == SketchTool::Intersect;
     if (m_projLoops.empty() && cut) { message(m_cutEdges.empty() ? "The plane of this sketch doesn't cut through the part" : "Click inside the outline where the sketch cuts the part, or one of its edges"); return; }
-    if (m_projLoops.empty()) { message("Click a flat face of the part, or an edge that lies in this sketch"); return; }
+    if (m_projLoops.empty()) { message("Click a flat face of the part, an edge that lies in this sketch, or a line of another sketch"); return; }
+    if (!cut && m_projLine.sketch >= 0) { projectLine(); return; }
     beginChange();
     sk = currentSketch();
     if (m_projEdge >= 0) {
@@ -3748,7 +3753,7 @@ void App::sketchCommit(bool fromEnter) {
         return;
     }
     case SketchTool::Slot: case SketchTool::SlotOverall: case SketchTool::SlotCentre: case SketchTool::SlotArc:
-    case SketchTool::Polygon: case SketchTool::MidLine: case SketchTool::Point: case SketchTool::TanCircle:
+    case SketchTool::Polygon: case SketchTool::MidLine: case SketchTool::Point: case SketchTool::TanCircle: case SketchTool::Offset:
         commitNewShape(fromEnter);
         return;
     case SketchTool::Break:
@@ -4124,28 +4129,10 @@ void App::offsetSelectedShape() {
     const Shape* src = nullptr;
     for (const Shape& s : sk->shapes)
         if (s.id == m_selectedShape) src = &s;
-    if (!src) { waitForShape(SketchWait::Offset); return; }
-    if (src->type == ShapeType::Text) { message("Text can't be offset"); return; }
-    bool open = !shapeClosed(*src);
-    int srcId = src->id;
-    beginChange();
-    sk = currentSketch();
-    Shape s;
-    s.id = sk->nextShapeId++;
-    s.type = ShapeType::Offset;
-    s.sourceShape = srcId;
-    s.w = 2.0f;
-    sk->shapes.push_back(s);
-    if (open)  // the line itself only guides the wall now
-        for (Shape& o : sk->shapes)
-            if (o.id == srcId) o.construction = true;
-    m_selectedShape = s.id;
-    rebuild();
-    m_focusField = 91;
-    m_fieldBuf = "2";
-    m_fieldFresh = true;
-    m_focusFrame = m_frame;
-    m_fieldUndoTaken = true;
+    if (src && src->type == ShapeType::Text) { message("Text can't be offset"); return; }
+    const int id = src ? src->id : -1;
+    setSketchTool(SketchTool::Offset);
+    if (id >= 0) startOffset(id);
 }
 
 void App::moveFeature(int id, int dir) {
@@ -4479,7 +4466,7 @@ void App::updateHover() {
                 Vector2 on;
                 if (nearestPart(*sk, lines, m_mouseRaw2D, pixelSize() * 8, e, on)) m_filletOver = e.ref.shape;
             }
-        if (m_tool == SketchTool::TanCircle || m_tool == SketchTool::Break)
+        if (m_tool == SketchTool::TanCircle || m_tool == SketchTool::Break || m_tool == SketchTool::Offset)
             if (const Feature* sk = currentSketch()) lineToolHover(*sk);
         if (m_tool == SketchTool::Dimension) {
             m_dimHoverShape = -1;
@@ -4521,7 +4508,7 @@ void App::updateHover() {
             }
         }
         if (m_tool == SketchTool::Intersect) sectionHover();
-        if (m_tool == SketchTool::Project) {
+        if (m_tool == SketchTool::Project && !otherSketchHover(ray)) {
             int best = hitPart(m_build, ray, seenOnly()).tri, edge = -1;
             if (const Feature* sk = currentSketch(); sk && m_mouseOnPlane) {  // an edge, when the mouse is right on one (a rim is narrow, and is a face)
                 const Feature all = withPart(*sk, m_mouseRaw2D);
@@ -5003,7 +4990,7 @@ void App::handleShortcuts() {
             else if (m_tool == SketchTool::Fillet && m_filletFirst >= 0) m_filletFirst = -1;
             else if (m_tool == SketchTool::TanCircle && !m_tanLines.empty()) sketchCancel();
             else if (m_tool != SketchTool::Select || m_sketchWait != SketchWait::None) setSketchTool(SketchTool::Select);
-            else { clearPicked(); m_selRule = -1; }
+            else { clearPicked(); m_selRule = m_showFree = -1; }
         } else if (m_mode == Mode::Model && m_stressOpen && m_stressPick) {
             m_stressPick = 0;
         } else if (m_mode == Mode::Model) {

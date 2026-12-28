@@ -200,6 +200,17 @@ void App::openContextMenu(int group) {
                 item(5060, Icon::Dimension, "Change the value", "", Avail(!r->driven, "It only shows a measure. Let it steer first."));
                 item(5061, Icon::Measure, r->driven ? "Let it steer the sketch" : "Only show the measure", "", {}, r->driven);
                 if (r->type == RuleType::Diameter || r->type == RuleType::Radius) item(5062, Icon::Circle, r->type == RuleType::Diameter ? "Show as radius" : "Show as diameter");
+                const bool far = r->type == RuleType::Distance || r->type == RuleType::HDistance || r->type == RuleType::VDistance;
+                bool round = false;
+                for (const SketchRef& f : r->refs) round = round || f.kind == RefKind::Circle || roundAt(*sk, f);
+                if (far && r->refs.size() == 2 && round && !r->across) {
+                    const int now = r->rim[0] ? r->rim[0] : r->rim[1];
+                    if (now != -1) item(10612, Icon::Dimension, "Measure to the near edge of the circle");
+                    if (now != 0) item(10611, Icon::Dimension, "Measure to the middle of the circle");
+                    if (now != 1) item(10610, Icon::Dimension, "Measure to the far edge of the circle");
+                }
+                const bool toLine = r->refs.size() == 2 && (r->refs[1].kind == RefKind::Line || r->refs[1].kind == RefKind::AxisX || r->refs[1].kind == RefKind::AxisY);
+                if (r->type == RuleType::Distance && toLine && !r->rim[0]) item(10613, Icon::Circle, r->across ? "Show as distance to the line" : "Show as diameter round the line");
             }
             item(5063, Icon::Delete, "Delete", "Del");
         }
@@ -398,12 +409,12 @@ void App::openContextMenu(int group) {
 }
 
 void App::runContextPick(int id) {
-    if (id >= 9850) { runTimelinePick(id); return; }
+    if (id >= 9850 && id < 9900) { runTimelinePick(id); return; }
     if (id == 9413) { makeRigidGroup(); return; }
     if (id == 9416) { insertJoined(selectedComponent()); return; }
     if (id == 9414) { editInPlace(selectedComponent()); return; }
     if (id == 9415) { activate(activeComponent() == selectedComponent() ? -1 : selectedComponent()); return; }
-    if (id >= 9410) { groupPick(id); return; }
+    if (id >= 9410 && id < 9430) { groupPick(id); return; }
     switch (id) {
     // sketch
     case 5040:
@@ -413,7 +424,7 @@ void App::runContextPick(int id) {
     case 5042: offsetSelectedShape(); break;
     case 5043: startSketchMirror(); break;
     case 5044: toggleConstruction(); break;
-    case 5060: case 5061: case 5062: case 5063: ruleMenuPick(id); break;
+    case 5060: case 5061: case 5062: case 5063: case 10610: case 10611: case 10612: case 10613: ruleMenuPick(id); break;
     case 5080:
         sketchCancel();
         setSketchTool(SketchTool::Select);

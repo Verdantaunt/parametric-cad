@@ -419,6 +419,11 @@ def lock(i,k,shut=True):
 @ico
 def Fix(i): lock(i,'cr')
 @ico
+def AutoConstrain(i):
+    i.line([(4,27),(4,9),(17,9),(17,17),(28,17),(28,27)],'cp',1.7,closed=True)
+    i.line([(9,22),(12.4,25.4),(20,15.6)],'cr',2.6,gap=1.4)
+    i.add(poly((25,1.5),(26.6,5.9),(31,7.5),(26.6,9.1),(25,13.5),(23.4,9.1),(19,7.5),(23.4,5.9)),'ye',1)
+@ico
 def Lock(i): lock(i,'ye')
 @ico
 def Unlock(i): lock(i,'ye',False); i.items=[(affinity.translate(affinity.scale(g,.92,.92,origin=(0,16)),-3.4,0),c) for g,c in i.items]

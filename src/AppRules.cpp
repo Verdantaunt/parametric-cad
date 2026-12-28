@@ -3,6 +3,7 @@
 
 #include "App.h"
 #include "Parameters.h"
+#include "SketchAuto.h"
 #include "raymath.h"
 
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <set>
 
 using namespace ui;
 
@@ -528,12 +530,14 @@ void App::updateRuleEdit() {
                 r.value = m_editRuleWas.value;
                 r.exprs = m_editRuleWas.exprs;
                 if (m_editShapesWas.size() == sk->shapes.size()) sk->shapes = m_editShapesWas;
+                if (m_firstSize == m_editRule) scaleToFirst(*sk, m_editRuleWas.value);
                 rebuild();
                 message(tried + " doesn't work together with the other constraints and dimensions, so it is " + num(m_editRuleWas.value) + " again");
                 sk = currentSketch();
             }
         }
     }
+    if (now != m_firstSize) m_firstSize = -1;
     m_editRule = now;
     if (now >= 0) {
         m_editRuleWas = sk->rules[now];
@@ -681,6 +685,7 @@ void App::applyRule(SketchRule r) {
     }
     beginChange();
     sk = currentSketch();
+    const bool first = fit == RuleFit::Good && sized && r.type != RuleType::Angle && canScaleSketch(*sk) && firstSizeFits();
     if (fit == RuleFit::Good) {
         sk->rules = test.rules;
         sk->shapes = test.shapes;
@@ -700,6 +705,7 @@ void App::applyRule(SketchRule r) {
     if (sized) {  // type the exact value right away
         focusRule(idx);
         m_fieldUndoTaken = true;
+        if (first) { startFirstSize(idx); return; }
     }
     message(std::string(r.type == RuleType::Distance && r.refs.size() == 1 ? "Length" : ruleName(r.type)) + " added");
 }
@@ -714,6 +720,13 @@ float* App::sizeRule(Shape& s, RuleType t, SketchRef ref) {
                 (r.refs[0].index == ref.index || (s.type == ShapeType::Rect && ref.kind == RefKind::Line && r.refs[0].index == ref.index + 2)))  // the side across
                 return &r.value;
     return nullptr;
+}
+
+// Is this point the middle of a circle that has an edge to measure to?
+bool App::roundAt(const Feature& sk, const SketchRef& r) {
+    for (const Shape& s : sk.shapes)
+        if (s.id == r.shape) return r.kind == RefKind::Point && (s.type == ShapeType::Circle || s.type == ShapeType::Slot) && r.index < 2;
+    return false;
 }
 
 // Right click on a dimension or a rule's mark
@@ -734,6 +747,16 @@ void App::ruleMenuPick(int id) {
         } else {
             r.exprs.clear();
         }
+    } else if (id >= 10610 && id <= 10613) {
+        if (id == 10613) r.across = !r.across;
+        else for (size_t k = 0; k < r.refs.size() && k < 2; k++) r.rim[k] = circleLike(r.refs[k]) || (pointLike(r.refs[k]) && roundAt(*sk, r.refs[k])) ? 10611 - id : 0;
+        if (id != 10613)
+            for (SketchRef& f : r.refs)  // the middle of a circle becomes the circle
+                if (pointLike(f) && roundAt(*sk, f)) f = {f.shape, RefKind::Circle, f.index};
+        r.value = std::round(ruleShown(*sk, r) * 100) / 100;
+        r.exprs.clear();
+        r.labelOffset = {0, 0};
+        if (r.value < 0.01f) { message("There is no distance between them to measure"); return; }
     } else if (id == 5062) {
         bool toRadius = r.type == RuleType::Diameter;
         r.type = toRadius ? RuleType::Radius : RuleType::Diameter;
@@ -755,7 +778,7 @@ const SketchFreedom& App::freedom(const Feature& sk) const {
         mix((float)s.cons.size()); mix((float)s.exprs.size());
     }
     for (const SketchRule& r : sk.rules) {
-        mix((float)r.type); mix(r.driven ? 3.0f : 0.0f); mix((float)r.flag);
+        mix((float)r.type); mix(r.driven ? 3.0f : 0.0f); mix((float)r.flag); mix((float)(r.rim[0] * 3 + r.rim[1] + (r.across ? 10 : 0)));
         for (const SketchRef& f : r.refs) { mix((float)f.shape); mix((float)f.kind); mix((float)f.index); }
     }
     if (h != m_freedomKey || m_freedomSketch != sk.id) {
@@ -878,7 +901,7 @@ void App::drawRuleOverlay(const Feature& sk) const {
         }
         std::string label = num(preview ? ruleShown(f, r) : r.value);
         if (r.type == RuleType::Angle) label += "\xC2\xB0";
-        if (r.type == RuleType::Diameter) label = "\xC3\x98" + label;
+        if (r.type == RuleType::Diameter || r.across) label = "\xC3\x98" + label;
         if (r.type == RuleType::Radius) label = "R" + label;
         if (r.driven) label = "(" + label + ")";
         if (!r.exprs.empty()) label = "fx: " + label;
@@ -1003,6 +1026,19 @@ void App::rulePanel(Feature* sk) {
         std::string t = fr.dof == 0 ? "Fully constrained: nothing can move" :
                         "Under-constrained: " + std::to_string(fr.dof) + (fr.dof == 1 ? " thing" : " things") + " can still change (what is blue)";
         panelText(t.c_str(), fr.dof == 0 ? col::ok : col::subtle);
+        if (fr.dof == 0) {
+            m_showFree = -1;
+        } else {
+            if (m_showFree >= fr.dof || m_tool != SketchTool::Select) m_showFree = -1;
+            if (m_showFree >= 0) panelText((std::to_string(m_showFree + 1) + " of " + std::to_string(fr.dof) + ": " + freeWords(*sk)).c_str(), col::text);
+            const float half = (m_panelW - 6) / 2;
+            if (button({m_panelX, m_panelY, half, 26}, m_showFree < 0 ? "Show what can move" : m_showFree + 1 == fr.dof ? "Stop" : "Next", false, true)) {
+                if (++m_showFree >= fr.dof) m_showFree = -1;
+                m_showFreeFrom = GetTime();
+            }
+            if (button({m_panelX + half + 6, m_panelY, half, 26}, "Constrain the rest", false, true)) { autoConstrainSketch(); return; }
+            m_panelY += 34;
+        }
     }
     if (sk->rules.empty()) {
         if (m_tool == SketchTool::Rule) panelText("No constraints yet. Points you snap together while drawing get joined automatically.", col::subtle);
@@ -1048,6 +1084,7 @@ void App::rulePanel(Feature* sk) {
                 if (!m_fieldUndoTaken) { beginChange(); m_fieldUndoTaken = true; sk = currentSketch(); }
                 // Always from the sketch as it was before the first digit: "2" on the way to "27.9" must not leave its mark.
                 if (m_editRule == (int)i && m_editShapesWas.size() == sk->shapes.size()) sk->shapes = m_editShapesWas;
+                if (m_firstSize == (int)i) scaleToFirst(*sk, tmp);
                 SketchRule& rr = sk->rules[i];
                 rr.value = std::max(0.0f, tmp);
                 keepTyped(&rr.value);
@@ -1065,4 +1102,120 @@ void App::rulePanel(Feature* sk) {
     }
     if (sk->rules.size() > 40) panelText("(more constraints not shown)", col::subtle);
     m_panelY += 6;
+}
+
+// ---------------------------------------------------------------------------
+// The first dimension sets the size of the whole sketch
+// ---------------------------------------------------------------------------
+// Not when there is a part already: then the sketch was drawn to fit it.
+bool App::firstSizeFits() const { return m_build.tris.empty() && m_firstScales; }
+
+void App::startFirstSize(int index) {
+    Feature* sk = currentSketch();
+    if (!sk) return;
+    m_firstSize = index;
+    m_firstWas = *sk;
+    m_firstWas.rules.erase(m_firstWas.rules.begin() + index);
+    m_firstTarget = m_orbit.target();
+    m_firstDistance = m_orbit.distance();
+    message("The first dimension sets the size of the whole sketch. The next ones change only what they measure.");
+}
+
+// The view goes along, so the sketch stays where it is on the screen and only the numbers change.
+void App::scaleToFirst(Feature& sk, float value) {
+    if (m_firstSize < 0 || m_firstSize >= (int)sk.rules.size() || m_firstWas.id != sk.id) return;
+    const SketchRule& r = sk.rules[m_firstSize];
+    const float was = ruleShown(m_firstWas, r);
+    if (value <= 0 || was <= 0) return;
+    const float k = value / was;
+    Feature big = m_firstWas;
+    if (!scaleSketch(big, k)) return;
+    sk.shapes = big.shapes;
+    for (size_t i = 0, j = 0; i < sk.rules.size(); i++) {
+        if ((int)i == m_firstSize) { sk.rules[i].labelOffset = Vector2Scale(m_editRuleWas.labelOffset, k); continue; }
+        if (j < big.rules.size()) sk.rules[i] = big.rules[j++];
+    }
+    const Vector3 o = sk.plane.origin;
+    m_orbit.setView(Vector3Add(o, Vector3Scale(Vector3Subtract(m_firstTarget, o), k)), m_orbit.yaw(), m_orbit.pitch(), m_firstDistance * k);
+}
+
+// ---------------------------------------------------------------------------
+// What can still move
+// ---------------------------------------------------------------------------
+void App::autoConstrainSketch() {
+    Feature* sk = currentSketch();
+    if (!sk || sk->shapes.empty()) return;
+    m_showFree = -1;
+    Feature test = *sk;
+    const AutoResult got = autoConstrain(test, 26 * pixelSize());
+    if (got.left < 0) { message("This sketch is too big for that. Constrain it bit by bit, or split it in several sketches."); return; }
+    if (!got.constraints && !got.dimensions) { message(got.left ? "Found nothing more to hold on to" : "Nothing can move already"); return; }
+    beginChange();
+    *currentSketch() = test;
+    m_dirty = true;
+    m_selRule = -1;
+    rebuild();
+    auto many = [](int n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); };
+    std::string added = got.constraints ? many(got.constraints, "constraint") : "";
+    if (got.dimensions) added += (added.empty() ? "" : " and ") + many(got.dimensions, "dimension");
+    message("Added " + added + (got.left ? ". " + many(got.left, "thing") + " can still change." : ". Nothing can move now.") + " Ctrl+Z takes them away.");
+}
+
+// The thing that is shown moving, there and back, over the sketch as it is.
+void App::drawFree(const Feature& sk) const {
+    if (m_showFree < 0 || m_tool != SketchTool::Select || m_dragging) return;
+    const SketchFreedom& fr = freedom(sk);
+    if (!fr.valid || m_showFree >= fr.dof) return;
+    const int steps = 12;
+    const size_t key = m_freedomKey * 31 + (size_t)m_showFree * 7 + std::hash<float>{}(pixelSize());
+    if (key != m_freePosesKey) {
+        m_freePosesKey = key;
+        m_freePoses.assign(2 * steps + 1, sk.shapes);
+        for (int k = -steps; k <= steps; k++)
+            if (k) freeMove(sk, m_showFree, 34 * pixelSize() * k / steps, m_freePoses[k + steps]);
+    }
+    const float t = (float)std::sin((GetTime() - m_showFreeFrom) * 3.2) * steps;
+    const std::vector<Shape>& now = m_freePoses[std::clamp((int)std::lround(t) + steps, 0, 2 * steps)];
+    const std::vector<Shape>& end = m_freePoses[2 * steps];
+    const Camera cam = m_orbit.camera();
+    auto scr = [&](Vector2 p) { return ui::toScreen(sk.plane.to3D(p, 0.05f), cam); };
+    for (size_t i = 0; i < now.size() && i < sk.shapes.size(); i++) {
+        const Shape &a = sk.shapes[i], &b = end[i];  // only what moves
+        bool still = a.pts.size() == b.pts.size() && a.w == b.w && a.h == b.h && a.diameter == b.diameter && a.rotation == b.rotation && a.bulges == b.bulges &&
+                     Vector2Distance(a.pos, b.pos) < 1e-4f && Vector2Distance(a.pos2, b.pos2) < 1e-4f;
+        for (size_t q = 0; still && q < a.pts.size(); q++) still = Vector2Distance(a.pts[q], b.pts[q]) < 1e-4f;
+        if (still) continue;
+        for (const Polygon2& l : shapeLoops(now[i], now))
+            for (size_t q = 0; q + (shapeClosed(now[i]) ? 0 : 1) < l.size(); q++) DrawLineEx(scr(l[q]), scr(l[(q + 1) % l.size()]), 2, col::highlight);
+    }
+}
+
+std::string App::freeWords(const Feature& sk) const {
+    std::vector<Shape> to;
+    const float most = std::max(1e-2f, pixelSize());
+    if (!freeMove(sk, m_showFree, most, to)) return "";
+    Feature moved = sk;
+    moved.shapes = to;
+    const std::vector<SketchEntity> a = sketchEntities(sk), b = sketchEntities(moved);
+    std::vector<const SketchEntity*> points;
+    std::string size;
+    bool all = true, same = true;
+    Vector2 way{};
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+        if (a[i].ref.kind == RefKind::Circle && std::fabs(a[i].r - b[i].r) > most * 0.05f && size.empty()) size = refWords(sk, a[i].ref);
+        if (a[i].ref.kind != RefKind::Point) continue;
+        const Vector2 d = Vector2Subtract(b[i].a, a[i].a);
+        if (Vector2Length(d) < most * 0.05f) { all = false; continue; }
+        if (points.empty()) way = d;
+        same = same && Vector2Distance(d, way) < most * 0.05f;
+        points.push_back(&a[i]);
+    }
+    const std::string where = std::fabs(way.y) < 0.05f * most ? "sideways" : std::fabs(way.x) < 0.05f * most ? "up and down" : "at a slant";
+    if (points.empty()) return size.empty() ? "a shape can turn or change size" : "the size of " + size;
+    if (all && same) return "everything can slide " + where;
+    std::set<int> shapes;
+    for (const SketchEntity* p : points) shapes.insert(p->ref.shape);
+    if (points.size() == 1) return refWords(sk, points[0]->ref) + " can go " + where;
+    if (points.size() == 2 && points[0]->ref.shape == points[1]->ref.shape && same) return "a side of " + refWords(sk, {points[0]->ref.shape, RefKind::Line, 0}).substr(0, refWords(sk, {points[0]->ref.shape, RefKind::Line, 0}).find(" side")) + " can go " + where;
+    return refWords(sk, points[0]->ref) + (points.size() > 1 ? " and " + std::to_string(points.size() - 1) + " more" : "") + (same ? " can go " + where : " can move");
 }

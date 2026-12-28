@@ -83,6 +83,19 @@ switch them on under *Sheet settings* with *Views fill the sheet* and *Sizes of 
 - **Fixed:** a hole across a shaft was not known as a hole. The overall size no longer runs through the letters of a section line.
   Threads were drawn with every turn when a sketch was tied to an edge of them.
 
+## Unreleased: the last sketching gaps
+
+- **The first dimension sets the size of the whole sketch.** Draw roughly, type one size, and everything grows or shrinks with it instead of only that line.
+  Settings has a switch for it (**First sketch size**).
+- **Show what can move:** a button in the sketch panel wiggles what isn't held yet, one thing at a time, and says what it is.
+- **Constrain the rest** adds what is missing until nothing can move: flat lines stay flat, and the rest gets dimensions with the size it has now.
+- **Offset makes real lines.** Click a line or a shape, move to a side, and click or type how far. The corners are sharp, the lines can be picked, trimmed and
+  measured, and the distance is a dimension that you can change later. The old wall round an open line is still there: set **Open lines** to **Wall**.
+- **Project takes lines from other sketches.** Click a line, or inside a shape to get all of it. It follows when the other sketch changes.
+  A circle seen from an angle becomes an ellipse.
+- **Dimensions to the edge of a circle:** right-click a distance and choose the near edge, the middle or the far edge.
+- **Diameter round an axis:** measure from a line to an axis and put the number on the other side of the axis. Good for what is going to be revolved.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,

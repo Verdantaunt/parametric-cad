@@ -372,6 +372,146 @@ bool sharedEnd(const Work& w, const SketchRef& r, const SketchRef& other, V2& ou
     return false;
 }
 
+// A distance measured to the edge of a circle instead of to its middle: this much longer or shorter.
+double rims(const Work& w, const SketchRule& r) {
+    double sum = 0, rad;
+    V2 c;
+    for (size_t i = 0; i < r.refs.size() && i < 2; i++)
+        if (r.rim[i] && w.circle(r.refs[i], c, rad)) sum += r.rim[i] * rad;
+    return sum;
+}
+
+// ---- offset: lines and arcs at a distance beside others ----
+struct OffsetPiece {
+    V2     a, b, c;            // ends, and the middle of an arc
+    double r = 0, sweep = 0;   // 0 = a straight line
+    V2     along(V2 p) const { return sweep == 0 ? unit(b - a) : unit(V2{-(p - c).y, (p - c).x}) * (sweep > 0 ? 1.0 : -1.0); }
+};
+V2 leftOf(V2 u) { return {-u.y, u.x}; }
+
+// refs[1] and on, each turned so that it starts where the one before it ends.
+bool offsetPieces(const Work& w, const std::vector<SketchRef>& refs, std::vector<OffsetPiece>& out) {
+    const size_t n = refs.size();
+    std::vector<std::pair<V2, V2>> was(n);
+    out.assign(n > 0 ? n - 1 : 0, {});
+    for (size_t k = 1; k < n; k++) {
+        int i;
+        const Shape* s = w.shape(refs[k].shape, i);
+        OffsetPiece& o = out[k - 1];
+        if (!s || !(refs[k].kind == RefKind::Line || refs[k].kind == RefKind::Circle)) return false;
+        if (!lineOf(*s, w.stored[i].data(), refs[k].index, was[k].first, was[k].second) || !lineOf(*s, w.P[i].data(), refs[k].index, o.a, o.b)) return false;
+        if (refs[k].kind == RefKind::Circle) {
+            if (s->type != ShapeType::Polyline || !circleOf(*s, w.P[i].data(), refs[k].index, o.c, o.r)) return false;
+            o.sweep = 4.0 * std::atan(w.P[i][2 * polyCount(*s) + refs[k].index]);
+        }
+    }
+    auto turn = [&](size_t k) { std::swap(was[k].first, was[k].second); std::swap(out[k - 1].a, out[k - 1].b); out[k - 1].sweep = -out[k - 1].sweep; };
+    if (n > 2) {
+        auto off = [&](V2 p) { return std::min(len(p - was[2].first), len(p - was[2].second)); };
+        if (off(was[1].first) < off(was[1].second) - 1e-3) turn(1);
+    }
+    for (size_t k = 2; k < n; k++)
+        if (len(was[k].second - was[k - 1].second) < len(was[k].first - was[k - 1].second)) turn(k);
+    return true;
+}
+
+// Where two pieces, both moved `by` to the left, meet. at: their corner.
+bool offsetCorner(const OffsetPiece& p, const OffsetPiece& q, V2 at, double by, V2& out) {
+    const V2 u = p.along(at), v = q.along(at), nu = leftOf(u), nv = leftOf(v);
+    const double turn = cross(u, v), same = dot(u, v);
+    if (same > 0 && std::fabs(turn) < 2e-3) { out = at + unit(nu + nv) * by; return true; }
+    if (same < -0.999) return false;  // it turns back on itself
+    const V2 guess = at + (nu + nv) * (by / (1 + same));
+    if (p.sweep == 0 && q.sweep == 0) { out = guess; return true; }
+    std::vector<V2> meet;
+    auto round = [&](const OffsetPiece& o) { return o.r - (o.sweep > 0 ? by : -by); };
+    if (p.sweep != 0 && q.sweep != 0) {
+        const V2 d = q.c - p.c;
+        const double l = len(d), r = round(p), s = round(q);
+        if (l < 1e-9 || r < 0 || s < 0) return false;
+        const double x = (l * l + r * r - s * s) / (2 * l), h = r * r - x * x;
+        if (h < 0) return false;
+        for (double k : {1.0, -1.0}) meet.push_back(p.c + unit(d) * x + leftOf(unit(d)) * (k * std::sqrt(h)));
+    } else {
+        const OffsetPiece &line = p.sweep == 0 ? p : q, &arc = p.sweep == 0 ? q : p;
+        const V2 dir = unit(line.b - line.a), from = line.a + leftOf(dir) * by;
+        const double x = dot(arc.c - from, dir), far = cross(dir, arc.c - from), r = round(arc), h = r * r - far * far;
+        if (h < 0 || r < 0) return false;
+        for (double k : {1.0, -1.0}) meet.push_back(from + dir * (x + k * std::sqrt(h)));
+    }
+    out = len(meet[0] - guess) < len(meet[1] - guess) ? meet[0] : meet[1];
+    return true;
+}
+
+bool offsetPlaces(const std::vector<OffsetPiece>& from, bool closed, double by, std::vector<V2>& pts, std::vector<double>& bulges) {
+    const size_t n = from.size();
+    pts.assign(closed ? n : n + 1, {});
+    bulges.assign(n, 0.0);
+    for (size_t k = 0; k < pts.size(); k++) {
+        if (!closed && k == 0) pts[k] = from[0].a + leftOf(from[0].along(from[0].a)) * by;
+        else if (!closed && k == n) pts[k] = from[n - 1].b + leftOf(from[n - 1].along(from[n - 1].b)) * by;
+        else if (!offsetCorner(from[(k + n - 1) % n], from[k], (from[(k + n - 1) % n].b + from[k].a) * 0.5, by, pts[k])) return false;
+    }
+    for (size_t k = 0; k < n; k++) {
+        const OffsetPiece& o = from[k];
+        if (o.sweep == 0) continue;
+        const V2 a = pts[k] - o.c, b = pts[(k + 1) % pts.size()] - o.c;
+        const double sweep = o.sweep + wrapPi(std::atan2(cross(a, b), dot(a, b)) - o.sweep);
+        if (std::fabs(sweep) < 1e-6 || std::fabs(sweep) > 6.28 || sweep * o.sweep < 0) return false;
+        bulges[k] = std::tan(sweep / 4);
+    }
+    return true;
+}
+
+// A whole circle or slot beside another: the same middles, and the edge further in (left) or out.
+bool offsetWhole(const Work& w, const SketchRule& r, const Shape*& mine, const Shape*& other, int& i, int& j) {
+    if (r.refs.size() != 2) return false;
+    mine = w.shape(r.refs[0].shape, i);
+    other = w.shape(r.refs[1].shape, j);
+    return mine && other && mine->type == other->type && (mine->type == ShapeType::Circle || mine->type == ShapeType::Slot);
+}
+
+void offsetResiduals(const Work& w, const SketchRule& r, std::vector<double>& out) {
+    const double by = r.value * (r.flag < 0 ? -1 : 1);
+    const Shape *mine = nullptr, *other = nullptr;
+    int i, j;
+    if (offsetWhole(w, r, mine, other, i, j)) {
+        const int size = mine->type == ShapeType::Circle ? 2 : 4;
+        for (int k = 0; k < size; k++) out.push_back(w.P[i][k] - w.P[j][k]);
+        out.push_back((std::fabs(w.P[i][size]) - std::fabs(w.P[j][size])) / 2 + by);
+        return;
+    }
+    std::vector<OffsetPiece> from;
+    std::vector<V2> pts;
+    std::vector<double> bulges;
+    mine = r.refs.size() > 1 ? w.shape(r.refs[0].shape, i) : nullptr;
+    if (!mine || mine->type != ShapeType::Polyline || mine->spline || segCount(*mine) != (int)r.refs.size() - 1 || !offsetPieces(w, r.refs, from)) return;
+    const int n = polyCount(*mine);
+    if (!offsetPlaces(from, mine->closed, by, pts, bulges) || (int)pts.size() != n) {  // (the same number of them, however it goes)
+        out.insert(out.end(), 2 * n + std::count_if(from.begin(), from.end(), [](const OffsetPiece& o) { return o.sweep != 0; }), 1.0);
+        return;
+    }
+    for (int k = 0; k < n; k++) { out.push_back(w.P[i][2 * k] - pts[k].x); out.push_back(w.P[i][2 * k + 1] - pts[k].y); }
+    for (size_t k = 0; k < from.size(); k++)
+        if (from[k].sweep != 0) out.push_back((w.P[i][2 * n + k] - bulges[k]) * std::max(1.0, from[k].r));
+}
+
+// How far beside it is now, to the left counted as more than 0.
+double offsetNow(const Work& w, const SketchRule& r) {
+    const Shape *mine = nullptr, *other = nullptr;
+    int i, j;
+    if (offsetWhole(w, r, mine, other, i, j)) {
+        const int size = mine->type == ShapeType::Circle ? 2 : 4;
+        return (std::fabs(w.P[j][size]) - std::fabs(w.P[i][size])) / 2;
+    }
+    std::vector<OffsetPiece> from;
+    V2 a, b;
+    mine = r.refs.empty() ? nullptr : w.shape(r.refs[0].shape, i);
+    if (!mine || !offsetPieces(w, r.refs, from) || from.empty() || !lineOf(*mine, w.P[i].data(), 0, a, b)) return 0;
+    if (from[0].sweep == 0) return cross(unit(from[0].b - from[0].a), a - from[0].a);
+    return (from[0].r - len(a - from[0].c)) * (from[0].sweep > 0 ? 1 : -1);
+}
+
 // The residuals of one rule, appended to out. Missing geometry gives no residuals.
 void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out) {
     const auto& R = r.refs;
@@ -441,13 +581,12 @@ void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out)
         if (n == 1 && w.point(R[0], p)) { out.push_back(p.x - r.at.x); out.push_back(p.y - r.at.y); }
         break;
     case RuleType::Distance: {
-        double v = r.value;
-        if (n == 1 && w.line(R[0], a, b)) out.push_back(len(b - a) - v);
-        else if (n == 2 && isPointRef(R[0]) && isPointRef(R[1]) && w.point(R[0], p) && w.point(R[1], q)) out.push_back(len(q - p) - v);
+        if (n == 1 && w.line(R[0], a, b)) out.push_back(len(b - a) - r.value);
+        else if (n == 2 && isPointRef(R[0]) && isPointRef(R[1]) && w.point(R[0], p) && w.point(R[1], q)) out.push_back(len(q - p) + rims(w, r) - r.value);
         else if (n == 2 && isPointRef(R[0]) && w.point(R[0], p) && w.line(R[1], a, b))
-            out.push_back(cross(unit(b - a), p - a) * (r.flag < 0 ? -1 : 1) - v);
+            out.push_back(cross(unit(b - a), p - a) * (r.flag < 0 ? -1 : 1) * (r.across ? 2 : 1) + rims(w, r) - r.value);
         else if (n == 2 && w.line(R[0], a, b) && w.line(R[1], a2, b2))
-            out.push_back(cross(unit(b - a), (a2 + b2) * 0.5 - a) * (r.flag < 0 ? -1 : 1) - v);
+            out.push_back(cross(unit(b - a), (a2 + b2) * 0.5 - a) * (r.flag < 0 ? -1 : 1) * (r.across ? 2 : 1) - r.value);
         break;
     }
     case RuleType::HDistance:
@@ -455,7 +594,7 @@ void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out)
         bool ok = n == 1 ? w.line(R[0], a, b) : n == 2 && w.point(R[0], a) && w.point(R[1], b);
         if (ok) {
             double d = r.type == RuleType::HDistance ? b.x - a.x : b.y - a.y;
-            out.push_back(d * (r.flag < 0 ? -1 : 1) - r.value);
+            out.push_back(d * (r.flag < 0 ? -1 : 1) + rims(w, r) - r.value);
         }
         break;
     }
@@ -468,6 +607,7 @@ void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out)
             out.push_back(wrapPi(ang - want) * scale);
         }
         break;
+    case RuleType::Offset: offsetResiduals(w, r, out); break;
     case RuleType::Collinear:
         if (n == 2 && w.line(R[0], a, b) && w.line(R[1], a2, b2)) {
             V2 u = unit(b - a);
@@ -770,6 +910,8 @@ bool solveSketchRules(Feature& sk, const std::vector<SketchPull>& pulls) {
             touch(w, ref, want);
             if (ref.kind == RefKind::Point || ref.kind == RefKind::Line || ref.kind == RefKind::Circle) involved.insert(ref.shape);
         }
+        if (int i; r.type == RuleType::Offset && !r.refs.empty() && w.shape(r.refs[0].shape, i))  // all of the new shape
+            for (int k = 0; k < paramCount(sk.shapes[i]); k++) want.insert({i, k});
     }
     for (const SketchPull& p : pulls) {
         touch(w, p.ref, want);
@@ -821,9 +963,17 @@ bool SketchFreedom::pointFixed(int id, int pt) const {
     return shapeFixed(id);
 }
 
-SketchFreedom sketchFreedom(const Feature& sk) {
-    SketchFreedom out;
-    Work w;
+namespace {
+// The slopes of everything the sketch must keep, reduced so that the free directions can be read off: column pivotCol[i]
+// is decided by the columns that are not a pivot, through row i.
+struct Reduced {
+    bool                valid = false;  // false when the sketch is too big to check
+    std::vector<double> J;
+    std::vector<int>    pivotCol;
+    std::vector<char>   isPivot;
+};
+Reduced reduceSketch(Work& w, const Feature& sk) {
+    Reduced out;
     loadWork(w, sk);
     for (size_t i = 0; i < sk.shapes.size(); i++)
         for (int k = 0; k < paramCount(sk.shapes[i]); k++)
@@ -831,7 +981,8 @@ SketchFreedom sketchFreedom(const Feature& sk) {
     size_t n = w.vars.size();
     if (n > 400) return out;  // too big to check every frame
     out.valid = true;
-    std::vector<double> x = w.get(), r, J;
+    std::vector<double> x = w.get(), r;
+    std::vector<double>& J = out.J;
     // The stored numbers are rounded, so two rules that say the same don't quite agree. Solve that away first.
     if (n && n <= 150) {
         std::vector<double> was = x;
@@ -847,10 +998,11 @@ SketchFreedom sketchFreedom(const Feature& sk) {
             for (size_t k = 0; k < n; k++) J[i * n + k] /= most;
     }
     // reduced row echelon form of J, to find the free directions
-    std::vector<int> pivotCol;
+    std::vector<int>& pivotCol = out.pivotCol;
     size_t row = 0;
     const double tol = 1e-6;
-    std::vector<char> isPivot(n, 0);
+    std::vector<char>& isPivot = out.isPivot;
+    isPivot.assign(n, 0);
     for (size_t c = 0; c < n && row < m; c++) {
         size_t piv = row;
         for (size_t i = row + 1; i < m; i++)
@@ -870,6 +1022,20 @@ SketchFreedom sketchFreedom(const Feature& sk) {
         isPivot[c] = 1;
         row++;
     }
+    return out;
+}
+}  // namespace
+
+SketchFreedom sketchFreedom(const Feature& sk) {
+    SketchFreedom out;
+    Work w;
+    const Reduced red = reduceSketch(w, sk);
+    if (!red.valid) return out;
+    out.valid = true;
+    const std::vector<double>& J = red.J;
+    const std::vector<int>& pivotCol = red.pivotCol;
+    const std::vector<char>& isPivot = red.isPivot;
+    const size_t n = w.vars.size();
     out.dof = (int)(n - pivotCol.size());
     // a var is fixed when no free direction moves it: free var -> moves; pivot var moves when its row
     // has a (non-tiny) entry in a free column
@@ -1003,6 +1169,7 @@ const char* ruleName(RuleType t) {
     case RuleType::Diameter:      return "Diameter";
     case RuleType::Radius:        return "Radius";
     case RuleType::Collinear:     return "Collinear";
+    case RuleType::Offset:        return "Offset";
     }
     return "Constraint";
 }
@@ -1028,7 +1195,7 @@ const char* ruleGlyph(RuleType t) {
 
 bool ruleHasValue(RuleType t) {
     return t == RuleType::Distance || t == RuleType::HDistance || t == RuleType::VDistance || t == RuleType::Angle ||
-           t == RuleType::Diameter || t == RuleType::Radius;
+           t == RuleType::Diameter || t == RuleType::Radius || t == RuleType::Offset;
 }
 
 bool ruleAccepts(RuleType t, const std::vector<SketchRef>& R) {
@@ -1059,6 +1226,10 @@ bool ruleAccepts(RuleType t, const std::vector<SketchRef>& R) {
     case RuleType::Angle:         return n == 2 && L(0) && L(1) && !(R[0] == R[1]);
     case RuleType::Diameter:
     case RuleType::Radius:        return n == 1 && C(0);
+    case RuleType::Offset:
+        for (const SketchRef& f : R)
+            if (f.kind != RefKind::Line && f.kind != RefKind::Circle) return false;
+        return n >= 2;
     }
     return false;
 }
@@ -1066,9 +1237,11 @@ bool ruleAccepts(RuleType t, const std::vector<SketchRef>& R) {
 float ruleMeasure(const Feature& sk, const SketchRule& r) {
     Work w;
     loadWork(w, sk);
+    if (r.type == RuleType::Offset) return (float)offsetNow(w, r);
     SketchRule probe = r;
     probe.value = 0;
     probe.flag = 1;
+    probe.rim[0] = probe.rim[1] = 0;  // (which side it is on is read from the middle)
     std::vector<double> out;
     ruleResiduals(w, probe, out);
     if (out.empty()) return 0;
@@ -1094,6 +1267,11 @@ void dropRulesFor(Feature& sk, int shapeId) {
 
 float ruleShown(const Feature& sk, const SketchRule& r) {
     float m = std::fabs(ruleMeasure(sk, r));
+    if (r.rim[0] || r.rim[1]) {
+        Work w;
+        loadWork(w, sk);
+        m = std::max(0.0f, m + (float)rims(w, r));
+    }
     return r.type == RuleType::Angle && std::abs(r.flag) == 2 ? 180.0f - m : m;
 }
 
@@ -1120,7 +1298,7 @@ void orientRule(const Feature& sk, SketchRule& r) {
 
 RuleFit addSketchRule(Feature& sk, SketchRule rule) {
     for (const SketchRule& r : sk.rules) {
-        bool same = r.type == rule.type && r.refs.size() == rule.refs.size() && !r.driven;
+        bool same = r.type == rule.type && r.refs.size() == rule.refs.size() && !r.driven && r.rim[0] == rule.rim[0] && r.rim[1] == rule.rim[1];
         for (size_t i = 0; same && i < r.refs.size(); i++) {
             bool found = false;
             for (const SketchRef& f : rule.refs) found = found || f == r.refs[i];
@@ -1139,4 +1317,138 @@ RuleFit addSketchRule(Feature& sk, SketchRule rule) {
     }
     sk = std::move(test);
     return RuleFit::Good;
+}
+
+float ruleError(const Feature& sk, const SketchRule& rule) {
+    Work w;
+    loadWork(w, sk);
+    std::vector<double> r;
+    ruleResiduals(w, rule, r);
+    return r.empty() ? 1e9f : (float)worstOf(r, r.size());
+}
+
+std::vector<char> rulesThatHelp(const Feature& sk, const std::vector<SketchRule>& offers, int& left) {
+    std::vector<char> use(offers.size(), 0);
+    Work w;
+    const Reduced red = reduceSketch(w, sk);
+    left = -1;
+    if (!red.valid) return use;
+    const size_t n = w.vars.size();
+    std::map<int, std::vector<size_t>> varsOf;  // shape -> its numbers
+    for (size_t k = 0; k < n; k++) varsOf[w.vars[k].shape].push_back(k);
+    std::vector<std::vector<double>> rows;  // each has a 1 in its own column, and a 0 there in all that come after it
+    std::vector<int> pivot = red.pivotCol;
+    for (size_t i = 0; i < pivot.size(); i++) rows.emplace_back(red.J.begin() + i * n, red.J.begin() + (i + 1) * n);
+    for (size_t o = 0; o < offers.size() && pivot.size() < n; o++) {
+        std::vector<double> now, lo, hi;
+        ruleResiduals(w, offers[o], now);
+        if (now.empty()) continue;
+        std::vector<std::vector<double>> add(now.size(), std::vector<double>(n, 0.0));
+        std::set<int> shapes;
+        for (const SketchRef& r : offers[o].refs)
+            if (int i; w.shape(r.shape, i)) shapes.insert(i);
+        for (int i : shapes)
+            for (size_t k : varsOf[i]) {
+                double& v = w.P[i][w.vars[k].param];
+                const double old = v, h = 1e-6 * std::max(1.0, std::fabs(old));
+                lo.clear(); hi.clear();
+                v = old + h; ruleResiduals(w, offers[o], hi);
+                v = old - h; ruleResiduals(w, offers[o], lo);
+                v = old;
+                for (size_t q = 0; q < now.size() && hi.size() == now.size() && lo.size() == now.size(); q++) add[q][k] = (hi[q] - lo[q]) / (2 * h);
+            }
+        const size_t had = rows.size();
+        for (std::vector<double>& row : add) {
+            double most = 0;
+            for (double v : row) most = std::max(most, std::fabs(v));
+            if (most < 1e-9) continue;
+            for (double& v : row) v /= most;
+            for (size_t i = 0; i < rows.size(); i++) {
+                const double f = row[pivot[i]];
+                if (f == 0) continue;
+                for (size_t k = 0; k < n; k++) row[k] -= f * rows[i][k];
+            }
+            size_t at = 0;
+            for (size_t k = 1; k < n; k++)
+                if (std::fabs(row[k]) > std::fabs(row[at])) at = k;
+            if (std::fabs(row[at]) < 1e-4) continue;
+            const double d = row[at];
+            for (double& v : row) v /= d;
+            rows.push_back(row);
+            pivot.push_back((int)at);
+        }
+        // Half of it is decided already: only when the whole of it is true as it is, or the two would pull against each other
+        const size_t got = rows.size() - had;
+        use[o] = got == now.size() || (got > 0 && worstOf(now, now.size()) < 2e-3);
+        if (!use[o]) { rows.resize(had); pivot.resize(had); }
+    }
+    left = (int)(n - pivot.size());
+    return use;
+}
+
+bool freeMove(const Feature& sk, int which, float most, std::vector<Shape>& out) {
+    Work w;
+    const Reduced red = reduceSketch(w, sk);
+    if (!red.valid || which < 0) return false;
+    const size_t n = w.vars.size();
+    int col = -1;
+    for (size_t c = 0; c < n && col < 0; c++)
+        if (!red.isPivot[c] && which-- == 0) col = (int)c;
+    if (col < 0) return false;
+    std::vector<double> d(n, 0.0);
+    d[col] = 1;
+    for (size_t i = 0; i < red.pivotCol.size(); i++) d[red.pivotCol[i]] = -red.J[i * n + col];
+    // how far the fastest point goes (a turn or a size has other units than a place)
+    const std::vector<double> x = w.get();
+    auto places = [&](double k) {
+        std::vector<double> y = x;
+        for (size_t v = 0; v < n; v++) y[v] += k * d[v];
+        w.set(y);
+        std::vector<V2> all;
+        for (size_t i = 0; i < sk.shapes.size(); i++) {
+            V2 p;
+            double rad;
+            for (int q = 0; q < keyPointCount(sk.shapes[i]); q++)
+                if (keyPoint(sk.shapes[i], w.P[i].data(), q, p)) all.push_back(p);
+            for (int q = 0; q < std::max(1, segCount(sk.shapes[i])); q++)
+                if (circleOf(sk.shapes[i], w.P[i].data(), q, p, rad)) all.push_back({rad, 0});
+        }
+        return all;
+    };
+    const double h = 1e-4;
+    const std::vector<V2> a = places(0), b = places(h);
+    double fast = 0;
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) fast = std::max(fast, len(b[i] - a[i]) / h);
+    if (fast < 1e-9) return false;
+    std::vector<double> y = x;
+    for (size_t v = 0; v < n; v++) y[v] += most / fast * d[v];
+    w.set(y);
+    if (n <= 150) minimise(w, nullptr, {}, y, 1e-3, 6);  // back to where the constraints hold: a line that turns keeps its length
+    w.set(y);
+    out = sk.shapes;
+    for (size_t k = 0; k < n; k++) {
+        std::string key;
+        if (float* f = paramSlot(out[w.vars[k].shape], w.vars[k].param, key)) *f = (float)y[k];
+    }
+    return true;
+}
+
+bool offsetOutline(const Feature& sk, const std::vector<SketchRef>& from, bool closed, float by, std::vector<Vector2>& pts, std::vector<float>& bulges) {
+    Work w;
+    loadWork(w, sk);
+    std::vector<SketchRef> refs{SketchRef{}};
+    refs.insert(refs.end(), from.begin(), from.end());
+    std::vector<OffsetPiece> pieces;
+    std::vector<V2> p;
+    std::vector<double> b;
+    if (from.empty() || !offsetPieces(w, refs, pieces) || !offsetPlaces(pieces, closed, by, p, b)) return false;
+    pts.clear();
+    bulges.assign(b.begin(), b.end());
+    for (V2 v : p) pts.push_back({(float)v.x, (float)v.y});
+    for (size_t k = 0; k < pieces.size(); k++) {  // nothing got turned round or shrunk away
+        const V2 a = p[k], e = p[(k + 1) % p.size()];
+        const OffsetPiece& o = pieces[k];
+        if (len(e - a) < 1e-3 || (o.sweep == 0 && dot(e - a, o.b - o.a) < 0) || (o.sweep != 0 && (o.r - (o.sweep > 0 ? by : -by) < 1e-3 || std::fabs(4 * std::atan(b[k]) - o.sweep) > 2))) return false;
+    }
+    return true;
 }

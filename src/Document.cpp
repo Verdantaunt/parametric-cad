@@ -1494,7 +1494,7 @@ bool builtFrom(const Feature& late, const Feature& early) {
     }
     if (named(late.edges)) return true;
     for (const auto& [shape, pick] : late.holeRound) if (named({pick})) return true;
-    for (const Shape& s : late.shapes) if (named(s.link)) return true;
+    for (const Shape& s : late.shapes) if (named(s.link) || (!s.link.empty() && s.link[0].sketch == id)) return true;
     return false;
 }
 
@@ -1668,7 +1668,8 @@ static json edgesToJson(const std::vector<EdgeRef>& edges) {
     json es = json::array();
     for (const EdgeRef& e : edges) {
         json je = {vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)};
-        if (e.concave || !e.names.empty()) je.push_back(e.concave);
+        if (e.concave || !e.names.empty() || e.sketch >= 0) je.push_back(e.concave);
+        if (e.sketch >= 0) je.push_back({{"sketch", {e.sketch, e.shape, e.line, e.sides}}});
         if (!e.names.empty()) {
             json names = json::array();
             for (const auto& [p, q] : e.names) names.push_back({p.feature, p.source, p.role, q.feature, q.source, q.role});
@@ -1690,6 +1691,10 @@ static std::vector<EdgeRef> edgesFromJson(const json& es) {
             const json& r = je[5].at("rel");
             e.relA = toVec3(r.at(0)); e.relB = toVec3(r.at(1)); e.relN1 = toVec3(r.at(2)); e.relN2 = toVec3(r.at(3));
             e.alone = je[5].value("alone", false);
+        }
+        if (je.size() > 5 && je[5].is_object() && je[5].contains("sketch")) {
+            const json& k = je[5].at("sketch");
+            e.sketch = k.at(0).get<int>(); e.shape = k.at(1).get<int>(); e.line = k.at(2).get<int>(); e.sides = k.at(3).get<int>();
         }
         out.push_back(e);
     }
@@ -1926,6 +1931,8 @@ std::string saveDocument(const Document& doc) {
                     if (r.type == RuleType::Fix) jr["at"] = vec2(r.at);
                     if (!r.exprs.empty()) jr["e"] = r.exprs;
                     if (r.labelOffset.x != 0 || r.labelOffset.y != 0) jr["lo"] = vec2(r.labelOffset);
+                    if (r.rim[0] || r.rim[1]) jr["rim"] = {r.rim[0], r.rim[1]};
+                    if (r.across) jr["across"] = true;
                     if (r.driven) jr["d"] = true;
                     if (!r.name.empty()) jr["n"] = r.name;
                     rs.push_back(jr);
@@ -2749,6 +2756,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                         if (jr.contains("at")) r.at = toVec2(jr.at("at"));
                         if (jr.contains("e")) r.exprs = jr.at("e").get<std::map<std::string, std::string>>();
                         if (jr.contains("lo")) r.labelOffset = toVec2(jr.at("lo"));
+                        if (jr.contains("rim"))
+                            for (int k = 0; k < 2; k++) r.rim[k] = std::clamp(jr.at("rim").at(k).get<int>(), -1, 1);
+                        r.across = jr.value("across", false);
                         r.driven = jr.value("d", false);
                         r.name = jr.value("n", "");
                         f.rules.push_back(r);

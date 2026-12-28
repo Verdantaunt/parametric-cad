@@ -85,7 +85,8 @@ struct SketchRef {
     bool operator==(const SketchRef& o) const { return shape == o.shape && kind == o.kind && index == o.index; }
 };
 enum class RuleType { Coincident, PointOnLine, PointOnCircle, Midpoint, Horizontal, Vertical, Parallel, Perpendicular,
-                      Tangent, Concentric, Equal, Symmetric, Fix, Distance, HDistance, VDistance, Angle, Diameter, Radius, Collinear };
+                      Tangent, Concentric, Equal, Symmetric, Fix, Distance, HDistance, VDistance, Angle, Diameter, Radius, Collinear,
+                      Offset };  // refs[0] is a line of the new shape, the others are what it runs beside, one after the other
 struct SketchRule {
     RuleType               type = RuleType::Coincident;
     std::vector<SketchRef> refs;
@@ -97,6 +98,8 @@ struct SketchRule {
     Vector2                labelOffset{0, 0};  // where the dimension's number sits, from the middle of what it
                                                // measures (mm in the sketch). 0, 0 = the default place
     bool                   driven = false;     // a dimension that only shows its value and doesn't steer anything
+    int                    rim[2] = {0, 0};    // distances: refs[i] is a circle measured at its edge, -1 the near side, 1 the far one (0 = its middle)
+    bool                   across = false;     // distance to a line: shown twice as big, the diameter it gets when it is spun round that line
     std::string            name;               // what formulas call it ("" = nobody uses it, see Parameters.h)
 };
 
@@ -119,6 +122,9 @@ struct EdgeRef {
     std::vector<std::pair<FaceName, FaceName>> names{};
     Vector3 relA{}, relB{}, relN1{}, relN2{};
     bool    alone = false;  // picked without the edges that it runs smoothly into
+    // Not an edge of the part but a line of an earlier sketch (SketchFollow.h): side `line` of that shape, -1 = all of it.
+    // a, b = where it was, sides = how many sides the shape had, to find it again when the shape was cut.
+    int     sketch = -1, shape = -1, line = -1, sides = 0;
 };
 
 struct Shape {
@@ -148,7 +154,7 @@ struct Shape {
     // Offset: an outline at distance `w` (positive = outward) around shape `sourceShape`
     int sourceShape = -1;
     // Tied to edges of the part (PartEdges.h): the shape lies where they are and can't be moved by hand. A line or circle
-    // has one, a closed outline one for each side.
+    // has one, a closed outline one for each side. Tied to an earlier sketch (SketchFollow.h): always one.
     std::vector<EdgeRef> link;
     std::vector<int>     arcPieces;  // tied: how many flat pieces the part has in each arc (found again in every build, not saved)
     bool section = false;   // tied: to where the sketch plane cuts through the part, instead of to edges that lie in it
