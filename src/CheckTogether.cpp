@@ -3,7 +3,9 @@
 #include "Check.h"
 #include "CheckMaker.h"
 #include "Components.h"
+#include "Drawing.h"
 #include "Motion.h"
+#include "SketchFollow.h"
 
 namespace {
 
@@ -277,6 +279,61 @@ void checkVariantFormula() {
     report(why.empty(), "together-variants", why.empty() ? "they stay as they were without the parameter" : why);
 }
 
+// A folded box made of a solid, opened again from its file: what the bends are isn't saved, and a drawing of it still has them in a table
+void checkConvertedOnDrawing() {
+    Maker m;
+    m.box(60, 40, 30);
+    m.extrude(m.sketch(2, {{0, 0, 56, 36}}), 40, true);
+    Feature sheet;
+    sheet.convert = true; sheet.edges = {m.face({0, 0, 0}, kDown)};
+    sheet.bendRadius = 2; sheet.kFactor = 0.5f; sheet.cornerGap = 0.4f; sheet.reliefKind = 1; sheet.reliefWidth = 2; sheet.reliefDepth = 1;
+    const int plate = m.add(sheet, FeatureType::SheetMetal);
+    m.build();
+    DrawingView v;
+    v.kind = 2; v.parent = -1; v.sheet = plate; v.pos = {150, 80};
+    m.doc.drawing.views = {v};
+    m.doc.drawing.bendView = dwg::FirstExtra;
+    Document back = reopened(m.doc);
+    const BuildResult r = buildModel(back);
+    rememberPicks(back, r);  // (as the program does after each build)
+    std::string why = errorsOf(back, r);
+    dwg::Model model;
+    dwg::readFlats(model, back, r, back.drawing);
+    dwg::refresh(model, r, {}, back.drawing, true);
+    const dwg::Scene scene = dwg::makeScene(back, model, "check");
+    if (scene.bendTable.rows != 4) why += " " + std::to_string(scene.bendTable.rows) + " bends in the table (want 4)";
+    report(why.empty(), "together-converted-drawn", why.empty() ? "a solid made into a sheet, reopened: 4 bends in the table" : why);
+}
+
+// The line round a post is taken over from the sketch below. The post grows, and so do what stands on it and the roundings at its foot
+void checkPostFollows() {
+    Maker m;
+    m.box(80, 80, 10);
+    const int low = m.sketch(10, {{0, 0, 20, 20}});
+    m.extrude(low, 20);
+    const int foot = m.fillet(3, [](Vector3 p) { return is(p.y, 10) && std::fabs(p.x) < 11 && std::fabs(p.z) < 11; });
+    const int high = m.sketch(30, {});
+    Shape s;
+    std::string why;
+    if (!takeFromSketch(m.at(low), 1, -1, m.at(high), s, why)) why += " not taken over";
+    s.id = m.at(high).nextShapeId++;
+    m.at(high).shapes.push_back(s);
+    m.extrude(high, 5);
+    BuildResult r = m.build();
+    why += errorsOf(m.doc, r);
+    // four roundings of 3, each as long as the side, and a mitre at the corners
+    auto want = [](float w) { const double k = (1 - PI / 4) * 9; return 64000 + w * w * 25 + 4 * w * k; };
+    const double before = volume(r), square = 4.0 * 9 * 3 / 3;  // (the corners add no more than this)
+    if (m.at(foot).edges.size() != 4 || before < want(20) || before > want(20) + square) why += " volume " + std::to_string(before) + ", want a little over " + std::to_string(want(20));
+    Shape& post = m.at(low).shapes[0];
+    post.pos = {-15, -15}; post.w = post.h = 30;
+    r = m.build();
+    why += errorsOf(m.doc, r);
+    if (volume(r) < want(30) || volume(r) > want(30) + square) why += " grown: " + std::to_string(volume(r)) + ", want a little over " + std::to_string(want(30));
+    if (const int open = openEdges(m.doc)) why += " " + std::to_string(open) + " open edges";
+    report(why.empty(), "together-post-follows", why.empty() ? "a shape from the sketch below and the roundings at the foot grow along" : why);
+}
+
 }  // namespace
 
 std::string togetherFile() { return saveDocument(everything()); }
@@ -291,5 +348,7 @@ int checkTogether() {
     checkCopiesStay();
     checkStudyLoses();
     checkVariantFormula();
+    checkConvertedOnDrawing();
+    checkPostFollows();
     return s_failures;
 }
