@@ -315,13 +315,12 @@ void App::commitOffset() {
     m_started = false;
     m_fields[0].clear();
     m_offset = OffsetPlan{};
-    const int id = addDrawn(s);
+    addDrawn(s);
     if (wall)  // the line itself only guides the wall now
         for (Shape& o : currentSketch()->shapes)
             if (o.id == from) o.construction = true;
     if (wall) rebuild();
     setSketchTool(SketchTool::Select);
-    m_selectedShape = id;
     if (outline && !wall) message("This far in some of the lines are gone, so it is one outline that follows the shape. Its lines can't be picked one by one.");
 }
 
