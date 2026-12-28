@@ -432,9 +432,11 @@ void App::updatePartDrag() {
         d.hitValues = d.values;
         d.hits.clear();
         if (d.driver < 0) d.hits = bodiesHit(m_build, d.bodies, dragMatrix(d.body));
-        else for (int b : d.bodies)
-            for (int h : bodiesHit(m_build, {b}, dragMatrix(b)))
-                if (std::find(d.bodies.begin(), d.bodies.end(), h) == d.bodies.end()) d.hits.push_back(h);
+        else {
+            std::map<int, Matrix> moved;
+            for (int b : d.bodies) moved[b] = dragMatrix(b);
+            d.hits = bodiesHit(m_build, moved);
+        }
         auto fineWith = [&](int h) {
             for (auto [a, b] : m_doc.okTouch)
                 if ((a == h && std::find(d.bodies.begin(), d.bodies.end(), b) != d.bodies.end()) || (b == h && std::find(d.bodies.begin(), d.bodies.end(), a) != d.bodies.end())) return true;

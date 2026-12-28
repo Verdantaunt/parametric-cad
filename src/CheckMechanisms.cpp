@@ -188,6 +188,13 @@ int checkMechanisms() {
         t0 = std::chrono::steady_clock::now();
         build(e.doc);
         std::printf("build %.1f ms\n", msSince(t0));
+        for (const Feature* j : movingJoints(e.doc, e.r)) {
+            t0 = std::chrono::steady_clock::now();
+            float lo, hi;
+            if (loops.follows(j->id)) continue;
+            const bool ok = freeRange(e.doc, e.r, *j, lo, hi);
+            std::printf("contact %d %.2f %.2f %.1f ms\n", ok, lo, hi, msSince(t0));
+        }
         dump("radial", e.doc);
         report(why.empty(), "nine-cylinders", why.empty() ? "20 parts in 9 loops go where the formula says" : why);
     }
@@ -253,6 +260,18 @@ int checkMechanisms() {
         t0 = std::chrono::steady_clock::now();
         movingJoints(d, r);
         std::printf("moving %.1f ms\n", msSince(t0));
+        t0 = std::chrono::steady_clock::now();
+        const size_t clash = findOverlaps(r).size();
+        std::printf("overlaps %zu %.1f ms\n", clash, msSince(t0));
+        t0 = std::chrono::steady_clock::now();
+        std::map<int, Matrix> moved = all;
+        moved.erase(1);
+        const size_t hit = bodiesHit(r, moved).size();
+        std::printf("hits %zu %.1f ms\n", hit, msSince(t0));
+        t0 = std::chrono::steady_clock::now();
+        float lo, hi;
+        freeRange(d, r, *d.find(slide), lo, hi);
+        std::printf("contact %.2f %.2f %.1f ms\n", lo, hi, msSince(t0));
         if (held != 2 + 2 * (size_t)parts) why += " only " + std::to_string(held) + " parts hang together";
         dump("parts", d);
         report(why.empty(), "many-parts", why.empty() ? std::to_string(parts) + " components ride along" : why);

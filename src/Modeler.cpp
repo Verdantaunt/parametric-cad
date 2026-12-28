@@ -2635,11 +2635,13 @@ std::vector<FacePoint> facePoints(const std::vector<std::array<Vector3, 3>>& fac
     const float same = 5e-4f;
     std::map<std::array<long, 3>, std::vector<int>> cells;
     std::vector<Vector3> corners;
+    const float wide = 100 * same;  // (so that there is seldom more than one cell to look in)
     auto key = [&](Vector3 p) {
-        const std::array<long, 3> c = {(long)std::floor(p.x / same), (long)std::floor(p.y / same), (long)std::floor(p.z / same)};
-        for (long x = c[0] - 1; x <= c[0] + 1; x++)
-            for (long y = c[1] - 1; y <= c[1] + 1; y++)
-                for (long z = c[2] - 1; z <= c[2] + 1; z++)
+        auto cell = [&](float v) { return (long)std::floor(v / wide); };
+        const std::array<long, 3> c = {cell(p.x), cell(p.y), cell(p.z)};
+        for (long x = cell(p.x - same); x <= cell(p.x + same); x++)
+            for (long y = cell(p.y - same); y <= cell(p.y + same); y++)
+                for (long z = cell(p.z - same); z <= cell(p.z + same); z++)
                     if (auto there = cells.find({x, y, z}); there != cells.end())
                         for (int k : there->second) if (Vector3Distance(corners[k], p) < same) return k;
         cells[c].push_back((int)corners.size());
@@ -3066,14 +3068,21 @@ static Manifold placed(const Manifold& m, const Matrix& t) {
     return m.Transform(x);
 }
 
-// Could what is in box `a`, moved by `t`, touch box `b`? Quick, and never no when it does.
+// Can what these two boxes hold share more than a film? A lump is never thicker than twice its volume over its surface says
+// (see sharedVolume), so parts that only lie against each other are told apart here, without laying them over each other.
+static bool deepEnough(const manifold::Box& a, const manifold::Box& b) {
+    for (int k = 0; k < 3; k++) if (std::min(a.max[k], b.max[k]) - std::max(a.min[k], b.min[k]) < 5e-4) return false;
+    return true;
+}
+
+// Could what is in box `a`, moved by `t`, run into what is in box `b`? Quick, and never no when it does.
 static bool mayMeet(const manifold::Box& a, const Matrix& t, const manifold::Box& b) {
     manifold::Box now;
     for (int k = 0; k < 8; k++) {
         const double x = k & 1 ? a.max.x : a.min.x, y = k & 2 ? a.max.y : a.min.y, z = k & 4 ? a.max.z : a.min.z;
         now.Union(vec3(t.m0 * x + t.m4 * y + t.m8 * z + t.m12, t.m1 * x + t.m5 * y + t.m9 * z + t.m13, t.m2 * x + t.m6 * y + t.m10 * z + t.m14));
     }
-    return manifold::Box(now.min - vec3(0.01), now.max + vec3(0.01)).DoesOverlap(b);
+    return deepEnough(now, b);
 }
 
 // The first of count steps for which hit(step) is true, or count. Tries a few at a time side by side.
@@ -3122,18 +3131,25 @@ static double sharedVolume(const Manifold& both) {
 std::vector<Overlap> findOverlaps(const BuildResult& r) {
     std::vector<Overlap> out;
     if (!r.solids) return out;
-    const auto& b = r.solids->bodies;
-    for (auto i = b.begin(); i != b.end(); ++i)
-        for (auto j = std::next(i); j != b.end(); ++j) {
-            if (i->second.IsEmpty() || j->second.IsEmpty()) continue;
-            Manifold both = i->second ^ j->second;
-            double v = sharedVolume(both);
-            if (v <= 0) continue;
-            // Where the two also just touch, the lump has a film thinner than anything. It is not shown: what is left when the
-            // lump is laid over itself, moved a hair.
-            const Manifold lump = both ^ both.Translate({0.0021, 0.0033, 0.0017});
-            out.push_back({i->first, j->first, v, trianglesOf(sharedVolume(lump) > 0 ? lump : both)});
-        }
+    struct Pair { int a, b; const Manifold *one, *other; };
+    std::vector<Pair> near;
+    std::vector<std::pair<int, const Manifold*>> all;
+    std::vector<manifold::Box> box;
+    for (const auto& [id, solid] : r.solids->bodies) if (!solid.IsEmpty()) { all.push_back({id, &solid}); box.push_back(solid.BoundingBox()); }
+    for (size_t i = 0; i < all.size(); i++)
+        for (size_t j = i + 1; j < all.size(); j++)
+            if (deepEnough(box[i], box[j])) near.push_back({all[i].first, all[j].first, all[i].second, all[j].second});
+    std::vector<std::unique_ptr<Overlap>> found(near.size());
+    sideBySide(near.size(), [&](size_t k) {
+        const Manifold both = *near[k].one ^ *near[k].other;
+        const double v = sharedVolume(both);
+        if (v <= 0) return;
+        // Where the two also just touch, the lump has a film thinner than anything. It is not shown: what is left when the
+        // lump is laid over itself, moved a hair.
+        const Manifold lump = both ^ both.Translate({0.0021, 0.0033, 0.0017});
+        found[k] = std::make_unique<Overlap>(Overlap{near[k].a, near[k].b, v, trianglesOf(sharedVolume(lump) > 0 ? lump : both)});
+    });
+    for (auto& o : found) if (o) out.push_back(std::move(*o));
     return out;
 }
 
@@ -3162,8 +3178,28 @@ std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers,
     for (const auto& [id, solid] : r.solids->bodies) {
         if (std::find(movers.begin(), movers.end(), id) != movers.end()) continue;
         for (const Manifold& m : moved)
-            if (m.BoundingBox().DoesOverlap(solid.BoundingBox()) && sharedVolume(m ^ solid) > 0) { out.push_back(id); break; }
+            if (deepEnough(m.BoundingBox(), solid.BoundingBox()) && sharedVolume(m ^ solid) > 0) { out.push_back(id); break; }
     }
+    return out;
+}
+
+std::vector<int> bodiesHit(const BuildResult& r, const std::map<int, Matrix>& movers) {
+    std::vector<int> out;
+    if (!r.solids) return out;
+    std::vector<std::pair<const Manifold*, const Matrix*>> moving;
+    std::vector<manifold::Box> box;
+    for (const auto& [id, by] : movers)
+        if (auto it = r.solids->bodies.find(id); it != r.solids->bodies.end() && !it->second.IsEmpty()) { moving.push_back({&it->second, &by}); box.push_back(it->second.BoundingBox()); }
+    struct Pair { size_t mover; int id; const Manifold* solid; };
+    std::vector<Pair> near;
+    for (const auto& [id, solid] : r.solids->bodies) {
+        if (movers.count(id) || solid.IsEmpty()) continue;
+        const manifold::Box there = solid.BoundingBox();
+        for (size_t k = 0; k < moving.size(); k++) if (mayMeet(box[k], *moving[k].second, there)) near.push_back({k, id, &solid});
+    }
+    std::vector<char> hit(near.size(), 0);
+    sideBySide(near.size(), [&](size_t k) { hit[k] = sharedVolume(placed(*moving[near[k].mover].first, *moving[near[k].mover].second) ^ *near[k].solid) > 0; });
+    for (size_t k = 0; k < near.size(); k++) if (hit[k] && (out.empty() || out.back() != near[k].id)) out.push_back(near[k].id);
     return out;
 }
 
@@ -3202,11 +3238,11 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
             std::vector<MotionHit> found(steps + 1);
             auto hitAt = [&](int s, const JointValues& values) {
                 const StillAssembly here(doc, r);  // (this runs on several threads)
-                const Matrix by = bodyMotion(doc, r, body, values);
-                const Manifold moved = placed(whole, by);
+                const std::map<int, Matrix> all = ring ? bodyMotions(doc, r, values) : std::map<int, Matrix>{{body, bodyMotion(doc, r, body, values)}};
                 for (const auto& [other, solid] : others) {
-                    if (!ring && !mayMeet(box, by, solid->BoundingBox())) continue;
-                    const double vol = sharedVolume(moved ^ (ring ? placed(*solid, bodyMotion(doc, r, other, values)) : *solid));
+                    const Matrix by = ring ? MatrixMultiply(all.at(body), MatrixInvert(all.at(other))) : all.at(body);  // (seen from the other one)
+                    if (!mayMeet(box, by, solid->BoundingBox())) continue;
+                    const double vol = sharedVolume(placed(whole, by) ^ *solid);
                     if (vol > 0) { found[s].jointId = j.id; found[s].otherBody = other; found[s].way = way; found[s].value = values.at(key); found[s].volume = vol; return true; }
                 }
                 return false;
@@ -3345,19 +3381,24 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
         }
         if (driven) carried.push_back(b);
     }
-    Manifold mover, rest;
-    std::vector<std::pair<int, const Manifold*>> movers;
-    for (auto& [id, solid] : bodies) {
-        if (solid.IsEmpty()) continue;
-        if (std::find(carried.begin(), carried.end(), id) != carried.end()) { mover = mover + solid; movers.push_back({id, &solid}); }
-        else rest = rest + solid;
-    }
+    struct Part { int id; const Manifold* solid; manifold::Box box; };
+    std::vector<Part> movers, rest;
+    for (auto& [id, solid] : bodies)
+        if (!solid.IsEmpty()) (std::find(carried.begin(), carried.end(), id) != carried.end() ? movers : rest).push_back({id, &solid, solid.BoundingBox()});
     auto unlimited = [&]() { if (endless) { lo = -kEndless; hi = kEndless; } };
-    if (!ring && (mover.IsEmpty() || rest.IsEmpty())) { unlimited(); return true; }
-    if (sharedVolume(mover ^ rest) > 0) { unlimited(); return false; }  // stuck in something already: can't tell
+    if (!ring && (movers.empty() || rest.empty())) { unlimited(); return true; }
+    // Two that are in each other already (a shaft pressed into its bearing) say nothing about how far it can go.
+    std::vector<std::pair<const Part*, const Part*>> pairs;
+    for (const Part& m : movers) for (const Part& o : rest) pairs.push_back({&m, &o});
+    if (ring)  // parts of a loop go different ways, so they can run into each other too
+        for (size_t a = 0; a < movers.size(); a++) for (size_t b = a + 1; b < movers.size(); b++) if (!doc.sameUnit(movers[a].id, movers[b].id)) pairs.push_back({&movers[a], &movers[b]});
+    std::vector<char> stuck(pairs.size(), 0);
+    sideBySide(pairs.size(), [&](size_t k) { stuck[k] = deepEnough(pairs[k].first->box, pairs[k].second->box) && sharedVolume(*pairs[k].first->solid ^ *pairs[k].second->solid) > 0; });
+    bool clear = true;
+    for (size_t k = pairs.size(); k-- > 0;) if (stuck[k]) { pairs.erase(pairs.begin() + k); clear = false; }
+    const size_t standing = std::partition_point(pairs.begin(), pairs.end(), [&](const auto& p) { return p.second >= rest.data() && p.second < rest.data() + rest.size(); }) - pairs.begin();  // up to here the other one stays where it is
     float start = std::clamp(dofRest(joint, way), lo, hi);
     JointValues last;
-    const manifold::Box around = mover.BoundingBox(), there = rest.BoundingBox();
     auto hits = [&](float v) {
         const StillAssembly here(doc, r);  // (this runs on several threads)
         JointValues values = last;
@@ -3366,13 +3407,21 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
             if (solveLoops(doc, loops, values, {key}) > kLoopClosed) return true;  // it can't get there
             last = values;
         }
-        std::vector<Matrix> ways;
-        for (auto& [id, solid] : movers) ways.push_back(bodyMotion(doc, r, id, values));
-        const bool together = std::all_of(ways.begin(), ways.end(), [&](const Matrix& m) { return std::memcmp(&m, &ways[0], sizeof m) == 0; });
-        if (together) return mayMeet(around, ways[0], there) && sharedVolume(placed(mover, ways[0]) ^ rest) > 0;  // (one piece: no need to join them each time)
-        Manifold moved;
-        for (size_t k = 0; k < movers.size(); k++) moved = moved + placed(*movers[k].second, ways[k]);
-        return sharedVolume(moved ^ rest) > 0;
+        const std::map<int, Matrix> ways = bodyMotions(doc, r, values);
+        std::vector<size_t> near;
+        for (size_t k = 0; k < pairs.size(); k++) {
+            const auto [m, o] = pairs[k];
+            const Matrix by = k < standing ? ways.at(m->id) : MatrixMultiply(ways.at(m->id), MatrixInvert(ways.at(o->id)));  // (seen from the other one)
+            if (mayMeet(m->box, by, o->box)) near.push_back(k);
+        }
+        auto meet = [&](size_t n) {
+            const auto [m, o] = pairs[near[n]];
+            const Matrix by = near[n] < standing ? ways.at(m->id) : MatrixMultiply(ways.at(m->id), MatrixInvert(ways.at(o->id)));
+            return sharedVolume(placed(*m->solid, by) ^ *o->solid) > 0;
+        };
+        if (ring) return firstHit((int)near.size(), [&](int n) { return meet(n); }) < (int)near.size();
+        for (size_t n = 0; n < near.size(); n++) if (meet(n)) return true;  // (several of these run at a time already)
+        return false;
     };
     // walk out from where it rests to each end; at the first hit, narrow down where contact starts
     bool stopped = false;
@@ -3383,7 +3432,10 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
         int s = 1;
         if (ring) while (s <= steps && !hits(at(s))) s++;  // (each place starts from the one before it, so one at a time)
         else s += firstHit(steps, [&](int k) { return hits(at(k + 1)); });
-        if (s > steps) continue;
+        if (s > steps) {
+            if (endless) break;  // all the way round, so the other way too
+            continue;
+        }
         stopped = true;
         float a = at(s - 1), b = at(s);
         for (int k = 0; k < 10; k++) {
@@ -3393,7 +3445,7 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
         (side ? hi : lo) = a;
     }
     if (!stopped) unlimited();
-    return true;
+    return clear;
 }
 
 // ---------------------------------------------------------------------------

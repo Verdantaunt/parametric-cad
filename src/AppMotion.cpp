@@ -53,7 +53,8 @@ void App::ensureMotionLimits() {
             const int key = dofKey(j->id, way);
             if (dofFollows(m_doc, *j, way) || loops().follows(key)) continue;
             float lo, hi;
-            if (freeRange(m_doc, m_build, *j, lo, hi, 48, way)) m_studyLimits[key] = {lo, hi};
+            freeRange(m_doc, m_build, *j, lo, hi, 48, way);
+            m_studyLimits[key] = {lo, hi};
         }
     m_limitsValid = true;
 }

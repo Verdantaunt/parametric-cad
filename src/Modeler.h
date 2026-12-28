@@ -151,6 +151,7 @@ struct Meeting { int body = 0; double shared = 0, own = 0; };  // mm^3: what the
 Meeting meets(const BuildResult& r, int tool, const std::set<int>& skip);
 // The bodies that `movers` would run into when they are all moved by `by`.
 std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers, Matrix by);
+std::vector<int> bodiesHit(const BuildResult& r, const std::map<int, Matrix>& movers);  // each moved its own way; what moves isn't looked for
 // Places on a flat face where a joint can take hold (kinds as in JointSnap): the middles of holes and round edges,
 // the corners and the middles of straight edges. radius: of the hole.
 struct FacePoint { int kind = 0; Vector3 at{0, 0, 0}; float radius = 0; };
@@ -221,8 +222,8 @@ private:
 // Bodies that ride along when `body` moves: those jointed onto it, and onto them, and so on.
 std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int body);
 // How far a moving joint can go from where it rests before its body (with the bodies it carries)
-// runs into another body, inside motionMin..motionMax. Returns false (and the full range) when the
-// bodies already overlap where they rest, so contact can't be judged.
+// runs into another body, inside motionMin..motionMax. Two bodies that overlap where they rest already are not
+// looked at (a shaft pressed into its bearing); false says that there were some.
 // way: which of its ways to move (dofCount). An endless turn that meets nothing gets the range kEndless.
 bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48, int way = 0);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
