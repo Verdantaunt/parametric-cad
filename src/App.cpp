@@ -1129,6 +1129,10 @@ int App::pickLine(const Feature& sketch, Vector2 p) const {
     float tol = pixelSize() * 6.0f;
     for (const Shape& s : sketch.shapes) {
         if (shapeClosed(s)) continue;
+        if (s.pts.size() == 1 && picksLoft()) {  // a point can be the end of a loft
+            if (Vector2Distance(p, s.pts[0]) < 1.5f * tol) return s.id;
+            continue;
+        }
         Polygon2 o = shapeOutline(s);
         for (size_t k = 0; k + 1 < o.size(); k++) {
             Vector2 a = o[k], b = o[k + 1], ab = Vector2Subtract(b, a);
@@ -1138,6 +1142,9 @@ int App::pickLine(const Feature& sketch, Vector2 p) const {
     }
     return -1;
 }
+
+// Does a click choose a shape for a loft now?
+bool App::picksLoft() const { return (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft) || (m_mode == Mode::EditFeature && m_loftAdding); }
 
 bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
@@ -1167,17 +1174,20 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         if (m_mode == Mode::Model && dist > wall + std::max(0.05f, dist * 2e-3f)) continue;  // behind the part
         int id = -1;
         if (const Feature* tool = pickingDrawing() ? drawnTool() : nullptr; tool && tool->type != FeatureType::Emboss) id = pickLine(f, p);  // a line wins over the area it lies in
+        if (id < 0 && picksLoft())  // a point, also when it lies inside a shape
+            if (const int at = pickLine(f, p); at >= 0 && std::any_of(f.shapes.begin(), f.shapes.end(), [&](const Shape& s) { return s.id == at && s.pts.size() == 1; })) id = at;
         if (id < 0) id = pickShape(f, p, true);
         if (id < 0) continue;
         bool closed = false;
         for (const Shape& s : f.shapes)
-            if (s.id == id) closed = isProfile(s);
+            if (s.id == id) closed = isProfile(s) || (picksLoft() && s.type == ShapeType::Polyline && s.pts.size() == 1);
         if (id >= kRegionIdBase) closed = true;
         bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && (m_loftFirstSketch >= 0 || m_newPipe)) || m_newFeatureType == FeatureType::Rib || isSheetFeature(m_newFeatureType) || m_newFeatureType == FeatureType::Extrude);
         if (const Feature* tool = pickingDrawing() ? drawnTool() : nullptr) {
             if (closed ? tool->type == FeatureType::Web : tool->type == FeatureType::Emboss) continue;
             pathPick = true;
         }
+        if (closed && m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Flange || m_newFeatureType == FeatureType::Bend)) continue;  // these follow a line
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         // A sketch that is shown wins over a hidden one, then the nearest, then (in the same plane) the smallest area
         const float same = std::max(0.01f, dist * 1e-4f);
@@ -2958,7 +2968,7 @@ void App::editFeature(int id) {
         message(f->name + " takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.");
         return;
     }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) || f->type == FeatureType::Split ||
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) || f->type == FeatureType::Split || f->convert || f->type == FeatureType::Bounding ||
         (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, buildMemory());
     m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     m_pickOneFace = f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty();
@@ -4364,6 +4374,8 @@ void App::updateHover() {
         m_hoverEdge = -1;
         m_hoverFace = -1;
         if (editingFlange()) { sheetHover(); break; }
+        if (convertTool()) { convertHover(); break; }
+        if (fillTool()) { fillHover(); break; }
         if (editingConstruct()) { conUpdateHover(); break; }
         if (toolOpen() != ToolKind::None) { toolHover(); break; }
         if (solidPicks()) { solidHover(); break; }
@@ -4560,7 +4572,7 @@ void App::handleViewportClick() {
             if (m_hoverFace < 0 || !threadOnRound(m_hoverFace)) message("Click a round face, like a rod or a hole, or a circle in a sketch");
             break;
         }
-        if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : offersHidden() ? "Click inside a closed shape" : "Click inside a closed shape. A hidden sketch: click its eye in the browser first"); break; }
+        if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Flange ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : offersHidden() ? "Click inside a closed shape" : "Click inside a closed shape. A hidden sketch: click its eye in the browser first"); break; }
         bool twoPicks = (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && !m_newPipe;
         if (twoPicks && m_loftFirstSketch < 0) {
             m_loftFirstSketch = m_hoverSketch;
@@ -4579,6 +4591,8 @@ void App::handleViewportClick() {
     case Mode::Measure: measureClick(); break;
     case Mode::EditFeature: {
         if (editingFlange()) { sheetClick(); break; }
+        if (convertTool()) { convertClick(); break; }
+        if (fillTool()) { fillClick(); break; }
         if (editingConstruct()) { conClick(); break; }
         if (toolOpen() != ToolKind::None) { toolClick(); break; }
         if (solidPicks()) { solidClick(); break; }
@@ -4609,10 +4623,11 @@ void App::handleViewportClick() {
         if (m_loftAdding) {
             Feature* f = m_doc.find(m_featureId);
             if (!f || f->type != FeatureType::Loft) { m_loftAdding = false; break; }
-            if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : "Click inside a closed shape"); break; }
+            if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Flange ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : "Click inside a closed shape"); break; }
             int lastSketch = f->loftMore.empty() ? f->sketchId2 : f->loftMore.back().first;
             if (m_hoverSketch == lastSketch) { message("Pick a shape in a different sketch"); break; }
             if (m_doc.indexOf(m_hoverSketch) > m_doc.indexOf(f->id)) { message("That sketch comes after the loft in the timeline"); break; }
+            if (Feature* sk = m_doc.find(m_hoverSketch)) sk->hidden = true;
             f->loftMore.push_back({m_hoverSketch, m_hoverProfile});
             m_loftAdding = false;
             m_dirty = true;

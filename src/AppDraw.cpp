@@ -676,8 +676,8 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::PressPull:  return "Press pull";
     case FeatureType::Coil:       return "Coil";
     case FeatureType::Rib:        return "Rib";
-    case FeatureType::SheetMetal: return "Sheet";
-    case FeatureType::Flange:     return f.hem ? "Hem" : "Flange";
+    case FeatureType::SheetMetal: return f.convert ? "Convert to sheet" : "Sheet";
+    case FeatureType::Flange:     return f.sketchId >= 0 ? "Contour flange" : f.hem ? "Hem" : "Flange";
     case FeatureType::Unfold:     return "Unfold";
     case FeatureType::Refold:     return "Refold";
     case FeatureType::Bend:       return "Bend";
@@ -689,7 +689,7 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::SplitFace:  return "Split face";
     case FeatureType::ReplaceFace: return "Replace face";
     case FeatureType::Web:        return "Web";
-    case FeatureType::Bounding:   return "Bounding solid";
+    case FeatureType::Bounding:   return f.combineOp == 2 ? "Fill inside" : "Bounding solid";
     case FeatureType::FitGap:     return "Make room";
     case FeatureType::Construct:
         switch (f.conKind) {
@@ -759,6 +759,7 @@ const char* App::unfinished() const {
     case FeatureType::Thicken:
         if (f->edges.empty()) return "Click a face of the part first.";
         return std::fabs(f->distance) > 1e-4f ? "" : "The thickness can't be 0.";
+    case FeatureType::SheetMetal: return f->convert && f->edges.empty() ? "Click the flat face that stays where it is first." : "";
     case FeatureType::Flange: return f->edgeSeg < 0 ? "Click an edge of the sheet first." : "";
     case FeatureType::Hole: case FeatureType::Move: return toolUnfinished(*f);
     case FeatureType::Revolve: return toolKind(*f) != ToolKind::None ? toolUnfinished(*f) : "";
@@ -2585,7 +2586,7 @@ void App::drawToolbar() {
         if (tool(41, Icon::Extrude, "Extrude", "Extrude  (E)\nPull a closed shape into a solid, or cut with it.", extr)) startFeature(FeatureType::Extrude);
         if (tool(42, Icon::Revolve, "Revolve", "Revolve  (Shift+V)\nSpin a shape around a sketch axis.", rev)) startFeature(FeatureType::Revolve);
         bool loft = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft;
-        if (tool(52, Icon::Loft, "Loft", "Loft\nA smooth skin between two shapes on different planes,\nlike a square base turning into a round top.", loft)) startFeature(FeatureType::Loft);
+        if (tool(52, Icon::Loft, "Loft", "Loft\nA smooth skin through two or more shapes on different planes,\nlike a square base turning into a round top. It can also\nend in a point.", loft)) startFeature(FeatureType::Loft);
         bool sweepOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && !m_newPipe;
         if (tool(55, Icon::Sweep, "Sweep", "Sweep\nSlide a shape along a path: pipes, handles, rails.\nClick the shape, then the path (a line or arcs).", sweepOn)) startFeature(FeatureType::Sweep);
         bool holeOn = toolOpen() == ToolKind::Hole;
@@ -2597,7 +2598,8 @@ void App::drawToolbar() {
         auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
         if (listTool(9301, Icon::Web, "Web (thin walls)", editing(FeatureType::Web), part)) startSolidTool(FeatureType::Web);
         if (listTool(9300, Icon::Emboss, "Emboss (text on a face)", editing(FeatureType::Emboss), part)) startFaceTool(FeatureType::Emboss);
-        if (listTool(9304, Icon::Bounding, "Bounding solid", editing(FeatureType::Bounding), part)) startSolidTool(FeatureType::Bounding);
+        if (listTool(9304, Icon::Bounding, "Bounding solid", editing(FeatureType::Bounding) && !fillTool(), part)) startSolidTool(FeatureType::Bounding);
+        if (listTool(11112, Icon::FillInside, "Fill inside (room in a box or jar)", fillTool() != nullptr, part)) startSolidTool(FeatureType::Bounding, 2);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
@@ -2618,7 +2620,7 @@ void App::drawToolbar() {
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or one step of it:\na hole, a rib, a cut.", false, part)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77, 9301, 9300},   // from a sketch
                                {54, 58, 73},               // holes and threads
-                               {85, 86, 98, 87, 88, 9304}, // basic shapes
+                               {85, 86, 98, 87, 88, 9304, 11112}, // basic shapes
                                {91, 92, 93, 96, 100, 10304},  // ready-made parts
                                {43, 44}});                 // copies
         g = groupStart();
@@ -2810,10 +2812,12 @@ void App::drawToolbar() {
         bool bendOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Bend;
         const Feature* open = editingFlange() ? m_doc.find(m_featureId) : nullptr;
         if (tool(180, Icon::Sheet, "Sheet", "Sheet\nA plate from a closed sketch shape, or a bent profile\nfrom an open line, with a bend at every corner.", sheetOn)) startSheet();
-        if (tool(181, Icon::Flange, "Flange", "Flange\nBend a wall up from one or more edges of the sheet.\nWalls that meet are fitted to each other.", open && !open->hem, folded)) startFlange();
+        if (tool(11111, Icon::ToSheet, "Convert to sheet", "Convert to sheet metal\nMakes a sheet of a solid that is as thick all over, like a\nshelled box or a bracket from a STEP file. Its corners\nbecome bends or are ripped open.", convertTool() != nullptr, part)) startConvert();
+        if (tool(181, Icon::Flange, "Flange", "Flange\nBend a wall up from one or more edges of the sheet.\nWalls that meet are fitted to each other.", open && !open->hem && open->sketchId < 0, folded)) startFlange();
+        if (tool(11110, Icon::ContourFlange, "Contour flange", "Contour flange\nA wall shaped like a line you draw, with a bend at\nevery corner of it. On one or more edges.", (open && open->sketchId >= 0) || (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Flange), folded)) startContourFlange();
         if (tool(9500, Icon::Hem, "Hem", "Hem\nFold an edge back over itself: closed, open,\nteardrop or rolled. No sharp edge, and stiffer.", open && open->hem, folded)) startHem();
         if (tool(182, Icon::Bend, "Bend", "Bend\nFold the sheet along a sketch line\ndrawn across a flat face.", bendOn, folded)) startBend();
-        groupEnd(g, "CREATE", {{180, 181, 9500}, {182}});
+        groupEnd(g, "CREATE", {{180, 11111}, {181, 11110, 9500, 182}});
         g = groupStart();
         if (tool(9501, Icon::Unfold, "Unfold", "Unfold\nLays the sheet flat in the timeline, so you can cut\nacross its bends. Refold bends it again.", false, folded)) addUnfold(true);
         if (tool(9502, Icon::Refold, "Refold", "Refold\nBends the sheet again after Unfold,\nwith the cuts you made while it was flat.", false, Avail(unfolded, cs ? "The sheet is folded already. Use Unfold first." : "Needs a sheet metal plate. Make one with Sheet first."))) addUnfold(false);
@@ -3416,8 +3420,8 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::PressPull:  return Icon::PressPull;
     case FeatureType::Coil:       return Icon::Coil;
     case FeatureType::Rib:        return Icon::Rib;
-    case FeatureType::SheetMetal: return Icon::Sheet;
-    case FeatureType::Flange:     return f.hem ? Icon::Hem : Icon::Flange;
+    case FeatureType::SheetMetal: return f.convert ? Icon::ToSheet : Icon::Sheet;
+    case FeatureType::Flange:     return f.sketchId >= 0 ? Icon::ContourFlange : f.hem ? Icon::Hem : Icon::Flange;
     case FeatureType::Bend:       return Icon::Bend;
     case FeatureType::Remove:     return Icon::Bin;
     case FeatureType::DeleteFace: return Icon::DeleteFace;
@@ -3427,7 +3431,7 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::SplitFace:  return Icon::SplitFace;
     case FeatureType::ReplaceFace: return Icon::ReplaceFace;
     case FeatureType::Web:        return Icon::Web;
-    case FeatureType::Bounding:   return Icon::Bounding;
+    case FeatureType::Bounding:   return f.combineOp == 2 ? Icon::FillInside : Icon::Bounding;
     case FeatureType::Unfold:     return Icon::Unfold;
     case FeatureType::Refold:     return Icon::Refold;
     case FeatureType::FitGap:     return Icon::MakeRoom;
@@ -3924,7 +3928,7 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (m_newFeatureType == FeatureType::Loft) {
-            panelText(m_loftFirstSketch < 0 ? "Click the first shape." : "Now click the second shape, in another sketch.", kText);
+            panelText(m_loftFirstSketch < 0 ? "Click the first shape, or a point." : "Now click the second shape or a point, in another sketch.", kText);
             panelText("Tip: make a sketch, set its Plane offset (in the sketch dialog) to put it above the first one.", kSubtle);
             if (panelButton("Cancel")) enterModel();
             break;
@@ -4215,7 +4219,7 @@ void App::drawPropertiesBody(float x) {
             if (f->pipeD > 0) {
                 if (panelNumber(110, "Pipe width (mm)", f->pipeD) && f->pipeD < 0.2f) f->pipeD = 0.2f;
                 if (panelNumber(111, "Wall (0 = solid)", f->pipeWall) && f->pipeWall < 0) f->pipeWall = 0;
-            } else {
+            } else if (f->type == FeatureType::Sweep) {
                 panelText("Holes in the shapes are ignored.", kSubtle);
             }
             if (f->type == FeatureType::Loft) {
@@ -4227,6 +4231,7 @@ void App::drawPropertiesBody(float x) {
                 if (panelButton(m_loftAdding ? "Click a shape... (Esc: stop)" : "Add a shape to go through")) { m_loftAdding = !m_loftAdding; m_drawPick = false; }
                 if (!f->loftMore.empty() && panelButton("Remove the last shape")) { f->loftMore.pop_back(); m_dirty = true; rebuild(); }
                 panelRails(f);
+                panelLoftEnds(f);
             }
             if (f->type == FeatureType::Sweep) {
                 const bool pipe = f->pipeD > 0;  // (a round one looks the same however it is turned)
@@ -4892,11 +4897,12 @@ void App::drawStatus() {
     case Mode::Model:
         break;  // the keys, below
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
-    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Thread ? "Click a round face, or a circle in a sketch. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
+    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Flange || m_newFeatureType == FeatureType::Bend ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Thread ? "Click a round face, or a circle in a sketch. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
              : solidPicks() ? solidHint()
+             : fillTool() ? "Click the flat rim of each opening: a lid lies there. Type how far above it. Enter: OK, Esc: cancel."
              : editingMirror() ? "Click a flat face or a construction plane to mirror across. Enter: OK, Esc: cancel."
              : conWanted() == ConGeom::Plane ? "Click a construction plane to use it. Enter: OK, Esc: cancel."
              : editingPattern() ? (m_doc.find(m_featureId)->circular ? "Type a number. Click something round to go around it, or a construction axis. Enter: OK, Esc: cancel."
@@ -4909,6 +4915,7 @@ void App::drawStatus() {
              : editingJoint() ? "Click a flat face of the part to move, then the face it should sit on. The dots are holes, corners and edges it can hold on to."
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click edges to round them, or a flat face for all of its edges (click again to remove). Type the size. Enter: OK, Esc: cancel."
+             : convertTool() ? (convertTool()->edges.empty() || m_pickOneFace ? "Click the flat face that stays where it is. Esc: cancel." : "Click a corner to rip it open (click again to bend it). Enter: OK, Esc: cancel.")
              : editingFlange() ? "Click edges of the sheet (click again to take one out). Type a number. Enter: OK, Esc: cancel."
              : pickingAreas() && m_doc.find(m_featureId)->thin > 0 ? "Type a number. Click another line of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
@@ -5392,6 +5399,8 @@ void App::draw() {
     }
 
     drawSheetEdges3D();
+    drawConvert3D();
+    drawFill3D();
     if (editingJoint()) {
         drawJointHelp();
         // the hinge line in yellow-green, the edge under the mouse in orange
@@ -5645,6 +5654,7 @@ void App::draw() {
         drawArrow();  // extrude, press pull, fillet: the arrow to drag, with its number
     }
     drawBendLines();
+    drawLoftPoints();
     drawSelectionInfo();
     drawClashBar();
     drawPartDrag();

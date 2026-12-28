@@ -83,6 +83,7 @@ add_executable(ParametricCAD
     src/SketchSolver.cpp
     src/DxfIO.cpp
     src/SheetMetal.cpp
+    src/SheetConvert.cpp
     src/Console.cpp
     src/AppDraw.cpp
     src/AppHistory.cpp

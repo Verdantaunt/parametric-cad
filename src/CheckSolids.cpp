@@ -331,6 +331,48 @@ void checkBounding() {
     refuses("bounding-nothing-left", m, round1, "nothing is left");
 }
 
+void checkFillInside() {
+    auto lid = [](float x, float y, float h, bool up = true) {
+        const Vector3 at = topPlane().to3D({x, y}, h), n = topPlane().n;
+        return EdgeRef{at, at, up ? n : Vector3Negate(n), {0, 0, 0}, false};
+    };
+    Maker m;  // a jar with a floor of 3, 30 wide and 40 deep inside, and a post standing in it
+    m.extrude(m.sketch(topPlane(), {Maker::circle(0, 0, 40)}), 43);
+    const int hollow = m.extrude(m.sketch(topPlane(), {Maker::circle(0, 0, 30)}), 60);
+    m.at(hollow).cut = true;
+    m.at(m.at(hollow).sketchId).plane.origin = topPlane().to3D({0, 0}, 3);
+    const double area = 96.0 / 2 * std::sin(2 * PI / 96);  // (circles have 96 sides)
+    Feature f;
+    f.body = 2; f.sourceId = 0; f.distance = 0; f.combineOp = 2;
+    const int fill = m.add(f, FeatureType::Bounding);
+    refuses("fill-open", m, fill, "Click the flat rim");
+    m.at(fill).edges = {lid(17.5f, 0, 43)};
+    expect("fill-jar", m, area * 225 * 40, 0.5, 2);
+    m.at(fill).distance = -10;
+    expect("fill-not-full", m, area * 225 * 30, 0.5, 2);
+    m.at(fill).distance = 5;  // over the rim there is nothing that holds it
+    refuses("fill-over-the-rim", m, fill, "still a way out");
+    m.at(fill).distance = 0;
+    // the jar gets higher: the lid goes along
+    m.at(m.doc.features[1].id).distance = 53;
+    expect("fill-follows", m, area * 225 * 50, 0.5, 2);
+    // a hole in the wall lets it out
+    const int leak = m.extrude(m.sketch(frontPlane(), {Maker::circle(0, 30, 4)}), 200);
+    m.at(leak).cut = true; m.at(leak).symmetric = true; m.at(leak).body = 1;
+    std::swap(m.doc.features[m.doc.indexOf(fill)], m.doc.features[m.doc.indexOf(m.at(leak).sketchId)]);
+    std::swap(m.doc.features[m.doc.indexOf(fill)], m.doc.features[m.doc.indexOf(leak)]);
+    refuses("fill-leaks", m, fill, "still a way out");
+    // closed all round: no lid needed
+    Maker c;
+    c.box(40, 40, 40);
+    Feature shell;
+    shell.body = 1; shell.wall = 2;
+    c.add(shell, FeatureType::BodyShell);
+    Feature g = f;
+    c.add(g, FeatureType::Bounding);
+    expect("fill-hollow", c, 36.0 * 36 * 36, 0.5, 2);
+}
+
 void checkTwoSizes() {
     auto is = [](float a, float b) { return std::fabs(a - b) < 2e-3f; };
     {
@@ -434,6 +476,118 @@ void checkRails() {
     refuses("loft-rail-off", m, loft, "mm off");
 }
 
+void checkLoft() {
+    auto loft = [](Maker& m, std::vector<std::vector<Shape>> through, float apart) {
+        std::vector<int> in;
+        for (size_t k = 0; k < through.size(); k++) in.push_back(m.sketch(raised(topPlane(), apart * k), through[k]));
+        Feature f;
+        f.sketchId = in[0]; f.sketchId2 = in[1]; f.shapeId = f.shapeId2 = 1;
+        for (size_t k = 2; k < in.size(); k++) f.loftMore.push_back({in[k], 1});
+        return m.add(f, FeatureType::Loft);
+    };
+    auto cone = [](double a, double b, double h) { return h / 3 * (a + b + std::sqrt(a * b)); };
+    const double r10 = round(20), r5 = round(10);
+    {
+        Maker m;  // a hopper: round to round, with a hole that gets smaller as well
+        const int id = loft(m, {{Maker::circle(0, 0, 30), Maker::circle(0, 0, 20)}, {Maker::circle(0, 0, 20), Maker::circle(0, 0, 10)}}, 25);
+        const double all = cone(round(30), r10, 25);
+        expect("loft-hole", m, all - cone(r10, r5, 25), 2);
+        m.at(id).loftHoles = false;
+        expect("loft-hole-off", m, all, 2);
+        m.at(id).loftHoles = true;
+        m.at(id - 1).shapes.pop_back();  // none in the second shape now
+        const BuildResult r = m.build();
+        report(std::fabs(volume(r) - all) < 2 && r.errors.back().find("same number") != std::string::npos, "loft-hole-uneven", r.errors.back());
+    }
+    {
+        Maker m;  // four holes in a plate that gets smaller and turns up beside it: each goes to its own
+        std::vector<Shape> a = {Maker::rect(0, 0, 60, 60)}, b = {Maker::rect(8, 0, 40, 40)};
+        for (int k : {0, 1, 2, 3}) a.push_back(Maker::rect(k % 2 ? 18 : -18, k / 2 ? 18 : -18, 8, 8));
+        for (int k : {3, 0, 2, 1}) b.push_back(Maker::rect(8 + (k % 2 ? 12.f : -12.f), k / 2 ? 12.f : -12.f, 4, 4));
+        loft(m, {a, b}, 30);
+        expect("loft-four-holes", m, cone(3600, 1600, 30) - 4 * cone(64, 16, 30), 3);
+    }
+    {
+        Maker m;  // the hole crosses the side on its way
+        loft(m, {{Maker::circle(0, 0, 40), Maker::circle(-12, 0, 6)}, {Maker::circle(0, 0, 10), Maker::circle(2, 0, 4)}, {Maker::circle(0, 0, 40), Maker::circle(12, 0, 6)}}, 20);
+        report(true, "loft-hole-inside", std::to_string(volume(m.build())));
+    }
+    Shape point = Maker::line({{0, 0}});
+    {
+        Maker m;
+        const int id = loft(m, {{Maker::circle(0, 0, 20)}, {point}}, 30);
+        expect("loft-to-point", m, r10 * 10, 1);
+        m.at(id).loftEnd = 1; m.at(id).loftStart = 1; m.at(id).loftPull1 = 1.6569f;
+        expect("loft-rounded-nose", m, 2.0 / 3 * r10 * 30, 6);
+        std::swap(m.at(id).sketchId, m.at(id).sketchId2);
+        std::swap(m.at(id).loftPull1, m.at(id).loftPull2);
+        expect("loft-from-point", m, 2.0 / 3 * r10 * 30, 6);
+    }
+    {
+        Maker m;
+        loft(m, {{point}, {Maker::rect(0, 0, 20, 20)}, {point}}, 15);
+        const double v = volume(m.build());
+        report(v > 400 * 10 && v < 400 * 30 && m.build().errors.back().empty(), "loft-point-to-point", std::to_string(v));
+        Maker two;
+        const int id = loft(two, {{point}, {point}}, 15);
+        refuses("loft-two-points", two, id, "has to be a shape");
+    }
+    {
+        Maker m;  // square ends: the same wherever it is cut by symmetry, so half of the length times both areas would be a straight one
+        const int id = loft(m, {{Maker::rect(0, 0, 20, 20)}, {Maker::rect(0, 0, 10, 10)}}, 30);
+        m.at(id).loftStart = m.at(id).loftEnd = 1;
+        double want = 0;  // the side of the square goes from 20 to 10 along 2t^3 - 3t^2 + 1, and the height evenly (both ends pull 1)
+        for (int k = 0; k < 2000; k++) { const double t = (k + 0.5) / 2000, a = 10 + 10 * (2 * t * t * t - 3 * t * t + 1); want += a * a * 30 / 2000; }
+        expect("loft-square-ends", m, want, 8);
+    }
+    {
+        Maker m;  // a pipe bend: a quarter turn along a centre line, from the ground to a wall
+        Feature f;
+        const float bulge = std::tan(PI / 8);
+        f.sketchId = m.sketch(topPlane(), {Maker::circle(0, 0, 20), Maker::circle(0, 0, 10)});
+        SketchPlane wall = rightPlane();
+        wall.origin = {40, 40, 0};
+        f.sketchId2 = m.sketch(wall, {Maker::circle(0, 0, 20), Maker::circle(0, 0, 10)});
+        f.shapeId = f.shapeId2 = 1;
+        const int line = m.sketch(frontPlane(), {Maker::line({{0, 0}, {40, 40}}, {-bulge})});
+        f.loftRails = {{line, 1}}; f.loftCentre = true;
+        const int id = m.add(f, FeatureType::Loft);
+        double way = 0;
+        const Polygon2 arc = shapeOutline(m.at(line).shapes[0]);
+        const bool good = std::fabs(arc[arc.size() / 2].x - 40 * (1 - std::cos(PI / 4))) < 1;  // (which way a bulge goes is up to the sketch)
+        if (!good) m.at(line).shapes[0].bulges[0] = bulge;
+        way = PI / 2 * 40;  // Pappus
+        expect("loft-pipe-bend", m, (r10 - r5) * way, 20);
+        m.at(line).shapes[0] = Maker::line({{0, 0}, {0, 40}, {40, 40}});
+        m.at(line).shapes[0].id = 1;
+        refuses("loft-centre-corner", m, id, "sharp corner");
+        m.at(line).shapes[0] = Maker::line({{0, 0}, {0, 40}});
+        m.at(line).shapes[0].id = 1;
+        refuses("loft-centre-short", m, id, "doesn't reach");
+    }
+    {
+        Maker m;  // a ring through four circles that stand round the middle
+        Feature f;
+        std::vector<int> in;
+        for (int k = 0; k < 8; k++) {
+            const float a = k * PI / 4;
+            SketchPlane p;
+            p.origin = {30 * std::cos(a), 0, 30 * std::sin(a)};
+            p.u = {std::cos(a), 0, std::sin(a)};
+            p.v = {0, 1, 0};
+            p.n = Vector3CrossProduct(p.u, p.v);
+            in.push_back(m.sketch(p, {Maker::circle(0, 0, 10), Maker::circle(0, 0, 6)}));
+        }
+        f.sketchId = in[0]; f.sketchId2 = in[1]; f.shapeId = f.shapeId2 = 1; f.loftClosed = true;
+        for (int k = 2; k < 8; k++) f.loftMore.push_back({in[k], 1});
+        const int id = m.add(f, FeatureType::Loft);
+        const double way = 2 * PI * 30;
+        expect("loft-closed-ring", m, (r5 - round(6)) * way, (r5 - round(6)) * way * 0.01);
+        m.at(id).loftMore.clear();
+        refuses("loft-closed-two", m, id, "at least three");
+    }
+}
+
 }  // namespace
 
 int checkSolids() {
@@ -443,8 +597,10 @@ int checkSolids() {
     checkReplace();
     checkWeb();
     checkBounding();
+    checkFillInside();
     checkTwoSizes();
     checkSplitBody();
     checkRails();
+    checkLoft();
     return s_failures;
 }

@@ -348,6 +348,43 @@ Manifold splitFaces(const Manifold& part, const faces::Mesh& m, const std::vecto
 }
 
 // ---------------------------------------------------------------------------
+// Fill inside
+// ---------------------------------------------------------------------------
+Manifold inside(const std::vector<const Manifold*>& of, const std::vector<Lid>& lids, std::string& error) {
+    std::vector<Manifold> all;
+    manifold::Box box;
+    for (const Manifold* m : of) { all.push_back(*m); box = box.Union(m->BoundingBox()); }
+    const Manifold walls = Manifold::BatchBoolean(all, manifold::OpType::Add);
+    if (walls.IsEmpty()) { error = "There is nothing to fill yet"; return Manifold(); }
+    const double room = 5;  // so much air round it: what gets there isn't closed in
+    const vec3 lo = box.min - vec3(room), hi = box.max + vec3(room);
+    std::vector<Manifold> cells = {Manifold::Cube(hi - lo).Translate(lo) - walls};
+    for (const Lid& lid : lids) {
+        std::vector<Manifold> next;
+        for (const Manifold& c : cells) {  // (a hair below the rim, or the two sides would touch over the top of the wall)
+            const auto [above, under] = c.SplitByPlane(lid.n, lid.d - 2e-4);
+            for (const Manifold& half : {above, under}) if (!half.IsEmpty()) next.push_back(half);
+        }
+        cells = std::move(next);
+    }
+    std::vector<Manifold> closed;
+    for (const Manifold& c : cells)
+        for (const Manifold& piece : c.Decompose()) {
+            const manifold::Box b = piece.BoundingBox();
+            bool open = false;
+            for (int k = 0; k < 3; k++) open = open || b.min[k] < lo[k] + room / 2 || b.max[k] > hi[k] - room / 2;
+            if (!open && piece.Volume() > 1e-3) closed.push_back(piece);  // (less than 0: the outside of something that floats in there)
+        }
+    if (closed.empty()) {
+        error = lids.empty() ? "Nothing in it is closed off. Click the flat rim that a lid would lie on" : "It isn't closed: there is still a way out below that lid. Click the rim of the other openings too";
+        return Manifold();
+    }
+    const Manifold full = Manifold::BatchBoolean(closed, manifold::OpType::Add) - walls;
+    if (bad(full)) { error = "Could not fill it"; return Manifold(); }
+    return full.AsOriginal();
+}
+
+// ---------------------------------------------------------------------------
 // Bounding solid
 // ---------------------------------------------------------------------------
 Manifold bounding(const std::vector<const Manifold*>& of, bool cylinder, int axis, double gap, std::string& error) {

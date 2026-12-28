@@ -286,6 +286,7 @@ private:
     int     thinArea(const Feature& sketch, Vector2 p, int under) const;
     int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
     int     pickLine(const Feature& sketch, Vector2 p) const;  // the open line within a few pixels, or -1
+    bool           picksLoft() const;
     void    deleteSelectedShape();
     Feature* currentSketch();
 
@@ -426,10 +427,17 @@ private:
     void           splitWith(Feature& f, int what);
     void           splitMiddle(Feature& f);
     void           drawPickedDrawing();
-    void           startSolidTool(FeatureType type);  // web and bounding solid
+    void           startSolidTool(FeatureType type, int kind = 0);  // web and bounding solid (2 = fill inside)
+    const Feature* fillTool() const;    // the open Fill inside
+    void           fillHover();
+    void           fillClick();
+    void           drawFill3D();
+    void           drawLoftPoints();  // sketch points that a loft can begin or end in
+    void           drawFillDialog(Feature* f);
     void           panelDrawing(Feature* f, const char* label);
     void           panelSplitWith(Feature* f);
     void           panelRails(Feature* f);
+    void panelLoftEnds(Feature* f);
     void           panelTwoSizes(Feature* f);
     bool           drawSolidDialog(Feature* f);
     std::string    solidHint() const;
@@ -1877,6 +1885,15 @@ private:
     Vector3         sheetPosed(int id, Vector3 p, bool direction = false) const;  // from where the sheet was made to where it is now
     bool            sheetIsFlat(int id) const;    // unfolded by a step in the timeline
     void            startHem();
+    void            startContourFlange();
+    const Feature*  convertTool() const;          // the open dialog, when it makes a sheet of a solid
+    void            startConvert();
+    void            convertHover();
+    void            convertClick();
+    void            convertFace(Feature& f, int tri);
+    void            drawConvert3D();
+    void            drawConvertDialog(Feature* f);
+    void            edgeAtLine(Feature& f);
     void            addUnfold(bool flat);         // the steps Unfold and Refold
     void            foldAgain();                  // stop showing flat patterns: something is going to be done to the part
     void            drawFlatBar();

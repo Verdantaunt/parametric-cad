@@ -478,6 +478,13 @@ def Hem(i):
     i.solid(poly((3,25.6),(20,25.6),(20,28.4),(3,28.4)),8.5,'g',0)
     i.add(poly(*(arc(20,24.2,4.2,-90,90,14)+arc(20,24.2,1.4,90,-90,14))),'bS'); i.solid(poly((9.5,20),(20,20),(20,22.8),(9.5,22.8)),8.5,'b',0)
 @ico
+def ContourFlange(i):  # a wall with two corners in it
+    i.solid(poly((2,26),(11,26),(11,28.4),(2,28.4)),8.5,'g',0); i.solid(poly((12,18),(12,28.4),(14.4,28.4),(14.4,20.4),(20.6,20.4),(20.6,11),(18.2,11),(18.2,18)),8.5,'b',0)
+@ico
+def ToSheet(i):  # a solid box becomes bent sheet
+    i.solid(rect(2,4,8,8),3.5,'g',0); i.curve(arc(9,22,13.5,-62,-24),'or',1.5,4.4)
+    i.solid(poly((4,20),(6.4,20),(6.4,26.6),(18.6,26.6),(18.6,20),(21,20),(21,29),(4,29)),7,'b',1)
+@ico
 def Refold(i):
     i.add(rect(3,25.4,13.4,3.6),'gF'); i.add(rect(13.4,5,3.4,20.4),'bF'); i.add(rect(18.6,25.4,10.4,3.6),'bS')
     i.curve(arc(16,24,14.5,-12,-66),'or',1.5,4.4)
@@ -876,6 +883,9 @@ def RigidGroup(i):
     i.solid(rect(2.5,17.5,10,11.5),3.6,'g',0); i.solid(rect(17,17.5,9,11.5),3.6,'b',1); i.line([(8,12.5),(8,6),(23,6),(23,12.5)],'or',2,1)
     i.dot(8,12.5,2.1,'or'); i.dot(23,12.5,2.1,'or')
 
+@ico
+def FillInside(i):  # what is inside a jar, as a solid
+    i.add(poly((5,6),(8.4,6),(8.4,25.6),(23.6,25.6),(23.6,6),(27,6),(27,29),(5,29)),'gF'); i.add(rect(9.6,11,12.8,13.4),'bF'); i.add(ell(16,11,6.4,1.9),'bT'); i.add(rect(5,6,3.4,1.2),'gT'); i.add(rect(23.6,6,3.4,1.2),'gT')
 @ico
 def Decal(i):  # a picture on the front of a box
     i.solid(rect(3,9,20,20),5.5,'g',0); i.add(rect(6.5,12.5,13,13),'bF'); i.add(ell(10.6,16.4,1.9,1.9),'hl'); i.add(poly((7.6,24.4),(13.6,17.4),(18.4,24.4)),'hl')

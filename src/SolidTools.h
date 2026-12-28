@@ -35,4 +35,9 @@ manifold::Manifold splitFaces(const manifold::Manifold& part, const faces::Mesh&
 // The smallest box (or cylinder along world axis `axis`) round these, `gap` bigger on every side.
 manifold::Manifold bounding(const std::vector<const manifold::Manifold*>& of, bool cylinder, int axis, double gap, std::string& error);
 
+// What these close in between them: hollows, and what is left open up to the lids. A lid is a plane (its normal, and how far
+// along that it is): it closes what it lies across.
+struct Lid { manifold::vec3 n; double d; };
+manifold::Manifold inside(const std::vector<const manifold::Manifold*>& of, const std::vector<Lid>& lids, std::string& error);
+
 }  // namespace solids

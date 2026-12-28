@@ -63,6 +63,8 @@ struct BuildResult {
     // Sheet metal: where the sheet with this feature id is now, and whether it lies flat. (Until something else is done to its body than cutting it.)
     struct SheetPlace { int body = 1; bool flat = false; manifold::mat3x4 pose = manifold::mat3x4(manifold::la::identity); };
     std::map<int, SheetPlace>                  sheets;
+    std::map<int, std::vector<Feature::SheetEdge>> sheetEdges;  // the edges that flanges are on: to keep in the document
+    std::map<int, std::shared_ptr<const sheet::Net>> nets;  // sheets made from a solid: what came of it (Feature::net)
     std::shared_ptr<const BodySolids>          solids;
     std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
     std::map<uint32_t, std::pair<int, std::shared_ptr<const Skin>>> skins;  // ... and for lofts, sweeps and the like: the feature, and its smooth surfaces

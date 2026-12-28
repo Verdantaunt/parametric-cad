@@ -10,6 +10,7 @@
 
 #include "Document.h"
 
+#include <manifold/cross_section.h>
 #include <manifold/manifold.h>
 
 #include <map>
@@ -38,6 +39,40 @@ struct BendLine {
     int     featureId = 0;
 };
 
+// A solid made into a sheet (SheetConvert.cpp): its flat faces laid out flat, with the bends between them. Everything is in the
+// flat pattern, on `plane`, which is the upper side of the sheet.
+struct Net {
+    SketchPlane plane;
+    float t = 1.5f;
+    std::vector<manifold::Polygons> faces;  // the first is the one that stays where it is
+    struct Bend {
+        manifold::vec2 o, a, d;  // starts on the line through o along a, and goes W along d
+        double W = 0, theta = 0, R = 0;
+        bool   down = false;
+        int    parent = 0, child = 0;
+        manifold::Polygons strip;
+    };
+    std::vector<Bend> bends;
+    struct Corner {  // a sharp corner of the solid, on the outside of it, and the way its two faces look
+        Vector3 a, b;
+        bool    bent = false, ripped = false;  // ripped: because somebody said so. Neither: it can't be bent as well as the others
+        Vector3 n1, n2;
+    };
+    std::vector<Corner> corners;
+    double volume = 0, lost = 0;    // of the solid, and how much of that is not in the sheet
+    int    overlaps = 0, small = 0;  // corners that weren't bent, since that lies on top of something else in the flat pattern, or is too small for the bend
+    double base = 0;                 // area of the first face
+};
+struct ConvertWay {
+    manifold::vec3 at, normal;  // the face that stays
+    std::vector<std::pair<manifold::vec3, manifold::vec3>> rips;  // corners to open
+    double R = 1.5, k = 0.44, gap = 0.5;  // inside radius of the bends at sharp corners, K-factor, gap in the open corners
+    int    reliefKind = 0;
+    double reliefWidth = 1.5, reliefDepth = 1.5;
+};
+// whole: which face each triangle is on (refs::Tracker::wholeFaces). Nothing, with a reason, when it isn't a sheet.
+std::shared_ptr<const Net> convert(const manifold::Manifold& solid, const std::vector<int>& whole, const ConvertWay& way, std::string& error);
+
 struct Layout {
     int   sheetId = -1;
     float t = 1.5f, R = 1.5f, k = 0.44f;
@@ -47,6 +82,7 @@ struct Layout {
     std::vector<BendLine> bendLines;
     std::vector<Edge>     edges;      // every edge a flange could go on
     std::map<int, std::string> errors;  // flange / bend feature id -> what is wrong with it
+    std::map<int, std::vector<Feature::SheetEdge>> picks;  // the edges of each flange, found again when the outline got more or fewer sides
     double flatArea = 0;              // mm^2
     float  flatW = 0, flatH = 0;      // size of the flat pattern's bounding box
     struct Impl;
@@ -60,8 +96,12 @@ float bendAllowance(float angleDeg, float R, float k, float t);
 // listed in `skip` left out). False (with a reason) if the plate itself can't be made.
 bool layout(const Document& doc, int sheetId, Layout& out, std::string& error, int skip = -1, int upTo = -1);  // upTo: without what is done to it after that step (its place in the timeline)
 
-// What later steps cut out of the sheet: compares it with `body`, the part as it is now (folded, or flat). From then on the
-// flat pattern and solid() have those holes too. False: `body` also has material that the sheet didn't have.
+// The edges a flange is on
+std::vector<Feature::SheetEdge> sheetEdges(const Feature& flange);
+void setSheetEdges(Feature& flange, const std::vector<Feature::SheetEdge>& edges);
+
+// What later steps cut out of the sheet, or added in line with one of its faces: compares it with `body`, the part as it is now (folded, or flat). From then on the
+// flat pattern and solid() have those holes too. False: `body` also has material that can't be in a flat pattern.
 bool readCuts(Layout& L, const manifold::Manifold& body, bool bodyFlat);
 
 // The solid, folded or flat (the flat pattern t thick, where the plate lies). Empty if it fails.

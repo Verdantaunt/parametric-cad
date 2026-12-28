@@ -232,6 +232,8 @@ struct ConRef {
     bool operator==(const ConRef& o) const { return kind == o.kind && id == o.id && shape == o.shape && index == o.index; }
 };
 
+namespace sheet { struct Net; }
+
 struct Feature {
     int         id = 0;
     FeatureType type = FeatureType::Sketch;
@@ -268,6 +270,12 @@ struct Feature {
     float pipeWall = 0;  // pipe: wall thickness for a hollow pipe (0 = solid rod)
     std::vector<std::pair<int, int>> loftMore;  // loft: more shapes after the second (sketch id, shape id), in order
     std::vector<std::pair<int, int>> loftRails; // loft: lines that the skin follows on its way (sketch id, shape id)
+    // Loft. loftCentre: the (one) line in loftRails is one that its middle follows. loftClosed: on from the last shape to the first.
+    // loftStart, loftEnd: 0 free, 1 square to the shape there (at a point: rounded off), and how strongly. loftHoles: the holes in
+    // the shapes go through it (false in files from before v1.30).
+    bool  loftCentre = false, loftClosed = false, loftHoles = true;
+    int   loftStart = 0, loftEnd = 0;
+    float loftPull1 = 1, loftPull2 = 1;
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
@@ -402,6 +410,8 @@ struct Feature {
     // Emboss: puts the areas of a sketch on the faces in `edges`, `distance` high, or that deep with `cut`.
     // ReplaceFace: brings faces to a plane: `distance` from conId, or else from the flat face in edges[0]; the faces are the rest.
     // Web: walls `distance` thick on open lines of a sketch, down to the part (holeFlip: the other way).
+    // Bounding with combineOp 2 is Fill inside: what is closed in by those bodies. `edges` are flat faces with a lid in their
+    // plane (`distance` further out), conId a construction plane that is one.
     // Bounding: a box (combineOp 1: a cylinder along moveAxis) round body `sourceId` (0 = all), `distance` bigger all round.
     bool    straight = false;   // emboss: straight on, also on a round face, where it is wound round it otherwise
     // Pegs across the cut (src/Printing.cpp): pegKind 0 none, 1 loose ones that become body `pegBody`, 2 fixed to the half that is
@@ -476,9 +486,13 @@ struct Feature {
     int   edgeOwner = 0, edgeSeg = 0;
     // More edges of the same flange. An edge that a flange itself has is named (its id, key * 10 + side): side 0 the tip,
     // 1 and 2 the ends. `key` is the number the edge got when it was clicked, so that taking one away doesn't rename the rest.
-    struct SheetEdge { int owner = 0, seg = 0, key = 0; };
+    // On the plate's own outline also: how many sides that had, and where the edge was, to find it again when lines are added.
+    struct SheetEdge { int owner = 0, seg = 0, key = 0, of = 0; Vector2 a{0, 0}, b{0, 0}; };
     std::vector<SheetEdge> moreEdges;
-    int   edgeKey = 0;             // the same for the first edge
+    int   edgeKey = 0, edgeOf = 0; // the same for the first edge
+    Vector2 edgeA{0, 0}, edgeB{0, 0};
+    // A flange with a line of a sketch (sketchId, shapeId) follows that, with a bend at every corner: a contour flange. The corners
+    // give its angles and lengths. The edge at the end of side k is named with key + 100 * k.
     // Where the flange stands: 0 the bend starts at the edge, 1 its outside is in line with the edge, 2 its inside is.
     // (The plate is cut back for that.) heightFrom, what `distance` is: 0 the flat part after the bend, 1 the height
     // from the outer faces, 2 from the inner ones. The 0s are how files from before v1.29 are.
@@ -496,7 +510,10 @@ struct Feature {
     float cornerGap = -1;
     int   reliefKind = 0, cornerKind = 0;
     float reliefWidth = 1.5f, reliefDepth = 1.5f, cornerSize = 3;
-    bool  contour = false, flatView = false;
+    // convert: made from the body that is there (`body`): edges[0] is the face that stays, the others are corners to rip open.
+    // The bends and `sheetThickness` come from that body: `net` is what the last build made of it (not saved).
+    bool  contour = false, flatView = false, convert = false;
+    std::shared_ptr<const sheet::Net> net;
     // Construct: which kind, and what it is made from. The offset is in `distance`, angles in `angle`, and holeFlip takes
     // the other one of two planes that are in the middle.
     ConKind             conKind = ConKind::OffsetPlane;

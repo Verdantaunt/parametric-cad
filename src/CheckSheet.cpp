@@ -151,10 +151,305 @@ void say(bool ok, const char* name, const std::string& what) {
     s_failures += !ok;
 }
 
+// A flange that follows a line, drawn on the front or the right plane
+int contour(Sheet& s, std::vector<Vector2> line, SketchPlane plane, std::vector<Vector2> on) {
+    Feature sk;
+    sk.plane = plane; sk.planeName = "Front"; sk.hidden = true;
+    Shape l;
+    l.id = 1; l.pts = std::move(line);
+    sk.shapes = {l}; sk.nextShapeId = 2;
+    const int id = s.add(sk, FeatureType::Sketch), f = s.flange(on, 20);
+    s.at(f).sketchId = id; s.at(f).shapeId = 1;
+    return f;
+}
+
+void checkContourFlange(float W) {
+    // The plate is 60 x 40 on the ground (its y goes away from the front), 2 thick. On the right plane u goes along that, so the
+    // profile is drawn where it will be.
+    const SketchPlane right = rightPlane();
+    auto at = [&](float y, float z) { return right.to2D(topPlane().to3D({0, y}, z)); };  // y on the plate, z up from the ground
+    {   // one side straight up from the lower corner: like a flange of 20 from the outer face
+        Sheet s(60, 40);
+        const int f = contour(s, {at(0, 0), at(0, 20)}, right, {{30, 0}});
+        sheetCheck("contour-one-side", s, {60, 20, 40}, 60 * (40 - 4 + W + 16));
+        // up, out and up again: a step
+        s.at(s.at(f).sketchId).shapes[0].pts = {at(0, 0), at(0, 20), at(-15, 20), at(-15, 35)};
+        sheetCheck("contour-step", s, {60, 35, 55}, 60 * (40 - 4 + W + (20 - 4 - 2) + W + (15 - 2 - 4) + W + (15 - 4)));
+        std::reverse(s.at(s.at(f).sketchId).shapes[0].pts.begin(), s.at(s.at(f).sketchId).shapes[0].pts.end());
+        sheetCheck("contour-other-way", s, {60, 35, 55}, 0);
+        s.at(f).widthKind = 1; s.at(f).sheetWidth = 20;
+        sheetCheck("contour-part-width", s, {60, 35, 55}, 0);
+        // a flange on the end of it
+        s.at(f).widthKind = 0;
+        s.flange({{30, -100}}, 10);  // the side the wall is bent to: it lies in over the plate
+        sheetCheck("contour-and-flange", s, {60, 35, 55}, 0);
+    }
+    {   // straight on first, from the top of the sheet: the line is the upper side there
+        Sheet s(60, 40);
+        contour(s, {at(0, 2), at(-10, 2), at(-10, 20)}, right, {{30, 0}});
+        sheetCheck("contour-straight-on", s, {60, 20, 52}, 60 * (40 + 10 - 2 + W + 18 - 2));
+    }
+    {   // on all four edges: the walls and their lips are fitted to each other
+        Sheet s(60, 40);
+        const int f = contour(s, {at(0, 0), at(0, 20), at(8, 20)}, right, {{30, 0}, {60, 20}, {30, 40}, {0, 20}});
+        sheetCheck("contour-tray", s, {60, 20, 40}, 0);
+        std::string err;
+        Document again;
+        const bool loaded = loadDocument(saveDocument(s.doc), again, err);
+        say(loaded && saveDocument(again) == saveDocument(s.doc), "contour-save", "the same after saving and opening");
+        s.at(s.at(f).sketchId).plane = topPlane();
+        sheetCheck("contour-wrong-plane", s, {}, 0, "square to the edge");
+        s.at(s.at(f).sketchId).plane = right;
+        s.at(s.at(f).sketchId).shapes[0].pts = {at(0, 0), at(0, 3), at(8, 3)};
+        sheetCheck("contour-too-short", s, {}, 0, "too short for its bends");
+    }
+}
+
+// Things that change after a flange was put on an edge
+void checkSheetChanges(float W) {
+    {   // a corner more in the outline: the flanges stay on their sides
+        Sheet s(std::vector<Vector2>{{0, 0}, {60, 0}, {60, 40}, {0, 40}});
+        s.flange({{30, 40}, {0, 20}}, 20);
+        rememberPicks(s.doc, buildModel(s.doc));
+        const BuildResult before = buildModel(s.doc);
+        s.at(s.sketch).shapes[0].pts = {{0, 0}, {50, 0}, {60, 10}, {60, 40}, {0, 40}};
+        const BuildResult r = buildModel(s.doc);
+        double was = 0, is = 0;
+        for (const BodyStats& b : bodyStats(before)) was += b.volume;
+        for (const BodyStats& b : bodyStats(r)) is += b.volume;
+        say(std::fabs(was - is - 100) < 0.01, "sheet-corner-added", std::to_string(was - is) + " mm3 less (want 100)");
+        rememberPicks(s.doc, r);
+        s.at(s.sketch).shapes[0].pts = {{0, 0}, {60, 0}, {60, 40}, {30, 40}, {0, 40}};  // one in the middle of a side: the longest piece, or the first
+        std::string err;
+        Document again;
+        loadDocument(saveDocument(s.doc), again, err);
+        int bad = 0;
+        for (const std::string& e : buildModel(again).errors) bad += !e.empty();
+        say(!bad, "sheet-corner-moved", std::to_string(bad) + " errors (want 0)");
+        s.at(s.sketch).shapes[0].pts = {{0, 0}, {60, 0}, {30, 40}};
+        const auto errors = buildModel(s.doc).errors;
+        say(errors.back().find("gone") != std::string::npos, "sheet-side-gone", errors.back());
+    }
+    {   // a tab on the front of the plate, made with Extrude: in the flat pattern too, with the hole in it
+        Sheet s(60, 40);
+        s.flange({{30, 40}}, 20);
+        Feature sk;
+        sk.plane = topPlane(); sk.planeName = "Top"; sk.hidden = true;
+        sk.shapes = {makeRect(1, {20, -15}, 20, 15)}; sk.nextShapeId = 2;
+        Feature f;
+        f.sketchId = s.add(sk, FeatureType::Sketch); f.shapeId = 1; f.distance = 2;
+        const int tab = s.add(f, FeatureType::Extrude);
+        const double plate = 60 * (40 - 4 + W + 16);
+        sheetCheck("sheet-tab", s, {60, 20, 55}, plate + 300);
+        s.hole(topPlane(), 30, -8, 6);
+        sheetCheck("sheet-tab-hole", s, {60, 20, 55}, plate + 300 - PI * 9);
+        Feature u;
+        u.sourceId = s.sheet;
+        s.add(u, FeatureType::Unfold);
+        s.add(u, FeatureType::Refold);
+        sheetCheck("sheet-tab-refold", s, {60, 20, 55}, plate + 300 - PI * 9);
+        s.doc.features.resize(s.doc.features.size() - 4);
+        s.at(tab).distance = 5;  // thicker than the sheet: no part of a flat pattern
+        sheet::Layout L;
+        std::string err, note;
+        flatPattern(s.doc, buildModel(s.doc), s.sheet, L, err, note);
+        say(!note.empty() && std::fabs(L.flatArea - plate) < 1, "sheet-boss", note);
+    }
+    {   // the same on a wall
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        SketchPlane wall = frontPlane();
+        const Vector3 on = topPlane().to3D({0, 0}, 0);
+        wall.origin = Vector3Add(wall.origin, Vector3Scale(wall.n, Vector3DotProduct(Vector3Subtract(on, wall.origin), wall.n)));
+        Feature sk;
+        sk.plane = wall; sk.planeName = "Front"; sk.hidden = true;
+        const Vector2 a = wall.to2D(topPlane().to3D({10, 0}, 20)), b = wall.to2D(topPlane().to3D({25, 0}, 30));
+        sk.shapes = {makeRect(1, {std::min(a.x, b.x), std::min(a.y, b.y)}, 15, 10)}; sk.nextShapeId = 2;
+        Feature f;
+        f.sketchId = s.add(sk, FeatureType::Sketch); f.shapeId = 1;
+        f.distance = Vector3DotProduct(topPlane().v, wall.n) > 0 ? 2.0f : -2.0f;
+        s.add(f, FeatureType::Extrude);
+        sheetCheck("sheet-tab-on-wall", s, {60, 30, 40}, 60 * (40 - 4 + W + 16) + 150);
+    }
+}
+
+// A solid made into a sheet
+struct Solid : Sheet {
+    Solid() : Sheet(1, 1) { doc.features.clear(); doc.nextId = 1; sketch = sheet = 0; }
+    int block(Vector2 at0, float w, float h, float from, float to, bool cut = false) {
+        Feature sk;
+        sk.plane = topPlane(); sk.plane.origin = topPlane().to3D({0, 0}, from); sk.planeName = "Top"; sk.hidden = true;
+        sk.shapes = {makeRect(1, at0, w, h)}; sk.nextShapeId = 2;
+        Feature f;
+        f.sketchId = add(sk, FeatureType::Sketch); f.shapeId = 1; f.distance = to - from; f.cut = cut;
+        return add(f, FeatureType::Extrude);
+    }
+    static EdgeRef ref(Vector3 at0, Vector3 n) { return {at0, at0, n, {0, 0, 0}, false}; }
+    int convert(EdgeRef face) {
+        Feature f;
+        f.convert = true; f.edges = {face};
+        f.bendRadius = 2; f.kFactor = 0.5f; f.cornerGap = 0.4f; f.reliefKind = 1; f.reliefWidth = 2; f.reliefDepth = 1;
+        return sheet = add(f, FeatureType::SheetMetal);
+    }
+    // builds it, and keeps what the build found out, as the program does
+    BuildResult built() { BuildResult r = buildModel(doc); rememberPicks(doc, r); return r; }
+};
+
+void checkConvert(float W) {
+    const Vector3 up = topPlane().n, down = Vector3Negate(up), x = topPlane().u, y = topPlane().v;
+    auto at = [&](float a, float b, float h) { return topPlane().to3D({a, b}, h); };
+    const double c = 0.4 / std::sqrt(2.0);
+    {   // a box with sharp corners, open at the top, walls 2 thick
+        Solid s;
+        const int outside = s.block({0, 0}, 60, 40, 0, 30);
+        s.block({2, 2}, 56, 36, 2, 40, true);
+        s.convert(Solid::ref(at(30, 20, 0), down));
+        BuildResult r = s.built();
+        const double box = 52 * 32 + 2 * (52 + 32) * W + 2 * 26 * (56 + 36 - 4 * c);
+        sheetCheck("convert-box", s, {60, 30, 40}, box);
+        const auto net = s.at(s.sheet).net;
+        const int bent = net ? (int)std::count_if(net->corners.begin(), net->corners.end(), [](const sheet::Net::Corner& k) { return k.bent; }) : 0;
+        say(net && net->corners.size() == 8 && bent == 4 && std::fabs(net->lost - 32) < 1, "convert-corners", net ? std::to_string(net->corners.size()) + " corners, " + std::to_string(bent) + " bent, " + std::to_string(net->lost) + " mm3 not in it" : "nothing");
+        // from the inside of the bottom: the same
+        s.at(s.sheet).edges[0] = Solid::ref(at(30, 20, 2), up);
+        s.built();
+        sheetCheck("convert-from-inside", s, {60, 30, 40}, box);
+        // from a wall: the others hang on that one
+        s.at(s.sheet).edges[0] = Solid::ref(at(30, 0, 15), Vector3Negate(y));
+        s.built();
+        sheetCheck("convert-from-wall", s, {60, 30, 40}, 0);
+        // one corner of the bottom ripped: that wall hangs on the one beside it
+        s.at(s.sheet).edges[0] = Solid::ref(at(30, 20, 0), down);
+        s.built();
+        s.at(s.sheet).edges.push_back({at(0, 0, 0), at(60, 0, 0), down, Vector3Negate(y), false});
+        r = s.built();
+        const auto open = s.at(s.sheet).net;
+        const bool ripped = open && std::count_if(open->corners.begin(), open->corners.end(), [](const sheet::Net::Corner& k) { return k.ripped; }) == 1;
+        sheetCheck("convert-rip", s, {60, 30, 40}, 0);
+        say(ripped && open->bends.size() == 4 && r.lostEdges.empty(), "convert-rip-kept", open ? std::to_string(open->bends.size()) + " bends (want 4)" : r.errors.back());
+        // the solid gets bigger: the picks follow
+        Feature& was = s.at(s.at(outside).sketchId);
+        was.shapes[0] = makeRect(1, {0, -10}, 60, 50);
+        s.at(s.doc.features[2].id).shapes[0] = makeRect(1, {2, -8}, 56, 46);
+        s.built();
+        sheetCheck("convert-bigger", s, {60, 30, 50}, 0);
+        Document again;
+        std::string err;
+        loadDocument(saveDocument(s.doc), again, err);
+        const BuildResult b = buildModel(again), now = buildModel(s.doc);
+        double v[2] = {0, 0};
+        for (const BodyStats& k : bodyStats(b)) v[0] += k.volume;
+        for (const BodyStats& k : bodyStats(now)) v[1] += k.volume;
+        say(std::fabs(v[0] - v[1]) < 0.1 && v[0] > 100, "convert-save", std::to_string(v[0]) + " mm3 (want " + std::to_string(v[1]) + ")");
+        // all round the bottom ripped: only that is left
+        s.at(s.sheet).edges.resize(1);
+        for (auto [a, e, n] : {std::tuple{at(0, -10, 0), at(60, -10, 0), Vector3Negate(y)}, std::tuple{at(60, -10, 0), at(60, 40, 0), x}, std::tuple{at(0, 40, 0), at(60, 40, 0), y}, std::tuple{at(0, -10, 0), at(0, 40, 0), Vector3Negate(x)}}) s.at(s.sheet).edges.push_back({a, e, down, n, false});
+        const auto errors = s.built().errors;
+        say(errors.back().find("not in the sheet") != std::string::npos || errors.back().find("Only this face") != std::string::npos, "convert-all-ripped", errors.back());
+    }
+    {   // with a hole in the bottom, one in a wall and one over a corner, then a flange and a hole after it
+        Solid s;
+        s.block({0, 0}, 60, 40, 0, 30);
+        s.block({2, 2}, 56, 36, 2, 40, true);
+        s.hole(topPlane(), 30, 20, 10);
+        s.hole(rightPlane(), rightPlane().to2D(at(0, 20, 15)).x, rightPlane().to2D(at(0, 20, 15)).y, 8);
+        s.block({20, -5}, 12, 12, -5, 7, true);
+        s.convert(Solid::ref(at(10, 10, 0), down));
+        s.built();
+        sheetCheck("convert-holes", s, {60, 30, 40}, 52 * 32 + 2 * (52 + 32) * W + 2 * 26 * (56 + 36 - 4 * c) - PI * 25 - 2 * PI * 16 - 12 * 3 - 12 * W - 12 * 3);
+        const auto net = s.at(s.sheet).net;
+        // a lip on the top of the wall at the back, and a hole through it
+        sheet::Layout L;
+        std::string err;
+        sheet::layout(s.doc, s.sheet, L, err);
+        Feature f;
+        f.sourceId = s.sheet; f.distance = 10; f.angle = 90; f.bendPos = 1; f.heightFrom = 1; f.edgeSeg = -1;
+        for (const sheet::Edge& e : L.edges) {
+            Vector3 a, b;
+            if (!sheet::edgeInWorld(L, e, a, b)) continue;
+            const Vector3 mid = Vector3Scale(Vector3Add(a, b), 0.5f);
+            if (Vector3Distance(mid, at(30, 39, 30)) < 0.6f) { f.edgeOwner = e.owner; f.edgeSeg = e.seg; }
+        }
+        s.add(f, FeatureType::Flange);
+        s.built();
+        sheetCheck("convert-flange", s, {60, 30, 0}, 0);
+        s.hole(topPlane(), 8, 34, 4);
+        sheetCheck("convert-flange-hole", s, {60, 30, 0}, 0);
+        say(net && std::fabs(net->lost) < 0.01 * net->volume, "convert-holes-all", net ? std::to_string(net->lost) + " mm3 not in it" : "nothing");
+    }
+    // what was a sheet comes out as that sheet, with its bends as they are, and its corners, slots and holes
+    auto same = [&](const char* name, Sheet& s, Vector3 size, EdgeRef face, double loose = 1e-3) {
+        const BuildResult r = buildModel(s.doc);
+        sheet::Layout L;
+        std::string err, note;
+        flatPattern(s.doc, r, s.sheet, L, err, note);
+        const double area = L.flatArea;
+        const size_t bends = L.bendLines.size();
+        Feature f;
+        f.convert = true; f.edges = {face};
+        f.bendRadius = 5; f.kFactor = 0.5f; f.cornerGap = 0.4f; f.reliefKind = 1; f.reliefWidth = 2; f.reliefDepth = 1;
+        s.sheet = s.add(f, FeatureType::SheetMetal);
+        const BuildResult now = buildModel(s.doc);
+        rememberPicks(s.doc, now);
+        sheetCheck(name, s, size, 0);
+        flatPattern(s.doc, now, s.sheet, L, err, note);
+        say(std::fabs(L.flatArea - area) < area * loose && L.bendLines.size() == bends, (std::string(name) + "-flat").c_str(), std::to_string(L.flatArea) + " mm2, " + std::to_string(L.bendLines.size()) + " bends (want " + std::to_string(area) + ", " + std::to_string(bends) + ")");
+    };
+    {
+        Sheet s(60, 40);
+        const int f = s.flange({{30, 0}, {60, 20}, {30, 40}, {0, 20}}, 20);
+        same("convert-tray", s, {60, 20, 40}, Solid::ref(at(30, 20, 2), up));
+        s.doc.features.pop_back(); s.sheet = s.doc.features[1].id;
+        s.at(f).angle = 60;
+        same("convert-tray-60", s, {}, Solid::ref(at(30, 20, 0), down));
+        s.doc.features.pop_back(); s.sheet = s.doc.features[1].id;
+        s.at(f).angle = 120; s.at(f).distance = 14;
+        same("convert-tray-120", s, {}, Solid::ref(at(30, 20, 0), down));
+    }
+    {   // an outward step with a hole over a bend
+        Sheet s(60, 40);
+        const int f = s.flange({{30, 0}}, 20);
+        s.at(f).widthKind = 1; s.at(f).sheetWidth = 30;
+        s.flange({{30, 40}}, 15, 1, 1, 90, true);
+        s.hole(topPlane(), 30, 5.5f, 5);
+        s.hole(topPlane(), 20, 20, 9);
+        same("convert-step", s, {60, 0, 40}, Solid::ref(at(50, 20, 2), up), 3e-3);
+    }
+    {   // an open hem
+        Sheet s(60, 40);
+        const int f = s.flange({{30, 0}}, 12);
+        s.at(f).hem = 2; s.at(f).hemGap = 2;
+        same("convert-hem", s, {}, Solid::ref(at(30, 30, 0), down));
+    }
+    {   // what can't be one
+        Solid s;
+        s.block({0, 0}, 60, 40, 0, 30);
+        s.convert(Solid::ref(at(30, 0, 15), Vector3Negate(y)));
+        s.at(s.doc.features[1].id).distance = 1;
+        s.at(s.sheet).edges[0] = Solid::ref(at(30, 0, 0.5f), Vector3Negate(y));
+        sheetCheck("convert-edge-of-plate", s, {}, 0, "no wider than");
+        Solid t;  // a plate with a wall in the middle of it, and one at its side
+        t.block({0, 0}, 60, 40, 0, 2);
+        t.block({30, 0}, 2, 40, 2, 20);
+        t.block({58, 0}, 2, 40, 2, 20);
+        t.convert(Solid::ref(at(45, 20, 2), up));
+        const auto errors = t.built().errors;
+        const auto net = t.at(t.sheet).net;
+        t.at(t.sheet).edges[0] = Solid::ref(at(45, 20, 0), down);  // (from below both halves are one face: the one that was clicked counts)
+        t.built();
+        const auto below = t.at(t.sheet).net;
+        say(below && below->bends.size() == 1, "convert-half-clicked", below ? std::to_string(below->bends.size()) + " bends (want 1)" : "nothing");
+        say(errors.back().find("not in the sheet") != std::string::npos && net && net->bends.size() == 1, "convert-wall-in-middle", errors.back());
+    }
+}
+
 }  // namespace
 
 int checkSheet() {
     s_failures = 0;
+    checkConvert(sheet::bendAllowance(90, 2, 0.5f, 2));
+    checkContourFlange(sheet::bendAllowance(90, 2, 0.5f, 2));
+    checkSheetChanges(sheet::bendAllowance(90, 2, 0.5f, 2));
     const float W = sheet::bendAllowance(90, 2, 0.5f, 2);
     {   // outside in line with the edge, 20 high from the outer face: the part is as big as the plate and 20 high
         Sheet s(60, 40);
