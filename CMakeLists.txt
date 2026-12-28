@@ -70,6 +70,7 @@ add_executable(ParametricCAD
     src/CheckFuzz.cpp
     src/CheckAssembly.cpp
     src/CheckJoints.cpp
+    src/CheckMechanisms.cpp
     src/CheckTools.cpp
     src/CheckRender.cpp
     src/CheckSketch.cpp

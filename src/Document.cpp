@@ -3035,6 +3035,11 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
         }
         for (const Feature& f : d.features) d.nextId = std::max(d.nextId, f.id < 2147483647 ? f.id + 1 : f.id);  // a new step never gets a number that is taken
         syncComponents(d);
+        for (Feature& f : d.features) {  // joints that drive each other in a circle: one of them stands on its own
+            std::set<int> seen = {f.id};
+            for (const Feature* k = d.find(f.linkJoint); k; k = d.find(k->linkJoint))
+                if (!seen.insert(k->id).second) { if (k->id == f.id) f.linkJoint = -1; break; }
+        }
         doc = d;
         return true;
     } catch (const std::exception& e) {

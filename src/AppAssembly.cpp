@@ -432,9 +432,11 @@ void App::updatePartDrag() {
         d.hitValues = d.values;
         d.hits.clear();
         if (d.driver < 0) d.hits = bodiesHit(m_build, d.bodies, dragMatrix(d.body));
-        else for (int b : d.bodies)
-            for (int h : bodiesHit(m_build, {b}, dragMatrix(b)))
-                if (std::find(d.bodies.begin(), d.bodies.end(), h) == d.bodies.end()) d.hits.push_back(h);
+        else {
+            std::map<int, Matrix> moved;
+            for (int b : d.bodies) moved[b] = dragMatrix(b);
+            d.hits = bodiesHit(m_build, moved);
+        }
         auto fineWith = [&](int h) {
             for (auto [a, b] : m_doc.okTouch)
                 if ((a == h && std::find(d.bodies.begin(), d.bodies.end(), b) != d.bodies.end()) || (b == h && std::find(d.bodies.begin(), d.bodies.end(), a) != d.bodies.end())) return true;
@@ -450,7 +452,7 @@ Matrix App::dragMatrix(int body) const {
     const PartDrag& d = m_partDrag;
     if (!d.live) return MatrixIdentity();
     if (d.driver < 0) return std::find(d.bodies.begin(), d.bodies.end(), body) == d.bodies.end() ? MatrixIdentity() : MatrixTranslate(d.by.x, d.by.y, d.by.z);
-    return bodyMotion(m_doc, m_build, body, d.values);
+    return bodyPose(body, d.values);
 }
 
 void App::endPartDrag(bool keep) {

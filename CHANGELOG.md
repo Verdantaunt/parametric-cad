@@ -96,6 +96,19 @@ switch them on under *Sheet settings* with *Views fill the sheet* and *Sizes of 
 - **Dimensions to the edge of a circle:** right-click a distance and choose the near edge, the middle or the far edge.
 - **Diameter round an axis:** measure from a line to an axis and put the number on the other side of the axis. Good for what is going to be revolved.
 
+## Unreleased: big assemblies
+
+Tried with an engine with nine cylinders, a chain of 40 links, and 300 bodies on one slide.
+
+- **Everything hangs together, however many parts there are.** Before, a chain of more than 16 joints fell apart when you moved it, and a part
+  took no more than 64 others along.
+- **Dragging and playing is quick.** Working out where 300 bodies go took 134 ms for every picture, and takes under 1 ms now. Pulling on a piston
+  in the nine-cylinder engine went from 17 ms to 1 ms, and the piston ends up right under the mouse.
+- **Contact in the motion study** is worked out more than ten times quicker for engines like that. A shaft pressed into its bearing no longer
+  switches contact off for the whole joint, and parts of a loop (a crank, a rod, a piston) stop when they run into each other too.
+- The check for parts that run into each other skips parts that only lie against each other, so it hardly takes any time with hundreds of them.
+- A damaged file with motion links that go round in circles opens without trouble.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,
