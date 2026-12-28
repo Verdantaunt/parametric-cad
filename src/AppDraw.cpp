@@ -997,12 +997,23 @@ Vector4 App::sectionPlane() const {
     return {n.x, n.y, n.z, m_sectionFlip ? -m_sectionOffset : m_sectionOffset};
 }
 
+const Matrix& App::bodyPose(int body, const JointValues& values) const {
+    if (m_posesFor != m_buildCount || m_posesOf != values) {
+        m_poses = bodyMotions(m_doc, m_build, values);
+        m_posesFor = m_buildCount;
+        m_posesOf = values;
+    }
+    static const Matrix still = MatrixIdentity();
+    const auto it = m_poses.find(body);
+    return it == m_poses.end() ? still : it->second;
+}
+
 Matrix App::motionMatrix(int body) const {
     Vector3 ex = explodeOffset(body);
     Matrix out = MatrixTranslate(ex.x, ex.y, ex.z);
     if (m_partDrag.live && !m_studyOpen) return MatrixMultiply(dragMatrix(body), out);
     if (!m_motionPlaying && !m_studyOpen) return out;
-    return MatrixMultiply(bodyMotion(m_doc, m_build, body, m_jointValues), out);
+    return MatrixMultiply(bodyPose(body, m_jointValues), out);
 }
 
 void App::drawPart() const {

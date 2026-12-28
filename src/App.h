@@ -1111,6 +1111,10 @@ private:
     void            drawInterferencePanel();
     bool            m_motionPlaying = false;  // joints with motion swing back and forth on screen
     int             m_motionOnly = -1;        // play just this joint (its dialog), -1 = all moving joints
+    const Matrix&   bodyPose(int body, const JointValues& values) const;  // bodyMotion, worked out once for all bodies
+    mutable std::map<int, Matrix> m_poses;
+    mutable JointValues           m_posesOf;
+    mutable int                   m_posesFor = -1;
     Matrix          motionMatrix(int body) const;  // where a body is drawn while motion plays
     // Motion study panel: drive joints with sliders, play them, or let go and watch gravity swing them.
     bool            m_studyOpen = false;

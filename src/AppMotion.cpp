@@ -364,7 +364,7 @@ Vector3 App::explodeOffset(int body) const {
         std::function<Vector3(int, int)> offset = [&](int b, int depth) {
             if (auto it = m_explodeBy.find(b); it != m_explodeBy.end()) return it->second;
             Vector3 out{0, 0, 0};
-            const Feature* j = depth < 24 ? placingJoint(m_doc, m_build, b) : nullptr;
+            const Feature* j = depth < kLongestChain ? placingJoint(m_doc, m_build, b) : nullptr;
             if (j && j->sourceId >= 1 && !m_doc.sameUnit(j->sourceId, b) && m_build.jointFaces.count(j->id)) {
                 Vector3 n = Vector3Normalize(placedJoint(*j, m_build).edges[1].n1);
                 if (auto pose = m_build.bodyPose.find(j->sourceId); pose != m_build.bodyPose.end())
@@ -533,7 +533,7 @@ bool App::canClose(const Feature& f) const {
     const int end = m_doc.indexOf(f.id);
     auto down = [&](int body) {
         std::vector<const Feature*> path;
-        for (int depth = 0; depth < 32; depth++) {
+        for (int depth = 0; depth < kLongestChain; depth++) {
             const Feature* j = placingJoint(m_doc, m_edgeBuild, body, end);
             if (!j) break;
             path.push_back(j);
@@ -643,7 +643,7 @@ bool App::drawJointDialog(Feature* f) {
             if (o.type != FeatureType::Joint || !o.motion || o.closes || o.id == f->id) continue;
             bool back = false;  // it hangs on this one already
             const Feature* d = &o;
-            for (int depth = 0; depth < 16 && d && !back; depth++) { back = d->id == f->id; d = d->linkJoint >= 0 ? m_doc.find(d->linkJoint) : nullptr; }
+            for (int depth = 0; depth < kLongestChain && d && !back; depth++) { back = d->id == f->id; d = d->linkJoint >= 0 ? m_doc.find(d->linkJoint) : nullptr; }
             if (!back) others.push_back(&o);
         }
         if (!others.empty() && !f->closes) {

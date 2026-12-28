@@ -5,6 +5,7 @@
 #include <cmath>
 
 std::vector<const Feature*> movingJoints(const Document& doc, const BuildResult& r) {
+    const StillAssembly still(doc, r);
     std::vector<const Feature*> out;
     for (int b : r.bodyIds)
         if (const Feature* j = placingJoint(doc, r, b); j && j->motion && std::find(out.begin(), out.end(), j) == out.end()) out.push_back(j);
@@ -95,7 +96,7 @@ bool dofFollows(const Document& doc, const Feature& j, int way) {
 static int keyBehind(const Document& doc, const Feature& j, int way) {
     if (way && !dofFollows(doc, j, way)) return dofKey(j.id, way);
     const Feature* f = &j;
-    for (int depth = 0; depth < 8; depth++) {
+    for (int depth = 0; depth < kLongestChain; depth++) {
         const Feature* d = linkedTo(doc, *f, j);
         if (!d) break;
         f = d;
@@ -111,8 +112,8 @@ float jointValue(const Document& doc, const Feature& j, const JointValues& value
     }
     const Feature* f = &j;
     float ratio = 1, offset = 0;
-    // follow the chain of links to the joint that is really driven (at most a few steps, no loops)
-    for (int depth = 0; depth < 8; depth++) {
+    // follow the chain of links to the joint that is really driven (no loops)
+    for (int depth = 0; depth < kLongestChain; depth++) {
         const Feature* d = linkedTo(doc, *f, j);
         if (!d) break;
         offset += ratio * f->motionMin;
@@ -145,7 +146,7 @@ static Matrix moveAt(const Document& doc, const Feature& joint, const Feature& p
 // Where the closed assembly's `body` goes for these values: its own joint, then the one it sits on...
 static Matrix poseOf(const Document& doc, const BuildResult& r, int body, const JointValues& values, bool rest) {
     Matrix out = MatrixIdentity();
-    for (int depth = 0; depth < 16; depth++) {
+    for (int depth = 0; depth < kLongestChain; depth++) {
         const Feature* j = placingJoint(doc, r, body);
         if (!j) break;
         if (j->motion) out = MatrixMultiply(out, moveAt(doc, *j, placedJoint(*j, r), rest ? nullptr : &values));
@@ -160,13 +161,48 @@ Matrix bodyMotion(const Document& doc, const BuildResult& r, int body, const Joi
     return MatrixMultiply(MatrixInvert(poseOf(doc, r, body, {}, true)), poseOf(doc, r, body, values, false));
 }
 
+std::map<int, Matrix> bodyMotions(const Document& doc, const BuildResult& r, const JointValues& values) {
+    const StillAssembly still(doc, r);
+    struct Pose { Matrix rest, now; };
+    std::map<int, Pose> of;  // joint id -> where what it holds goes, with everything under it: each joint is worked out once
+    const Pose none = {MatrixIdentity(), MatrixIdentity()};
+    auto poseBy = [&](const Feature* top) {
+        std::vector<const Feature*> down;  // from this joint to the first one that is known, or to what everything stands on
+        Pose p = none;
+        for (const Feature* j = top; j && (int)down.size() < kLongestChain;) {
+            if (auto it = of.find(j->id); it != of.end()) { p = it->second; break; }
+            down.push_back(j);
+            if (j->sourceId < 1) break;
+            j = placingJoint(doc, r, j->sourceId);
+        }
+        while (!down.empty()) {
+            const Feature* j = down.back();
+            down.pop_back();
+            if (j->motion) {
+                const Feature placed = placedJoint(*j, r);
+                p.rest = MatrixMultiply(moveAt(doc, *j, placed, nullptr), p.rest);
+                p.now = MatrixMultiply(moveAt(doc, *j, placed, &values), p.now);
+            }
+            of[j->id] = p;
+        }
+        return p;
+    };
+    std::map<int, Matrix> out;
+    for (int b : r.bodyIds) {
+        const Feature* j = placingJoint(doc, r, b);
+        const Pose p = j ? poseBy(j) : none;
+        out[b] = j ? MatrixMultiply(MatrixInvert(p.rest), p.now) : MatrixIdentity();
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Loops
 // ---------------------------------------------------------------------------
 // The joints from a body down to what everything stands on
 static std::vector<LoopModel::Step> stepsOf(const Document& doc, const BuildResult& r, int body, int end = 1 << 30, int at = 1 << 30) {
     std::vector<LoopModel::Step> out;
-    for (int depth = 0; depth < 16; depth++) {
+    for (int depth = 0; depth < kLongestChain; depth++) {
         const Feature* j = placingJoint(doc, r, body, end, at);
         if (!j) break;
         out.push_back({j, placedJoint(*j, r)});
@@ -269,27 +305,47 @@ static double settle(std::vector<double>& x, const std::vector<double>& lo, cons
 
 float solveLoops(const Document& doc, const LoopModel& model, JointValues& values, const std::vector<int>& hold) {
     if (model.empty()) return 0;
-    std::vector<int> free;
-    std::vector<double> x;
-    for (int k : model.keys)
-        if (std::find(hold.begin(), hold.end(), k) == hold.end())
-            if (const Feature* j = doc.find(dofJoint(k))) { free.push_back(k); x.push_back(jointValue(doc, *j, values, dofWay(k))); }
+    auto held = [&](int k) { return std::find(hold.begin(), hold.end(), k) != hold.end(); };
+    // Loops that share no value that can change have nothing to do with each other: the cylinders of an engine, once the crank
+    // is held. Each such bunch is solved on its own, which is much quicker than all of them at once.
+    std::vector<int> bunch(model.loops.size());
+    for (size_t i = 0; i < bunch.size(); i++) bunch[i] = (int)i;
+    std::map<int, int> first;
+    for (size_t i = 0; i < bunch.size(); i++)
+        for (int k : model.loops[i].keys) {
+            if (held(k)) continue;
+            auto [it, added] = first.insert({k, (int)i});
+            if (added || bunch[it->second] == bunch[i]) continue;
+            const int from = bunch[i], to = bunch[it->second];
+            for (int& b : bunch) if (b == from) b = to;
+        }
     JointValues v = values;
-    auto miss = [&](const std::vector<double>& at, std::vector<double>& out) {
-        for (size_t k = 0; k < free.size(); k++) v[free[k]] = (float)at[k];
-        out.clear();
-        for (const LoopModel::Loop& l : model.loops) loopMiss(doc, model, l, v, out);
-    };
-    settle(x, std::vector<double>(x.size(), -1e9), std::vector<double>(x.size(), 1e9), miss, 60);
-    std::vector<double> left;
-    miss(x, left);
     double worst = 0;
-    for (double d : left) worst = std::max(worst, std::fabs(d));
+    for (size_t one = 0; one < bunch.size(); one++) {
+        if (std::find(bunch.begin(), bunch.begin() + one, bunch[one]) != bunch.begin() + one) continue;  // done already
+        std::vector<const LoopModel::Loop*> of;
+        for (size_t i = one; i < bunch.size(); i++) if (bunch[i] == bunch[one]) of.push_back(&model.loops[i]);
+        std::vector<int> free;
+        std::vector<double> x;
+        for (int k : model.keys)
+            if (!held(k) && std::any_of(of.begin(), of.end(), [&](const LoopModel::Loop* l) { return std::find(l->keys.begin(), l->keys.end(), k) != l->keys.end(); }))
+                if (const Feature* j = doc.find(dofJoint(k))) { free.push_back(k); x.push_back(jointValue(doc, *j, values, dofWay(k))); }
+        auto miss = [&](const std::vector<double>& at, std::vector<double>& out) {
+            for (size_t k = 0; k < free.size(); k++) v[free[k]] = (float)at[k];
+            out.clear();
+            for (const LoopModel::Loop* l : of) loopMiss(doc, model, *l, v, out);
+        };
+        settle(x, std::vector<double>(x.size(), -1e9), std::vector<double>(x.size(), 1e9), miss, 60);
+        std::vector<double> left;
+        miss(x, left);
+        for (double d : left) worst = std::max(worst, std::fabs(d));
+    }
     values = v;
     return (float)worst;
 }
 
 LoopModel prepareLoops(const Document& doc, const BuildResult& r) {
+    const StillAssembly still(doc, r);
     LoopModel out;
     for (size_t i = 0; i < doc.features.size(); i++) {
         const Feature& f = doc.features[i];
@@ -323,8 +379,11 @@ LoopModel prepareLoops(const Document& doc, const BuildResult& r) {
         l.sideA = Vector3Normalize(turned(l.side, back));
         for (const auto* side : {&l.a, &l.b})
             for (const LoopModel::Step& s : *side)
-                for (int k = 0; k < dofCount(*s.joint); k++)
-                    if (const int key = keyBehind(doc, *s.joint, k); !out.has(key)) out.keys.push_back(key);
+                for (int k = 0; k < dofCount(*s.joint); k++) {
+                    const int key = keyBehind(doc, *s.joint, k);
+                    if (!out.has(key)) out.keys.push_back(key);
+                    if (std::find(l.keys.begin(), l.keys.end(), key) == l.keys.end()) l.keys.push_back(key);
+                }
         out.loops.push_back(std::move(l));
     }
     if (out.empty()) return out;
@@ -366,6 +425,7 @@ LoopModel prepareLoops(const Document& doc, const BuildResult& r) {
 }
 
 std::vector<std::pair<int, float>> valuesUnder(const Document& doc, const BuildResult& r, const std::vector<int>& bodies) {
+    const StillAssembly still(doc, r);
     std::vector<std::pair<int, float>> out;
     for (int body : bodies)
         for (int key : keysOf(doc, r, body))
@@ -392,6 +452,7 @@ Matrix poseThen(const Document& doc, const BuildResult& r, int body, const std::
 }
 
 bool closeLoops(const Document& doc, const BuildResult& r, JointValues& values, std::vector<int>& open) {
+    const StillAssembly still(doc, r);
     values.clear();
     open.clear();
     const LoopModel model = prepareLoops(doc, r);
@@ -437,6 +498,7 @@ bool closeLoops(const Document& doc, const BuildResult& r, JointValues& values, 
 }
 
 std::vector<int> keysOf(const Document& doc, const BuildResult& r, int body) {
+    const StillAssembly still(doc, r);
     std::vector<int> out;
     for (const LoopModel::Step& s : stepsOf(doc, r, body))
         for (int k = 0; k < dofCount(*s.joint); k++)
@@ -446,6 +508,36 @@ std::vector<int> keysOf(const Document& doc, const BuildResult& r, int body) {
 
 void pullTo(const Document& doc, const BuildResult& r, const LoopModel& model, JointValues& values, const std::vector<int>& keys,
             int body, Vector3 at, Vector3 eye, Vector3 dir, const std::map<int, std::pair<float, float>>& limits) {
+    // Loops that only follow from what is pulled on (the other cylinders of an engine) are left out, and closed again afterwards.
+    if (model.loops.size() > 1 && std::any_of(keys.begin(), keys.end(), [&](int k) { return model.has(k); })) {
+        std::vector<int> in = keys;
+        std::vector<char> takes(model.loops.size(), 0);
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t i = 0; i < takes.size(); i++) {
+                const std::vector<int>& own = model.loops[i].keys;
+                if (takes[i] || std::none_of(own.begin(), own.end(), [&](int k) { return model.follows(k) && std::find(in.begin(), in.end(), k) != in.end(); })) continue;
+                takes[i] = more = true;
+                in.insert(in.end(), own.begin(), own.end());
+            }
+        }
+        LoopModel some;
+        some.size = model.size;
+        for (size_t i = 0; i < takes.size(); i++) if (takes[i]) some.loops.push_back(model.loops[i]);
+        if (some.loops.size() < model.loops.size()) {
+            for (int k : model.keys)
+                if (std::any_of(some.loops.begin(), some.loops.end(), [&](const LoopModel::Loop& l) { return std::find(l.keys.begin(), l.keys.end(), k) != l.keys.end(); })) {
+                    some.keys.push_back(k);
+                    if (model.follows(k)) some.followers.push_back(k);
+                }
+            JointValues v = values;
+            pullTo(doc, r, some, v, keys, body, at, eye, dir, limits);
+            std::vector<int> stay;
+            for (int k : model.keys) if (!model.follows(k)) stay.push_back(k);
+            if (solveLoops(doc, model, v, stay) <= kLoopClosed) { values = v; return; }
+            // (one of the others can't follow that far: then all of them have a say)
+        }
+    }
     std::vector<int> all;
     std::vector<double> x, lo, hi;
     const bool inLoop = std::any_of(keys.begin(), keys.end(), [&](int k) { return model.has(k); });
@@ -539,6 +631,7 @@ static bool massOf(const BuildResult& r, const std::vector<int>& bodies, double&
 
 std::vector<GravityJoint> prepareGravity(const Document& doc, const BuildResult& r,
                                          const std::map<int, std::pair<float, float>>& limits) {
+    const StillAssembly still(doc, r);
     std::vector<GravityJoint> out;
     const LoopModel loops = prepareLoops(doc, r);
     for (const Feature* j : movingJoints(doc, r)) for (int way = 0; way < dofCount(*j); way++) {
@@ -615,6 +708,7 @@ static void ringStep(const Document& doc, const BuildResult& r, const LoopModel&
 
 void gravityStep(const Document& doc, const BuildResult& r, const std::vector<GravityJoint>& model,
                  JointValues& values, JointValues& speeds, float dt) {
+    const StillAssembly still(doc, r);
     const Vector3 gravity = {0, -9810, 0};  // mm/s^2, Y is up
     const float friction = 1.2f;            // per second: how fast swinging dies down
     const float bounce = 0.3f;              // speed kept when it hits a stop

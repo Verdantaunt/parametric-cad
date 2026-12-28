@@ -1,6 +1,7 @@
 // Components (see Components.h).
 
 #include "Components.h"
+#include "Motion.h"
 #include "raymath.h"
 
 #include <algorithm>
@@ -190,9 +191,10 @@ int refreshComponents(Document& doc, const std::string& docPath, bool force, std
 }
 
 std::vector<int> joinedBodies(const Document& doc, const BuildResult& r, int body) {
+    const StillAssembly still(doc, r);
     // down to the body everything stands on, then up again
     int root = body;
-    for (int depth = 0; depth < 64; depth++) {
+    for (int depth = 0; depth < kLongestChain; depth++) {
         const Feature* j = placingJoint(doc, r, root);
         if (!j || j->sourceId < 1 || doc.sameUnit(j->sourceId, root)) break;
         root = j->sourceId;

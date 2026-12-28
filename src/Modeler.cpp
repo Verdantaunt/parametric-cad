@@ -3168,6 +3168,7 @@ std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers,
 }
 
 std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r, int steps) {
+    const StillAssembly still(doc, r);
     std::vector<MotionHit> out;
     if (!r.solids) return out;
     const auto& bodies = r.solids->bodies;
@@ -3200,6 +3201,7 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
             const bool ring = loops.has(key);
             std::vector<MotionHit> found(steps + 1);
             auto hitAt = [&](int s, const JointValues& values) {
+                const StillAssembly here(doc, r);  // (this runs on several threads)
                 const Matrix by = bodyMotion(doc, r, body, values);
                 const Manifold moved = placed(whole, by);
                 for (const auto& [other, solid] : others) {
@@ -3225,33 +3227,94 @@ std::vector<MotionHit> findMotionHits(const Document& doc, const BuildResult& r,
     return out;
 }
 
+struct StillAssembly::Map {
+    const Document*               doc = nullptr;
+    const BuildResult*            r = nullptr;
+    std::map<int, int>            unit;     // body -> the first body of what it moves with (itself when it isn't in here)
+    std::map<int, const Feature*> placing;  // that body -> the joint that puts it in place last
+    std::map<int, std::vector<int>> onto;   // that body -> those whose joint sits on it, and the bodies that move with it
+    int unitOf(int body) const { auto it = unit.find(body); return it == unit.end() ? body : it->second; }
+};
+static thread_local const StillAssembly::Map* s_still = nullptr;
+
+StillAssembly::StillAssembly(const Document& doc, const BuildResult& r) : m_before(s_still) {
+    if (s_still && s_still->doc == &doc && s_still->r == &r) return;
+    m_map = std::make_unique<Map>();
+    Map& m = *m_map;
+    m.doc = &doc;
+    m.r = &r;
+    auto put = [&](int body) {
+        if (m.unit.count(body)) return;
+        const std::vector<int> all = doc.together(body);
+        for (int b : all) m.unit[b] = body;
+        m.unit[body] = body;
+    };
+    if (!doc.components.empty() || !doc.rigidGroups.empty()) {
+        for (const Component& c : doc.components) for (int b : c.bodies) put(b);
+        for (const RigidGroup& g : doc.rigidGroups) for (int b : g.bodies) put(b);
+    }
+    std::map<int, size_t> at;
+    for (size_t i = 0; i < doc.features.size(); i++) {
+        const Feature& f = doc.features[i];
+        if (f.type != FeatureType::Joint || f.suppressed || f.closes || f.edges.size() < 2) continue;
+        const int a = m.unitOf(std::max(1, f.body));
+        if (a == m.unitOf(f.sourceId)) continue;
+        m.placing[a] = &f;
+        at[a] = i;
+    }
+    for (auto& [a, i] : at)
+        if (i >= r.errors.size() || !r.errors[i].empty()) m.placing.erase(a);
+    for (int b : r.bodyIds) {
+        const int own = m.unitOf(b);
+        if (b != own) m.onto[own].push_back(b);
+        auto j = m.placing.find(own);
+        if (j != m.placing.end()) if (const int on = m.unitOf(j->second->sourceId); on != own) m.onto[on].push_back(b);
+    }
+    s_still = &m;
+}
+
+StillAssembly::~StillAssembly() { s_still = m_before; }
+
 const Feature* placingJoint(const Document& doc, const BuildResult& r, int body, int end, int stage) {
+    if (s_still && s_still->doc == &doc && s_still->r == &r && end >= (int)doc.features.size() && stage >= (int)doc.features.size()) {
+        auto it = s_still->placing.find(s_still->unitOf(body));
+        return it == s_still->placing.end() ? nullptr : it->second;
+    }
     const Feature* j = nullptr;
     int at = -1;
-    for (size_t i = 0; i < doc.features.size() && (int)i < end; i++) {
+    const int last = std::min(end, (int)doc.features.size());
+    std::vector<int> unit;
+    for (int i = 0; i < last; i++) {
         const Feature& f = doc.features[i];
-        if (f.type == FeatureType::Joint && !f.suppressed && !f.closes && f.edges.size() >= 2 && doc.sameUnit(std::max(1, f.body), body, stage) && !doc.sameUnit(f.sourceId, body, stage)) { j = &f; at = (int)i; }
+        if (f.type != FeatureType::Joint || f.suppressed || f.closes || f.edges.size() < 2) continue;
+        if (unit.empty()) unit = doc.together(body, stage);
+        auto in = [&](int b) { return std::find(unit.begin(), unit.end(), b) != unit.end(); };
+        if (in(std::max(1, f.body)) && !in(f.sourceId)) { j = &f; at = i; }
     }
     if (!j || at >= (int)r.errors.size() || !r.errors[at].empty()) return nullptr;
     return j;
 }
 
 std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int body) {
+    const StillAssembly still(doc, r);
     std::vector<int> out;
     std::vector<int> todo = {body};
-    while (!todo.empty() && out.size() < 64) {
-        int parent = todo.back();
+    std::set<int> seen = {body};
+    while (!todo.empty()) {
+        const int parent = todo.back();
         todo.pop_back();
-        for (int b : r.bodyIds) {
-            if (b == body || std::find(out.begin(), out.end(), b) != out.end()) continue;
-            const Feature* j = placingJoint(doc, r, b);
-            if (doc.sameUnit(b, parent) || (j && doc.sameUnit(j->sourceId, parent))) { out.push_back(b); todo.push_back(b); }
-        }
+        auto on = s_still->onto.find(s_still->unitOf(parent));
+        if (on == s_still->onto.end()) continue;
+        for (int b : on->second)
+            if (seen.insert(b).second) { out.push_back(b); todo.push_back(b); }
+        const int first = on->first;  // (it is left out of its own list)
+        if (seen.count(first) == 0 && std::find(r.bodyIds.begin(), r.bodyIds.end(), first) != r.bodyIds.end()) { seen.insert(first); out.push_back(first); todo.push_back(first); }
     }
     return out;
 }
 
 bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps, int way) {
+    const StillAssembly still(doc, r);
     dofLimits(joint, way, lo, hi);
     const int key = dofKey(joint.id, way);
     const bool endless = lo <= -kEndless;
@@ -3268,9 +3331,9 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
         if (std::find(carried.begin(), carried.end(), b) != carried.end()) continue;
         bool driven = false;
         int hops = 0;  // (joints in a ring have no end)
-        for (const Feature* j = placingJoint(doc, r, b); j && !driven && hops++ < 256; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
+        for (const Feature* j = placingJoint(doc, r, b); j && !driven && hops++ < kLongestChain; j = j->sourceId >= 1 && j->sourceId != b ? placingJoint(doc, r, j->sourceId) : nullptr) {
             const Feature* k = j;
-            for (int depth = 0; depth < 8 && k && !driven; depth++) {
+            for (int depth = 0; depth < kLongestChain && k && !driven; depth++) {
                 if (k->id == joint.id) driven = true;
                 k = k->linkJoint >= 0 ? doc.find(k->linkJoint) : nullptr;
             }
@@ -3296,6 +3359,7 @@ bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, 
     JointValues last;
     const manifold::Box around = mover.BoundingBox(), there = rest.BoundingBox();
     auto hits = [&](float v) {
+        const StillAssembly here(doc, r);  // (this runs on several threads)
         JointValues values = last;
         values[key] = v;
         if (ring) {

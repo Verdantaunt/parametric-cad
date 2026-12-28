@@ -450,7 +450,7 @@ Matrix App::dragMatrix(int body) const {
     const PartDrag& d = m_partDrag;
     if (!d.live) return MatrixIdentity();
     if (d.driver < 0) return std::find(d.bodies.begin(), d.bodies.end(), body) == d.bodies.end() ? MatrixIdentity() : MatrixTranslate(d.by.x, d.by.y, d.by.z);
-    return bodyMotion(m_doc, m_build, body, d.values);
+    return bodyPose(body, d.values);
 }
 
 void App::endPartDrag(bool keep) {
