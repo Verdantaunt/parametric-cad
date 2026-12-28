@@ -222,7 +222,6 @@ static Manifold layerOfPieces(const std::vector<vec3>& verts, const std::vector<
         const vec3 was = linalg::cross(b - a, c - a), is = linalg::cross(b + by[t[1]] - a - by[t[0]], c + by[t[2]] - a - by[t[0]]);
         (len(was) > 1e-9 && linalg::dot(was, is) <= 0 ? turned : good).push_back(t);  // (without area: only there to hold the others together)
     }
-    if (getenv("DBGP")) { printf("turned %zu of %zu\n", turned.size(), tris.size()); for (size_t i = 0; i < turned.size() && i < 8; i++) { auto& t = turned[i]; for (int v : t) printf("   (%.3f %.3f %.3f)+(%.3f %.3f %.3f)", verts[v].x,verts[v].y,verts[v].z,by[v].x,by[v].y,by[v].z); printf("\n"); } }
     std::set<std::pair<int, int>> sides;
     for (const auto& t : tris) for (int k = 0; k < 3; k++) sides.insert({t[k], t[(k + 1) % 3]});
     std::vector<Manifold> list;

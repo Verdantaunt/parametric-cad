@@ -4,6 +4,14 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: changing a finished part, once more
+
+- **Press pull** leaves no stray lines when you pull the flange around a loft, push the bottom out through a cup, move a slanted wall with round
+  corners, or pull the side of a part that has holes running out through it.
+- **Delete face** closes a whole window or pocket when you pick two opposite sides of it. It used to refuse that. (Not when that would fill more than a quarter
+  of the part: the inside of a box stays.) It also leaves no thin lines where the closing meets the part.
+- **Fillets and bevels round the foot of a square post** run on and meet in a mitre at the corners, instead of stopping there with ragged ends.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,

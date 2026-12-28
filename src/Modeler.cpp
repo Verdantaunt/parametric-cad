@@ -3837,7 +3837,6 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (best.IsEmpty() || best.Volume() < 1e-6 * part.Volume()) return Manifold();  // (nothing but a film left)
         int least = faces::films(best);
         if (least) least -= std::min(least, faces::films(part));
-        if (getenv("DBGP")) printf("first films %d in add %d in cut %d\n", least, faces::films(c.add), faces::films(c.cut));
         // (further than a rounded number needs: the walls of a loft or a sweep are not quite where their planes say. The part
         // must stay the same size then: what is further past those faces is inside it, or in the air.)
         const double size = best.Volume();
@@ -3846,7 +3845,6 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (!least) break;
             if (!make(fit, next)) continue;
             const Manifold after = next.on(part);
-            if (getenv("DBGP")) printf("hair %g %d%d films %d in add %d in cut %d size %g was %g\n", fit.hair, fit.apart, fit.sink, faces::films(after), faces::films(next.add), faces::films(next.cut), after.Volume(), size);
             if ((fit.hair > 0.01 || fit.sink) && std::fabs(after.Volume() - size) > 1e-3 * std::fabs(size - part.Volume()) + 1e-4) continue;
             if (const int left = faces::films(after); left < least) { least = left; best = after; c = next; }
         }
