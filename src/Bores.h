@@ -14,6 +14,8 @@
 struct ThreadInfo {
     float d = 0, pitch = 0;   // 0 = not a thread
     bool  inside = true;
+    float knurl = 0;          // a grip pattern with its ridges this far apart, mm
+    bool  straight = false;   // ... along the part, not crossing
     std::string note;         // more to say about it: "INSERT M3"
 };
 

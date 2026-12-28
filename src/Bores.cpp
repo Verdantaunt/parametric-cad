@@ -106,7 +106,20 @@ std::vector<Bore> findBores(const std::vector<Triangle3>& tris, const std::vecto
             if (axis >= 0) { d = {0, 0, 0}; (&d.x)[axis] = 1; } else d = along;
             // the far side of each facet, seen along d
             auto flat = [&](Vector3 q) { const Vector3 v = Vector3Subtract(q, a); return Vector3Subtract(v, Vector3Scale(d, Vector3DotProduct(v, d))); };
-            auto farOf = [&](int t) { Vector3 best{0, 0, 0}; for (int c : corners[t]) { const Vector3 v = flat(at[c]); if (Vector3Length(v) > Vector3Length(best)) best = v; } return best; };
+            // (a facet can be in several pieces side by side, where the other end of the hole meets a round face)
+            auto farOf = [&](int t) {
+                Vector3 best{0, 0, 0};
+                std::vector<int> facet = {t};
+                for (size_t i = 0; i < facet.size(); i++) {
+                    for (int c : corners[facet[i]]) { const Vector3 v = flat(at[c]); if (Vector3Length(v) > Vector3Length(best)) best = v; }
+                    for (int e = 0; e < 3 && facet.size() < 40; e++) {
+                        const int o = across(facet[i], e);
+                        if (o < 0 || Vector3DotProduct(normal[o], normal[t]) < 0.99999f || std::find(facet.begin(), facet.end(), o) != facet.end()) continue;
+                        facet.push_back(o);
+                    }
+                }
+                return best;
+            };
             const Vector3 p0 = farOf(t0), p1 = farOf(t1);
             const float l0 = Vector3LengthSqr(p0), l1 = Vector3LengthSqr(p1), mix = Vector3DotProduct(p0, p1), den = 2 * (l0 * l1 - mix * mix);
             if (den < 1e-14f) continue;
@@ -124,7 +137,11 @@ std::vector<Bore> findBores(const std::vector<Triangle3>& tris, const std::vecto
                 if (wallOf[t] >= 0 || threadOf(t) != kind) return false;
                 if (!sliver[t] && std::fabs(Vector3DotProduct(normal[t], d)) > 0.05f) return false;
                 for (int c : corners[t]) if (std::fabs(w.away(at[c]) - w.r) > tol) return false;
-                return true;
+                if (sliver[t]) return true;
+                // It faces the middle line. (A strip of a hole straight across a shaft has all its corners on the shaft too.)
+                const Vector3 mid = Vector3Scale(Vector3Add(Vector3Add(tris[t].a, tris[t].b), tris[t].c), 1 / 3.0f);
+                const Vector3 v = Vector3Subtract(mid, w.p), out = Vector3Subtract(v, Vector3Scale(d, Vector3DotProduct(v, d)));
+                return std::fabs(Vector3DotProduct(normal[t], out)) > 0.9f * Vector3Length(out);
             };
             if (!fits(t0) || !fits(t1)) continue;
             found.assign({t0});
@@ -144,20 +161,23 @@ std::vector<Bore> findBores(const std::vector<Triangle3>& tris, const std::vecto
             w.z0 = 1e30f;
             w.z1 = -1e30f;
             double sum = 0;
+            std::vector<float> far;
             for (int t : found)
                 for (int c : corners[t]) {
                     const Vector3 q = Vector3Subtract(at[c], w.p);
                     angles.push_back(std::atan2(Vector3DotProduct(q, v), Vector3DotProduct(q, u)));
                     w.z0 = std::min(w.z0, w.height(at[c]));
                     w.z1 = std::max(w.z1, w.height(at[c]));
-                    sum += w.away(at[c]);
+                    far.push_back(w.away(at[c]));
                 }
+            std::sort(far.begin(), far.end());  // (where something else meets it there are corners on the flats too, further in)
+            for (size_t i = far.size() / 2; i < far.size(); i++) sum += far[i];
             std::sort(angles.begin(), angles.end());
             float gap = angles.front() + 2 * PI - angles.back();
             for (size_t i = 1; i < angles.size(); i++) gap = std::max(gap, angles[i] - angles[i - 1]);
             if (gap > 1.75f) continue;  // (what was tried isn't tried again from its other triangles)
             w.whole = gap < 0.62f;
-            w.r = std::round((float)(sum / angles.size()) * 1e4f) / 1e4f;
+            w.r = std::round((float)(sum / (far.size() - far.size() / 2)) * 1e4f) / 1e4f;
             const Vector3 mid = Vector3Scale(Vector3Add(Vector3Add(tris[t0].a, tris[t0].b), tris[t0].c), 1 / 3.0f);
             w.inside = Vector3DotProduct(normal[t0], Vector3Subtract(w.p, mid)) > 0;
             std::map<int, int> owners;

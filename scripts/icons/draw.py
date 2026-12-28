@@ -806,6 +806,11 @@ def HoleTable(i):
     i.add(rect(13,10,1,17.5),'gS')
     for y in(12.6,18.6,24.4): i.add(ring(8,y,2.1,.9),'dk'); i.add(rect(16.4,y-.8,9.4,1.5),'dk')
 @ico
+def BendTable(i):                      # a table, and a sheet that is bent
+    i.add(rect(3,4.5,26,18),'gT'); i.add(rect(3,4.5,26,5.5),'bF'); i.add(rect(3,15.6,26,1),'gS'); i.add(rect(10,10,1,12.5),'gS')
+    for y in(12.2,18.2): i.add(rect(5,y,3,1.5),'dk'); i.add(rect(13,y,12,1.5),'dk')
+    i.add(poly((13,27),(25.5,27),(25.5,14.5),(29,14.5),(29,30.5),(13,30.5)),'or',1)
+@ico
 def Revisions(i):
     i.add(rect(3,4.5,26,18),'gT'); i.add(rect(3,4.5,26,5.5),'bF'); i.add(rect(3,15.6,26,1),'gS'); i.add(rect(10,10,1,12.5),'gS')
     for y in(12.2,18.2): i.add(rect(5,y,3,1.5),'dk'); i.add(rect(13,y,12,1.5),'dk')

@@ -11,6 +11,7 @@
 #include "Modeler.h"
 #include "raylib.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -75,6 +76,8 @@ struct CutFace {
 struct BendMark {            // on a flat pattern: where it is bent, and "UP 90 R1.5"
     Vector2 a{0, 0}, b{0, 0};
     std::string note;
+    float   angle = 90, radius = 0;
+    bool    down = false;
 };
 struct ViewGeom {
     std::vector<std::vector<Vector2>> visible, hidden;
@@ -127,7 +130,7 @@ bool sameShape(const BodyShape& a, const BodyShape& b);
 struct FlatSheet {
     std::shared_ptr<const Mesh> mesh;  // in the world, where the plate lies
     Axes axes;                         // looking down on it
-    struct Bend { Vector3 a, b; std::string note; };
+    struct Bend { Vector3 a, b; std::string note; float angle = 90, radius = 0; bool down = false; };
     std::vector<Bend> bends;
 };
 struct Model {
@@ -236,15 +239,23 @@ struct Layout {
 };
 Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, int items = 0);
 
-// Overall sizes and hole diameters for the three flat views, with the changes in sheet.autoEdits.
-std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vector<ViewGeom>& g);
+// Overall sizes, the steps of a turned part and hole diameters for the flat views, with the changes in sheet.autoEdits.
+// Without a layout the sizes are right, but not how far out they stand.
+std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, const Layout* l = nullptr);
 
 // The hole that a circle in a view is part of (index in g.mesh->bores), -1 = none. A counterbore belongs to its hole.
 int boreAt(const ViewGeom& g, Vector2 c, float r);
+inline bool endsWith(const std::string& s, const std::string& end) { return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0; }
+// The hole a note (kind 3 or 8) is about, -1 = none
+int boreOf(const DrawingDim& d, const ViewGeom& g);
 // Fill in what a diameter says about its hole. false = there is no hole there (any more).
 bool describeHole(DrawingDim& d, const ViewGeom& g, const Units& u);
 // How often the same hole is in this view
 int sameHoles(const ViewGeom& g, int bore);
+// Seen from the side: the hole whose middle line is at p (within `near`, view mm), -1 = none. `mouth` = where it opens.
+int boreBeside(const ViewGeom& g, Vector2 p, float near, Vector2& mouth);
+// Is the size between two points straight across a round hole or shaft, so that it is a diameter?
+bool acrossRound(const ViewGeom& g, Vector2 a, Vector2 b);
 // Texts can have the signs for depth, counterbore and countersink in them. No font has those, so they are drawn as lines.
 #define SIGN_DEPTH "\xE2\x86\xA7"
 #define SIGN_BORE  "\xE2\x8C\xB4"
@@ -312,8 +323,15 @@ struct Table {
     Rectangle box{};
     float     rowH = 6;
     int       rows = 0;  // under the header, which is at the top
-    Rectangle row(int i) const { return {box.x, box.y + (i + 1) * rowH, box.width, rowH}; }  // -1 = the header
+    int       tall = 0;  // rows before it goes on beside itself, with a header of its own. 0 = it never does
+    int       blocks() const { return tall > 0 ? std::max(1, (rows + tall - 1) / tall) : 1; }
+    Rectangle row(int i) const {  // -1 = the header, -2 = the one of the second block...
+        const int n = blocks(), at = i < 0 ? -1 - i : tall > 0 ? i / tall : 0, line = i < 0 ? 0 : (tall > 0 ? i % tall : i) + 1;
+        return {box.x + at * box.width / n, box.y + line * rowH, box.width / n, rowH};
+    }
 };
+// The bends of a flat pattern: number, way, angle, radius. The number stands on the bend.
+std::vector<std::vector<std::string>> bendCells(const DrawingSheet& sheet, const std::vector<ViewGeom>& g);
 
 // One finished sheet, ready to paint.
 struct Scene {
@@ -327,7 +345,9 @@ struct Scene {
     std::string             title;     // used when the title block has none
     std::vector<char>       loose;     // by dimension: what it measured is not there any more
     std::vector<HoleRow>    holes;
-    Table                   holeTable, revTable;
+    Table                   holeTable, revTable, bendTable;
+    std::vector<std::vector<std::string>> bendCells;
+    std::vector<std::vector<std::string>> allHoles;  // of the hole table, also what there is no room for (CSV)
     std::vector<std::vector<std::string>> holeCells;  // the hole table as it is written, the header first
     std::vector<float>      holeCols;                 // how wide its columns are
     std::map<int, Color>    colours;   // by body, for shaded views
@@ -362,7 +382,7 @@ void dashes(const std::vector<Vector2>& pts, int style, const std::function<void
 // Something on the sheet that can be picked. index: Dim in sheet.dims, AutoDim in the scene's dims (key says which),
 // View and Cut the slot, Break in breaks, Shape in shapes, Picture in pictures, Balloon and Row the first body of the item, Note in sheet.notes, Mark in marks, Symbol in symbols.
 struct Pick {
-    enum Kind { None, Dim, AutoDim, View, Cut, Balloon, Note, Table, Row, Mark, Symbol, Holes, Revs, Title, Break, Shape, Picture } kind = None;
+    enum Kind { None, Dim, AutoDim, View, Cut, Balloon, Note, Table, Row, Mark, Symbol, Holes, Revs, Title, Break, Shape, Picture, Bends } kind = None;
     int index = -1;
     std::string key;
     bool operator==(const Pick& o) const { return kind == o.kind && (kind == AutoDim ? key == o.key : index == o.index); }

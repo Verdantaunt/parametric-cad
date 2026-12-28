@@ -529,7 +529,8 @@ struct Param {
 // Saved in the design. Views are worked out from the part each time; only choices and dimensions are kept.
 struct DrawingDim {
     int   view = 0;          // 0 front, 1 top, 2 side
-    // 0 horizontal, 1 vertical, 2 aligned, 3 diameter, 4 radius, 5 angle, 6 / 7 ordinate: how far right of / above an origin
+    // 0 horizontal, 1 vertical, 2 aligned, 3 diameter, 4 radius, 5 angle, 6 / 7 ordinate: how far right of / above an origin,
+    // 8 a note on a hole seen from the side: a = the middle of its mouth, b as for a diameter
     int   kind = 0;
     // Measured points in the view (mm, view axes). Diameter and radius: a = centre, b.x = radius, b.y = leader length (sheet mm).
     // Angle: a = the corner, b and c = a point on each leg. Ordinate: a = the point, b = the origin.
@@ -603,6 +604,7 @@ struct DrawingSymbol {
     std::string text2{}, datums2{};  // (weld: text2 = the size on the other side)
     bool        around = false;  // counts all the way round
     int         side = 0;        // weld: 0 the side the arrow is on, 1 the other side, 2 both
+    std::string run{}, run2{};   // weld: how long, on this and on the other side: "50", or "3x50 (100)" for three pieces with 100 between
     bool        site = false;    // weld: made where it is put up, not in the workshop
 };
 // A long view made shorter: a stretch of it is left out, and the rest moves together.
@@ -679,6 +681,10 @@ struct DrawingSheet {
     bool  holeNotes = true;     // automatic hole diameters say all about the hole. (Off in sheets from before this was there, as are the next two)
     bool  axes = true;          // centre lines along holes and round parts seen from the side
     int   threads = 0;          // 0 the way drawings show them, with thin lines; 1 every turn
+    bool  turned = true;        // sizes on the steps of a turned part. (Off in sheets from before this was there, as is `fill`)
+    bool  fill = true;          // the views use all the room there is, also beside the title block, and keep off the tables
+    int   bendView = -1;        // the flat pattern whose bends stand in a table, -1 = no table
+    Vector2 bendMove{0, 0};     // sheet mm it was dragged
     int   generalTol = 0;       // 0 none, 1..4 = ISO 2768 f, m, c, v (title block)
     std::map<int, std::string> partMaterials;  // body -> material typed in the parts list
     bool  made = false;       // asked for from the project page: listed there even with nothing changed on it
@@ -687,7 +693,7 @@ struct DrawingSheet {
                                !date.empty() || paper || projection || scaleIndex >= 0 || !hidden || !iso || !autoDims || !centreLines ||
                                move[0].x || move[0].y || move[1].x || move[1].y || move[2].x || move[2].y || move[3].x || move[3].y ||
                                !autoEdits.empty() || !views.empty() || !balloons.empty() || !notes.empty() || partsList || autoBalloons ||
-                               exploded || holeGroup || titleStyle || !company.empty() || !checkedBy.empty() || !approvedBy.empty() || !surface.empty() || !weight.empty() || !fields.empty() || !logo.data.empty() || !holeNotes || !axes || threads || generalTol || !partMaterials.empty(); }
+                               exploded || holeGroup || !turned || !fill || bendView >= 0 || titleStyle || !company.empty() || !checkedBy.empty() || !approvedBy.empty() || !surface.empty() || !weight.empty() || !fields.empty() || !logo.data.empty() || !holeNotes || !axes || threads || generalTol || !partMaterials.empty(); }
 };
 
 // RENDER workspace: materials and the scene around the part. Saved in the design.

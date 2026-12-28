@@ -54,7 +54,9 @@ void App::drawDwgSheetSettings(const dwg::Scene& sc) {
     onOff("Hidden lines", sh.hidden);
     onOff("Centre marks", sh.centreLines);
     onOff("Auto dimensions", sh.autoDims);
+    onOff("Sizes of turned parts", sh.turned);
     onOff("All about the holes", sh.holeNotes);
+    onOff("Views fill the sheet", sh.fill);
     onOff("Middle lines", sh.axes);
     if (int v = choice("Threads", {"Thin lines", "Every turn"}, sh.threads); v >= 0) sh.threads = v;
     onOff("Zones on the edge", sh.zones);

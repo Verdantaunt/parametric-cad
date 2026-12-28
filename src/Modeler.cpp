@@ -1902,6 +1902,9 @@ static std::string noShape(const Feature& sketch, int id, const std::string& wha
     return what + " is gone from " + sketch.name + ". Edit this and click another";
 }
 
+// How many ridges go round a grip pattern this deep
+static int gripTeeth(double r, double deep) { return std::max(6, (int)std::lround(2 * PI * r / std::max(1.2, 4 * std::min(deep, r * 0.3)))); }
+
 static Manifold makeSolid(const Feature& f, const Feature& sketch, std::string& error, Skins* skins) {
     if (f.moreShapes.empty()) {
         Polygon2 outer;
@@ -2098,7 +2101,7 @@ static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 oute
             }
             m = m - cavity;
         }
-        if (f.knurl > 1e-3f) {
+        if (f.knurl > 1e-3f && !f.threadPlain) {
             // Grip pattern: keep only what lies inside a cylinder whose side has the pattern cut into it.
             Vector2 c = {0, 0};
             for (Vector2 q : outer) c = Vector2Add(c, q);
@@ -2108,7 +2111,7 @@ static Manifold solidFrom(const Feature& f, const Feature& sketch, Polygon2 oute
             if (outer.size() < 8 || rMax - rMin > 0.03f * rMax) { error = "The grip pattern needs a round shape"; return Manifold(); }
             double R = rMax, depth = std::min<double>(f.knurl, R * 0.3);
             double total = f.symmetric ? 2 * h : h;
-            int teeth = std::max(6, (int)std::lround(2 * PI * R / std::max(1.2, 4 * depth)));
+            int teeth = gripTeeth(R, f.knurl);
             double pitch = 2 * PI * R / teeth;
             // a square grid, one step = pitch / 4 both ways, lined up with z = 0, so every crease of the
             // pattern runs along grid lines or quad diagonals
@@ -5957,6 +5960,8 @@ static BuildResult buildSafely(const Document& doc, BuildMemory* memory, bool fa
     return r;
 }
 
+static bool gripped(const Feature& f) { return f.type == FeatureType::Extrude && f.knurl > 1e-3f; }
+
 static std::map<int, ThreadInfo> threadsOf(const Document& doc) {
     std::map<int, ThreadInfo> out;
     for (const Feature& f : doc.features) {
@@ -5975,6 +5980,11 @@ static std::map<int, ThreadInfo> threadsOf(const Document& doc) {
             if (t.d <= 0) continue;
         } else if (f.type == FeatureType::Hole && f.holeKind == 3 && f.holeScrew >= 0 && f.holeScrew < kScrewCount) {
             t.note = std::string("INSERT ") + kScrewNames[f.holeScrew];
+        } else if (gripped(f)) {
+            t.inside = false;
+            t.note = "KNURLED";
+            for (const Shape& s : doc.find(f.sketchId) ? doc.find(f.sketchId)->shapes : std::vector<Shape>{}) if (s.id == f.shapeId) t.knurl = 2 * PI * s.diameter / 2 / gripTeeth(s.diameter / 2, f.knurl);
+            t.straight = f.knurlStraight;
         } else continue;
         out[f.id] = t;
     }
@@ -6006,18 +6016,23 @@ BuildResult buildModel(const Document& doc, BuildMemory* memory) {
 }
 
 bool hasThreads(const Document& doc) {
-    return std::any_of(doc.features.begin(), doc.features.end(), [](const Feature& f) { return !f.suppressed && (holeThreaded(f) || f.type == FeatureType::Thread); });
+    return std::any_of(doc.features.begin(), doc.features.end(), [](const Feature& f) { return !f.suppressed && (holeThreaded(f) || f.type == FeatureType::Thread || gripped(f)); });
 }
 
 BuildResult buildPlainThreads(const Document& doc, const BuildResult& real, BuildMemory* memory) {
     if (!hasThreads(doc)) return real;
     Document plain = doc;
-    for (Feature& f : plain.features) f.threadPlain = holeThreaded(f) || f.type == FeatureType::Thread;
+    for (Feature& f : plain.features) f.threadPlain = holeThreaded(f) || f.type == FeatureType::Thread || gripped(f);
     const int preview = g_previewShell;
     g_previewShell = -1;
     BuildResult r = buildModel(plain, memory);
     g_previewShell = preview;
-    if (r.bodyIds != real.bodyIds || r.errors != real.errors) return real;  // something is made from the turns themselves
+    if (r.bodyIds != real.bodyIds || r.errors.size() != real.errors.size()) return real;  // something is made from the turns themselves
+    // A pick on an edge of the turns is gone here, and what hung on it stays where it was: fine, as long as the part is as big
+    const float slack = std::max(0.05f, Vector3Distance(real.boundsMin, real.boundsMax) * 5e-3f);
+    for (size_t i = 0; i < r.errors.size(); i++)
+        if (r.errors[i] != real.errors[i] && !r.warning(i, doc.features[i].id)) return real;
+    if (Vector3Distance(r.boundsMin, real.boundsMin) > slack || Vector3Distance(r.boundsMax, real.boundsMax) > slack) return real;
     return r;
 }
 

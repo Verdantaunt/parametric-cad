@@ -1,4 +1,5 @@
 #include "Drawing.h"
+#include "DrawTurned.h"
 #include "Fits.h"
 #include "Render.h"
 #include "SheetMetal.h"
@@ -946,6 +947,26 @@ ViewGeom projectMesh(std::shared_ptr<const Mesh> mesh, const Axes& axes, const s
             if (d0 + b.r < far + 1e-3f) continue;
             const bool open = !cut.empty() && std::fabs(d0 - far) < b.r * 0.98f;  // the cut goes through it
             g.axisLines.push_back({flat(b.at), flat(end), open || !b.inside || !occ.covered(flat(Vector3Lerp(b.at, end, 0.5f)), d0 - b.r, eps)});
+            if (!b.inside && b.thread.knurl > 0 && cut.empty()) {  // a grip pattern: thin lines on a piece of it
+                const Vector3 side = Vector3Normalize(Vector3CrossProduct(b.dir, dir));
+                const float gap = std::max(b.thread.knurl, b.r / 7), high = std::min(b.depth, std::max(b.r, b.depth * 0.4f));
+                auto line = [&](float s0, float h0, float s1, float h1) {  // cut off at the edges of the piece
+                    float from = 0, to = 1;
+                    auto keep = [&](float a, float b, float lo, float hi) {
+                        if (std::fabs(b - a) < 1e-6f) { if (a < lo || a > hi) to = -1; return; }
+                        const float p = (lo - a) / (b - a), q = (hi - a) / (b - a);
+                        from = std::max(from, std::min(p, q));
+                        to = std::min(to, std::max(p, q));
+                    };
+                    keep(s0, s1, -b.r, b.r);
+                    keep(h0, h1, 0, high);
+                    if (to - from < 1e-3f) return;
+                    auto at = [&](float t) { return Vector3Add(b.at, Vector3Add(Vector3Scale(side, s0 + (s1 - s0) * t), Vector3Scale(b.dir, h0 + (h1 - h0) * t))); };
+                    thin({at(from), at(to)}, b.r + 2 * eps, false);
+                };
+                if (b.thread.straight) for (float s = 0; s < b.r * 0.98f; s += gap) for (float way : {-1.0f, 1.0f}) { if (s > 0 || way > 0) line(s * way, 0, s * way, high); }
+                else for (float s = -b.r - high; s < b.r + high; s += gap * 1.414f) { line(s, 0, s + high, high); line(s, high, s + high, 0); }
+            }
             if (!b.threaded()) continue;
             const float inner = b.inside ? b.r : b.r - (float)threadDepth(b.thread.pitch), outer = b.inside ? b.thread.d / 2 : b.r, r = b.inside ? outer : inner;
             const Vector3 side = Vector3Normalize(Vector3CrossProduct(b.dir, dir));
@@ -1287,9 +1308,10 @@ void readFlats(Model& m, const Document& doc, const BuildResult& b, const Drawin
         auto corner = [&](size_t k) { const auto p = mesh.GetVertPos(mesh.triVerts[k]); return Vector3{p.x, p.y, p.z}; };
         for (size_t t = 0; t < mesh.NumTri(); t++) flat->tris.push_back({corner(t * 3), corner(t * 3 + 1), corner(t * 3 + 2)});
         flat->body.assign(flat->tris.size(), body);
+        flat->bores = findBores(flat->tris, flat->body, std::vector<int>(flat->tris.size(), v.sheet), {});
         f.mesh = flat;
         f.axes = {L.plane.u, L.plane.v, Vector3CrossProduct(L.plane.v, L.plane.u)};
-        for (const sheet::BendLine& line : L.bendLines) f.bends.push_back({L.plane.to3D(line.a), L.plane.to3D(line.b), sheet::bendNote(line)});
+        for (const sheet::BendLine& line : L.bendLines) f.bends.push_back({L.plane.to3D(line.a), L.plane.to3D(line.b), sheet::bendNote(line), line.angle, line.radius, line.down});
     }
 }
 
@@ -1309,7 +1331,7 @@ static ViewGeom buildExtra(const Model& m, const BuildResult& b, const std::set<
     if (flat != m.flats.end()) {
         ViewGeom g = projectMesh(flat->second.mesh, a);
         for (const FlatSheet::Bend& b : flat->second.bends) {
-            BendMark k{{Vector3DotProduct(b.a, a.u), Vector3DotProduct(b.a, a.v)}, {Vector3DotProduct(b.b, a.u), Vector3DotProduct(b.b, a.v)}, b.note};
+            BendMark k{{Vector3DotProduct(b.a, a.u), Vector3DotProduct(b.a, a.v)}, {Vector3DotProduct(b.b, a.u), Vector3DotProduct(b.b, a.v)}, b.note, b.angle, b.radius, b.down};
             g.straight.push_back({k.a, k.b});  // dimensions can go to a bend
             g.points.insert(g.points.end(), {k.a, k.b});
             g.bends.push_back(std::move(k));
@@ -1359,6 +1381,7 @@ static void eachOn(DrawingSheet& sheet, int slot, const Point& point, const Roun
     for (DrawingDim& d : sheet.dims) {
         if (!on(d.view)) continue;
         if (d.kind == 3 || d.kind == 4) { round(d.a, d.b.x); continue; }
+        if (d.kind == 8) { point(d.a); continue; }  // (its radius: see followSlot)
         point(d.a);
         point(d.b);
         if (d.kind == 5) point(d.c);
@@ -1411,21 +1434,64 @@ static bool samePlaces(const DrawingFollow& a, const DrawingFollow& b) {
 }
 
 // Where a line across the view went. The part keeps its shape when only sizes change, so the corners keep their order:
-// the third one from the left is still the third. When there are more or fewer of them, only what stayed, and the outside, is sure.
+// the third one from the left is still the third. When there are more or fewer of them, those that kept their place or their
+// distance to one of the sides are known again, and between two of these the order counts as before. The rest stays where it was.
+static std::vector<int> sameCorners(const std::vector<float>& was, const std::vector<float>& now) {
+    const int n = (int)was.size(), m = (int)now.size();
+    const float tol = 5e-3f;
+    auto alike = [&](int i, int j) {
+        if ((i == 0) != (j == 0) || (i == n - 1) != (j == m - 1)) return 0.0f;  // the sides are the sides
+        if (i == 0 || i == n - 1) return 2.0f;
+        if (std::fabs(was[i] - now[j]) <= tol) return 1.0f;
+        if (std::fabs((was[i] - was.front()) - (now[j] - now.front())) <= tol || std::fabs((was.back() - was[i]) - (now.back() - now[j])) <= tol) return 0.9f;
+        const float middle = (was[i] - was.front()) - (was.back() - was[i]) - (now[j] - now.front()) + (now.back() - now[j]);
+        return std::fabs(middle) <= 2 * tol ? 0.8f : 0.0f;
+    };
+    if ((size_t)n * m >= 1000000) {  // too many to compare: by order, or not at all
+        std::vector<int> to(n, -1);
+        if (n == m) std::iota(to.begin(), to.end(), 0);
+        return to;
+    }
+    // The most that can be known again with nothing crossing over
+    std::vector<std::vector<float>> best(n + 1, std::vector<float>(m + 1, 0));
+    for (int i = n - 1; i >= 0; i--)
+        for (int j = m - 1; j >= 0; j--) {
+            best[i][j] = std::max(best[i + 1][j], best[i][j + 1]);
+            if (const float a = alike(i, j); a > 0) best[i][j] = std::max(best[i][j], a + best[i + 1][j + 1]);
+        }
+    std::vector<int> to(n, -1);
+    if (n == m) {  // as many as before: by order, unless that forgets several that clearly stayed (one went while another came)
+        float order = 0;
+        for (int i = 0; i < n; i++) order += alike(i, i);
+        if (best[0][0] < order + 1.5f) { std::iota(to.begin(), to.end(), 0); return to; }
+    }
+    for (int i = 0, j = 0; i < n && j < m;) {
+        const float a = alike(i, j);
+        if (a > 0 && best[i][j] <= a + best[i + 1][j + 1] + 1e-4f) to[i++] = j++;
+        else if (best[i][j] == best[i + 1][j]) i++;
+        else j++;
+    }
+    for (int i = 0; i < n; i++) {
+        if (to[i] < 0) continue;
+        int next = i + 1;
+        while (next < n && to[next] < 0) next++;
+        if (next < n && to[next] - to[i] == next - i) for (int k = i + 1; k < next; k++) to[k] = to[i] + k - i;
+    }
+    return to;
+}
 static float follows(float t, const std::vector<float>& was, const std::vector<float>& now) {
     if (was.empty() || now.empty()) return t;
     const float tol = 5e-3f;
-    if (was.size() == now.size()) {
-        size_t i = std::lower_bound(was.begin(), was.end(), t - tol) - was.begin();
-        if (i < was.size() && std::fabs(was[i] - t) <= tol) return now[i];
-        if (i == 0) return t + now.front() - was.front();
-        if (i == was.size()) return t + now.back() - was.back();
-        float k = (t - was[i - 1]) / (was[i] - was[i - 1]);  // between two: the same share of the way
-        return now[i - 1] + k * (now[i] - now[i - 1]);
+    const std::vector<int> to = was.size() > 1 && now.size() > 1 ? sameCorners(was, now) : std::vector<int>(was.size(), was.size() == now.size() ? 0 : -1);
+    const size_t i = std::lower_bound(was.begin(), was.end(), t - tol) - was.begin();
+    if (i < was.size() && std::fabs(was[i] - t) <= tol) return to[i] >= 0 ? now[to[i]] : t;
+    if (was.size() != now.size()) return t;
+    if (i == 0) return t + now.front() - was.front();
+    if (i == was.size()) return t + now.back() - was.back();
+    if (to[i - 1] >= 0 && to[i] >= 0) {  // between two: the same share of the way
+        const float k = (t - was[i - 1]) / (was[i] - was[i - 1]);
+        return now[to[i - 1]] + k * (now[to[i]] - now[to[i - 1]]);
     }
-    for (float n : now) if (std::fabs(n - t) <= tol) return t;
-    if (std::fabs(t - was.front()) <= tol) return now.front();
-    if (std::fabs(t - was.back()) <= tol) return now.back();
     return t;
 }
 
@@ -1457,6 +1523,14 @@ static void followSlot(DrawingSheet& sheet, const Model& m, int slot) {
         else r = *std::min_element(after.begin(), after.end(), [&](float p, float q) { return std::fabs(p - r) < std::fabs(q - r); });
     };
     eachOn(sheet, slot, point, round);
+    for (DrawingDim& d : sheet.dims) {  // the hole that opens there now
+        if (d.kind != 8 || wholeView(sheet, d.view) != slot) continue;
+        Vector2 mouth;
+        const int i = boreBeside(m.views[slot], d.a, Vector2Distance(m.views[slot].lo, m.views[slot].hi) * 0.02f, mouth);
+        if (i < 0) continue;
+        d.a = mouth;
+        d.b.x = m.views[slot].mesh->bores[i].r;
+    }
     sheet.follow[slot] = std::move(now);
 }
 
@@ -1483,7 +1557,7 @@ void turnView(DrawingSheet& sheet, int slot) {
         if (wholeView(sheet, d.view) != slot) continue;
         if (d.kind == 0 || d.kind == 6) { d.kind++; d.offset = -d.offset; }  // what was level stands up
         else if (d.kind == 1 || d.kind == 7) d.kind--;
-        else if (d.kind == 3 || d.kind == 4) { 
+        else if (d.kind == 3 || d.kind == 4 || d.kind == 8) {
             d.offset -= 90;
             if (d.c.x != d.c.y) d.c = Vector2AddValue(d.c, 90);
         }
@@ -1638,6 +1712,8 @@ void removeView(DrawingSheet& sheet, int slot) {
     tidy(sheet.shapes);
     if (sheet.holeView == slot) sheet.holeView = -1;
     else if (sheet.holeView > slot) sheet.holeView--;
+    if (sheet.bendView == slot) sheet.bendView = -1;
+    else if (sheet.bendView > slot) sheet.bendView--;
     std::map<int, DrawingFollow> follow;
     for (auto& [k, f] : sheet.follow) if (k != slot) follow[k > slot ? k - 1 : k] = std::move(f);
     sheet.follow.swap(follow);
@@ -1904,6 +1980,192 @@ static std::vector<Cutout> cutouts(const DrawingSheet& sheet, const std::vector<
     return apart;
 }
 
+// The hole table as it is written, and where it stands
+struct HoleTable {
+    std::vector<HoleRow> holes;
+    std::vector<std::vector<std::string>> cells, all;  // the header first. all = also what there is no room for
+    std::vector<float> cols;
+    Table table;
+};
+static HoleTable makeHoleTable(const DrawingSheet& sheet, const ViewGeom& g, const Units& u, Rectangle frame);
+static Table makeBendTable(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, Rectangle frame);
+
+// Which sides of a flat view a cutting line comes out at, with its arrow and letter: sizes stand further out there
+static void cutSides(const DrawingSheet& sheet, int view, bool& level, bool& upright) {
+    level = upright = false;
+    if (!sheet.fill) return;
+    for (const DrawingView& v : sheet.views) {
+        if (v.kind != 0 || v.parent != view) continue;
+        const Vector2 way = Vector2Subtract(v.b, v.a);
+        (std::fabs(way.x) > std::fabs(way.y) ? level : upright) = true;
+    }
+}
+
+// How much room the sizes round a view need, sheet mm: left, top, right, bottom
+struct Room { float left = 0, top = 0, right = 0, bottom = 0; };
+
+static Rectangle withRoom(Rectangle r, const Room& m) { return {r.x - m.left, r.y - m.top, r.width + m.left + m.right, r.height + m.top + m.bottom}; }
+
+// The views as big as they can be with nothing on top of anything: round the title block and the tables, and the isometric view
+// wherever there is room for it. false = they don't fit at any scale (then they are laid out the old way).
+static bool fillSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, Layout& l, const Vector2 size[4], Vector2 middle[4]) {
+    const bool first = sheet.projection == 0;
+    std::vector<Rectangle> taken = {l.titleBlock};
+    if (l.partsCount) taken.push_back(l.parts);
+    if (!sheet.revisions.empty()) taken.push_back({l.frame.x + l.frame.width - kRevW, l.frame.y, kRevW, 6.0f * (sheet.revisions.size() + 1)});
+    if (sheet.holeView >= 0 && sheet.holeView < (int)g.size() && sheet.holeMove.x == 0 && sheet.holeMove.y == 0) taken.push_back(makeHoleTable(sheet, g[sheet.holeView], l.units, l.frame).table.box);
+    if (sheet.bendMove.x == 0 && sheet.bendMove.y == 0) if (const Table t = makeBendTable(sheet, g, l.frame); t.rows) taken.push_back(t.box);
+    const Rectangle in = {l.frame.x + 3, l.frame.y + 3, l.frame.width - 6, l.frame.height - 6};
+    auto isFree = [&](Rectangle r, const std::vector<Rectangle>& others) {
+        if (r.x < in.x - 0.01f || r.y < in.y - 0.01f || r.x + r.width > in.x + in.width + 0.01f || r.y + r.height > in.y + in.height + 0.01f) return false;
+        return std::none_of(others.begin(), others.end(), [&](Rectangle o) { return CheckCollisionRecs(r, o); });
+    };
+    const Turned turned = findTurned(sheet, g);
+    const bool holes = std::any_of(g.begin(), g.begin() + 3, [](const ViewGeom& v) { return std::any_of(v.circles.begin(), v.circles.end(), [](const Circle& c) { return !c.hidden; }); });
+    const Vector2 wish = {l.frame.x + l.frame.width / 2, (l.frame.y + l.titleBlock.y) / 2};  // the middle of what is over the title block
+
+    struct Answer { float scale = 0, iso = 0; Vector2 at[4]; } best;
+    auto use = [&](const Answer& a) {
+        if (a.scale <= 0) return false;
+        l.scale = a.scale;
+        l.isoScale = a.iso > 0 ? a.iso : a.scale;
+        if (a.iso <= 0) l.shown[Iso] = 0;
+        for (int i = 0; i < 4; i++) middle[i] = a.at[i];
+        return true;
+    };
+    // It is asked for every picture on the screen: the answers to the last questions are kept
+    std::vector<float> asked = {in.x, in.y, in.width, in.height, (float)first, (float)sheet.scaleIndex, (float)sheet.autoDims, (float)sheet.autoBalloons, (float)holes, (float)l.units.unit, (float)l.units.decimals};
+    for (const Rectangle& r : taken) asked.insert(asked.end(), {r.x, r.y, r.width, r.height});
+    for (int i = 0; i < 4; i++) {
+        bool level = false, upright = false;
+        cutSides(sheet, i, level, upright);
+        asked.insert(asked.end(), {(float)l.shown[i], size[i].x, size[i].y, (float)level, (float)upright});
+    }
+    asked.insert(asked.end(), {(float)turned.view, (float)turned.level, (float)turned.rows[0], (float)turned.rows[1]});
+    asked.insert(asked.end(), turned.cuts.begin(), turned.cuts.end());
+    static thread_local std::vector<std::pair<std::vector<float>, Answer>> known;
+    for (const auto& [question, answer] : known) if (question == asked) return use(answer);
+    auto keep = [&](const Answer& a) {
+        if (known.size() >= 16) known.erase(known.begin());
+        known.push_back({asked, a});
+        return use(a);
+    };
+    auto tryScale = [&](float k, Answer& out) {
+        Room room[4];
+        for (Room& r : room) r = {4, 4, 4, 4};
+        for (int view = 0; view < 3 && sheet.autoDims; view++) {
+            bool level = false, upright = false;
+            cutSides(sheet, view, level, upright);
+            const bool said = turned.ok() && turned.view == view, plain = !turned.ok();
+            float side = said || (plain && view != Side) ? 13 : 4, under = said || (plain && view == Front) ? 13 : 4, other = 4, over = 4;
+            if (holes && !said && view != Side) { over = 11; if (view == Top) under = std::max(under, first ? 12.0f : 8.0f); }  // their notes
+            if (said) {
+                int rows = 0;
+                lengthRows(turned, k, l.units, rows);
+                const int far = first ? 1 : 0;
+                if (turned.level) {
+                    under += 8.0f * rows;
+                    side += 8.0f * turned.rows[far];
+                    if (const int n = turned.rows[1 - far]) other = 8.0f * n + 5;
+                } else {
+                    side += 8.0f * rows;
+                    under += 8.0f * turned.rows[0];
+                    if (const int n = turned.rows[1]) over = 8.0f * n + 8;
+                }
+            }
+            if (level) { side += 9; other = std::max(other, 12.0f); }
+            if (upright) { under += 9; over = std::max(over, 12.0f); }
+            room[view] = first ? Room{other, over, side, under} : Room{side, over, other, under};
+        }
+        for (int i = 0; i < 3; i++) if (!l.shown[i]) room[i] = {};
+        const Vector2 f = Vector2Scale(size[Front], k), t = Vector2Scale(size[Top], k), s = Vector2Scale(size[Side], k);
+        // Everything from the middle of the front view
+        const float down = first ? 1.0f : -1.0f;
+        Vector2 at[3] = {{0, 0}, {0, 0}, {0, 0}};
+        const float between = std::max(first ? room[Front].bottom + room[Top].top : room[Top].bottom + room[Front].top, 22.0f);
+        at[Top].y = down * (std::max(f.y, l.shown[Side] ? s.y : 0) / 2 + between + t.y / 2);
+        const float wide = std::max(f.x, t.x), beside = first ? std::max(room[Front].left, room[Top].left) + room[Side].right : std::max(room[Front].right, room[Top].right) + room[Side].left;
+        at[Side].x = -down * (wide / 2 + std::max(beside, 22.0f) + s.x / 2);
+        std::vector<Rectangle> boxes;
+        Vector2 lo{1e30f, 1e30f}, hi{-1e30f, -1e30f};
+        const Vector2 full[3] = {f, t, s};
+        for (int i = 0; i < 3; i++) {
+            if (!l.shown[i]) continue;
+            boxes.push_back(withRoom({at[i].x - full[i].x / 2, at[i].y - full[i].y / 2, full[i].x, full[i].y}, room[i]));
+            lo = Vector2Min(lo, {boxes.back().x, boxes.back().y});
+            hi = Vector2Max(hi, {boxes.back().x + boxes.back().width, boxes.back().y + boxes.back().height});
+        }
+        const Vector2 slack = {in.width - (hi.x - lo.x), in.height - (hi.y - lo.y)};
+        if (slack.x < 0 || slack.y < 0) return false;
+        // The isometric view: how big it can be beside views that stand there
+        const float around = sheet.autoBalloons ? 14.0f : 3.0f;
+        const Vector2 iso = size[Iso];
+        const float step = std::max(5.0f, in.width / 70);
+        auto placeIso = [&](Vector2 from, float want, float& scale, Vector2& middleOf) {
+            std::vector<Rectangle> others = taken;
+            for (Rectangle b : boxes) others.push_back({b.x + from.x, b.y + from.y, b.width, b.height});
+            const Vector2 home = {from.x + at[Side].x, from.y + at[Top].y};  // under or over the side view, where people look for it
+            for (int i = 0; i < kScaleCount; i++) {
+                const float q = kScales[i];
+                if (q > k * 1.0001f || q < want) continue;
+                const float w = iso.x * q + 2 * around, h = iso.y * q + 8;
+                if (w > in.width || h > in.height) continue;
+                float nearest = 1e30f;
+                auto offer = [&](float x, float y) {
+                    const Rectangle r = {x, y, w, h};
+                    const Vector2 c = {x + w / 2, y + iso.y * q / 2 + 1};
+                    const float d = Vector2Distance(c, home);
+                    if (d < nearest && isFree(r, others)) { nearest = d; middleOf = c; }
+                };
+                offer(home.x - w / 2, home.y - iso.y * q / 2 - 1);
+                if (nearest > 1) for (float y = in.y; y <= in.y + in.height - h; y += step) for (float x = in.x; x <= in.x + in.width - w; x += step) offer(x, y);
+                if (nearest < 1e29f) { scale = q; return true; }
+            }
+            return false;
+        };
+        struct Place { Vector2 from; float away; };
+        std::vector<Place> places;
+        for (int i = -1; i <= 12; i++)
+            for (int j = -1; j <= 12; j++) {
+                Vector2 from = {in.x + slack.x * i / 12.0f - lo.x, in.y + slack.y * j / 12.0f - lo.y};
+                if (i < 0) from.x = std::clamp(wish.x - (lo.x + hi.x) / 2, in.x - lo.x, in.x + slack.x - lo.x);
+                if (j < 0) from.y = std::clamp(wish.y - (lo.y + hi.y) / 2, in.y - lo.y, in.y + slack.y - lo.y);
+                bool ok = true;
+                for (Rectangle b : boxes) ok &= isFree({b.x + from.x, b.y + from.y, b.width, b.height}, taken);
+                if (ok) places.push_back({from, Vector2Distance({from.x + (lo.x + hi.x) / 2, from.y + (lo.y + hi.y) / 2}, wish)});
+            }
+        if (places.empty()) return false;
+        std::sort(places.begin(), places.end(), [](const Place& a, const Place& b) { return a.away < b.away; });
+        Vector2 from = places[0].from, isoAt{0, 0};
+        float isoScale = 0;
+        if (l.shown[Iso]) {
+            // near the middle first; moving over is worth it when the isometric view gets bigger by it
+            for (size_t i = 0; i < places.size() && isoScale < k * 0.999f; i += std::max<size_t>(1, places.size() / 24)) {
+                float q = 0;
+                Vector2 c{};
+                if (placeIso(places[i].from, isoScale > 0 ? isoScale * 1.01f : 0, q, c) && q > isoScale) { isoScale = q; isoAt = c; from = places[i].from; }
+            }
+        }
+        out.scale = k;
+        out.iso = isoScale;
+        for (int i = 0; i < 3; i++) out.at[i] = Vector2Add(from, at[i]);
+        out.at[Iso] = isoAt;
+        return true;
+    };
+    const float isoLong = std::max(size[Iso].x, size[Iso].y);
+    for (int i = 0; i < kScaleCount; i++) {
+        if (sheet.scaleIndex >= 0 && sheet.scaleIndex < kScaleCount && i != sheet.scaleIndex) continue;
+        Answer now;
+        if (!tryScale(kScales[i], now)) continue;
+        // One step smaller is fine when the isometric view would be a crumb, or not there at all
+        const bool good = !l.shown[Iso] || now.iso * isoLong >= std::min(28.0f, isoLong * now.scale * 0.99f);
+        if (best.scale <= 0) { best = now; if (good) break; continue; }
+        if (good) best = now;
+        break;
+    }
+    return keep(best);
+}
+
 Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, int items) {
     Layout l;
     l.units = {sheet.units, sheet.decimals};
@@ -1990,6 +2252,20 @@ Layout layoutSheet(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, in
     l.centre[Top]   = {colFTx + m0.x, rowTIy + m0.y + sheet.move[1].y};
     l.centre[Side]  = {colSIx + m0.x + sheet.move[2].x, rowFSy + m0.y};
     l.centre[Iso]   = {colSIx + sheet.move[3].x, rowTIy + sheet.move[3].y};
+    if (sheet.fill && (l.shown[Front] || l.shown[Top] || l.shown[Side])) {
+        const Vector2 sizes[4] = {sz(Front), sz(Top), sz(Side), sz(Iso)};
+        Vector2 at[4];
+        if (fillSheet(sheet, g, l, sizes, at)) {
+            for (int i = 0; i < FirstExtra; i++) {
+                l.scales[i] = i == Iso ? l.isoScale : l.scale;
+                l.centre[i] = Vector2Add(at[i], sheet.move[i]);
+            }
+            l.centre[Top].x += m0.x;
+            l.centre[Top].y += m0.y;
+            l.centre[Side].x += m0.x;
+            l.centre[Side].y += m0.y;
+        }
+    }
     auto place = [&](int i) {
         l.mid[i] = Vector2Scale(Vector2Add(g[i].lo, g[i].hi), 0.5f);
         Vector2 d = Vector2Scale(Vector2Subtract(g[i].hi, g[i].lo), l.scales[i]);
@@ -2062,7 +2338,7 @@ static void placeNotes(Scene& s) {
     };
     for (int v = 0; v < (int)l.shown.size(); v++) if (l.shown[v]) taken.push_back(grown(l.box[v], 1.5f));
     if (l.shown[Iso] && s.sheet->iso) taken.push_back({l.box[Iso].x + l.box[Iso].width / 2 - 14, l.box[Iso].y + l.box[Iso].height + 2, 28, 5});
-    for (Rectangle r : {l.titleBlock, l.parts, s.holeTable.box, s.revTable.box}) if (r.width > 0) taken.push_back(grown(r, 1));
+    for (Rectangle r : {l.titleBlock, l.parts, s.holeTable.box, s.revTable.box, s.bendTable.box}) if (r.width > 0) taken.push_back(grown(r, 1));
     for (const Balloon& b : s.balloons) {
         taken.push_back(grown({b.centre.x - kBalloonR, b.centre.y - kBalloonR, 2 * kBalloonR, 2 * kBalloonR}, 1));
         lines.push_back({b.centre, b.tip});
@@ -2143,6 +2419,68 @@ static void placeNotes(Scene& s) {
     known.push_back({key, places});
 }
 
+static HoleTable makeHoleTable(const DrawingSheet& sheet, const ViewGeom& g, const Units& u, Rectangle fr) {
+    HoleTable out;
+    out.holes = holeRows(g, sheet.holeNotes, u);
+    std::vector<std::vector<std::string>>& cells = out.cells;
+    const char* const size = sheet.holeNotes ? "Size" : "\xC3\x98";
+    auto what = [&](const HoleRow& h) { return sheet.holeNotes ? h.what : lengthText(h.d, u, false); };
+    if (sheet.holeGroup) {
+        cells = {{"Hole", "Qty", size}};
+        for (HoleRow& h : out.holes) {
+            h.tag.erase(h.tag.find_first_of("0123456789"));
+            if (cells.size() > 1 && cells.back()[0] == h.tag) cells.back()[1] = std::to_string(std::stoi(cells.back()[1]) + 1);
+            else cells.push_back({h.tag, "1", what(h)});
+        }
+    } else {
+        cells = {{"Hole", "X", "Y", size}};
+        for (const HoleRow& h : out.holes) cells.push_back({h.tag, lengthText(h.x, u, false), lengthText(h.y, u, false), what(h)});
+    }
+    out.cols = sheet.holeGroup ? std::vector<float>{16, 12, 18} : std::vector<float>{16, 18, 18, 18};
+    for (const auto& row : cells) out.cols.back() = std::clamp(signWidth(row.back(), 3, kPaper) + 3.5f, out.cols.back(), 120.0f);
+    Table& t = out.table;
+    const float wide = std::accumulate(out.cols.begin(), out.cols.end(), 0.0f);
+    t.tall = std::max(1, (int)(fr.height / t.rowH) - 1);
+    out.all = cells;
+    if (const int most = std::max(1, (int)(fr.width / wide)); (int)cells.size() - 1 > most * t.tall) {  // more holes than the whole sheet has room for: say so
+        const int left = (int)cells.size() - most * t.tall;
+        cells.resize(most * t.tall);
+        std::vector<std::string> last(cells[0].size());
+        last[0] = "+ " + std::to_string(left);
+        last.back() = "more";
+        cells.push_back(last);
+    }
+    t.rows = (int)cells.size() - 1;
+    if (t.rows > t.tall) {  // side by side, about as long as each other
+        const int n = t.blocks();
+        t.tall = (t.rows + n - 1) / n;
+    }
+    t.box = {fr.x + sheet.holeMove.x, fr.y + sheet.holeMove.y, wide * t.blocks(), (std::min(t.rows, t.tall) + 1) * t.rowH};
+    return out;
+}
+
+static const float kBendCol[4] = {14, 16, 18, 18};
+
+std::vector<std::vector<std::string>> bendCells(const DrawingSheet& sheet, const std::vector<ViewGeom>& g) {
+    if (sheet.bendView < 0 || sheet.bendView >= (int)g.size() || g[sheet.bendView].bends.empty()) return {};
+    const Units u{sheet.units, sheet.decimals};
+    std::vector<std::vector<std::string>> cells = {{"Bend", "Way", "Angle", "Radius"}};
+    int n = 0;
+    for (const BendMark& b : g[sheet.bendView].bends)
+        cells.push_back({std::to_string(++n), b.down ? "Down" : "Up", fmtMm(b.angle) + "\xC2\xB0", lengthText(b.radius, u, false)});
+    return cells;
+}
+
+static Table makeBendTable(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, Rectangle fr) {
+    Table t;
+    t.rows = std::max(0, (int)bendCells(sheet, g).size() - 1);
+    if (!t.rows) return t;
+    t.tall = std::max(1, (int)(fr.height / t.rowH) - 1);
+    const float wide = std::accumulate(kBendCol, kBendCol + 4, 0.0f);
+    t.box = {fr.x + sheet.bendMove.x, fr.y + sheet.bendMove.y, wide * t.blocks(), (std::min(t.rows, t.tall) + 1) * t.rowH};
+    return t;
+}
+
 Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const Model& m, const std::string& title) {
     Scene s;
     s.sheet = &sheet;
@@ -2150,7 +2488,7 @@ Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const
     s.title = title;
     s.items = partItems(doc, m.bodies);
     s.l = layoutSheet(sheet, m.views, (int)s.items.size());
-    if (sheet.autoDims && m.views.size() >= FirstExtra) s.dims = autoDimensions(sheet, m.views);
+    if (sheet.autoDims && m.views.size() >= FirstExtra) s.dims = autoDimensions(sheet, m.views, &s.l);
     s.autoCount = (int)s.dims.size();
     s.dims.insert(s.dims.end(), sheet.dims.begin(), sheet.dims.end());
     s.balloons = placeBalloons(sheet, s.l, m.views, s.items);
@@ -2160,9 +2498,10 @@ Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const
     for (size_t i = 0; i < s.dims.size(); i++) {
         DrawingDim& d = s.dims[i];
         const bool note = d.hole < 0 ? (int)i < s.autoCount && sheet.holeNotes : d.hole == 1;
-        if (!note || d.kind != 3 || d.view < 0 || d.view >= (int)m.views.size() || !describeHole(d, m.views[d.view], s.l.units) || (int)i < s.autoCount) continue;
+        if (!note || (d.kind != 3 && d.kind != 8) || d.view < 0 || d.view >= (int)m.views.size() || !describeHole(d, m.views[d.view], s.l.units) || (int)i < s.autoCount) continue;
         if (d.prefix.empty())
-            if (const int n = sameHoles(m.views[d.view], boreAt(m.views[d.view], d.a, d.b.x)); n > 1) d.prefix = std::to_string(n) + kTimes + " ";
+            if (const int n = sameHoles(m.views[d.view], boreOf(d, m.views[d.view])); n > 1) d.prefix = std::to_string(n) + kTimes + " ";
+        if (d.kind == 8) continue;
         // placed by hand: the automatic one about the same holes is not needed any more
         for (int k = s.autoCount - 1; k >= 0; k--) {
             const DrawingDim& a = s.dims[k];
@@ -2180,6 +2519,7 @@ Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const
         if (d.view < 0 || d.view >= (int)m.views.size() || m.views[d.view].empty || d.kind == 5) continue;
         const ViewGeom& g = m.views[d.view];
         const float tol = std::max(Vector2Distance(g.lo, g.hi) * 1e-3f, 5e-3f);
+        if (d.kind == 8) { s.loose[i] = boreOf(d, g) < 0; continue; }
         if (d.kind == 3 || d.kind == 4) {
             bool there = false;
             for (const Circle& c : shapeCircles(sheet, d.view)) there |= Vector2Distance(c.c, d.a) < tol && std::fabs(c.r - d.b.x) < tol;
@@ -2195,27 +2535,15 @@ Scene makeScene(const Document& doc, const DrawingSheet& sheet, int index, const
     const Rectangle fr = s.l.frame;
     if (s.l.has(sheet.holeView)) {
         const Units& u = s.l.units;
-        s.holes = holeRows(m.views[sheet.holeView], sheet.holeNotes, u);
-        std::vector<std::vector<std::string>>& cells = s.holeCells;
-        const char* const size = sheet.holeNotes ? "Size" : "\xC3\x98";
-        auto what = [&](const HoleRow& h) { return sheet.holeNotes ? h.what : lengthText(h.d, u, false); };
-        if (sheet.holeGroup) {
-            cells = {{"Hole", "Qty", size}};
-            for (HoleRow& h : s.holes) {
-                h.tag.erase(h.tag.find_first_of("0123456789"));
-                if (cells.size() > 1 && cells.back()[0] == h.tag) cells.back()[1] = std::to_string(std::stoi(cells.back()[1]) + 1);
-                else cells.push_back({h.tag, "1", what(h)});
-            }
-        } else {
-            cells = {{"Hole", "X", "Y", size}};
-            for (const HoleRow& h : s.holes) cells.push_back({h.tag, lengthText(h.x, u, false), lengthText(h.y, u, false), what(h)});
-        }
-        s.holeCols = sheet.holeGroup ? std::vector<float>{16, 12, 18} : std::vector<float>{16, 18, 18, 18};
-        for (const auto& row : cells) s.holeCols.back() = std::clamp(signWidth(row.back(), 3, kPaper) + 3.5f, s.holeCols.back(), 120.0f);
-        Table& t = s.holeTable;
-        t.rows = std::min((int)cells.size() - 1, (int)(fr.height / t.rowH) - 1);
-        t.box = {fr.x + sheet.holeMove.x, fr.y + sheet.holeMove.y, std::accumulate(s.holeCols.begin(), s.holeCols.end(), 0.0f), (t.rows + 1) * t.rowH};
+        HoleTable t = makeHoleTable(sheet, m.views[sheet.holeView], u, fr);
+        s.holes = std::move(t.holes);
+        s.holeCells = std::move(t.cells);
+        s.allHoles = std::move(t.all);
+        s.holeCols = std::move(t.cols);
+        s.holeTable = t.table;
     }
+    s.bendCells = dwg::bendCells(sheet, m.views);
+    s.bendTable = makeBendTable(sheet, m.views, fr);
     if (!sheet.revisions.empty()) {
         Table& t = s.revTable;
         t.rows = std::min((int)sheet.revisions.size(), (int)(fr.height / t.rowH) - 1);
@@ -2410,7 +2738,7 @@ int boreAt(const ViewGeom& g, Vector2 c, float r) {
     for (int i = 0; i < (int)g.mesh->bores.size(); i++) {
         const Bore& b = g.mesh->bores[i];
         const float tilt = Vector3DotProduct(b.dir, g.axes.dir);
-        if ((!b.inside && !b.threaded()) || !b.whole || std::fabs(tilt) < 0.99999f) continue;
+        if ((!b.inside && !b.threaded() && b.thread.knurl <= 0) || !b.whole || std::fabs(tilt) < 0.99999f) continue;
         const Vector2 at = {Vector3DotProduct(b.at, g.axes.u), Vector3DotProduct(b.at, g.axes.v)};
         if (Vector2Distance(at, c) > std::max(b.r * 0.01f, 0.01f)) continue;
         auto same = [&](float q) { return q > 0 && std::fabs(q - r) < q * 0.004f + 5e-3f; };
@@ -2436,7 +2764,7 @@ static std::string threadName(const ThreadInfo& t) {
 static void boreText(const Bore& b, const Vector3 look, const Units& u, std::string& size, std::string& more) {
     size = b.threaded() ? threadName(b.thread) : "";
     more.clear();
-    if (!b.inside) return;
+    if (!b.inside) { if (!b.thread.note.empty()) more = " " + b.thread.note; return; }
     more = b.through ? " THRU" : " " SIGN_DEPTH + lengthText(b.depth, u, false);
     const bool turned = Vector3DotProduct(b.dir, look) < 0;  // we look at the other end of it
     for (const Bore::Step& s : b.steps) {
@@ -2447,14 +2775,63 @@ static void boreText(const Bore& b, const Vector3 look, const Units& u, std::str
     if (!b.thread.note.empty()) more += "\n" + b.thread.note;
 }
 
+int boreBeside(const ViewGeom& g, Vector2 p, float near, Vector2& mouth) {
+    if (!g.mesh) return -1;
+    const bool section = !g.cut.empty();
+    int best = -1;
+    float cost = 1e30f;
+    for (int i = 0; i < (int)g.mesh->bores.size(); i++) {
+        const Bore& b = g.mesh->bores[i];
+        if (!b.inside || std::fabs(Vector3DotProduct(b.dir, g.axes.dir)) > 1e-3f) continue;
+        const Vector3 end = Vector3Add(b.at, Vector3Scale(b.dir, b.depth));
+        const Vector2 from = {Vector3DotProduct(b.at, g.axes.u), Vector3DotProduct(b.at, g.axes.v)}, to = {Vector3DotProduct(end, g.axes.u), Vector3DotProduct(end, g.axes.v)};
+        const float away = segPointDist(p, from, to);
+        if (away > near) continue;
+        // Of two behind each other the one you look at first. In a section only what the cut goes through or lies behind it.
+        const float deep = Vector3DotProduct(b.at, g.axes.dir);
+        if (section && std::none_of(g.axisLines.begin(), g.axisLines.end(), [&](const ViewGeom::Axis& x) { return Vector2Distance(x.a, from) < 1e-2f && Vector2Distance(x.b, to) < 1e-2f; })) continue;
+        const float now = away + deep * 1e-4f;
+        if (now >= cost) continue;
+        cost = now;
+        best = i;
+        mouth = from;
+    }
+    return best;
+}
+
+bool acrossRound(const ViewGeom& g, Vector2 a, Vector2 b) {
+    if (!g.mesh) return false;
+    const float size = Vector2Distance(a, b);
+    if (size < 1e-3f) return false;
+    const Vector2 mid = Vector2Scale(Vector2Add(a, b), 0.5f), way = Vector2Scale(Vector2Subtract(b, a), 1 / size);
+    for (const Bore& o : g.mesh->bores) {
+        if (std::fabs(Vector3DotProduct(o.dir, g.axes.dir)) > 1e-3f) continue;
+        const Vector2 at = {Vector3DotProduct(o.at, g.axes.u), Vector3DotProduct(o.at, g.axes.v)}, along = {Vector3DotProduct(o.dir, g.axes.u), Vector3DotProduct(o.dir, g.axes.v)};
+        const Vector2 rel = Vector2Subtract(mid, at);
+        const float t = Vector2DotProduct(rel, along);
+        if (std::fabs(Vector2DotProduct(way, along)) > 1e-3f || std::fabs(rel.x * along.y - rel.y * along.x) > 0.01f + size * 1e-3f || t < -size * 0.05f || t > o.depth + size * 0.05f) continue;
+        auto same = [&](float r) { return std::fabs(2 * r - size) < 0.01f + size * 2e-3f; };
+        if (same(o.r) || std::any_of(o.steps.begin(), o.steps.end(), [&](const Bore::Step& s) { return same(s.r); })) return true;
+    }
+    return false;
+}
+
+// The hole a note is about
+int boreOf(const DrawingDim& d, const ViewGeom& g) {
+    if (d.kind == 3) return boreAt(g, d.a, d.b.x);
+    Vector2 mouth{};
+    const int i = d.kind == 8 ? boreBeside(g, d.a, std::max(Vector2Distance(g.lo, g.hi) * 1e-3f, 0.02f), mouth) : -1;
+    return i >= 0 && Vector2Distance(mouth, d.a) < std::max(Vector2Distance(g.lo, g.hi) * 2e-3f, 0.02f) ? i : -1;
+}
+
 bool describeHole(DrawingDim& d, const ViewGeom& g, const Units& u) {
     d.holeSize.clear();
     d.holeMore.clear();
     d.holeDia = 0;
-    const int i = d.kind == 3 ? boreAt(g, d.a, d.b.x) : -1;
+    const int i = boreOf(d, g);
     if (i < 0) return false;
     const Bore& b = g.mesh->bores[i];
-    boreText(b, g.axes.dir, u, d.holeSize, d.holeMore);
+    boreText(b, d.kind == 8 ? b.dir : g.axes.dir, u, d.holeSize, d.holeMore);  // (from the side: said as if you look into it)
     d.holeDia = b.r * 2;
     return true;
 }
@@ -2463,8 +2840,18 @@ int sameHoles(const ViewGeom& g, int bore) {
     if (!g.mesh || bore < 0 || bore >= (int)g.mesh->bores.size()) return 0;
     std::string size, more;
     const Bore& it = g.mesh->bores[bore];
-    boreText(it, g.axes.dir, {}, size, more);
+    const bool beside = std::fabs(Vector3DotProduct(it.dir, g.axes.dir)) < 0.5f;
+    boreText(it, beside ? it.dir : g.axes.dir, {}, size, more);
     int n = 0;
+    if (beside) {  // seen from the side: all that go the same way
+        for (const Bore& b : g.mesh->bores) {
+            if (!b.inside || b.body != it.body || std::fabs(Vector3DotProduct(b.dir, it.dir)) < 0.99999f || std::fabs(b.r - it.r) > 5e-3f) continue;
+            std::string s, m;
+            boreText(b, b.dir, {}, s, m);
+            n += s == size && m == more;
+        }
+        return n;
+    }
     std::vector<int> seen;
     for (const Circle& c : g.circles) {
         const int i = c.hidden ? -1 : boreAt(g, c.c, c.r);
@@ -2521,20 +2908,21 @@ static DimParts dimParts(const DrawingDim& d, Units u) {
     switch (d.kind) {
     case 0: case 6: value = std::fabs(d.b.x - d.a.x); break;
     case 1: case 7: value = std::fabs(d.b.y - d.a.y); break;
-    case 3: value = d.b.x * 2; break;
+    case 3: case 8: value = d.b.x * 2; break;
     case 4: value = d.b.x; break;
     case 5: value = Vector2Angle(Vector2Subtract(d.b, d.a), Vector2Subtract(d.c, d.a)) * RAD2DEG; value = std::fabs(value); break;
     default: value = Vector2Distance(d.a, d.b);
     }
-    const bool note = d.kind == 3 && d.holeDia > 0;
+    const bool note = (d.kind == 3 || d.kind == 8) && d.holeDia > 0;
     if (note) value = d.holeDia;
-    std::string before = d.prefix + (d.kind == 3 ? "\xC3\x98" : d.kind == 4 ? "R" : "");  // Ø
+    std::string before = d.prefix + (d.kind == 3 || d.kind == 8 ? "\xC3\x98" : d.kind == 4 ? "R" : "");  // Ø
     std::string unit = d.kind == 5 ? "\xC2\xB0" : "";                                      // °
     if (d.kind == 5) u = {};
     std::string size = lengthText(value, u, false) + unit;
     std::string other;  // the same in the other unit, in brackets
     if (u.unit >= 2) { Units o; o.unit = u.unit == 2 ? 1 : 0; other = " [" + lengthText(value, o, false) + "]"; }
     DimParts p;
+    if (d.kind < 2 && !d.holeSize.empty()) { before = d.prefix; size = d.holeSize; other.clear(); }  // a thread on a shaft, from the side
     std::string more;  // of a hole: how deep, on the first line
     if (note) {
         if (!d.holeSize.empty()) { before = d.prefix; size = d.holeSize; other.clear(); }
@@ -2544,10 +2932,10 @@ static DimParts dimParts(const DrawingDim& d, Units u) {
     }
     int tol = d.tol;
     float up = std::max(d.tolUp, d.tolLo), lo = std::min(d.tolUp, d.tolLo);
-    if (!d.holeSize.empty() && note && tol != 4) tol = tol > 4 ? 4 : 0;  // a thread has its own classes: 6H
+    if (!d.holeSize.empty() && (note || d.kind < 2) && tol != 4) tol = tol > 4 ? 4 : 0;  // a thread has its own classes: 6H
     if (tol >= 4) {
         if (d.fit.empty()) tol = 0;
-        else size += (note && !d.holeSize.empty() ? "-" : " ") + d.fit;
+        else size += (!d.holeSize.empty() && (note || d.kind < 2) ? "-" : " ") + d.fit;
         if (tol > 4 && !fits::limits(d.fit, value, lo, up)) tol = 4;
     }
     if (tol == 1) p.main = before + size + d.suffix + " \xC2\xB1" + fmtTol(std::fabs(d.tolUp), false, u) + unit + other + more;
@@ -2565,7 +2953,75 @@ std::string dimText(const DrawingDim& d, const Units& u) {
     return plainSigns(s);
 }
 
-std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vector<ViewGeom>& g) {
+// The sizes of a turned part on the view from the side: every diameter once, a chain of lengths, and the overall sizes outermost
+static void turnedDimensions(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, const Turned& t, const Layout* l, const Units& units, std::vector<DrawingDim>& out) {
+    const ViewGeom& v = g[t.view];
+    const bool first = sheet.projection == 0;
+    const float k = l && l->has(t.view) ? l->viewScale(t.view) : 1;
+    const std::string name = viewName(t.view);
+    bool cutLevel = false, cutUp = false;
+    cutSides(sheet, t.view, cutLevel, cutUp);
+    const float under = 10 + (cutUp ? 9.0f : 0.0f), beside = 10 + (cutLevel ? 9.0f : 0.0f);  // first row below, first row at the sides
+    // How far apart two places are on the sheet (a broken view leaves some out)
+    auto far = [&](bool level, float from, float to) { return l && l->broken(t.view) ? l->run(t.view, !level, to) - l->run(t.view, !level, from) : (to - from) * k; };
+    auto point = [&](float along, float across) { return t.level ? Vector2{along, across} : Vector2{across, along}; };
+    // A size across the part, outside the end `side`, at place `at` along it
+    auto across = [&](float at, float r, int side, int row, const ThreadInfo& thread, const std::string& key) {
+        DrawingDim d;
+        d.view = t.view;
+        d.kind = t.level ? 1 : 0;
+        d.a = point(at, t.mid - r);
+        d.b = point(at, t.mid + r);
+        const float out1 = (side ? far(t.level, at, t.hi) : far(t.level, t.lo, at)) + (t.level ? beside : under) + 8.0f * row;
+        d.offset = t.level ? (side ? -out1 : out1) : (side ? -out1 : out1);
+        if (thread.d > 0) d.holeSize = threadName(thread);
+        else d.prefix = "\xC3\x98";
+        if (thread.knurl > 0) d.suffix = " KNURLED";
+        d.key = key;
+        out.push_back(d);
+    };
+    int n = 0;
+    for (const TurnedStep& s : t.steps) {
+        n++;
+        if (s.size) across(s.side ? s.t1 : s.t0, s.r, s.side, s.row, s.thread, name + " step " + std::to_string(n) + " dia");
+    }
+    ThreadInfo whole = t.whole;
+    for (const TurnedStep& s : t.steps) if (std::fabs(s.r - t.r) < 0.01f && s.thread.knurl > 0) whole.knurl = s.thread.knurl;
+    const int end = t.level ? (first ? 1 : 0) : 0;
+    // The overall diameter starts at the widest step nearest to its end
+    float at = end ? t.hi : t.lo;
+    if (const auto big = [&] { const TurnedStep* b = nullptr; for (const TurnedStep& s : t.steps) if (std::fabs(s.r - t.r) < 0.01f && (!b || end)) b = &s; return b; }()) at = end ? big->t1 : big->t0;
+    across(at, t.r, end, t.rows[end], whole, name + (t.level ? " height" : " width"));
+    // Lengths: under the view, or beside it on the outer side
+    auto along = [&](float from, float to, int row, const std::string& key) {
+        auto rim = [&](float c) {
+            float r = 0;
+            for (const TurnedStep& s : t.steps) if (c > s.t0 - 0.35f * s.r && c < s.t1 + 0.35f * s.r) r = std::max(r, s.r);
+            return r > 0 ? r : t.r;
+        };
+        DrawingDim d;
+        d.view = t.view;
+        d.kind = t.level ? 0 : 1;
+        const float side = t.level || !first ? -1.0f : 1.0f;
+        const float ra = rim(from), rb = rim(to);
+        d.a = point(from, t.mid + side * ra);
+        d.b = point(to, t.mid + side * rb);
+        const float out1 = far(!t.level, t.mid - t.r, t.mid - ra) + (t.level ? under : beside) + 8.0f * row;
+        d.offset = side < 0 ? out1 : -out1;
+        d.key = key;
+        out.push_back(d);
+    };
+    int rows = 0;
+    const std::vector<int> row = lengthRows(t, k, units, rows);
+    if (rows) for (int i = 0; i + 1 < (int)t.cuts.size(); i++) {
+        along(t.cuts[i], t.cuts[i + 1], row[i], name + " step " + std::to_string(i + 1) + " length");
+        if (i == longestPiece(t)) { out.back().prefix = "("; out.back().suffix = ")"; }
+    }
+    along(t.lo, t.hi, rows, name + (t.level ? " width" : " height"));
+    (void)v;
+}
+
+std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vector<ViewGeom>& g, const Layout* l) {
     std::vector<DrawingDim> out;
     bool first = sheet.projection == 0;
     auto linear = [&](int view, int kind, Vector2 a, Vector2 b, float offset) {
@@ -2581,23 +3037,50 @@ std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vec
     // Vertical sizes go on the outside: right in first angle (the side view is on the left), left in third angle.
     auto vertical = [&](int view) {
         const ViewGeom& v = g[view];
-        if (first) linear(view, 1, {v.hi.x, v.lo.y}, {v.hi.x, v.hi.y}, -10);
-        else linear(view, 1, {v.lo.x, v.lo.y}, {v.lo.x, v.hi.y}, 10);
+        bool level = false, upright = false;
+        cutSides(sheet, view, level, upright);
+        const float out1 = level ? 19 : 10;
+        if (first) linear(view, 1, {v.hi.x, v.lo.y}, {v.hi.x, v.hi.y}, -out1);
+        else linear(view, 1, {v.lo.x, v.lo.y}, {v.lo.x, v.hi.y}, out1);
     };
-    if (!g[Front].empty) {
-        const ViewGeom& v = g[Front];
-        linear(Front, 0, {v.lo.x, v.lo.y}, {v.hi.x, v.lo.y}, 10);  // width, under the front view
-        vertical(Front);                                             // height
-    }
-    if (!g[Top].empty) vertical(Top);  // depth
-    // Hole and boss diameters: one per size and view, "3x" when there are more of the same
     const Units units{sheet.units, sheet.decimals};
-    for (int view = 0; view < 3; view++) {
+    std::vector<int> round = {Front, Top, Side};  // the views where holes and rounds get their size
+    const Turned turned = findTurned(sheet, g);
+    if (turned.ok()) turnedDimensions(sheet, g, turned, l, units, out);
+    // (a turned part has said its width, height and depth already: two of them are the same diameter)
+    if (!g[Front].empty && !turned.ok()) {
+        const ViewGeom& v = g[Front];
+        bool level = false, upright = false;
+        cutSides(sheet, Front, level, upright);
+        linear(Front, 0, {v.lo.x, v.lo.y}, {v.hi.x, v.lo.y}, upright ? 19 : 10);  // width, under the front view
+        vertical(Front);                                                            // height
+    }
+    if (!g[Top].empty && !turned.ok()) vertical(Top);  // depth
+    for (int i = FirstExtra; i < (int)g.size(); i++) {  // a flat pattern: how big a piece to cut
+        if (g[i].empty || i - FirstExtra >= (int)sheet.views.size() || sheet.views[i - FirstExtra].sheet <= 0 || !sheet.fill) continue;
+        linear(i, 0, {g[i].lo.x, g[i].lo.y}, {g[i].hi.x, g[i].lo.y}, 10);
+        linear(i, 1, {g[i].hi.x, g[i].lo.y}, {g[i].hi.x, g[i].hi.y}, -10);
+        for (size_t k = out.size() >= 2 ? out.size() - 2 : 0; k < out.size(); k++) if (out[k].view == i) out[k].key += " " + std::to_string(i);
+        round.push_back(i);
+    }
+    // Hole and boss diameters: one per size and view, "3x" when there are more of the same
+    for (const int view : round) {
         struct Size { Circle c; int n = 1; float dia = 0; std::string text, kind; };
         std::vector<Size> sizes;
         std::vector<int> done;  // holes that have their note
         for (const Circle& c : g[view].circles) {
             if (c.hidden) continue;
+            const Vector2 middle = {Vector3DotProduct(turned.at, g[view].axes.u), Vector3DotProduct(turned.at, g[view].axes.v)};  // of a turned part
+            const int at = boreAt(g[view], c.c, c.r);
+            const bool hole = at >= 0 && g[view].mesh->bores[at].inside;
+            if (!hole && turned.ok() && view != turned.view && Vector2Distance(c.c, middle) < 0.02f && turned.says(c.r)) continue;
+            if (hole && sheet.fill && sheet.holeView == view) continue;  // it is in the hole table
+            if (at < 0 && sheet.holeNotes && g[view].mesh) {  // the far end of a hole, a hair beside its mouth: said already
+                const Axes& x = g[view].axes;
+                if (std::any_of(g[view].mesh->bores.begin(), g[view].mesh->bores.end(), [&](const Bore& b) {
+                        const float near = 0.05f + b.r * 0.02f;
+                        return b.inside && std::fabs(Vector3DotProduct(b.dir, x.dir)) > 0.9999f && std::fabs(b.r - c.r) < near && Vector2Distance(c.c, {Vector3DotProduct(b.at, x.u), Vector3DotProduct(b.at, x.v)}) < near; })) continue;
+            }
             Size s{c, 1, c.r * 2, "", ""};
             if (sheet.holeNotes)
                 if (const int bore = boreAt(g[view], c.c, c.r); bore >= 0) {
@@ -2665,8 +3148,13 @@ std::vector<DrawingDim> autoDimensions(const DrawingSheet& sheet, const std::vec
         for (const DrawingDim& e : sheet.autoEdits) {
             if (e.key != d.key) continue;
             hide = e.hide;
-            if (!e.prefix.empty()) d.prefix = e.prefix;
-            d.suffix = e.suffix;
+            if (d.prefix == "(") {  // in brackets, because it follows from the others
+                d.prefix += e.prefix;
+                d.suffix = (dwg::endsWith(e.suffix, ")") ? e.suffix.substr(0, e.suffix.size() - 1) : e.suffix) + ")";
+            } else {
+                if (!e.prefix.empty()) d.prefix = e.prefix + (d.kind != 3 && dwg::endsWith(d.prefix, "\xC3\x98") && !dwg::endsWith(e.prefix, "\xC3\x98") ? "\xC3\x98" : "");
+                d.suffix = e.suffix == ")" ? "" : e.suffix;
+            }
             d.tol = e.tol;
             d.tolUp = e.tolUp;
             d.tolLo = e.tolLo;
@@ -2770,9 +3258,9 @@ DimShape dimShape(const DrawingDim& d, const Layout& l, const Measure& letters) 
                                                 tiny, d.kind == 6 ? -90.0f : 0.0f, width(d.note, tiny), 0});
         return s;
     }
-    if (d.kind == 3 || d.kind == 4) {
+    if (d.kind == 3 || d.kind == 4 || d.kind == 8) {
         Vector2 c = l.toSheet(d.view, d.a);
-        float r = d.b.x * l.viewScale(d.view), len = std::max(d.b.y, 3.0f);
+        float r = d.kind == 8 ? 0 : d.b.x * l.viewScale(d.view), len = std::max(d.b.y, 3.0f);
         float a = d.offset * DEG2RAD;
         Vector2 dir = {std::cos(a), std::sin(a)};
         if (d.b.y < 0) {
@@ -2781,7 +3269,7 @@ DimShape dimShape(const DrawingDim& d, const Layout& l, const Measure& letters) 
             float tx = dir.x > 1e-4f ? (b.x + b.width - c.x) / dir.x : dir.x < -1e-4f ? (b.x - c.x) / dir.x : 1e9f;
             float ty = dir.y > 1e-4f ? (b.y + b.height - c.y) / dir.y : dir.y < -1e-4f ? (b.y - c.y) / dir.y : 1e9f;
             // past the overall size dimensions when it leaves on their side (left / right, under the front view)
-            bool dimSide = tx < ty || (d.view == Front && dir.y > 0);
+            bool dimSide = tx < ty || ((d.view == Front || d.view >= FirstExtra) && dir.y > 0);
             len = std::max(std::min(tx, ty) - r, 0.0f) + (dimSide ? 17.0f : 5.0f);
         }
         Vector2 onCircle = Vector2Add(c, Vector2Scale(dir, r));
@@ -3093,7 +3581,9 @@ DimShape symbolShape(const DrawingSymbol& y, const Layout& l, const Measure& let
         const bool ahead = at.x <= pos.x;  // the line runs away from what it points at
         const float gap = 1.6f, under = y.side == 1 ? gap : 0;
         const std::string one = y.text, two = y.side == 2 && !y.text2.empty() ? y.text2 : y.text;
-        const float w = std::max(width(one, h), y.side == 2 ? width(two, h) : 0.0f), all = 5 + w + 1.2f + 5 + 4;
+        const std::string& runTwo = y.side == 2 && !y.run2.empty() ? y.run2 : y.run;
+        const float after = std::max(width(y.run, h), y.side == 2 ? width(runTwo, h) : 0.0f);  // how long, behind the sign
+        const float w = std::max(width(one, h), y.side == 2 ? width(two, h) : 0.0f), all = 5 + w + 1.2f + 5 + (after > 0 ? after + 3 : 4);
         const float x0 = ahead ? pos.x : pos.x - all, x1 = x0 + all, sx = x0 + 5 + w + 1.2f;
         leader(pos);
         s.lines.push_back({{x0, pos.y}, {x1, pos.y}});
@@ -3113,6 +3603,8 @@ DimShape symbolShape(const DrawingSymbol& y, const Layout& l, const Measure& let
         if (y.side) sign(pos.y + under, 1);
         if (!one.empty()) s.texts.push_back({one, {x0 + 5, y.side == 1 ? pos.y + gap + h * 0.72f + 0.9f : pos.y - 0.9f}, h, 0, width(one, h), 0});
         if (y.side == 2 && !two.empty()) s.texts.push_back({two, {x0 + 5, pos.y + h * 0.72f + 0.9f}, h, 0, width(two, h), 0});
+        if (!y.run.empty()) s.texts.push_back({y.run, {sx + 5.6f, y.side == 1 ? pos.y + gap + h * 0.72f + 0.9f : pos.y - 0.9f}, h, 0, width(y.run, h), 0});
+        if (y.side == 2 && !runTwo.empty()) s.texts.push_back({runTwo, {sx + 5.6f, pos.y + h * 0.72f + 0.9f}, h, 0, width(runTwo, h), 0});
         if (y.around) ringAt(pos, 1.4f);
         if (y.site) {
             s.lines.push_back({pos, {pos.x, pos.y - 7}});
@@ -3464,7 +3956,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
     };
     // A small table: header, then rows
     auto table = [&](const Table& t, const float* col, int cols, const std::vector<std::vector<std::string>>& rows, Color c) {
-        for (int i = -1; i < t.rows; i++) {
+        for (int i = -t.blocks(); i < t.rows; i++) {
             Rectangle row = t.row(i);
             const float h = i < 0 ? 2.5f : 3;
             float x = row.x;
@@ -3472,7 +3964,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
             p.polyline({{row.x, row.y}, {row.x + row.width, row.y}, {row.x + row.width, row.y + row.height}, {row.x, row.y + row.height}, {row.x, row.y}}, i < 0 ? kThick : kThin, 0, kInk);
             for (int k = 0; k < cols; k++) {
                 p.layer(5);
-                std::string cell = fitText(p, rows[i + 1][k], h, col[k] - 2.5f);
+                std::string cell = fitText(p, rows[std::max(i, -1) + 1][k], h, col[k] - 2.5f);
                 if (!cell.empty()) writeText(p, cell, {x + 1.5f, row.y + row.height / 2 + h * 0.36f}, h, 0, 0, c);
                 x += col[k];
                 p.layer(4);
@@ -3582,7 +4074,9 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
                 p.polyline({{m.x, m.y - r}, {m.x, m.y + r}}, 0.18f, 2, c);
             }
         }
+        int bendNo = 0;
         for (const BendMark& b : g[i].bends) {  // where to bend, and which way
+            bendNo++;
             p.layer(2);
             lines({b.a, b.b}, 0.18f, 2);
             const Vector2 at = Vector2Scale(Vector2Add(b.a, b.b), 0.5f);
@@ -3591,7 +4085,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
             Vector2 t = Vector2Normalize(Vector2Subtract(to, from));
             if (t.x < -1e-3f || (std::fabs(t.x) <= 1e-3f && t.y > 0)) t = Vector2Negate(t);  // to be read from below or from the right
             p.layer(5);
-            p.text(b.note, Vector2Add(l.toSheet(i, at), Vector2{t.y, -t.x}), 2.5f, std::atan2(t.y, t.x) * RAD2DEG, 1, c);
+            p.text(sheet.bendView == i ? std::to_string(bendNo) : b.note, Vector2Add(l.toSheet(i, at), Vector2{t.y, -t.x}), sheet.bendView == i ? 3.5f : 2.5f, std::atan2(t.y, t.x) * RAD2DEG, 1, c);
         }
         p.layer(5);
         float middle = l.box[i].x + l.box[i].width / 2;
@@ -3728,6 +4222,7 @@ void paintSheet(Painter& p, const Scene& sc, const Highlight& hl) {
             circleLine(p, o, 1.3f, kThin, c);
         }
     }
+    if (sc.bendTable.rows) table(sc.bendTable, kBendCol, 4, sc.bendCells, ink(Pick::Bends, 0));
     if (sc.revTable.rows) {
         std::vector<std::vector<std::string>> rows = {{"Rev", "What changed", "Date", "By"}};
         for (const DrawingRevision& v : sheet.revisions) rows.push_back({v.rev, v.text, v.date, v.by});
@@ -4045,8 +4540,8 @@ std::string writeCsv(const std::string& path, const Scene& sc) {
     }
     if (!sc.holes.empty()) {
         gap();
-        for (size_t i = 0; i < sc.holeCells.size(); i++) {
-            std::vector<std::string> cells = sc.holeCells[i];
+        for (size_t i = 0; i < sc.allHoles.size(); i++) {
+            std::vector<std::string> cells = sc.allHoles[i];
             for (std::string& c : cells) c = plainSigns(c);
             // the diameter as a number of its own, to sort by and count with
             std::string d = "Diameter";
@@ -4055,6 +4550,10 @@ std::string writeCsv(const std::string& path, const Scene& sc) {
             else cells.back() = d;
             line(cells);
         }
+    }
+    if (sc.bendTable.rows) {
+        gap();
+        for (const std::vector<std::string>& cells : sc.bendCells) line(cells);
     }
     if (!sc.sheet->revisions.empty()) {
         gap();
