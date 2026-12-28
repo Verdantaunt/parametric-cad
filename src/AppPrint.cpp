@@ -104,6 +104,7 @@ void App::showPrintIssue(int k) {
         if (i.out.y < 0) pitch = -28;
     }
     m_orbit.setView(i.at, yaw, pitch, std::clamp(i.reach * 5, std::min(40.0f, whole), std::max(40.0f, whole * 1.6f)));
+    centreFree();
 }
 
 void App::fixPrintIssue(int k) {
@@ -213,7 +214,9 @@ void App::drawPrintPanel() {
     runPrintCheck();
     const Vector2 mouse = GetMousePosition();
     const bool click = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_mouseUsed, fresh = m_printFor == m_buildCount;
-    const float w = 440, x = kPanelLeft + 12, y = (float)kToolbarH + 12, pad = 10, buttonW = 88;
+    const float w = 440, pad = 10, buttonW = 88;
+    const Vector2 corner = sidePanel(w, false);
+    const float x = corner.x, y = corner.y;
     // How high each line is
     struct Row { std::vector<std::string> what, advice; float h; };
     std::vector<Row> rows;

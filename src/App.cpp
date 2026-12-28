@@ -886,6 +886,62 @@ void App::fitView() {
     Vector3 c = Vector3Scale(Vector3Add(lo, hi), 0.5f);
     float size = Vector3Length(Vector3Subtract(hi, lo));
     m_orbit.setView(c, m_orbit.yaw(), m_orbit.pitch(), std::max(size * 1.6f, 40.0f));
+    m_roomAsk = !m_renderWs && !m_drawingWs;
+}
+
+Vector2 App::sidePanel(float w, bool alone) {
+    if (!alone && (m_studyOpen || m_stressOpen)) return {(float)kPanelLeft + 12, (float)kToolbarH + 12};
+    const Rectangle cube = cubeRect();
+    const float x = std::max((float)kPanelLeft + 12, floatRight() - w);
+    m_sideLeft = std::min(m_sideLeft, x);
+    return {x, cube.y + cube.height + 10};
+}
+
+float App::freeRight(bool dialog) const {
+    float right = std::min(ui::screenW(), m_sideLeft);
+    if (dialog && panelVisible()) right = std::min(right, m_dialogRect.x);
+    return right;
+}
+
+// Called when the windows are drawn. The part moves only when one of them opens or grows over it, or when the view is fitted.
+void App::makeRoom() {
+    const bool opened = m_sideLeft < m_sideWas - 1;
+    if ((opened || m_roomAsk) && (IsMouseButtonDown(MOUSE_BUTTON_LEFT) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE))) return;  // not under the hand
+    const bool dialog = m_roomAsk;
+    m_sideWas = m_sideLeft;
+    m_roomAsk = false;
+    if ((!opened && !dialog) || m_build.empty || m_mode == Mode::Sketch) return;
+    const float gap = 16, right = freeRight(dialog) - gap, tree = m_browserRect.x + m_browserRect.width + gap;
+    if (right > ui::screenW() - gap - 1) return;
+    const float left = right - tree > 260 ? tree : (float)kViewLeft + gap;
+    for (int pass = 0; pass < 2; pass++) {  // (nearer or further away, it is also seen a little differently)
+        float from = 1e9f, to = -1e9f;
+        for (int k = 0; k < 8; k++) {
+            const Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
+            const Vector2 p = ui::toScreen({k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z}, m_orbit.camera());
+            from = std::min(from, p.x);
+            to = std::max(to, p.x);
+        }
+        if (to <= right || from >= to) return;
+        if (!pass && !dialog && (from < -0.2f * ui::screenW() || to > 1.2f * ui::screenW())) return;  // looking at something close up: leave it
+        if (to - from > right - left) m_orbit.zoom((to - from) / (right - left));
+        else {
+            m_orbit.slide((to - right) * pixelSize());
+            return;
+        }
+        float mid = 0;  // smaller now: into the middle of what is free
+        for (int k = 0; k < 8; k++) {
+            const Vector3 lo = m_build.boundsMin, hi = m_build.boundsMax;
+            mid += ui::toScreen({k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z}, m_orbit.camera()).x / 8;
+        }
+        m_orbit.slide((mid - (left + right) / 2) * pixelSize());
+    }
+}
+
+void App::centreFree() {
+    const float right = freeRight(true), left = m_browserRect.x + m_browserRect.width, mid = ui::screenW() / 2;
+    if (mid < right - 160 || right - left < 200) return;
+    m_orbit.slide((mid - (left + right) / 2) * pixelSize());
 }
 
 bool App::pickPart(Vector3& point, Vector3& normal, float& distance, int* tri) const {
@@ -1705,7 +1761,7 @@ void App::exportStlPerBody(const std::string& given) {
         std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
         if (writeStl(path + "_Body" + std::to_string(m_build.bodyIds[i]) + ".stl", tris)) written++;
     }
-    message("Exported " + std::to_string(written) + " STL file(s): " + path + "_Body1.stl ...");
+    message("Exported " + counted(written, "STL file", "STL files") + ": " + path + "_Body1.stl ...");
 }
 
 // Variants (design table): switch the parameters to a saved set, and export every variant at once.
@@ -1748,7 +1804,7 @@ void App::exportVariants(const std::string& given) {
         if (b.tris.empty()) { problems += (problems.empty() ? "" : ", ") + m_doc.variants[i].name; continue; }
         if (writeStl(path + "_" + name + ".stl", b.tris)) written++;
     }
-    std::string msg = "Exported " + std::to_string(written) + " STL file(s): " + path + "_<variant>.stl";
+    std::string msg = "Exported " + counted(written, "STL file", "STL files") + ": " + path + "_<variant>.stl";
     if (!problems.empty()) msg += ". Nothing to export for: " + problems;
     message(msg);
 }
@@ -3801,7 +3857,7 @@ void App::importSvg(const std::string& given) {
         rebuild();
         char size[64];
         std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
-        message("Imported " + std::to_string(shapes.size()) + " shape(s) from the DXF, " + size);
+        message("Imported " + counted(shapes.size(), "shape", "shapes") + " from the DXF, " + size);
         return;
     }
     std::vector<SvgLoop> loops;
@@ -3840,7 +3896,7 @@ void App::importSvg(const std::string& given) {
     rebuild();
     char size[64];
     std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
-    message("Imported " + std::to_string(loops.size()) + " shape(s), " + size + note);
+    message("Imported " + counted(loops.size(), "shape", "shapes") + ", " + size + note);
 }
 
 void App::tracePicture(const std::string& given) {

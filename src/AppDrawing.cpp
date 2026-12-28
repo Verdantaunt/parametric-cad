@@ -712,8 +712,8 @@ void App::drawingInput() {
     const dwg::Layout& l = sc.l;
     const std::vector<dwg::ViewGeom>& views = m_dwgModel.views;
     if (m_dwgZoom <= 0) {  // between the tree and the card
-        Rectangle tree = dwgTreeRect(), card = dwgCardRect();
-        const float x0 = tree.x + tree.width + 12, x1 = (card.width > 0 ? card.x : area.width) - 12;
+        Rectangle tree = dwgTreeRect();
+        const float x0 = tree.x + tree.width + 12, x1 = ui::screenW() - kDwgPanelW - 22;  // room for the card, open or not
         m_dwgZoom = std::min((x1 - x0) / l.paper.x, (area.height - 24) / l.paper.y);
         m_dwgOrigin = {x0 + (x1 - x0 - l.paper.x * m_dwgZoom) / 2, area.y + (area.height - l.paper.y * m_dwgZoom) / 2};
     }
@@ -1515,6 +1515,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
     DrawingSheet& sh = m_doc.drawing;
     const int i = m_dwgSel.index;
     const float x = GetMousePosition().x, y = GetMousePosition().y;
+    auto newGroup = [&] { m_menuItems.back().line = m_menuItems.size() > 1; };  // a thin line above the one just added
     if (m_dwgSel.kind == P::View) {
         const int style = i < dwg::FirstExtra ? sh.style[i] : sh.views[i - dwg::FirstExtra].style, now = style < 0 ? dwg::styleOf(sh, i) : style;
         for (int k = 0; k < 4; k++)
@@ -1527,6 +1528,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
             }, true, "", now == k);
         const bool from = dwg::canProject(sh, i);
         addAction(Icon::ProjectedView, "Projected view", [this] { setDwgTool(kDwgProjected); }, from, "J", false, "Only flat views can be projected from.");
+        newGroup();
         Avail turn = dwgNeedsTurnable();
         addAction(Icon::TurnView, "Rotate", [this] { dwgTurn(); }, turn.ok, "R", false, turn.why.c_str());
         addAction(Icon::DimArrange, "Arrange dimensions", [this, i] { beginChange(); m_dirty = true; dwg::arrangeDims(m_doc.drawing, dwg::makeScene(m_doc, m_dwgModel, ""), i); }, dwg::isFlat(sh, i), "", false, "There are no dimensions on a view at an angle.");
@@ -1539,6 +1541,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
     }
     if (m_dwgSel.kind != P::None && m_dwgSel.kind != P::Title) {
         addAction(Icon::Settings, "Edit", [this] { m_dwgCard = true; });
+        newGroup();
         addAction(Icon::Delete, "Delete", [this] { dwgDelete(); }, true, "Del");
     } else {
         m_dwgSel = {};
@@ -1546,11 +1549,14 @@ void App::dwgContextMenu(const dwg::Scene&) {
         addAction(Icon::Dimension, "Dimension", [this] { setDwgTool(kDwgDim); }, !m_build.empty, "D", false, "There is no part yet.");
         addAction(Icon::HoleNote, "Hole note", [this] { setDwgTool(kDwgHoleNote); }, !m_build.empty, "N", false, "There is no part yet.");
         addAction(Icon::Text, "Text", [this] { setDwgTool(kDwgText); }, !m_build.empty, "", false, "There is no part yet.");
+        newGroup();
         addAction(Icon::Line, "Line", [this] { setDwgTool(kDwgLine); }, true, "L");
         addAction(Icon::Picture, "Picture...", [this] { dwgAddPicture(); });
         addAction(Icon::SheetSetup, "Sheet settings", [this] { m_dwgCard = m_dwgSheetCard = true; });
+        newGroup();
         addAction(Icon::New, "New sheet", [this] { dwgOpenSheet(m_doc.sheetCount()); });
         addAction(Icon::Fit, "Fit", [this] { m_dwgZoom = 0; }, true, "F");
+        newGroup();
     }
     openActions(x, y);
 }
@@ -1773,7 +1779,7 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
     };
     auto shows = [&](const char* label, const std::string& v) {
         text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-        text(v, m_panelX + m_panelW - 170, m_panelY + 5, 14, col::text, Weight::Bold);
+        text(v, m_panelX + m_panelW - kFieldW, m_panelY + 5, 14, col::text, Weight::Bold);
         m_panelY += kRowH;
     };
     auto number = [&](int id, const char* label, float& value) {
@@ -1931,14 +1937,14 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         }
         if (own) {
             text("Scale", m_panelX, m_panelY + 5, 13, col::subtle);
-            float k = sc.l.viewScale(i), bx = m_panelX + m_panelW - 170;
+            float k = sc.l.viewScale(i), bx = m_panelX + m_panelW - kFieldW;
             static const float steps[] = {100, 50, 20, 10, 5, 2, 1, 0.5f, 0.2f, 0.1f, 0.05f, 0.02f, 0.01f};
             int at = 0, last = (int)(sizeof steps / sizeof steps[0]) - 1;
             while (at < last && steps[at] > k * 1.001f) at++;
             if (button({bx, m_panelY, 26, 24}, "-", false, at < last)) { change(); v.scale = steps[at + 1]; }
-            textCentered(dwg::scaleText(k), {bx + 28, m_panelY, 60, 24}, 14, col::text, Weight::Bold);
-            if (button({bx + 90, m_panelY, 26, 24}, "+", false, at > 0)) { change(); v.scale = steps[at - 1]; }
-            if (button({bx + 120, m_panelY, 50, 24}, "Auto", v.scale <= 0)) { change(); v.scale = 0; }
+            textCentered(dwg::scaleText(k), {bx + 27, m_panelY, 46, 24}, 14, col::text, Weight::Bold);
+            if (button({bx + 74, m_panelY, 26, 24}, "+", false, at > 0)) { change(); v.scale = steps[at - 1]; }
+            if (button({bx + 104, m_panelY, 46, 24}, "Auto", v.scale <= 0)) { change(); v.scale = 0; }
             m_panelY += kRowH;
         }
         if (own && v.kind == 1) {

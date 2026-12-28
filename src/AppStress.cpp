@@ -694,10 +694,12 @@ void App::drawStressPanel() {
     if (kind == 3) rows += (int)std::max<size_t>(1, st.warm.size());
     if (kind != 1 && kind != 5) for (const StressLoad& l : st.loads) rows += (l.kind == 0 && l.dir == 8) + onePoint(l.faces);  // its direction and place have rows of their own
     if (kind != 5) for (const StressHold& h : st.holds) rows += onePoint(h.faces);
-    float x = floatRight() - w, y = cube.y + cube.height + 10;
+    const Vector2 corner = sidePanel(w, true);
+    float x = corner.x, y = corner.y;
     if (ui::screenH() - kStatusH - 8 - y < rest + std::min(rows, 4) * rowH + 18) {  // a low window: beside the view cube
         x = cube.x - w - 10;
         y = kToolbarH + 10;
+        m_sideLeft = std::min(m_sideLeft, x);
     }
     const float room = ui::screenH() - kStatusH - 8 - y;
     while (jointRows && rest + std::min(rows, 3) * rowH + 18 > room) { jointRows--; rest -= jointRows ? 26 : 32; }  // (they are in the report too)
@@ -1181,8 +1183,9 @@ void App::drawStressPanel() {
             } else txt(hows[st.touch], b.x + 8, ly + 4, 15, col::text);
             tip(10016, b, "Parts that touch", "Glued: they never let go.\nLean: they press on each other and rub, but come apart\nwhen something pulls.\nSlide: the same without friction.\nEach joint can have its own, below the answer.");
         }
-        Rectangle f = {x + w - 58, ly, 50, 24};
-        txt("Friction", f.x - 52, ly + 4, 14, col::subtle);
+        Rectangle f = {many ? x + w - 58 : lx + 66, ly, many ? 50.0f : 56.0f, 24};
+        if (many) txt("Friction", f.x - 52, ly + 4, 14, col::subtle);
+        else txt("Friction", lx, ly + 3, 15, col::text);
         plainField(10020, f, st.grip, next.grip, 0, 2);
         tip(10017, f, "Friction", "How well leaning faces grip each other.\nPlastic on plastic about 0.3, on wood 0.4,\nrubber 0.8, greased 0.1.");
         ly += 32;
@@ -1637,11 +1640,16 @@ void App::drawStressLabels() {
     }
     if ((st.more.empty() && m_hiddenBodies.count(st.body)) || m_mode != Mode::Model) return;
     const Vector4 plane = sectionPlane();
+    std::vector<Rectangle> taken;  // the labels don't lie on each other
     auto label = [&](Vector2 sp, const std::string& a, Color edge, Vector2 off) {
         if (sp.x < kViewLeft || sp.y < kToolbarH || sp.x > ui::screenW() || sp.y > ui::screenH() - kStatusH || CheckCollisionPointRec(sp, m_stressRect)) return;
         float tw = ui::textWidth(a, 12, Weight::Bold) + 12;
         Rectangle lr = {sp.x + off.x, sp.y + off.y, tw, 20};
         if (CheckCollisionRecs(lr, m_stressRect)) lr.x = m_stressRect.x - tw - 6;
+        for (int tries = 0; tries < 6; tries++)
+            for (const Rectangle& o : taken)
+                if (CheckCollisionRecs(lr, o)) lr.y = off.y < 0 ? o.y - lr.height - 3 : o.y + o.height + 3;
+        taken.push_back(lr);
         DrawLineEx(sp, {std::clamp(sp.x, lr.x, lr.x + tw), sp.y < lr.y ? lr.y : lr.y + lr.height}, 1.5f, edge);
         DrawRectangleRec(lr, col::overlay);
         DrawRectangleLinesEx(lr, 1.0f, edge);
@@ -1943,6 +1951,7 @@ void App::stressShowSpot(int spot) {
     }
     float size = Vector3Distance(m_build.boundsMin, m_build.boundsMax);
     m_orbit.setView(at, yaw, pitch, std::max(20.0f, std::min(m_orbit.distance(), size * 0.9f)));
+    centreFree();
 }
 
 // ---------------------------------------------------------------------------

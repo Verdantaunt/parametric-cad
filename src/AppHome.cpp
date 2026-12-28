@@ -55,8 +55,6 @@ std::string whenShort(int64_t t) {
 
 namespace {
 
-std::string counted(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
-
 
 void heading(const char* s, float x, float y) { text(s, x, y, 14, col::subtle, Weight::Bold); }
 

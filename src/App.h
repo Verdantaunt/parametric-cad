@@ -54,6 +54,8 @@ constexpr int kTimelineW  = 266;  // browser width
 inline int    kDataW      = 0;    // width of the data panel when it is open (it pushes everything else right)
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 inline int    kPanelLeft  = 0;    // where small panels start: right of the browser, docked or floating
+// "1 shape", "3 shapes"
+inline std::string counted(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 constexpr int kPanelW     = 300;  // floating dialog
 constexpr float kFieldW   = 150;  // every box in a dialog is this wide, so they stand in one column
 constexpr float kRowH     = 28;   // from one row of a dialog to the next
@@ -299,6 +301,10 @@ private:
     void  lookAt(const SketchPlane& plane);
     bool allInView() const;  // the whole part is on the screen
     void  fitView();
+    Vector2 sidePanel(float w, bool alone);  // where a window beside the view goes: at the right under the view cube. Not `alone`: at the left while the stress or motion study is there
+    float freeRight(bool dialog) const;      // where the free part of the view ends: the nearest of the windows at the right
+    void  makeRoom();                        // slides the part out from under them
+    void  centreFree();                      // the middle of the view goes to the middle of the free part
     bool  pickPart(Vector3& point, Vector3& normal, float& distance, int* tri = nullptr) const;  // tri: which triangle of m_build
     bool  pickProfileUnderMouse(int& sketchId, int& shapeId) const;
     void  updateTitle();
@@ -1093,6 +1099,9 @@ private:
     void            panelPegs(Feature* f);
     int             holePrintRows(const Feature& f) const;  // 1 = it can have a roof, 2 = a layer to print on
     void            panelHolePrint(Feature* f);
+    float           m_sideLeft = 1e9f;        // left edge of the windows at the right this frame, and what makeRoom saw last
+    float           m_sideWas = 1e9f;
+    bool            m_roomAsk = false;        // the view was fitted: make room for the dialog as well
     bool            m_printOpen = false;
     std::vector<print::Issue> m_printIssues;
     int             m_printFor = -1;          // the build they belong to

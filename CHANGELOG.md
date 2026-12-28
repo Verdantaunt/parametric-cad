@@ -4,6 +4,18 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: tidier new windows
+
+- **The stress study, the motion study, the print check and Properties no longer lie on top of the part.** They all open at the right, under
+  the view cube, and the part slides out from under them. *Fit* (`F6`) leaves room for them too, and for an open dialog.
+- **Joint icons in the timeline** show which kind of joint it is, like in the browser.
+- **Labels on the stress picture** no longer lie on each other.
+- **Sheet settings** in a drawing has tick boxes instead of lists with *On* and *Off*.
+- **Right-click menus are split into groups** by thin lines, and the long ones take less room.
+- **A drawing sheet leaves room for the card at the right**, so opening *Sheet settings* no longer covers the sheet.
+- Small things: the Parameters window is tall enough for its rows, a fixed joint is called *fixed* everywhere, only the tool in use is lit up in
+  a sketch, and Move says what to click.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,
