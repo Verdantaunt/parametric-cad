@@ -604,12 +604,22 @@ void dropGoneNumbers(const Document& before, Document& now) {
     if (gone.empty()) return;
     auto uses = [&](const std::string& e) { const auto names = namesIn(e); return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return gone.count(n) > 0; }); };
     auto drop = [&](std::map<std::string, std::string>& exprs) { for (auto it = exprs.begin(); it != exprs.end();) it = uses(it->second) ? exprs.erase(it) : std::next(it); };
+    auto plain = [](const Param& p) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.6g", p.value / unitSize(p.unit));
+        return std::string(text);
+    };
     for (Param& p : now.params)
-        if (uses(p.expr)) {
-            char text[32];
-            std::snprintf(text, sizeof text, "%.6g", p.value / unitSize(p.unit));
-            p.expr = text;
-        }
+        if (uses(p.expr)) p.expr = plain(p);
+    for (size_t i = 0; i < now.variants.size() && i < before.variants.size(); i++) {  // each with what it was in that variant
+        auto& values = now.variants[i].values;
+        if (std::none_of(values.begin(), values.end(), [&](const auto& v) { return uses(v.second); })) continue;
+        Document then = before;
+        useVariant(then, (int)i);
+        applyParameters(then);
+        for (const Param& p : then.params)
+            if (auto it = values.find(p.name); it != values.end() && uses(it->second)) it->second = plain(p);
+    }
     for (Feature& f : now.features) {
         drop(f.exprs);
         for (Shape& s : f.shapes) drop(s.exprs);

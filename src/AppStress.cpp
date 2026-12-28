@@ -151,36 +151,11 @@ bool App::stressHidesBody(int id) const {
 
 // Puts a body into the study or takes it out again, with what is held and pushed on it.
 void App::stressToggleBody(StressStudy& st, int body) const {
-    auto drop = [&](auto& items) {
-        for (int i = (int)items.size() - 1; i >= 0; i--) {
-            auto& f = items[i].faces;
-            f.erase(std::remove_if(f.begin(), f.end(), [&](const StressFace& q) { return (q.body < 0 ? st.body : q.body) == body; }), f.end());
-            if (f.empty()) items.erase(items.begin() + i);
-        }
-    };
-    auto dropAll = [&] {
-        drop(st.holds);
-        drop(st.loads);
-        drop(st.warm);
-        st.probes.erase(std::remove_if(st.probes.begin(), st.probes.end(), [&](const StressFace& q) { return (q.body < 0 ? st.body : q.body) == body; }), st.probes.end());
-    };
-    for (size_t i = 0; i < st.more.size(); i++)
-        if (st.more[i].body == body) { dropAll(); st.more.erase(st.more.begin() + i); return; }
-    if (body != st.body) {
+    const bool in = body == st.body || std::any_of(st.more.begin(), st.more.end(), [&](const StressPart& p) { return p.body == body; });
+    if (!in) {
         if (st.body < 0) st.body = body;
         else if (st.more.size() < kMostParts - 1) st.more.push_back({body, st.material});
-        return;
-    }
-    if (st.more.empty()) return;
-    dropAll();  // the next one takes the first place
-    auto own = [&](auto& items) { for (auto& i : items) for (StressFace& f : i.faces) if (f.body == st.more[0].body) f.body = -1; };
-    own(st.holds);
-    own(st.loads);
-    own(st.warm);
-    for (StressFace& f : st.probes) if (f.body == st.more[0].body) f.body = -1;
-    st.body = st.more[0].body;
-    st.material = st.more[0].material;
-    st.more.erase(st.more.begin());
+    } else if (!st.more.empty()) dropFromStudy(st, body);
 }
 
 // Looks the picked faces up on the part as it is now (only when the part or the faces changed). The

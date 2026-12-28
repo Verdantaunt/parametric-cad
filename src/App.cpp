@@ -1286,6 +1286,7 @@ void App::rebuild() {
         else ++it;
     }
     tellLost();
+    for (const int top = m_doc.maxBody(); !m_hiddenBodies.empty() && *m_hiddenBodies.rbegin() > top;) m_hiddenBodies.erase(*m_hiddenBodies.rbegin());  // or the next new body can't be seen
     for (auto it = m_selBodies.begin(); it != m_selBodies.end();)  // what is gone can't stay selected
         if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), *it) == m_build.bodyIds.end()) it = m_selBodies.erase(it);
         else ++it;
@@ -2894,6 +2895,7 @@ void App::duplicateFeature(int id) {
     }
     f.id = m_doc.nextId++;
     f.name += " copy";
+    if (f.type == FeatureType::Move) ownCopies(m_doc, f);
     add.push_back(f);
     m_doc.features.insert(m_doc.features.begin() + idx + 1, add.begin(), add.end());
     if (m_rollback > idx) m_rollback += (int)add.size();

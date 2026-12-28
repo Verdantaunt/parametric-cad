@@ -3645,14 +3645,14 @@ int runCheck(int argc, char** argv) {
     attachParentConsole();
     for (int i = 1; i + 2 < argc; i++)
         if (!std::strcmp(argv[i], "--fuzz")) return checkDamagedFiles((unsigned)std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), true);
-    if ((only == "edits" || only == "time") && !files.empty()) {  // every change there is to these designs (demo12 = a built-in one)
+    if ((only == "edits" || only == "time" || only == "size") && !files.empty()) {  // every change there is to these designs (demo12 = a built-in one)
         int failed = 0;
         for (const std::string& f : files) {
             std::string text, err;
             Document d;
             if (f.rfind("demo", 0) == 0) d = makeDemo(std::atoi(f.c_str() + 4));
             else if (!readFile(f, text) || !loadDocument(text, d, err)) { std::printf("could not open %s: %s\n", f.c_str(), err.c_str()); failed++; continue; }
-            failed += (only == "time" ? timeEdits : checkEditsOf)(f.substr(f.find_last_of("/\\") + 1), d);
+            failed += (only == "time" ? timeEdits : only == "size" ? sizeOf : checkEditsOf)(f.substr(f.find_last_of("/\\") + 1), d);
         }
         return failed ? 1 : 0;
     }

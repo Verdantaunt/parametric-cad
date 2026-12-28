@@ -72,6 +72,7 @@ void App::monkeyStep() {
         return;
     }
     if (m_monkeyDone % 150 == 50) enterDrawing(true);  // a while with the drawing, which a random click seldom opens
+    if (m_monkeyDone % 450 == 250) enterRender(true);
     auto [x, y] = place();
     m_monkeyTodo.push_back([=] { play(kMouse, x, y); });
     int what = dice(100);
@@ -112,10 +113,27 @@ void App::monkeyStep() {
         int key = keys[dice(14)];
         monkeyKey(key);
         did = "key " + std::to_string(key);
-    } else if (what >= 96) {  // these have a small button and a list: random clicks rarely get that far
-        int tool = dice(3) ? 40 + dice(320) : 310 + dice(kConKinds);  // (a number no tool has does nothing)
-        m_monkeyTodo.push_back([this, tool] { m_menuPick = tool; });
-        did = "tool " + std::to_string(tool);
+    } else if (what >= 94) {  // most tools have a small button and a list: random clicks rarely get that far
+        const int kind = dice(4);
+        if (kind == 0) {  // a line of a right-click menu
+            const int pick = dice(3) == 0 ? 9850 + dice(20) : dice(3) == 0 ? 9410 + dice(20) : 5000 + dice(110);
+            m_monkeyTodo.push_back([this, pick] { m_menuPick = pick; });
+            did = "menu line " + std::to_string(pick);
+        } else {  // any tool there is, then a few clicks for what it works on, and often OK
+            indexCommands();
+            std::vector<const CmdEntry*> tools;
+            for (const auto& [id, e] : m_cmdIndex) if (e.enabled && (e.ctx == kCtxDrawing) == m_drawingWs && (e.ctx == kCtxSketch) == (m_mode == Mode::Sketch)) tools.push_back(&e);
+            if (tools.empty()) return;
+            const CmdEntry tool = *tools[dice((int)tools.size())];
+            m_monkeyTodo.push_back([this, tool] { runCommand(tool); });
+            did = "tool " + std::to_string(tool.id) + " " + tool.label;
+            for (int k = dice(4); k > 0; k--) {
+                const int px = w / 2 - 150 + dice(300), py = h / 2 - 120 + dice(240);
+                for (int e : {(int)kMouse, (int)kButtonDown, (int)kButtonUp}) m_monkeyTodo.push_back([=] { play(e, e == kMouse ? px : 0, e == kMouse ? py : 0); });
+                did += ", click " + std::to_string(px) + " " + std::to_string(py);
+            }
+            if (dice(3)) { monkeyKey(KEY_ENTER); did += ", Enter"; }
+        }
     } else {
         static const int keys[] = {KEY_Z, KEY_Z, KEY_Z, KEY_Y, KEY_C, KEY_V, KEY_D, KEY_A, KEY_S, KEY_T, KEY_K, KEY_N, KEY_W, KEY_E, KEY_TAB, KEY_H, KEY_X};
         bool ctrl = dice(2);

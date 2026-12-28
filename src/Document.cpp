@@ -888,6 +888,74 @@ int Document::maxBody(int exceptId) const {
     return m;
 }
 
+void dropFromStudy(StressStudy& st, int body) {
+    const auto on = [&](const StressFace& q) { return (q.body < 0 ? st.body : q.body) == body; };
+    auto drop = [&](auto& items) {
+        for (int i = (int)items.size() - 1; i >= 0; i--) {
+            auto& f = items[i].faces;
+            f.erase(std::remove_if(f.begin(), f.end(), on), f.end());
+            if (f.empty()) items.erase(items.begin() + i);
+        }
+    };
+    const bool first = st.body == body;
+    drop(st.holds);
+    drop(st.loads);
+    drop(st.warm);
+    st.probes.erase(std::remove_if(st.probes.begin(), st.probes.end(), on), st.probes.end());
+    if (on(st.dropSpot)) { st.dropSpot = {}; if (st.dropOn == 6) st.dropOn = 0; }
+    st.touches.erase(std::remove_if(st.touches.begin(), st.touches.end(), [&](const StressTouch& t) { return t.a == body || t.b == body; }), st.touches.end());
+    st.more.erase(std::remove_if(st.more.begin(), st.more.end(), [&](const StressPart& p) { return p.body == body; }), st.more.end());
+    if (!first) return;
+    if (st.more.empty()) { st.body = -1; return; }
+    const StressPart next = st.more[0];
+    auto own = [&](StressFace& f) { if (f.body == next.body) f.body = -1; };
+    for (StressHold& h : st.holds) for (StressFace& f : h.faces) own(f);
+    for (StressLoad& l : st.loads) for (StressFace& f : l.faces) own(f);
+    for (StressHeat& w : st.warm) for (StressFace& f : w.faces) own(f);
+    for (StressFace& f : st.probes) own(f);
+    own(st.dropSpot);
+    st.body = next.body;
+    st.material = next.material;
+    st.more.erase(st.more.begin());
+}
+
+void forgetBodies(Document& doc, const std::set<int>& gone) {
+    if (gone.empty()) return;
+    const auto is = [&](int b) { return gone.count(b) > 0; };
+    auto drop = [&](auto& list, const auto& which) { list.erase(std::remove_if(list.begin(), list.end(), which), list.end()); };
+    const auto on = [&](const auto& f) { return is(f.body); };
+    for (int b : gone) {
+        doc.bodyNames.erase(b);
+        doc.bodyColors.erase(b);
+        if (b == 1) doc.color = {0, 0, 0, 0};
+        doc.hiddenBodies.erase(b);
+        doc.render.materials.erase(b);
+        doc.render.tweaks.erase(b);
+        dropFromStudy(doc.stress, b);
+    }
+    drop(doc.render.faces, on);
+    drop(doc.render.decals, on);
+    drop(doc.okTouch, [&](const std::pair<int, int>& p) { return is(p.first) || is(p.second); });
+    for (Component& c : doc.components) if (!c.inserted) drop(c.bodies, is);
+    for (RigidGroup& g : doc.rigidGroups) drop(g.bodies, is);
+    for (int i = 0; i < doc.sheetCount(); i++) {
+        drop(doc.sheet(i).balloons, on);
+        for (int b : gone) doc.sheet(i).partMaterials.erase(b);
+    }
+}
+
+void forgetUnusedBodies(const Document& before, Document& now) {
+    std::set<int> gone;
+    for (int b = now.maxBody() + 1; b <= before.maxBody(); b++) gone.insert(b);
+    forgetBodies(now, gone);
+}
+
+void ownCopies(const Document& doc, Feature& f) {
+    int next = doc.maxBody();
+    if (f.copyBody > 0) f.copyBody = ++next;
+    for (int& b : f.copyBodies) b = ++next;
+}
+
 void syncComponents(Document& doc) {
     std::vector<Component>& list = doc.components;
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Component& c) { return c.inserted && !doc.find(c.id); }), list.end());
@@ -1453,7 +1521,7 @@ void deleteStep(Document& doc, int id) {
     const int idx = doc.indexOf(id);
     if (idx < 0) return;
     const Document before = doc;
-    struct Formulas { const Document& was; Document& now; ~Formulas() { dropGoneNumbers(was, now); } } formulas{before, doc};  // (at every return)
+    struct Tidy { const Document& was; Document& now; ~Tidy() { dropGoneNumbers(was, now); forgetUnusedBodies(was, now); } } tidy{before, doc};  // (at every return)
     const bool isSketch = doc.features[idx].type == FeatureType::Sketch;
     const int own = ownSketch(doc, doc.features[idx]), from = isSketch ? -1 : doc.features[idx].sketchId;
     const int plane = ownPlane(doc, isSketch ? id : own);
