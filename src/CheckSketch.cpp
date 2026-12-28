@@ -214,7 +214,46 @@ int checkSketchAuto() {
         placeDimension(f, r, {6, -8});
         want(!r.across, "on this side it is the distance");
     }
-    std::printf("%s %-24s%s\n", bad.empty() ? "ok  " : "FAIL", "sketch-auto", bad.empty() ? " scale to the first size, constrain the rest, what can move, edges and diameters" : "");
+    {   // offset: lines, arcs and corners, and what follows
+        auto put = [&](Feature& f, int from, float by) {
+            Shape s;
+            SketchRule r;
+            if (!makeOffset(f, planOffset(f, from), by, s, r)) return -1;
+            s.id = f.nextShapeId++;
+            f.shapes.push_back(s);
+            for (SketchRef& q : r.refs) if (q.shape == -1) q.shape = s.id;
+            return addSketchRule(f, r) == RuleFit::Good ? s.id : -1;
+        };
+        Feature f = withRect();
+        int id = put(f, 1, -5);  // (it runs left round, so the right is outside)
+        want(id > 0 && near2(shapeOf(f, id)->pts[0], {-5, -5}) && near2(shapeOf(f, id)->pts[2], {45, 25}), "5 mm outside a rectangle, with sharp corners");
+        for (SketchRule& q : f.rules)
+            if (q.type == RuleType::Distance && q.value == 40) q.value = 60;
+        want(solveSketchRules(f) && allHold(f) && std::fabs(shapeOf(f, id)->pts[2].x - shapeOf(f, id)->pts[0].x - 70) < 0.01f, "wider, and it is still 5 mm outside");
+        want(sketchFreedom(f).dof == 2, "with nothing more to hold it (" + std::to_string(sketchFreedom(f).dof) + ")");
+        for (SketchRule& q : f.rules)
+            if (q.type == RuleType::Offset) q.value = 2;
+        want(solveSketchRules(f) && std::fabs(shapeOf(f, id)->pts[2].x - shapeOf(f, id)->pts[0].x - 64) < 0.01f, "and 2 when that is typed");
+        want(put(f, 1, 30) < 0, "not further in than there is room");
+        const DimensionPicture pic = pictureOf(f, f.rules.back(), 5);
+        want(pic.ok && std::fabs(Vector2Distance(pic.a, pic.b) - 2) < 0.01f, "its dimension goes from the one to the other");
+
+        Shape l = line(1, {{0, 0}, {40, 0}, {40, 30}}, false);
+        filletCorner(l, 1, 8);
+        Feature g = sketch({l, line(2, {{10, 50}, {40, 30}}, false), circle(3, {100, 0}, 20)});
+        want(planOffset(g, 1).from.size() == 4 && planOffset(g, 2).from.size() == 4 && !planOffset(g, 2).closed, "what is joined comes along");
+        id = put(g, 1, 3);
+        float r = 0;
+        Vector2 c;
+        want(id > 0 && refCircle(g, {id, RefKind::Circle, 1}, c, r) && std::fabs(r - 5) < 0.01f && allHold(g), "round the inside of a corner R8 is R5");
+        want(put(g, 1, 9) < 0, "9 inside a corner of 8 leaves no arc");
+        id = put(g, 3, -4);
+        want(id > 0 && std::fabs(shapeOf(g, id)->diameter - 28) < 0.01f, "outside a circle");
+        solveSketchRules(g, {{{3, RefKind::Point, 0}, {120, 5}}});
+        want(near2(shapeOf(g, id)->pos, shapeOf(g, 3)->pos), "that stays round it");
+        want(offsetTo(g, planOffset(g, 1), {20, 6}) > 5.9f && offsetTo(g, planOffset(g, 1), {20, -6}) < -5.9f, "the mouse says which side");
+    }
+    std::printf("%s %-24s%s\n", bad.empty() ? "ok  " : "FAIL", "sketch-auto", bad.empty() ? " scale to the first size, constrain the rest, what can move, edges and diameters, offset" : "");
     for (const std::string& b : bad) std::printf("       - %s\n", b.c_str());
     return bad.empty() ? 0 : 1;
 }

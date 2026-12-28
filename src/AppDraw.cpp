@@ -2070,7 +2070,7 @@ void App::drawToolbar() {
             }
         }
     }
-    if ((m_menuPick >= 5000 && m_menuPick < 5200) || (m_menuPick >= 9410 && m_menuPick < 9430) || (m_menuPick >= 9850 && m_menuPick < 9900)) {  // right-click menu
+    if ((m_menuPick >= 5000 && m_menuPick < 5200) || (m_menuPick >= 9410 && m_menuPick < 9430) || (m_menuPick >= 9850 && m_menuPick < 9900) || (m_menuPick >= 10610 && m_menuPick < 10700)) {  // right-click menu
         int id = m_menuPick;
         m_menuPick = -1;
         runContextPick(id);
@@ -2495,7 +2495,7 @@ void App::drawToolbar() {
         g = groupStart();
         const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (Esc).");
         if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
-        if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nClick a shape: an outline at a distance around it,\nor a wall of that thickness round an open line.", m_sketchWait == SketchWait::Offset)) offsetSelectedShape();
+        if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nClick a line or a shape, then how far beside it. The new\nlines keep that distance when the first ones change.", m_tool == SketchTool::Offset)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nClick a shape or drag a box over several, then click\na straight line (or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror || m_sketchWait == SketchWait::Mirror))
             startSketchMirror();
         if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nClick a shape or drag a box over several, then copy\nthem in a row or in a circle around any point.", m_tool == SketchTool::Pattern || m_sketchWait == SketchWait::Pattern))
@@ -4669,6 +4669,11 @@ void App::drawPropertiesBody(float x) {
                 panelToggle("Size is", "Corners", "Flats", m_polyFlats);
                 m_panelY += 8;
             }
+            if (m_tool == SketchTool::Offset) {
+                panelToggle("Open lines", "Beside", "Wall", m_offsetWall);
+                panelText(m_offsetWall ? "A wall as thick as you say, with the line in the middle. The line becomes a helper line." : "Click a line or a shape, move the mouse to one side, and type the distance or click. It stays that far away.", kSubtle);
+                m_panelY += 8;
+            }
             if (m_tool == SketchTool::Fillet) {
                 panelToggle("Corner", "Round", "Chamfer", m_cornerChamfer);
                 panelNumber(16, m_cornerChamfer ? "Chamfer size (mm)" : "Corner radius (mm)", m_cornerRadius);
@@ -4894,7 +4899,7 @@ void App::drawStatus() {
     case Mode::Sketch:
         switch (m_tool) {
         case SketchTool::Select:
-            if (m_sketchWait != SketchWait::None) { hint = m_sketchWait == SketchWait::Offset ? "Offset: click the line or shape to go around. Esc: stop." : "Click the shape to copy, or drag a box over several. Esc: stop."; break; }
+            if (m_sketchWait != SketchWait::None) { hint = "Click the shape to copy, or drag a box over several. Esc: stop."; break; }
             if (const Feature* f = currentSketch(); f && f->shapes.empty()) { hint = "L: line, R: rectangle, C: circle, A: arc. S: search all tools. Enter: finish sketch."; break; }
             hint = "Drag a point, line or circle edge to change it, the inside to move it. Double-click a line: all that is joined. D: dimension. L/R/C: draw. Enter: finish sketch."; break;
         case SketchTool::Arc:
@@ -4996,6 +5001,9 @@ void App::drawStatus() {
             break;
         case SketchTool::TanCircle:
             hint = m_tanLines.empty() ? "Click a straight line that the circle should touch." : m_tanLines.size() == 1 ? "Click the next line it should touch." : "Click a third line, or click (or type) how big it gets.";
+            break;
+        case SketchTool::Offset:
+            hint = m_started ? "Move to the side it should go, and click or type how far. Esc: another line." : "Click a line or a shape to go beside. What it is joined to comes along.";
             break;
         case SketchTool::Break:
             hint = "Click a line or an arc where it should be broken in two. Near a crossing it breaks right there.";

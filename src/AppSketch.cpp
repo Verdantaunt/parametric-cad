@@ -32,7 +32,7 @@ bool App::sketchDraws() const {  // tools that put down points
     switch (m_tool) {
     case SketchTool::Select: case SketchTool::Project: case SketchTool::Fillet: case SketchTool::Mirror:
     case SketchTool::Dimension: case SketchTool::Trim: case SketchTool::Extend: case SketchTool::Honeycomb: case SketchTool::Rule: case SketchTool::Intersect:
-    case SketchTool::TanCircle: case SketchTool::Break: return false;
+    case SketchTool::TanCircle: case SketchTool::Break: case SketchTool::Offset: return false;
     case SketchTool::Pattern: return m_spCircular != 0;  // (its centre)
     default: return true;
     }

@@ -231,7 +231,7 @@ AutoResult autoConstrain(Feature& sk, float away) {
         if (use[i] && (offers[i].labelOffset.x != 0 || offers[i].labelOffset.y != 0)) (offers[i].labelOffset.x == 0 ? below : beside).push_back(i);
     for (std::vector<size_t>* side : {&below, &beside}) {
         std::stable_sort(side->begin(), side->end(), [&](size_t a, size_t b) { return offers[a].value < offers[b].value; });
-        for (size_t k = 0; k < side->size(); k++) (side == &below ? offers[(*side)[k]].labelOffset.y : offers[(*side)[k]].labelOffset.x) -= (float)k * away * 0.9f;
+        for (size_t k = 0; k < side->size(); k++) (side == &below ? offers[(*side)[k]].labelOffset.y : offers[(*side)[k]].labelOffset.x) -= (float)(k + 1) * away;  // (the row next to the shape is for the lengths of its own lines)
     }
     Feature test = sk;
     for (size_t i = 0; i < offers.size(); i++)
@@ -247,4 +247,127 @@ AutoResult autoConstrain(Feature& sk, float away) {
         if (use[i] && addSketchRule(sk, offers[i]) == RuleFit::Good) count(offers[i]);
     if (const SketchFreedom f = sketchFreedom(sk); f.valid) out.left = f.dof;
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// Offset
+// ---------------------------------------------------------------------------
+namespace {
+const Shape* shapeOf(const Feature& sk, int id) {
+    for (const Shape& s : sk.shapes)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+bool hasLines(const Shape& s) { return (s.type == ShapeType::Polyline && !s.spline && s.pts.size() > 1 && s.radius <= 0) || (s.type == ShapeType::Rect && s.radius <= 0) || s.type == ShapeType::Polygon; }
+SketchRef sideOf(const Shape& s, int i) {
+    return {s.id, s.type == ShapeType::Polyline && i < (int)s.bulges.size() && std::fabs(s.bulges[i]) > 1e-5f ? RefKind::Circle : RefKind::Line, i};
+}
+float around(const Polygon2& l) {
+    float a = 0;
+    for (size_t i = 0; i < l.size(); i++) a += cross(l[i], l[(i + 1) % l.size()]);
+    return a / 2;
+}
+Polygon2 flatChain(const Feature& sk, const OffsetPlan& plan) {  // the chain as points
+    std::vector<Vector2> pts;
+    std::vector<float> bulges;
+    if (!offsetOutline(sk, plan.from, plan.closed, 0, pts, bulges)) return {};
+    return expandBulges(pts, bulges, plan.closed);
+}
+bool crossesItself(const Polygon2& l, bool closed) {
+    const size_t n = l.size(), segs = closed ? n : n - 1;
+    if (n > 600) return false;
+    for (size_t i = 0; i < segs; i++)
+        for (size_t j = i + 2; j < segs; j++) {
+            if (closed && i == 0 && j == segs - 1) continue;
+            const Vector2 a = l[i], b = l[(i + 1) % n], c = l[j], d = l[(j + 1) % n], u = Vector2Subtract(b, a), v = Vector2Subtract(d, c);
+            if (cross(u, Vector2Subtract(c, a)) * cross(u, Vector2Subtract(d, a)) < 0 && cross(v, Vector2Subtract(a, c)) * cross(v, Vector2Subtract(b, c)) < 0) return true;
+        }
+    return false;
+}
+}  // namespace
+
+OffsetPlan planOffset(const Feature& sk, int id) {
+    OffsetPlan out;
+    const Shape* s = shapeOf(sk, id);
+    if (!s || s->type == ShapeType::Text || (s->type == ShapeType::Polyline && s->pts.size() < 2)) return out;
+    out.shape = id;
+    out.whole = s->type == ShapeType::Circle || s->type == ShapeType::Slot;
+    if (out.whole) { out.from = {{id, RefKind::Circle, 0}}; out.closed = true; return out; }
+    out.closed = shapeClosed(*s);
+    if (!hasLines(*s)) { out.outline = true; return out; }
+    const int n = s->type == ShapeType::Polyline ? segmentCount(*s) : (int)shapeKeyPoints(*s).size() - 1;
+    for (int i = 0; i < n; i++) out.from.push_back(sideOf(*s, i));
+    if (out.closed) return out;
+    // open: what it is joined to at its ends belongs to it, as long as there is only one way on
+    std::set<int> used{id};
+    Vector2 first = s->pts.front(), last = s->pts.back();
+    for (int end = 0; end < 2 && !out.closed; end++)
+        for (;;) {
+            Vector2& at = end ? first : last;
+            const Shape* next = nullptr;
+            int ways = 0;
+            for (const Shape& o : sk.shapes) {
+                if (o.type != ShapeType::Polyline || o.construction != s->construction || shapeClosed(o) || !hasLines(o) || used.count(o.id)) continue;
+                if (std::min(Vector2Distance(o.pts.front(), at), Vector2Distance(o.pts.back(), at)) < 1e-3f) { next = &o; ways++; }
+            }
+            if (ways != 1) break;
+            used.insert(next->id);
+            const bool turned = Vector2Distance(next->pts.back(), at) < Vector2Distance(next->pts.front(), at);
+            const int m = segmentCount(*next);
+            for (int i = 0; i < m; i++) {
+                const SketchRef side = sideOf(*next, turned ? m - 1 - i : i);
+                if (end) out.from.insert(out.from.begin(), side); else out.from.push_back(side);
+            }
+            at = turned ? next->pts.front() : next->pts.back();
+            if (Vector2Distance(first, last) < 1e-3f) { out.closed = true; break; }
+        }
+    return out;
+}
+
+float offsetTo(const Feature& sk, const OffsetPlan& plan, Vector2 p) {
+    const Shape* s = shapeOf(sk, plan.shape);
+    if (!s) return 0;
+    if (s->type == ShapeType::Circle) return s->diameter / 2 - Vector2Distance(p, s->pos);
+    const Polygon2 l = plan.outline || plan.whole ? shapeOutline(*s) : flatChain(sk, plan);
+    float best = 1e9f, way = 0, sharp = -1;
+    const size_t n = l.size();
+    for (size_t i = 0; i + (plan.closed ? 0 : 1) < n; i++) {
+        const Vector2 a = l[i], ab = Vector2Subtract(l[(i + 1) % n], a), v = Vector2Subtract(p, a);
+        const float len2 = std::max(Vector2DotProduct(ab, ab), 1e-12f), t = Clamp(Vector2DotProduct(v, ab) / len2, 0, 1);
+        const float d = Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t))), side = cross(ab, v) / std::sqrt(len2);
+        // out from a corner two of them are as near: the one that the point is most straight out from knows the side. Its distance
+        // is the one of the line, as the corner of the offset is sharp
+        if (d < best - 1e-4f || (d < best + 1e-4f && std::fabs(side) > sharp)) { best = std::min(best, d); sharp = std::fabs(side); way = side; }
+    }
+    return n < 2 ? 0 : way;
+}
+
+bool makeOffset(const Feature& sk, const OffsetPlan& plan, float by, Shape& out, SketchRule& r) {
+    const Shape* s = shapeOf(sk, plan.shape);
+    if (!s || plan.outline || std::fabs(by) < 1e-4f) return false;
+    r = rule(RuleType::Offset, {{-1, plan.from[0].kind, 0}});  // (-1: the new shape, see kNewShape)
+    r.refs.insert(r.refs.end(), plan.from.begin(), plan.from.end());
+    r.value = std::fabs(by);
+    r.flag = by < 0 ? -1 : 1;
+    out = Shape{};
+    if (plan.whole) {
+        out.type = s->type;
+        out.pos = s->pos;
+        out.pos2 = s->pos2;
+        out.diameter = s->diameter - 2 * by;
+        return out.diameter > 1e-2f;
+    }
+    out.closed = plan.closed;
+    if (!offsetOutline(sk, plan.from, plan.closed, by, out.pts, out.bulges)) return false;
+    return !crossesItself(expandBulges(out.pts, out.bulges, out.closed), out.closed);
+}
+
+bool outlineOffset(const Feature& sk, const OffsetPlan& plan, float by, Shape& out) {
+    const Shape* s = shapeOf(sk, plan.shape);
+    if (!s || !shapeClosed(*s)) return false;
+    out = Shape{};
+    out.type = ShapeType::Offset;
+    out.sourceShape = plan.shape;
+    out.w = around(shapeOutline(*s)) < 0 ? by : -by;  // (its number counts outwards)
+    return std::fabs(by) > 1e-4f;
 }

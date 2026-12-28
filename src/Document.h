@@ -85,7 +85,8 @@ struct SketchRef {
     bool operator==(const SketchRef& o) const { return shape == o.shape && kind == o.kind && index == o.index; }
 };
 enum class RuleType { Coincident, PointOnLine, PointOnCircle, Midpoint, Horizontal, Vertical, Parallel, Perpendicular,
-                      Tangent, Concentric, Equal, Symmetric, Fix, Distance, HDistance, VDistance, Angle, Diameter, Radius, Collinear };
+                      Tangent, Concentric, Equal, Symmetric, Fix, Distance, HDistance, VDistance, Angle, Diameter, Radius, Collinear,
+                      Offset };  // refs[0] is a line of the new shape, the others are what it runs beside, one after the other
 struct SketchRule {
     RuleType               type = RuleType::Coincident;
     std::vector<SketchRef> refs;

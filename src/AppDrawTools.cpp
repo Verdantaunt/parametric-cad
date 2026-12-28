@@ -47,6 +47,19 @@ bool App::drawnNow(Shape& s, bool& half) const {
     const float step = gridStep();
     if (m_tool == SketchTool::TanCircle) return tangentCircle(s);
     if (!m_started) return false;
+    if (m_tool == SketchTool::Offset) {
+        const Feature* sk = m_doc.find(m_sketchId);
+        const float by = offsetBy();
+        SketchRule r;
+        if (!sk || std::fabs(by) < 1e-4f) return false;
+        if (!m_offset.closed && (m_offsetWall || m_offset.outline)) {
+            s.type = ShapeType::Offset;
+            s.sourceShape = m_offset.shape;
+            s.w = std::fabs(by) * (hasA ? 1 : 2);
+            return true;
+        }
+        return makeOffset(*sk, m_offset, by, s, r) || outlineOffset(*sk, m_offset, by, s);
+    }
     if (m_tool == SketchTool::Polygon) {
         const int n = std::clamp(hasB && b >= 3 ? (int)std::lround(b) : (int)std::lround(m_polySides), 3, 64);
         const Vector2 d = Vector2Subtract(m_mouse2D, m_start);
@@ -115,6 +128,11 @@ void App::drawNewShape(const Feature& sk) const {
     if (!drawnNow(s, half)) return;
     if (s.type == ShapeType::Slot) line(s.pos, s.pos2, half ? col::highlight : Fade(col::highlight, 0.4f));
     if (half && s.type == ShapeType::Slot) return;
+    if (s.type == ShapeType::Offset) {
+        for (const Polygon2& l : shapeLoops(s, sk.shapes))
+            for (size_t i = 0; i < l.size(); i++) line(l[i], l[(i + 1) % l.size()], col::highlight);
+        return;
+    }
     const Polygon2 o = s.type == ShapeType::Polyline ? expandBulges(s.pts, s.bulges, s.closed) : shapeOutline(s);
     for (size_t i = 0; i + (shapeClosed(s) ? 0 : 1) < o.size(); i++) line(o[i], o[(i + 1) % o.size()], col::highlight);
     if (m_tool == SketchTool::MidLine) DrawSphere(sk.plane.to3D(m_start, 0.05f), pixelSize() * 3, col::highlight);
@@ -131,6 +149,12 @@ void App::commitNewShape(bool fromEnter) {
         return;
     }
     if (m_tool == SketchTool::TanCircle) { tangentClick(fromEnter); return; }
+    if (m_tool == SketchTool::Offset) {
+        if (m_started) commitOffset();
+        else if (!fromEnter && m_offset) startOffset(m_offset.shape);
+        else if (!fromEnter) message("Click a line or a shape to go beside");
+        return;
+    }
     if (!m_started) {
         if (fromEnter) return;
         m_start = m_mouse2D;
@@ -211,6 +235,12 @@ void App::newShapeSizes(const std::function<void(int, Vector2, float, const char
     const Camera cam = m_orbit.camera();
     const Feature* sk = m_doc.find(m_sketchId);
     auto screen = [&](Vector2 p) { return ui::toScreen(sk->plane.to3D(p, 0.05f), cam); };
+    if (m_tool == SketchTool::Offset) {
+        const Vector2 m = GetMousePosition();
+        const bool wall = s.type == ShapeType::Offset && !m_offset.closed;
+        box(0, {m.x, m.y - 34}, wall ? s.w : std::fabs(offsetBy()), "mm", wall ? "Wall" : "Offset");
+        return;
+    }
     if (m_tool == SketchTool::Polygon) {
         const Vector2 c = screen(s.pos);
         const float size = typed(0, has);
@@ -233,6 +263,66 @@ void App::newShapeSizes(const std::function<void(int, Vector2, float, const char
         box(0, {c.x - (half ? 0 : 46), c.y - 34}, l, "mm", m_tool == SketchTool::SlotOverall ? "Whole length" : "Length");
         if (!half) box(1, {c.x + 46, c.y - 34}, s.diameter, "mm", "Width");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Offset: lines at a distance beside others
+// ---------------------------------------------------------------------------
+void App::offsetHover(const Feature& sk) {
+    if (m_started) return;
+    m_offset = OffsetPlan{};
+    if (m_mouseOnPlane && mouseInViewport())
+        if (const SketchPart p = pickSketchPart(sk); p.shape >= 0) m_offset = planOffset(sk, p.shape);
+}
+
+void App::startOffset(int shape) {
+    const Feature* sk = currentSketch();
+    if (!sk || !(m_offset = planOffset(*sk, shape))) return;
+    m_started = true;
+    m_fields[0].clear();
+    m_activeField = 0;
+}
+
+float App::offsetBy() const {
+    const Feature* sk = m_doc.find(m_sketchId);
+    if (!sk || !m_offset) return 0;
+    bool has;
+    const float a = typed(0, has), to = offsetTo(*sk, m_offset, m_mouseRaw2D), side = to < 0 ? -1.0f : 1.0f;
+    if (has) return a * side;
+    const float step = gridStep();
+    return step > 0 ? side * std::max(step, std::round(std::fabs(to) / step) * step) : to;
+}
+
+void App::commitOffset() {
+    const Feature* sk = currentSketch();
+    Shape s;
+    bool half, has;
+    typed(0, has);
+    if (!sk || !drawnNow(s, half)) { message("It can't go that far to this side: a part of it would be gone"); return; }
+    const bool outline = s.type == ShapeType::Offset, wall = outline && !m_offset.closed;
+    if (wall && m_offset.from.size() > (size_t)std::max(1, segmentCount(*shapeOf(*sk, m_offset.shape)))) { message("A wall goes round one shape at a time. Extrude the lines as a thin wall instead: Extrude, then Thin."); return; }
+    m_snapHits.clear();
+    m_newRules.clear();
+    if (!outline) {
+        SketchRule r;
+        makeOffset(*sk, m_offset, offsetBy(), s, r);
+        r.value = std::fabs(r.value);
+        if (has) keepFormula(r);
+        m_newRules.push_back(r);
+    }
+    const int from = m_offset.shape;
+    s.construction = !outline && shapeOf(*sk, from)->construction;
+    m_started = false;
+    m_fields[0].clear();
+    m_offset = OffsetPlan{};
+    const int id = addDrawn(s);
+    if (wall)  // the line itself only guides the wall now
+        for (Shape& o : currentSketch()->shapes)
+            if (o.id == from) o.construction = true;
+    if (wall) rebuild();
+    setSketchTool(SketchTool::Select);
+    m_selectedShape = id;
+    if (outline && !wall) message("This far in some of the lines are gone, so it is one outline that follows the shape. Its lines can't be picked one by one.");
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +413,7 @@ void App::tangentClick(bool fromEnter) {
 void App::lineToolHover(const Feature& sk) {
     m_tanHoverOk = false;
     m_breakShape = -1;
+    if (m_tool == SketchTool::Offset) { offsetHover(sk); return; }
     if (!m_mouseOnPlane) return;
     const float px = pixelSize();
     SketchEntity e;
@@ -373,6 +464,14 @@ void App::drawLineTools(const Feature& sk) const {
         if (m_tanHoverOk) refs.push_back(m_tanHover);
         for (const SketchRef& r : refs)
             if (Vector2 a, b; refLine(r.shape >= kPartShape ? all : sk, r, a, b)) DrawLineEx(scr(a), scr(b), 3, col::highlight);
+    }
+    if (m_tool == SketchTool::Offset && m_offset) {
+        std::set<int> all{m_offset.shape};
+        for (const SketchRef& r : m_offset.from) all.insert(r.shape);
+        for (const Shape& s : sk.shapes)
+            if (all.count(s.id))
+                for (const Polygon2& l : shapeLoops(s, sk.shapes))
+                    for (size_t i = 0; i + (shapeClosed(s) ? 0 : 1) < l.size(); i++) DrawLineEx(scr(l[i]), scr(l[(i + 1) % l.size()]), 3, m_started ? col::accent : col::highlight);
     }
     if (m_tool == SketchTool::Break && m_breakShape >= 0) {
         const Vector2 p = scr(m_breakAt);

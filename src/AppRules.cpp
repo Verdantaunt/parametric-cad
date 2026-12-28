@@ -757,7 +757,6 @@ void App::ruleMenuPick(int id) {
         r.exprs.clear();
         r.labelOffset = {0, 0};
         if (r.value < 0.01f) { message("There is no distance between them to measure"); return; }
-        if (r.refs.size() == 2 && r.refs[0].kind == RefKind::Line && r.refs[1].kind == RefKind::Line) r.across = !r.across && id == 10613;
     } else if (id == 5062) {
         bool toRadius = r.type == RuleType::Diameter;
         r.type = toRadius ? RuleType::Radius : RuleType::Diameter;

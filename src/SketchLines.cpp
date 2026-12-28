@@ -493,7 +493,7 @@ static void fitRule(const Feature& sk, SketchRule& r, float grown) {
         r.exprs.clear();
     }
     r.labelOffset = Vector2Scale(r.labelOffset, grown);
-    if (r.type == RuleType::Tangent || r.type == RuleType::Angle || r.type == RuleType::HDistance || r.type == RuleType::VDistance || r.type == RuleType::Distance) orientRule(sk, r);
+    if (r.type == RuleType::Tangent || r.type == RuleType::Angle || r.type == RuleType::HDistance || r.type == RuleType::VDistance || r.type == RuleType::Distance || r.type == RuleType::Offset) orientRule(sk, r);
 }
 
 static bool between(const SketchRule& r, const std::set<int>& ids) {  // nothing in it from outside

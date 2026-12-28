@@ -24,6 +24,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "SketchSolver.h"
+#include "SketchAuto.h"
 #include "SketchSnap.h"
 #include "SketchLines.h"
 #include "Components.h"
@@ -132,7 +133,7 @@ struct ConstraintInfo { int id; ui::Icon icon; const char* name; const char* tip
 const ConstraintInfo& constraintInfo(int kind);
 
 enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre, Intersect,
-                        Point, MidLine, SlotOverall, SlotCentre, SlotArc, TanCircle, Break, Move };
+                        Point, MidLine, SlotOverall, SlotCentre, SlotArc, TanCircle, Break, Move, Offset };
 
 // What of a sketch is under the mouse: a point, a line or circle, or a shape as a whole (its inside).
 struct SketchPart {
@@ -938,6 +939,13 @@ private:
     void                 ruleMark(RuleType t, Rectangle r, Color c) const;
     void                 drawAim(const Feature& sk, Vector2 at) const;
     void                 drawSketchDrag(const Feature& sk) const;
+    // ---- offset ----
+    OffsetPlan           m_offset;               // what it goes beside (while it is being placed), or what a click would take
+    int                  m_offsetWall = 0;       // an open line: a wall round it instead of a line beside it
+    float                offsetBy() const;       // how far to the left, from the mouse and what is typed
+    void                 startOffset(int shape);
+    void                 offsetHover(const Feature& sk);
+    void                 commitOffset();
     bool                 sectionOn() const { return m_section || (m_slice && m_mode == Mode::Sketch); }
 
     // measure
@@ -1368,7 +1376,7 @@ private:
     bool     typeText(int id, std::string& buf, float textX, float size, bool any);  // any: other letters than a-z too
     float    caretX(const std::string& buf, float size) const;
     // Offset, Mirror and Pattern without a selection wait for a click on the shape
-    enum class SketchWait { None, Offset, Mirror, Pattern, Move };
+    enum class SketchWait { None, Mirror, Pattern, Move };
     SketchWait m_sketchWait = SketchWait::None;
     void     waitForShape(SketchWait what);
     void     shapeArrived();

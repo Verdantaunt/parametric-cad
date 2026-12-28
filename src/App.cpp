@@ -3597,7 +3597,7 @@ void App::sketchCommit(bool fromEnter) {
         return;
     }
     case SketchTool::Slot: case SketchTool::SlotOverall: case SketchTool::SlotCentre: case SketchTool::SlotArc:
-    case SketchTool::Polygon: case SketchTool::MidLine: case SketchTool::Point: case SketchTool::TanCircle:
+    case SketchTool::Polygon: case SketchTool::MidLine: case SketchTool::Point: case SketchTool::TanCircle: case SketchTool::Offset:
         commitNewShape(fromEnter);
         return;
     case SketchTool::Break:
@@ -3973,28 +3973,10 @@ void App::offsetSelectedShape() {
     const Shape* src = nullptr;
     for (const Shape& s : sk->shapes)
         if (s.id == m_selectedShape) src = &s;
-    if (!src) { waitForShape(SketchWait::Offset); return; }
-    if (src->type == ShapeType::Text) { message("Text can't be offset"); return; }
-    bool open = !shapeClosed(*src);
-    int srcId = src->id;
-    beginChange();
-    sk = currentSketch();
-    Shape s;
-    s.id = sk->nextShapeId++;
-    s.type = ShapeType::Offset;
-    s.sourceShape = srcId;
-    s.w = 2.0f;
-    sk->shapes.push_back(s);
-    if (open)  // the line itself only guides the wall now
-        for (Shape& o : sk->shapes)
-            if (o.id == srcId) o.construction = true;
-    m_selectedShape = s.id;
-    rebuild();
-    m_focusField = 91;
-    m_fieldBuf = "2";
-    m_fieldFresh = true;
-    m_focusFrame = m_frame;
-    m_fieldUndoTaken = true;
+    if (src && src->type == ShapeType::Text) { message("Text can't be offset"); return; }
+    const int id = src ? src->id : -1;
+    setSketchTool(SketchTool::Offset);
+    if (id >= 0) startOffset(id);
 }
 
 void App::moveFeature(int id, int dir) {
@@ -4326,7 +4308,7 @@ void App::updateHover() {
                 Vector2 on;
                 if (nearestPart(*sk, lines, m_mouseRaw2D, pixelSize() * 8, e, on)) m_filletOver = e.ref.shape;
             }
-        if (m_tool == SketchTool::TanCircle || m_tool == SketchTool::Break)
+        if (m_tool == SketchTool::TanCircle || m_tool == SketchTool::Break || m_tool == SketchTool::Offset)
             if (const Feature* sk = currentSketch()) lineToolHover(*sk);
         if (m_tool == SketchTool::Dimension) {
             m_dimHoverShape = -1;
