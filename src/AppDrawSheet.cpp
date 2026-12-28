@@ -38,14 +38,14 @@ void App::drawDwgSheetSettings(const dwg::Scene& sc) {
     if (int v = choice("Orientation", {"Landscape", "Portrait"}, sh.portrait); v >= 0) { sh.portrait = v == 1; m_dwgZoom = 0; }
     {
         text("Scale", m_panelX, m_panelY + 5, 13, col::subtle);
-        float bx = m_panelX + m_panelW - 170;
+        float bx = m_panelX + m_panelW - kFieldW;
         int cur = 0;
         for (int i = 0; i < dwg::kScaleCount; i++)
             if (std::fabs(dwg::kScales[i] - l.scale) < 1e-6f) cur = i;
         if (button({bx, m_panelY, 26, 24}, "-", false, cur < dwg::kScaleCount - 1)) { beginChange(); sh.scaleIndex = cur + 1; m_dirty = true; }
-        textCentered(dwg::scaleText(l.scale), {bx + 28, m_panelY, 60, 24}, 14, col::text, Weight::Bold);
-        if (button({bx + 90, m_panelY, 26, 24}, "+", false, cur > 0)) { beginChange(); sh.scaleIndex = cur - 1; m_dirty = true; }
-        if (button({bx + 120, m_panelY, 50, 24}, "Auto", sh.scaleIndex < 0)) { beginChange(); sh.scaleIndex = -1; m_dirty = true; }
+        textCentered(dwg::scaleText(l.scale), {bx + 27, m_panelY, 46, 24}, 14, col::text, Weight::Bold);
+        if (button({bx + 74, m_panelY, 26, 24}, "+", false, cur > 0)) { beginChange(); sh.scaleIndex = cur - 1; m_dirty = true; }
+        if (button({bx + 104, m_panelY, 46, 24}, "Auto", sh.scaleIndex < 0)) { beginChange(); sh.scaleIndex = -1; m_dirty = true; }
         m_panelY += kRowH;
     }
     if (int v = choice("Projection", {"1st angle (ISO)", "3rd angle (US)"}, sh.projection); v >= 0) sh.projection = v;
@@ -90,11 +90,11 @@ void App::drawDwgTitleSettings(const dwg::Scene& sc) {
     dwgText(863, "Drawn by", sh.drawnBy);
     dwgText(864, "Date", sh.date, "today");
     {
-        text("ISO 2768", m_panelX, m_panelY + 5, 13, col::subtle);
+        text("General tolerance", m_panelX, m_panelY + 5, 13, col::subtle);
         static const char* names[5] = {"Off", "f", "m", "c", "v"};
-        float bx = m_panelX + m_panelW - 170;
+        float bx = m_panelX + m_panelW - kFieldW;
         for (int i = 0; i < 5; i++) {
-            Rectangle b = {bx + i * 34.5f, m_panelY, 32, 24};
+            Rectangle b = {bx + i * 30.5f, m_panelY, 28, 24};
             if (button(b, names[i], sh.generalTol == i) && sh.generalTol != i) { beginChange(); sh.generalTol = i; m_dirty = true; }
             if (CheckCollisionPointRec(GetMousePosition(), b)) setTip(1850 + i, b, "General tolerance", "Goes in the title block and counts for every size\nwithout a tolerance of its own (ISO 2768-1):\nf fine, m medium, c coarse, v very coarse.");
         }

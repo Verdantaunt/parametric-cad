@@ -54,6 +54,8 @@ constexpr int kTimelineW  = 266;  // browser width
 inline int    kDataW      = 0;    // width of the data panel when it is open (it pushes everything else right)
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 inline int    kPanelLeft  = 0;    // where small panels start: right of the browser, docked or floating
+// "1 shape", "3 shapes"
+inline std::string counted(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 constexpr int kPanelW     = 300;  // floating dialog
 constexpr float kFieldW   = 150;  // every box in a dialog is this wide, so they stand in one column
 constexpr float kRowH     = 28;   // from one row of a dialog to the next

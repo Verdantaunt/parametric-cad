@@ -1761,7 +1761,7 @@ void App::exportStlPerBody(const std::string& given) {
         std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
         if (writeStl(path + "_Body" + std::to_string(m_build.bodyIds[i]) + ".stl", tris)) written++;
     }
-    message("Exported " + std::to_string(written) + " STL file(s): " + path + "_Body1.stl ...");
+    message("Exported " + counted(written, "STL file", "STL files") + ": " + path + "_Body1.stl ...");
 }
 
 // Variants (design table): switch the parameters to a saved set, and export every variant at once.
@@ -1804,7 +1804,7 @@ void App::exportVariants(const std::string& given) {
         if (b.tris.empty()) { problems += (problems.empty() ? "" : ", ") + m_doc.variants[i].name; continue; }
         if (writeStl(path + "_" + name + ".stl", b.tris)) written++;
     }
-    std::string msg = "Exported " + std::to_string(written) + " STL file(s): " + path + "_<variant>.stl";
+    std::string msg = "Exported " + counted(written, "STL file", "STL files") + ": " + path + "_<variant>.stl";
     if (!problems.empty()) msg += ". Nothing to export for: " + problems;
     message(msg);
 }
@@ -3857,7 +3857,7 @@ void App::importSvg(const std::string& given) {
         rebuild();
         char size[64];
         std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
-        message("Imported " + std::to_string(shapes.size()) + " shape(s) from the DXF, " + size);
+        message("Imported " + counted(shapes.size(), "shape", "shapes") + " from the DXF, " + size);
         return;
     }
     std::vector<SvgLoop> loops;
@@ -3896,7 +3896,7 @@ void App::importSvg(const std::string& given) {
     rebuild();
     char size[64];
     std::snprintf(size, sizeof(size), "%.1f x %.1f mm", maxX - minX, maxY - minY);
-    message("Imported " + std::to_string(loops.size()) + " shape(s), " + size + note);
+    message("Imported " + counted(loops.size(), "shape", "shapes") + ", " + size + note);
 }
 
 void App::tracePicture(const std::string& given) {

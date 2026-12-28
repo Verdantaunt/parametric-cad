@@ -3418,7 +3418,7 @@ float App::menuRowH() const {
     int lines = 0;
     for (const MenuItem& it : m_menuItems) lines += it.line;
     const float room = ui::screenH() - (toolMenuOpen() ? kToolbarH : kAppBarH) - 12 - lines * kMenuLineH;
-    return std::clamp(std::floor(room / std::max<size_t>(1, m_menuItems.size())), 15.0f, toolMenuOpen() ? 24.0f : 30.0f);
+    return std::clamp(std::floor(room / std::max<size_t>(1, m_menuItems.size())), 15.0f, toolMenuOpen() ? 24.0f : m_menuOpen == 93 ? 26.0f : 30.0f);
 }
 
 std::vector<float> App::menuRows() const {
@@ -4752,7 +4752,7 @@ void App::drawPropertiesBody(float x) {
         beginPanel(x, kToolbarH, kPanelW, stepTypeName(*f), f->name);
         int idx = m_doc.indexOf(f->id);
         if (f->type == FeatureType::Sketch) {
-            std::string t = "Sketch on " + sketchOn(*f) + ", " + std::to_string(f->shapes.size()) + " shape(s)";
+            std::string t = "Sketch on " + sketchOn(*f) + ", " + counted(f->shapes.size(), "shape", "shapes");
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Construct) {
             panelText(conSummary(*f).c_str(), kSubtle);
