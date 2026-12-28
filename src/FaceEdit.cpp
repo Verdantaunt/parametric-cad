@@ -213,19 +213,20 @@ static double folds(const std::vector<vec3>& verts, const std::vector<std::array
 }
 constexpr double kFewFolds = 0.04;
 
-// The same layer, but the triangles that turn over piece by piece. Where a curved face ends at another one, its last narrow pieces
+// The same layer, but the triangles that turn over piece by piece (`apart`: all of them). Where a curved face ends at another one, its last narrow pieces
 // can disappear when it moves. In one mesh they would lie there turned over.
-static Manifold layerOfPieces(const std::vector<vec3>& verts, const std::vector<std::array<int, 3>>& tris, const std::vector<vec3>& by, bool outwards) {
+static Manifold layerOfPieces(const std::vector<vec3>& verts, const std::vector<std::array<int, 3>>& tris, const std::vector<vec3>& by, bool outwards, bool apart) {
     std::vector<std::array<int, 3>> good, turned;
     for (const auto& t : tris) {
         const vec3 a = verts[t[0]], b = verts[t[1]], c = verts[t[2]];
         const vec3 was = linalg::cross(b - a, c - a), is = linalg::cross(b + by[t[1]] - a - by[t[0]], c + by[t[2]] - a - by[t[0]]);
-        (linalg::dot(was, is) <= 0 ? turned : good).push_back(t);
+        (len(was) > 1e-9 && linalg::dot(was, is) <= 0 ? turned : good).push_back(t);  // (without area: only there to hold the others together)
     }
+    if (getenv("DBGP")) { printf("turned %zu of %zu\n", turned.size(), tris.size()); for (size_t i = 0; i < turned.size() && i < 8; i++) { auto& t = turned[i]; for (int v : t) printf("   (%.3f %.3f %.3f)+(%.3f %.3f %.3f)", verts[v].x,verts[v].y,verts[v].z,by[v].x,by[v].y,by[v].z); printf("\n"); } }
     std::set<std::pair<int, int>> sides;
     for (const auto& t : tris) for (int k = 0; k < 3; k++) sides.insert({t[k], t[(k + 1) % 3]});
     std::vector<Manifold> list;
-    const Manifold most = layer(verts, good, by, outwards);
+    const Manifold most = apart ? Manifold() : layer(verts, good, by, outwards);
     if (most.Status() == Manifold::Error::NoError && !most.IsEmpty()) list.push_back(most);
     else turned = tris;
     for (const auto& t : turned) {
@@ -235,7 +236,7 @@ static Manifold layerOfPieces(const std::vector<vec3>& verts, const std::vector<
         const vec3 up = unit(linalg::cross(verts[t[1]] - verts[t[0]], verts[t[2]] - verts[t[0]]));
         for (int k = 0; k < 3; k++) {
             const int a = t[k], b = t[(k + 1) % 3];
-            if (!sides.count({b, a})) continue;
+            if (apart || !sides.count({b, a})) continue;
             const vec3 along = unit(verts[b] - verts[a]), out = linalg::cross(along, up) * 2e-3;
             const double in = std::min(0.25 * len(verts[b] - verts[a]), 2e-3);
             for (const auto& [v, way] : {std::pair{a, in}, std::pair{b, -in}}) { corners.push_back(verts[v] + out + along * way); corners.push_back(verts[v] + by[v] + out + along * way); }
@@ -383,6 +384,21 @@ static void clear(const Mesh& m, const std::vector<char>& picked, const std::map
     }
 }
 
+// The other way round for a layer that is added: it starts a little below the old face, inside the part.
+static void sink(const Mesh& m, const std::vector<char>& picked, const std::map<int, Around>& around, std::vector<vec3>& verts, std::vector<vec3>& by) {
+    std::map<int, vec3> off;
+    for (size_t t = 0; t < m.tris.size(); t++)
+        if (picked[t] && m.areas[t] > 1e-9) for (int v : m.tris[t]) off[v] += m.normals[t];
+    for (const auto& [v, a] : around) {
+        const double far = len(by[v]);
+        if (far < 1e-9) continue;
+        // (along the way it goes, so it stays in the faces beside it)
+        const vec3 down = by[v] * (0.005 / std::max(0.2 * far, linalg::dot(by[v], unit(off[v]))));
+        verts[v] -= down;
+        by[v] += down;
+    }
+}
+
 // Booleans can leave two corners at one place, with a crumb between them. What touches one of them touches the other too.
 static std::vector<std::vector<int>> atOnePlace(const Mesh& m) {
     std::vector<std::vector<int>> out(m.verts.size());
@@ -499,7 +515,8 @@ static std::map<int, vec3> asideOf(const Mesh& m, const std::vector<char>& picke
 
 static const char* kTooFar = "Too far: the face would fold over itself there. Use a smaller number";
 
-static Manifold offsetLayer(const Mesh& m, const std::vector<char>& picked, double distance, bool square, double hair, std::string& error) {
+static Manifold offsetLayer(const Mesh& m, const std::vector<char>& picked, double distance, bool square, Fit fit, std::string& error) {
+    const double hair = fit.hair;
     std::map<int, Around> around;
     std::vector<std::array<int, 3>> tris;
     std::vector<char> thin(m.tris.size());
@@ -550,15 +567,16 @@ static Manifold offsetLayer(const Mesh& m, const std::vector<char>& picked, doub
         clear(m, picked, around, verts, by, out ? 0.02 : hair);
     }
     if (distance > 0 && !square) press(m, picked, thin, around, verts, by, hair);
+    if (distance > 0 && fit.sink) sink(m, picked, around, verts, by);
     // (piece by piece takes a time that grows with the square of their number)
-    Manifold out = over > 0 && tris.size() < 1500 ? layerOfPieces(verts, tris, by, distance > 0) : layer(verts, tris, by, distance > 0);
+    Manifold out = over > 0 && tris.size() < 1500 ? layerOfPieces(verts, tris, by, distance > 0, fit.apart) : layer(verts, tris, by, distance > 0);
     if (out.Status() != Manifold::Error::NoError || out.IsEmpty()) { error = "Can't move this face like that"; return Manifold(); }
     return out;
 }
 
-Change offset(const Mesh& m, const std::vector<char>& picked, double distance, double hair, std::string& error) {
+Change offset(const Mesh& m, const std::vector<char>& picked, double distance, Fit fit, std::string& error) {
     Change c;
-    (distance > 0 ? c.add : c.cut) = offsetLayer(m, picked, distance, false, hair, error);
+    (distance > 0 ? c.add : c.cut) = offsetLayer(m, picked, distance, false, fit, error);
     return c;
 }
 
@@ -655,7 +673,8 @@ bool upright(const Mesh& m, const std::vector<char>& picked) {
     return most > 0;
 }
 
-bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, double hair, Change& out) {
+bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, Fit fit, Change& out) {
+    const double hair = fit.hair;
     std::vector<char> thin(m.tris.size());
     for (size_t t = 0; t < m.tris.size(); t++) thin[t] = narrow(m, (int)t);
     struct Flat { vec3 n; double area = 0; std::vector<int> tris; };
@@ -823,7 +842,8 @@ bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<cha
     std::vector<vec3> verts = m.verts;
     if (distance < 0) clear(m, goes, around, verts, by, hair);
     if (distance > 0) press(m, goes, thin, around, verts, by, hair);
-    const Manifold made = pieces ? layerOfPieces(verts, tris, by, distance > 0) : layer(verts, tris, by, distance > 0);
+    if (distance > 0 && fit.sink) sink(m, goes, around, verts, by);
+    const Manifold made = pieces ? layerOfPieces(verts, tris, by, distance > 0, fit.apart) : layer(verts, tris, by, distance > 0);
     if (made.Status() != Manifold::Error::NoError || made.IsEmpty()) return false;
     (distance > 0 ? out.add : out.cut) = made;
     return true;
