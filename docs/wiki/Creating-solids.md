@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | <img src="icons/Extrude.png" width="32" alt=""> | Extrude | `E` | Pulls a closed shape straight up. Or down with a minus. |
 | <img src="icons/Revolve.png" width="32" alt=""> | Revolve | `Shift+V` | Spins a shape round an axis: wheels, knobs, bottles. |
-| <img src="icons/Loft.png" width="32" alt=""> | Loft | ribbon | A smooth skin between shapes on different planes, such as from square to round. It can go through as many shapes as you like, and follow [rails](#a-loft-that-follows-rails). |
+| <img src="icons/Loft.png" width="32" alt=""> | Loft | ribbon | A smooth skin between shapes on different planes, such as from square to round. It can go through as many shapes as you like, follow [rails](#a-loft-that-follows-rails), and end in a point. |
 | <img src="icons/Sweep.png" width="32" alt=""> | Sweep | ribbon | Pushes a shape along a path. Click the shape, then the path in another sketch. |
 | <img src="icons/Pipe.png" width="32" alt=""> | Pipe | list | A round pipe along a path, without drawing the circle. Wall 0 makes a solid rod. |
 | <img src="icons/Rib.png" width="32" alt=""> | Rib | list | Fills in between an open line and the part, to stiffen a corner. |
@@ -80,6 +80,14 @@ Draw open lines on a plane as high up as the walls should reach, start Web and c
 
 If there is nothing under a part of a line, it says so. Then move the line, or use **Flip direction**.
 
+## Holes, points and rings in a loft
+
+- **Holes** in the shapes go right through, when every shape has the same number of them.
+- A **point** in a sketch can be the first or the last shape: *Pointed* or *Rounded*.
+- **Square to it** makes the skin leave a shape straight out, and *How strongly* says how far it keeps that way.
+- **Centre line** under *Follow* takes the loft along a line through the middle, such as a bent pipe that gets narrower.
+- **Closed** goes back to the first shape. It needs at least three.
+
 ## A loft that follows rails
 
 ![A loft with two rails](images/loft-rails.png)
@@ -106,6 +114,8 @@ The box, cylinder, tube, sphere and torus stand on the ground, on a face or on a
 The others start on the ground. Use [Move/Copy](Changing-solids.md#movecopy) to put them in place.
 
 ![The box tool](images/box-tool.png)
+
+**Fill inside** makes a body of the room in a jar or a box. Click the flat rim where a lid would lie. The window says how many ml fit in it. Type a number below 0 to fill it to under the rim. A hollow that is closed all round needs no lid.
 
 **Bounding solid** in the same list makes a box or a cylinder that just fits round a body. Type how much room it should have. It is a new body and follows when the part changes.
 

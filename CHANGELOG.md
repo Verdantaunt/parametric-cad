@@ -4,6 +4,24 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: sheet metal from solids, and better lofts
+
+### Sheet metal
+
+- **Convert to sheet metal:** click a flat face of a solid that is as thick all over, like a shelled box or a bracket from a STEP file, and it
+  becomes a real sheet with bends and a flat pattern. Click a corner to rip it open instead. Rounded corners keep the radius they have.
+  If a part of the solid can't be sheet, the program says how much is left out.
+- **Contour flange:** a wall shaped like a line you draw, with a bend at every corner of it. On one or more edges.
+- A tab you add with Extrude, in line with the sheet and as thick, is in the flat pattern now.
+- Flanges stay on their edge when the outline of the plate gets more or fewer corners.
+
+### Solids
+
+- **Loft:** holes in the shapes go right through, a loft can begin or end in a point (sharp or rounded), leave a shape square to it, follow a
+  centre line, or go round in a ring.
+- Corners in a loft are sharp all the way out. They were cut off by up to half a millimetre before, so old lofts with corners get a tiny bit bigger.
+- **Fill inside** (in the CREATE list): click the rim of a jar or a box, and the room in it becomes a body, with how many ml fit in it.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,
