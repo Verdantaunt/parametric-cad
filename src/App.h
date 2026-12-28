@@ -316,6 +316,9 @@ private:
     mutable std::vector<ThinAreas> m_thinAreas;    // the areas of the sketches picked in lately, see thinArea
     mutable std::vector<RegionFill> m_regionFills;  // areas coloured lately, ready to draw
     void drawRegionFill(const Feature& sketch, int shapeId, Color c) const;
+    mutable size_t           m_lineAreasPrint = 0;
+    mutable std::vector<int> m_lineAreas;
+    const std::vector<int>& areasOfLines(const Feature& sketch) const;
     void drawPart() const;
     void drawOriginPlanes() const;
     void drawLabel(Vector3 at, const std::string& text) const;
@@ -628,6 +631,12 @@ private:
     mutable bool m_chainOn = false;
     Feature m_keptSketch;                   // the open sketch as it was at the last build (id -1: not known), see keepSolid
     size_t  m_keptPrint = 0;
+    int     m_changes = 0;                  // counts beginChange()
+    struct AreasBefore {                    // the open sketch and the areas picked in it, as they were before the change that is going on
+        int     change = -1;
+        Feature sketch;
+        std::map<int, std::pair<int, std::vector<int>>> of;  // by feature id: shapeId, moreShapes
+    } m_areasBefore;
     bool    m_meantAsHoles = false;         // what is being added is there to cut holes (a honeycomb)
     std::vector<int> m_bodyClip;             // bodies copied with Ctrl+C
     int              m_pullBuild = -1;       // the build that m_edgeBuild was copied from, for faceUnderExtrude()

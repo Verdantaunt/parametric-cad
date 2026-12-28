@@ -221,11 +221,15 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
     struct Edge { int a, b, owner; bool alive = true; };
     std::vector<Edge> edges;
     std::set<std::pair<int, int>> seen;
+    // the corners of the shapes first, to the last decimal: an area must fit its neighbour without a film in between
+    for (bool open : {false, true})
+        for (const Seg& s : segs)
+            if (curves[s.curve].open == open) { node(s.a); node(s.b); }
     for (Seg& s : segs) {
         std::sort(s.cuts.begin(), s.cuts.end());
         int prev = -1;
         for (float t : s.cuts) {
-            int n = node(Vector2Lerp(s.a, s.b, t));
+            int n = node(t <= 0 ? s.a : t >= 1 ? s.b : Vector2Lerp(s.a, s.b, t));
             if (prev >= 0 && prev != n && seen.insert({std::min(prev, n), std::max(prev, n)}).second)
                 edges.push_back({prev, n, curves[s.curve].owner});
             prev = n;
@@ -320,6 +324,7 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
         r.shape.closed = true;
         r.shape.pts    = loop;
         r.openOnly     = openOnly;
+        r.owners.assign(owners.begin(), owners.end());
         // an id from the shapes around it, so the same region keeps its id while sizes change
         std::string sig;
         for (int o : owners) sig += std::to_string(o) + ",";

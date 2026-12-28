@@ -1125,6 +1125,7 @@ Feature* App::currentSketch() {
 // Document changes
 // ---------------------------------------------------------------------------
 void App::beginChange() {
+    m_changes++;
     m_wasDirty = m_dirty;
     m_oldRedo = std::move(m_redo);
     m_redo.clear();
@@ -1179,13 +1180,26 @@ void App::keepSolid() {
     const Feature* sk = m_mode == Mode::Sketch ? currentSketch() : nullptr;
     if (!sk) { m_keptSketch.id = -1; return; }
     const size_t print = shapesPrint(*sk);
-    if (m_keptSketch.id == sk->id && m_keptPrint != print && !m_meantAsHoles)
+    // One change can be many builds: a number that is typed (6, then 60), a point that is dragged. What an area became is worked out
+    // from how it was before the change each time, or an area that is gone for a moment on the way would stay out.
+    if (m_areasBefore.change != m_changes || m_areasBefore.sketch.id != m_keptSketch.id || m_meantAsHoles) {
+        m_areasBefore.change = m_changes;
+        m_areasBefore.sketch = m_meantAsHoles ? *sk : m_keptSketch;
+        m_areasBefore.of.clear();
+        for (const Feature& f : m_doc.features)
+            if (f.sketchId == sk->id) m_areasBefore.of[f.id] = {f.shapeId, f.moreShapes};
+    }
+    if (m_keptSketch.id == sk->id && m_keptPrint != print && !m_meantAsHoles) {
+        currentSketch()->hidden = m_areasBefore.sketch.hidden;
         for (Feature& f : m_doc.features) {
             std::vector<int> kept;
-            if (f.sketchId != sk->id || !keepAreas(f, m_keptSketch, *sk, kept) || kept.empty()) continue;
+            if (f.sketchId != sk->id) continue;
+            if (auto it = m_areasBefore.of.find(f.id); it != m_areasBefore.of.end()) { f.shapeId = it->second.first; f.moreShapes = it->second.second; }
+            if (!keepAreas(f, m_areasBefore.sketch, *sk, kept) || kept.empty()) continue;
             currentSketch()->hidden = false;  // there is something in it again that can be extruded
             message(f.name + " stays solid there. Want a hole? Press E, click the new shape and pull it through the part");
         }
+    }
     m_meantAsHoles = false;
     m_keptSketch = *sk;
     m_keptPrint  = print;
@@ -2064,6 +2078,18 @@ void App::startCopy(FeatureType type) {
     if (type == FeatureType::Pattern && !f.circular && drawn && std::fabs(drawn->plane.n.x) > 0.7f) f.direction = 1;  // along the face it is drawn on, not into it
     f.body = workBody();
     if (type == FeatureType::Mirror && srcId && use < 0) f.mirrorAt = 1;  // a hole or a rib: over to the other side of the body
+    if (type == FeatureType::Mirror && srcId && use < 0 && src->type == FeatureType::Mirror && src->mirrorAt < 2 && src->conId < 0) {
+        // Mirrored once more: the same way would only give the first ones back. The other way along the face, so one hole becomes four.
+        const Feature* first = src;
+        while (first && first->type == FeatureType::Mirror) first = m_doc.find(first->sourceId);
+        const Feature* on = first ? m_doc.find(first->sketchId) : nullptr;
+        for (int way : {2, 0, 1}) {
+            const Vector3 n = way == 0 ? Vector3{0, 1, 0} : way == 1 ? Vector3{0, 0, 1} : Vector3{1, 0, 0};
+            if (way == src->direction || (on && std::fabs(Vector3DotProduct(on->plane.n, n)) > 0.7f)) continue;
+            f.direction = way;
+            break;
+        }
+    }
     if (srcId == 0 && type == FeatureType::Pattern) {  // the whole part: far enough apart that the copies stand free
         float lo = 1e30f, hi = -1e30f;
         for (size_t b = 0; b < m_build.bodyIds.size(); b++)

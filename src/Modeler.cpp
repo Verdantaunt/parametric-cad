@@ -1837,6 +1837,9 @@ bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vecto
     // an area between lines that was split or got another border is now the areas that lie in its place
     std::vector<int> ids{f.shapeId};
     ids.insert(ids.end(), f.moreShapes.begin(), f.moreShapes.end());
+    CrossSection whole, one;  // the picked shapes that are closed on their own: an area in one of those is in already
+    for (int id : ids)
+        if (id < kRegionIdBase && shape(now, id) && areaOf(f, now, id, one)) whole = whole + one;
     std::vector<int> next;
     for (size_t k = 0; k < ids.size(); k++) {
         const int id = ids[k];
@@ -1847,10 +1850,19 @@ bool keepAreas(Feature& f, const Feature& before, const Feature& now, std::vecto
         if (regionIn(regions, id)) { next.push_back(id); continue; }
         CrossSection was, here;
         bool found = false;
-        if (areaOf(f, before, id, was))
-            for (const SketchRegion& r : regions)
-                if (!regionIn(wasRegions, r.shape.id) && areaOf(f, now, r.shape.id, here) && share(here, was) > 0.9) { next.push_back(r.shape.id); found = true; }
-        if (!found && k == 0) next.push_back(id);
+        std::vector<int> bounds;  // the shapes around it
+        for (const SketchRegion& r : wasRegions)
+            if (r.shape.id == id) bounds = r.owners;
+        auto holds = [](const std::vector<int>& a, const std::vector<int>& b) { return std::includes(a.begin(), a.end(), b.begin(), b.end()); };
+        if (areaOf(f, before, id, was) && !was.IsEmpty())
+            for (const SketchRegion& r : regions) {
+                if (regionIn(wasRegions, r.shape.id) || !areaOf(f, now, r.shape.id, here) || here.IsEmpty() || share(here, whole) > 0.9) continue;
+                const double fresh = share(here, was), covered = share(was, here);
+                if (fresh > 0.9 || (covered > 0.9 && share(here, old) > 0.9) ||
+                    // it was split, or two became one, and the sizes changed in the same go: told by the lines around it
+                    ((holds(bounds, r.owners) || holds(r.owners, bounds)) && std::max(fresh, covered) > 0.5)) { next.push_back(r.shape.id); found = true; }
+            }
+        if (!found) next.push_back(id);  // gone: the step says so, instead of leaving a piece out without a word. It may come back with the next number
     }
     auto within = [&](const Feature& sk, int id, const std::vector<int>& others) {  // inside the outline of one of the others
         CrossSection mine, other;
