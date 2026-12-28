@@ -37,3 +37,4 @@ int checkSkin();      // lofts, sweeps, threads... are smooth in STEP files (Che
 int checkDamagedFiles(unsigned seed = 1, int count = 150, bool tell = false);  // spoiled files don't crash or hang it (CheckFuzz.cpp)
 int checkRenderScene();  // the RENDER workspace: what is saved, and the ray tracer (CheckRender.cpp)
 int checkWorkshop();  // drawings: hole notes, threads, fits, title blocks (CheckDrawing.cpp)
+int checkDrawn();  // drawings of several kinds of parts: turned, sheet, many holes; what follows a change (CheckDrawn.cpp)

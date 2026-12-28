@@ -122,6 +122,7 @@ enum class Icon {
     Decal, Focus, Gallery, Capture,
     PrintCheck, MakeRoom, PegCut, FitTest, HoleNut, RoofRound, RoofTear, RoofFlat,
     HoleNote, Weld,
+    BendTable,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.

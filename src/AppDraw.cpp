@@ -2429,7 +2429,7 @@ void App::drawToolbar() {
         g = groupStart();
         pick(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick an edge, two points, a circle or a round corner,\nthen where the number goes. Two edges that are not\nparallel give the angle between them.", kDwgDim);
         pick(708, Icon::DimOrdinate, "Ordinate", "Ordinate dimension  (O)\nClick the zero point first. Then every point you click\ngets its distance from it, sideways or upwards.", kDwgOrdinate);
-        pick(10200, Icon::HoleNote, "Hole note", "Hole note  (N)\nAll about a hole in one note: size or thread, how deep,\ncounterbore or countersink, and how many are alike.\nClick the hole, then where the note goes.", kDwgHoleNote);
+        pick(10200, Icon::HoleNote, "Hole note", "Hole note  (N)\nAll about a hole in one note: size or thread, how deep,\ncounterbore or countersink, and how many are alike.\nClick the hole, or its middle line from the side,\nthen where the note goes.", kDwgHoleNote);
         pickList(709, Icon::DimLinear, "Linear", kDwgLinear);
         pickList(710, Icon::DimAligned, "Aligned", kDwgAligned);
         pickList(711, Icon::DimAngle, "Angular", kDwgAngle);
@@ -2461,11 +2461,12 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(252, Icon::PartsList, "Parts list", "Parts list  (P)\nA table of the bodies over the title block, with a\nnumbered balloon on each. Equal bodies share a line\nand are counted. On / off.", sh.partsList, part)) { beginChange(); sh.partsList = !sh.partsList; if (sh.partsList) sh.autoBalloons = true; }
         if (tool(721, Icon::HoleTable, "Hole table", "Hole table  (H)\nEvery hole in a view: where it is, how big, how deep. Uses the\npicked view, or the one with the most holes. On / off.", sh.holeView >= 0, part)) dwgHoleTable();
+        if (sheetPart && listTool(10800, Icon::BendTable, "Bend table", sh.bendView >= 0, part, "The bends of the flat pattern, numbered:\nwhich way, how far and how round. On / off.")) dwgBendTable();
         pick(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", kDwgBalloon);
         if (listTool(722, Icon::Revisions, "Revision history", !sh.revisions.empty())) dwgAddRevision();
         if (listTool(253, Icon::AutoBalloons, "Balloons on every part", sh.autoBalloons, part)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }
         if (listTool(723, Icon::AlignBalloons, "Align balloons", false, part)) dwgAlignBalloons(dwg::makeScene(m_doc, m_dwgModel, ""));
-        groupEnd(g, "TABLES", {{252, 721, 722}, {254, 253, 723}});
+        groupEnd(g, "TABLES", {{252, 721, 10800, 722}, {254, 253, 723}});
         g = groupStart();
         if (tool(725, Icon::SheetSetup, "Sheet settings", "Sheet settings\nPaper, scale, projection and the title block.\nClicking the title block opens them too.", m_dwgCard && m_dwgSel.kind == dwg::Pick::None)) {
             const bool open = m_dwgCard && m_dwgSel.kind == dwg::Pick::None;

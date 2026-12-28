@@ -1713,6 +1713,7 @@ int Document::addSheet() {
     n.paper = o.paper; n.portrait = o.portrait; n.zones = o.zones; n.projection = o.projection; n.generalTol = o.generalTol;
     n.title = o.title; n.partNo = o.partNo; n.material = o.material; n.drawnBy = o.drawnBy; n.date = o.date;
     n.hidden = o.hidden; n.centreLines = o.centreLines; n.units = o.units; n.decimals = o.decimals;
+    n.turned = o.turned; n.fill = o.fill;
     n.holeNotes = o.holeNotes; n.axes = o.axes; n.threads = o.threads;
     n.titleStyle = o.titleStyle; n.company = o.company; n.checkedBy = o.checkedBy; n.approvedBy = o.approvedBy; n.surface = o.surface; n.weight = o.weight;
     n.fields = o.fields; n.logo = o.logo;
@@ -1785,6 +1786,8 @@ static json sheetToJson(const DrawingSheet& dw) {
     if (dw.partsList) { jd["partsList"] = true; jd["partsMove"] = vec2(dw.partsMove); }
     if (dw.autoBalloons) jd["autoBalloons"] = true;
     if (dw.exploded) jd["exploded"] = true;
+    jd["turned"] = dw.turned;
+    jd["fill"] = dw.fill;
     jd["holeNotes"] = dw.holeNotes;
     jd["axes"] = dw.axes;
     jd["threads"] = dw.threads;
@@ -1807,11 +1810,14 @@ static json sheetToJson(const DrawingSheet& dw) {
         if (y.site) j["site"] = true;
         if (y.two) { j["two"] = true; j["type2"] = y.type2; j["dia2"] = y.dia2; j["datums2"] = y.datums2; }
         if (!y.text2.empty()) j["text2"] = y.text2;
+        if (!y.run.empty()) j["run"] = y.run;
+        if (!y.run2.empty()) j["run2"] = y.run2;
     }
     for (const DrawingRevision& v : dw.revisions)
         jd["revisions"].push_back({{"rev", v.rev}, {"text", v.text}, {"date", v.date}, {"by", v.by}});
     if (dw.holeView >= 0) { jd["holeView"] = dw.holeView; jd["holeMove"] = vec2(dw.holeMove); }
     if (dw.holeGroup) jd["holeGroup"] = true;
+    if (dw.bendView >= 0) { jd["bendView"] = dw.bendView; jd["bendMove"] = vec2(dw.bendMove); }
     if (dw.titleStyle) jd["titleStyle"] = dw.titleStyle;
     if (!dw.company.empty()) jd["company"] = dw.company;
     if (!dw.checkedBy.empty()) jd["checkedBy"] = dw.checkedBy;
@@ -1829,7 +1835,7 @@ static json sheetToJson(const DrawingSheet& dw) {
 }
 
 static const char* const kLook[] = {"paper", "portrait", "zones", "projection", "hidden", "iso", "autoDims", "centreLines", "holeNotes", "axes", "threads", "units", "decimals", "generalTol",
-                                    "titleStyle", "company", "drawnBy", "checkedBy", "approvedBy", "surface", "fields", "logo"};
+                                    "turned", "fill", "titleStyle", "company", "drawnBy", "checkedBy", "approvedBy", "surface", "fields", "logo"};
 
 std::string sheetLook(const DrawingSheet& sheet) {
     const json all = sheetToJson(sheet);
@@ -2390,6 +2396,8 @@ static DrawingSheet sheetFromJson(const json& jd) {
     if (jd.contains("partsMove")) dw.partsMove = toVec2(jd.at("partsMove"));
     dw.autoBalloons = jd.value("autoBalloons", false);
     dw.exploded = jd.value("exploded", false);
+    dw.turned = jd.value("turned", false);
+    dw.fill = jd.value("fill", false);
     dw.holeNotes = jd.value("holeNotes", false);
     dw.axes = jd.value("axes", false);
     dw.threads = std::clamp(jd.value("threads", 1), 0, 1);
@@ -2418,6 +2426,8 @@ static DrawingSheet sheetFromJson(const json& jd) {
             y.type2 = std::clamp(j.value("type2", 0), 0, 13);
             y.dia2 = j.value("dia2", false);
             y.text2 = j.value("text2", "");
+            y.run = j.value("run", "");
+            y.run2 = j.value("run2", "");
             y.datums2 = j.value("datums2", "");
         }
     if (jd.contains("revisions"))
@@ -2425,6 +2435,8 @@ static DrawingSheet sheetFromJson(const json& jd) {
     dw.holeView = jd.value("holeView", -1);
     if (jd.contains("holeMove")) dw.holeMove = toVec2(jd.at("holeMove"));
     dw.holeGroup = jd.value("holeGroup", false);
+    dw.bendView = jd.value("bendView", -1);
+    if (jd.contains("bendMove")) dw.bendMove = toVec2(jd.at("bendMove"));
     dw.titleStyle = std::clamp(jd.value("titleStyle", 0), 0, 1);
     dw.company = jd.value("company", "");
     dw.checkedBy = jd.value("checkedBy", "");
@@ -2459,6 +2471,7 @@ bool applyLook(DrawingSheet& sheet, const std::string& look) {
             for (json& f : from["fields"])
                 for (const json& had : to["fields"]) if (had.at(0) == f.at(0) && !had.at(1).get<std::string>().empty()) f = had;
         for (const char* k : kLook) {
+            if (!from.contains(k) && (std::string(k) == "turned" || std::string(k) == "fill")) continue;  // (a template from before they were there)
             to.erase(k);
             if (from.contains(k)) to[k] = from[k];
         }

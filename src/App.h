@@ -1665,6 +1665,7 @@ private:
     Vector2         m_dwgDragStart{}, m_dwgDragFrom{}, m_dwgDragFrom2{};
     int             m_dwgStep = 0;          // tools: 0 first pick, 1 second point, 2 placing
     int             m_dwgDimView = 0, m_dwgSnapView = 0;
+    int             m_dwgBeside = -1;  // the hole under the mouse, seen from the side (into the bores of the view)
     bool            m_dwgSnapOk = false, m_dwgCircleOk = false, m_dwgArcOk = false, m_dwgEdgeOk = false;  // what the tool would take now
     Vector2         m_dwgSnap{}, m_dwgP1{}, m_dwgP2{};
     dwg::Circle     m_dwgCircle;
@@ -1675,7 +1676,7 @@ private:
     int             m_dwgMore = 0;              // baseline and chain: placed so far, the next point adds one; ordinate: the origin is picked
     void            dwgAngleTo(const dwg::Layout& l, Vector2 ms);  // the angle between the two edges, on the side of the mouse
     void            dwgMeasureClick(const dwg::Scene& sc);
-    void            dwgAddDim(const DrawingDim& d);
+    void            dwgAddDim(DrawingDim d);
     void            dwgMarkClick(const dwg::Scene& sc);
     void            dwgAlignBalloons(const dwg::Scene& sc);
     DrawingShape    m_dwgDraw;                  // being drawn: the points clicked so far
@@ -1692,6 +1693,7 @@ private:
     bool            dwgCanGap(const dwg::Pick& p) const;
     void            dwgAddPicture(const std::string& given = "");
     void            dwgHoleTable();
+    void            dwgBendTable();
     void            dwgAddRevision();
     void            dwgTurn();
     void            dwgOpenSheet(int i);
