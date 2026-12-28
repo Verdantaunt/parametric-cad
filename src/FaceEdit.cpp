@@ -213,13 +213,33 @@ static double folds(const std::vector<vec3>& verts, const std::vector<std::array
 }
 constexpr double kFewFolds = 0.04;
 
-// The same layer, piece by piece. Where a curved face ends at another one, its last narrow pieces can disappear when it
-// moves. In one mesh they would lie there turned over.
-static Manifold layerOfPieces(const std::vector<vec3>& verts, const std::vector<std::array<int, 3>>& tris, const std::vector<vec3>& by) {
-    std::vector<Manifold> list;
+// The same layer, but the triangles that turn over piece by piece. Where a curved face ends at another one, its last narrow pieces
+// can disappear when it moves. In one mesh they would lie there turned over.
+static Manifold layerOfPieces(const std::vector<vec3>& verts, const std::vector<std::array<int, 3>>& tris, const std::vector<vec3>& by, bool outwards) {
+    std::vector<std::array<int, 3>> good, turned;
     for (const auto& t : tris) {
+        const vec3 a = verts[t[0]], b = verts[t[1]], c = verts[t[2]];
+        const vec3 was = linalg::cross(b - a, c - a), is = linalg::cross(b + by[t[1]] - a - by[t[0]], c + by[t[2]] - a - by[t[0]]);
+        (linalg::dot(was, is) <= 0 ? turned : good).push_back(t);
+    }
+    std::set<std::pair<int, int>> sides;
+    for (const auto& t : tris) for (int k = 0; k < 3; k++) sides.insert({t[k], t[(k + 1) % 3]});
+    std::vector<Manifold> list;
+    const Manifold most = layer(verts, good, by, outwards);
+    if (most.Status() == Manifold::Error::NoError && !most.IsEmpty()) list.push_back(most);
+    else turned = tris;
+    for (const auto& t : turned) {
         std::vector<vec3> corners;
         for (int v : t) { corners.push_back(verts[v]); corners.push_back(verts[v] + by[v]); }
+        // A bit into the triangles beside it: two pieces with exactly the same wall leave a film there.
+        const vec3 up = unit(linalg::cross(verts[t[1]] - verts[t[0]], verts[t[2]] - verts[t[0]]));
+        for (int k = 0; k < 3; k++) {
+            const int a = t[k], b = t[(k + 1) % 3];
+            if (!sides.count({b, a})) continue;
+            const vec3 along = unit(verts[b] - verts[a]), out = linalg::cross(along, up) * 2e-3;
+            const double in = std::min(0.25 * len(verts[b] - verts[a]), 2e-3);
+            for (const auto& [v, way] : {std::pair{a, in}, std::pair{b, -in}}) { corners.push_back(verts[v] + out + along * way); corners.push_back(verts[v] + by[v] + out + along * way); }
+        }
         Manifold one = Manifold::Hull(corners);
         if (one.Status() == Manifold::Error::NoError && one.Volume() > 1e-9) list.push_back(one);
     }
@@ -531,7 +551,7 @@ static Manifold offsetLayer(const Mesh& m, const std::vector<char>& picked, doub
     }
     if (distance > 0 && !square) press(m, picked, thin, around, verts, by, hair);
     // (piece by piece takes a time that grows with the square of their number)
-    Manifold out = over > 0 && tris.size() < 1500 ? layerOfPieces(verts, tris, by) : layer(verts, tris, by, distance > 0);
+    Manifold out = over > 0 && tris.size() < 1500 ? layerOfPieces(verts, tris, by, distance > 0) : layer(verts, tris, by, distance > 0);
     if (out.Status() != Manifold::Error::NoError || out.IsEmpty()) { error = "Can't move this face like that"; return Manifold(); }
     return out;
 }
@@ -803,7 +823,7 @@ bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<cha
     std::vector<vec3> verts = m.verts;
     if (distance < 0) clear(m, goes, around, verts, by, hair);
     if (distance > 0) press(m, goes, thin, around, verts, by, hair);
-    const Manifold made = pieces ? layerOfPieces(verts, tris, by) : layer(verts, tris, by, distance > 0);
+    const Manifold made = pieces ? layerOfPieces(verts, tris, by, distance > 0) : layer(verts, tris, by, distance > 0);
     if (made.Status() != Manifold::Error::NoError || made.IsEmpty()) return false;
     (distance > 0 ? out.add : out.cut) = made;
     return true;
@@ -1016,13 +1036,10 @@ static bool hasFilm(const Manifold& m) {
     return doubled > 2;
 }
 
-// A solid that reaches this much further to all sides: it, and it again a step along each axis and each corner of a cube
+// A solid that reaches further to all sides, a third of this at least: it, and it again a step towards each corner of a tetrahedron
 static Manifold grownBy(const Manifold& m, double reach) {
     std::vector<Manifold> all = {m};
-    for (int x = -1; x <= 1; x++)
-        for (int y = -1; y <= 1; y++)
-            for (int z = -1; z <= 1; z++)
-                if (const int ways = std::abs(x) + std::abs(y) + std::abs(z); ways == 1 || ways == 3) all.push_back(m.Translate(vec3(x, y, z) * (reach / std::sqrt((double)ways))));
+    for (const vec3 way : {vec3(1, 1, 1), vec3(1, -1, -1), vec3(-1, 1, -1), vec3(-1, -1, 1)}) all.push_back(m.Translate(way * (reach / std::sqrt(3.0))));
     return Manifold::BatchBoolean(all, manifold::OpType::Add);
 }
 
@@ -1275,7 +1292,7 @@ static Change removeOne(const Manifold& part, const Mesh& m, const std::vector<c
         int least = ugly(first);
         const double size = first.Volume(), slack = 0.02 * std::fabs(size - part.Volume()) + 1e-3;
         struct Way { bool overlap; double reach; bool clear; };
-        for (const Way w : {Way{true, 0, false}, Way{false, 0.01, false}, Way{false, 0.01, true}, Way{false, 0.06, true}}) {
+        for (const Way w : {Way{true, 0, false}, Way{false, 0.02, false}, Way{false, 0.02, true}, Way{false, 0.1, true}}) {
             if (!least) return;
             Change next;
             if (!attemptOnce(want, next, w.overlap, w.reach, w.clear)) continue;
