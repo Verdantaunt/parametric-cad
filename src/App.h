@@ -1452,6 +1452,23 @@ private:
     int                    m_editRule = -1;        // the dimension being typed in, and what it was before
     SketchRule             m_editRuleWas;
     std::vector<Shape>     m_editShapesWas;
+    // The first dimension of a sketch sets the size of all of it: what it was before, and how it was looked at
+    int                    m_firstSize = -1;       // the dimension, while its number is being typed
+    Feature                m_firstWas;
+    Vector3                m_firstTarget{};
+    float                  m_firstDistance = 0;
+    bool                   firstSizeFits() const;  // nothing else has a size yet
+    void                   startFirstSize(int index);
+    void                   scaleToFirst(Feature& sk, float value);
+    void                   autoConstrainSketch();
+    int                    m_showFree = -1;        // which of the things that can still move is shown moving (-1 = none)
+    double                 m_showFreeFrom = 0;
+    mutable std::vector<std::vector<Shape>> m_freePoses;  // the sketch on its way from the one end to the other
+    mutable size_t         m_freePosesKey = 0;
+    void                   drawFree(const Feature& sk) const;
+    static bool            roundAt(const Feature& sk, const SketchRef& r);
+    bool                   m_firstScales = true;   // (a setting)
+    std::string            freeWords(const Feature& sk) const;
     void                   updateLabelDrag();
     void                   updateRuleEdit();
     void                   focusRule(int index);

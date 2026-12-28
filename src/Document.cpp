@@ -1919,6 +1919,8 @@ std::string saveDocument(const Document& doc) {
                     if (r.type == RuleType::Fix) jr["at"] = vec2(r.at);
                     if (!r.exprs.empty()) jr["e"] = r.exprs;
                     if (r.labelOffset.x != 0 || r.labelOffset.y != 0) jr["lo"] = vec2(r.labelOffset);
+                    if (r.rim[0] || r.rim[1]) jr["rim"] = {r.rim[0], r.rim[1]};
+                    if (r.across) jr["across"] = true;
                     if (r.driven) jr["d"] = true;
                     if (!r.name.empty()) jr["n"] = r.name;
                     rs.push_back(jr);
@@ -2725,6 +2727,9 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                         if (jr.contains("at")) r.at = toVec2(jr.at("at"));
                         if (jr.contains("e")) r.exprs = jr.at("e").get<std::map<std::string, std::string>>();
                         if (jr.contains("lo")) r.labelOffset = toVec2(jr.at("lo"));
+                        if (jr.contains("rim"))
+                            for (int k = 0; k < 2; k++) r.rim[k] = std::clamp(jr.at("rim").at(k).get<int>(), -1, 1);
+                        r.across = jr.value("across", false);
                         r.driven = jr.value("d", false);
                         r.name = jr.value("n", "");
                         f.rules.push_back(r);

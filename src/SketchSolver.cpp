@@ -364,6 +364,15 @@ bool sharedEnd(const Work& w, const SketchRef& r, const SketchRef& other, V2& ou
     return false;
 }
 
+// A distance measured to the edge of a circle instead of to its middle: this much longer or shorter.
+double rims(const Work& w, const SketchRule& r) {
+    double sum = 0, rad;
+    V2 c;
+    for (size_t i = 0; i < r.refs.size() && i < 2; i++)
+        if (r.rim[i] && w.circle(r.refs[i], c, rad)) sum += r.rim[i] * rad;
+    return sum;
+}
+
 // The residuals of one rule, appended to out. Missing geometry gives no residuals.
 void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out) {
     const auto& R = r.refs;
@@ -433,13 +442,12 @@ void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out)
         if (n == 1 && w.point(R[0], p)) { out.push_back(p.x - r.at.x); out.push_back(p.y - r.at.y); }
         break;
     case RuleType::Distance: {
-        double v = r.value;
-        if (n == 1 && w.line(R[0], a, b)) out.push_back(len(b - a) - v);
-        else if (n == 2 && isPointRef(R[0]) && isPointRef(R[1]) && w.point(R[0], p) && w.point(R[1], q)) out.push_back(len(q - p) - v);
+        if (n == 1 && w.line(R[0], a, b)) out.push_back(len(b - a) - r.value);
+        else if (n == 2 && isPointRef(R[0]) && isPointRef(R[1]) && w.point(R[0], p) && w.point(R[1], q)) out.push_back(len(q - p) + rims(w, r) - r.value);
         else if (n == 2 && isPointRef(R[0]) && w.point(R[0], p) && w.line(R[1], a, b))
-            out.push_back(cross(unit(b - a), p - a) * (r.flag < 0 ? -1 : 1) - v);
+            out.push_back(cross(unit(b - a), p - a) * (r.flag < 0 ? -1 : 1) * (r.across ? 2 : 1) + rims(w, r) - r.value);
         else if (n == 2 && w.line(R[0], a, b) && w.line(R[1], a2, b2))
-            out.push_back(cross(unit(b - a), (a2 + b2) * 0.5 - a) * (r.flag < 0 ? -1 : 1) - v);
+            out.push_back(cross(unit(b - a), (a2 + b2) * 0.5 - a) * (r.flag < 0 ? -1 : 1) * (r.across ? 2 : 1) - r.value);
         break;
     }
     case RuleType::HDistance:
@@ -447,7 +455,7 @@ void ruleResiduals(const Work& w, const SketchRule& r, std::vector<double>& out)
         bool ok = n == 1 ? w.line(R[0], a, b) : n == 2 && w.point(R[0], a) && w.point(R[1], b);
         if (ok) {
             double d = r.type == RuleType::HDistance ? b.x - a.x : b.y - a.y;
-            out.push_back(d * (r.flag < 0 ? -1 : 1) - r.value);
+            out.push_back(d * (r.flag < 0 ? -1 : 1) + rims(w, r) - r.value);
         }
         break;
     }
@@ -813,9 +821,17 @@ bool SketchFreedom::pointFixed(int id, int pt) const {
     return shapeFixed(id);
 }
 
-SketchFreedom sketchFreedom(const Feature& sk) {
-    SketchFreedom out;
-    Work w;
+namespace {
+// The slopes of everything the sketch must keep, reduced so that the free directions can be read off: column pivotCol[i]
+// is decided by the columns that are not a pivot, through row i.
+struct Reduced {
+    bool                valid = false;  // false when the sketch is too big to check
+    std::vector<double> J;
+    std::vector<int>    pivotCol;
+    std::vector<char>   isPivot;
+};
+Reduced reduceSketch(Work& w, const Feature& sk) {
+    Reduced out;
     loadWork(w, sk);
     for (size_t i = 0; i < sk.shapes.size(); i++)
         for (int k = 0; k < paramCount(sk.shapes[i]); k++)
@@ -823,7 +839,8 @@ SketchFreedom sketchFreedom(const Feature& sk) {
     size_t n = w.vars.size();
     if (n > 400) return out;  // too big to check every frame
     out.valid = true;
-    std::vector<double> x = w.get(), r, J;
+    std::vector<double> x = w.get(), r;
+    std::vector<double>& J = out.J;
     // The stored numbers are rounded, so two rules that say the same don't quite agree. Solve that away first.
     if (n && n <= 150) {
         std::vector<double> was = x;
@@ -839,10 +856,11 @@ SketchFreedom sketchFreedom(const Feature& sk) {
             for (size_t k = 0; k < n; k++) J[i * n + k] /= most;
     }
     // reduced row echelon form of J, to find the free directions
-    std::vector<int> pivotCol;
+    std::vector<int>& pivotCol = out.pivotCol;
     size_t row = 0;
     const double tol = 1e-6;
-    std::vector<char> isPivot(n, 0);
+    std::vector<char>& isPivot = out.isPivot;
+    isPivot.assign(n, 0);
     for (size_t c = 0; c < n && row < m; c++) {
         size_t piv = row;
         for (size_t i = row + 1; i < m; i++)
@@ -862,6 +880,20 @@ SketchFreedom sketchFreedom(const Feature& sk) {
         isPivot[c] = 1;
         row++;
     }
+    return out;
+}
+}  // namespace
+
+SketchFreedom sketchFreedom(const Feature& sk) {
+    SketchFreedom out;
+    Work w;
+    const Reduced red = reduceSketch(w, sk);
+    if (!red.valid) return out;
+    out.valid = true;
+    const std::vector<double>& J = red.J;
+    const std::vector<int>& pivotCol = red.pivotCol;
+    const std::vector<char>& isPivot = red.isPivot;
+    const size_t n = w.vars.size();
     out.dof = (int)(n - pivotCol.size());
     // a var is fixed when no free direction moves it: free var -> moves; pivot var moves when its row
     // has a (non-tiny) entry in a free column
@@ -1061,6 +1093,7 @@ float ruleMeasure(const Feature& sk, const SketchRule& r) {
     SketchRule probe = r;
     probe.value = 0;
     probe.flag = 1;
+    probe.rim[0] = probe.rim[1] = 0;  // (which side it is on is read from the middle)
     std::vector<double> out;
     ruleResiduals(w, probe, out);
     if (out.empty()) return 0;
@@ -1086,6 +1119,11 @@ void dropRulesFor(Feature& sk, int shapeId) {
 
 float ruleShown(const Feature& sk, const SketchRule& r) {
     float m = std::fabs(ruleMeasure(sk, r));
+    if (r.rim[0] || r.rim[1]) {
+        Work w;
+        loadWork(w, sk);
+        m = std::max(0.0f, m + (float)rims(w, r));
+    }
     return r.type == RuleType::Angle && std::abs(r.flag) == 2 ? 180.0f - m : m;
 }
 
@@ -1112,7 +1150,7 @@ void orientRule(const Feature& sk, SketchRule& r) {
 
 RuleFit addSketchRule(Feature& sk, SketchRule rule) {
     for (const SketchRule& r : sk.rules) {
-        bool same = r.type == rule.type && r.refs.size() == rule.refs.size() && !r.driven;
+        bool same = r.type == rule.type && r.refs.size() == rule.refs.size() && !r.driven && r.rim[0] == rule.rim[0] && r.rim[1] == rule.rim[1];
         for (size_t i = 0; same && i < r.refs.size(); i++) {
             bool found = false;
             for (const SketchRef& f : rule.refs) found = found || f == r.refs[i];
@@ -1131,4 +1169,118 @@ RuleFit addSketchRule(Feature& sk, SketchRule rule) {
     }
     sk = std::move(test);
     return RuleFit::Good;
+}
+
+float ruleError(const Feature& sk, const SketchRule& rule) {
+    Work w;
+    loadWork(w, sk);
+    std::vector<double> r;
+    ruleResiduals(w, rule, r);
+    return r.empty() ? 1e9f : (float)worstOf(r, r.size());
+}
+
+std::vector<char> rulesThatHelp(const Feature& sk, const std::vector<SketchRule>& offers, int& left) {
+    std::vector<char> use(offers.size(), 0);
+    Work w;
+    const Reduced red = reduceSketch(w, sk);
+    left = -1;
+    if (!red.valid) return use;
+    const size_t n = w.vars.size();
+    std::map<int, std::vector<size_t>> varsOf;  // shape -> its numbers
+    for (size_t k = 0; k < n; k++) varsOf[w.vars[k].shape].push_back(k);
+    std::vector<std::vector<double>> rows;  // each has a 1 in its own column, and a 0 there in all that come after it
+    std::vector<int> pivot = red.pivotCol;
+    for (size_t i = 0; i < pivot.size(); i++) rows.emplace_back(red.J.begin() + i * n, red.J.begin() + (i + 1) * n);
+    for (size_t o = 0; o < offers.size() && pivot.size() < n; o++) {
+        std::vector<double> now, lo, hi;
+        ruleResiduals(w, offers[o], now);
+        if (now.empty()) continue;
+        std::vector<std::vector<double>> add(now.size(), std::vector<double>(n, 0.0));
+        std::set<int> shapes;
+        for (const SketchRef& r : offers[o].refs)
+            if (int i; w.shape(r.shape, i)) shapes.insert(i);
+        for (int i : shapes)
+            for (size_t k : varsOf[i]) {
+                double& v = w.P[i][w.vars[k].param];
+                const double old = v, h = 1e-6 * std::max(1.0, std::fabs(old));
+                lo.clear(); hi.clear();
+                v = old + h; ruleResiduals(w, offers[o], hi);
+                v = old - h; ruleResiduals(w, offers[o], lo);
+                v = old;
+                for (size_t q = 0; q < now.size() && hi.size() == now.size() && lo.size() == now.size(); q++) add[q][k] = (hi[q] - lo[q]) / (2 * h);
+            }
+        const size_t had = rows.size();
+        for (std::vector<double>& row : add) {
+            double most = 0;
+            for (double v : row) most = std::max(most, std::fabs(v));
+            if (most < 1e-9) continue;
+            for (double& v : row) v /= most;
+            for (size_t i = 0; i < rows.size(); i++) {
+                const double f = row[pivot[i]];
+                if (f == 0) continue;
+                for (size_t k = 0; k < n; k++) row[k] -= f * rows[i][k];
+            }
+            size_t at = 0;
+            for (size_t k = 1; k < n; k++)
+                if (std::fabs(row[k]) > std::fabs(row[at])) at = k;
+            if (std::fabs(row[at]) < 1e-4) continue;
+            const double d = row[at];
+            for (double& v : row) v /= d;
+            rows.push_back(row);
+            pivot.push_back((int)at);
+        }
+        // Half of it is decided already: only when the whole of it is true as it is, or the two would pull against each other
+        const size_t got = rows.size() - had;
+        use[o] = got == now.size() || (got > 0 && worstOf(now, now.size()) < 2e-3);
+        if (!use[o]) { rows.resize(had); pivot.resize(had); }
+    }
+    left = (int)(n - pivot.size());
+    return use;
+}
+
+bool freeMove(const Feature& sk, int which, float most, std::vector<Shape>& out) {
+    Work w;
+    const Reduced red = reduceSketch(w, sk);
+    if (!red.valid || which < 0) return false;
+    const size_t n = w.vars.size();
+    int col = -1;
+    for (size_t c = 0; c < n && col < 0; c++)
+        if (!red.isPivot[c] && which-- == 0) col = (int)c;
+    if (col < 0) return false;
+    std::vector<double> d(n, 0.0);
+    d[col] = 1;
+    for (size_t i = 0; i < red.pivotCol.size(); i++) d[red.pivotCol[i]] = -red.J[i * n + col];
+    // how far the fastest point goes (a turn or a size has other units than a place)
+    const std::vector<double> x = w.get();
+    auto places = [&](double k) {
+        std::vector<double> y = x;
+        for (size_t v = 0; v < n; v++) y[v] += k * d[v];
+        w.set(y);
+        std::vector<V2> all;
+        for (size_t i = 0; i < sk.shapes.size(); i++) {
+            V2 p;
+            double rad;
+            for (int q = 0; q < keyPointCount(sk.shapes[i]); q++)
+                if (keyPoint(sk.shapes[i], w.P[i].data(), q, p)) all.push_back(p);
+            for (int q = 0; q < std::max(1, segCount(sk.shapes[i])); q++)
+                if (circleOf(sk.shapes[i], w.P[i].data(), q, p, rad)) all.push_back({rad, 0});
+        }
+        return all;
+    };
+    const double h = 1e-4;
+    const std::vector<V2> a = places(0), b = places(h);
+    double fast = 0;
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) fast = std::max(fast, len(b[i] - a[i]) / h);
+    if (fast < 1e-9) return false;
+    std::vector<double> y = x;
+    for (size_t v = 0; v < n; v++) y[v] += most / fast * d[v];
+    w.set(y);
+    if (n <= 150) minimise(w, nullptr, {}, y, 1e-3, 6);  // back to where the constraints hold: a line that turns keeps its length
+    w.set(y);
+    out = sk.shapes;
+    for (size_t k = 0; k < n; k++) {
+        std::string key;
+        if (float* f = paramSlot(out[w.vars[k].shape], w.vars[k].param, key)) *f = (float)y[k];
+    }
+    return true;
 }

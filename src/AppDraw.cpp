@@ -1301,6 +1301,8 @@ void App::drawSettingsPanel() {
         if (p >= 0) { m_orbit.orbitSpeed = speeds[p]; saveSettings(); }
         p = choice("Mouse wheel", {"Up = closer", "Up = further"}, m_orbit.invertZoom ? 1 : 0, 230);
         if (p >= 0) { m_orbit.invertZoom = p == 1; saveSettings(); }
+        p = choice("First sketch size", {"Scales all", "Only its line"}, m_firstScales ? 0 : 1, 230);
+        if (p >= 0) { m_firstScales = p == 0; saveSettings(); }
         uiDrawText("Right drag or Shift + middle drag: orbit.  Middle drag: pan.", (int)cx, (int)cy + 4, 13, kSubtle);
     } else if (m_settingsTab == 2) {
         static const int mins[] = {0, 1, 2, 5, 10};
@@ -2529,9 +2531,10 @@ void App::drawToolbar() {
                 const ConstraintInfo& c = constraintInfo(k);
                 if (c.inList ? listTool(c.id, c.icon, c.label, on(k), {}, c.tip) : tool(c.id, c.icon, c.name, c.tip, on(k))) startRuleTool(k);
             }
+            if (listTool(10600, Icon::AutoConstrain, "Constrain the rest", false, Avail(currentSketch() && !currentSketch()->shapes.empty(), "Draw something first."), "Constrain the rest\nAdds what is missing until nothing can move: what is flat,\nsquare, tangent or level stays that way, and the rest\ngets dimensions with the size it has now.")) autoConstrainSketch();
             if (listTool(38, Icon::Measure, "Position (X / Y from another shape)", m_tool == SketchTool::Dimension)) setSketchTool(SketchTool::Dimension);
         }
-        groupEnd(g, "CONSTRAINTS", {{140, 38},             // sizes
+        groupEnd(g, "CONSTRAINTS", {{140, 38, 10600},             // sizes
                                   {141, 148, 147, 142},  // touching
                                   {145, 143, 144, 283},  // direction
                                   {146, 149, 150}});
@@ -5504,6 +5507,7 @@ void App::draw() {
     if (m_mode == Mode::Sketch && active) drawSketchMarks(*active);
     if (m_mode == Mode::Sketch && active) { drawPickedParts(*active); drawLineTools(*active); }
     if (m_mode == Mode::Sketch && active) drawSketchDrag(*active);
+    if (m_mode == Mode::Sketch && active) drawFree(*active);
     if (m_mode == Mode::Sketch && active) drawRuleOverlay(*active);
     if (m_mode == Mode::Sketch && active) {
         // dimensions: a dotted line between the two points, with the X and Y distances

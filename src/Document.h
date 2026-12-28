@@ -97,6 +97,8 @@ struct SketchRule {
     Vector2                labelOffset{0, 0};  // where the dimension's number sits, from the middle of what it
                                                // measures (mm in the sketch). 0, 0 = the default place
     bool                   driven = false;     // a dimension that only shows its value and doesn't steer anything
+    int                    rim[2] = {0, 0};    // distances: refs[i] is a circle measured at its edge, -1 the near side, 1 the far one (0 = its middle)
+    bool                   across = false;     // distance to a line: shown twice as big, the diameter it gets when it is spun round that line
     std::string            name;               // what formulas call it ("" = nobody uses it, see Parameters.h)
 };
 

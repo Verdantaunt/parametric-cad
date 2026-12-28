@@ -673,6 +673,7 @@ void App::loadSettings() {
         else if (key == "sketchsnap") m_snapGrid = v != 0;
         else if (key == "sketchareas") m_showProfiles = v != 0;
         else if (key == "sketchpoints") m_showPoints = v != 0;
+        else if (key == "firstscales") m_firstScales = v != 0;
         else if (key == "sketchdims") m_showDims = v != 0;
         else if (key == "sketchrules") m_showRules = v != 0;
         else if (key == "sketchhelpers") m_showConstruction = v != 0;
@@ -706,6 +707,7 @@ void App::saveSettings() const {
         << "sketchsnap " << (m_snapGrid ? 1 : 0) << "\n"
         << "sketchareas " << (m_showProfiles ? 1 : 0) << "\n"
         << "sketchpoints " << (m_showPoints ? 1 : 0) << "\n"
+        << "firstscales " << (m_firstScales ? 1 : 0) << "\n"
         << "sketchdims " << (m_showDims ? 1 : 0) << "\n"
         << "sketchrules " << (m_showRules ? 1 : 0) << "\n"
         << "sketchhelpers " << (m_showConstruction ? 1 : 0) << "\n"
@@ -737,6 +739,7 @@ void App::resetSettings() {
     m_orbit.setOrtho(false);
     m_orbit.orbitSpeed = 1.0f;
     m_orbit.invertZoom = false;
+    m_firstScales = true;
     m_showStart = true;
     m_material = 0;
     m_infill = 20;
@@ -4842,7 +4845,7 @@ void App::handleShortcuts() {
             else if (m_tool == SketchTool::Fillet && m_filletFirst >= 0) m_filletFirst = -1;
             else if (m_tool == SketchTool::TanCircle && !m_tanLines.empty()) sketchCancel();
             else if (m_tool != SketchTool::Select || m_sketchWait != SketchWait::None) setSketchTool(SketchTool::Select);
-            else { clearPicked(); m_selRule = -1; }
+            else { clearPicked(); m_selRule = m_showFree = -1; }
         } else if (m_mode == Mode::Model && m_stressOpen && m_stressPick) {
             m_stressPick = 0;
         } else if (m_mode == Mode::Model) {

@@ -1,6 +1,7 @@
 // Self-checks for working on single lines in a sketch: take out, loosen, break, mirror, move and copy.
 
 #include "Check.h"
+#include "SketchAuto.h"
 #include "SketchLines.h"
 #include "SketchSnap.h"
 #include "SketchSolver.h"
@@ -109,6 +110,111 @@ int checkSketchLines() {
         want(replaceMoved(f, {c}, 2) == (int)before - 2 && count(f, RuleType::Distance) == 2 && allHold(f), "moved and twice as big: dimensions follow, what held it at the origin goes");
     }
     std::printf("%s %-24s%s\n", bad.empty() ? "ok  " : "FAIL", "sketch-lines", bad.empty() ? " single sides, break, mirror, copies, move and scale" : "");
+    for (const std::string& b : bad) std::printf("       - %s\n", b.c_str());
+    return bad.empty() ? 0 : 1;
+}
+
+int checkSketchAuto() {
+    std::vector<std::string> bad;
+    auto want = [&](bool ok, const std::string& what) { if (!ok) bad.push_back(what); };
+    auto line = [](int id, std::vector<Vector2> pts, bool closed) {
+        Shape s;
+        s.id = id;
+        s.pts = std::move(pts);
+        s.closed = closed;
+        return s;
+    };
+    auto circle = [](int id, Vector2 c, float d) {
+        Shape s;
+        s.id = id;
+        s.type = ShapeType::Circle;
+        s.pos = c;
+        s.diameter = d;
+        return s;
+    };
+    auto sketch = [](std::vector<Shape> shapes) {
+        Feature f;
+        f.type = FeatureType::Sketch;
+        f.plane = topPlane();
+        f.shapes = std::move(shapes);
+        f.nextShapeId = 100;
+        return f;
+    };
+    {
+        Feature f = sketch({line(1, {{10, 0}, {100, 0}, {100, 40}, {10, 40}}, true), circle(2, {30, 20}, 12)});
+        addSketchRule(f, rule(RuleType::Horizontal, {{1, RefKind::Line, 0}}));
+        want(scaleSketch(f, 0.5f) && near2(shapeOf(f, 1)->pts[2], {50, 20}) && near2(shapeOf(f, 2)->pos, {15, 10}) && shapeOf(f, 2)->diameter == 6 && allHold(f), "all of a sketch half as big");
+        addSketchRule(f, rule(RuleType::Diameter, {{2, RefKind::Circle, 0}}, 6));
+        want(!canScaleSketch(f), "not when something has a size already");
+    }
+    {   // an L drawn a little askew, with two equal holes and a rounded corner
+        Shape l = line(1, {{3, 5}, {83, 5.4f}, {83, 35}, {43, 35}, {43, 65}, {3, 65}}, true);
+        std::string err = filletCorner(l, 3, 6);
+        Feature f = sketch({l, circle(2, {13, 15}, 6), circle(3, {13, 55}, 6)});
+        const float w = l.pts[1].x - l.pts[0].x;
+        const AutoResult got = autoConstrain(f, 5);
+        want(err.empty() && got.left == 0 && sketchFreedom(f).dof == 0, "an L with holes can't move at all (" + std::to_string(got.left) + " left)");
+        want(allHold(f) && solveSketchRules(f), "everything that was added is true");
+        want(count(f, RuleType::Tangent) == 2 && count(f, RuleType::Equal) == 1 && count(f, RuleType::Horizontal) >= 3, "tangent, equal and flat were seen");
+        want(std::fabs(shapeOf(f, 1)->pts[1].x - shapeOf(f, 1)->pts[0].x - w) < 0.02f, "and it kept its size");
+        want(got.dimensions <= 11, "with few dimensions (" + std::to_string(got.dimensions) + ")");
+        const AutoResult again = autoConstrain(f, 5);
+        want(!again.constraints && !again.dimensions, "the second time there is nothing to add");
+    }
+    {   // round the origin: symmetric, no dimension to the origin
+        Shape r;
+        r.id = 1;
+        r.type = ShapeType::Rect;
+        r.pos = {-20, -10};
+        r.w = 40;
+        r.h = 20;
+        Feature f = sketch({r, circle(2, {-12, 0}, 5), circle(3, {12, 0}, 5)});
+        const AutoResult got = autoConstrain(f, 5);
+        want(got.left == 0 && count(f, RuleType::Symmetric) == 1 && got.dimensions == 4, "a plate round the origin gets 4 dimensions, not " + std::to_string(got.dimensions));
+        for (SketchRule& q : f.rules)
+            if (q.type == RuleType::Distance && q.refs[0].shape == 1 && std::fabs(q.value - 40) < 0.01f) q.value = 60;
+        want(solveSketchRules(f) && near2(shapeOf(f, 1)->pos, {-30, -10}), "wider, and still in the middle");
+    }
+    {   // free things: a slanted line has 4
+        Feature f = sketch({line(1, {{0, 0}, {30, 10}}, false)});
+        addSketchRule(f, rule(RuleType::Distance, {{1, RefKind::Line, 0}}, Vector2Length({30, 10})));
+        const int dof = sketchFreedom(f).dof;
+        bool all = dof == 3;
+        for (int k = 0; k < dof; k++) {
+            std::vector<Shape> to;
+            all = all && freeMove(f, k, 4, to) && std::fabs(Vector2Distance(to[0].pts[0], to[0].pts[1]) - Vector2Length({30, 10})) < 0.01f && (!near2(to[0].pts[0], {0, 0}) || !near2(to[0].pts[1], {30, 10}));
+        }
+        std::vector<Shape> none;
+        want(all && !freeMove(f, dof, 4, none), "every free way moves it, and keeps its length");
+    }
+    {   // to the edge of a circle
+        Feature f = sketch({circle(1, {0, 0}, 10), circle(2, {30, 0}, 6)});
+        addSketchRule(f, rule(RuleType::Fix, {{1, RefKind::Point, 0}}));
+        addSketchRule(f, rule(RuleType::Diameter, {{1, RefKind::Circle, 0}}, 10));
+        addSketchRule(f, rule(RuleType::Diameter, {{2, RefKind::Circle, 0}}, 6));
+        SketchRule gap = rule(RuleType::Distance, {{1, RefKind::Circle, 0}, {2, RefKind::Circle, 0}});
+        gap.rim[0] = gap.rim[1] = -1;
+        want(std::fabs(ruleShown(f, gap) - 22) < 1e-3f, "from edge to edge it is 22");
+        gap.value = 10;
+        want(addSketchRule(f, gap) == RuleFit::Good && std::fabs(shapeOf(f, 2)->pos.x - 18) < 0.01f, "10 between them");
+        const DimensionPicture pic = pictureOf(f, f.rules.back(), 5);
+        want(pic.ok && std::fabs(Vector2Distance(pic.a, pic.b) - 10) < 0.01f, "and it is drawn from edge to edge");
+        f.rules.back().rim[0] = f.rules.back().rim[1] = 1;
+        f.rules.back().value = 40;
+        want(solveSketchRules(f) && std::fabs(Vector2Distance(shapeOf(f, 1)->pos, shapeOf(f, 2)->pos) - 32) < 0.01f, "40 over both");
+    }
+    {   // the diameter round an axis
+        Feature f = sketch({line(1, {{12, 0}, {12, 30}}, false)});
+        SketchRule r = rule(RuleType::Distance, {{1, RefKind::Point, 0}, {0, RefKind::AxisY, 0}});
+        placeDimension(f, r, {-5, -8});
+        r.value = ruleShown(f, r);
+        want(r.across && std::fabs(r.value - 24) < 1e-3f, "placed across the axis it is a diameter");
+        r.value = 30;
+        want(addSketchRule(f, r) == RuleFit::Good && std::fabs(shapeOf(f, 1)->pts[0].x - 15) < 0.01f, "30 across is 15 from the axis");
+        placeDimension(f, r, {6, -8});
+        want(!r.across, "on this side it is the distance");
+    }
+    std::printf("%s %-24s%s\n", bad.empty() ? "ok  " : "FAIL", "sketch-auto", bad.empty() ? " scale to the first size, constrain the rest, what can move, edges and diameters" : "");
     for (const std::string& b : bad) std::printf("       - %s\n", b.c_str());
     return bad.empty() ? 0 : 1;
 }

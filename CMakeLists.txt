@@ -75,7 +75,7 @@ add_executable(ParametricCAD
     src/MeshImport.cpp src/ThreeMfImport.cpp src/MeshRepair.cpp src/MeshReduce.cpp src/Skin.cpp
     src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp src/AppImport.cpp
     src/SketchEdit.cpp
-    src/SketchLines.cpp
+    src/SketchLines.cpp src/SketchAuto.cpp
     src/AppLines.cpp
     src/AppDrawTools.cpp
     src/SketchSolver.cpp
