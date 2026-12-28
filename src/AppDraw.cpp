@@ -48,6 +48,8 @@ static int uiMeasure(const char* s, int size) {
     return (int)ui::textWidth(s, fs);
 }
 
+static float noMinusZero(float v) { return std::fabs(v) < 0.005f ? 0.0f : v; }
+
 std::string fmt(float v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.2f", v);
@@ -5015,8 +5017,8 @@ void App::drawStatus() {
     std::vector<std::pair<std::string, float>> cells;  // text, least width
     if (m_mode == Mode::Sketch && m_mouseOnPlane && !m_drawingWs && !m_renderWs) {
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "X  %.2f", m_mouse2D.x); cells.push_back({buf, 74});
-        std::snprintf(buf, sizeof(buf), "Y  %.2f", m_mouse2D.y); cells.push_back({buf, 74});
+        std::snprintf(buf, sizeof(buf), "X  %.2f", noMinusZero(m_mouse2D.x)); cells.push_back({buf, 74});
+        std::snprintf(buf, sizeof(buf), "Y  %.2f", noMinusZero(m_mouse2D.y)); cells.push_back({buf, 74});
     }
     if (!m_build.empty) {
         Vector3 size = Vector3Subtract(m_build.boundsMax, m_build.boundsMin);
