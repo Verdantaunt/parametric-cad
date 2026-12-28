@@ -317,17 +317,19 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
     if (!(sf.bendRadius >= 0)) { error = "The bend radius can't be less than 0"; return false; }
     if (!(sf.kFactor >= 0 && sf.kFactor <= 1)) { error = "The K-factor must be between 0 and 1"; return false; }
     int ki = doc.indexOf(sf.sketchId);
-    if (ki < 0 || ki >= si || doc.features[ki].type != FeatureType::Sketch) { error = "Its sketch is missing"; return false; }
-    const Feature& sk = doc.features[ki];
+    if (sf.convert && !sf.net) { error = "Click a flat face of the solid: that one stays where it is"; return false; }
+    if (!sf.convert && (ki < 0 || ki >= si || doc.features[ki].type != FeatureType::Sketch)) { error = "Its sketch is missing"; return false; }
+    const Feature& sk = sf.convert ? sf : doc.features[ki];
 
     auto impl = std::make_shared<Layout::Impl>();
     Layout::Impl& I = *impl;
     L.impl = impl;
     L.t = sf.sheetThickness; L.R = sf.bendRadius; L.k = sf.kFactor;
     I.t = L.t; I.R = L.R; I.k = L.k;
+    L.plane = sf.convert ? sf.net->plane : sk.plane;
+    L.below = sf.convert || sf.holeFlip;
+    if (sf.convert) I.t = L.t = sf.net->t;
     const double t = I.t;
-    L.plane = sk.plane;
-    L.below = sf.holeFlip;
 
     // What the flanges need to know about the edges: which edge meets each end of it, and at what turn.
     std::map<std::pair<int, int>, std::array<std::vector<Corner>, 2>> corners;
@@ -342,7 +344,47 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
         return sp;
     };
 
-    if (sf.contour) {
+    if (sf.convert) {
+        // From a solid: its faces and bends are there. The sides of the faces are edges, except where a bend begins.
+        for (const auto& f : sf.net->faces) { const CrossSection c(f, CrossSection::FillRule::Positive); I.regions.push_back({c, c, -1, Aff{}, false}); }
+        for (const Net::Bend& b : sf.net->bends) {
+            Layout::Impl::Bend bd;
+            bd.o = {b.o.x, b.o.y}; bd.a = {b.a.x, b.a.y}; bd.d = {b.d.x, b.d.y};
+            bd.W = b.W; bd.theta = b.theta; bd.R = b.R; bd.down = b.down; bd.parent = b.parent; bd.child = b.child; bd.featureId = sf.id;
+            bd.strip = CrossSection(b.strip, CrossSection::FillRule::Positive);
+            I.regions[b.child].parentBend = (int)I.bends.size();
+            I.bends.push_back(bd);
+        }
+        int seg = 0;
+        for (size_t r = 0; r < I.regions.size(); r++)
+            for (const SimplePolygon& loop : I.regions[r].area.ToPolygons()) {
+                const SimplePolygon p = tidy(loop);
+                const int n = (int)p.size(), from = seg;
+                double twice = 0;
+                for (int i = 0; i < n; i++) twice += p[i].x * p[(i + 1) % n].y - p[(i + 1) % n].x * p[i].y;
+                if (n < 3 || twice <= 0) continue;  // (a hole)
+                std::vector<char> bent(n, 0);
+                auto point = [&](int i) { return D2{p[(i + n) % n].x, p[(i + n) % n].y}; };
+                for (int i = 0; i < n; i++)
+                    for (const auto& b : I.bends) {
+                        if (b.parent != (int)r && b.child != (int)r) continue;
+                        const D2 a = point(i), e = point(i + 1), dir = unit(e - a), out = {dir.y, -dir.x};
+                        if (len(e - a) > 0.02 && std::fabs(dot(dir, b.a)) > 0.999 && (quad(a, e, e + out * 0.05, a + out * 0.05) ^ b.strip).Area() > 1e-4) bent[i] = 1;
+                    }
+                for (int i = 0; i < n; i++) {
+                    const D2 a = point(i), b = point(i + 1);
+                    auto corner = [&](int other, double turn, double length) {
+                        Corner c;
+                        c.turn = turn; c.length = length;
+                        if (bent[(other + n) % n]) c.bend = true;
+                        else { c.owner = 0; c.seg = from + (other + n) % n; }
+                        return std::vector<Corner>{c};
+                    };
+                    if (!bent[i]) addEdge(0, from + i, a, b, {corner(i - 1, turnOf(a - point(i - 1), b - a), len(a - point(i - 1))), corner(i + 1, turnOf(b - a, point(i + 2) - b), len(point(i + 2) - b))});
+                }
+                seg += n;
+            }
+    } else if (sf.contour) {
         // From an open line: its first side is the plate, the others are bent off that one after another.
         const Shape* line = nullptr;
         for (const Shape& s : sk.shapes) if (s.id == sf.shapeId) line = &s;
@@ -455,7 +497,7 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
     auto edgesOf = [&, plate = L.edges](const Feature& g) {
         std::vector<Feature::SheetEdge> all = sheetEdges(g);
         for (Feature::SheetEdge& e : all) {
-            if (e.owner != 0 || e.of <= 0 || e.of == outline || e.seg < 0) continue;
+            if (e.owner != 0 || e.of <= 0 || (e.of == outline && !sf.convert) || e.seg < 0) continue;
             const D2 a = d2(e.a), b = d2(e.b), dir = unit(b - a);
             double best = 0;
             int found = -1;
@@ -470,7 +512,7 @@ bool layout(const Document& doc, int sheetId, Layout& L, std::string& error, int
                 const D2 p = d2(s.a), q = d2(s.b);
                 if ((len(p - a) < 0.05 || len(q - b) < 0.05) && dot(unit(q - p), dir) > 0.7) found = s.seg;
             }
-            e.seg = found;
+            if (found >= 0 || e.of != outline) e.seg = found;
         }
         return all;
     };

@@ -2824,7 +2824,7 @@ void App::editFeature(int id) {
         message(f->name + " takes " + bodyNames(f->moveBodies) + " away. Delete this step to get it back.");
         return;
     }
-    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) || f->type == FeatureType::Split ||
+    if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) || f->type == FeatureType::Split || f->convert ||
         (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
     m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     m_pickOneFace = f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty();
@@ -4229,6 +4229,7 @@ void App::updateHover() {
         m_hoverEdge = -1;
         m_hoverFace = -1;
         if (editingFlange()) { sheetHover(); break; }
+        if (convertTool()) { convertHover(); break; }
         if (editingConstruct()) { conUpdateHover(); break; }
         if (toolOpen() != ToolKind::None) { toolHover(); break; }
         if (solidPicks()) { solidHover(); break; }
@@ -4444,6 +4445,7 @@ void App::handleViewportClick() {
     case Mode::Measure: measureClick(); break;
     case Mode::EditFeature: {
         if (editingFlange()) { sheetClick(); break; }
+        if (convertTool()) { convertClick(); break; }
         if (editingConstruct()) { conClick(); break; }
         if (toolOpen() != ToolKind::None) { toolClick(); break; }
         if (solidPicks()) { solidClick(); break; }

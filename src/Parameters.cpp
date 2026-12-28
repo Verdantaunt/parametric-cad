@@ -117,7 +117,7 @@ bool inUse(const Feature& f, const std::string& key, float v) {
         if (key == "cornerGap") return v >= 0;
         if (any({"reliefWidth", "reliefDepth"})) return f.cornerGap >= 0 && f.reliefKind != 0;
         if (key == "cornerSize") return f.cornerGap >= 0 && f.cornerKind != 0;
-        return any({"sheetThickness", "bendRadius", "kFactor"});
+        return any({"bendRadius", "kFactor"}) || (key == "sheetThickness" && !f.convert);
     case FeatureType::Flange:
         if (key == "distance") return f.hem < 3 && f.sketchId < 0;
         if (key == "angle") return !f.hem && f.sketchId < 0;

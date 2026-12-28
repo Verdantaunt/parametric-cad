@@ -756,6 +756,7 @@ const char* App::unfinished() const {
     case FeatureType::Thicken:
         if (f->edges.empty()) return "Click a face of the part first.";
         return std::fabs(f->distance) > 1e-4f ? "" : "The thickness can't be 0.";
+    case FeatureType::SheetMetal: return f->convert && f->edges.empty() ? "Click the flat face that stays where it is first." : "";
     case FeatureType::Flange: return f->edgeSeg < 0 ? "Click an edge of the sheet first." : "";
     case FeatureType::Hole: case FeatureType::Move: return toolUnfinished(*f);
     case FeatureType::Revolve: return toolKind(*f) != ToolKind::None ? toolUnfinished(*f) : "";
@@ -2782,11 +2783,12 @@ void App::drawToolbar() {
         bool bendOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Bend;
         const Feature* open = editingFlange() ? m_doc.find(m_featureId) : nullptr;
         if (tool(180, Icon::Sheet, "Sheet", "Sheet\nA plate from a closed sketch shape, or a bent profile\nfrom an open line, with a bend at every corner.", sheetOn)) startSheet();
+        if (tool(11111, Icon::ToSheet, "Convert to sheet", "Convert to sheet metal\nMakes a sheet of a solid that is as thick all over, like a\nshelled box or a bracket from a STEP file. Its corners\nbecome bends or are ripped open.", convertTool() != nullptr, part)) startConvert();
         if (tool(181, Icon::Flange, "Flange", "Flange\nBend a wall up from one or more edges of the sheet.\nWalls that meet are fitted to each other.", open && !open->hem && open->sketchId < 0, folded)) startFlange();
         if (tool(11110, Icon::ContourFlange, "Contour flange", "Contour flange\nA wall shaped like a line you draw, with a bend at\nevery corner of it. On one or more edges.", (open && open->sketchId >= 0) || (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Flange), folded)) startContourFlange();
         if (tool(9500, Icon::Hem, "Hem", "Hem\nFold an edge back over itself: closed, open,\nteardrop or rolled. No sharp edge, and stiffer.", open && open->hem, folded)) startHem();
         if (tool(182, Icon::Bend, "Bend", "Bend\nFold the sheet along a sketch line\ndrawn across a flat face.", bendOn, folded)) startBend();
-        groupEnd(g, "CREATE", {{180, 181, 11110, 9500}, {182}});
+        groupEnd(g, "CREATE", {{180, 11111}, {181, 11110, 9500, 182}});
         g = groupStart();
         if (tool(9501, Icon::Unfold, "Unfold", "Unfold\nLays the sheet flat in the timeline, so you can cut\nacross its bends. Refold bends it again.", false, folded)) addUnfold(true);
         if (tool(9502, Icon::Refold, "Refold", "Refold\nBends the sheet again after Unfold,\nwith the cuts you made while it was flat.", false, Avail(unfolded, cs ? "The sheet is folded already. Use Unfold first." : "Needs a sheet metal plate. Make one with Sheet first."))) addUnfold(false);
@@ -3389,7 +3391,7 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::PressPull:  return Icon::PressPull;
     case FeatureType::Coil:       return Icon::Coil;
     case FeatureType::Rib:        return Icon::Rib;
-    case FeatureType::SheetMetal: return Icon::Sheet;
+    case FeatureType::SheetMetal: return f.convert ? Icon::ToSheet : Icon::Sheet;
     case FeatureType::Flange:     return f.sketchId >= 0 ? Icon::ContourFlange : f.hem ? Icon::Hem : Icon::Flange;
     case FeatureType::Bend:       return Icon::Bend;
     case FeatureType::Remove:     return Icon::Bin;
@@ -4883,6 +4885,7 @@ void App::drawStatus() {
              : editingJoint() ? "Click a flat face of the part to move, then the face it should sit on. The dots are holes, corners and edges it can hold on to."
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click edges to round them, or a flat face for all of its edges (click again to remove). Type the size. Enter: OK, Esc: cancel."
+             : convertTool() ? (convertTool()->edges.empty() || m_pickOneFace ? "Click the flat face that stays where it is. Esc: cancel." : "Click a corner to rip it open (click again to bend it). Enter: OK, Esc: cancel.")
              : editingFlange() ? "Click edges of the sheet (click again to take one out). Type a number. Enter: OK, Esc: cancel."
              : pickingAreas() && m_doc.find(m_featureId)->thin > 0 ? "Type a number. Click another line of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
@@ -5366,6 +5369,7 @@ void App::draw() {
     }
 
     drawSheetEdges3D();
+    drawConvert3D();
     if (editingJoint()) {
         drawJointHelp();
         // the hinge line in yellow-green, the edge under the mouse in orange

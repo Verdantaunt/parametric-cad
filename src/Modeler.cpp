@@ -3073,6 +3073,8 @@ void rememberPicks(Document& doc, const BuildResult& r) {
         if (Feature* f = doc.find(id)) f->holeRound = round;
     for (auto& [id, edges] : r.sheetEdges)
         if (Feature* f = doc.find(id)) sheet::setSheetEdges(*f, edges);
+    for (auto& [id, net] : r.nets)
+        if (Feature* f = doc.find(id)) { f->net = net; f->sheetThickness = net->t; }
     for (auto& [id, span] : r.spans)
         if (Feature* f = doc.find(id)) { f->spanSet = true; f->spanStart = span.first; f->spanEnd = span.second; }
     for (auto& [id, at] : r.holeAt) {  // the circles of holes that are placed from edges
@@ -5763,8 +5765,55 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             continue;
         }
         if (f.type == FeatureType::SheetMetal) {
-            sheet::Layout L;
             std::string err;
+            if (f.convert) {
+                Feature& to = doc.features[i];
+                to.net = nullptr;
+                if (blank(partId)) { r.errors[i] = noBody(i, partId, "The body it works on isn't there"); continue; }
+                if (f.edges.empty()) { r.errors[i] = "Click a flat face of the solid: that one stays where it is"; continue; }
+                part.settle();
+                const refs::Tracker::Bodies mine = {{partId, &part.m}};
+                std::vector<EdgeRef> stored = {f.edges[0]}, lost;
+                EdgeRef& face = stored[0];
+                refs::FaceHit hit;
+                if (face.names.empty()) track.nameFace(face, face.a, face.n1, mine, false);
+                if (!track.findFace(face, mine, hit)) {
+                    r.errors[i] = "The face that stays is gone (" + track.reason(face) + "). Edit this and click another";
+                    r.lostEdges[f.id] = {face};
+                    continue;
+                }
+                sheet::ConvertWay way;
+                const bool there = std::any_of(hit.tris.begin(), hit.tris.end(), [&](const std::array<Vector3, 3>& on) {  // where it was clicked, if that is still on it
+                    for (int k = 0; k < 3; k++)
+                        if (Vector3DotProduct(Vector3CrossProduct(Vector3Subtract(on[(k + 1) % 3], on[k]), Vector3Subtract(face.a, on[k])), hit.normal) < -1e-3f) return false;
+                    return std::fabs(Vector3DotProduct(Vector3Subtract(face.a, on[0]), hit.normal)) < 0.01f;
+                });
+                if (!there) face.a = Vector3Scale(Vector3Add(Vector3Add(hit.tris[0][0], hit.tris[0][1]), hit.tris[0][2]), 1.0f / 3);
+                face.b = face.a;
+                way.at = v3(face.a);
+                way.normal = v3(hit.normal);
+                face.n1 = hit.normal;
+                if (f.edges.size() > 1) {
+                    const refs::EdgeResult open = track.findEdges(std::vector<EdgeRef>(f.edges.begin() + 1, f.edges.end()), partId, part.m);
+                    for (const EdgeRef& e : open.found) way.rips.push_back({v3(e.a), v3(e.b)});
+                    stored.insert(stored.end(), open.stored.begin(), open.stored.end());
+                    lost = open.lost;
+                }
+                way.R = f.bendRadius; way.k = f.kFactor; way.gap = std::max(0.0f, f.cornerGap);
+                way.reliefKind = f.reliefKind; way.reliefWidth = f.reliefWidth; way.reliefDepth = f.reliefDepth;
+                r.picks[f.id] = stored;
+                const std::shared_ptr<const sheet::Net> net = sheet::convert(part.m, track.wholeFaces(partId, part.m), way, err);
+                if (!net) { r.errors[i] = err; continue; }
+                to.net = r.nets[f.id] = net;
+                to.sheetThickness = net->t;
+                if (!lost.empty()) { r.lostEdges[f.id] = lost; warn(i, "A corner to rip is gone (" + track.reason(lost[0]) + ")"); }
+                else if (net->faces.size() < 2 && net->lost > 0.01 * net->volume) warn(i, "Only this face became sheet: nothing beside it is as thick as it is");
+                else if (net->lost > 0.01 * net->volume) {
+                    const char* why = net->overlaps ? "it would lie on top of something else in the flat pattern. Click another corner to rip it open" : net->small ? "it is too small for the bend radius" : "it isn't as thick as the rest, or there is no bend to it";
+                    warn(i, "Part of the solid is not in the sheet (" + std::to_string(std::max(1, (int)std::lround(100 * net->lost / net->volume))) + " %): " + why);
+                }
+            }
+            sheet::Layout L;
             if (!sheet::layout(doc, f.id, L, err)) { r.errors[i] = err; continue; }
             for (auto& [id, e] : L.errors)
                 if (int k = doc.indexOf(id); k >= 0) r.errors[k] = e;
@@ -5774,7 +5823,13 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             if (m.Status() != Manifold::Error::NoError || m.IsEmpty()) { r.errors[i] = "Could not make the sheet"; continue; }
             const BodySolid plate = m;
             solids[f.id] = {plate, false};
-            addTo(partId, plate, f.id);
+            if (f.convert) {  // in the place of what it was made from
+                part = plate;
+                made.insert(partId);
+                track.drop(partId);
+            } else {
+                addTo(partId, plate, f.id);
+            }
             track.add(partId, f.id, plate);
             continue;
         }

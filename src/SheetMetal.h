@@ -10,6 +10,7 @@
 
 #include "Document.h"
 
+#include <manifold/cross_section.h>
 #include <manifold/manifold.h>
 
 #include <map>
@@ -37,6 +38,40 @@ struct BendLine {
     float   radius = 0;  // inside radius
     int     featureId = 0;
 };
+
+// A solid made into a sheet (SheetConvert.cpp): its flat faces laid out flat, with the bends between them. Everything is in the
+// flat pattern, on `plane`, which is the upper side of the sheet.
+struct Net {
+    SketchPlane plane;
+    float t = 1.5f;
+    std::vector<manifold::Polygons> faces;  // the first is the one that stays where it is
+    struct Bend {
+        manifold::vec2 o, a, d;  // starts on the line through o along a, and goes W along d
+        double W = 0, theta = 0, R = 0;
+        bool   down = false;
+        int    parent = 0, child = 0;
+        manifold::Polygons strip;
+    };
+    std::vector<Bend> bends;
+    struct Corner {  // a sharp corner of the solid, on the outside of it, and the way its two faces look
+        Vector3 a, b;
+        bool    bent = false, ripped = false;  // ripped: because somebody said so. Neither: it can't be bent as well as the others
+        Vector3 n1, n2;
+    };
+    std::vector<Corner> corners;
+    double volume = 0, lost = 0;    // of the solid, and how much of that is not in the sheet
+    int    overlaps = 0, small = 0;  // corners that weren't bent, since that lies on top of something else in the flat pattern, or is too small for the bend
+    double base = 0;                 // area of the first face
+};
+struct ConvertWay {
+    manifold::vec3 at, normal;  // the face that stays
+    std::vector<std::pair<manifold::vec3, manifold::vec3>> rips;  // corners to open
+    double R = 1.5, k = 0.44, gap = 0.5;  // inside radius of the bends at sharp corners, K-factor, gap in the open corners
+    int    reliefKind = 0;
+    double reliefWidth = 1.5, reliefDepth = 1.5;
+};
+// whole: which face each triangle is on (refs::Tracker::wholeFaces). Nothing, with a reason, when it isn't a sheet.
+std::shared_ptr<const Net> convert(const manifold::Manifold& solid, const std::vector<int>& whole, const ConvertWay& way, std::string& error);
 
 struct Layout {
     int   sheetId = -1;

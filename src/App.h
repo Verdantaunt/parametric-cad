@@ -1842,6 +1842,13 @@ private:
     bool            sheetIsFlat(int id) const;    // unfolded by a step in the timeline
     void            startHem();
     void            startContourFlange();
+    const Feature*  convertTool() const;          // the open dialog, when it makes a sheet of a solid
+    void            startConvert();
+    void            convertHover();
+    void            convertClick();
+    void            convertFace(Feature& f, int tri);
+    void            drawConvert3D();
+    void            drawConvertDialog(Feature* f);
     void            edgeAtLine(Feature& f);
     void            addUnfold(bool flat);         // the steps Unfold and Refold
     void            foldAgain();                  // stop showing flat patterns: something is going to be done to the part

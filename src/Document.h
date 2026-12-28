@@ -232,6 +232,8 @@ struct ConRef {
     bool operator==(const ConRef& o) const { return kind == o.kind && id == o.id && shape == o.shape && index == o.index; }
 };
 
+namespace sheet { struct Net; }
+
 struct Feature {
     int         id = 0;
     FeatureType type = FeatureType::Sketch;
@@ -506,7 +508,10 @@ struct Feature {
     float cornerGap = -1;
     int   reliefKind = 0, cornerKind = 0;
     float reliefWidth = 1.5f, reliefDepth = 1.5f, cornerSize = 3;
-    bool  contour = false, flatView = false;
+    // convert: made from the body that is there (`body`): edges[0] is the face that stays, the others are corners to rip open.
+    // The bends and `sheetThickness` come from that body: `net` is what the last build made of it (not saved).
+    bool  contour = false, flatView = false, convert = false;
+    std::shared_ptr<const sheet::Net> net;
     // Construct: which kind, and what it is made from. The offset is in `distance`, angles in `angle`, and holeFlip takes
     // the other one of two planes that are in the middle.
     ConKind             conKind = ConKind::OffsetPlane;

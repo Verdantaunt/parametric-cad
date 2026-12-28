@@ -2026,6 +2026,7 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::SheetMetal) { jf["sheetThickness"] = f.sheetThickness; jf["bendRadius"] = f.bendRadius; jf["kFactor"] = f.kFactor; if (f.sheetFlat) jf["sheetFlat"] = true;
                 if (f.flatView) jf["flatView"] = true;
                 if (f.contour) jf["contour"] = true;
+                if (f.convert) jf["convert"] = true;
                 if (f.cornerGap >= 0) jf["cornerGap"] = f.cornerGap;
                 if (f.reliefKind) { jf["reliefKind"] = f.reliefKind; jf["reliefWidth"] = f.reliefWidth; jf["reliefDepth"] = f.reliefDepth; }
                 if (f.cornerKind) { jf["cornerKind"] = f.cornerKind; jf["cornerSize"] = f.cornerSize; }
@@ -2948,6 +2949,7 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.reliefDepth = jf.value("reliefDepth", 1.5f);
                 f.cornerSize = jf.value("cornerSize", 3.0f);
                 f.contour = jf.value("contour", false);
+                f.convert = jf.value("convert", false);
                 f.flatView = jf.value("flatView", false);
                 f.sketchId2 = jf.value("sketchId2", -1);
                 f.shapeId2  = jf.value("shapeId2", -1);
