@@ -6,7 +6,7 @@ A CAD program for Windows, made for designing parts you can 3D print. You draw a
 
 **[Download the newest version](https://github.com/Verdantaunt/parametric-cad/releases/latest)**. It is one file, `ParametricCAD.exe`, and there is nothing to install.
 
-> This wiki describes v1.28. If your program is older, a few things are missing or look different. The version number is at the top right of the window.
+> This wiki describes v1.29. If your program is older, a few things are missing or look different. The version number is at the top right of the window.
 
 ## Start here
 
