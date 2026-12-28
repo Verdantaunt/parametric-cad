@@ -331,6 +331,48 @@ void checkBounding() {
     refuses("bounding-nothing-left", m, round1, "nothing is left");
 }
 
+void checkFillInside() {
+    auto lid = [](float x, float y, float h, bool up = true) {
+        const Vector3 at = topPlane().to3D({x, y}, h), n = topPlane().n;
+        return EdgeRef{at, at, up ? n : Vector3Negate(n), {0, 0, 0}, false};
+    };
+    Maker m;  // a jar with a floor of 3, 30 wide and 40 deep inside, and a post standing in it
+    m.extrude(m.sketch(topPlane(), {Maker::circle(0, 0, 40)}), 43);
+    const int hollow = m.extrude(m.sketch(topPlane(), {Maker::circle(0, 0, 30)}), 60);
+    m.at(hollow).cut = true;
+    m.at(m.at(hollow).sketchId).plane.origin = topPlane().to3D({0, 0}, 3);
+    const double area = 96.0 / 2 * std::sin(2 * PI / 96);  // (circles have 96 sides)
+    Feature f;
+    f.body = 2; f.sourceId = 0; f.distance = 0; f.combineOp = 2;
+    const int fill = m.add(f, FeatureType::Bounding);
+    refuses("fill-open", m, fill, "Click the flat rim");
+    m.at(fill).edges = {lid(17.5f, 0, 43)};
+    expect("fill-jar", m, area * 225 * 40, 0.5, 2);
+    m.at(fill).distance = -10;
+    expect("fill-not-full", m, area * 225 * 30, 0.5, 2);
+    m.at(fill).distance = 5;  // over the rim there is nothing that holds it
+    refuses("fill-over-the-rim", m, fill, "still a way out");
+    m.at(fill).distance = 0;
+    // the jar gets higher: the lid goes along
+    m.at(m.doc.features[1].id).distance = 53;
+    expect("fill-follows", m, area * 225 * 50, 0.5, 2);
+    // a hole in the wall lets it out
+    const int leak = m.extrude(m.sketch(frontPlane(), {Maker::circle(0, 30, 4)}), 200);
+    m.at(leak).cut = true; m.at(leak).symmetric = true; m.at(leak).body = 1;
+    std::swap(m.doc.features[m.doc.indexOf(fill)], m.doc.features[m.doc.indexOf(m.at(leak).sketchId)]);
+    std::swap(m.doc.features[m.doc.indexOf(fill)], m.doc.features[m.doc.indexOf(leak)]);
+    refuses("fill-leaks", m, fill, "still a way out");
+    // closed all round: no lid needed
+    Maker c;
+    c.box(40, 40, 40);
+    Feature shell;
+    shell.body = 1; shell.wall = 2;
+    c.add(shell, FeatureType::BodyShell);
+    Feature g = f;
+    c.add(g, FeatureType::Bounding);
+    expect("fill-hollow", c, 36.0 * 36 * 36, 0.5, 2);
+}
+
 void checkTwoSizes() {
     auto is = [](float a, float b) { return std::fabs(a - b) < 2e-3f; };
     {
@@ -555,6 +597,7 @@ int checkSolids() {
     checkReplace();
     checkWeb();
     checkBounding();
+    checkFillInside();
     checkTwoSizes();
     checkSplitBody();
     checkRails();

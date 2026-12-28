@@ -410,6 +410,8 @@ struct Feature {
     // Emboss: puts the areas of a sketch on the faces in `edges`, `distance` high, or that deep with `cut`.
     // ReplaceFace: brings faces to a plane: `distance` from conId, or else from the flat face in edges[0]; the faces are the rest.
     // Web: walls `distance` thick on open lines of a sketch, down to the part (holeFlip: the other way).
+    // Bounding with combineOp 2 is Fill inside: what is closed in by those bodies. `edges` are flat faces with a lid in their
+    // plane (`distance` further out), conId a construction plane that is one.
     // Bounding: a box (combineOp 1: a cylinder along moveAxis) round body `sourceId` (0 = all), `distance` bigger all round.
     bool    straight = false;   // emboss: straight on, also on a round face, where it is wound round it otherwise
     // Pegs across the cut (src/Printing.cpp): pegKind 0 none, 1 loose ones that become body `pegBody`, 2 fixed to the half that is

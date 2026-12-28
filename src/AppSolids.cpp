@@ -217,11 +217,14 @@ void App::drawPickedDrawing() {
 // ---------------------------------------------------------------------------
 // Starting
 // ---------------------------------------------------------------------------
-void App::startSolidTool(FeatureType type) {
+void App::startSolidTool(FeatureType type, int kind) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first"); return; }
     const Drawn drawn = type == FeatureType::Web ? takeDrawing(type) : Drawn{};
-    const int body = workBody();
+    std::vector<EdgeRef> given;  // the rim, picked first
+    int on = -1;
+    if (kind == 2) for (const PartPick& p : takePicks(false, true)) if (p.flat) { given.push_back(faceRef(p)); on = p.body; }
+    const int body = on >= 0 ? on : workBody();
     const bool one = !m_selBodies.empty() || m_build.bodyIds.size() < 2;  // a body is picked, or there is only one
     enterModel();
     beginChange();
@@ -236,6 +239,13 @@ void App::startSolidTool(FeatureType type) {
         f.sourceId = one ? body : 0;
         f.body     = maxBody(-1) + 1;
         f.moveAxis = 1;  // up
+        f.combineOp = kind;
+        if (kind == 2) {
+            f.sourceId = 0;
+            f.edges    = given;
+            for (int n = 1;; n++)
+                if (f.name = "Inside" + std::to_string(n); std::none_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& o) { return o.name == f.name; })) break;
+        }
     }
     f.moreShapes.clear();
     m_drawPick = false;
@@ -243,6 +253,7 @@ void App::startSolidTool(FeatureType type) {
     addFeature(f);
     if (drawn.sketch >= 0) useDrawing(*m_doc.find(f.id), drawn.sketch, drawn.shapes);
     m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     beginEdit(true);
     m_featureId       = f.id;
     m_selectedFeature = f.id;
@@ -329,6 +340,72 @@ void App::splitMiddle(Feature& f) {
     f.exprs.erase("distance");
 }
 
+// Fill inside: the room in a jar or a box, as a body
+const Feature* App::fillTool() const {
+    const Feature* f = m_mode == Mode::EditFeature && toolOpen() == ToolKind::None ? m_doc.find(m_featureId) : nullptr;
+    return f && f->type == FeatureType::Bounding && f->combineOp == 2 ? f : nullptr;
+}
+
+void App::fillHover() {
+    m_hoverCon = -1;
+    if (!mouseInViewport()) return;
+    m_hoverCon = pickConstruct(1 << ConGeom::Plane, false);
+    if (m_hoverCon >= 0) return;
+    m_hoverFace = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()).tri;
+    if (!flatFace(m_hoverFace)) m_hoverFace = -1;
+}
+
+void App::fillClick() {
+    Feature* f = m_doc.find(m_featureId);
+    if (m_hoverCon >= 0) { conUse(m_hoverCon); return; }
+    if (m_hoverFace < 0) return;
+    const int face = wholeFace(m_hoverFace);
+    const size_t had = f->edges.size();
+    f->edges.erase(std::remove_if(f->edges.begin(), f->edges.end(), [&](const EdgeRef& e) { return wholeFace(faceTri(e, -1)) == face; }), f->edges.end());
+    if (f->edges.size() == had) {
+        const Vector3 at = faceCentre(m_edgeBuild, m_hoverFace);
+        f->edges.push_back({at, at, m_edgeBuild.tris[m_hoverFace].normal, {0, 0, 0}, false});
+    }
+    m_dirty = true;
+    rebuild();
+    focusMainField(*m_doc.find(m_featureId));
+}
+
+void App::drawFill3D() {
+    const Feature* f = fillTool();
+    if (!f) return;
+    std::set<int> lids;
+    for (const EdgeRef& e : f->edges) if (const int at = wholeFace(faceTri(e, -1)); at >= 0) lids.insert(at);
+    const int hot = m_hoverFace < 0 ? -1 : wholeFace(m_hoverFace);
+    if (lids.empty() && hot < 0) return;
+    const Vector3 eye = m_orbit.camera().position;
+    rlDrawRenderBatchActive();
+    rlDisableDepthTest();
+    for (size_t k = 0; k < m_edgeBuild.tris.size() && k < m_edgeBuild.triFace.size(); k++) {
+        const int face = m_edgeBuild.triFace[k];
+        const Triangle3& t = m_edgeBuild.tris[k];
+        if (face < 0 || (face != hot && !lids.count(face)) || Vector3DotProduct(Vector3Subtract(eye, t.a), t.normal) <= 0) continue;
+        DrawTriangle3D(t.a, t.b, t.c, face == hot ? Color{col::highlight.r, col::highlight.g, col::highlight.b, 110} : Color{40, 140, 255, 110});
+    }
+    rlDrawRenderBatchActive();
+    rlEnableDepthTest();
+}
+
+void App::drawFillDialog(Feature* f) {
+    const size_t n = f->edges.size() + (f->conId >= 0);
+    const std::string shown = std::to_string(n) + " selected";
+    if (panelPick("Lids", n > 0, true, m_build.lostEdges.count(f->id) > 0, shown.c_str()) == 2) { f->edges.clear(); f->conId = -1; m_dirty = true; rebuild(); }
+    if (maxBody(f->id) > 1) panelBody(*f, "Inside of", f->sourceId, true, false);
+    if (n) panelNumber(1, "Above the lid (mm)", f->distance);
+    if (m_build.errors[m_doc.indexOf(f->id)].empty())
+        for (const BodyStats& s : bodyStats(m_build))
+            if (s.body == f->body) {
+                const double ml = s.volume / 1000;
+                panelText((ml >= 1000 ? fmt((float)(ml / 1000)) + " litres" : fmt((float)ml) + " ml fit in it").c_str(), col::text);
+            }
+    panelText("The room inside becomes a body of its own. Below 0 it is filled to under the rim.", col::subtle);
+}
+
 // Web and bounding solid. True when the dialog was closed.
 bool App::drawSolidDialog(Feature* f) {
     if (f->type == FeatureType::Web) {
@@ -337,6 +414,8 @@ bool App::drawSolidDialog(Feature* f) {
         if (maxBody(f->id) > 1) panelBody(*f, "Body", f->body, false, false);
         if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
         panelText("Thin walls under the lines, down to the part. They carry on until they meet a wall, so the lines can be short. Click more lines to add them.", col::subtle);
+    } else if (f->combineOp == 2) {
+        drawFillDialog(f);
     } else {
         int kind = f->combineOp;
         if (panelToggle("Shape", "Box", "Cylinder", kind)) { f->combineOp = kind; m_dirty = true; rebuild(); }
@@ -460,5 +539,6 @@ std::string App::solidSummary(const Feature& f) const {
         const size_t n = 1 + f.moreShapes.size();
         return std::to_string(n) + (n == 1 ? " web, " : " webs, ") + fmt(f.distance) + " mm thick, from " + (sk ? sk->name : "?");
     }
+    if (f.combineOp == 2) return "The room inside " + (f.sourceId <= 0 ? std::string("all bodies") : m_doc.bodyName(f.sourceId)) + (f.distance ? ", " + fmt(f.distance) + " mm above the lid" : "");
     return std::string(f.combineOp == 1 ? "Cylinder" : "Box") + " round " + (f.sourceId <= 0 ? std::string("all bodies") : m_doc.bodyName(f.sourceId)) + (f.distance ? ", " + fmt(f.distance) + " mm bigger" : "");
 }

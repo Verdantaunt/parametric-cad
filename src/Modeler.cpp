@@ -5292,8 +5292,35 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                 if ((f.sourceId <= 0 ? id != partId : id == f.sourceId) && !b.empty()) { of.push_back(&b.m); from.push_back(&b); key.add(b); }
             if (of.empty()) { r.errors[i] = noBody(i, std::max(0, f.sourceId), "There is nothing to go round yet"); continue; }
             std::string error;
+            std::vector<solids::Lid> lids;
+            if (f.combineOp == 2) {
+                std::vector<EdgeRef> stored = f.edges, lost;
+                refs::Tracker::Bodies mine;
+                for (auto& [id, b] : bodies) if (id != partId && !b.empty()) mine.push_back({id, &b.m});
+                for (EdgeRef& e : stored) {
+                    refs::FaceHit hit;
+                    if (e.names.empty()) track.nameFace(e, e.a, e.n1, mine, false);
+                    if (!track.findFace(e, mine, hit)) { lost.push_back(e); continue; }
+                    const auto& on = hit.tris[0];  // a point that is on the face for certain (the middle of a ring isn't)
+                    e.a = e.b = Vector3Scale(Vector3Add(Vector3Add(on[0], on[1]), on[2]), 1.0f / 3);
+                    e.n1 = hit.normal;
+                    lids.push_back({v3(hit.normal), (double)hit.offset + f.distance});
+                }
+                r.picks[f.id] = stored;
+                if (f.conId >= 0) {
+                    const vec3 n = v3(Vector3Normalize(f.con.n));
+                    lids.push_back({n, manifold::la::dot(n, vec3(v3(f.con.origin))) + f.distance});
+                }
+                if (!lost.empty()) {
+                    r.lostEdges[f.id] = lost;
+                    const std::string text = "The face for a lid is gone (" + track.reason(lost[0]) + "). Edit this and click another";
+                    if (lids.empty()) { r.errors[i] = text; continue; }
+                    warn(i, text);
+                }
+                for (const solids::Lid& l : lids) key.add(l.n.x).add(l.n.y).add(l.n.z).add(l.d);
+            }
             const std::vector<BodySolid> box = cache.tools(key, 1, from, [&]() -> std::vector<Manifold> {
-                const Manifold m = solids::bounding(of, f.combineOp == 1, std::clamp(f.moveAxis, 0, 2), f.distance, error);
+                const Manifold m = f.combineOp == 2 ? solids::inside(of, lids, error) : solids::bounding(of, f.combineOp == 1, std::clamp(f.moveAxis, 0, 2), f.distance, error);
                 return error.empty() ? std::vector<Manifold>{m} : std::vector<Manifold>{};
             });
             if (!error.empty()) { r.errors[i] = error; continue; }

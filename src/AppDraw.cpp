@@ -673,7 +673,7 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::PressPull:  return "Press pull";
     case FeatureType::Coil:       return "Coil";
     case FeatureType::Rib:        return "Rib";
-    case FeatureType::SheetMetal: return "Sheet";
+    case FeatureType::SheetMetal: return f.convert ? "Convert to sheet" : "Sheet";
     case FeatureType::Flange:     return f.sketchId >= 0 ? "Contour flange" : f.hem ? "Hem" : "Flange";
     case FeatureType::Unfold:     return "Unfold";
     case FeatureType::Refold:     return "Refold";
@@ -686,7 +686,7 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::SplitFace:  return "Split face";
     case FeatureType::ReplaceFace: return "Replace face";
     case FeatureType::Web:        return "Web";
-    case FeatureType::Bounding:   return "Bounding solid";
+    case FeatureType::Bounding:   return f.combineOp == 2 ? "Fill inside" : "Bounding solid";
     case FeatureType::FitGap:     return "Make room";
     case FeatureType::Construct:
         switch (f.conKind) {
@@ -2570,7 +2570,8 @@ void App::drawToolbar() {
         auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
         if (listTool(9301, Icon::Web, "Web (thin walls)", editing(FeatureType::Web), part)) startSolidTool(FeatureType::Web);
         if (listTool(9300, Icon::Emboss, "Emboss (text on a face)", editing(FeatureType::Emboss), part)) startFaceTool(FeatureType::Emboss);
-        if (listTool(9304, Icon::Bounding, "Bounding solid", editing(FeatureType::Bounding), part)) startSolidTool(FeatureType::Bounding);
+        if (listTool(9304, Icon::Bounding, "Bounding solid", editing(FeatureType::Bounding) && !fillTool(), part)) startSolidTool(FeatureType::Bounding);
+        if (listTool(11112, Icon::FillInside, "Fill inside (room in a box or jar)", fillTool() != nullptr, part)) startSolidTool(FeatureType::Bounding, 2);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
@@ -3402,7 +3403,7 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::SplitFace:  return Icon::SplitFace;
     case FeatureType::ReplaceFace: return Icon::ReplaceFace;
     case FeatureType::Web:        return Icon::Web;
-    case FeatureType::Bounding:   return Icon::Bounding;
+    case FeatureType::Bounding:   return f.combineOp == 2 ? Icon::FillInside : Icon::Bounding;
     case FeatureType::Unfold:     return Icon::Unfold;
     case FeatureType::Refold:     return Icon::Refold;
     case FeatureType::FitGap:     return Icon::MakeRoom;
@@ -4886,6 +4887,7 @@ void App::drawStatus() {
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click edges to round them, or a flat face for all of its edges (click again to remove). Type the size. Enter: OK, Esc: cancel."
              : convertTool() ? (convertTool()->edges.empty() || m_pickOneFace ? "Click the flat face that stays where it is. Esc: cancel." : "Click a corner to rip it open (click again to bend it). Enter: OK, Esc: cancel.")
+             : fillTool() ? "Click the flat rim of each opening: a lid lies there. Type how far above it. Enter: OK, Esc: cancel."
              : editingFlange() ? "Click edges of the sheet (click again to take one out). Type a number. Enter: OK, Esc: cancel."
              : pickingAreas() && m_doc.find(m_featureId)->thin > 0 ? "Type a number. Click another line of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
@@ -5370,6 +5372,7 @@ void App::draw() {
 
     drawSheetEdges3D();
     drawConvert3D();
+    drawFill3D();
     if (editingJoint()) {
         drawJointHelp();
         // the hinge line in yellow-green, the edge under the mouse in orange

@@ -415,7 +415,12 @@ private:
     void           splitWith(Feature& f, int what);
     void           splitMiddle(Feature& f);
     void           drawPickedDrawing();
-    void           startSolidTool(FeatureType type);  // web and bounding solid
+    void           startSolidTool(FeatureType type, int kind = 0);  // web and bounding solid (2 = fill inside)
+    const Feature* fillTool() const;    // the open Fill inside
+    void           fillHover();
+    void           fillClick();
+    void           drawFill3D();
+    void           drawFillDialog(Feature* f);
     void           panelDrawing(Feature* f, const char* label);
     void           panelSplitWith(Feature* f);
     void           panelRails(Feature* f);
