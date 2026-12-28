@@ -23,7 +23,7 @@ void App::drawDwgSheetSettings(const dwg::Scene& sc) {
         m_dirty = true;
         return v;
     };
-    auto onOff = [&](const char* label, bool& v) { if (int i = choice(label, {"On", "Off"}, v ? 0 : 1); i >= 0) v = i == 0; };
+    auto onOff = [&](const char* label, bool& v) { if (bool now = v; panelCheck(label, now)) { beginChange(); v = now; m_dirty = true; } };
     {
         const float w = (m_panelW - 4) / 2;
         if (button({m_panelX, m_panelY, w, 24}, "Sheet", !m_dwgTitleTab)) m_dwgTitleTab = false;
@@ -53,9 +53,9 @@ void App::drawDwgSheetSettings(const dwg::Scene& sc) {
     if (int v = choice("Decimals", {"Automatic", "0", "1", "2", "3", "4"}, sh.decimals + 1); v >= 0) sh.decimals = v - 1;
     onOff("Hidden lines", sh.hidden);
     onOff("Centre marks", sh.centreLines);
-    onOff("Auto dimensions", sh.autoDims);
-    onOff("All about the holes", sh.holeNotes);
-    onOff("Middle lines", sh.axes);
+    onOff("Automatic dimensions", sh.autoDims);
+    onOff("Full hole notes", sh.holeNotes);
+    onOff("Centre lines", sh.axes);
     if (int v = choice("Threads", {"Thin lines", "Every turn"}, sh.threads); v >= 0) sh.threads = v;
     onOff("Zones on the edge", sh.zones);
     bool moved = false;

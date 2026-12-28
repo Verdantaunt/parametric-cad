@@ -25,7 +25,7 @@ bool endlessWay(const Feature& j, int way) { float lo, hi; dofLimits(j, way, lo,
 }  // namespace
 
 const char* jointKind(int motion) {
-    static const char* names[kJointKinds] = {"rigid", "turn", "slider", "hinge", "cylinder", "pin in slot", "planar", "ball"};
+    static const char* names[kJointKinds] = {"fixed", "turn", "slider", "hinge", "cylinder", "pin in slot", "planar", "ball"};
     return names[std::clamp(motion, 0, kJointKinds - 1)];
 }
 
@@ -223,15 +223,15 @@ void App::drawMotionStudyPanel() {
     if (!m_studyOpen) return;
     const std::vector<const Feature*> joints = movingJoints(m_doc, m_build);
     const float w = 440, rowH = 28;
-    const Rectangle cube = cubeRect();
-    const float x = floatRight() - w, y = cube.y + cube.height + 10;
+    const Vector2 corner = sidePanel(w, true);
+    const float x = corner.x, y = corner.y;
     const Vector2 mp = GetMousePosition();
     struct Row { const Feature* joint; int way, key; bool linked, follows; };
     std::vector<Row> rows;
     for (const Feature* j : joints)
         for (int way = 0; way < dofCount(*j); way++) rows.push_back({j, way, dofKey(j->id, way), dofFollows(m_doc, *j, way), loops().follows(dofKey(j->id, way))});
     const int room = std::max(2, (int)((ui::screenH() - y - 220) / rowH)), shown = std::min((int)rows.size(), room);
-    const float h = rows.empty() ? 240 : 146 + rowH * shown;
+    const float h = rows.empty() ? 240 : 126 + rowH * shown;
     const Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
     DrawRectangleLinesEx(r, 1.0f, col::border);

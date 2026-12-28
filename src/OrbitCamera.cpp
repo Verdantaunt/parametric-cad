@@ -19,14 +19,12 @@ void OrbitCamera::update() {
     const bool shiftMiddle = IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
     if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || shiftMiddle) {
         const float sensitivity = 0.3f * orbitSpeed;  // degrees per pixel
-        m_yaw   -= mouseDelta.x * sensitivity;
-        m_pitch += mouseDelta.y * sensitivity;
-        // Stop at straight up/down, otherwise the view flips over.
-        m_pitch = Clamp(m_pitch, -kSteepest, kSteepest);
+        turn(m_yaw - mouseDelta.x * sensitivity, m_pitch + mouseDelta.y * sensitivity);
     }
 
     // Pan: middle mouse button
     if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) && !shiftMiddle) {
+        if (mouseDelta.x != 0 || mouseDelta.y != 0) m_pivot.reset();
         Vector3 forward = Vector3Normalize(Vector3Subtract(m_target, m_camera.position));
         Vector3 right   = Vector3Normalize(Vector3CrossProduct(forward, m_camera.up));
         Vector3 up      = Vector3CrossProduct(right, forward);
@@ -88,10 +86,29 @@ Vector3 OrbitCamera::nearer(Vector3 p, float part) const {
 }
 
 void OrbitCamera::setView(Vector3 target, float yawDeg, float pitchDeg, float distance) {
+    if (target.x != m_target.x || target.y != m_target.y || target.z != m_target.z) m_pivot.reset();  // (the same: only turned)
     m_target   = target;
-    m_yaw      = yawDeg;
-    m_pitch    = Clamp(pitchDeg, -kSteepest, kSteepest);
+    turn(yawDeg, pitchDeg);
     m_distance = Clamp(distance, 5.0f, 5000.0f);
+    recalculatePosition();
+}
+
+Vector3 OrbitCamera::sideways() const { return {cosf(m_yaw * DEG2RAD), 0, -sinf(m_yaw * DEG2RAD)}; }
+
+void OrbitCamera::turn(float yaw, float pitch) {
+    const Vector3 off = m_pivot ? Vector3Subtract(m_target, *m_pivot) : Vector3{0, 0, 0};
+    // towards the eye, and up on the screen
+    auto towards = [&] { const float y = m_yaw * DEG2RAD, p = m_pitch * DEG2RAD; return Vector3{cosf(p) * sinf(y), sinf(p), cosf(p) * cosf(y)}; };
+    auto upwards = [&] { return Vector3CrossProduct(towards(), sideways()); };
+    const float right = Vector3DotProduct(off, sideways()), up = Vector3DotProduct(off, upwards()), near = Vector3DotProduct(off, towards());
+    m_yaw = yaw;
+    m_pitch = Clamp(pitch, -kSteepest, kSteepest);  // stop at straight up/down, otherwise the view flips over
+    if (m_pivot) m_target = Vector3Add(Vector3Add(*m_pivot, Vector3Scale(sideways(), right)), Vector3Add(Vector3Scale(upwards(), up), Vector3Scale(towards(), near)));
+}
+
+void OrbitCamera::slide(float mm) {
+    if (!m_pivot) m_pivot = m_target;
+    m_target = Vector3Add(m_target, Vector3Scale(sideways(), mm));
     recalculatePosition();
 }
 

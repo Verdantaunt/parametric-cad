@@ -1481,7 +1481,7 @@ void App::drawMassPanel() {
     const std::vector<BodyStats>& st = stats();
     float lh = 21, w = 420;
     float h = 104 + lh * 4 * std::max<size_t>(1, st.size());
-    float x = kPanelLeft + 12, y = (float)kToolbarH + 12;
+    auto [x, y] = sidePanel(w, false);
     if (m_interference) y += 60 + 22 * (m_overlaps.size() + m_motionHits.size() + 1) + 8;  // below the interference panel
     Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
@@ -1604,8 +1604,8 @@ void App::drawInterferencePanel() {
     float w = 380, lh = 22, h = 42 + lh * lines.size();
     for (const auto& line : lines) w = std::max(w, uiMeasure(line.first.c_str(), 15) + 20.0f);
     w = std::min(w, ui::screenW() - kPanelLeft - 24);
-    float x = kPanelLeft + 12, y = (float)kToolbarH + 12;
-    Rectangle r = {x, y, w, h};
+    const auto [x, y] = sidePanel(w, false);
+    const Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
     DrawRectangleLinesEx(r, 1.0f, col::border);
     if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
@@ -2290,7 +2290,7 @@ void App::drawToolbar() {
         const Feature* ej = editingJoint() ? m_doc.find(m_featureId) : nullptr;
         int em = ej ? ej->motion : -1;
         static const char* tips[4];
-        tips[0] = "Joint (rigid)\nSnap one body onto a face of another:\nclick a face of each. Set a gap and a turn.";
+        tips[0] = "Joint\nHolds one body on a face of another:\nclick a face of each. Set a gap and a turn.";
         tips[1] = "Hinge\nA body that swings about an edge, like a lid or a door:\nclick a face of the moving body, the face it sits on,\nthen the edge it swings about.";
         tips[2] = "Turn joint\nA body that turns on a face, like a knob, a wheel\nor a robot arm: click a face of each body.";
         tips[3] = "Slider\nA body that slides along the face it sits on,\nlike a drawer or a piston: click a face of each body.";
@@ -2492,7 +2492,7 @@ void App::drawToolbar() {
                                {74}});
         g = groupStart();
         const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (Esc).");
-        if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
+        if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select && m_sketchWait == SketchWait::None)) setSketchTool(SketchTool::Select);
         if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nClick a shape: an outline at a distance around it,\nor a wall of that thickness round an open line.", m_sketchWait == SketchWait::Offset)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nClick a shape or drag a box over several, then click\na straight line (or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror || m_sketchWait == SketchWait::Mirror))
             startSketchMirror();
@@ -2706,7 +2706,7 @@ void App::drawToolbar() {
         const Avail moving(!movingJoints(m_doc, m_build).empty(), "Nothing can move yet. Add a Hinge, Turn or Slider joint first.");
         float g = groupStart();
         if (tool(103, Icon::Motion, "Motion study", "Motion study\nOne slider per moving joint: drag it to move the part.\nPlay swings every joint back and forth, Gravity lets\nthem fall. Parts stop where they touch another body.", m_studyOpen)) openMotionStudy(!m_studyOpen);
-        if (tool(124, Icon::Play, m_motionPlaying ? "Pause" : "Play", "Play  (Space in the motion study)\nEvery moving joint swings from its From to its To\nvalue and back.", m_motionPlaying && m_studyOpen, moving)) {
+        if (tool(124, Icon::Play, m_motionPlaying ? "Pause" : "Play", "Play\nEvery moving joint swings from its From to its To\nvalue and back. Space does it too while the\nmotion study is open.", m_motionPlaying && m_studyOpen, moving)) {
             if (!m_studyOpen) openMotionStudy(true);
             playMotion(!m_motionPlaying);
         }
@@ -3380,7 +3380,7 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::Move:       return Icon::Move;
     case FeatureType::Thread:     return Icon::Thread;
     case FeatureType::Combine:    return Icon::Combine;
-    case FeatureType::Joint:      return Icon::Joint;
+    case FeatureType::Joint:      return jointIcon(f.motion);
     case FeatureType::Import:     return !f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep;
     case FeatureType::Split:      return Icon::Split;
     case FeatureType::Scale:      return Icon::Scale;
@@ -4891,7 +4891,7 @@ void App::drawStatus() {
     case Mode::Sketch:
         switch (m_tool) {
         case SketchTool::Select:
-            if (m_sketchWait != SketchWait::None) { hint = m_sketchWait == SketchWait::Offset ? "Offset: click the line or shape to go around. Esc: stop." : "Click the shape to copy, or drag a box over several. Esc: stop."; break; }
+            if (m_sketchWait != SketchWait::None) { hint = m_sketchWait == SketchWait::Offset ? "Offset: click the line or shape to go around. Esc: stop." : m_sketchWait == SketchWait::Move ? "Click the line or shape to move, or drag a box over several. Esc: stop." : "Click the shape to copy, or drag a box over several. Esc: stop."; break; }
             if (const Feature* f = currentSketch(); f && f->shapes.empty()) { hint = "L: line, R: rectangle, C: circle, A: arc. S: search all tools. Enter: finish sketch."; break; }
             hint = "Drag a point, line or circle edge to change it, the inside to move it. Double-click a line: all that is joined. D: dimension. L/R/C: draw. Enter: finish sketch."; break;
         case SketchTool::Arc:
@@ -5634,6 +5634,7 @@ void App::draw() {
     }
 
     drawNavBar();
+    m_sideLeft = 1e9f;
     drawSectionPanel();
     drawInterferencePanel();
     drawPrintPanel();
@@ -5645,6 +5646,7 @@ void App::draw() {
     drawMotionStudyPanel();
     drawStressPanel();
     drawMassPanel();
+    makeRoom();
     drawColorPicker();
     drawToolbar();
     drawDataPanel();

@@ -299,6 +299,10 @@ private:
     void  lookAt(const SketchPlane& plane);
     bool allInView() const;  // the whole part is on the screen
     void  fitView();
+    Vector2 sidePanel(float w, bool alone);  // where a window beside the view goes: at the right under the view cube. Not `alone`: at the left while the stress or motion study is there
+    float freeRight(bool dialog) const;      // where the free part of the view ends: the nearest of the windows at the right
+    void  makeRoom();                        // slides the part out from under them
+    void  centreFree();                      // the middle of the view goes to the middle of the free part
     bool  pickPart(Vector3& point, Vector3& normal, float& distance, int* tri = nullptr) const;  // tri: which triangle of m_build
     bool  pickProfileUnderMouse(int& sketchId, int& shapeId) const;
     void  updateTitle();
@@ -1093,6 +1097,9 @@ private:
     void            panelPegs(Feature* f);
     int             holePrintRows(const Feature& f) const;  // 1 = it can have a roof, 2 = a layer to print on
     void            panelHolePrint(Feature* f);
+    float           m_sideLeft = 1e9f;        // left edge of the windows at the right this frame, and what makeRoom saw last
+    float           m_sideWas = 1e9f;
+    bool            m_roomAsk = false;        // the view was fitted: make room for the dialog as well
     bool            m_printOpen = false;
     std::vector<print::Issue> m_printIssues;
     int             m_printFor = -1;          // the build they belong to

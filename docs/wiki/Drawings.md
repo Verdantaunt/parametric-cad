@@ -128,8 +128,8 @@ The sheets are along the bottom. **+** makes a new, blank one: press `V` to put 
 | Units | mm, inches, or both: `25 [.984]`. Only what is written changes. The part and the paper stay the same. |
 | Decimals | How many the dimensions get. Automatic writes mm as they are, and inches with three. |
 | Hidden lines | Dashed, for edges behind the part |
-| All about the holes | The automatic notes say depth, thread and counterbore, not only the diameter |
-| Middle lines | Through holes and round parts seen from the side |
+| Full hole notes | The automatic notes say depth, thread and counterbore, not only the diameter |
+| Centre lines | Through holes and round parts seen from the side |
 | Threads | Thin lines, or every turn |
 | Zones on the edge | The numbers and letters round the frame |
 
