@@ -353,6 +353,14 @@ bool sharedEnd(const Work& w, const SketchRef& r, const SketchRef& other, V2& ou
     double rad;
     int i;
     if (!ends(w.stored, r, e) || !ends(w.P, r, now)) return false;
+    // An end that a constraint keeps on that circle belongs there, also when it isn't right now (the circle just got a new size)
+    if (other.kind == RefKind::Circle)
+        for (const SketchRule& on : w.sk->rules) {
+            V2 at;
+            if (on.type != RuleType::PointOnCircle || on.refs.size() != 2 || !(on.refs[1] == other) || on.refs[0].shape != r.shape || !w.point(on.refs[0], at)) continue;
+            for (int k = 0; k < 2; k++)
+                if (len(at - now[k]) < 1e-9) { out = now[k]; return true; }
+        }
     bool arc = ends(w.stored, other, o);
     const Shape* s = w.shape(other.shape, i);
     if (!arc && !(s && circleOf(*s, w.stored[i].data(), other.index, c, rad))) return false;

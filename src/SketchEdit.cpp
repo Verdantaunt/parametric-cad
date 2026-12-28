@@ -221,15 +221,20 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
     struct Edge { int a, b, owner; bool alive = true; };
     std::vector<Edge> edges;
     std::set<std::pair<int, int>> seen;
-    // the corners of the shapes first, to the last decimal: an area must fit its neighbour without a film in between
-    for (bool open : {false, true})
-        for (const Seg& s : segs)
-            if (curves[s.curve].open == open) { node(s.a); node(s.b); }
+    // The corners of the shapes first, to the last decimal, then where something ends on a closed shape: an area must fit
+    // its neighbour without a film in between, also in the solids that are made of them.
+    auto along = [](const Seg& s, float t) { return t <= 0 ? s.a : t >= 1 ? s.b : Vector2Lerp(s.a, s.b, t); };
+    for (int turn = 0; turn < 3; turn++)
+        for (const Seg& s : segs) {
+            if (curves[s.curve].open != (turn == 2)) continue;
+            if (turn != 1) { node(s.a); node(s.b); }
+            else for (float t : s.cuts) node(along(s, t));
+        }
     for (Seg& s : segs) {
         std::sort(s.cuts.begin(), s.cuts.end());
         int prev = -1;
         for (float t : s.cuts) {
-            int n = node(t <= 0 ? s.a : t >= 1 ? s.b : Vector2Lerp(s.a, s.b, t));
+            int n = node(along(s, t));
             if (prev >= 0 && prev != n && seen.insert({std::min(prev, n), std::max(prev, n)}).second)
                 edges.push_back({prev, n, curves[s.curve].owner});
             prev = n;

@@ -127,6 +127,13 @@ int checkSketchLines() {
         wide.value = 83;
         want(addSketchRule(f, wide) == RuleFit::Good && std::fabs(shapeOf(f, 2)->pos.x) < 1e-3f && allHold(f), "wider foot: the boss stays in the middle");
         want(between() > 300, "still closed");
+        for (float d : {70.0f, 52.0f}) {  // the end is off the circle for a moment: it has to be put right in one go
+            f.shapes[1].diameter = d;
+            solveSketchRules(f);
+            const Vector2 one = shapeOf(f, 3)->pts[1];
+            solveSketchRules(f);
+            want(Vector2Distance(one, shapeOf(f, 3)->pts[1]) < 1e-3f && allHold(f), "another size of the boss: solved again, nothing moves");
+        }
     }
     {
         Feature f = withRect();
