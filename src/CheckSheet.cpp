@@ -151,10 +151,134 @@ void say(bool ok, const char* name, const std::string& what) {
     s_failures += !ok;
 }
 
+// A flange that follows a line, drawn on the front or the right plane
+int contour(Sheet& s, std::vector<Vector2> line, SketchPlane plane, std::vector<Vector2> on) {
+    Feature sk;
+    sk.plane = plane; sk.planeName = "Front"; sk.hidden = true;
+    Shape l;
+    l.id = 1; l.pts = std::move(line);
+    sk.shapes = {l}; sk.nextShapeId = 2;
+    const int id = s.add(sk, FeatureType::Sketch), f = s.flange(on, 20);
+    s.at(f).sketchId = id; s.at(f).shapeId = 1;
+    return f;
+}
+
+void checkContourFlange(float W) {
+    // The plate is 60 x 40 on the ground (its y goes away from the front), 2 thick. On the right plane u goes along that, so the
+    // profile is drawn where it will be.
+    const SketchPlane right = rightPlane();
+    auto at = [&](float y, float z) { return right.to2D(topPlane().to3D({0, y}, z)); };  // y on the plate, z up from the ground
+    {   // one side straight up from the lower corner: like a flange of 20 from the outer face
+        Sheet s(60, 40);
+        const int f = contour(s, {at(0, 0), at(0, 20)}, right, {{30, 0}});
+        sheetCheck("contour-one-side", s, {60, 20, 40}, 60 * (40 - 4 + W + 16));
+        // up, out and up again: a step
+        s.at(s.at(f).sketchId).shapes[0].pts = {at(0, 0), at(0, 20), at(-15, 20), at(-15, 35)};
+        sheetCheck("contour-step", s, {60, 35, 55}, 60 * (40 - 4 + W + (20 - 4 - 2) + W + (15 - 2 - 4) + W + (15 - 4)));
+        std::reverse(s.at(s.at(f).sketchId).shapes[0].pts.begin(), s.at(s.at(f).sketchId).shapes[0].pts.end());
+        sheetCheck("contour-other-way", s, {60, 35, 55}, 0);
+        s.at(f).widthKind = 1; s.at(f).sheetWidth = 20;
+        sheetCheck("contour-part-width", s, {60, 35, 55}, 0);
+        // a flange on the end of it
+        s.at(f).widthKind = 0;
+        s.flange({{30, -100}}, 10);  // the side the wall is bent to: it lies in over the plate
+        sheetCheck("contour-and-flange", s, {60, 35, 55}, 0);
+    }
+    {   // straight on first, from the top of the sheet: the line is the upper side there
+        Sheet s(60, 40);
+        contour(s, {at(0, 2), at(-10, 2), at(-10, 20)}, right, {{30, 0}});
+        sheetCheck("contour-straight-on", s, {60, 20, 52}, 60 * (40 + 10 - 2 + W + 18 - 2));
+    }
+    {   // on all four edges: the walls and their lips are fitted to each other
+        Sheet s(60, 40);
+        const int f = contour(s, {at(0, 0), at(0, 20), at(8, 20)}, right, {{30, 0}, {60, 20}, {30, 40}, {0, 20}});
+        sheetCheck("contour-tray", s, {60, 20, 40}, 0);
+        std::string err;
+        Document again;
+        const bool loaded = loadDocument(saveDocument(s.doc), again, err);
+        say(loaded && saveDocument(again) == saveDocument(s.doc), "contour-save", "the same after saving and opening");
+        s.at(s.at(f).sketchId).plane = topPlane();
+        sheetCheck("contour-wrong-plane", s, {}, 0, "square to the edge");
+        s.at(s.at(f).sketchId).plane = right;
+        s.at(s.at(f).sketchId).shapes[0].pts = {at(0, 0), at(0, 3), at(8, 3)};
+        sheetCheck("contour-too-short", s, {}, 0, "too short for its bends");
+    }
+}
+
+// Things that change after a flange was put on an edge
+void checkSheetChanges(float W) {
+    {   // a corner more in the outline: the flanges stay on their sides
+        Sheet s(std::vector<Vector2>{{0, 0}, {60, 0}, {60, 40}, {0, 40}});
+        s.flange({{30, 40}, {0, 20}}, 20);
+        rememberPicks(s.doc, buildModel(s.doc));
+        const BuildResult before = buildModel(s.doc);
+        s.at(s.sketch).shapes[0].pts = {{0, 0}, {50, 0}, {60, 10}, {60, 40}, {0, 40}};
+        const BuildResult r = buildModel(s.doc);
+        double was = 0, is = 0;
+        for (const BodyStats& b : bodyStats(before)) was += b.volume;
+        for (const BodyStats& b : bodyStats(r)) is += b.volume;
+        say(std::fabs(was - is - 100) < 0.01, "sheet-corner-added", std::to_string(was - is) + " mm3 less (want 100)");
+        rememberPicks(s.doc, r);
+        s.at(s.sketch).shapes[0].pts = {{0, 0}, {60, 0}, {60, 40}, {30, 40}, {0, 40}};  // one in the middle of a side: the longest piece, or the first
+        std::string err;
+        Document again;
+        loadDocument(saveDocument(s.doc), again, err);
+        int bad = 0;
+        for (const std::string& e : buildModel(again).errors) bad += !e.empty();
+        say(!bad, "sheet-corner-moved", std::to_string(bad) + " errors (want 0)");
+        s.at(s.sketch).shapes[0].pts = {{0, 0}, {60, 0}, {30, 40}};
+        const auto errors = buildModel(s.doc).errors;
+        say(errors.back().find("gone") != std::string::npos, "sheet-side-gone", errors.back());
+    }
+    {   // a tab on the front of the plate, made with Extrude: in the flat pattern too, with the hole in it
+        Sheet s(60, 40);
+        s.flange({{30, 40}}, 20);
+        Feature sk;
+        sk.plane = topPlane(); sk.planeName = "Top"; sk.hidden = true;
+        sk.shapes = {makeRect(1, {20, -15}, 20, 15)}; sk.nextShapeId = 2;
+        Feature f;
+        f.sketchId = s.add(sk, FeatureType::Sketch); f.shapeId = 1; f.distance = 2;
+        const int tab = s.add(f, FeatureType::Extrude);
+        const double plate = 60 * (40 - 4 + W + 16);
+        sheetCheck("sheet-tab", s, {60, 20, 55}, plate + 300);
+        s.hole(topPlane(), 30, -8, 6);
+        sheetCheck("sheet-tab-hole", s, {60, 20, 55}, plate + 300 - PI * 9);
+        Feature u;
+        u.sourceId = s.sheet;
+        s.add(u, FeatureType::Unfold);
+        s.add(u, FeatureType::Refold);
+        sheetCheck("sheet-tab-refold", s, {60, 20, 55}, plate + 300 - PI * 9);
+        s.doc.features.resize(s.doc.features.size() - 4);
+        s.at(tab).distance = 5;  // thicker than the sheet: no part of a flat pattern
+        sheet::Layout L;
+        std::string err, note;
+        flatPattern(s.doc, buildModel(s.doc), s.sheet, L, err, note);
+        say(!note.empty() && std::fabs(L.flatArea - plate) < 1, "sheet-boss", note);
+    }
+    {   // the same on a wall
+        Sheet s(60, 40);
+        s.flange({{30, 0}}, 20);
+        SketchPlane wall = frontPlane();
+        const Vector3 on = topPlane().to3D({0, 0}, 0);
+        wall.origin = Vector3Add(wall.origin, Vector3Scale(wall.n, Vector3DotProduct(Vector3Subtract(on, wall.origin), wall.n)));
+        Feature sk;
+        sk.plane = wall; sk.planeName = "Front"; sk.hidden = true;
+        const Vector2 a = wall.to2D(topPlane().to3D({10, 0}, 20)), b = wall.to2D(topPlane().to3D({25, 0}, 30));
+        sk.shapes = {makeRect(1, {std::min(a.x, b.x), std::min(a.y, b.y)}, 15, 10)}; sk.nextShapeId = 2;
+        Feature f;
+        f.sketchId = s.add(sk, FeatureType::Sketch); f.shapeId = 1;
+        f.distance = Vector3DotProduct(topPlane().v, wall.n) > 0 ? 2.0f : -2.0f;
+        s.add(f, FeatureType::Extrude);
+        sheetCheck("sheet-tab-on-wall", s, {60, 30, 40}, 60 * (40 - 4 + W + 16) + 150);
+    }
+}
+
 }  // namespace
 
 int checkSheet() {
     s_failures = 0;
+    checkContourFlange(sheet::bendAllowance(90, 2, 0.5f, 2));
+    checkSheetChanges(sheet::bendAllowance(90, 2, 0.5f, 2));
     const float W = sheet::bendAllowance(90, 2, 0.5f, 2);
     {   // outside in line with the edge, 20 high from the outer face: the part is as big as the plate and 20 high
         Sheet s(60, 40);

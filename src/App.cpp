@@ -1036,6 +1036,10 @@ int App::pickLine(const Feature& sketch, Vector2 p) const {
     float tol = pixelSize() * 6.0f;
     for (const Shape& s : sketch.shapes) {
         if (shapeClosed(s)) continue;
+        if (s.pts.size() == 1 && picksLoft()) {  // a point can be the end of a loft
+            if (Vector2Distance(p, s.pts[0]) < 1.5f * tol) return s.id;
+            continue;
+        }
         Polygon2 o = shapeOutline(s);
         for (size_t k = 0; k + 1 < o.size(); k++) {
             Vector2 a = o[k], b = o[k + 1], ab = Vector2Subtract(b, a);
@@ -1045,6 +1049,9 @@ int App::pickLine(const Feature& sketch, Vector2 p) const {
     }
     return -1;
 }
+
+// Does a click choose a shape for a loft now?
+bool App::picksLoft() const { return (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft) || (m_mode == Mode::EditFeature && m_loftAdding); }
 
 bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
     Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());
@@ -1074,11 +1081,13 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
         if (m_mode == Mode::Model && dist > wall + std::max(0.05f, dist * 2e-3f)) continue;  // behind the part
         int id = -1;
         if (const Feature* tool = pickingDrawing() ? drawnTool() : nullptr; tool && tool->type != FeatureType::Emboss) id = pickLine(f, p);  // a line wins over the area it lies in
+        if (id < 0 && picksLoft())  // a point, also when it lies inside a shape
+            if (const int at = pickLine(f, p); at >= 0 && std::any_of(f.shapes.begin(), f.shapes.end(), [&](const Shape& s) { return s.id == at && s.pts.size() == 1; })) id = at;
         if (id < 0) id = pickShape(f, p, true);
         if (id < 0) continue;
         bool closed = false;
         for (const Shape& s : f.shapes)
-            if (s.id == id) closed = isProfile(s);
+            if (s.id == id) closed = isProfile(s) || (picksLoft() && s.type == ShapeType::Polyline && s.pts.size() == 1);
         if (id >= kRegionIdBase) closed = true;
         bool pathPick = m_mode == Mode::PickProfile && ((m_newFeatureType == FeatureType::Sweep && (m_loftFirstSketch >= 0 || m_newPipe)) || m_newFeatureType == FeatureType::Rib || isSheetFeature(m_newFeatureType) || m_newFeatureType == FeatureType::Extrude);
         if (const Feature* tool = pickingDrawing() ? drawnTool() : nullptr) {
@@ -4469,6 +4478,7 @@ void App::handleViewportClick() {
             int lastSketch = f->loftMore.empty() ? f->sketchId2 : f->loftMore.back().first;
             if (m_hoverSketch == lastSketch) { message("Pick a shape in a different sketch"); break; }
             if (m_doc.indexOf(m_hoverSketch) > m_doc.indexOf(f->id)) { message("That sketch comes after the loft in the timeline"); break; }
+            if (Feature* sk = m_doc.find(m_hoverSketch)) sk->hidden = true;
             f->loftMore.push_back({m_hoverSketch, m_hoverProfile});
             m_loftAdding = false;
             m_dirty = true;

@@ -674,7 +674,7 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::Coil:       return "Coil";
     case FeatureType::Rib:        return "Rib";
     case FeatureType::SheetMetal: return "Sheet";
-    case FeatureType::Flange:     return f.hem ? "Hem" : "Flange";
+    case FeatureType::Flange:     return f.sketchId >= 0 ? "Contour flange" : f.hem ? "Hem" : "Flange";
     case FeatureType::Unfold:     return "Unfold";
     case FeatureType::Refold:     return "Refold";
     case FeatureType::Bend:       return "Bend";
@@ -2782,10 +2782,11 @@ void App::drawToolbar() {
         bool bendOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Bend;
         const Feature* open = editingFlange() ? m_doc.find(m_featureId) : nullptr;
         if (tool(180, Icon::Sheet, "Sheet", "Sheet\nA plate from a closed sketch shape, or a bent profile\nfrom an open line, with a bend at every corner.", sheetOn)) startSheet();
-        if (tool(181, Icon::Flange, "Flange", "Flange\nBend a wall up from one or more edges of the sheet.\nWalls that meet are fitted to each other.", open && !open->hem, folded)) startFlange();
+        if (tool(181, Icon::Flange, "Flange", "Flange\nBend a wall up from one or more edges of the sheet.\nWalls that meet are fitted to each other.", open && !open->hem && open->sketchId < 0, folded)) startFlange();
+        if (tool(11110, Icon::ContourFlange, "Contour flange", "Contour flange\nA wall shaped like a line you draw, with a bend at\nevery corner of it. On one or more edges.", (open && open->sketchId >= 0) || (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Flange), folded)) startContourFlange();
         if (tool(9500, Icon::Hem, "Hem", "Hem\nFold an edge back over itself: closed, open,\nteardrop or rolled. No sharp edge, and stiffer.", open && open->hem, folded)) startHem();
         if (tool(182, Icon::Bend, "Bend", "Bend\nFold the sheet along a sketch line\ndrawn across a flat face.", bendOn, folded)) startBend();
-        groupEnd(g, "CREATE", {{180, 181, 9500}, {182}});
+        groupEnd(g, "CREATE", {{180, 181, 11110, 9500}, {182}});
         g = groupStart();
         if (tool(9501, Icon::Unfold, "Unfold", "Unfold\nLays the sheet flat in the timeline, so you can cut\nacross its bends. Refold bends it again.", false, folded)) addUnfold(true);
         if (tool(9502, Icon::Refold, "Refold", "Refold\nBends the sheet again after Unfold,\nwith the cuts you made while it was flat.", false, Avail(unfolded, cs ? "The sheet is folded already. Use Unfold first." : "Needs a sheet metal plate. Make one with Sheet first."))) addUnfold(false);
@@ -3389,7 +3390,7 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::Coil:       return Icon::Coil;
     case FeatureType::Rib:        return Icon::Rib;
     case FeatureType::SheetMetal: return Icon::Sheet;
-    case FeatureType::Flange:     return f.hem ? Icon::Hem : Icon::Flange;
+    case FeatureType::Flange:     return f.sketchId >= 0 ? Icon::ContourFlange : f.hem ? Icon::Hem : Icon::Flange;
     case FeatureType::Bend:       return Icon::Bend;
     case FeatureType::Remove:     return Icon::Bin;
     case FeatureType::DeleteFace: return Icon::DeleteFace;
@@ -3896,7 +3897,7 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (m_newFeatureType == FeatureType::Loft) {
-            panelText(m_loftFirstSketch < 0 ? "Click the first shape." : "Now click the second shape, in another sketch.", kText);
+            panelText(m_loftFirstSketch < 0 ? "Click the first shape, or a point." : "Now click the second shape or a point, in another sketch.", kText);
             panelText("Tip: make a sketch, set its Plane offset (in the sketch dialog) to put it above the first one.", kSubtle);
             if (panelButton("Cancel")) enterModel();
             break;
@@ -4187,7 +4188,7 @@ void App::drawPropertiesBody(float x) {
             if (f->pipeD > 0) {
                 if (panelNumber(110, "Pipe width (mm)", f->pipeD) && f->pipeD < 0.2f) f->pipeD = 0.2f;
                 if (panelNumber(111, "Wall (0 = solid)", f->pipeWall) && f->pipeWall < 0) f->pipeWall = 0;
-            } else {
+            } else if (f->type == FeatureType::Sweep) {
                 panelText("Holes in the shapes are ignored.", kSubtle);
             }
             if (f->type == FeatureType::Loft) {
@@ -4199,6 +4200,7 @@ void App::drawPropertiesBody(float x) {
                 if (panelButton(m_loftAdding ? "Click a shape... (Esc: stop)" : "Add a shape to go through")) { m_loftAdding = !m_loftAdding; m_drawPick = false; }
                 if (!f->loftMore.empty() && panelButton("Remove the last shape")) { f->loftMore.pop_back(); m_dirty = true; rebuild(); }
                 panelRails(f);
+                panelLoftEnds(f);
             }
             if (f->type == FeatureType::Sweep) {
                 const bool pipe = f->pipeD > 0;  // (a round one looks the same however it is turned)

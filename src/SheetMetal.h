@@ -47,6 +47,7 @@ struct Layout {
     std::vector<BendLine> bendLines;
     std::vector<Edge>     edges;      // every edge a flange could go on
     std::map<int, std::string> errors;  // flange / bend feature id -> what is wrong with it
+    std::map<int, std::vector<Feature::SheetEdge>> picks;  // the edges of each flange, found again when the outline got more or fewer sides
     double flatArea = 0;              // mm^2
     float  flatW = 0, flatH = 0;      // size of the flat pattern's bounding box
     struct Impl;
@@ -60,8 +61,12 @@ float bendAllowance(float angleDeg, float R, float k, float t);
 // listed in `skip` left out). False (with a reason) if the plate itself can't be made.
 bool layout(const Document& doc, int sheetId, Layout& out, std::string& error, int skip = -1, int upTo = -1);  // upTo: without what is done to it after that step (its place in the timeline)
 
-// What later steps cut out of the sheet: compares it with `body`, the part as it is now (folded, or flat). From then on the
-// flat pattern and solid() have those holes too. False: `body` also has material that the sheet didn't have.
+// The edges a flange is on
+std::vector<Feature::SheetEdge> sheetEdges(const Feature& flange);
+void setSheetEdges(Feature& flange, const std::vector<Feature::SheetEdge>& edges);
+
+// What later steps cut out of the sheet, or added in line with one of its faces: compares it with `body`, the part as it is now (folded, or flat). From then on the
+// flat pattern and solid() have those holes too. False: `body` also has material that can't be in a flat pattern.
 bool readCuts(Layout& L, const manifold::Manifold& body, bool bodyFlat);
 
 // The solid, folded or flat (the flat pattern t thick, where the plate lies). Empty if it fails.

@@ -146,7 +146,10 @@ void App::drawingClick() {
     if (f->type == FeatureType::Loft) {
         const std::pair<int, int> rail{sk->id, id};
         if (auto it = std::find(f->loftRails.begin(), f->loftRails.end(), rail); it != f->loftRails.end()) f->loftRails.erase(it);
-        else { f->loftRails.push_back(rail); m_doc.find(sk->id)->hidden = true; }
+        else {
+            if (f->loftCentre) f->loftRails.clear();  // (there is only one)
+            f->loftRails.push_back(rail); m_doc.find(sk->id)->hidden = true;
+        }
         m_drawPick = false;
         m_dirty = true;
         rebuild();
@@ -363,12 +366,52 @@ bool App::drawSolidDialog(Feature* f) {
 
 // In the loft dialog
 void App::panelRails(Feature* f) {
-    if (!f->loftRails.empty()) {
+    if (f->loftClosed) return;  // (it can't follow anything)
+    int middle = f->loftCentre ? 1 : 0;
+    if (panelToggle("Follow", "Rails", "Centre line", middle)) {
+        f->loftCentre = middle == 1;
+        if (f->loftCentre && f->loftRails.size() > 1) f->loftRails.resize(1);
+        m_dirty = true;
+        rebuild();
+    }
+    const bool full = f->loftCentre && !f->loftRails.empty();
+    if (f->loftCentre) panelText(full ? "The loft goes along the centre line, square to it." : "A smooth line from the first shape to the last, through the middle of them.", col::subtle);
+    else if (!f->loftRails.empty()) {
         const std::string t = std::to_string(f->loftRails.size()) + (f->loftRails.size() == 1 ? " rail" : " rails") + " to follow. A rail has to touch both shapes.";
         panelText(t.c_str(), col::subtle);
     }
-    if (panelButton(m_drawPick ? "Click a line... (Esc: stop)" : "Add a rail to follow")) { m_drawPick = !m_drawPick; m_loftAdding = false; }
-    if (!f->loftRails.empty() && panelButton("Remove the last rail")) { f->loftRails.pop_back(); m_dirty = true; rebuild(); }
+    if (panelButton(m_drawPick ? "Click a line... (Esc: stop)" : f->loftCentre ? full ? "Pick another centre line" : "Pick a centre line" : "Add a rail to follow")) { m_drawPick = !m_drawPick; m_loftAdding = false; }
+    if (!f->loftRails.empty() && panelButton(f->loftCentre ? "Remove the centre line" : "Remove the last rail")) { f->loftRails.pop_back(); m_dirty = true; rebuild(); }
+}
+
+// In the loft dialog: how it starts and ends, whether it goes round, and the holes
+void App::panelLoftEnds(Feature* f) {
+    auto isPoint = [&](int sketchId, int shape) {
+        const Feature* sk = m_doc.find(sketchId);
+        return sk && std::any_of(sk->shapes.begin(), sk->shapes.end(), [&](const Shape& s) { return s.id == shape && s.type == ShapeType::Polyline && !s.closed && s.pts.size() == 1; });
+    };
+    const std::pair<int, int> last = f->loftMore.empty() ? std::pair{f->sketchId2, f->shapeId2} : f->loftMore.back();
+    const bool points[2] = {isPoint(f->sketchId, f->shapeId), isPoint(last.first, last.second)};
+    if (!f->loftMore.empty() && !points[0] && !points[1] && panelCheck("Closed (back to the first shape)", f->loftClosed)) {
+        if (f->loftClosed) { f->loftRails.clear(); m_drawPick = false; }
+        m_dirty = true;
+        rebuild();
+    }
+    for (int k = 0; k < 2 && !f->loftClosed; k++) {
+        int& kind = k ? f->loftEnd : f->loftStart;
+        const int next = panelDrop(k ? "At the end" : "At the start", points[k] ? std::vector<std::string>{"Pointed", "Rounded"} : std::vector<std::string>{"Free", "Square to it"}, kind);
+        if (next != kind) { kind = next; m_dirty = true; rebuild(); }
+        if (kind && (points[k] || !f->loftCentre)) panelNumber(11100 + k, "How strongly", k ? f->loftPull2 : f->loftPull1);
+    }
+    std::vector<std::pair<int, int>> shapes = {{f->sketchId, f->shapeId}, {f->sketchId2, f->shapeId2}};
+    shapes.insert(shapes.end(), f->loftMore.begin(), f->loftMore.end());
+    const bool holes = std::any_of(shapes.begin(), shapes.end(), [&](const auto& s) {
+        Polygon2 outer;
+        std::vector<Polygon2> in;
+        const Feature* sk = m_doc.find(s.first);
+        return sk && !isPoint(s.first, s.second) && regionFor(*sk, s.second, outer, in) && !in.empty();
+    });
+    if (holes && panelCheck("Holes go through it", f->loftHoles)) { m_dirty = true; rebuild(); }
 }
 
 // The second size of a fillet or a bevel
@@ -406,7 +449,7 @@ std::string App::solidHint() const {
     case FeatureType::Split:
         return (drawnTool() ? "Click the line or shape to split along." : "Click a flat face or a construction plane to split there, or type a number.") + end;
     case FeatureType::Web: return "Click the lines to stand webs on (click again to take one out). Type the thickness." + end;
-    case FeatureType::Loft: return "Click the line the loft should follow. It has to touch both shapes. Esc: stop.";
+    case FeatureType::Loft: return std::string(f->loftCentre ? "Click a line that goes through the middle of the shapes." : "Click the line the loft should follow. It has to touch both shapes.") + " Esc: stop.";
     default: return "Type a number." + end;
     }
 }

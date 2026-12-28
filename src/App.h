@@ -281,6 +281,7 @@ private:
     int     thinArea(const Feature& sketch, Vector2 p, int under) const;
     int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
     int     pickLine(const Feature& sketch, Vector2 p) const;  // the open line within a few pixels, or -1
+    bool           picksLoft() const;
     void    deleteSelectedShape();
     Feature* currentSketch();
 
@@ -418,6 +419,7 @@ private:
     void           panelDrawing(Feature* f, const char* label);
     void           panelSplitWith(Feature* f);
     void           panelRails(Feature* f);
+    void panelLoftEnds(Feature* f);
     void           panelTwoSizes(Feature* f);
     bool           drawSolidDialog(Feature* f);
     std::string    solidHint() const;
@@ -1839,6 +1841,8 @@ private:
     Vector3         sheetPosed(int id, Vector3 p, bool direction = false) const;  // from where the sheet was made to where it is now
     bool            sheetIsFlat(int id) const;    // unfolded by a step in the timeline
     void            startHem();
+    void            startContourFlange();
+    void            edgeAtLine(Feature& f);
     void            addUnfold(bool flat);         // the steps Unfold and Refold
     void            foldAgain();                  // stop showing flat patterns: something is going to be done to the part
     void            drawFlatBar();

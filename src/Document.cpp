@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "SheetMetal.h"
 #include "Parameters.h"
 #include "Construct.h"
 #include "Render.h"
@@ -1341,7 +1342,7 @@ void visitNumbers(Feature& f, const NumberVisitor& fn) {
     fn("turnX", f.turn.x); fn("turnY", f.turn.y); fn("turnZ", f.turn.z);
     fn("pitch", f.pitch); fn("clearance", f.clearance); fn("coilTurns", f.coilTurns); fn("coilWire", f.coilWire);
     fn("sheetThickness", f.sheetThickness); fn("bendRadius", f.bendRadius); fn("kFactor", f.kFactor);
-    fn("sheetWidth", f.sheetWidth); fn("widthOff1", f.widthOff1); fn("widthOff2", f.widthOff2); fn("ownRadius", f.ownRadius); fn("hemGap", f.hemGap);
+    fn("sheetWidth", f.sheetWidth); fn("widthOff1", f.widthOff1); fn("widthOff2", f.widthOff2); fn("ownRadius", f.ownRadius); fn("hemGap", f.hemGap); fn("loftPull1", f.loftPull1); fn("loftPull2", f.loftPull2);
     fn("cornerGap", f.cornerGap); fn("reliefWidth", f.reliefWidth); fn("reliefDepth", f.reliefDepth); fn("cornerSize", f.cornerSize);
     fn("motionMin", f.motionMin); fn("motionMax", f.motionMax); fn("hingeAngle", f.hingeAngle); fn("linkRatio", f.linkRatio);
     fn("tiltX", f.tiltX); fn("tiltY", f.tiltY); fn("axesTurn", f.axesTurn); fn("screwPitch", f.screwPitch);
@@ -2032,6 +2033,8 @@ std::string saveDocument(const Document& doc) {
             if (f.type == FeatureType::Flange) { jf["edgeOwner"] = f.edgeOwner; jf["edgeSeg"] = f.edgeSeg;
                 for (const Feature::SheetEdge& e : f.moreEdges) jf["moreEdges"].push_back({e.owner, e.seg, e.key});
                 if (f.edgeKey) jf["edgeKey"] = f.edgeKey;
+                if (const std::vector<Feature::SheetEdge> all = sheet::sheetEdges(f); std::any_of(all.begin(), all.end(), [](const Feature::SheetEdge& e) { return e.of > 0; }))
+                    for (const Feature::SheetEdge& e : all) jf["edgeAt"].push_back({(float)e.of, e.a.x, e.a.y, e.b.x, e.b.y});
                 if (f.bendPos) jf["bendPos"] = f.bendPos;
                 if (f.heightFrom) jf["heightFrom"] = f.heightFrom;
                 if (f.widthKind) { jf["widthKind"] = f.widthKind; jf["sheetWidth"] = f.sheetWidth; jf["widthOff1"] = f.widthOff1; jf["widthOff2"] = f.widthOff2; }
@@ -2049,6 +2052,13 @@ std::string saveDocument(const Document& doc) {
                 jf["loftMore"] = lm;
             }
             for (auto [a, b] : f.loftRails) jf["loftRails"].push_back({a, b});
+            if (f.type == FeatureType::Loft) {
+                if (f.loftHoles) jf["loftHoles"] = true;
+                if (f.loftCentre) jf["loftCentre"] = true;
+                if (f.loftClosed) jf["loftClosed"] = true;
+                if (f.loftStart) { jf["loftStart"] = f.loftStart; jf["loftPull1"] = f.loftPull1; }
+                if (f.loftEnd) { jf["loftEnd"] = f.loftEnd; jf["loftPull2"] = f.loftPull2; }
+            }
             jf["taper"] = f.taper; if (f.twist != 0) jf["twist"] = f.twist; if (f.endScale != 100) jf["endScale"] = f.endScale; if (f.wrapRadius > 0) { jf["wrapRadius"] = f.wrapRadius; jf["wrapAxis"] = f.wrapAxis; } if (f.knurl > 0) { jf["knurl"] = f.knurl; jf["knurlStraight"] = f.knurlStraight; } if (f.thin > 0) jf["thin"] = f.thin; jf["endEdge"] = f.endEdge; jf["endSize"] = f.endSize;
             jf["startEdge"] = f.startEdge; jf["startSize"] = f.startSize;
             jf["shell"] = f.shell; jf["wall"] = f.wall; jf["shellOpenEnd"] = f.shellOpenEnd; if (f.shellOpenStart) jf["shellOpenStart"] = true;
@@ -2915,6 +2925,12 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                     for (const json& e : jf["moreEdges"])
                         if (e.is_array() && e.size() == 3) f.moreEdges.push_back({e[0].get<int>(), e[1].get<int>(), e[2].get<int>()});
                 f.edgeKey = jf.value("edgeKey", 0);
+                if (jf.contains("edgeAt")) {
+                    std::vector<Feature::SheetEdge> all = sheet::sheetEdges(f);
+                    for (size_t k = 0; k < all.size() && k < jf["edgeAt"].size(); k++)
+                        if (const json& e = jf["edgeAt"][k]; e.is_array() && e.size() == 5) { all[k].of = (int)e[0].get<float>(); all[k].a = {e[1].get<float>(), e[2].get<float>()}; all[k].b = {e[3].get<float>(), e[4].get<float>()}; }
+                    if (!all.empty()) sheet::setSheetEdges(f, all);
+                }
                 f.bendPos = std::clamp(jf.value("bendPos", 0), 0, 2);
                 f.heightFrom = std::clamp(jf.value("heightFrom", 0), 0, 2);
                 f.widthKind = std::clamp(jf.value("widthKind", 0), 0, 2);
@@ -2937,6 +2953,13 @@ bool loadDocument(const std::string& text, Document& doc, std::string& error) {
                 f.shapeId2  = jf.value("shapeId2", -1);
                 f.pipeD = jf.value("pipeD", 0.0f);
                 f.pipeWall = jf.value("pipeWall", 0.0f);
+                f.loftHoles = jf.value("loftHoles", false);
+                f.loftCentre = jf.value("loftCentre", false);
+                f.loftClosed = jf.value("loftClosed", false);
+                f.loftStart = std::clamp(jf.value("loftStart", 0), 0, 1);
+                f.loftEnd = std::clamp(jf.value("loftEnd", 0), 0, 1);
+                f.loftPull1 = jf.value("loftPull1", 1.0f);
+                f.loftPull2 = jf.value("loftPull2", 1.0f);
                 if (jf.contains("loftRails"))
                     for (const auto& e : jf["loftRails"])
                         if (e.is_array() && e.size() == 2) f.loftRails.push_back({e[0].get<int>(), e[1].get<int>()});

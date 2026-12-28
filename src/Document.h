@@ -268,6 +268,12 @@ struct Feature {
     float pipeWall = 0;  // pipe: wall thickness for a hollow pipe (0 = solid rod)
     std::vector<std::pair<int, int>> loftMore;  // loft: more shapes after the second (sketch id, shape id), in order
     std::vector<std::pair<int, int>> loftRails; // loft: lines that the skin follows on its way (sketch id, shape id)
+    // Loft. loftCentre: the (one) line in loftRails is one that its middle follows. loftClosed: on from the last shape to the first.
+    // loftStart, loftEnd: 0 free, 1 square to the shape there (at a point: rounded off), and how strongly. loftHoles: the holes in
+    // the shapes go through it (false in files from before v1.30).
+    bool  loftCentre = false, loftClosed = false, loftHoles = true;
+    int   loftStart = 0, loftEnd = 0;
+    float loftPull1 = 1, loftPull2 = 1;
     float distance = 10.0f;   // extrude
     bool  cut      = false;   // remove material instead of adding
     bool  symmetric = false;  // extrude both ways
@@ -476,9 +482,13 @@ struct Feature {
     int   edgeOwner = 0, edgeSeg = 0;
     // More edges of the same flange. An edge that a flange itself has is named (its id, key * 10 + side): side 0 the tip,
     // 1 and 2 the ends. `key` is the number the edge got when it was clicked, so that taking one away doesn't rename the rest.
-    struct SheetEdge { int owner = 0, seg = 0, key = 0; };
+    // On the plate's own outline also: how many sides that had, and where the edge was, to find it again when lines are added.
+    struct SheetEdge { int owner = 0, seg = 0, key = 0, of = 0; Vector2 a{0, 0}, b{0, 0}; };
     std::vector<SheetEdge> moreEdges;
-    int   edgeKey = 0;             // the same for the first edge
+    int   edgeKey = 0, edgeOf = 0; // the same for the first edge
+    Vector2 edgeA{0, 0}, edgeB{0, 0};
+    // A flange with a line of a sketch (sketchId, shapeId) follows that, with a bend at every corner: a contour flange. The corners
+    // give its angles and lengths. The edge at the end of side k is named with key + 100 * k.
     // Where the flange stands: 0 the bend starts at the edge, 1 its outside is in line with the edge, 2 its inside is.
     // (The plate is cut back for that.) heightFrom, what `distance` is: 0 the flat part after the bend, 1 the height
     // from the outer faces, 2 from the inner ones. The 0s are how files from before v1.29 are.
