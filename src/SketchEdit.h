@@ -12,6 +12,7 @@ constexpr int kRegionIdBase = 1000000;
 struct SketchRegion {
     Shape shape;            // a closed polyline (type Polyline, closed, no bulges)
     bool  openOnly = false; // bounded only by open curves (never by the side of a closed shape)
+    std::vector<int> owners;  // ids of the shapes it lies between, smallest first
 };
 
 // Every closed area bounded by open curves (lines, arcs, splines that are not closed on their own),

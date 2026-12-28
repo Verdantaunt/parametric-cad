@@ -1,6 +1,8 @@
 // Self-checks for working on single lines in a sketch: take out, loosen, break, mirror, move and copy.
 
 #include "Check.h"
+#include "Geometry.h"
+#include "SketchEdit.h"
 #include "SketchLines.h"
 #include "SketchSnap.h"
 #include "SketchSolver.h"
@@ -91,6 +93,47 @@ int checkSketchLines() {
         solveSketchRules(f, {{{1, RefKind::Point, 2}, {60, 20}}, {{1, RefKind::Point, 0}, {0, 0}, true}});
         const Shape *a = shapeOf(f, 1), *b = made.empty() ? nullptr : shapeOf(f, made[0]);
         want(a && b && a->w > 50 && std::fabs(a->w - std::fabs(b->w)) < 0.05f, "pull one, and the mirrored one follows");
+    }
+    {
+        // A bearing block: a plate, a round boss above it, and a tangent from the plate up to the boss on either side
+        Feature f = withRect();
+        f.rules.clear();
+        Shape& plate = f.shapes[0];
+        plate.pos = {-55, 0}; plate.w = 110; plate.h = 14;
+        Shape boss, side;
+        boss.id = 2; boss.type = ShapeType::Circle; boss.pos = {0, 44}; boss.diameter = 60;
+        side.id = 3; side.type = ShapeType::Polyline; side.pts = {{-40, 14}, {-28.8f, 52.4f}};
+        f.shapes.push_back(boss); f.shapes.push_back(side);
+        f.nextShapeId = 4;
+        want(addSketchRule(f, rule(RuleType::PointOnLine, {{3, RefKind::Point, 0}, {1, RefKind::Line, 2}})) == RuleFit::Good, "foot on the plate");
+        want(addSketchRule(f, rule(RuleType::PointOnCircle, {{3, RefKind::Point, 1}, {2, RefKind::Circle, 0}})) == RuleFit::Good, "end on the boss");
+        want(addSketchRule(f, rule(RuleType::Tangent, {{3, RefKind::Line, 0}, {2, RefKind::Circle, 0}})) == RuleFit::Good, "tangent");
+        std::string err;
+        const std::vector<int> made = mirrorTied(f, {{3, {}}}, {0, RefKind::AxisY, 0}, err);
+        want(made.size() == 1 && count(f, RuleType::PointOnCircle) == 2 && allHold(f), "the mirrored tangent ends on the boss too");
+        auto between = [&] {
+            float a = 0;
+            for (const SketchRegion& r : sketchRegions(f)) a = std::max(a, std::fabs(signedArea(r.shape.pts)));
+            return a;
+        };
+        want(between() > 300, "the area between two tangents, the boss and the plate is closed");
+        SketchRule high = rule(RuleType::Distance, {{2, RefKind::Point, 0}, {0, RefKind::Origin, 0}});
+        placeDimension(f, high, {-60, 25});
+        want(high.type == RuleType::VDistance, "a dimension between points right above each other is upright");
+        high.value = 45;
+        want(addSketchRule(f, high) == RuleFit::Good && std::fabs(shapeOf(f, 2)->pos.x) < 1e-3f, "higher boss: it stays in the middle");
+        SketchRule wide = rule(RuleType::Distance, {{3, RefKind::Point, 0}, {made.empty() ? 0 : made[0], RefKind::Point, 0}});
+        placeDimension(f, wide, {0, 30});
+        wide.value = 83;
+        want(addSketchRule(f, wide) == RuleFit::Good && std::fabs(shapeOf(f, 2)->pos.x) < 1e-3f && allHold(f), "wider foot: the boss stays in the middle");
+        want(between() > 300, "still closed");
+        for (float d : {70.0f, 52.0f}) {  // the end is off the circle for a moment: it has to be put right in one go
+            f.shapes[1].diameter = d;
+            solveSketchRules(f);
+            const Vector2 one = shapeOf(f, 3)->pts[1];
+            solveSketchRules(f);
+            want(Vector2Distance(one, shapeOf(f, 3)->pts[1]) < 1e-3f && allHold(f), "another size of the boss: solved again, nothing moves");
+        }
     }
     {
         Feature f = withRect();

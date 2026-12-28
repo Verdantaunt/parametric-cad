@@ -432,6 +432,8 @@ std::vector<int> mirrorTied(Feature& sk, const std::vector<CopyOf>& what, const 
     }
     std::vector<int> ids;
     std::vector<SketchRef> onAxis;
+    const std::vector<SketchRule> before = sk.rules;
+    std::vector<SketchRule> held;  // the copy ends on the same circle or line as the original does
     for (Made& m : made) {
         const Shape src = *shapeIn(sk, m.source);
         Shape& s = m.shape;
@@ -447,6 +449,13 @@ std::vector<int> mirrorTied(Feature& sk, const std::vector<CopyOf>& what, const 
                 if (Vector2Distance(across(was[k]), now[mine]) < 1e-3f) { other = (int)k; break; }
             if (!m.from.empty() && mine < (int)m.from.size()) other = m.from[mine];
             if (other < 0) return;
+            for (SketchRule r : before) {
+                if ((r.type != RuleType::PointOnCircle && r.type != RuleType::PointOnLine) || r.refs.size() != 2 || !(r.refs[0] == point(src.id, other))) continue;
+                const int on = r.refs[1].shape;
+                if (r.refs[1] == axis || std::any_of(made.begin(), made.end(), [&](const Made& o) { return o.source == on; })) continue;
+                r.refs[0] = point(id, mine);
+                held.push_back(r);
+            }
             if (Vector2Distance(was[other], now[mine]) < 1e-3f) {  // on the mirror line: joined, and it stays on that line
                 sk.rules.push_back(makeRule(RuleType::Coincident, {point(id, mine), point(src.id, other)}));
                 onAxis.push_back(point(src.id, other));
@@ -471,6 +480,9 @@ std::vector<int> mirrorTied(Feature& sk, const std::vector<CopyOf>& what, const 
         }
     }
     for (const SketchRef& p : onAxis) addSketchRule(sk, makeRule(RuleType::PointOnLine, {p, axis}));  // (left out when something else holds it there)
+    // A tangent to a round boss, mirrored across its middle: without this the boss could slide off the mirror line, away from the copy.
+    for (const SketchRule& r : held)
+        if (ruleHolds(sk, r)) addSketchRule(sk, r);
     return ids;
 }
 

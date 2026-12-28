@@ -48,6 +48,8 @@ static int uiMeasure(const char* s, int size) {
     return (int)ui::textWidth(s, fs);
 }
 
+static float noMinusZero(float v) { return std::fabs(v) < 0.005f ? 0.0f : v; }
+
 std::string fmt(float v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.2f", v);
@@ -891,6 +893,31 @@ void App::drawRegionFill(const Feature& sketch, int shapeId, Color c) const {
                        sketch.plane.to3D(tris[i + 2], 0.06f), c);
     rlDrawRenderBatchActive();
     rlEnableBackfaceCulling();
+}
+
+// The areas that separate lines close, outside every closed shape (those are painted already).
+const std::vector<int>& App::areasOfLines(const Feature& sketch) const {
+    const size_t print = shapesPrint(sketch);
+    if (m_lineAreasPrint == print) return m_lineAreas;
+    m_lineAreasPrint = print;
+    m_lineAreas.clear();
+    for (const SketchRegion& r : sketchRegions(sketch)) {
+        const std::vector<Vector2> tris = fillTriangles(r.shape.pts, {});
+        float   most = 0;
+        Vector2 in{};
+        for (size_t i = 0; i + 2 < tris.size(); i += 3) {
+            const Vector2 u = Vector2Subtract(tris[i + 1], tris[i]), v = Vector2Subtract(tris[i + 2], tris[i]);
+            const float   a = std::fabs(u.x * v.y - u.y * v.x);
+            if (a <= most) continue;
+            most = a;
+            in = Vector2Scale(Vector2Add(Vector2Add(tris[i], tris[i + 1]), tris[i + 2]), 1.0f / 3);
+        }
+        bool painted = most <= 0;
+        for (const Shape& s : sketch.shapes)
+            painted = painted || (!s.construction && isProfile(s) && !isMultiLoop(s) && pointInPolygon(in, shapeOutline(s)));
+        if (!painted) m_lineAreas.push_back(r.shape.id);
+    }
+    return m_lineAreas;
 }
 
 // The sketch's picture (canvas), drawn flat on its plane, a little see-through.
@@ -5016,8 +5043,8 @@ void App::drawStatus() {
     std::vector<std::pair<std::string, float>> cells;  // text, least width
     if (m_mode == Mode::Sketch && m_mouseOnPlane && !m_drawingWs && !m_renderWs) {
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "X  %.2f", m_mouse2D.x); cells.push_back({buf, 74});
-        std::snprintf(buf, sizeof(buf), "Y  %.2f", m_mouse2D.y); cells.push_back({buf, 74});
+        std::snprintf(buf, sizeof(buf), "X  %.2f", noMinusZero(m_mouse2D.x)); cells.push_back({buf, 74});
+        std::snprintf(buf, sizeof(buf), "Y  %.2f", noMinusZero(m_mouse2D.y)); cells.push_back({buf, 74});
     }
     if (!m_build.empty) {
         Vector3 size = Vector3Subtract(m_build.boundsMax, m_build.boundsMin);
@@ -5404,9 +5431,11 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
         drawCanvas(*active, true);
-        if (m_showProfiles)  // what can be extruded, in light blue
+        if (m_showProfiles) {  // what can be extruded, in light blue
             for (const Shape& s : active->shapes)
                 if (!s.construction && isProfile(s) && !isMultiLoop(s)) drawRegionFill(*active, s.id, {90, 160, 240, 60});
+            for (int id : areasOfLines(*active)) drawRegionFill(*active, id, {90, 160, 240, 60});
+        }
         drawSection(*active);
         drawSketch(*active, true);
         drawInProgress();

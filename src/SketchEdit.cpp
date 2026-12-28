@@ -56,6 +56,42 @@ std::vector<Curve> regionCurves(const Feature& sk) {
         if (closed) o.push_back(o[0]);
         out.push_back({o, s.id, !closed});
     }
+    // A circle is many short sides here, and a line that ends on the real circle (a tangent) stops just outside the
+    // nearest side: let it end on that side, or the area between them is not closed. Only as far as the side is flat.
+    for (Curve& c : out) {
+        if (!c.open) continue;
+        for (Vector2* end : {&c.pts.front(), &c.pts.back()}) {
+            float   nearest = 1e30f;
+            Vector2 to = *end;
+            for (const Curve& o : out) {
+                if (&o == &c) continue;
+                const int n = (int)o.pts.size() - 1;
+                for (int k = 0; k < n; k++) {
+                    const Vector2 a = o.pts[k], b = o.pts[k + 1], ab = Vector2Subtract(b, a);
+                    const float   l2 = Vector2DotProduct(ab, ab);
+                    if (l2 < 1e-10f) continue;
+                    const float t = Vector2DotProduct(Vector2Subtract(*end, a), ab) / l2;
+                    if (t < 0 || t > 1) continue;
+                    const Vector2 on = Vector2Add(a, Vector2Scale(ab, t));
+                    const float   d = Vector2Distance(*end, on);
+                    if (d >= nearest || d < 1e-4f) { if (d < nearest) { nearest = d; to = *end; } continue; }
+                    // how much the outline bends at the ends of this side: a corner is no part of a curve
+                    float bend = 0;
+                    for (int way = 0; way < 2; way++) {
+                        const int q = way ? k + 1 : k - 1;
+                        if (o.open && (q < 0 || q >= n)) continue;
+                        const Vector2 w = Vector2Subtract(o.pts[(q + n) % n + 1], o.pts[(q + n) % n]);
+                        const float   turn = std::fabs(std::atan2(cross(ab, w), Vector2DotProduct(ab, w)));
+                        if (turn < 0.35f) bend = std::max(bend, turn);
+                    }
+                    if (d > std::sqrt(l2) / 2 * std::tan(bend / 4) * 1.05f + 1e-3f) continue;
+                    nearest = d;
+                    to = on;
+                }
+            }
+            *end = to;
+        }
+    }
     return out;
 }
 
@@ -185,11 +221,20 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
     struct Edge { int a, b, owner; bool alive = true; };
     std::vector<Edge> edges;
     std::set<std::pair<int, int>> seen;
+    // The corners of the shapes first, to the last decimal, then where something ends on a closed shape: an area must fit
+    // its neighbour without a film in between, also in the solids that are made of them.
+    auto along = [](const Seg& s, float t) { return t <= 0 ? s.a : t >= 1 ? s.b : Vector2Lerp(s.a, s.b, t); };
+    for (int turn = 0; turn < 3; turn++)
+        for (const Seg& s : segs) {
+            if (curves[s.curve].open != (turn == 2)) continue;
+            if (turn != 1) { node(s.a); node(s.b); }
+            else for (float t : s.cuts) node(along(s, t));
+        }
     for (Seg& s : segs) {
         std::sort(s.cuts.begin(), s.cuts.end());
         int prev = -1;
         for (float t : s.cuts) {
-            int n = node(Vector2Lerp(s.a, s.b, t));
+            int n = node(along(s, t));
             if (prev >= 0 && prev != n && seen.insert({std::min(prev, n), std::max(prev, n)}).second)
                 edges.push_back({prev, n, curves[s.curve].owner});
             prev = n;
@@ -284,6 +329,7 @@ std::vector<SketchRegion> computeRegions(const std::vector<Curve>& curves) {
         r.shape.closed = true;
         r.shape.pts    = loop;
         r.openOnly     = openOnly;
+        r.owners.assign(owners.begin(), owners.end());
         // an id from the shapes around it, so the same region keeps its id while sizes change
         std::string sig;
         for (int o : owners) sig += std::to_string(o) + ",";
