@@ -854,11 +854,14 @@ private:
     mutable std::vector<PartEdge> m_cutEdges;    // ...the edges it got there: where the plane cuts through the part
     void                 showEdge(const Feature& sk, const PartEdge& p);
     void                 sectionHover();         // Intersect tool
+    bool    otherSketchHover(const Ray& ray);  // Project: a line or shape of an earlier sketch under the mouse
+    void    projectLine();                     // ...becomes lines in this one that follow it
     void                 drawSection(const Feature& sk) const;
     const std::vector<PartEdge>& sketchEdges(const Feature& sk) const;
     Feature              withPart(const Feature& sk, Vector2 at) const;
     void                 tie(Feature& sk, SketchRef& ref) const;
     void                 tie(Feature& sk, SnapHit& hit) const;
+    struct { int sketch = -1, shape = -1, line = -1; } m_projLine;  // Project tool: a line of another sketch under the mouse (line -1: the whole shape)
     int                  m_projEdge = -1;                   // Project tool: the edge under the mouse
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)

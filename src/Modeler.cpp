@@ -14,6 +14,7 @@
 #include "Skin.h"
 #include "PartEdges.h"
 #include "SketchEdit.h"
+#include "SketchFollow.h"
 #include "SketchSolver.h"
 #include "raymath.h"
 
@@ -4030,9 +4031,15 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             return cutOff;
         };
         std::vector<EdgeRef> lost;
+        int lines = 0;  // of other sketches that are gone
         auto to = [&](Vector2& p, Vector2 q) { moved = moved || Vector2Distance(p, q) > 1e-5f; p = q; };
         for (Shape& s : sk.shapes) {
             if (s.link.empty()) continue;
+            if (const int source = s.link[0].sketch; source >= 0) {  // a line of an earlier sketch
+                const int at = doc.indexOf(source);
+                if (at < 0 || at >= (int)i || !followSketch(doc.features[at], sk, s, moved)) lines++;
+                continue;
+            }
             const refs::Tracker::Bodies& among = s.section ? sliced() : bodiesNow;
             std::vector<EdgeRef> now(s.link.size());
             std::vector<std::pair<Vector3, Vector3>> curve;
@@ -4107,6 +4114,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         if (!lost.empty()) {
             if (r.errors[i].empty()) warn(i, "An edge of the part it was drawn on is gone (" + track.reason(lost[0]) + "). What was tied to it stays where it was");
             r.lostEdges[sk.id] = lost;
+        } else if (lines && r.errors[i].empty()) {
+            warn(i, std::string(lines > 1 ? "Lines" : "A line") + " of an earlier sketch that this one follows " + (lines > 1 ? "are" : "is") + " gone. What was tied to it stays where it was");
         } else if (!holds && r.errors[i].empty()) {
             warn(i, "The part changed so much that the constraints in this sketch can't all be met");
         }

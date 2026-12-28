@@ -1493,7 +1493,7 @@ bool builtFrom(const Feature& late, const Feature& early) {
     }
     if (named(late.edges)) return true;
     for (const auto& [shape, pick] : late.holeRound) if (named({pick})) return true;
-    for (const Shape& s : late.shapes) if (named(s.link)) return true;
+    for (const Shape& s : late.shapes) if (named(s.link) || (!s.link.empty() && s.link[0].sketch == id)) return true;
     return false;
 }
 
@@ -1667,7 +1667,8 @@ static json edgesToJson(const std::vector<EdgeRef>& edges) {
     json es = json::array();
     for (const EdgeRef& e : edges) {
         json je = {vec3(e.a), vec3(e.b), vec3(e.n1), vec3(e.n2)};
-        if (e.concave || !e.names.empty()) je.push_back(e.concave);
+        if (e.concave || !e.names.empty() || e.sketch >= 0) je.push_back(e.concave);
+        if (e.sketch >= 0) je.push_back({{"sketch", {e.sketch, e.shape, e.line, e.sides}}});
         if (!e.names.empty()) {
             json names = json::array();
             for (const auto& [p, q] : e.names) names.push_back({p.feature, p.source, p.role, q.feature, q.source, q.role});
@@ -1689,6 +1690,10 @@ static std::vector<EdgeRef> edgesFromJson(const json& es) {
             const json& r = je[5].at("rel");
             e.relA = toVec3(r.at(0)); e.relB = toVec3(r.at(1)); e.relN1 = toVec3(r.at(2)); e.relN2 = toVec3(r.at(3));
             e.alone = je[5].value("alone", false);
+        }
+        if (je.size() > 5 && je[5].is_object() && je[5].contains("sketch")) {
+            const json& k = je[5].at("sketch");
+            e.sketch = k.at(0).get<int>(); e.shape = k.at(1).get<int>(); e.line = k.at(2).get<int>(); e.sides = k.at(3).get<int>();
         }
         out.push_back(e);
     }

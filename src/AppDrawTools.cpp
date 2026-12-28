@@ -529,7 +529,7 @@ void App::startSketchMove() {
     if (which.empty()) { waitForShape(SketchWait::Move); return; }
     const Feature* sk = currentSketch();
     for (int id : which)
-        if (const Shape* s = shapeOf(*sk, id); s && !s->link.empty()) { message("That lies on the part and moves with it. Break its link first."); return; }
+        if (const Shape* s = shapeOf(*sk, id); s && !s->link.empty()) { message("That is projected, and follows what it came from. Break its link first."); return; }
     setSketchTool(SketchTool::Move);
     m_mvShapes = which;
     m_mvX = m_mvY = m_mvTurn = 0;
@@ -681,7 +681,7 @@ void App::filletClick() {
         if (o.id == two) s2 = &o;
     }
     if (!s) return;
-    if (!s->link.empty() || (s2 && !s2->link.empty())) { message("That line lies on the part. Break its link first (click it, then Break link)"); return; }
+    if (!s->link.empty() || (s2 && !s2->link.empty())) { message("That line is projected. Break its link first (click it, then Break link)"); return; }
     int vertex = cornerNear(*s, corner);
     const Feature apart = test;
     if (s2) {  // two separate lines meeting: join them into one, then round the corner

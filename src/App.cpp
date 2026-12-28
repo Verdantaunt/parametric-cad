@@ -1293,6 +1293,7 @@ void App::rebuild() {
         if (std::find(m_build.bodyIds.begin(), m_build.bodyIds.end(), *it) == m_build.bodyIds.end()) it = m_selBodies.erase(it);
         else ++it;
     m_projTri = m_projEdge = -1;  // triangle numbers change with the mesh
+    m_projLine = {};
     m_projLoops.clear();
     forgetMeasure();
     for (PartMesh& p : m_parts)
@@ -3167,7 +3168,8 @@ void App::projectFace() {
     if (!sk) return;
     const bool cut = m_tool == SketchTool::Intersect;
     if (m_projLoops.empty() && cut) { message(m_cutEdges.empty() ? "The plane of this sketch doesn't cut through the part" : "Click inside the outline where the sketch cuts the part, or one of its edges"); return; }
-    if (m_projLoops.empty()) { message("Click a flat face of the part, or an edge that lies in this sketch"); return; }
+    if (m_projLoops.empty()) { message("Click a flat face of the part, an edge that lies in this sketch, or a line of another sketch"); return; }
+    if (!cut && m_projLine.sketch >= 0) { projectLine(); return; }
     beginChange();
     sk = currentSketch();
     if (m_projEdge >= 0) {
@@ -4350,7 +4352,7 @@ void App::updateHover() {
             }
         }
         if (m_tool == SketchTool::Intersect) sectionHover();
-        if (m_tool == SketchTool::Project) {
+        if (m_tool == SketchTool::Project && !otherSketchHover(ray)) {
             int best = hitPart(m_build, ray, seenOnly()).tri, edge = -1;
             if (const Feature* sk = currentSketch(); sk && m_mouseOnPlane) {  // an edge, when the mouse is right on one (a rim is narrow, and is a face)
                 const Feature all = withPart(*sk, m_mouseRaw2D);

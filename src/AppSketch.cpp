@@ -3,6 +3,7 @@
 // SketchSolver.cpp; the rules and dimensions themselves are in AppRules.cpp.
 
 #include "App.h"
+#include "SketchFollow.h"
 #include "raymath.h"
 
 #include <algorithm>
@@ -78,6 +79,101 @@ void App::showEdge(const Feature& sk, const PartEdge& p) {
     } else {
         for (int k = 0; k < 64; k++) m_projLoops[0].push_back(sk.plane.to3D({c.x + p.radius * std::cos(k * PI / 32), c.y + p.radius * std::sin(k * PI / 32)}));
     }
+}
+
+// Project: the lines of the other sketches that can be seen. Right on a line that one line, inside a closed shape all of it.
+bool App::otherSketchHover(const Ray& ray) {
+    const auto was = m_projLine;
+    m_projLine = {};
+    const Feature* into = currentSketch();
+    if (!into) return false;
+    const Camera cam = m_orbit.camera();
+    const Vector2 mouse = GetMousePosition();
+    const TriangleHit part = hitPart(m_build, ray, seenOnly());
+    const float room = pixelSize() * 4;  // a line on a face isn't behind it
+    float best = 8, nearest = 1e30f;
+    std::vector<std::vector<Vector3>> loops;
+    for (const Feature& f : m_doc.features) {
+        if (f.id == into->id) break;  // the ones after it are made later
+        if (f.type != FeatureType::Sketch || f.hidden || f.suppressed) continue;
+        Vector2 on{};
+        float far = 1e30f;
+        const float down = Vector3DotProduct(ray.direction, f.plane.n);
+        if (std::fabs(down) > 1e-3f) {
+            const float t = Vector3DotProduct(Vector3Subtract(f.plane.origin, ray.position), f.plane.n) / down;
+            if (t > 0) { far = t; on = f.plane.to2D(Vector3Add(ray.position, Vector3Scale(ray.direction, t))); }
+        }
+        auto tryLine = [&](const Shape& s, int line, const Polygon2& pts, bool closed) {
+            for (size_t i = 0; i + (closed ? 0 : 1) < pts.size(); i++) {
+                const Vector3 a = f.plane.to3D(pts[i]), b = f.plane.to3D(pts[(i + 1) % pts.size()]);
+                const Vector2 p = ui::toScreen(a, cam), d = Vector2Subtract(ui::toScreen(b, cam), p);
+                const float t = Clamp(Vector2DotProduct(Vector2Subtract(mouse, p), d) / std::max(Vector2DotProduct(d, d), 1e-6f), 0, 1);
+                const float away = Vector2Distance(mouse, Vector2Add(p, Vector2Scale(d, t)));
+                if (away >= best) continue;
+                if (part && Vector3Distance(ray.position, Vector3Lerp(a, b, t)) > part.distance + room) continue;  // behind the part
+                best = away;
+                m_projLine = {f.id, s.id, line};
+                loops.assign(1, {});
+                for (Vector2 q : pts) loops[0].push_back(f.plane.to3D(q));
+                if (!closed) for (size_t k = pts.size(); k-- > 0;) loops[0].push_back(f.plane.to3D(pts[k]));  // there and back: a loop is closed
+            }
+        };
+        for (const Shape& s : f.shapes) {
+            if (s.construction && !m_showConstruction) continue;
+            const std::vector<SketchSide> sides = sketchSides(s);
+            for (size_t k = 0; k < sides.size(); k++) {
+                const SketchSide& e = sides[k];
+                if (e.round) { tryLine(s, (int)k, shapeOutline(s), true); continue; }
+                Polygon2 pts = {e.a};
+                if (e.arc) for (Vector2 p : arcPoints(e.a, e.b, e.bulge)) pts.push_back(p);
+                else pts.push_back(e.b);
+                tryLine(s, (int)k, pts, false);
+            }
+            if (sides.empty()) for (const Polygon2& l : shapeLoops(s, f.shapes)) tryLine(s, -1, l, shapeClosed(s));
+        }
+        if (best < 8 || far > nearest || far > part.distance + room) continue;
+        if (const int id = pickShape(f, on, true); id >= 0)
+            for (const Shape& s : f.shapes) {
+                if (s.id != id) continue;
+                nearest = far;
+                m_projLine = {f.id, id, -1};
+                loops.clear();
+                for (const Polygon2& l : shapeLoops(s, f.shapes)) {
+                    loops.push_back({});
+                    for (Vector2 q : l) loops.back().push_back(f.plane.to3D(q));
+                }
+            }
+    }
+    if (m_projLine.sketch < 0) {
+        if (was.sketch >= 0) { m_projLoops.clear(); m_projTri = m_projEdge = -1; }
+        return false;
+    }
+    m_projTri = m_projEdge = -1;
+    m_projLoops = std::move(loops);
+    return true;
+}
+
+void App::projectLine() {
+    const Feature* from = m_doc.find(m_projLine.sketch);
+    Feature* sk = currentSketch();
+    if (!from || !sk) return;
+    const std::string name = from->name;
+    for (const Shape& o : sk->shapes)
+        if (o.link.size() == 1 && o.link[0].sketch == from->id && o.link[0].shape == m_projLine.shape && o.link[0].line == m_projLine.line && !o.borrowed) {
+            message(m_projLine.line < 0 ? "That shape is in the sketch already" : "That line is in the sketch already");
+            return;
+        }
+    Shape s;
+    std::string why;
+    if (!takeFromSketch(*from, m_projLine.shape, m_projLine.line, *sk, s, why)) { message(why); return; }
+    beginChange();
+    sk = currentSketch();
+    s.id = sk->nextShapeId++;
+    s.construction = m_newConstruction;
+    sk->shapes.push_back(s);
+    m_dirty = true;
+    rebuild();
+    message((m_projLine.line < 0 ? "The shape is in the sketch now, and follows " : "The line is in the sketch now, and follows ") + name);
 }
 
 // Intersect: the whole outline of the part where the sketch plane cuts it, or one edge of that when the mouse is right on it.

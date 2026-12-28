@@ -2,6 +2,8 @@
 
 #include "Check.h"
 #include "SketchAuto.h"
+#include "SketchFollow.h"
+#include "Modeler.h"
 #include "SketchLines.h"
 #include "SketchSnap.h"
 #include "SketchSolver.h"
@@ -253,7 +255,66 @@ int checkSketchAuto() {
         want(near2(shapeOf(g, id)->pos, shapeOf(g, 3)->pos), "that stays round it");
         want(offsetTo(g, planOffset(g, 1), {20, 6}) > 5.9f && offsetTo(g, planOffset(g, 1), {20, -6}) < -5.9f, "the mouse says which side");
     }
-    std::printf("%s %-24s%s\n", bad.empty() ? "ok  " : "FAIL", "sketch-auto", bad.empty() ? " scale to the first size, constrain the rest, what can move, edges and diameters, offset" : "");
+    {  // lines of another sketch, that follow it
+        Document d;
+        Shape plate;
+        plate.id = 1; plate.type = ShapeType::Rect; plate.w = 40; plate.h = 20;
+        Shape box = line(2, {{0, 30}, {40, 30}, {40, 60}, {0, 60}}, true);
+        Feature a = sketch({plate, box, circle(3, {60, 10}, 12)});
+        a.id = 1; a.name = "Sketch 1"; a.plane = topPlane();
+        Feature b = sketch({});
+        b.id = 2; b.name = "Sketch 2"; b.plane = topPlane();
+        b.plane.origin = Vector3Add(b.plane.origin, Vector3Scale(b.plane.n, 25));
+        b.nextShapeId = 1;
+        std::string why;
+        auto take = [&](int shape, int side) {
+            Shape s;
+            if (!takeFromSketch(a, shape, side, b, s, why)) return -1;
+            s.id = b.nextShapeId++;
+            b.shapes.push_back(s);
+            return s.id;
+        };
+        const int side = take(1, 1), whole = take(2, -1), ring = take(3, 0);
+        want(side > 0 && whole > 0 && ring > 0, "taken over: " + why);
+        Shape tail = line(b.nextShapeId++, {{40, 20}, {70, 20}}, false);
+        b.shapes.push_back(tail);
+        want(addSketchRule(b, rule(RuleType::Coincident, {{tail.id, RefKind::Point, 0}, {side, RefKind::Point, 1}})) == RuleFit::Good, "something drawn onto it");
+        d.features = {a, b};
+                auto now = [&](const BuildResult& r, int id) { static Feature f; f = sketch(r.sketches.count(2) ? r.sketches.at(2).shapes : std::vector<Shape>{}); return shapeOf(f, id) ? *shapeOf(f, id) : Shape{}; };
+        const auto memory = makeBuildMemory();
+        BuildResult r = buildModel(d, memory.get());
+        want(r.errors[1].empty() && near2(now(r, side).pts.at(0), {40, 0}) && near2(now(r, side).pts.at(1), {40, 20}), "it lies where it was");
+        d.features[0].shapes[0].w = 50;
+        d.features[0].shapes[2].diameter = 16;
+        d.features[0].shapes[1].pts[2] = {45, 70};
+        r = buildModel(d, memory.get());
+        want(near2(now(r, side).pts.at(0), {50, 0}) && near2(now(r, tail.id).pts.at(0), {50, 20}) && now(r, ring).diameter == 16 && near2(now(r, whole).pts.at(2), {45, 70}), "and follows, with what is drawn onto it");
+        loosen(d.features[0], 1);
+        rememberPicks(d, r);
+        d.features[0].shapes[0].radius = 5;  // its corners go: the side is shorter and has another number
+        r = buildModel(d, memory.get());
+        want(r.errors[1].empty() && std::fabs(now(r, side).pts.at(0).x - 50) < 1e-3f && std::fabs(Vector2Distance(now(r, side).pts.at(0), now(r, side).pts.at(1)) - 10) < 1e-3f, "found again between round corners");
+        Document back;
+        std::string error;
+        want(loadDocument(saveDocument(d), back, error), "opens: " + error);
+        want(back.features[1].shapes[0].link.size() == 1 && back.features[1].shapes[0].link[0].sketch == 1 && builtFrom(back.features[1], back.features[0]), "saved, and it stays after the other in the timeline");
+        takeOut(b, whole, {0}, false);
+        d.features = {a, b};
+        r = buildModel(d);
+        want(r.errors[1].empty() && r.sketches.at(2).shapes.size() == 6, "one side taken away: the others follow by themselves");
+        d.features[0].shapes.erase(d.features[0].shapes.begin() + 2);
+        r = buildModel(d);
+        want(!r.errors[1].empty() && now(r, ring).diameter == 12, "gone there: it stays, with a warning");
+        Feature up = sketch({});
+        up.plane = frontPlane();
+        Shape s;
+        want(!takeFromSketch(a, 3, 0, up, s, why), "a circle seen from the side is nothing");
+        up.plane = topPlane();
+        up.plane.n = Vector3RotateByAxisAngle(up.plane.n, up.plane.u, PI / 3);
+        up.plane.v = Vector3RotateByAxisAngle(up.plane.v, up.plane.u, PI / 3);
+        want(takeFromSketch(a, 3, 0, up, s, why) && s.type == ShapeType::Ellipse && std::fabs(s.w - 12) < 1e-3f && std::fabs(s.h - 6) < 1e-3f && std::fabs(std::sin(s.rotation * DEG2RAD)) < 1e-3f, "from an angle it is an ellipse");
+    }
+    std::printf("%s %-24s%s\n", bad.empty() ? "ok  " : "FAIL", "sketch-auto", bad.empty() ? " scale to the first size, constrain the rest, what can move, edges and diameters, offset, lines of another sketch" : "");
     for (const std::string& b : bad) std::printf("       - %s\n", b.c_str());
     return bad.empty() ? 0 : 1;
 }

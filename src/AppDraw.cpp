@@ -4410,13 +4410,14 @@ void App::drawPropertiesBody(float x) {
                 rebuild();
             }
             if (!s->link.empty()) {  // the part decides where it is: nothing here to type
-                panelText("Lies on the part and follows it when the part changes.", kSubtle);
+                const Feature* other = s->link[0].sketch >= 0 ? m_doc.find(s->link[0].sketch) : nullptr;
+                panelText(other ? ("Follows " + other->name + " when that changes.").c_str() : "Lies on the part and follows it when the part changes.", kSubtle);
                 if (panelButton("Break link")) {
                     beginChange();
                     s->link.clear();
                     s->borrowed = false;
                     rebuild();
-                    message("Free from the part now: drag it or type sizes");
+                    message(other ? "Free from the other sketch now: drag it or type sizes" : "Free from the part now: drag it or type sizes");
                     return;
                 }
                 if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
@@ -4948,7 +4949,7 @@ void App::drawStatus() {
             hint = "Click where the text should start (bottom left).";
             break;
         case SketchTool::Project:
-            hint = "Click a flat face of the part, or an edge: it becomes lines in this sketch that follow the part.";
+            hint = "Click a flat face of the part, an edge, or a line of another sketch: it becomes lines in this sketch that follow. Click inside a shape to get all of it.";
             break;
         case SketchTool::Intersect:
             hint = "Click inside the outline where the sketch cuts the part, or one of its edges: it becomes lines that follow the part.";
