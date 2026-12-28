@@ -298,7 +298,14 @@ std::vector<int> takeOut(Feature& sk, int id, const std::set<int>& lines, bool k
         for (size_t k = 0; k < runs.size(); k++) {
             const int i = runs[k][0];
             Shape* p = shapeIn(sk, ids[k]);
-            if (i < (int)s->link.size()) p->link = {s->link[i]};
+            if (s->link[0].sketch >= 0) {  // follows a whole shape of another sketch: each line looks for its own there
+                EdgeRef e = s->link[0];
+                e.line = -2;
+                e.a = sk.plane.to3D(p->pts.front());
+                e.b = sk.plane.to3D(p->pts.back());
+                e.n1 = {p->bulges.empty() ? 0 : p->bulges[0], 0, 0};
+                p->link = {e};
+            } else if (i < (int)s->link.size()) p->link = {s->link[i]};
             if (i < (int)s->arcPieces.size()) p->arcPieces = {s->arcPieces[i]};
             p->section = s->section;
         }
@@ -310,7 +317,7 @@ std::vector<int> takeOut(Feature& sk, int id, const std::set<int>& lines, bool k
 std::string breakLine(Feature& sk, int id, int which, Vector2 p) {
     Shape* s = shapeIn(sk, id);
     if (!s) return "Click a line or an arc to break it";
-    if (!s->link.empty()) return "That line lies on the part. Break its link first (click it, then Break link)";
+    if (!s->link.empty()) return "That line is projected. Break its link first (click it, then Break link)";
     if (s->type == ShapeType::Circle || s->type == ShapeType::Ellipse) return "A circle has no ends to break it into. Trim it instead (T)";
     if (lineCount(*s) == 0) return "Only lines and arcs can be broken";
     if (loosen(sk, id)) { s = shapeIn(sk, id); which = lineAt(*s, p); }
@@ -432,6 +439,8 @@ std::vector<int> mirrorTied(Feature& sk, const std::vector<CopyOf>& what, const 
     }
     std::vector<int> ids;
     std::vector<SketchRef> onAxis;
+    const std::vector<SketchRule> before = sk.rules;
+    std::vector<SketchRule> held;  // the copy ends on the same circle or line as the original does
     for (Made& m : made) {
         const Shape src = *shapeIn(sk, m.source);
         Shape& s = m.shape;
@@ -447,6 +456,13 @@ std::vector<int> mirrorTied(Feature& sk, const std::vector<CopyOf>& what, const 
                 if (Vector2Distance(across(was[k]), now[mine]) < 1e-3f) { other = (int)k; break; }
             if (!m.from.empty() && mine < (int)m.from.size()) other = m.from[mine];
             if (other < 0) return;
+            for (SketchRule r : before) {
+                if ((r.type != RuleType::PointOnCircle && r.type != RuleType::PointOnLine) || r.refs.size() != 2 || !(r.refs[0] == point(src.id, other))) continue;
+                const int on = r.refs[1].shape;
+                if (r.refs[1] == axis || std::any_of(made.begin(), made.end(), [&](const Made& o) { return o.source == on; })) continue;
+                r.refs[0] = point(id, mine);
+                held.push_back(r);
+            }
             if (Vector2Distance(was[other], now[mine]) < 1e-3f) {  // on the mirror line: joined, and it stays on that line
                 sk.rules.push_back(makeRule(RuleType::Coincident, {point(id, mine), point(src.id, other)}));
                 onAxis.push_back(point(src.id, other));
@@ -471,6 +487,9 @@ std::vector<int> mirrorTied(Feature& sk, const std::vector<CopyOf>& what, const 
         }
     }
     for (const SketchRef& p : onAxis) addSketchRule(sk, makeRule(RuleType::PointOnLine, {p, axis}));  // (left out when something else holds it there)
+    // A tangent to a round boss, mirrored across its middle: without this the boss could slide off the mirror line, away from the copy.
+    for (const SketchRule& r : held)
+        if (ruleHolds(sk, r)) addSketchRule(sk, r);
     return ids;
 }
 
@@ -493,7 +512,7 @@ static void fitRule(const Feature& sk, SketchRule& r, float grown) {
         r.exprs.clear();
     }
     r.labelOffset = Vector2Scale(r.labelOffset, grown);
-    if (r.type == RuleType::Tangent || r.type == RuleType::Angle || r.type == RuleType::HDistance || r.type == RuleType::VDistance || r.type == RuleType::Distance) orientRule(sk, r);
+    if (r.type == RuleType::Tangent || r.type == RuleType::Angle || r.type == RuleType::HDistance || r.type == RuleType::VDistance || r.type == RuleType::Distance || r.type == RuleType::Offset) orientRule(sk, r);
 }
 
 static bool between(const SketchRule& r, const std::set<int>& ids) {  // nothing in it from outside

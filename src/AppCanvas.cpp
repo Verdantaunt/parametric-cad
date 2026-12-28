@@ -227,7 +227,7 @@ void App::drawSketchSizes() {
     } else if (m_tool == SketchTool::Circle2 && m_started) {
         Vector2 c = screen(Vector2Add(m_start, Vector2Scale(d, 0.5f)));
         box(0, {c.x, c.y - 26}, hasA ? std::fabs(a) : Vector2Length(d), "mm", "Diameter");
-    } else if (slotTool() || m_tool == SketchTool::Polygon || m_tool == SketchTool::MidLine || m_tool == SketchTool::TanCircle) {
+    } else if (slotTool() || m_tool == SketchTool::Polygon || m_tool == SketchTool::MidLine || m_tool == SketchTool::TanCircle || m_tool == SketchTool::Offset) {
         newShapeSizes(box);
     } else if (m_tool == SketchTool::Ellipse && m_started) {
         Vector2 far = m_c3Pts.empty() ? m_mouse2D : m_c3Pts[0];

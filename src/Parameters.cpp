@@ -43,6 +43,7 @@ const KeyInfo kFeatureKeys[] = {
     {"pitch", "Pitch", "pitch", L}, {"clearance", "Clearance", "clearance", L}, {"coilTurns", "Turns", "turns", P}, {"coilWire", "Wire", "wire", L},
     {"sheetThickness", "Sheet thickness", "thickness", L}, {"bendRadius", "Bend radius", "bend_radius", L}, {"kFactor", "K-factor", "k", P},
     {"sheetWidth", "Width", "width", L}, {"widthOff1", "First offset", "offset1", L}, {"widthOff2", "Second offset", "offset2", L}, {"ownRadius", "Own bend radius", "bend_radius", L},
+    {"loftPull1", "Strength at the start", "start", P}, {"loftPull2", "Strength at the end", "end", P},
     {"hemGap", "Gap in the hem", "gap", L}, {"cornerGap", "Gap in corners", "corner_gap", L}, {"reliefWidth", "Slot width", "slot_width", L}, {"reliefDepth", "Slot depth", "slot_depth", L}, {"cornerSize", "Corner hole", "corner_hole", L},
     {"motionMin", "Motion from", "from", L}, {"motionMax", "Motion to", "to", L}, {"hingeAngle", "Hinge angle", "angle", A}, {"linkRatio", "Link ratio", "ratio", P},
     {"tiltX", "Tilt X", "tilt_x", A}, {"tiltY", "Tilt Y", "tilt_y", A}, {"axesTurn", "Axes turned", "axes", A}, {"screwPitch", "Slides per turn", "pitch", L},
@@ -87,6 +88,7 @@ bool inUse(const Feature& f, const std::string& key, float v) {
         if (key.rfind("holeOff1", 0) == 0) return !f.edges.empty();
         if (key.rfind("holeOff2", 0) == 0) return f.edges.size() > 1;
         return holeThreaded(f) && any({"pitch", "clearance"});
+    case FeatureType::Loft: return !f.loftClosed && ((key == "loftPull1" && f.loftStart) || (key == "loftPull2" && f.loftEnd));
     case FeatureType::Sweep: return any({"pipeD", "pipeWall"}) && v > 0;
     case FeatureType::EdgeFillet: return key == "edgeSize" || (key == "edgeSize2" && f.edgeTwo);
     case FeatureType::BodyShell: return key == "wall";
@@ -115,10 +117,10 @@ bool inUse(const Feature& f, const std::string& key, float v) {
         if (key == "cornerGap") return v >= 0;
         if (any({"reliefWidth", "reliefDepth"})) return f.cornerGap >= 0 && f.reliefKind != 0;
         if (key == "cornerSize") return f.cornerGap >= 0 && f.cornerKind != 0;
-        return any({"sheetThickness", "bendRadius", "kFactor"});
+        return any({"bendRadius", "kFactor"}) || (key == "sheetThickness" && !f.convert);
     case FeatureType::Flange:
-        if (key == "distance") return f.hem < 3;
-        if (key == "angle") return !f.hem;
+        if (key == "distance") return f.hem < 3 && f.sketchId < 0;
+        if (key == "angle") return !f.hem && f.sketchId < 0;
         if (key == "hemGap") return f.hem > 1;
         if (key == "sheetWidth") return f.widthKind == 1;
         if (any({"widthOff1", "widthOff2"})) return f.widthKind == 2;
@@ -604,12 +606,22 @@ void dropGoneNumbers(const Document& before, Document& now) {
     if (gone.empty()) return;
     auto uses = [&](const std::string& e) { const auto names = namesIn(e); return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return gone.count(n) > 0; }); };
     auto drop = [&](std::map<std::string, std::string>& exprs) { for (auto it = exprs.begin(); it != exprs.end();) it = uses(it->second) ? exprs.erase(it) : std::next(it); };
+    auto plain = [](const Param& p) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.6g", p.value / unitSize(p.unit));
+        return std::string(text);
+    };
     for (Param& p : now.params)
-        if (uses(p.expr)) {
-            char text[32];
-            std::snprintf(text, sizeof text, "%.6g", p.value / unitSize(p.unit));
-            p.expr = text;
-        }
+        if (uses(p.expr)) p.expr = plain(p);
+    for (size_t i = 0; i < now.variants.size() && i < before.variants.size(); i++) {  // each with what it was in that variant
+        auto& values = now.variants[i].values;
+        if (std::none_of(values.begin(), values.end(), [&](const auto& v) { return uses(v.second); })) continue;
+        Document then = before;
+        useVariant(then, (int)i);
+        applyParameters(then);
+        for (const Param& p : then.params)
+            if (auto it = values.find(p.name); it != values.end() && uses(it->second)) it->second = plain(p);
+    }
     for (Feature& f : now.features) {
         drop(f.exprs);
         for (Shape& s : f.shapes) drop(s.exprs);

@@ -48,6 +48,8 @@ static int uiMeasure(const char* s, int size) {
     return (int)ui::textWidth(s, fs);
 }
 
+static float noMinusZero(float v) { return std::fabs(v) < 0.005f ? 0.0f : v; }
+
 std::string fmt(float v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.2f", v);
@@ -614,6 +616,7 @@ void App::panelBody(Feature& f, const char* label, int& value, bool allowAll, bo
 
 bool App::panelButton(const char* label, const char* why) {
     // OK / Apply and Cancel stand side by side at the bottom right, the rest fill the row
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !std::strcmp(label, "OK")) m_closing = m_frame;
     bool main = !std::strcmp(label, "OK") || !std::strcmp(label, "Apply"), cancel = !std::strcmp(label, "Cancel"), alone = !std::strcmp(label, "Done") || !std::strcmp(label, "Close");
     if (m_panelClipped && (main || alone || cancel)) {
         m_dialogNeeds = m_panelY + m_dialogScroll - m_dialogRect.y;
@@ -673,8 +676,8 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::PressPull:  return "Press pull";
     case FeatureType::Coil:       return "Coil";
     case FeatureType::Rib:        return "Rib";
-    case FeatureType::SheetMetal: return "Sheet";
-    case FeatureType::Flange:     return f.hem ? "Hem" : "Flange";
+    case FeatureType::SheetMetal: return f.convert ? "Convert to sheet" : "Sheet";
+    case FeatureType::Flange:     return f.sketchId >= 0 ? "Contour flange" : f.hem ? "Hem" : "Flange";
     case FeatureType::Unfold:     return "Unfold";
     case FeatureType::Refold:     return "Refold";
     case FeatureType::Bend:       return "Bend";
@@ -686,7 +689,7 @@ const char* App::stepTypeName(const Feature& f) const {
     case FeatureType::SplitFace:  return "Split face";
     case FeatureType::ReplaceFace: return "Replace face";
     case FeatureType::Web:        return "Web";
-    case FeatureType::Bounding:   return "Bounding solid";
+    case FeatureType::Bounding:   return f.combineOp == 2 ? "Fill inside" : "Bounding solid";
     case FeatureType::FitGap:     return "Make room";
     case FeatureType::Construct:
         switch (f.conKind) {
@@ -756,6 +759,7 @@ const char* App::unfinished() const {
     case FeatureType::Thicken:
         if (f->edges.empty()) return "Click a face of the part first.";
         return std::fabs(f->distance) > 1e-4f ? "" : "The thickness can't be 0.";
+    case FeatureType::SheetMetal: return f->convert && f->edges.empty() ? "Click the flat face that stays where it is first." : "";
     case FeatureType::Flange: return f->edgeSeg < 0 ? "Click an edge of the sheet first." : "";
     case FeatureType::Hole: case FeatureType::Move: return toolUnfinished(*f);
     case FeatureType::Revolve: return toolKind(*f) != ToolKind::None ? toolUnfinished(*f) : "";
@@ -892,6 +896,31 @@ void App::drawRegionFill(const Feature& sketch, int shapeId, Color c) const {
     rlEnableBackfaceCulling();
 }
 
+// The areas that separate lines close, outside every closed shape (those are painted already).
+const std::vector<int>& App::areasOfLines(const Feature& sketch) const {
+    const size_t print = shapesPrint(sketch);
+    if (m_lineAreasPrint == print) return m_lineAreas;
+    m_lineAreasPrint = print;
+    m_lineAreas.clear();
+    for (const SketchRegion& r : sketchRegions(sketch)) {
+        const std::vector<Vector2> tris = fillTriangles(r.shape.pts, {});
+        float   most = 0;
+        Vector2 in{};
+        for (size_t i = 0; i + 2 < tris.size(); i += 3) {
+            const Vector2 u = Vector2Subtract(tris[i + 1], tris[i]), v = Vector2Subtract(tris[i + 2], tris[i]);
+            const float   a = std::fabs(u.x * v.y - u.y * v.x);
+            if (a <= most) continue;
+            most = a;
+            in = Vector2Scale(Vector2Add(Vector2Add(tris[i], tris[i + 1]), tris[i + 2]), 1.0f / 3);
+        }
+        bool painted = most <= 0;
+        for (const Shape& s : sketch.shapes)
+            painted = painted || (!s.construction && isProfile(s) && !isMultiLoop(s) && pointInPolygon(in, shapeOutline(s)));
+        if (!painted) m_lineAreas.push_back(r.shape.id);
+    }
+    return m_lineAreas;
+}
+
 // The sketch's picture (canvas), drawn flat on its plane, a little see-through.
 void App::drawCanvas(const Feature& sk, bool active) const {
     if (sk.canvasData.empty()) return;
@@ -997,12 +1026,23 @@ Vector4 App::sectionPlane() const {
     return {n.x, n.y, n.z, m_sectionFlip ? -m_sectionOffset : m_sectionOffset};
 }
 
+const Matrix& App::bodyPose(int body, const JointValues& values) const {
+    if (m_posesFor != m_buildCount || m_posesOf != values) {
+        m_poses = bodyMotions(m_doc, m_build, values);
+        m_posesFor = m_buildCount;
+        m_posesOf = values;
+    }
+    static const Matrix still = MatrixIdentity();
+    const auto it = m_poses.find(body);
+    return it == m_poses.end() ? still : it->second;
+}
+
 Matrix App::motionMatrix(int body) const {
     Vector3 ex = explodeOffset(body);
     Matrix out = MatrixTranslate(ex.x, ex.y, ex.z);
     if (m_partDrag.live && !m_studyOpen) return MatrixMultiply(dragMatrix(body), out);
     if (!m_motionPlaying && !m_studyOpen) return out;
-    return MatrixMultiply(bodyMotion(m_doc, m_build, body, m_jointValues), out);
+    return MatrixMultiply(bodyPose(body, m_jointValues), out);
 }
 
 void App::drawPart() const {
@@ -1301,6 +1341,8 @@ void App::drawSettingsPanel() {
         if (p >= 0) { m_orbit.orbitSpeed = speeds[p]; saveSettings(); }
         p = choice("Mouse wheel", {"Up = closer", "Up = further"}, m_orbit.invertZoom ? 1 : 0, 230);
         if (p >= 0) { m_orbit.invertZoom = p == 1; saveSettings(); }
+        p = choice("First sketch size", {"Scales all", "Only its line"}, m_firstScales ? 0 : 1, 230);
+        if (p >= 0) { m_firstScales = p == 0; saveSettings(); }
         uiDrawText("Right drag or Shift + middle drag: orbit.  Middle drag: pan.", (int)cx, (int)cy + 4, 13, kSubtle);
     } else if (m_settingsTab == 2) {
         static const int mins[] = {0, 1, 2, 5, 10};
@@ -1481,7 +1523,7 @@ void App::drawMassPanel() {
     const std::vector<BodyStats>& st = stats();
     float lh = 21, w = 420;
     float h = 104 + lh * 4 * std::max<size_t>(1, st.size());
-    float x = kPanelLeft + 12, y = (float)kToolbarH + 12;
+    auto [x, y] = sidePanel(w, false);
     if (m_interference) y += 60 + 22 * (m_overlaps.size() + m_motionHits.size() + 1) + 8;  // below the interference panel
     Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
@@ -1604,8 +1646,8 @@ void App::drawInterferencePanel() {
     float w = 380, lh = 22, h = 42 + lh * lines.size();
     for (const auto& line : lines) w = std::max(w, uiMeasure(line.first.c_str(), 15) + 20.0f);
     w = std::min(w, ui::screenW() - kPanelLeft - 24);
-    float x = kPanelLeft + 12, y = (float)kToolbarH + 12;
-    Rectangle r = {x, y, w, h};
+    const auto [x, y] = sidePanel(w, false);
+    const Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
     DrawRectangleLinesEx(r, 1.0f, col::border);
     if (CheckCollisionPointRec(GetMousePosition(), r)) m_mouseUsed = true;
@@ -2068,7 +2110,7 @@ void App::drawToolbar() {
             }
         }
     }
-    if ((m_menuPick >= 5000 && m_menuPick < 5200) || (m_menuPick >= 9410 && m_menuPick < 9430) || (m_menuPick >= 9850 && m_menuPick < 9900)) {  // right-click menu
+    if ((m_menuPick >= 5000 && m_menuPick < 5200) || (m_menuPick >= 9410 && m_menuPick < 9430) || (m_menuPick >= 9850 && m_menuPick < 9900) || (m_menuPick >= 10610 && m_menuPick < 10700)) {  // right-click menu
         int id = m_menuPick;
         m_menuPick = -1;
         runContextPick(id);
@@ -2290,7 +2332,7 @@ void App::drawToolbar() {
         const Feature* ej = editingJoint() ? m_doc.find(m_featureId) : nullptr;
         int em = ej ? ej->motion : -1;
         static const char* tips[4];
-        tips[0] = "Joint (rigid)\nSnap one body onto a face of another:\nclick a face of each. Set a gap and a turn.";
+        tips[0] = "Joint\nHolds one body on a face of another:\nclick a face of each. Set a gap and a turn.";
         tips[1] = "Hinge\nA body that swings about an edge, like a lid or a door:\nclick a face of the moving body, the face it sits on,\nthen the edge it swings about.";
         tips[2] = "Turn joint\nA body that turns on a face, like a knob, a wheel\nor a robot arm: click a face of each body.";
         tips[3] = "Slider\nA body that slides along the face it sits on,\nlike a drawer or a piston: click a face of each body.";
@@ -2400,7 +2442,7 @@ void App::drawToolbar() {
         g = groupStart();
         pick(111, Icon::Dimension, "Dimension", "Dimension  (D)\nClick an edge, two points, a circle or a round corner,\nthen where the number goes. Two edges that are not\nparallel give the angle between them.", kDwgDim);
         pick(708, Icon::DimOrdinate, "Ordinate", "Ordinate dimension  (O)\nClick the zero point first. Then every point you click\ngets its distance from it, sideways or upwards.", kDwgOrdinate);
-        pick(10200, Icon::HoleNote, "Hole note", "Hole note  (N)\nAll about a hole in one note: size or thread, how deep,\ncounterbore or countersink, and how many are alike.\nClick the hole, then where the note goes.", kDwgHoleNote);
+        pick(10200, Icon::HoleNote, "Hole note", "Hole note  (N)\nAll about a hole in one note: size or thread, how deep,\ncounterbore or countersink, and how many are alike.\nClick the hole, or its middle line from the side,\nthen where the note goes.", kDwgHoleNote);
         pickList(709, Icon::DimLinear, "Linear", kDwgLinear);
         pickList(710, Icon::DimAligned, "Aligned", kDwgAligned);
         pickList(711, Icon::DimAngle, "Angular", kDwgAngle);
@@ -2432,11 +2474,12 @@ void App::drawToolbar() {
         g = groupStart();
         if (tool(252, Icon::PartsList, "Parts list", "Parts list  (P)\nA table of the bodies over the title block, with a\nnumbered balloon on each. Equal bodies share a line\nand are counted. On / off.", sh.partsList, part)) { beginChange(); sh.partsList = !sh.partsList; if (sh.partsList) sh.autoBalloons = true; }
         if (tool(721, Icon::HoleTable, "Hole table", "Hole table  (H)\nEvery hole in a view: where it is, how big, how deep. Uses the\npicked view, or the one with the most holes. On / off.", sh.holeView >= 0, part)) dwgHoleTable();
+        if (sheetPart && listTool(10800, Icon::BendTable, "Bend table", sh.bendView >= 0, part, "The bends of the flat pattern, numbered:\nwhich way, how far and how round. On / off.")) dwgBendTable();
         pick(254, Icon::Balloon, "Balloon", "Balloon  (B)\nPut an item number where you want it: click a part\nin any view, then where the number goes.", kDwgBalloon);
         if (listTool(722, Icon::Revisions, "Revision history", !sh.revisions.empty())) dwgAddRevision();
         if (listTool(253, Icon::AutoBalloons, "Balloons on every part", sh.autoBalloons, part)) { beginChange(); sh.autoBalloons = !sh.autoBalloons; }
         if (listTool(723, Icon::AlignBalloons, "Align balloons", false, part)) dwgAlignBalloons(dwg::makeScene(m_doc, m_dwgModel, ""));
-        groupEnd(g, "TABLES", {{252, 721, 722}, {254, 253, 723}});
+        groupEnd(g, "TABLES", {{252, 721, 10800, 722}, {254, 253, 723}});
         g = groupStart();
         if (tool(725, Icon::SheetSetup, "Sheet settings", "Sheet settings\nPaper, scale, projection and the title block.\nClicking the title block opens them too.", m_dwgCard && m_dwgSel.kind == dwg::Pick::None)) {
             const bool open = m_dwgCard && m_dwgSel.kind == dwg::Pick::None;
@@ -2492,8 +2535,8 @@ void App::drawToolbar() {
                                {74}});
         g = groupStart();
         const Avail shape(m_selectedShape >= 0, "Select a shape first: click one with Select (Esc).");
-        if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select)) setSketchTool(SketchTool::Select);
-        if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nClick a shape: an outline at a distance around it,\nor a wall of that thickness round an open line.", m_sketchWait == SketchWait::Offset)) offsetSelectedShape();
+        if (tool(25, Icon::Select, "Select", "Select / move  (Esc)\nClick a shape to edit its numbers. Drag a point, a line\nor the edge of a circle to change it, the inside to move it.\nDouble-click a line for everything joined to it.", m_tool == SketchTool::Select && m_sketchWait == SketchWait::None)) setSketchTool(SketchTool::Select);
+        if (tool(32, Icon::Offset, "Offset", "Offset  (O)\nClick a line or a shape, then how far beside it. The new\nlines keep that distance when the first ones change.", m_tool == SketchTool::Offset)) offsetSelectedShape();
         if (tool(36, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nClick a shape or drag a box over several, then click\na straight line (or an axis) to mirror a copy across it.", m_tool == SketchTool::Mirror || m_sketchWait == SketchWait::Mirror))
             startSketchMirror();
         if (tool(37, Icon::Pattern, "Pattern", "Sketch pattern\nClick a shape or drag a box over several, then copy\nthem in a row or in a circle around any point.", m_tool == SketchTool::Pattern || m_sketchWait == SketchWait::Pattern))
@@ -2529,9 +2572,10 @@ void App::drawToolbar() {
                 const ConstraintInfo& c = constraintInfo(k);
                 if (c.inList ? listTool(c.id, c.icon, c.label, on(k), {}, c.tip) : tool(c.id, c.icon, c.name, c.tip, on(k))) startRuleTool(k);
             }
+            if (listTool(10600, Icon::AutoConstrain, "Constrain the rest", false, Avail(currentSketch() && !currentSketch()->shapes.empty(), "Draw something first."), "Constrain the rest\nAdds what is missing until nothing can move: what is flat,\nsquare, tangent or level stays that way, and the rest\ngets dimensions with the size it has now.")) autoConstrainSketch();
             if (listTool(38, Icon::Measure, "Position (X / Y from another shape)", m_tool == SketchTool::Dimension)) setSketchTool(SketchTool::Dimension);
         }
-        groupEnd(g, "CONSTRAINTS", {{140, 38},             // sizes
+        groupEnd(g, "CONSTRAINTS", {{140, 38, 10600},             // sizes
                                   {141, 148, 147, 142},  // touching
                                   {145, 143, 144, 283},  // direction
                                   {146, 149, 150}});
@@ -2557,7 +2601,7 @@ void App::drawToolbar() {
         if (tool(41, Icon::Extrude, "Extrude", "Extrude  (E)\nPull a closed shape into a solid, or cut with it.", extr)) startFeature(FeatureType::Extrude);
         if (tool(42, Icon::Revolve, "Revolve", "Revolve  (Shift+V)\nSpin a shape around a sketch axis.", rev)) startFeature(FeatureType::Revolve);
         bool loft = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Loft;
-        if (tool(52, Icon::Loft, "Loft", "Loft\nA smooth skin between two shapes on different planes,\nlike a square base turning into a round top.", loft)) startFeature(FeatureType::Loft);
+        if (tool(52, Icon::Loft, "Loft", "Loft\nA smooth skin through two or more shapes on different planes,\nlike a square base turning into a round top. It can also\nend in a point.", loft)) startFeature(FeatureType::Loft);
         bool sweepOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && !m_newPipe;
         if (tool(55, Icon::Sweep, "Sweep", "Sweep\nSlide a shape along a path: pipes, handles, rails.\nClick the shape, then the path (a line or arcs).", sweepOn)) startFeature(FeatureType::Sweep);
         bool holeOn = toolOpen() == ToolKind::Hole;
@@ -2569,7 +2613,8 @@ void App::drawToolbar() {
         auto editing = [&](FeatureType t) { const Feature* e = m_doc.find(m_featureId); return m_mode == Mode::EditFeature && e && e->type == t; };
         if (listTool(9301, Icon::Web, "Web (thin walls)", editing(FeatureType::Web), part)) startSolidTool(FeatureType::Web);
         if (listTool(9300, Icon::Emboss, "Emboss (text on a face)", editing(FeatureType::Emboss), part)) startFaceTool(FeatureType::Emboss);
-        if (listTool(9304, Icon::Bounding, "Bounding solid", editing(FeatureType::Bounding), part)) startSolidTool(FeatureType::Bounding);
+        if (listTool(9304, Icon::Bounding, "Bounding solid", editing(FeatureType::Bounding) && !fillTool(), part)) startSolidTool(FeatureType::Bounding);
+        if (listTool(11112, Icon::FillInside, "Fill inside (room in a box or jar)", fillTool() != nullptr, part)) startSolidTool(FeatureType::Bounding, 2);
         bool coilOn = (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Coil);
         if (listTool(73, Icon::Coil, "Coil / spring", coilOn)) startFeature(FeatureType::Coil);
         bool pipeOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Sweep && m_newPipe;
@@ -2590,7 +2635,7 @@ void App::drawToolbar() {
         if (tool(44, Icon::Mirror, "Mirror", "Mirror  (Shift+I)\nMirrors the whole part, or one step of it:\na hole, a rib, a cut.", false, part)) startCopy(FeatureType::Mirror);
         groupEnd(g, "CREATE", {{41, 42, 52, 55, 99, 77, 9301, 9300},   // from a sketch
                                {54, 58, 73},               // holes and threads
-                               {85, 86, 98, 87, 88, 9304}, // basic shapes
+                               {85, 86, 98, 87, 88, 9304, 11112}, // basic shapes
                                {91, 92, 93, 96, 100, 10304},  // ready-made parts
                                {43, 44}});                 // copies
         g = groupStart();
@@ -2706,7 +2751,7 @@ void App::drawToolbar() {
         const Avail moving(!movingJoints(m_doc, m_build).empty(), "Nothing can move yet. Add a Hinge, Turn or Slider joint first.");
         float g = groupStart();
         if (tool(103, Icon::Motion, "Motion study", "Motion study\nOne slider per moving joint: drag it to move the part.\nPlay swings every joint back and forth, Gravity lets\nthem fall. Parts stop where they touch another body.", m_studyOpen)) openMotionStudy(!m_studyOpen);
-        if (tool(124, Icon::Play, m_motionPlaying ? "Pause" : "Play", "Play  (Space in the motion study)\nEvery moving joint swings from its From to its To\nvalue and back.", m_motionPlaying && m_studyOpen, moving)) {
+        if (tool(124, Icon::Play, m_motionPlaying ? "Pause" : "Play", "Play\nEvery moving joint swings from its From to its To\nvalue and back. Space does it too while the\nmotion study is open.", m_motionPlaying && m_studyOpen, moving)) {
             if (!m_studyOpen) openMotionStudy(true);
             playMotion(!m_motionPlaying);
         }
@@ -2782,10 +2827,12 @@ void App::drawToolbar() {
         bool bendOn = m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Bend;
         const Feature* open = editingFlange() ? m_doc.find(m_featureId) : nullptr;
         if (tool(180, Icon::Sheet, "Sheet", "Sheet\nA plate from a closed sketch shape, or a bent profile\nfrom an open line, with a bend at every corner.", sheetOn)) startSheet();
-        if (tool(181, Icon::Flange, "Flange", "Flange\nBend a wall up from one or more edges of the sheet.\nWalls that meet are fitted to each other.", open && !open->hem, folded)) startFlange();
+        if (tool(11111, Icon::ToSheet, "Convert to sheet", "Convert to sheet metal\nMakes a sheet of a solid that is as thick all over, like a\nshelled box or a bracket from a STEP file. Its corners\nbecome bends or are ripped open.", convertTool() != nullptr, part)) startConvert();
+        if (tool(181, Icon::Flange, "Flange", "Flange\nBend a wall up from one or more edges of the sheet.\nWalls that meet are fitted to each other.", open && !open->hem && open->sketchId < 0, folded)) startFlange();
+        if (tool(11110, Icon::ContourFlange, "Contour flange", "Contour flange\nA wall shaped like a line you draw, with a bend at\nevery corner of it. On one or more edges.", (open && open->sketchId >= 0) || (m_mode == Mode::PickProfile && m_newFeatureType == FeatureType::Flange), folded)) startContourFlange();
         if (tool(9500, Icon::Hem, "Hem", "Hem\nFold an edge back over itself: closed, open,\nteardrop or rolled. No sharp edge, and stiffer.", open && open->hem, folded)) startHem();
         if (tool(182, Icon::Bend, "Bend", "Bend\nFold the sheet along a sketch line\ndrawn across a flat face.", bendOn, folded)) startBend();
-        groupEnd(g, "CREATE", {{180, 181, 9500}, {182}});
+        groupEnd(g, "CREATE", {{180, 11111}, {181, 11110, 9500, 182}});
         g = groupStart();
         if (tool(9501, Icon::Unfold, "Unfold", "Unfold\nLays the sheet flat in the timeline, so you can cut\nacross its bends. Refold bends it again.", false, folded)) addUnfold(true);
         if (tool(9502, Icon::Refold, "Refold", "Refold\nBends the sheet again after Unfold,\nwith the cuts you made while it was flat.", false, Avail(unfolded, cs ? "The sheet is folded already. Use Unfold first." : "Needs a sheet metal plate. Make one with Sheet first."))) addUnfold(false);
@@ -3380,7 +3427,7 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::Move:       return Icon::Move;
     case FeatureType::Thread:     return Icon::Thread;
     case FeatureType::Combine:    return Icon::Combine;
-    case FeatureType::Joint:      return Icon::Joint;
+    case FeatureType::Joint:      return jointIcon(f.motion);
     case FeatureType::Import:     return !f.linkPath.empty() || !f.parts.empty() ? Icon::Component : f.meshSurfaces.empty() ? Icon::Mesh : Icon::InsertStep;
     case FeatureType::Split:      return Icon::Split;
     case FeatureType::Scale:      return Icon::Scale;
@@ -3388,8 +3435,8 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::PressPull:  return Icon::PressPull;
     case FeatureType::Coil:       return Icon::Coil;
     case FeatureType::Rib:        return Icon::Rib;
-    case FeatureType::SheetMetal: return Icon::Sheet;
-    case FeatureType::Flange:     return f.hem ? Icon::Hem : Icon::Flange;
+    case FeatureType::SheetMetal: return f.convert ? Icon::ToSheet : Icon::Sheet;
+    case FeatureType::Flange:     return f.sketchId >= 0 ? Icon::ContourFlange : f.hem ? Icon::Hem : Icon::Flange;
     case FeatureType::Bend:       return Icon::Bend;
     case FeatureType::Remove:     return Icon::Bin;
     case FeatureType::DeleteFace: return Icon::DeleteFace;
@@ -3399,7 +3446,7 @@ Icon App::stepIcon(const Feature& f) {
     case FeatureType::SplitFace:  return Icon::SplitFace;
     case FeatureType::ReplaceFace: return Icon::ReplaceFace;
     case FeatureType::Web:        return Icon::Web;
-    case FeatureType::Bounding:   return Icon::Bounding;
+    case FeatureType::Bounding:   return f.combineOp == 2 ? Icon::FillInside : Icon::Bounding;
     case FeatureType::Unfold:     return Icon::Unfold;
     case FeatureType::Refold:     return Icon::Refold;
     case FeatureType::FitGap:     return Icon::MakeRoom;
@@ -3418,7 +3465,7 @@ float App::menuRowH() const {
     int lines = 0;
     for (const MenuItem& it : m_menuItems) lines += it.line;
     const float room = ui::screenH() - (toolMenuOpen() ? kToolbarH : kAppBarH) - 12 - lines * kMenuLineH;
-    return std::clamp(std::floor(room / std::max<size_t>(1, m_menuItems.size())), 15.0f, toolMenuOpen() ? 24.0f : 30.0f);
+    return std::clamp(std::floor(room / std::max<size_t>(1, m_menuItems.size())), 15.0f, toolMenuOpen() ? 24.0f : m_menuOpen == 93 || m_menuOpen == 96 ? 26.0f : 30.0f);
 }
 
 std::vector<float> App::menuRows() const {
@@ -3896,7 +3943,7 @@ void App::drawPropertiesBody(float x) {
             break;
         }
         if (m_newFeatureType == FeatureType::Loft) {
-            panelText(m_loftFirstSketch < 0 ? "Click the first shape." : "Now click the second shape, in another sketch.", kText);
+            panelText(m_loftFirstSketch < 0 ? "Click the first shape, or a point." : "Now click the second shape or a point, in another sketch.", kText);
             panelText("Tip: make a sketch, set its Plane offset (in the sketch dialog) to put it above the first one.", kSubtle);
             if (panelButton("Cancel")) enterModel();
             break;
@@ -4187,7 +4234,7 @@ void App::drawPropertiesBody(float x) {
             if (f->pipeD > 0) {
                 if (panelNumber(110, "Pipe width (mm)", f->pipeD) && f->pipeD < 0.2f) f->pipeD = 0.2f;
                 if (panelNumber(111, "Wall (0 = solid)", f->pipeWall) && f->pipeWall < 0) f->pipeWall = 0;
-            } else {
+            } else if (f->type == FeatureType::Sweep) {
                 panelText("Holes in the shapes are ignored.", kSubtle);
             }
             if (f->type == FeatureType::Loft) {
@@ -4199,6 +4246,7 @@ void App::drawPropertiesBody(float x) {
                 if (panelButton(m_loftAdding ? "Click a shape... (Esc: stop)" : "Add a shape to go through")) { m_loftAdding = !m_loftAdding; m_drawPick = false; }
                 if (!f->loftMore.empty() && panelButton("Remove the last shape")) { f->loftMore.pop_back(); m_dirty = true; rebuild(); }
                 panelRails(f);
+                panelLoftEnds(f);
             }
             if (f->type == FeatureType::Sweep) {
                 const bool pipe = f->pipeD > 0;  // (a round one looks the same however it is turned)
@@ -4407,13 +4455,14 @@ void App::drawPropertiesBody(float x) {
                 rebuild();
             }
             if (!s->link.empty()) {  // the part decides where it is: nothing here to type
-                panelText("Lies on the part and follows it when the part changes.", kSubtle);
+                const Feature* other = s->link[0].sketch >= 0 ? m_doc.find(s->link[0].sketch) : nullptr;
+                panelText(other ? ("Follows " + other->name + " when that changes.").c_str() : "Lies on the part and follows it when the part changes.", kSubtle);
                 if (panelButton("Break link")) {
                     beginChange();
                     s->link.clear();
                     s->borrowed = false;
                     rebuild();
-                    message("Free from the part now: drag it or type sizes");
+                    message(other ? "Free from the other sketch now: drag it or type sizes" : "Free from the part now: drag it or type sizes");
                     return;
                 }
                 if (panelButton("Delete shape")) { deleteSelectedShape(); return; }
@@ -4666,6 +4715,11 @@ void App::drawPropertiesBody(float x) {
                 panelToggle("Size is", "Corners", "Flats", m_polyFlats);
                 m_panelY += 8;
             }
+            if (m_tool == SketchTool::Offset) {
+                panelToggle("Open lines", "Beside", "Wall", m_offsetWall);
+                panelText(m_offsetWall ? "A wall as thick as you say, with the line in the middle. The line becomes a helper line." : "Click a line or a shape, move the mouse to one side, and type the distance or click. It stays that far away.", kSubtle);
+                m_panelY += 8;
+            }
             if (m_tool == SketchTool::Fillet) {
                 panelToggle("Corner", "Round", "Chamfer", m_cornerChamfer);
                 panelNumber(16, m_cornerChamfer ? "Chamfer size (mm)" : "Corner radius (mm)", m_cornerRadius);
@@ -4752,7 +4806,7 @@ void App::drawPropertiesBody(float x) {
         beginPanel(x, kToolbarH, kPanelW, stepTypeName(*f), f->name);
         int idx = m_doc.indexOf(f->id);
         if (f->type == FeatureType::Sketch) {
-            std::string t = "Sketch on " + sketchOn(*f) + ", " + std::to_string(f->shapes.size()) + " shape(s)";
+            std::string t = "Sketch on " + sketchOn(*f) + ", " + counted(f->shapes.size(), "shape", "shapes");
             panelText(t.c_str(), kSubtle);
         } else if (f->type == FeatureType::Construct) {
             panelText(conSummary(*f).c_str(), kSubtle);
@@ -4864,11 +4918,12 @@ void App::drawStatus() {
     case Mode::Model:
         break;  // the keys, below
     case Mode::PickPlane:   hint = m_replaceSketch >= 0 ? "Click the plane or flat face the sketch should sit on. Esc: cancel." : !m_sketchImport.empty() ? "Click the plane or flat face the drawing should lie on. Esc: cancel." : "Click a plane or a flat face to sketch on. Esc: cancel."; break;
-    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Thread ? "Click a round face, or a circle in a sketch. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
+    case Mode::PickProfile: hint = m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Flange || m_newFeatureType == FeatureType::Bend ? "Click an open line. Esc: cancel." : m_newPipe ? "Click the line, curve or outline that the pipe follows. Esc: cancel." : m_newFeatureType == FeatureType::Thread ? "Click a round face, or a circle in a sketch. Esc: cancel." : m_newFeatureType == FeatureType::Extrude && !m_build.empty ? "Click inside a closed shape, or a flat face of the part. Esc: cancel." : "Click inside a closed shape. Esc: cancel."; break;
     case Mode::EditFeature:
         hint = toolOpen() != ToolKind::None ? toolHint()
              : editingConstruct() ? conHint() + " Enter: OK, Esc: cancel."
              : solidPicks() ? solidHint()
+             : fillTool() ? "Click the flat rim of each opening: a lid lies there. Type how far above it. Enter: OK, Esc: cancel."
              : editingMirror() ? "Click a flat face or a construction plane to mirror across. Enter: OK, Esc: cancel."
              : conWanted() == ConGeom::Plane ? "Click a construction plane to use it. Enter: OK, Esc: cancel."
              : editingPattern() ? (m_doc.find(m_featureId)->circular ? "Type a number. Click something round to go around it, or a construction axis. Enter: OK, Esc: cancel."
@@ -4881,6 +4936,7 @@ void App::drawStatus() {
              : editingJoint() ? "Click a flat face of the part to move, then the face it should sit on. The dots are holes, corners and edges it can hold on to."
              : editingFaces() ? "Click faces to leave them open (click again to close). Type the wall. Enter: OK, Esc: cancel."
              : editingEdges() ? "Click edges to round them, or a flat face for all of its edges (click again to remove). Type the size. Enter: OK, Esc: cancel."
+             : convertTool() ? (convertTool()->edges.empty() || m_pickOneFace ? "Click the flat face that stays where it is. Esc: cancel." : "Click a corner to rip it open (click again to bend it). Enter: OK, Esc: cancel.")
              : editingFlange() ? "Click edges of the sheet (click again to take one out). Type a number. Enter: OK, Esc: cancel."
              : pickingAreas() && m_doc.find(m_featureId)->thin > 0 ? "Type a number. Click another line of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
              : pickingAreas()  ? "Type a number. Click another closed area of the sketch to add it, or one that is in to take it out. Enter: OK, Esc: cancel."
@@ -4891,7 +4947,7 @@ void App::drawStatus() {
     case Mode::Sketch:
         switch (m_tool) {
         case SketchTool::Select:
-            if (m_sketchWait != SketchWait::None) { hint = m_sketchWait == SketchWait::Offset ? "Offset: click the line or shape to go around. Esc: stop." : "Click the shape to copy, or drag a box over several. Esc: stop."; break; }
+            if (m_sketchWait != SketchWait::None) { hint = m_sketchWait == SketchWait::Move ? "Click the line or shape to move, or drag a box over several. Esc: stop." : "Click the shape to copy, or drag a box over several. Esc: stop."; break; }
             if (const Feature* f = currentSketch(); f && f->shapes.empty()) { hint = "L: line, R: rectangle, C: circle, A: arc. S: search all tools. Enter: finish sketch."; break; }
             hint = "Drag a point, line or circle edge to change it, the inside to move it. Double-click a line: all that is joined. D: dimension. L/R/C: draw. Enter: finish sketch."; break;
         case SketchTool::Arc:
@@ -4940,7 +4996,7 @@ void App::drawStatus() {
             hint = "Click where the text should start (bottom left).";
             break;
         case SketchTool::Project:
-            hint = "Click a flat face of the part, or an edge: it becomes lines in this sketch that follow the part.";
+            hint = "Click a flat face of the part, an edge, or a line of another sketch: it becomes lines in this sketch that follow. Click inside a shape to get all of it.";
             break;
         case SketchTool::Intersect:
             hint = "Click inside the outline where the sketch cuts the part, or one of its edges: it becomes lines that follow the part.";
@@ -4994,6 +5050,9 @@ void App::drawStatus() {
         case SketchTool::TanCircle:
             hint = m_tanLines.empty() ? "Click a straight line that the circle should touch." : m_tanLines.size() == 1 ? "Click the next line it should touch." : "Click a third line, or click (or type) how big it gets.";
             break;
+        case SketchTool::Offset:
+            hint = m_started ? "Move to the side it should go, and click or type how far. Esc: another line." : "Click a line or a shape to go beside. What it is joined to comes along.";
+            break;
         case SketchTool::Break:
             hint = "Click a line or an arc where it should be broken in two. Near a crossing it breaks right there.";
             break;
@@ -5015,8 +5074,8 @@ void App::drawStatus() {
     std::vector<std::pair<std::string, float>> cells;  // text, least width
     if (m_mode == Mode::Sketch && m_mouseOnPlane && !m_drawingWs && !m_renderWs) {
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "X  %.2f", m_mouse2D.x); cells.push_back({buf, 74});
-        std::snprintf(buf, sizeof(buf), "Y  %.2f", m_mouse2D.y); cells.push_back({buf, 74});
+        std::snprintf(buf, sizeof(buf), "X  %.2f", noMinusZero(m_mouse2D.x)); cells.push_back({buf, 74});
+        std::snprintf(buf, sizeof(buf), "Y  %.2f", noMinusZero(m_mouse2D.y)); cells.push_back({buf, 74});
     }
     if (!m_build.empty) {
         Vector3 size = Vector3Subtract(m_build.boundsMax, m_build.boundsMin);
@@ -5364,6 +5423,8 @@ void App::draw() {
     }
 
     drawSheetEdges3D();
+    drawConvert3D();
+    drawFill3D();
     if (editingJoint()) {
         drawJointHelp();
         // the hinge line in yellow-green, the edge under the mouse in orange
@@ -5403,9 +5464,11 @@ void App::draw() {
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
         drawCanvas(*active, true);
-        if (m_showProfiles)  // what can be extruded, in light blue
+        if (m_showProfiles) {  // what can be extruded, in light blue
             for (const Shape& s : active->shapes)
                 if (!s.construction && isProfile(s) && !isMultiLoop(s)) drawRegionFill(*active, s.id, {90, 160, 240, 60});
+            for (int id : areasOfLines(*active)) drawRegionFill(*active, id, {90, 160, 240, 60});
+        }
         drawSection(*active);
         drawSketch(*active, true);
         drawInProgress();
@@ -5504,6 +5567,7 @@ void App::draw() {
     if (m_mode == Mode::Sketch && active) drawSketchMarks(*active);
     if (m_mode == Mode::Sketch && active) { drawPickedParts(*active); drawLineTools(*active); }
     if (m_mode == Mode::Sketch && active) drawSketchDrag(*active);
+    if (m_mode == Mode::Sketch && active) drawFree(*active);
     if (m_mode == Mode::Sketch && active) drawRuleOverlay(*active);
     if (m_mode == Mode::Sketch && active) {
         // dimensions: a dotted line between the two points, with the X and Y distances
@@ -5615,6 +5679,7 @@ void App::draw() {
         drawArrow();  // extrude, press pull, fillet: the arrow to drag, with its number
     }
     drawBendLines();
+    drawLoftPoints();
     drawSelectionInfo();
     drawClashBar();
     drawPartDrag();
@@ -5634,6 +5699,7 @@ void App::draw() {
     }
 
     drawNavBar();
+    m_sideLeft = 1e9f;
     drawSectionPanel();
     drawInterferencePanel();
     drawPrintPanel();
@@ -5645,6 +5711,7 @@ void App::draw() {
     drawMotionStudyPanel();
     drawStressPanel();
     drawMassPanel();
+    makeRoom();
     drawColorPicker();
     drawToolbar();
     drawDataPanel();

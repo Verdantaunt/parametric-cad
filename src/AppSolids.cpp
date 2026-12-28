@@ -146,7 +146,10 @@ void App::drawingClick() {
     if (f->type == FeatureType::Loft) {
         const std::pair<int, int> rail{sk->id, id};
         if (auto it = std::find(f->loftRails.begin(), f->loftRails.end(), rail); it != f->loftRails.end()) f->loftRails.erase(it);
-        else { f->loftRails.push_back(rail); m_doc.find(sk->id)->hidden = true; }
+        else {
+            if (f->loftCentre) f->loftRails.clear();  // (there is only one)
+            f->loftRails.push_back(rail); m_doc.find(sk->id)->hidden = true;
+        }
         m_drawPick = false;
         m_dirty = true;
         rebuild();
@@ -214,11 +217,14 @@ void App::drawPickedDrawing() {
 // ---------------------------------------------------------------------------
 // Starting
 // ---------------------------------------------------------------------------
-void App::startSolidTool(FeatureType type) {
+void App::startSolidTool(FeatureType type, int kind) {
     if (m_mode == Mode::EditFeature) finishFeature(true);
     if (m_build.empty) { message("Make a solid first"); return; }
     const Drawn drawn = type == FeatureType::Web ? takeDrawing(type) : Drawn{};
-    const int body = workBody();
+    std::vector<EdgeRef> given;  // the rim, picked first
+    int on = -1;
+    if (kind == 2) for (const PartPick& p : takePicks(false, true)) if (p.flat) { given.push_back(faceRef(p)); on = p.body; }
+    const int body = on >= 0 ? on : workBody();
     const bool one = !m_selBodies.empty() || m_build.bodyIds.size() < 2;  // a body is picked, or there is only one
     enterModel();
     beginChange();
@@ -233,13 +239,21 @@ void App::startSolidTool(FeatureType type) {
         f.sourceId = one ? body : 0;
         f.body     = maxBody(-1) + 1;
         f.moveAxis = 1;  // up
+        f.combineOp = kind;
+        if (kind == 2) {
+            f.sourceId = 0;
+            f.edges    = given;
+            for (int n = 1;; n++)
+                if (f.name = "Inside" + std::to_string(n); std::none_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& o) { return o.name == f.name; })) break;
+        }
     }
     f.moreShapes.clear();
     m_drawPick = false;
     m_drawHid  = -1;
     addFeature(f);
     if (drawn.sketch >= 0) useDrawing(*m_doc.find(f.id), drawn.sketch, drawn.shapes);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
+    m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     beginEdit(true);
     m_featureId       = f.id;
     m_selectedFeature = f.id;
@@ -311,7 +325,7 @@ void App::panelSplitWith(Feature* f) {
 
 // Puts the plane halfway through the body as it is before this split
 void App::splitMiddle(Feature& f) {
-    const BuildResult before = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    const BuildResult before = buildModelBefore(m_doc, f.id, buildMemory());
     float lo = 1e30f, hi = -1e30f;
     for (size_t b = 0; b < before.bodyIds.size(); b++) {
         if (before.bodyIds[b] != std::max(1, f.body)) continue;
@@ -326,6 +340,87 @@ void App::splitMiddle(Feature& f) {
     f.exprs.erase("distance");
 }
 
+// Fill inside: the room in a jar or a box, as a body
+const Feature* App::fillTool() const {
+    const Feature* f = m_mode == Mode::EditFeature && toolOpen() == ToolKind::None ? m_doc.find(m_featureId) : nullptr;
+    return f && f->type == FeatureType::Bounding && f->combineOp == 2 ? f : nullptr;
+}
+
+void App::drawLoftPoints() {
+    if (!picksLoft()) return;
+    const Camera cam = m_orbit.camera();
+    for (const Feature& sk : m_doc.features) {
+        if (sk.type != FeatureType::Sketch || sk.hidden) continue;
+        for (const Shape& s : sk.shapes) {
+            if (s.type != ShapeType::Polyline || s.closed || s.pts.size() != 1) continue;
+            const Vector2 p = ui::toScreen(sk.plane.to3D(s.pts[0]), cam);
+            const Color c = m_hoverSketch == sk.id && m_hoverProfile == s.id ? col::highlight : col::text;
+            DrawLineEx({p.x - 6, p.y}, {p.x + 6, p.y}, 1.5f, c);
+            DrawLineEx({p.x, p.y - 6}, {p.x, p.y + 6}, 1.5f, c);
+        }
+    }
+}
+
+void App::fillHover() {
+    m_hoverCon = -1;
+    if (!mouseInViewport()) return;
+    m_hoverCon = pickConstruct(1 << ConGeom::Plane, false);
+    if (m_hoverCon >= 0) return;
+    m_hoverFace = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly()).tri;
+    if (!flatFace(m_hoverFace)) m_hoverFace = -1;
+}
+
+void App::fillClick() {
+    Feature* f = m_doc.find(m_featureId);
+    if (m_hoverCon >= 0) { conUse(m_hoverCon); return; }
+    if (m_hoverFace < 0) return;
+    const int face = wholeFace(m_hoverFace);
+    const size_t had = f->edges.size();
+    f->edges.erase(std::remove_if(f->edges.begin(), f->edges.end(), [&](const EdgeRef& e) { return wholeFace(faceTri(e, -1)) == face; }), f->edges.end());
+    if (f->edges.size() == had) {
+        const Vector3 at = faceCentre(m_edgeBuild, m_hoverFace);
+        f->edges.push_back({at, at, m_edgeBuild.tris[m_hoverFace].normal, {0, 0, 0}, false});
+    }
+    m_dirty = true;
+    rebuild();
+    focusMainField(*m_doc.find(m_featureId));
+}
+
+void App::drawFill3D() {
+    const Feature* f = fillTool();
+    if (!f) return;
+    std::set<int> lids;
+    for (const EdgeRef& e : f->edges) if (const int at = wholeFace(faceTri(e, -1)); at >= 0) lids.insert(at);
+    const int hot = m_hoverFace < 0 ? -1 : wholeFace(m_hoverFace);
+    if (lids.empty() && hot < 0) return;
+    const Vector3 eye = m_orbit.camera().position;
+    rlDrawRenderBatchActive();
+    rlDisableDepthTest();
+    for (size_t k = 0; k < m_edgeBuild.tris.size() && k < m_edgeBuild.triFace.size(); k++) {
+        const int face = m_edgeBuild.triFace[k];
+        const Triangle3& t = m_edgeBuild.tris[k];
+        if (face < 0 || (face != hot && !lids.count(face)) || Vector3DotProduct(Vector3Subtract(eye, t.a), t.normal) <= 0) continue;
+        DrawTriangle3D(t.a, t.b, t.c, face == hot ? Color{col::highlight.r, col::highlight.g, col::highlight.b, 110} : Color{40, 140, 255, 110});
+    }
+    rlDrawRenderBatchActive();
+    rlEnableDepthTest();
+}
+
+void App::drawFillDialog(Feature* f) {
+    const size_t n = f->edges.size() + (f->conId >= 0);
+    const std::string shown = std::to_string(n) + " selected";
+    if (panelPick("Lids", n > 0, true, m_build.lostEdges.count(f->id) > 0, shown.c_str()) == 2) { f->edges.clear(); f->conId = -1; m_dirty = true; rebuild(); }
+    if (maxBody(f->id) > 1) panelBody(*f, "Inside of", f->sourceId, true, false);
+    if (n) panelNumber(1, "Above the lid (mm)", f->distance);
+    if (m_build.errors[m_doc.indexOf(f->id)].empty())
+        for (const BodyStats& s : bodyStats(m_build))
+            if (s.body == f->body) {
+                const double ml = s.volume / 1000;
+                panelText((ml >= 1000 ? fmt((float)(ml / 1000)) + " litres" : fmt((float)ml) + " ml fit in it").c_str(), col::text);
+            }
+    panelText("The room inside becomes a body of its own. Below 0 it is filled to under the rim.", col::subtle);
+}
+
 // Web and bounding solid. True when the dialog was closed.
 bool App::drawSolidDialog(Feature* f) {
     if (f->type == FeatureType::Web) {
@@ -334,6 +429,8 @@ bool App::drawSolidDialog(Feature* f) {
         if (maxBody(f->id) > 1) panelBody(*f, "Body", f->body, false, false);
         if (panelButton("Flip direction")) { f->holeFlip = !f->holeFlip; m_dirty = true; rebuild(); }
         panelText("Thin walls under the lines, down to the part. They carry on until they meet a wall, so the lines can be short. Click more lines to add them.", col::subtle);
+    } else if (f->combineOp == 2) {
+        drawFillDialog(f);
     } else {
         int kind = f->combineOp;
         if (panelToggle("Shape", "Box", "Cylinder", kind)) { f->combineOp = kind; m_dirty = true; rebuild(); }
@@ -363,12 +460,52 @@ bool App::drawSolidDialog(Feature* f) {
 
 // In the loft dialog
 void App::panelRails(Feature* f) {
-    if (!f->loftRails.empty()) {
+    if (f->loftClosed) return;  // (it can't follow anything)
+    int middle = f->loftCentre ? 1 : 0;
+    if (panelToggle("Follow", "Rails", "Centre line", middle)) {
+        f->loftCentre = middle == 1;
+        if (f->loftCentre && f->loftRails.size() > 1) f->loftRails.resize(1);
+        m_dirty = true;
+        rebuild();
+    }
+    const bool full = f->loftCentre && !f->loftRails.empty();
+    if (f->loftCentre) panelText(full ? "The loft goes along the centre line, square to it." : "A smooth line from the first shape to the last, through the middle of them.", col::subtle);
+    else if (!f->loftRails.empty()) {
         const std::string t = std::to_string(f->loftRails.size()) + (f->loftRails.size() == 1 ? " rail" : " rails") + " to follow. A rail has to touch both shapes.";
         panelText(t.c_str(), col::subtle);
     }
-    if (panelButton(m_drawPick ? "Click a line... (Esc: stop)" : "Add a rail to follow")) { m_drawPick = !m_drawPick; m_loftAdding = false; }
-    if (!f->loftRails.empty() && panelButton("Remove the last rail")) { f->loftRails.pop_back(); m_dirty = true; rebuild(); }
+    if (panelButton(m_drawPick ? "Click a line... (Esc: stop)" : f->loftCentre ? full ? "Pick another centre line" : "Pick a centre line" : "Add a rail to follow")) { m_drawPick = !m_drawPick; m_loftAdding = false; }
+    if (!f->loftRails.empty() && panelButton(f->loftCentre ? "Remove the centre line" : "Remove the last rail")) { f->loftRails.pop_back(); m_dirty = true; rebuild(); }
+}
+
+// In the loft dialog: how it starts and ends, whether it goes round, and the holes
+void App::panelLoftEnds(Feature* f) {
+    auto isPoint = [&](int sketchId, int shape) {
+        const Feature* sk = m_doc.find(sketchId);
+        return sk && std::any_of(sk->shapes.begin(), sk->shapes.end(), [&](const Shape& s) { return s.id == shape && s.type == ShapeType::Polyline && !s.closed && s.pts.size() == 1; });
+    };
+    const std::pair<int, int> last = f->loftMore.empty() ? std::pair{f->sketchId2, f->shapeId2} : f->loftMore.back();
+    const bool points[2] = {isPoint(f->sketchId, f->shapeId), isPoint(last.first, last.second)};
+    if (!f->loftMore.empty() && !points[0] && !points[1] && panelCheck("Closed (back to the first shape)", f->loftClosed)) {
+        if (f->loftClosed) { f->loftRails.clear(); m_drawPick = false; }
+        m_dirty = true;
+        rebuild();
+    }
+    for (int k = 0; k < 2 && !f->loftClosed; k++) {
+        int& kind = k ? f->loftEnd : f->loftStart;
+        const int next = panelDrop(k ? "At the end" : "At the start", points[k] ? std::vector<std::string>{"Pointed", "Rounded"} : std::vector<std::string>{"Free", "Square to it"}, kind);
+        if (next != kind) { kind = next; m_dirty = true; rebuild(); }
+        if (kind && (points[k] || !f->loftCentre)) panelNumber(11100 + k, "How strongly", k ? f->loftPull2 : f->loftPull1);
+    }
+    std::vector<std::pair<int, int>> shapes = {{f->sketchId, f->shapeId}, {f->sketchId2, f->shapeId2}};
+    shapes.insert(shapes.end(), f->loftMore.begin(), f->loftMore.end());
+    const bool holes = std::any_of(shapes.begin(), shapes.end(), [&](const auto& s) {
+        Polygon2 outer;
+        std::vector<Polygon2> in;
+        const Feature* sk = m_doc.find(s.first);
+        return sk && !isPoint(s.first, s.second) && regionFor(*sk, s.second, outer, in) && !in.empty();
+    });
+    if (holes && panelCheck("Holes go through it", f->loftHoles)) { m_dirty = true; rebuild(); }
 }
 
 // The second size of a fillet or a bevel
@@ -406,7 +543,7 @@ std::string App::solidHint() const {
     case FeatureType::Split:
         return (drawnTool() ? "Click the line or shape to split along." : "Click a flat face or a construction plane to split there, or type a number.") + end;
     case FeatureType::Web: return "Click the lines to stand webs on (click again to take one out). Type the thickness." + end;
-    case FeatureType::Loft: return "Click the line the loft should follow. It has to touch both shapes. Esc: stop.";
+    case FeatureType::Loft: return std::string(f->loftCentre ? "Click a line that goes through the middle of the shapes." : "Click the line the loft should follow. It has to touch both shapes.") + " Esc: stop.";
     default: return "Type a number." + end;
     }
 }
@@ -417,5 +554,6 @@ std::string App::solidSummary(const Feature& f) const {
         const size_t n = 1 + f.moreShapes.size();
         return std::to_string(n) + (n == 1 ? " web, " : " webs, ") + fmt(f.distance) + " mm thick, from " + (sk ? sk->name : "?");
     }
+    if (f.combineOp == 2) return "The room inside " + (f.sourceId <= 0 ? std::string("all bodies") : m_doc.bodyName(f.sourceId)) + (f.distance ? ", " + fmt(f.distance) + " mm above the lid" : "");
     return std::string(f.combineOp == 1 ? "Cylinder" : "Box") + " round " + (f.sourceId <= 0 ? std::string("all bodies") : m_doc.bodyName(f.sourceId)) + (f.distance ? ", " + fmt(f.distance) + " mm bigger" : "");
 }

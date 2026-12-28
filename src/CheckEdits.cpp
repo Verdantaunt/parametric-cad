@@ -70,6 +70,16 @@ std::string differs(const std::map<int, Size>& a, const std::map<int, Size>& b) 
 
 }  // namespace
 
+int sizeOf(const std::string& name, Document doc) {
+    Desk d;
+    d.doc = std::move(doc);
+    d.build();
+    std::printf("shape %s", name.c_str());
+    for (const auto& [id, z] : d.size()) std::printf(" %d:%.2f", id, z.volume);
+    std::printf(" errors %d\n", (int)d.errors().size());
+    return 0;
+}
+
 int checkEditsOf(const std::string& name, Document doc) {
     Desk start;
     start.doc = std::move(doc);

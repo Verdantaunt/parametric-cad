@@ -101,7 +101,7 @@ enum class Icon {
     Orbit, ZoomIn, ZoomOut, Grid, Edges, Theme, Bulb, XRay, Ortho, Settings, History,
     Drawing, Dimension, Hinge, Play,
     Sheet, Flange, Bend, Unfold,
-    Coincident, Tangent, Parallel, Perpendicular, HorizVert, Equal, Concentric, Midpoint, Symmetric, Fix, Search, Stress, Render,
+    Coincident, Tangent, Parallel, Perpendicular, HorizVert, Equal, Concentric, Midpoint, Symmetric, Fix, AutoConstrain, Search, Stress, Render,
     Data, ProjectFolder, NewModel, NewProject, NewNote, Note, Clip, List, Sort, Star, Bin, Computer, Check, Bullets, Restore, Rename, Copy, Docs,
     AddPicture, AddModel, AddDrawing, OpenOutside,
     PartsList, Balloon, AutoBalloons, DetailView, Leader,
@@ -110,7 +110,7 @@ enum class Icon {
     SlotOverall, SlotCentre, SlotArc, MidLine, TanCircle, SketchPoint, Break,
     InsertStep, ExportStep,
     ConOffset, ConAngle, ConTangent, ConMid, ConThree, ConCylinder, ConTwoPoints, ConEdge, ConVertex, ConCentre,
-    Hem, Refold, FlatPattern,
+    Hem, Refold, FlatPattern, ContourFlange, ToSheet, FillInside,
     HoleSimple, HoleBore, HoleSink, TipFlat, TipAngled, MoveAlong, MoveTurn, MovePoints,
     Import,
     BaseView, ProjectedView, TurnView, CentreLine, CentreMark, MarkPattern, EdgeExtend,
@@ -122,6 +122,7 @@ enum class Icon {
     Decal, Focus, Gallery, Capture,
     PrintCheck, MakeRoom, PegCut, FitTest, HoleNut, RoofRound, RoofTear, RoofFlat,
     HoleNote, Weld,
+    BendTable,
 };
 
 // Draw an icon inside r (square works best). c colours its white lines; col::faint makes all of it grey.

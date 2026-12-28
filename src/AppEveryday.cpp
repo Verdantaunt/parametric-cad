@@ -10,11 +10,11 @@
 #include <utility>
 #include <cstdlib>
 
-namespace {
 bool hasOperation(FeatureType t) {
     return t == FeatureType::Extrude || t == FeatureType::Revolve || t == FeatureType::Loft || t == FeatureType::Sweep;
 }
 
+namespace {
 std::string shortNumber(float v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.3g", v);
@@ -30,35 +30,32 @@ int App::workBody() const {
 
 // As in Fusion: what stands free of the part is a body of its own, what touches it joins it, and what goes into it cuts.
 // Only while the dialog of a new feature is open, and until an operation is picked by hand.
-void App::chooseOperation() {
-    if (m_autoOp < 0) return;
-    const int at = m_doc.indexOf(m_autoOp);
-    if (at < 0 || !hasOperation(m_doc.features[at].type)) { m_autoOp = -1; return; }
-    Document probe = m_doc;
+std::optional<App::Operation> App::operationFor(const Document& doc, int id, const std::set<int>& hidden, BuildMemory* memory) {
+    const int at = doc.indexOf(id);
+    if (at < 0) return {};
+    Document probe = doc;
     probe.features.resize(at + 1);
     Feature& alone = probe.features.back();
     alone.cut  = false;
-    alone.body = maxBody(alone.id) + 1;
-    const BuildResult r = buildModel(probe, m_buildMemory.get());
+    alone.body = doc.maxBody(alone.id) + 1;
+    const BuildResult r = buildModel(probe, memory);
     if (r.bodyIds.size() < 2 && !(r.bodyIds.size() == 1 && r.bodyIds[0] != alone.body)) {  // nothing else is there
-        if (r.bodyIds.empty()) return;
-        m_doc.features[at].cut = false;
-        return;
+        if (r.bodyIds.empty()) return {};
+        return Operation{false, doc.features[at].body};
     }
-    std::set<int> skip = m_hiddenBodies;  // not what nobody can see, and not a design that is only borrowed
+    std::set<int> skip = hidden;  // not what nobody can see, and not a design that is only borrowed
     for (int b : r.bodyIds)
-        if (const Component* c = m_doc.componentOf(b); c && c->inserted) skip.insert(b);
+        if (const Component* c = doc.componentOf(b); c && c->inserted) skip.insert(b);
     const Meeting m = meets(r, alone.body, skip);
-    if (m.own <= 0) return;  // it isn't a solid yet: a number is half typed
-    Feature& f = m_doc.features[at];
-    const Feature* sk = m_doc.find(f.sketchId);
+    if (m.own <= 0) return {};  // it isn't a solid yet: a number is half typed
+    const Feature& f = doc.features[at];
+    const Feature* sk = doc.find(f.sketchId);
     const bool inward = f.type == FeatureType::Extrude && f.distance < 0 && !f.symmetric && sk && (sk->attachFeature >= 0 || sk->planeName == "Face");
-    f.cut  = m.shared > 0 && (inward || m.shared > 0.5 * m.own);
-    f.body = m.body ? m.body : alone.body;
+    return Operation{m.shared > 0 && (inward || m.shared > 0.5 * m.own), m.body ? m.body : alone.body};
 }
 
 bool App::cutsNothing(const Feature& f) {
-    if (m_idleCutBuild == m_buildCount) return m_idleCut;
+    if (m_idleCutBuild == m_buildCount || m_job) return m_idleCut;
     m_idleCutBuild = m_buildCount;
     m_idleCut = false;
     const int at = m_doc.indexOf(f.id);
@@ -68,7 +65,7 @@ bool App::cutsNothing(const Feature& f) {
         for (const BodyStats& b : bodyStats(r)) v += b.volume;
         return v;
     };
-    const double before = total(buildModelBefore(m_doc, f.id, m_buildMemory.get()));
+    const double before = total(buildModelBefore(m_doc, f.id, buildMemory()));
     if (at + 1 != (int)m_doc.features.size() && m_builtUpTo < 0) return false;  // later steps change it as well
     m_idleCut = before > 0 && std::fabs(before - total(m_build)) < std::max(1e-3, 4e-7 * before);  // (the sums round a little differently)
     return m_idleCut;
@@ -267,7 +264,7 @@ void App::faceUnderExtrude() {
     if ((m_newFeatureType != FeatureType::Extrude && !thread) || m_build.empty) return;
     if (m_pullBuild != m_buildCount) {  // the faces are looked up (and drawn) in here
         // (with whole faces: a round one lights up all the way round)
-        m_edgeBuild = buildModelBefore(m_doc, m_builtUpTo >= 0 ? m_doc.features[m_builtUpTo].id : -1, m_buildMemory.get());
+        m_edgeBuild = buildModelBefore(m_doc, m_builtUpTo >= 0 ? m_doc.features[m_builtUpTo].id : -1, buildMemory());
         m_pullBuild = m_buildCount;
     }
     const Ray ray = ui::toWorldRay(GetMousePosition(), m_orbit.camera());

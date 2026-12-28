@@ -111,6 +111,181 @@ int App::sheetEdgeAt(const EdgeRef& e) const {
 
 void App::startHem() { startFlange(1); }
 
+// A flange that follows a drawn line, with a bend at every corner of it
+void App::startContourFlange() {
+    const int sheetId = currentSheet();
+    if (sheetId < 0) { message("Make a sheet first (Sheet: pick a sketch shape)"); return; }
+    if (sheetIsFlat(sheetId)) { message("The sheet is unfolded here. Add Refold first"); return; }
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    const Drawn drawn = takeDrawing(FeatureType::Web);  // (a line that is picked, or the only one in the picked sketch)
+    enterModel();
+    m_newFeatureType = FeatureType::Flange;
+    m_loftFirstSketch = m_loftFirstShape = -1;
+    m_pickSketch = drawn.sketch;
+    m_newPipe = false;
+    if (drawn.shapes.size() == 1) { createFeature(drawn.sketch, drawn.shapes[0]); return; }
+    m_mode = Mode::PickProfile;
+}
+
+// The edges of its sheet that a line of a sketch begins or ends at, or else the nearest one that stands square to the sketch
+void App::edgeAtLine(Feature& f) {
+    const Feature* sk = m_doc.find(f.sketchId);
+    const Shape* line = nullptr;
+    if (sk) for (const Shape& s : sk->shapes) if (s.id == f.shapeId) line = &s;
+    sheet::Layout L;
+    std::string err;
+    if (!line || line->pts.size() < 2 || !sheet::layout(docNow(), f.sourceId, L, err)) return;
+    float best = 1e30f;
+    for (const sheet::Edge& e : L.edges) {
+        Vector3 a, b;
+        if (e.used || !sheet::edgeInWorld(L, e, a, b)) continue;
+        a = sheetPosed(f.sourceId, a);
+        b = sheetPosed(f.sourceId, b);
+        const Vector3 ab = Vector3Subtract(b, a);
+        const float l = Vector3Length(ab);
+        if (l < 1e-3f || std::fabs(Vector3DotProduct(ab, sk->plane.n)) < 0.98f * l) continue;
+        for (Vector2 end : {line->pts.front(), line->pts.back()}) {  // (how far along the edge the sketch lies doesn't matter)
+            const Vector3 d = Vector3Subtract(sk->plane.to3D(end), a);
+            const float along = Vector3DotProduct(d, ab) / l, off = std::sqrt(std::max(0.0f, Vector3DotProduct(d, d) - along * along)) + 0.01f * std::max({0.0f, -along, along - l});
+            if (off < best) { best = off; sheet::setSheetEdges(f, {{e.owner, e.seg, 0}}); }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Convert to sheet metal: a sheet made from a solid (SheetConvert.cpp)
+// ---------------------------------------------------------------------------
+const Feature* App::convertTool() const {
+    const Feature* f = m_mode == Mode::EditFeature ? m_doc.find(m_featureId) : nullptr;
+    return f && f->type == FeatureType::SheetMetal && f->convert ? f : nullptr;
+}
+
+void App::startConvert() {
+    if (m_mode == Mode::EditFeature) finishFeature(true);
+    if (m_build.empty) { message("Make a solid first"); return; }
+    EdgeRef face;
+    int on = -1;
+    for (const PartPick& p : takePicks(false, true)) if (on < 0 && p.flat) { face = faceRef(p); on = p.body; }
+    enterModel();
+    beginChange();
+    foldAgain();
+    Feature f;
+    f.id = m_doc.nextId++;
+    f.type = FeatureType::SheetMetal;
+    f.name = m_doc.newName(f.type);
+    f.convert = true;
+    f.body = on >= 0 ? on : workBody();
+    setupSheetFeature(f);
+    addFeature(f);
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
+    m_pickedOf = m_roundOf = m_chainBuild = nullptr;
+    beginEdit(true);
+    m_featureId = m_selectedFeature = f.id;
+    m_fieldUndoTaken = true;
+    m_pickOneFace = false;
+    m_hoverFace = -1;
+    if (const int tri = on >= 0 ? faceTri(face, on) : -1; tri >= 0) convertFace(*m_doc.find(f.id), tri);
+    else rebuild();
+    focusMainField(*m_doc.find(f.id));
+}
+
+// This face stays where it is. The bends go with the thickness there, unless other numbers were typed.
+void App::convertFace(Feature& f, int tri) {
+    if (!flatFace(tri)) { message("That face is curved. Click a flat one"); return; }
+    const Vector3 at = tri == m_hoverFace ? m_hoverFacePoint : faceCentre(m_edgeBuild, tri);
+    if (const int body = bodyOfTri(m_edgeBuild, tri); f.edges.empty() || body != std::max(1, f.body)) { f.edges.resize(1); f.body = body; }
+    f.edges[0] = {at, at, m_edgeBuild.tris[tri].normal, {0, 0, 0}, false};
+    m_pickOneFace = false;
+    const float was = f.sheetThickness;
+    m_dirty = true;
+    rebuild();
+    Feature* now = m_doc.find(m_featureId);
+    if (!now || !now->net || was <= 0 || std::fabs(now->sheetThickness - was) < 1e-4f) return;
+    const float by = now->sheetThickness / was;
+    if (!now->exprs.count("bendRadius")) now->bendRadius *= by;
+    for (auto [key, v] : {std::pair{"reliefWidth", &now->reliefWidth}, std::pair{"reliefDepth", &now->reliefDepth}}) if (!now->exprs.count(key)) *v = now->sheetThickness;
+    m_dirty = true;
+    rebuild();
+}
+
+void App::convertHover() {
+    const Feature* f = convertTool();
+    m_sheetHoverEdge = -1;
+    if (!mouseInViewport()) return;
+    const bool face = f->edges.empty() || m_pickOneFace;
+    if (!face && f->net) {
+        const Vector2 mouse = GetMousePosition();
+        float best = 10;
+        for (size_t k = 0; k < f->net->corners.size(); k++) {
+            const auto& c = f->net->corners[k];
+            const Vector2 a = ui::toScreen(c.a, m_orbit.camera()), ab = Vector2Subtract(ui::toScreen(c.b, m_orbit.camera()), a);
+            const float s = Clamp(Vector2DotProduct(Vector2Subtract(mouse, a), ab) / fmaxf(Vector2DotProduct(ab, ab), 1e-6f), 0, 1);
+            if (const float d = Vector2Distance(mouse, Vector2Add(a, Vector2Scale(ab, s))); d < best) { best = d; m_sheetHoverEdge = (int)k; }
+        }
+    }
+    if (!face) return;
+    const TriangleHit hit = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly());
+    if (hit && flatFace(hit.tri)) { m_hoverFace = hit.tri; m_hoverFacePoint = hit.point; }
+}
+
+void App::convertClick() {
+    Feature* f = m_doc.find(m_featureId);
+    if (m_hoverFace >= 0) { convertFace(*f, m_hoverFace); focusMainField(*m_doc.find(m_featureId)); return; }
+    if (!f->net || m_sheetHoverEdge < 0 || m_sheetHoverEdge >= (int)f->net->corners.size()) return;
+    const sheet::Net::Corner c = f->net->corners[m_sheetHoverEdge];
+    if (!c.bent && !c.ripped) { message("This corner is open already. Rip one of the others and it is bent instead"); return; }
+    const Vector3 mid = Vector3Scale(Vector3Add(c.a, c.b), 0.5f), along = Vector3Normalize(Vector3Subtract(c.b, c.a));
+    if (c.ripped) {
+        for (size_t k = f->edges.size(); k-- > 1;) {
+            const EdgeRef& e = f->edges[k];
+            const Vector3 d = Vector3Subtract(Vector3Scale(Vector3Add(e.a, e.b), 0.5f), mid);
+            const float s = Vector3DotProduct(d, along);
+            if (Vector3Distance(d, Vector3Scale(along, s)) < 0.05f && std::fabs(Vector3DotProduct(Vector3Normalize(Vector3Subtract(e.b, e.a)), along)) > 0.999f) f->edges.erase(f->edges.begin() + k);
+        }
+    } else {
+        f->edges.push_back({c.a, c.b, c.n1, c.n2, false});
+    }
+    m_dirty = true;
+    rebuild();
+}
+
+void App::drawConvert3D() {
+    const Feature* f = convertTool();
+    if (!f) return;
+    rlDrawRenderBatchActive();
+    rlDisableDepthTest();
+    const int stays = f->edges.empty() ? -1 : wholeFace(faceTri(f->edges[0], std::max(1, f->body))), hot = m_hoverFace < 0 ? -1 : wholeFace(m_hoverFace);
+    const Vector3 eye = m_orbit.camera().position;
+    for (size_t k = 0; k < m_edgeBuild.tris.size() && k < m_edgeBuild.triFace.size(); k++) {
+        const int face = m_edgeBuild.triFace[k];
+        const Triangle3& t = m_edgeBuild.tris[k];
+        if (face < 0 || (face != stays && face != hot) || Vector3DotProduct(Vector3Subtract(eye, t.a), t.normal) <= 0) continue;
+        DrawTriangle3D(t.a, t.b, t.c, face == hot ? Color{col::highlight.r, col::highlight.g, col::highlight.b, 110} : Color{60, 190, 110, 100});
+    }
+    if (f->net && !m_pickOneFace)
+        for (size_t k = 0; k < f->net->corners.size(); k++) {
+            const auto& c = f->net->corners[k];
+            const bool hover = (int)k == m_sheetHoverEdge;
+            const float r = pixelSize() * (hover ? 2.5f : c.ripped ? 2.2f : 1.2f);
+            DrawCylinderEx(c.a, c.b, r, r, 6, hover ? col::highlight : c.ripped ? Color{40, 140, 255, 255} : c.bent ? Fade(col::highlight, 0.45f) : Fade(col::subtle, 0.5f));
+        }
+    rlDrawRenderBatchActive();
+    rlEnableDepthTest();
+}
+
+void App::drawConvertDialog(Feature* f) {
+    if (const int hit = panelPick("Face that stays", !f->edges.empty(), f->edges.empty() || m_pickOneFace, m_build.lostEdges.count(f->id) > 0 && !f->net, "1 face"); hit == 1) m_pickOneFace = !f->edges.empty();
+    else if (hit == 2) { f->edges.clear(); m_pickOneFace = false; m_dirty = true; rebuild(); }
+    if (f->edges.empty()) { panelText("Click a flat face of a solid that is as thick all over.", col::text); return; }
+    const size_t rips = f->edges.size() - 1;
+    const std::string shown = std::to_string(rips) + " selected";
+    if (const int hit = panelPick("Rips", rips > 0, !m_pickOneFace, false, shown.c_str()); hit == 1) m_pickOneFace = false;
+    else if (hit == 2) { f->edges.resize(1); m_dirty = true; rebuild(); }
+    if (!f->net) return;
+    panelText(("The sheet is " + num(f->net->t) + " mm thick.").c_str(), col::subtle);
+    if (!f->net->corners.empty() && !rips) panelText("Click a corner (orange line) to rip it open.", col::subtle);
+}
+
 void App::startFlange(int hem) {
     int sheetId = currentSheet();
     std::vector<EdgeRef> given;  // edges that were picked first
@@ -198,6 +373,11 @@ bool App::sheetPickOk(int sketchId, int shapeId) {
         if (!sk || !regionFor(*sk, shapeId, outer, holes)) { message("Click inside a closed shape (a plate) or on an open line (a bent profile)"); return false; }
         return true;
     }
+    if (m_newFeatureType == FeatureType::Flange) {
+        if (!sh || shapeClosed(*sh) || sh->type != ShapeType::Polyline || sh->pts.size() < 2) { message("Click an open line: the shape of the flange, seen from its end"); return false; }
+        if (std::any_of(sh->bulges.begin(), sh->bulges.end(), [](float b) { return std::fabs(b) > 1e-5f; })) { message("The line must have straight sides only: its corners become the bends"); return false; }
+        return true;
+    }
     if (m_newFeatureType == FeatureType::Bend) {
         if (!sh || shapeClosed(*sh) || sh->type != ShapeType::Polyline || sh->pts.size() < 2) { message("Click a straight line across the plate"); return false; }
         return true;
@@ -229,6 +409,16 @@ void App::setupSheetFeature(Feature& f) {
                 if (sh.id == f.shapeId && !shapeClosed(sh)) { f.contour = true; f.distance = 40; }
         return;
     }
+    if (f.type == FeatureType::Flange) {  // (one that follows a line)
+        f.sourceId = currentSheet();
+        if (const Feature* s = m_doc.find(f.sourceId)) f.body = s->body;
+        for (int n = 1;; n++)
+            if (f.name = "ContourFlange" + std::to_string(n); std::none_of(m_doc.features.begin(), m_doc.features.end(), [&](const Feature& o) { return o.name == f.name; })) break;
+        f.angle = 90;
+        f.edgeSeg = -1;
+        edgeAtLine(f);
+        return;
+    }
     if (f.type == FeatureType::Bend) {
         f.sourceId = currentSheet();
         if (const Feature* s = m_doc.find(f.sourceId)) f.body = s->body;
@@ -239,13 +429,15 @@ void App::setupSheetFeature(Feature& f) {
 
 void App::focusSheetField(const Feature& f) {
     if (f.type == FeatureType::Unfold || f.type == FeatureType::Refold) return;
+    if (f.type == FeatureType::Flange && f.sketchId >= 0) { m_focusField = -1; return; }
     if (f.type == FeatureType::Flange && f.hem > 2) return;  // (its length follows from the shape)
     const bool width = f.type == FeatureType::SheetMetal && f.contour;
     float v = width ? f.distance : f.type == FeatureType::SheetMetal ? f.sheetThickness : f.type == FeatureType::Flange ? f.distance : f.angle;
     const char* key = width ? "distance" : f.type == FeatureType::SheetMetal ? "sheetThickness" : f.type == FeatureType::Flange ? "distance" : "angle";
     char buf[32];
     std::snprintf(buf, sizeof buf, "%g", v);
-    m_focusField = width ? 9500 : 990;
+    if (f.convert) { v = f.bendRadius; key = "bendRadius"; std::snprintf(buf, sizeof buf, "%g", v); }
+    m_focusField = width ? 9500 : f.convert ? 991 : 990;
     m_fieldBuf = buf;
     if (auto it = f.exprs.find(key); it != f.exprs.end()) m_fieldBuf = it->second;
     m_fieldFresh = true;
@@ -255,6 +447,8 @@ void App::focusSheetField(const Feature& f) {
 static const char* const kHems[] = {"", "Closed", "Open", "Teardrop", "Rolled"};
 
 std::string App::sheetSummary(const Feature& f) const {
+    if (f.type == FeatureType::SheetMetal && f.convert)
+        return m_doc.bodyName(std::max(1, f.body)) + " as sheet metal, " + num(f.sheetThickness) + " mm, bend radius " + num(f.bendRadius) + " mm, K " + num(f.kFactor) + (f.edges.size() > 1 ? ", " + std::to_string(f.edges.size() - 1) + " ripped" : std::string()) + (f.flatView ? ", shown flat" : "");
     if (f.type == FeatureType::SheetMetal)
         return std::string(f.contour ? "Bent profile " + num(std::fabs(f.distance)) + " mm wide, sheet " : "Sheet ") + num(f.sheetThickness) + " mm, bend radius " + num(f.bendRadius) + " mm, K " + num(f.kFactor) + (f.sheetFlat || f.flatView ? ", shown flat" : "");
     const Feature* s = m_doc.find(f.sourceId);
@@ -264,6 +458,7 @@ std::string App::sheetSummary(const Feature& f) const {
     if (f.type == FeatureType::Flange) {
         const size_t n = f.moreEdges.size() + (f.edgeSeg >= 0);
         const std::string where = " on " + on + (n > 1 ? ", " + std::to_string(n) + " edges" : std::string());
+        if (f.sketchId >= 0) { const Feature* sk = m_doc.find(f.sketchId); return "Flange" + where + ", shaped like the line in " + (sk ? sk->name : std::string("?")); }
         if (f.hem) return std::string(kHems[f.hem]) + " hem" + where + (f.hem < 3 ? ", " + num(f.distance) + " mm" : std::string());
         return "Flange" + where + ", " + num(f.distance) + " mm, " + num(f.angle) + "\xC2\xB0 " + (f.holeFlip ? "down" : "up");
     }
@@ -341,17 +536,13 @@ void App::sheetHover() {
 
 // Puts an edge in the flange, or takes it out
 void App::toggleSheetEdge(Feature& f, const SheetPickEdge& e) {
-    std::vector<Feature::SheetEdge> all;
-    if (f.edgeSeg >= 0) all.push_back({f.edgeOwner, f.edgeSeg, f.edgeKey});
-    all.insert(all.end(), f.moreEdges.begin(), f.moreEdges.end());
+    std::vector<Feature::SheetEdge> all = sheet::sheetEdges(f);
     int key = 0;
     for (const Feature::SheetEdge& o : all) key = std::max(key, o.key + 1);
     auto at = std::find_if(all.begin(), all.end(), [&](const Feature::SheetEdge& o) { return o.owner == e.owner && o.seg == e.seg; });
     if (at != all.end()) all.erase(at);
     else all.push_back({e.owner, e.seg, key});
-    if (all.empty()) { f.edgeOwner = 0; f.edgeSeg = -1; f.edgeKey = 0; }
-    else { f.edgeOwner = all[0].owner; f.edgeSeg = all[0].seg; f.edgeKey = all[0].key; }
-    f.moreEdges.assign(all.begin() + (all.empty() ? 0 : 1), all.end());
+    sheet::setSheetEdges(f, all);
 }
 
 bool App::inFlange(const Feature& f, const SheetPickEdge& e) const {
@@ -370,7 +561,7 @@ void App::sheetClick() {
 
 // The arrow that sets a flange's length: at the tip, the way it goes
 bool App::flangeArrow(const Feature& f, Vector3& tip, Vector3& out) const {
-    if (f.edgeSeg < 0 || f.hem > 2 || m_sheetNowId != f.sourceId || m_sheetNowBuild != m_buildCount || !m_sheetNowError.empty()) return false;
+    if (f.edgeSeg < 0 || f.hem > 2 || f.sketchId >= 0 || m_sheetNowId != f.sourceId || m_sheetNowBuild != m_buildCount || !m_sheetNowError.empty()) return false;
     for (const sheet::Edge& e : m_sheetNow.edges) {
         if (e.owner != f.id || e.seg != f.edgeKey * 10) continue;
         Vector3 a, b;
@@ -402,8 +593,12 @@ void App::drawSheetEdges3D() {
 
 void App::drawSheetPickPanel(float x) {
     bool bend = m_newFeatureType == FeatureType::Bend;
-    beginPanel(x, kToolbarH, kPanelW, bend ? "Bend" : "Sheet");
-    if (bend) {
+    const bool profile = m_newFeatureType == FeatureType::Flange;
+    beginPanel(x, kToolbarH, kPanelW, bend ? "Bend" : profile ? "Contour flange" : "Sheet");
+    if (profile) {
+        panelText("Click an open line with straight sides: the shape of the flange, seen from its end. It gets a bend at every corner.", col::text);
+        panelText("Tip: sketch on a plane square to the edge, and start the line at the edge.", col::subtle);
+    } else if (bend) {
         panelText("Click a straight sketch line across a flat face of the sheet. The sheet folds along it.", col::text);
         panelText("Tip: sketch on the plate's sketch (or its top face) and draw one line right across.", col::subtle);
     } else {
@@ -437,17 +632,18 @@ void App::drawSheetRules(Feature* f) {
         m_dirty = true;
         rebuild();
     }
-    // the sizes that go with the thickness follow it
-    text("Thickness (mm)", m_panelX, m_panelY + 5, 13, col::subtle);
-    const Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
-    m_panelY += kRowH;
-    numberAt(990, r, f->sheetThickness, "", [&](float was) {
-        f->sheetThickness = std::max(0.05f, f->sheetThickness);
-        auto follow = [&](const char* key, float& v) { if (!f->exprs.count(key) && was > 0) v *= f->sheetThickness / was; };
-        if (ruleOf(*f, was) < 4) follow("bendRadius", f->bendRadius);
-        if (std::fabs(f->reliefWidth - was) < 1e-3f) follow("reliefWidth", f->reliefWidth);
-        if (std::fabs(f->reliefDepth - was) < 1e-3f) follow("reliefDepth", f->reliefDepth);
-    });
+    if (!f->convert) {  // the sizes that go with the thickness follow it
+        text("Thickness (mm)", m_panelX, m_panelY + 5, 13, col::subtle);
+        const Rectangle r = {m_panelX + m_panelW - kFieldW, m_panelY, kFieldW, 24};
+        m_panelY += kRowH;
+        numberAt(990, r, f->sheetThickness, "", [&](float was) {
+            f->sheetThickness = std::max(0.05f, f->sheetThickness);
+            auto follow = [&](const char* key, float& v) { if (!f->exprs.count(key) && was > 0) v *= f->sheetThickness / was; };
+            if (ruleOf(*f, was) < 4) follow("bendRadius", f->bendRadius);
+            if (std::fabs(f->reliefWidth - was) < 1e-3f) follow("reliefWidth", f->reliefWidth);
+            if (std::fabs(f->reliefDepth - was) < 1e-3f) follow("reliefDepth", f->reliefDepth);
+        });
+    }
     if (panelNumber(991, "Bend radius (mm)", f->bendRadius) && f->bendRadius < 0) f->bendRadius = 0;
     if (panelNumber(992, "K factor", f->kFactor)) f->kFactor = std::clamp(f->kFactor, 0.0f, 1.0f);
 }
@@ -456,12 +652,23 @@ void App::drawFlangeDialog(Feature* f) {
     const size_t n = f->moreEdges.size() + (f->edgeSeg >= 0);
     const std::string shown = std::to_string(n) + " selected";
     if (panelPick("Edges", n > 0, true, false, shown.c_str()) == 2) {
-        f->edgeSeg = -1;
-        f->moreEdges.clear();
+        sheet::setSheetEdges(*f, {});
         m_dirty = true;
         rebuild();
     }
     if (!n) panelText("Click the edges of the sheet (orange lines).", col::text);
+    if (f->sketchId >= 0) {
+        const Feature* sk = m_doc.find(f->sketchId);
+        panelText(("Shaped like the line in " + (sk ? sk->name : std::string("?")) + ". Change the line and the flange follows.").c_str(), col::subtle);
+        int width = f->widthKind;
+        if (panelChoice("Width", {"Whole edge", "Centred", "Two offsets"}, width)) { f->widthKind = width; m_dirty = true; rebuild(); }
+        if (f->widthKind == 1 && panelNumber(9502, "Width (mm)", f->sheetWidth) && f->sheetWidth < 0.1f) f->sheetWidth = 0.1f;
+        if (f->widthKind == 2) {
+            if (panelNumber(9503, "First offset", f->widthOff1) && f->widthOff1 < 0) f->widthOff1 = 0;
+            if (panelNumber(9504, "Second offset", f->widthOff2) && f->widthOff2 < 0) f->widthOff2 = 0;
+        }
+        return;
+    }
     if (f->hem) {
         int kind = f->hem - 1;
         if (panelChoice("Type", {kHems[1], kHems[2], kHems[3], kHems[4]}, kind)) { f->hem = kind + 1; m_dirty = true; rebuild(); focusMainField(*f); }
@@ -499,6 +706,7 @@ bool App::drawSheetDialog(Feature* f) {
     int idx = m_doc.indexOf(f->id);
     const Feature* s = m_doc.find(f->type == FeatureType::SheetMetal ? f->id : f->sourceId);
     if (f->type == FeatureType::SheetMetal) {
+        if (f->convert) drawConvertDialog(f);
         if (f->contour) {
             if (panelNumber(9500, "Width (mm)", f->distance) && std::fabs(f->distance) < 0.1f) f->distance = 0.1f;
             int way = f->symmetric ? 2 : f->distance < 0 ? 1 : 0;
@@ -512,7 +720,7 @@ bool App::drawSheetDialog(Feature* f) {
         }
         drawSheetRules(f);
         int side = f->holeFlip ? 1 : 0;
-        if (panelToggle(f->contour ? "Side of the line" : "Plate side", f->contour ? "Left" : "Above", f->contour ? "Right" : "Below", side)) { f->holeFlip = side == 1; m_dirty = true; rebuild(); }
+        if (!f->convert && panelToggle(f->contour ? "Side of the line" : "Plate side", f->contour ? "Left" : "Above", f->contour ? "Right" : "Below", side)) { f->holeFlip = side == 1; m_dirty = true; rebuild(); }
         if (panelMore(*f, "More (corners and slots)")) {
             bool fit = f->cornerGap >= 0;
             if (panelCheck("Fit flanges to each other", fit)) { f->cornerGap = fit ? 0.5f : -1; f->exprs.erase("cornerGap"); m_dirty = true; rebuild(); }
@@ -527,7 +735,7 @@ bool App::drawSheetDialog(Feature* f) {
                 if (f->cornerKind && panelNumber(9508, "Hole size", f->cornerSize) && f->cornerSize < 0.1f) f->cornerSize = 0.1f;
             }
         }
-        if (maxBody(f->id) > 1) panelBody(*f, "Body", f->body, false, true);
+        if (maxBody(f->id) > 1 && !f->convert) panelBody(*f, "Body", f->body, false, true);
     } else if (f->type == FeatureType::Unfold || f->type == FeatureType::Refold) {
         panelText(sheetSummary(*f).c_str(), col::text);
         if (f->type == FeatureType::Unfold) panelText("The plate stays where it is. Cuts made before Refold go across the bends.", col::subtle);
@@ -547,7 +755,7 @@ bool App::drawSheetDialog(Feature* f) {
             if (f->ownRadius >= 0 && panelNumber(9509, "Radius (mm)", f->ownRadius) && f->ownRadius < 0) f->ownRadius = 0;
         }
     }
-    const bool wrong = idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !(f->type == FeatureType::Flange && f->edgeSeg < 0);
+    const bool wrong = idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !(f->type == FeatureType::Flange && f->edgeSeg < 0) && !(f->convert && f->edges.empty());
     if (wrong) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     else if (const sheet::Layout* L = s ? sheetNow(s->id) : nullptr)
         panelText(("Flat pattern " + num(L->flatW) + " x " + num(L->flatH) + " mm, " + std::to_string(L->bendLines.size()) + (L->bendLines.size() == 1 ? " bend" : " bends")).c_str(), col::subtle);

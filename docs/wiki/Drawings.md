@@ -40,7 +40,7 @@ Move sideways between the clicks to make the view shorter, up or down to make it
 | --- | --- | --- | --- |
 | <img src="icons/Dimension.png" width="32" alt=""> | Dimension | `D` | Finds out what you mean: two corners give a length, a circle its diameter, a round corner its radius, two edges their angle. |
 | <img src="icons/DimOrdinate.png" width="32" alt=""> | Ordinate | `O` | Click a zero point, then the points to measure from it. The numbers line up. |
-| <img src="icons/HoleNote.png" width="32" alt=""> | Hole note | `N` | Click a hole seen from above, then where the note goes. It says everything about the hole. |
+| <img src="icons/HoleNote.png" width="32" alt=""> | Hole note | `N` | Click a hole, or its middle line when you see it from the side, then where the note goes. It says everything about the hole. |
 | <img src="icons/DimLinear.png" width="32" alt=""> | Linear | list | Always straight across or straight up |
 | <img src="icons/DimAligned.png" width="32" alt=""> | Aligned | list | Along the slope between two points |
 | <img src="icons/DimAngle.png" width="32" alt=""> | Angular | list | Click two edges. The mouse decides which corner. |
@@ -54,6 +54,12 @@ Move sideways between the clicks to make the view shorter, up or down to make it
 
 Dimensions, signs and balloons hold on to the part. Make the plate wider and the number follows. When what a dimension measured is gone, it turns **red** on the screen: drag or delete it.
 
+Adding or removing a hole is fine too: what kept its place, or its distance to a side, is found again.
+
+### Turned parts
+
+A shaft, a bushing or a flange gets its sizes by itself on the view from the side: every diameter once, a thread by its name, and a chain of lengths with the overall length under it. The length in brackets follows from the others, so nobody has to add them up. Switch it off with *Sizes of turned parts* in the sheet settings.
+
 ### Holes and threads
 
 ![Notes on every hole](images/drawing-holes.png)
@@ -66,7 +72,7 @@ A thread is drawn with a thin line, and round things seen from the side have a m
 
 Click a dimension, also an automatic one, and choose ±, upper and lower, limits, or a fit. **Fit** takes a class such as *H7* for a hole, *g6* for a shaft, or *H7/g6* for the two together, and the card says what that is in millimetres. *Common ones* is a short list with what they are for. A thread has classes of its own, such as 6H.
 
- *ISO 2768* in the sheet settings puts a general tolerance in the title block (f fine, m medium, c coarse, v very coarse) that counts for every size without one of its own.
+ *General tolerance* under *Title block* in the sheet settings (ISO 2768) puts a general tolerance in the title block (f fine, m medium, c coarse, v very coarse) that counts for every size without one of its own.
 
 ## Centre lines, text and signs
 
@@ -81,7 +87,7 @@ Click a dimension, also an automatic one, and choose ±, upper and lower, limits
 | <img src="icons/SurfaceTexture.png" width="32" alt=""> | Surface texture | ribbon | How smooth a face must be, such as Ra 3.2 |
 | <img src="icons/FeatureFrame.png" width="32" alt=""> | Feature control frame | ribbon | Geometric tolerances: 14 kinds, with zone, condition and datums, and a second line if you need it |
 | <img src="icons/DatumSign.png" width="32" alt=""> | Datum | ribbon | The letter the frames refer to |
-| <img src="icons/Weld.png" width="32" alt=""> | Weld | list | Click the joint, then where the sign goes. The card has the kind, the size, the side, and whether it goes all round. |
+| <img src="icons/Weld.png" width="32" alt=""> | Weld | list | Click the joint, then where the sign goes. The card has the kind, the size, the length, the side, and whether it goes all round. A length of `3×50 (100)` is three pieces of 50 mm with 100 mm between them. |
 
 The card of a text has *Ready-made* notes, such as *Break sharp edges*.
 
@@ -104,7 +110,8 @@ The card sets the kind of line: thick, thin, dashed or centre line. Drag the sha
 |  | Tool | Key | What it does |
 | --- | --- | --- | --- |
 | <img src="icons/PartsList.png" width="32" alt=""> | Parts list | `P` | The bodies, with a numbered balloon on each |
-| <img src="icons/HoleTable.png" width="32" alt=""> | Hole table | `H` | Every hole in the picked view gets a name, a place and what it is. Measured from the lower left corner of the view. The card can turn it into one line for each kind. |
+| <img src="icons/HoleTable.png" width="32" alt=""> | Hole table | `H` | Every hole in the picked view gets a name, a place and what it is. Measured from the lower left corner of the view. The card can turn it into one line for each kind. A long table goes on beside itself. |
+| <img src="icons/BendTable.png" width="32" alt=""> | Bend table | list | The bends of a flat pattern, numbered: which way, how far and how round. It is there when the part is made of sheet metal. |
 | <img src="icons/Revisions.png" width="32" alt=""> | Revision history | list | What changed, when and by whom |
 | <img src="icons/Balloon.png" width="32" alt=""> | Balloon | `B` | Puts a number where you want it |
 | <img src="icons/AutoBalloons.png" width="32" alt=""> | Balloons on every part | list | On or off |
@@ -128,8 +135,10 @@ The sheets are along the bottom. **+** makes a new, blank one: press `V` to put 
 | Units | mm, inches, or both: `25 [.984]`. Only what is written changes. The part and the paper stay the same. |
 | Decimals | How many the dimensions get. Automatic writes mm as they are, and inches with three. |
 | Hidden lines | Dashed, for edges behind the part |
-| All about the holes | The automatic notes say depth, thread and counterbore, not only the diameter |
-| Middle lines | Through holes and round parts seen from the side |
+| Sizes of turned parts | The diameters and lengths of shafts and flanges come by themselves |
+| Views fill the sheet | The views are as big as the paper allows, round the title block and the tables |
+| Full hole notes | The automatic notes say depth, thread and counterbore, not only the diameter |
+| Centre lines | Through holes and round parts seen from the side |
 | Threads | Thin lines, or every turn |
 | Zones on the edge | The numbers and letters round the frame |
 

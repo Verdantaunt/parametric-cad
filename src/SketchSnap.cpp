@@ -492,14 +492,14 @@ void carryRules(const Feature& before, Feature& sk, int id, const std::vector<in
     std::vector<SketchRule> kept;
     for (SketchRule r : before.rules) {
         bool ok = true, mine = false;
-        bool whole = r.type == RuleType::Midpoint || r.type == RuleType::Equal || (r.refs.size() == 1 && r.type != RuleType::Horizontal && r.type != RuleType::Vertical);
-        bool anyWay = r.type != RuleType::Angle && r.type != RuleType::Tangent && !(ruleHasValue(r.type) && r.refs.size() > 1);
+        bool whole = r.type == RuleType::Offset || r.type == RuleType::Midpoint || r.type == RuleType::Equal || (r.refs.size() == 1 && r.type != RuleType::Horizontal && r.type != RuleType::Vertical);
+        bool anyWay = r.type != RuleType::Angle && r.type != RuleType::Tangent && r.type != RuleType::Offset && !(ruleHasValue(r.type) && r.refs.size() > 1);
         for (SketchRef& f : r.refs) {
             if (f.kind != RefKind::Point && f.kind != RefKind::Line && f.kind != RefKind::Circle) continue;
             if (f.shape != id) continue;
             mine = true;
             SketchRef to;
-            ok = ok && find(f, whole, anyWay, to);
+            ok = ok && !(r.type == RuleType::Offset && &f == &r.refs[0]) && find(f, whole, anyWay, to);  // (an offset that was cut is on its own)
             if (ok) f = to;
         }
         if (ok && mine && !ruleAccepts(r.type, r.refs)) ok = false;
@@ -537,9 +537,28 @@ namespace {
 
 bool isLine(const SketchRef& r) { return r.kind == RefKind::Line || r.kind == RefKind::AxisX || r.kind == RefKind::AxisY; }
 
-// The two ends of what a distance measures.
-bool measured(const Feature& sk, const SketchRule& r, Vector2& a, Vector2& b) {
+// The two ends of what a distance measures, with circles counted from their middles.
+bool middles(const Feature& sk, const SketchRule& r, Vector2& a, Vector2& b) {
     Vector2 p, q;
+    if (r.type == RuleType::Offset) {  // from the middle of the first line straight across, or out from the arc
+        float rad, was;
+        if (r.refs.size() < 2) return false;
+        if (refLine(sk, r.refs[1], p, q) && refLine(sk, r.refs[0], a, b)) {
+            const Vector2 d = Vector2Normalize(sub(q, p)), m = mul(add(a, b), 0.5f);
+            b = m;
+            a = add(p, mul(d, dot(sub(m, p), d)));
+            return true;
+        }
+        if (!refCircle(sk, r.refs[1], p, was) || !refCircle(sk, r.refs[0], q, rad)) return false;
+        Vector2 way{0.7071f, 0.7071f};
+        const Shape* s = shapeOf(sk, r.refs[0].shape);
+        if (s && s->type == ShapeType::Polyline && r.refs[0].index < (int)s->bulges.size())
+            if (const Polygon2 arc = arcPoints(s->pts[r.refs[0].index], s->pts[(r.refs[0].index + 1) % s->pts.size()], s->bulges[r.refs[0].index]); !arc.empty()) way = Vector2Normalize(sub(arc[(arc.size() - 1) / 2], q));
+        if (s && s->type == ShapeType::Slot) way = Vector2Normalize(sub(s->pos, s->pos2));
+        a = add(p, mul(way, was));
+        b = add(q, mul(way, rad));
+        return true;
+    }
     if (r.refs.size() == 1) return refLine(sk, r.refs[0], a, b);
     if (r.refs.size() != 2) return false;
     if (!isLine(r.refs[0]) && !isLine(r.refs[1])) return refPoint(sk, r.refs[0], a) && refPoint(sk, r.refs[1], b);
@@ -554,6 +573,19 @@ bool measured(const Feature& sk, const SketchRule& r, Vector2& a, Vector2& b) {
     if (!refPoint(sk, r.refs[0], a) || !refLine(sk, r.refs[1], p, q)) return false;
     Vector2 d = Vector2Normalize(sub(q, p));
     b = add(p, mul(d, dot(sub(a, p), d)));
+    return true;
+}
+
+// The two ends of what a distance measures.
+bool measured(const Feature& sk, const SketchRule& r, Vector2& a, Vector2& b) {
+    if (!middles(sk, r, a, b)) return false;
+    if (r.across) b = add(a, mul(sub(b, a), 2));  // to the other side of the line
+    if (!r.rim[0] && !r.rim[1]) return true;
+    Vector2 d = r.type == RuleType::HDistance ? Vector2{b.x < a.x ? -1.0f : 1.0f, 0} : r.type == RuleType::VDistance ? Vector2{0, b.y < a.y ? -1.0f : 1.0f} : Vector2Normalize(sub(b, a));
+    Vector2 c;
+    float rad;
+    if (r.rim[0] && refCircle(sk, r.refs[0], c, rad)) a = add(a, mul(d, -r.rim[0] * rad));
+    if (r.rim[1] && r.refs.size() > 1 && refCircle(sk, r.refs[1], c, rad)) b = add(b, mul(d, r.rim[1] * rad));
     return true;
 }
 
@@ -572,6 +604,12 @@ void placeDimension(const Feature& sk, SketchRule& r, Vector2 mouse) {
     r.labelOffset = {0, 0};
     Vector2 a, b;
     if (r.type == RuleType::Distance || r.type == RuleType::HDistance || r.type == RuleType::VDistance) {
+        r.across = false;
+        auto centreLine = [&](const SketchRef& f) {
+            const Shape* s = shapeOf(sk, f.shape);
+            return f.kind == RefKind::AxisX || f.kind == RefKind::AxisY || (f.kind == RefKind::Line && s && s->construction);
+        };
+        if (r.refs.size() == 2 && isLine(r.refs[1]) && centreLine(r.refs[0]) && !centreLine(r.refs[1])) std::swap(r.refs[0], r.refs[1]);
         if (!measured(sk, r, a, b)) return;
         bool lines = false;
         for (const SketchRef& f : r.refs) lines = lines || (r.refs.size() == 2 && isLine(f));
@@ -583,9 +621,14 @@ void placeDimension(const Feature& sk, SketchRule& r, Vector2 mouse) {
             bool inX = mouse.x > x0 && mouse.x < x1, inY = mouse.y > y0 && mouse.y < y1;
             if (inX && !inY) r.type = RuleType::HDistance;
             if (inY && !inX) r.type = RuleType::VDistance;
-        } else if (!lines && r.refs.size() == 2 && std::min(x1 - x0, y1 - y0) > 1e-3f) {
-            // Almost on a line across or up: they are meant to be. Straight across, a new number would swing one round the other.
+        } else if (!lines && r.refs.size() == 2) {
+            // On a line across or up, or almost: they are meant to be. Straight across, a new number would swing one round the other.
             r.type = x1 - x0 > y1 - y0 ? RuleType::HDistance : RuleType::VDistance;
+        }
+        // The number on the other side of an axis or a helper line: what is meant is the diameter round it
+        if (r.refs.size() == 2 && centreLine(r.refs[1]) && !centreLine(r.refs[0]) && !r.rim[0] && dist(a, b) > 1e-4f) {
+            r.across = dot(sub(mouse, b), sub(b, a)) > 0;
+            if (r.across) measured(sk, r, a, b);
         }
         r.labelOffset = sub(mouse, mul(add(a, b), 0.5f));
     } else if (r.type == RuleType::Angle) {
@@ -607,7 +650,7 @@ DimensionPicture pictureOf(const Feature& sk, const SketchRule& r, float away) {
     DimensionPicture out;
     bool own = r.labelOffset.x != 0 || r.labelOffset.y != 0;
     Vector2 a, b;
-    if (r.type == RuleType::Distance || r.type == RuleType::HDistance || r.type == RuleType::VDistance) {
+    if (r.type == RuleType::Distance || r.type == RuleType::HDistance || r.type == RuleType::VDistance || r.type == RuleType::Offset) {
         if (!measured(sk, r, a, b)) return out;
         Vector2 d = r.type == RuleType::HDistance ? Vector2{1, 0} : r.type == RuleType::VDistance ? Vector2{0, 1} : Vector2Normalize(sub(b, a));
         if (Vector2Length(d) < 0.5f) return out;
@@ -616,7 +659,7 @@ DimensionPicture pictureOf(const Feature& sk, const SketchRule& r, float away) {
         if (own) {
             out.label = add(out.anchor, r.labelOffset);
         } else {
-            bool between = r.refs.size() == 2 && (isLine(r.refs[0]) || isLine(r.refs[1]));
+            bool between = r.type == RuleType::Offset || (r.refs.size() == 2 && (isLine(r.refs[0]) || isLine(r.refs[1])));
             // outside the shape it belongs to; the distance to a line sits right on the way across
             Vector2 mid{};
             const Shape* s = shapeOf(sk, r.refs[0].shape);

@@ -3645,14 +3645,28 @@ int runCheck(int argc, char** argv) {
     attachParentConsole();
     for (int i = 1; i + 2 < argc; i++)
         if (!std::strcmp(argv[i], "--fuzz")) return checkDamagedFiles((unsigned)std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), true);
-    if ((only == "edits" || only == "time") && !files.empty()) {  // every change there is to these designs (demo12 = a built-in one)
+    if ((only == "edits" || only == "time" || only == "size") && !files.empty()) {  // every change there is to these designs (demo12 = a built-in one)
         int failed = 0;
         for (const std::string& f : files) {
             std::string text, err;
             Document d;
             if (f.rfind("demo", 0) == 0) d = makeDemo(std::atoi(f.c_str() + 4));
+            else if (f.rfind("steps", 0) == 0) d = longTimeline(std::atoi(f.c_str() + 5));  // a made-up one with that many
             else if (!readFile(f, text) || !loadDocument(text, d, err)) { std::printf("could not open %s: %s\n", f.c_str(), err.c_str()); failed++; continue; }
-            failed += (only == "time" ? timeEdits : checkEditsOf)(f.substr(f.find_last_of("/\\") + 1), d);
+            failed += (only == "time" ? timeEdits : only == "size" ? sizeOf : checkEditsOf)(f.substr(f.find_last_of("/\\") + 1), d);
+        }
+        return failed ? 1 : 0;
+    }
+    if (only == "sweep") {  // pull, push, delete or round everything on these designs, one at a time
+        std::string what;
+        int failed = 0;
+        for (const std::string& f : files) {
+            if (f == "pull" || f == "push" || f == "delete" || f == "round" || f.rfind("near:", 0) == 0) { what += f + " "; continue; }
+            std::string text, err;
+            Document d;
+            if (f.rfind("demo", 0) == 0) d = makeDemo(std::atoi(f.c_str() + 4));
+            else if (!readFile(f, text) || !loadDocument(text, d, err)) { std::printf("could not open %s: %s\n", f.c_str(), err.c_str()); failed++; continue; }
+            failed += sweepPart(f.substr(f.find_last_of("/\\") + 1), d, what);
         }
         return failed ? 1 : 0;
     }
@@ -3663,10 +3677,10 @@ int runCheck(int argc, char** argv) {
     }
     if (!only.empty()) {  // one group of checks, while working on what it is about
         const std::map<std::string, int (*)()> groups = {{"refs", checkFaceRefs}, {"edits", checkEdits}, {"faces", checkFaces}, {"mend", checkMend}, {"together", checkTogether}, {"solids", checkSolids}, {"construct", checkConstruct}, {"tools", checkTools}, {"print", checkPrint},
-                                                         {"assembly", checkAssembly}, {"joints", checkJoints}, {"studies", checkStudies}, {"parts", checkParts}, {"loads", checkLoads}, {"render", checkRenderScene}, {"speed", checkSpeed},
-                                                         {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines(); }}, {"drawing", checkWorkshop}, {"sheet", checkSheet}, {"params", checkParams}, {"import", checkImport}, {"skin", checkSkin}, {"damaged", [] { return checkDamagedFiles(); }}};
+                                                         {"assembly", checkAssembly}, {"joints", checkJoints}, {"mechanisms", checkMechanisms}, {"studies", checkStudies}, {"parts", checkParts}, {"loads", checkLoads}, {"render", checkRenderScene}, {"speed", checkSpeed},
+                                                         {"sketch", [] { return checkSketchSolver() + checkSketchAids() + checkSketchLines() + checkSketchAuto(); }}, {"drawing", [] { return checkWorkshop() + checkDrawn(); }}, {"sheet", checkSheet}, {"params", checkParams}, {"import", checkImport}, {"skin", checkSkin}, {"damaged", [] { return checkDamagedFiles(); }}};
         auto it = groups.find(only);
-        if (it == groups.end()) { std::printf("--only: refs, edits, faces, mend, together, solids, construct, tools, print, assembly, joints, studies, parts, loads, render, speed, sketch, drawing, sheet, params, import, skin or damaged\n"); return 1; }
+        if (it == groups.end()) { std::printf("--only: refs, edits, faces, mend, together, solids, construct, tools, print, assembly, joints, mechanisms, studies, parts, loads, render, speed, sketch, drawing, sheet, params, import, skin or damaged\n"); return 1; }
         const int failed = it->second();
         std::printf("%d failed\n", failed);
         return failed ? 1 : 0;
@@ -3755,6 +3769,7 @@ int runCheck(int argc, char** argv) {
     failures += checkMend();
     failures += checkTogether();
     failures += checkWorkshop();
+    failures += checkDrawn();
     failures += checkStress();
     failures += checkSketchFollows();
     failures += checkJointMotion();
@@ -3798,6 +3813,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSketchSolver();
     failures += checkSketchAids();
     failures += checkSketchLines();
+    failures += checkSketchAuto();
     failures += checkComponents();
     failures += checkVariants();
     failures += checkEndScale();
@@ -3838,6 +3854,7 @@ int runCheck(int argc, char** argv) {
     failures += checkSpeed();
     failures += checkAssembly();
     failures += checkJoints();
+    failures += checkMechanisms();
     failures += checkConstruct();
     failures += checkTools();
     failures += checkSheet();

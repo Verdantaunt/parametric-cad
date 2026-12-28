@@ -25,7 +25,7 @@ bool endlessWay(const Feature& j, int way) { float lo, hi; dofLimits(j, way, lo,
 }  // namespace
 
 const char* jointKind(int motion) {
-    static const char* names[kJointKinds] = {"rigid", "turn", "slider", "hinge", "cylinder", "pin in slot", "planar", "ball"};
+    static const char* names[kJointKinds] = {"fixed", "turn", "slider", "hinge", "cylinder", "pin in slot", "planar", "ball"};
     return names[std::clamp(motion, 0, kJointKinds - 1)];
 }
 
@@ -53,7 +53,8 @@ void App::ensureMotionLimits() {
             const int key = dofKey(j->id, way);
             if (dofFollows(m_doc, *j, way) || loops().follows(key)) continue;
             float lo, hi;
-            if (freeRange(m_doc, m_build, *j, lo, hi, 48, way)) m_studyLimits[key] = {lo, hi};
+            freeRange(m_doc, m_build, *j, lo, hi, 48, way);
+            m_studyLimits[key] = {lo, hi};
         }
     m_limitsValid = true;
 }
@@ -223,15 +224,15 @@ void App::drawMotionStudyPanel() {
     if (!m_studyOpen) return;
     const std::vector<const Feature*> joints = movingJoints(m_doc, m_build);
     const float w = 440, rowH = 28;
-    const Rectangle cube = cubeRect();
-    const float x = floatRight() - w, y = cube.y + cube.height + 10;
+    const Vector2 corner = sidePanel(w, true);
+    const float x = corner.x, y = corner.y;
     const Vector2 mp = GetMousePosition();
     struct Row { const Feature* joint; int way, key; bool linked, follows; };
     std::vector<Row> rows;
     for (const Feature* j : joints)
         for (int way = 0; way < dofCount(*j); way++) rows.push_back({j, way, dofKey(j->id, way), dofFollows(m_doc, *j, way), loops().follows(dofKey(j->id, way))});
     const int room = std::max(2, (int)((ui::screenH() - y - 220) / rowH)), shown = std::min((int)rows.size(), room);
-    const float h = rows.empty() ? 240 : 146 + rowH * shown;
+    const float h = rows.empty() ? 240 : 126 + rowH * shown;
     const Rectangle r = {x, y, w, h};
     DrawRectangleRec(r, col::overlay);
     DrawRectangleLinesEx(r, 1.0f, col::border);
@@ -364,7 +365,7 @@ Vector3 App::explodeOffset(int body) const {
         std::function<Vector3(int, int)> offset = [&](int b, int depth) {
             if (auto it = m_explodeBy.find(b); it != m_explodeBy.end()) return it->second;
             Vector3 out{0, 0, 0};
-            const Feature* j = depth < 24 ? placingJoint(m_doc, m_build, b) : nullptr;
+            const Feature* j = depth < kLongestChain ? placingJoint(m_doc, m_build, b) : nullptr;
             if (j && j->sourceId >= 1 && !m_doc.sameUnit(j->sourceId, b) && m_build.jointFaces.count(j->id)) {
                 Vector3 n = Vector3Normalize(placedJoint(*j, m_build).edges[1].n1);
                 if (auto pose = m_build.bodyPose.find(j->sourceId); pose != m_build.bodyPose.end())
@@ -466,7 +467,7 @@ void App::startJoint(int motion, bool asBuilt) {
         f.name = kinds[motion] + std::to_string(n);
     }
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -519,7 +520,7 @@ void App::insertJoined(int id) {
     j.offX = j.offY = 0;
     for (const char* k : {"offX", "offY"}) j.exprs.erase(k);
     addFeature(j);
-    m_edgeBuild = buildModelBefore(m_doc, j.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, j.id, buildMemory());
     rebuild();
     beginEdit(true);
     m_featureId = m_selectedFeature = j.id;
@@ -533,7 +534,7 @@ bool App::canClose(const Feature& f) const {
     const int end = m_doc.indexOf(f.id);
     auto down = [&](int body) {
         std::vector<const Feature*> path;
-        for (int depth = 0; depth < 32; depth++) {
+        for (int depth = 0; depth < kLongestChain; depth++) {
             const Feature* j = placingJoint(m_doc, m_edgeBuild, body, end);
             if (!j) break;
             path.push_back(j);
@@ -643,7 +644,7 @@ bool App::drawJointDialog(Feature* f) {
             if (o.type != FeatureType::Joint || !o.motion || o.closes || o.id == f->id) continue;
             bool back = false;  // it hangs on this one already
             const Feature* d = &o;
-            for (int depth = 0; depth < 16 && d && !back; depth++) { back = d->id == f->id; d = d->linkJoint >= 0 ? m_doc.find(d->linkJoint) : nullptr; }
+            for (int depth = 0; depth < kLongestChain && d && !back; depth++) { back = d->id == f->id; d = d->linkJoint >= 0 ? m_doc.find(d->linkJoint) : nullptr; }
             if (!back) others.push_back(&o);
         }
         if (!others.empty() && !f->closes) {

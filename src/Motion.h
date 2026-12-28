@@ -15,6 +15,7 @@ using JointValues = std::map<int, float>;  // joint id (dofKey) -> value; joints
 // Way 0 is what JointValues has under the joint's id; the others are under dofKey(id, way).
 constexpr float kEndless = 1e9f;                       // the limits of a turn that goes round and round
 constexpr int   kJointKinds = 8;
+constexpr int   kLongestChain = 4096;                   // joints on joints, or links on links: more than anyone makes (a damaged file may go round in circles)
 inline int dofKey(int joint, int way) { return joint + way * (1 << 24); }
 inline int dofJoint(int key) { return key & ((1 << 24) - 1); }
 inline int dofWay(int key) { return key >> 24; }
@@ -39,12 +40,13 @@ std::vector<const Feature*> movingJoints(const Document& doc, const BuildResult&
 float jointValue(const Document& doc, const Feature& joint, const JointValues& values, int way = 0);
 // How far to move `body` from where the model puts it, for these values (its joint and the ones under it).
 Matrix bodyMotion(const Document& doc, const BuildResult& r, int body, const JointValues& values);
+std::map<int, Matrix> bodyMotions(const Document& doc, const BuildResult& r, const JointValues& values);  // the same for all bodies: much quicker than one by one
 
 // Loops: a crank, a rod and a piston are held by joints in a ring. One of them closes the ring (Feature::closes), and the
 // values of the others have to be such that its two faces meet.
 struct LoopModel {
     struct Step { const Feature* joint; Feature placed; };       // one joint on the way down to what everything stands on
-    struct Loop { int id; Feature joint; std::vector<Step> a, b; Vector3 at, along, side; Vector3 atA, alongA, sideA; };
+    struct Loop { int id; Feature joint; std::vector<Step> a, b; Vector3 at, along, side; Vector3 atA, alongA, sideA; std::vector<int> keys; };  // keys: the values it depends on
     std::vector<Loop>       loops;
     std::vector<int>        keys;       // every value that can be changed to close them, in the order of the timeline
     std::vector<int>        followers;  // those that are decided by the rest of them when it plays

@@ -242,6 +242,33 @@ int checkBrokenFiles() {
 
 }  // namespace
 
+// A design with a long timeline: plates side by side, each with a rounded post, holes and a row of ribs on it. `count` steps or a few more.
+Document longTimeline(int count) {
+    Document doc;
+    auto sketch = [&](float y, std::vector<Shape> shapes) {
+        Feature sk;
+        sk.id = doc.nextId++; sk.type = FeatureType::Sketch; sk.name = "Sketch" + std::to_string(sk.id); sk.plane = topPlane(); sk.plane.origin.y = sk.planeOffset = y;
+        for (Shape& s : shapes) { s.id = sk.nextShapeId++; sk.shapes.push_back(s); }
+        doc.features.push_back(sk);
+        return sk.id;
+    };
+    auto shape = [](ShapeType type, Vector2 at, float w, float h, float dia) { Shape s; s.type = type; s.pos = at; s.w = w; s.h = h; s.diameter = dia; return s; };
+    auto pull = [&](int from, float by, bool cut, int body) {
+        Feature f;
+        f.id = doc.nextId++; f.type = FeatureType::Extrude; f.name = "Extrude" + std::to_string(f.id); f.sketchId = from; f.shapeId = 1; f.distance = by; f.cut = cut; f.body = body;
+        doc.features.push_back(f);
+    };
+    for (int n = 0; (int)doc.features.size() < count; n++) {
+        const float x = 70.0f * (n % 6), y = 50.0f * (n / 6);
+        const int body = n + 1;
+        pull(sketch(0, {shape(ShapeType::Rect, {x, y}, 60, 40, 0)}), 5, false, body);
+        pull(sketch(5, {shape(ShapeType::Circle, {x + 30, y + 20}, 0, 0, 16)}), 12, false, body);
+        for (int k = 0; k < 4; k++) pull(sketch(5, {shape(ShapeType::Circle, {x + 6 + 48 * (k % 2), y + 6 + 28.0f * (k / 2)}, 0, 0, 4)}), -6, true, body);
+        for (int k = 0; k < 3; k++) pull(sketch(5, {shape(ShapeType::Rect, {x + 12, y + 8 + 11 * k}, 36, 1.5f, 0)}), 6, false, body);
+    }
+    return doc;
+}
+
 // How long one design takes to build, whole and after a change to a step, and how much there was of all parts made: two versions
 // of the program that make the same parts print the same second line. (--check --only time part.pcad)
 int timeEdits(const std::string& name, Document doc) {

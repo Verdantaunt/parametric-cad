@@ -206,7 +206,7 @@ void App::drawParameters() {
     const Vector2 m = GetMousePosition();
     const bool press = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !m_menuClickTaken;
     const float room = ui::screenW() - kPanelLeft - 24, w = std::min(880.0f, room);
-    const float most = ui::screenH() - kToolbarH - kStatusH - 24, h = std::clamp(m_paramsLong + 124, 250.0f, std::min(most, std::max(320.0f, most * 0.72f)));
+    const float most = ui::screenH() - kToolbarH - kStatusH - 24, h = std::clamp(m_paramsLong + 140, 250.0f, std::min(most, std::max(320.0f, most * 0.72f)));
     if (m_paramsAt.x < 0) m_paramsAt = {(float)kPanelLeft + 12, ui::screenH() - kStatusH - h - 12};
     if (m_paramsDrag) {
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) m_paramsAt = {m.x - m_paramsGrab.x, m.y - m_paramsGrab.y};

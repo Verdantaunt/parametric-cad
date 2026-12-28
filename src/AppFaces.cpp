@@ -59,7 +59,7 @@ void App::startFaceTool(FeatureType type, const EdgeRef* face) {
     m_drawHid  = -1;
     addFeature(f);
     if (drawn.sketch >= 0) useDrawing(*m_doc.find(f.id), drawn.sketch, drawn.shapes);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
     m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     beginEdit(true);
     m_featureId       = f.id;
@@ -415,7 +415,7 @@ void App::panelExtent(Feature* f) {
         m_pickOneFace = f->extent == 2;
         if (f->extent == 2) {
             f->symmetric = false;
-            m_edgeBuild  = buildModelBefore(m_doc, f->id, m_buildMemory.get());
+            m_edgeBuild  = buildModelBefore(m_doc, f->id, buildMemory());
             m_pickedOf   = nullptr;
         } else f->edges.clear();
         if (f->extent == 1 && m_autoOp == f->id && !m_build.bodyIds.empty() && m_doc.indexOf(f->id) > 1) {  // through everything: a hole, until something else is picked

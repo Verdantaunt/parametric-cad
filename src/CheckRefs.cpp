@@ -636,7 +636,48 @@ int checkFaceRefs() {
         std::vector<int> kept;
         keepAreas(m["E"], was, m["S"], kept);
         const double split = volume(m.build());
-        report(std::fabs(whole - 600) < 0.01 && std::fabs(split - 600) < 0.01, "keep-split-area", std::to_string(whole) + ", " + std::to_string(split) + " mm3 (want 600 twice)");
+        const Feature halves = m["S"];
+        m["S"].shapes.pop_back();
+        keepAreas(m["E"], halves, m["S"], kept);
+        const double back = volume(m.build());
+        const Feature closed = m["S"];
+        m["S"].shapes.pop_back();  // nothing closed any more: said, not left out quietly
+        const std::vector<int> had{m["E"].shapeId};
+        keepAreas(m["E"], closed, m["S"], kept);
+        const bool said = !problems(m.doc, m.build()).empty() && m["E"].shapeId == had[0];
+        report(std::fabs(whole - 600) < 0.01 && std::fabs(split - 600) < 0.01 && std::fabs(back - 600) < 0.01 && said, "keep-split-area", std::to_string(whole) + ", " + std::to_string(split) + " mm3 (want 600 twice)");
+    }
+    // A bearing block: a boss with a hole, two slanted lines down to the plate. The boss is lowered into the plate and lifted again.
+    {
+        Maker m;
+        auto open = [&](Feature& f, std::vector<Vector2> p) { Shape one = lines(f, std::move(p)); one.closed = false; f.shapes.push_back(one); };
+        int s = m.sketch("S", top, [&](Feature& f) {
+            f.shapes.push_back(rect(f, -55, 0, 110, 14));
+            Shape boss = rect(f, 0, 0, 1, 1);
+            boss.type = ShapeType::Circle; boss.pos = {0, 45}; boss.diameter = 60;
+            f.shapes.push_back(boss);
+            open(f, {{-40, 14}, {-30, 45}});
+            open(f, {{40, 14}, {30, 45}});
+        });
+        const std::vector<SketchRegion> one = sketchRegions(m["S"]);
+        m.extrude("E", s, 1);
+        m["E"].shapeId = m["S"].shapes[1].id;
+        if (one.size() == 1) m["E"].moreShapes = {one[0].shape.id};
+        const double first = volume(m.build());
+        double low = 0, last = 0;
+        std::string wrong;
+        for (float high : {35.0f, 45.0f}) {
+            const Feature was = m["S"];
+            Feature& f = m["S"];
+            f.shapes[1].pos.y = high;
+            f.shapes[2].pts[1].y = f.shapes[3].pts[1].y = high;
+            std::vector<int> kept;
+            keepAreas(m["E"], was, m["S"], kept);
+            const BuildResult r = m.build();
+            wrong += problems(m.doc, r);
+            (high < 40 ? low : last) = volume(r);
+        }
+        report(one.size() == 1 && wrong.empty() && std::fabs(first - last) < 0.01 && low < first && low > 0.7 * first, "keep-area-around-boss", std::to_string(first) + ", " + std::to_string(low) + ", " + std::to_string(last) + " mm3 " + wrong);
     }
     // A rib fills the corner, also when the line runs close to the outside of the part.
     {

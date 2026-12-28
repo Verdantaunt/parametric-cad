@@ -81,7 +81,7 @@ void App::openTool(int id) {
     m_dialogScroll = 0;
     Feature* f = m_doc.find(id);
     if (!f || toolKind(*f) == ToolKind::None) return;
-    m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, id, buildMemory());
     m_conBodies.clear();
     dropBefore();
     m_toolDrag = {};
@@ -1221,7 +1221,7 @@ void App::dragTool() {
         m_toolDrag.deg = deg;
     }
     m_dirty = true;
-    rebuild();
+    rebuildSoon();
 }
 
 // ---------------------------------------------------------------------------

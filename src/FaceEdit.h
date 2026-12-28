@@ -33,13 +33,20 @@ struct Change {
 };
 
 // Move the triangles of these faces out along their normals (distance < 0: in).
-// hair: how far it goes past the faces beside it, so that rounded numbers don't leave a film there.
+// fit.hair: how far it goes past the faces beside it, so that rounded numbers don't leave a film there.
 constexpr double kHair = 2e-4;
-Change offset(const Mesh& m, const std::vector<char>& picked, double distance, double hair, std::string& error);
+// How the layer is fitted to the part. Which way leaves no film differs from part to part, so a step can try one after another.
+struct Fit {
+    double hair = kHair;
+    bool   apart = false;  // when it has to be put together from pieces: one for every triangle, not only for those that turn over
+    bool   sink = false;   // what is added starts a hair below the face instead of exactly on it
+    Fit(double h, bool a = false, bool s = false) : hair(h), apart(a), sink(s) {}
+};
+Change offset(const Mesh& m, const std::vector<char>& picked, double distance, Fit fit, std::string& error);
 // The same for flat faces that run into roundings: those come along, so a rounded box is still a rounded box when its top is
 // pulled up. So do the bevels beside them (`bevel`: the triangles of those). False when there are none beside them, or when
 // it can't be done that way; then `offset` is right.
-bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, double hair, Change& out);
+bool carry(const Mesh& m, const std::vector<char>& picked, const std::vector<char>& bevel, double distance, Fit fit, Change& out);
 // Pushing a flat face in where the part ends at that face: one straight cut across. Exact, and no crumbs at the walls beside it.
 // False when it isn't that simple: `carry` or `offset` then.
 bool slice(const manifold::Manifold& part, const Mesh& m, const std::vector<char>& picked, double distance, Change& out);

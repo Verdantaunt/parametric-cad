@@ -43,9 +43,10 @@ bool App::facesReady() {
 
 // m_edgeBuild: the part with a number for every face. Made again only when the part has changed.
 bool App::makeFaces() {
+    if (m_job) return false;  // the part that is shown is about to be replaced
     if (m_pickBuilt != m_buildCount || m_pickMesh != m_edgeBuild.tris.data()) {
         const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
-        m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, m_buildMemory.get());
+        m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, buildMemory());
         m_conBodies.clear();
         m_pickedOf = m_roundOf = m_chainBuild = nullptr;
         m_pickBuilt = m_buildCount;
@@ -355,15 +356,14 @@ void App::waitForShape(SketchWait what) {
     setSketchTool(SketchTool::Select);
     clearPicked();
     m_sketchWait = what;
-    message(what == SketchWait::Offset ? "Offset: click the line or shape to go around" : what == SketchWait::Mirror ? "Mirror: click the shape to copy, or drag a box over several" : what == SketchWait::Move ? "Move: click the line or shape to move, or drag a box over several" : "Pattern: click the shape to copy, or drag a box over several");
+    message(what == SketchWait::Mirror ? "Mirror: click the shape to copy, or drag a box over several" : what == SketchWait::Move ? "Move: click the line or shape to move, or drag a box over several" : "Pattern: click the shape to copy, or drag a box over several");
 }
 
 // Something was selected while a tool waited for it.
 void App::shapeArrived() {
     if (m_sketchWait == SketchWait::None || pickedShapes().empty()) return;
     const SketchWait what = std::exchange(m_sketchWait, SketchWait::None);
-    if (what == SketchWait::Offset) offsetSelectedShape();
-    else if (what == SketchWait::Mirror) startSketchMirror();
+    if (what == SketchWait::Mirror) startSketchMirror();
     else if (what == SketchWait::Move) startSketchMove();
     else startSketchPattern();
 }

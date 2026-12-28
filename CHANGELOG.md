@@ -4,6 +4,121 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: tidier new windows
+
+- **The stress study, the motion study, the print check and Properties no longer lie on top of the part.** They all open at the right, under
+  the view cube, and the part slides out from under them. *Fit* (`F6`) leaves room for them too, and for an open dialog.
+- **Joint icons in the timeline** show which kind of joint it is, like in the browser.
+- **Labels on the stress picture** no longer lie on each other.
+- **Sheet settings** in a drawing has tick boxes instead of lists with *On* and *Off*.
+- **Right-click menus are split into groups** by thin lines, and the long ones take less room.
+- **A drawing sheet leaves room for the card at the right**, so opening *Sheet settings* no longer covers the sheet.
+- Small things: the Parameters window is tall enough for its rows, a fixed joint is called *fixed* everywhere, only the tool in use is lit up in
+  a sketch, and Move says what to click.
+
+## Unreleased: big models answer faster
+
+- **The view no longer freezes while a big part is worked out.** Pull an arrow, drag in a sketch, type a number or press OK: you can turn and
+  zoom the part meanwhile, and the new one takes its place when it is ready. A click waits until it is.
+- **Shell is quicker**, about twice as quick on a box and a third quicker on a mug with a handle. The shape is the same.
+- Designs with hundreds of steps are a little quicker to change.
+
+## Unreleased: a bearing block
+
+Built with real clicks in v1.29.0, then given new sizes early in the timeline.
+
+- **A new number no longer makes half the part disappear.** While you typed 60, the program first built with 6. An area between lines that was
+  gone for that moment was left out of the extrude for good, without a word. Now the areas are worked out from how they were before the change.
+  If one really is gone, the step gets a red sign and says so.
+- An area that is split in two, or grows together with its neighbour, stays in the extrude, also when sizes change in the same go.
+- **A tangent line closes the area at the circle it touches.** Before, it stopped a hair outside, and there was nothing to extrude.
+- Areas closed by separate lines are blue in the sketch too, not only closed shapes.
+- Mirror a tangent across the middle of its circle, and the copy is held on the circle as well. The circle no longer slides sideways.
+- A dimension between two points right above each other, or side by side, measures straight up or across.
+- A tangent is exactly right at once after the circle gets a new size. Before, it could be a third of a degree off until the next change.
+- No more stray thin line on a face where two areas meet, and a rounding along that seam keeps its edge.
+- Mirror a mirrored hole, and the other direction is suggested: one hole becomes four with two clicks on OK.
+- The sketch no longer shows X -0.00.
+
+## Unreleased: changing a finished part, once more
+
+- **Press pull** leaves no stray lines when you pull the flange around a loft, push the bottom out through a cup, move a slanted wall with round
+  corners, or pull the side of a part that has holes running out through it.
+- **Delete face** closes a whole window or pocket when you pick two opposite sides of it. It used to refuse that. (Not when that would fill more than a quarter
+  of the part: the inside of a box stays.) It also leaves no thin lines where the closing meets the part.
+- **Fillets and bevels round the foot of a square post** run on and meet in a mitre at the corners, instead of stopping there with ragged ends.
+
+## Unreleased: sheet metal from solids, and better lofts
+
+### Sheet metal
+
+- **Convert to sheet metal:** click a flat face of a solid that is as thick all over, like a shelled box or a bracket from a STEP file, and it
+  becomes a real sheet with bends and a flat pattern. Click a corner to rip it open instead. Rounded corners keep the radius they have.
+  If a part of the solid can't be sheet, the program says how much is left out.
+- **Contour flange:** a wall shaped like a line you draw, with a bend at every corner of it. On one or more edges.
+- A tab you add with Extrude, in line with the sheet and as thick, is in the flat pattern now.
+- Flanges stay on their edge when the outline of the plate gets more or fewer corners.
+
+### Solids
+
+- **Loft:** holes in the shapes go right through, a loft can begin or end in a point (sharp or rounded), leave a shape square to it, follow a
+  centre line, or go round in a ring.
+- Corners in a loft are sharp all the way out. They were cut off by up to half a millimetre before, so old lofts with corners get a tiny bit bigger.
+- **Fill inside** (in the CREATE list): click the rim of a jar or a box, and the room in it becomes a body, with how many ml fit in it.
+
+## Unreleased: drawings of more kinds of parts
+
+**Worth knowing:** drawings you have already made look as they did. The new layout and the sizes of turned parts are for new drawings;
+switch them on under *Sheet settings* with *Views fill the sheet* and *Sizes of turned parts*.
+
+- **Turned parts** (shafts, bushings, flanges, pulleys) get every diameter and a chain of lengths by themselves, on the view from the side.
+  A thread says M20. The length in brackets is the one that follows from the others.
+- **The views use the paper.** They get as big as they can, round the title block and the tables, and the isometric view goes where there is room for it.
+- **Hole note from the side:** press `N` and click the middle line of a hole.
+- **Long hole tables** go on beside themselves. Before, the rows below the edge of the sheet were gone without a word. The CSV always has them all.
+- **Flat patterns** show how big a piece to cut, and the size of the holes. *Bend table* (under TABLES) numbers the bends: which way, how far and how round.
+- **Welds** have a length: `3×50 (100)` is three pieces of 50 mm with 100 mm between them.
+- A size straight across a hole or a shaft gets its Ø by itself, and a grip pattern is drawn with a few thin lines and called KNURLED.
+- Dimensions hold on to the part also when it gets more or fewer holes than it had. What can't be found again still turns red.
+- **Fixed:** a hole across a shaft was not known as a hole. The overall size no longer runs through the letters of a section line.
+  Threads were drawn with every turn when a sketch was tied to an edge of them.
+
+## Unreleased: the last sketching gaps
+
+- **The first dimension sets the size of the whole sketch.** Draw roughly, type one size, and everything grows or shrinks with it instead of only that line.
+  Settings has a switch for it (**First sketch size**).
+- **Show what can move:** a button in the sketch panel wiggles what isn't held yet, one thing at a time, and says what it is.
+- **Constrain the rest** adds what is missing until nothing can move: flat lines stay flat, and the rest gets dimensions with the size it has now.
+- **Offset makes real lines.** Click a line or a shape, move to a side, and click or type how far. The corners are sharp, the lines can be picked, trimmed and
+  measured, and the distance is a dimension that you can change later. The old wall round an open line is still there: set **Open lines** to **Wall**.
+- **Project takes lines from other sketches.** Click a line, or inside a shape to get all of it. It follows when the other sketch changes.
+  A circle seen from an angle becomes an ellipse.
+- **Dimensions to the edge of a circle:** right-click a distance and choose the near edge, the middle or the far edge.
+- **Diameter round an axis:** measure from a line to an axis and put the number on the other side of the axis. Good for what is going to be revolved.
+
+## Unreleased: big assemblies
+
+Tried with an engine with nine cylinders, a chain of 40 links, and 300 bodies on one slide.
+
+- **Everything hangs together, however many parts there are.** Before, a chain of more than 16 joints fell apart when you moved it, and a part
+  took no more than 64 others along.
+- **Dragging and playing is quick.** Working out where 300 bodies go took 134 ms for every picture, and takes under 1 ms now. Pulling on a piston
+  in the nine-cylinder engine went from 17 ms to 1 ms, and the piston ends up right under the mouse.
+- **Contact in the motion study** is worked out more than ten times quicker for engines like that. A shaft pressed into its bearing no longer
+  switches contact off for the whole joint, and parts of a loop (a crank, a rod, a piston) stop when they run into each other too.
+- The check for parts that run into each other skips parts that only lie against each other, so it hardly takes any time with hundreds of them.
+- A damaged file with motion links that go round in circles opens without trouble.
+
+## Unreleased: bugs where features meet
+
+- **Deleted things stay deleted.** After you deleted a body's step or a component, the next new body could take over its hidden state, name, colour, material,
+  picture, stress loads, or place in a component or rigid group. Now it starts fresh.
+- Deleting a component no longer mixes up or removes the other copies made by a **Move** with "Create copy".
+- Formulas and variants that used a number from something you deleted keep the value they had.
+- Taking the first body out of a **stress study** also takes away its drop spot and how it touched the others.
+- `Ctrl+D` on a **Move** with "Create copy" gives a new copy with a number of its own, not more of the first copy.
+- A step that has lost its body now also says so when a Move with "Create copy" should have made it, and absurdly large sizes are refused in sheet metal, peg and rounding fields too.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,

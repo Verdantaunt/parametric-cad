@@ -183,7 +183,7 @@ void App::exportDrawing(DwgFile kind, const std::string& given) {
     static const char* const names[] = {"PDF drawing", "DXF drawing", "Tables (CSV)"};
     const std::string title = drawingFileTitle();
     const dwg::Scene open = dwg::makeScene(m_doc, m_dwgModel, title);
-    if (kind == kDwgCsv && !open.sheet->partsList && open.holes.empty() && open.sheet->revisions.empty()) {
+    if (kind == kDwgCsv && !open.sheet->partsList && open.holes.empty() && !open.bendTable.rows && open.sheet->revisions.empty()) {
         message("There is no table on this sheet. Add a parts list, a hole table or a revision history first.");
         return;
     }
@@ -250,7 +250,7 @@ std::string App::drawingHint() const {
     case kDwgSurface: return placing ? "Click where the sign goes." : "Surface texture: click the edge of the face. Esc: back to Select.";
     case kDwgFrame: return placing ? "Click where the frame goes." : "Feature control frame: click what it is about. Esc: back to Select.";
     case kDwgDatum: return placing ? "Click where the letter goes." : "Datum: click the edge to measure from. Esc: back to Select.";
-    case kDwgHoleNote: return placing ? "Click to place the note." : "Hole note: click a hole, seen from above. It says the size, depth, thread and how many there are. Esc: back to Select.";
+    case kDwgHoleNote: return placing ? "Click to place the note." : "Hole note: click a hole, or its middle line from the side. It says the size, depth, thread and how many there are. Esc: back to Select.";
     case kDwgWeld: return placing ? "Click where the sign goes." : "Weld: click the joint. Esc: back to Select.";
     case kDwgBreak: return m_dwgStep == 0 ? "Break view: click where the part to leave out begins, in a flat view. Esc: back to Select." : "Click where it ends. Move sideways to make the view shorter, up or down to make it lower.";
     case kDwgLine: return m_dwgStep == 0 ? "Line: click where it starts, on a view or on the sheet. Esc: back to Select." : "Click the next point. Click the first one to close it. Enter or Esc: done. Alt: no snapping.";
@@ -299,7 +299,9 @@ void App::dwgAddFlat() {
     for (const Feature& f : m_doc.features) if (f.type == FeatureType::SheetMetal && !f.suppressed) sheet = f.id;
     setDwgTool(kDwgBase);
     if (m_dwgStep != 2 || !sheet) return;
-    m_doc.drawing.views.back().sheet = sheet;
+    DrawingSheet& sh = m_doc.drawing;
+    sh.views.back().sheet = sheet;
+    if (sh.views.size() == 1 && sh.off[0] && sh.off[1] && sh.off[2]) sh.autoDims = true;  // a sheet for the flat pattern alone: with the size of the piece to cut
     updateDrawingViews();
 }
 
@@ -382,6 +384,33 @@ void App::dwgHoleTable() {
     m_dirty = true;
     m_dwgTool = kDwgSelect;
     m_dwgSel = {dwg::Pick::Holes, 0, ""};
+}
+
+void App::dwgBendTable() {
+    DrawingSheet& sh = m_doc.drawing;
+    dwgCancel();
+    if (sh.bendView >= 0) { beginChange(); sh.bendView = -1; m_dwgSel = {}; m_dirty = true; return; }
+    int best = -1;
+    for (int v = 0; v < (int)m_dwgModel.views.size(); v++)
+        if (!m_dwgModel.views[v].bends.empty() && (best < 0 || (m_dwgSel.kind == dwg::Pick::View && m_dwgSel.index == v))) best = v;
+    if (best < 0) { message("Put a flat pattern of a bent sheet on the drawing first"); return; }
+    beginChange();
+    sh.bendView = best;
+    sh.bendMove = {0, 0};
+    {  // the first corner with nothing in it, else the top left one
+        const dwg::Scene sc = dwg::makeScene(m_doc, m_dwgModel, "");
+        const Rectangle fr = sc.l.frame, t = sc.bendTable.box;
+        const float right = fr.width - t.width, low = fr.height - t.height;
+        for (Vector2 at : {Vector2{0, 0}, Vector2{right, 0}, Vector2{0, low}, Vector2{right, low - sc.l.titleBlock.height}}) {
+            const Rectangle r = {fr.x + at.x - 2, fr.y + at.y - 2, t.width + 4, t.height + 4};
+            bool clear = !CheckCollisionRecs(r, sc.l.titleBlock) && !(sc.holeTable.box.width > 0 && CheckCollisionRecs(r, sc.holeTable.box)) && !(sc.revTable.rows && CheckCollisionRecs(r, sc.revTable.box)) && !(sc.l.partsCount && CheckCollisionRecs(r, sc.l.parts));
+            for (int v = 0; v < (int)m_dwgModel.views.size(); v++) clear &= !sc.l.has(v) || !CheckCollisionRecs(r, {sc.l.box[v].x - 2, sc.l.box[v].y - 2, sc.l.box[v].width + 4, sc.l.box[v].height + 4});
+            if (clear) { sh.bendMove = at; break; }
+        }
+    }
+    m_dirty = true;
+    m_dwgTool = kDwgSelect;
+    m_dwgSel = {dwg::Pick::Bends, 0, ""};
 }
 
 void App::dwgAddRevision() {
@@ -467,6 +496,7 @@ void App::dwgDelete() {
     case P::Mark: if (i >= 0 && i < (int)sh.marks.size()) sh.marks.erase(sh.marks.begin() + i); break;
     case P::Symbol: if (i >= 0 && i < (int)sh.symbols.size()) sh.symbols.erase(sh.symbols.begin() + i); break;
     case P::Holes: sh.holeView = -1; break;
+    case P::Bends: sh.bendView = -1; break;
     case P::Revs: sh.revisions.clear(); break;
     case P::Break: if (i >= 0 && i < (int)sh.breaks.size()) sh.breaks.erase(sh.breaks.begin() + i); break;
     case P::Shape: if (i >= 0 && i < (int)sh.shapes.size()) sh.shapes.erase(sh.shapes.begin() + i); break;
@@ -528,10 +558,10 @@ static void dimTo(DrawingDim& d, const dwg::Layout& l, Vector2 ms) {
     Vector2 a = l.toSheet(d.view, d.a);
     if (d.kind == 5) { d.offset = std::max(4.0f, Vector2Distance(ms, a)); return; }
     if (d.kind == 6 || d.kind == 7) { d.offset = d.kind == 6 ? ms.y - a.y : a.x - ms.x; return; }
-    if (d.kind == 3 || d.kind == 4) {
+    if (d.kind == 3 || d.kind == 4 || d.kind == 8) {
         Vector2 rel = Vector2Subtract(ms, a);
         d.offset = std::atan2(rel.y, rel.x) * RAD2DEG;
-        d.b.y = std::max(3.0f, Vector2Length(rel) - d.b.x * l.viewScale(d.view));
+        d.b.y = std::max(3.0f, Vector2Length(rel) - (d.kind == 8 ? 0 : d.b.x * l.viewScale(d.view)));
         return;
     }
     Vector2 b = l.toSheet(d.view, d.b);
@@ -638,6 +668,9 @@ void App::dwgDragTo(const dwg::Scene& sc, Vector2 ms) {
     case P::Holes:
         sh.holeMove = {std::clamp(to.x, 0.0f, std::max(0.0f, l.frame.width - sc.holeTable.box.width)), std::clamp(to.y, 0.0f, std::max(0.0f, l.frame.height - sc.holeTable.box.height))};
         break;
+    case P::Bends:
+        sh.bendMove = {std::clamp(to.x, 0.0f, std::max(0.0f, l.frame.width - sc.bendTable.box.width)), std::clamp(to.y, 0.0f, std::max(0.0f, l.frame.height - sc.bendTable.box.height))};
+        break;
     case P::Table: case P::Row: {
         Vector2 home = Vector2Subtract({l.parts.x, l.parts.y}, sh.partsMove);
         sh.partsMove = {std::clamp(to.x, l.frame.x - home.x, l.frame.x + l.frame.width - l.parts.width - home.x),
@@ -712,8 +745,8 @@ void App::drawingInput() {
     const dwg::Layout& l = sc.l;
     const std::vector<dwg::ViewGeom>& views = m_dwgModel.views;
     if (m_dwgZoom <= 0) {  // between the tree and the card
-        Rectangle tree = dwgTreeRect(), card = dwgCardRect();
-        const float x0 = tree.x + tree.width + 12, x1 = (card.width > 0 ? card.x : area.width) - 12;
+        Rectangle tree = dwgTreeRect();
+        const float x0 = tree.x + tree.width + 12, x1 = ui::screenW() - kDwgPanelW - 22;  // room for the card, open or not
         m_dwgZoom = std::min((x1 - x0) / l.paper.x, (area.height - 24) / l.paper.y);
         m_dwgOrigin = {x0 + (x1 - x0 - l.paper.x * m_dwgZoom) / 2, area.y + (area.height - l.paper.y * m_dwgZoom) / 2};
     }
@@ -766,6 +799,7 @@ void App::drawingInput() {
     // what is under the mouse
     m_dwgHover = {};
     m_dwgSnapOk = m_dwgCircleOk = m_dwgArcOk = m_dwgEdgeOk = false;
+    m_dwgBeside = -1;
     m_dwgHoverBody = 0;
     const int t = m_dwgTool;
     if (inArea && !m_dwgPanning && m_dwgDrag.kind == P::None) {
@@ -821,6 +855,7 @@ void App::drawingInput() {
                 if (m_dwgHover.kind == P::None && CheckCollisionPointRec(ms, l.partsRow(-1))) m_dwgHover = {P::Table, 0, ""};
             }
             if (m_dwgHover.kind == P::None && CheckCollisionPointRec(ms, sc.holeTable.box)) m_dwgHover = {P::Holes, 0, ""};
+            if (m_dwgHover.kind == P::None && sc.bendTable.rows && CheckCollisionPointRec(ms, sc.bendTable.box)) m_dwgHover = {P::Bends, 0, ""};
             if (m_dwgHover.kind == P::None && CheckCollisionPointRec(ms, sc.revTable.box)) m_dwgHover = {P::Revs, 0, ""};
             for (int k = (int)sh.pictures.size() - 1; k >= 0 && m_dwgHover.kind == P::None; k--) {
                 const DrawingPicture& pic = sh.pictures[k];
@@ -891,6 +926,16 @@ void App::drawingInput() {
                     }
             }
             if (m_dwgSnapOk) m_dwgCircleOk = m_dwgArcOk = m_dwgEdgeOk = false;
+            if (t == kDwgHoleNote && first && !m_dwgCircleOk)
+                for (int v = 0; v < (int)views.size(); v++) {
+                    if (!l.has(v) || !dwg::isFlat(sh, v) || !CheckCollisionPointRec(ms, l.box[v])) continue;
+                    Vector2 mouth;
+                    const int bore = dwg::boreBeside(views[v], l.toView(v, ms), 7 * pxMm / l.viewScale(v), mouth);
+                    if (bore < 0) continue;
+                    m_dwgBeside = bore;
+                    m_dwgSnap = mouth;
+                    m_dwgSnapView = v;
+                }
             if (symbol && m_dwgEdgeOk) {  // it stands on the edge, right under the mouse
                 Vector2 a = m_dwgEdge.first, ab = Vector2Subtract(m_dwgEdge.second, a);
                 m_dwgSnap = Vector2Add(a, Vector2Scale(ab, std::clamp(Vector2DotProduct(Vector2Subtract(l.toView(m_dwgSnapView, ms), a), ab) / Vector2LengthSqr(ab), 0.0f, 1.0f)));
@@ -995,6 +1040,7 @@ void App::drawingInput() {
         case P::Note: m_dwgDragFrom = sh.notes[i].pos; break;
         case P::Symbol: m_dwgDragFrom = sh.symbols[i].pos; break;
         case P::Holes: m_dwgDragFrom = sh.holeMove; break;
+        case P::Bends: m_dwgDragFrom = sh.bendMove; break;
         case P::Picture: m_dwgDragFrom = sh.pictures[i].pos; break;
         case P::Shape: m_dwgDragPts = sh.shapes[i].pts; m_dwgDragK = sh.shapes[i].view < 0 ? 1 : l.viewScale(sh.shapes[i].view); break;
         case P::Break: {
@@ -1336,7 +1382,13 @@ void App::dwgAngleTo(const dwg::Layout& l, Vector2 ms) {
     dimTo(d, l, ms);
 }
 
-void App::dwgAddDim(const DrawingDim& d) {
+// Straight across a hole or a shaft seen from the side: that size is a diameter, so it says so
+static void markRound(DrawingDim& d, const dwg::Model& m) {
+    if (d.kind < 3 && d.prefix.empty() && d.view >= 0 && d.view < (int)m.views.size() && dwg::acrossRound(m.views[d.view], d.a, d.b)) d.prefix = "\xC3\x98";
+}
+
+void App::dwgAddDim(DrawingDim d) {
+    markRound(d, m_dwgModel);
     beginChange();
     m_doc.drawing.dims.push_back(d);
     m_dirty = true;
@@ -1392,7 +1444,13 @@ void App::dwgMeasureClick(const dwg::Scene& sc) {
         if (t == kDwgHoleNote) {
             const std::vector<dwg::ViewGeom>& views = m_dwgModel.views;
             const int hole = m_dwgCircleOk ? dwg::boreAt(views[m_dwgSnapView], m_dwgCircle.c, m_dwgCircle.r) : -1;
-            if (hole < 0) { message(m_dwgCircleOk ? "This circle is not a hole that goes straight in. Use Diameter for it." : "Click a hole in a view that looks straight into it"); return; }
+            if (hole < 0 && m_dwgBeside >= 0) {  // seen from the side: the arrow goes to where it opens
+                start(8, m_dwgSnap, {views[m_dwgSnapView].mesh->bores[m_dwgBeside].r, 8});
+                m_dwgPending.offset = -45;
+                m_dwgPending.hole = 1;
+                return;
+            }
+            if (hole < 0) { message(m_dwgCircleOk ? "This circle is not a hole that goes straight in. Use Diameter for it." : "Click a hole, or its middle line when you see it from the side"); return; }
             for (const dwg::Circle& c : views[m_dwgSnapView].circles)  // the arrow goes to its widest ring
                 if (!c.hidden && c.r > m_dwgCircle.r && Vector2Distance(c.c, m_dwgCircle.c) < 0.01f && dwg::boreAt(views[m_dwgSnapView], c.c, c.r) == hole) m_dwgCircle = c;
             start(3, m_dwgCircle.c, {m_dwgCircle.r, 8});
@@ -1515,6 +1573,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
     DrawingSheet& sh = m_doc.drawing;
     const int i = m_dwgSel.index;
     const float x = GetMousePosition().x, y = GetMousePosition().y;
+    auto newGroup = [&] { m_menuItems.back().line = m_menuItems.size() > 1; };  // a thin line above the one just added
     if (m_dwgSel.kind == P::View) {
         const int style = i < dwg::FirstExtra ? sh.style[i] : sh.views[i - dwg::FirstExtra].style, now = style < 0 ? dwg::styleOf(sh, i) : style;
         for (int k = 0; k < 4; k++)
@@ -1527,6 +1586,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
             }, true, "", now == k);
         const bool from = dwg::canProject(sh, i);
         addAction(Icon::ProjectedView, "Projected view", [this] { setDwgTool(kDwgProjected); }, from, "J", false, "Only flat views can be projected from.");
+        newGroup();
         Avail turn = dwgNeedsTurnable();
         addAction(Icon::TurnView, "Rotate", [this] { dwgTurn(); }, turn.ok, "R", false, turn.why.c_str());
         addAction(Icon::DimArrange, "Arrange dimensions", [this, i] { beginChange(); m_dirty = true; dwg::arrangeDims(m_doc.drawing, dwg::makeScene(m_doc, m_dwgModel, ""), i); }, dwg::isFlat(sh, i), "", false, "There are no dimensions on a view at an angle.");
@@ -1539,6 +1599,7 @@ void App::dwgContextMenu(const dwg::Scene&) {
     }
     if (m_dwgSel.kind != P::None && m_dwgSel.kind != P::Title) {
         addAction(Icon::Settings, "Edit", [this] { m_dwgCard = true; });
+        newGroup();
         addAction(Icon::Delete, "Delete", [this] { dwgDelete(); }, true, "Del");
     } else {
         m_dwgSel = {};
@@ -1546,11 +1607,14 @@ void App::dwgContextMenu(const dwg::Scene&) {
         addAction(Icon::Dimension, "Dimension", [this] { setDwgTool(kDwgDim); }, !m_build.empty, "D", false, "There is no part yet.");
         addAction(Icon::HoleNote, "Hole note", [this] { setDwgTool(kDwgHoleNote); }, !m_build.empty, "N", false, "There is no part yet.");
         addAction(Icon::Text, "Text", [this] { setDwgTool(kDwgText); }, !m_build.empty, "", false, "There is no part yet.");
+        newGroup();
         addAction(Icon::Line, "Line", [this] { setDwgTool(kDwgLine); }, true, "L");
         addAction(Icon::Picture, "Picture...", [this] { dwgAddPicture(); });
         addAction(Icon::SheetSetup, "Sheet settings", [this] { m_dwgCard = m_dwgSheetCard = true; });
+        newGroup();
         addAction(Icon::New, "New sheet", [this] { dwgOpenSheet(m_doc.sheetCount()); });
         addAction(Icon::Fit, "Fit", [this] { m_dwgZoom = 0; }, true, "F");
+        newGroup();
     }
     openActions(x, y);
 }
@@ -1707,6 +1771,11 @@ void App::drawDrawingSheet() {
             Vector2 c = sp.S(l.toSheet(m_dwgSnapView, m_dwgArc.c));
             float r = m_dwgArc.r * l.viewScale(m_dwgSnapView) * m_dwgZoom;
             DrawRing(c, r - 1.5f, r + 1.5f, -m_dwgArc.a1 * RAD2DEG, -m_dwgArc.a0 * RAD2DEG, 32, hc);
+        } else if (m_dwgBeside >= 0 && l.has(m_dwgSnapView)) {  // a hole from the side: its two walls
+            const dwg::ViewGeom& g = m_dwgModel.views[m_dwgSnapView];
+            const dwg::Bore& b = g.mesh->bores[m_dwgBeside];
+            const Vector2 way = {Vector3DotProduct(b.dir, g.axes.u), Vector3DotProduct(b.dir, g.axes.v)}, out = {-way.y * b.r, way.x * b.r}, end = Vector2Add(m_dwgSnap, Vector2Scale(way, b.depth));
+            for (float side : {-1.0f, 1.0f}) edge({Vector2Add(m_dwgSnap, Vector2Scale(out, side)), Vector2Add(end, Vector2Scale(out, side))}, m_dwgSnapView, hc);
         } else if (m_dwgEdgeOk && l.has(m_dwgSnapView)) {
             edge(m_dwgEdge, m_dwgSnapView, hc);
         }
@@ -1718,8 +1787,9 @@ void App::drawDrawingSheet() {
     }
     if (dwgMeasures() && m_dwgStep == 2 && l.has(m_dwgPending.view)) {
         DrawingDim now = m_dwgPending;
+        markRound(now, m_dwgModel);
         if (now.hole == 1 && dwg::describeHole(now, m_dwgModel.views[now.view], l.units))
-            if (const int n = dwg::sameHoles(m_dwgModel.views[now.view], dwg::boreAt(m_dwgModel.views[now.view], now.a, now.b.x)); n > 1) now.prefix = std::to_string(n) + "\xC3\x97 ";
+            if (const int n = dwg::sameHoles(m_dwgModel.views[now.view], dwg::boreOf(now, m_dwgModel.views[now.view])); n > 1) now.prefix = std::to_string(n) + "\xC3\x97 ";
         dwg::DimShape s = dwg::dimShape(now, l, [&](const std::string& t, float h) { return sp.textWidth(t, h); });
         for (const auto& [a, b] : s.lines) sp.polyline({a, b}, 0.25f, 0, hc);
         for (const auto& c : s.curves) sp.polyline(c, 0.25f, 0, hc);
@@ -1773,7 +1843,7 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
     };
     auto shows = [&](const char* label, const std::string& v) {
         text(label, m_panelX, m_panelY + 5, 13, col::subtle);
-        text(v, m_panelX + m_panelW - 170, m_panelY + 5, 14, col::text, Weight::Bold);
+        text(v, m_panelX + m_panelW - kFieldW, m_panelY + 5, 14, col::text, Weight::Bold);
         m_panelY += kRowH;
     };
     auto number = [&](int id, const char* label, float& value) {
@@ -1838,9 +1908,10 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         dwgText(866, "After it", d.suffix);
         dwgText(1801, "Text under it", d.note);
         const dwg::ViewGeom& geom = m_dwgModel.views[d.view];
-        const int bore = d.kind == 3 ? dwg::boreAt(geom, d.a, d.b.x) : -1;
-        const bool inside = bore < 0 || geom.mesh->bores[bore].inside;
-        if (bore >= 0 && inside) {
+        const int bore = dwg::boreOf(d, geom);
+        const bool round = d.kind < 3 && (dwg::endsWith(shown->prefix, "\xC3\x98") || !shown->holeSize.empty());  // the size of a shaft from the side
+        const bool inside = bore < 0 ? !round : geom.mesh->bores[bore].inside;
+        if (bore >= 0 && inside && d.kind == 3) {
             const int says = shown->holeDia > 0;
             if (const int v = pickOne("Says", {"The diameter only", "All about the hole"}, says); v != says) d.hole = v;
         }
@@ -1858,7 +1929,7 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         if (d.tol >= 4) {
             dwgText(10201, "Fit", d.fit);
             float lo = 0, up = 0;
-            const float size = d.kind == 3 ? (shown->holeDia > 0 ? shown->holeDia : d.b.x * 2) : d.kind == 0 || d.kind == 6 ? std::fabs(d.b.x - d.a.x) : d.kind == 1 || d.kind == 7 ? std::fabs(d.b.y - d.a.y) : Vector2Distance(d.a, d.b);
+            const float size = d.kind == 3 || d.kind == 8 ? (shown->holeDia > 0 ? shown->holeDia : d.b.x * 2) : d.kind == 0 || d.kind == 6 ? std::fabs(d.b.x - d.a.x) : d.kind == 1 || d.kind == 7 ? std::fabs(d.b.y - d.a.y) : Vector2Distance(d.a, d.b);
             const bool thread = !shown->holeSize.empty();
             std::string hole, shaft;
             auto gives = [&](const std::string& cls) {
@@ -1931,14 +2002,14 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         }
         if (own) {
             text("Scale", m_panelX, m_panelY + 5, 13, col::subtle);
-            float k = sc.l.viewScale(i), bx = m_panelX + m_panelW - 170;
+            float k = sc.l.viewScale(i), bx = m_panelX + m_panelW - kFieldW;
             static const float steps[] = {100, 50, 20, 10, 5, 2, 1, 0.5f, 0.2f, 0.1f, 0.05f, 0.02f, 0.01f};
             int at = 0, last = (int)(sizeof steps / sizeof steps[0]) - 1;
             while (at < last && steps[at] > k * 1.001f) at++;
             if (button({bx, m_panelY, 26, 24}, "-", false, at < last)) { change(); v.scale = steps[at + 1]; }
-            textCentered(dwg::scaleText(k), {bx + 28, m_panelY, 60, 24}, 14, col::text, Weight::Bold);
-            if (button({bx + 90, m_panelY, 26, 24}, "+", false, at > 0)) { change(); v.scale = steps[at - 1]; }
-            if (button({bx + 120, m_panelY, 50, 24}, "Auto", v.scale <= 0)) { change(); v.scale = 0; }
+            textCentered(dwg::scaleText(k), {bx + 27, m_panelY, 46, 24}, 14, col::text, Weight::Bold);
+            if (button({bx + 74, m_panelY, 26, 24}, "+", false, at > 0)) { change(); v.scale = steps[at - 1]; }
+            if (button({bx + 104, m_panelY, 46, 24}, "Auto", v.scale <= 0)) { change(); v.scale = 0; }
             m_panelY += kRowH;
         }
         if (own && v.kind == 1) {
@@ -2035,10 +2106,12 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
             y.side = pickOne("Which side", {"By the arrow", "The other side", "Both"}, y.side);
             dwgText(1811, "Size", y.text, "a4");
             if (y.side == 2) dwgText(10202, "Size, other side", y.text2, y.text);
+            dwgText(10801, "Length", y.run, "3\xC3\x97" "50 (100)");
+            if (y.side == 2) dwgText(10802, "Length, other side", y.run2, y.run);
             y.around = pickOne("Goes", {"Along the joint", "All the way round"}, y.around) == 1;
             y.site = pickOne("Made", {"In the workshop", "Where it is put up"}, y.site) == 1;
             dwgText(10204, "At the end", y.datums, "111, 135");
-            panelText("a4 = a throat of 4 mm, z6 = legs of 6 mm. The dashed line is for the other side of the joint.", col::subtle);
+            panelText("a4 = a throat of 4 mm, z6 = legs of 6 mm. Length 3\xC3\x97" "50 (100) = three pieces of 50 mm with 100 mm between them; empty = the whole joint. The dashed line is for the other side of the joint.", col::subtle);
         } else {
             section("DATUM");
             dwgText(1814, "Letter", y.text);
@@ -2114,6 +2187,13 @@ void App::drawDwgSelection(const dwg::Scene& sc) {
         sh.holeGroup = pickOne("Lines", {"One for each hole", "One for each kind"}, sh.holeGroup) == 1;
         panelText(sh.holeGroup ? "Equal holes share a letter and are counted. Drag the table to move it." : "X and Y are measured from the small circle at the lower left of the view. Drag the table to move it.", col::subtle);
         gone = panelButton("Remove hole table  (Del)");
+        break;
+    case P::Bends:
+        section("BEND TABLE");
+        shows("View", dwg::slotName(sh, sh.bendView));
+        shows("Bends", std::to_string(sc.bendTable.rows));
+        panelText("The numbers stand on the bends of the flat pattern. Up = the edge comes towards you. The radius is on the inside. Drag the table to move it.", col::subtle);
+        gone = panelButton("Remove bend table  (Del)");
         break;
     case P::Revs: {
         section("REVISION HISTORY");
@@ -2214,6 +2294,7 @@ void App::drawDwgTree(const dwg::Scene& sc) {
             if (row(1, Icon::Picture, sh.pictures.size() > 1 ? "Picture " + std::to_string(k + 1) : "Picture", m_dwgSel.kind == P::Picture && m_dwgSel.index == k)) pick({P::Picture, k, ""});
         if (sh.partsList && row(1, Icon::PartsList, "Parts list (" + std::to_string(sc.items.size()) + ")", m_dwgSel.kind == P::Table || m_dwgSel.kind == P::Row)) pick({P::Table, 0, ""});
         if (sh.holeView >= 0 && row(1, Icon::HoleTable, "Hole table (" + std::to_string(sc.holes.size()) + ")", m_dwgSel.kind == P::Holes)) pick({P::Holes, 0, ""});
+        if (sc.bendTable.rows && row(1, Icon::BendTable, "Bend table (" + std::to_string(sc.bendTable.rows) + ")", m_dwgSel.kind == P::Bends)) pick({P::Bends, 0, ""});
         if (!sh.revisions.empty() && row(1, Icon::Revisions, "Revisions (" + std::to_string(sh.revisions.size()) + ")", m_dwgSel.kind == P::Revs)) pick({P::Revs, 0, ""});
     }
     if (open < 0) m_dwgTreeH = y - r.y + 6;

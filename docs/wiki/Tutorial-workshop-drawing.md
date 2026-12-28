@@ -39,7 +39,7 @@ Click anywhere in the title block. **Sheet settings** opens.
 ![Sheet settings with the title block](images/drawing-title-block.png)
 
 - **Material** and **Drawn by** go straight onto the sheet. The title and the date are there already.
-- **ISO 2768** is how exact everything without a tolerance has to be. `c` (coarse) is honest for a 3D print, `m` is usual for machined parts.
+- **General tolerance** (ISO 2768) is how exact everything without a tolerance has to be. `c` (coarse) is honest for a 3D print, `m` is usual for machined parts.
 - **Paper**, **Scale** and **Projection** are here too. *1st angle* is what Europe uses, *3rd angle* is for the USA.
 
 ## 5. Get it out

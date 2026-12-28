@@ -24,6 +24,7 @@
 #include "VersionStore.h"
 #include "Updater.h"
 #include "SketchSolver.h"
+#include "SketchAuto.h"
 #include "SketchSnap.h"
 #include "SketchLines.h"
 #include "Components.h"
@@ -32,6 +33,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <deque>
 #include <random>
 #include <map>
@@ -54,6 +56,8 @@ constexpr int kTimelineW  = 266;  // browser width
 inline int    kDataW      = 0;    // width of the data panel when it is open (it pushes everything else right)
 inline int    kViewLeft   = 0;    // left edge of the 3D view (the docked browser pushes it right)
 inline int    kPanelLeft  = 0;    // where small panels start: right of the browser, docked or floating
+// "1 shape", "3 shapes"
+inline std::string counted(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 constexpr int kPanelW     = 300;  // floating dialog
 constexpr float kFieldW   = 150;  // every box in a dialog is this wide, so they stand in one column
 constexpr float kRowH     = 28;   // from one row of a dialog to the next
@@ -98,6 +102,7 @@ struct PartMesh {
 };
 void dropPart(PartMesh& part);  // frees it on the graphics card
 
+bool hasOperation(FeatureType t);  // does a step of this kind add or cut (AppEveryday.cpp)
 inline Color quiet() { return ColorLerp(ui::col::faint, ui::col::subtle, 0.55f); }  // small print that must still be readable
 std::string whenShort(int64_t time);  // "5 min ago", "yesterday", "14 Dec" (AppHome.cpp)
 void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader);
@@ -132,7 +137,7 @@ struct ConstraintInfo { int id; ui::Icon icon; const char* name; const char* tip
 const ConstraintInfo& constraintInfo(int kind);
 
 enum class SketchTool { Select, Line, Arc, Rect, Circle, Slot, Polygon, Text, Project, Fillet, Mirror, Pattern, Dimension, Spline, Trim, Extend, Honeycomb, Circle3, RectCenter, Ellipse, Paste, Gear, Rule, Rect3, Circle2, ArcCentre, Intersect,
-                        Point, MidLine, SlotOverall, SlotCentre, SlotArc, TanCircle, Break, Move };
+                        Point, MidLine, SlotOverall, SlotCentre, SlotArc, TanCircle, Break, Move, Offset };
 
 // What of a sketch is under the mouse: a point, a line or circle, or a shape as a whole (its inside).
 struct SketchPart {
@@ -205,6 +210,7 @@ private:
     void takeBack();            // the change that beginChange() began didn't work out
     static ui::Icon stepIcon(const Feature& f);
     void rebuild();
+    void rebuildSoon();  // the same, but the program doesn't wait for it when it takes long: see AppRebuild.cpp for when that will do
     void keepSolid();
     void undo();
     void redo();
@@ -281,6 +287,7 @@ private:
     int     thinArea(const Feature& sketch, Vector2 p, int under) const;
     int     pickShape(const Feature& sketch, Vector2 p, bool profilesOnly = false) const;
     int     pickLine(const Feature& sketch, Vector2 p) const;  // the open line within a few pixels, or -1
+    bool           picksLoft() const;
     void    deleteSelectedShape();
     Feature* currentSketch();
 
@@ -299,6 +306,10 @@ private:
     void  lookAt(const SketchPlane& plane);
     bool allInView() const;  // the whole part is on the screen
     void  fitView();
+    Vector2 sidePanel(float w, bool alone);  // where a window beside the view goes: at the right under the view cube. Not `alone`: at the left while the stress or motion study is there
+    float freeRight(bool dialog) const;      // where the free part of the view ends: the nearest of the windows at the right
+    void  makeRoom();                        // slides the part out from under them
+    void  centreFree();                      // the middle of the view goes to the middle of the free part
     bool  pickPart(Vector3& point, Vector3& normal, float& distance, int* tri = nullptr) const;  // tri: which triangle of m_build
     bool  pickProfileUnderMouse(int& sketchId, int& shapeId) const;
     void  updateTitle();
@@ -316,6 +327,9 @@ private:
     mutable std::vector<ThinAreas> m_thinAreas;    // the areas of the sketches picked in lately, see thinArea
     mutable std::vector<RegionFill> m_regionFills;  // areas coloured lately, ready to draw
     void drawRegionFill(const Feature& sketch, int shapeId, Color c) const;
+    mutable size_t           m_lineAreasPrint = 0;
+    mutable std::vector<int> m_lineAreas;
+    const std::vector<int>& areasOfLines(const Feature& sketch) const;
     void drawPart() const;
     void drawOriginPlanes() const;
     void drawLabel(Vector3 at, const std::string& text) const;
@@ -414,10 +428,17 @@ private:
     void           splitWith(Feature& f, int what);
     void           splitMiddle(Feature& f);
     void           drawPickedDrawing();
-    void           startSolidTool(FeatureType type);  // web and bounding solid
+    void           startSolidTool(FeatureType type, int kind = 0);  // web and bounding solid (2 = fill inside)
+    const Feature* fillTool() const;    // the open Fill inside
+    void           fillHover();
+    void           fillClick();
+    void           drawFill3D();
+    void           drawLoftPoints();  // sketch points that a loft can begin or end in
+    void           drawFillDialog(Feature* f);
     void           panelDrawing(Feature* f, const char* label);
     void           panelSplitWith(Feature* f);
     void           panelRails(Feature* f);
+    void panelLoftEnds(Feature* f);
     void           panelTwoSizes(Feature* f);
     bool           drawSolidDialog(Feature* f);
     std::string    solidHint() const;
@@ -599,7 +620,8 @@ private:
     int     currentBody() const;
     int     workBody() const;   // for a tool that works on one body: the selected one, or else currentBody()
     // ---- everyday help (AppEveryday.cpp) ----
-    void    chooseOperation();  // new extrude, revolve...: New body, Join or Cut, by how it meets the part
+    struct Operation { bool cut = false; int body = 0; };
+    static std::optional<Operation> operationFor(const Document& doc, int id, const std::set<int>& hidden, BuildMemory* memory);  // new extrude, revolve...: New body, Join or Cut, by how it meets the part
     std::string operationName(const Feature& f) const;  // "new body", "join" or "cut"
     void    copyBodies();
     void    pasteBodies(const std::vector<int>& bodies);
@@ -628,6 +650,12 @@ private:
     mutable bool m_chainOn = false;
     Feature m_keptSketch;                   // the open sketch as it was at the last build (id -1: not known), see keepSolid
     size_t  m_keptPrint = 0;
+    int     m_changes = 0;                  // counts beginChange()
+    struct AreasBefore {                    // the open sketch and the areas picked in it, as they were before the change that is going on
+        int     change = -1;
+        Feature sketch;
+        std::map<int, std::pair<int, std::vector<int>>> of;  // by feature id: shapeId, moreShapes
+    } m_areasBefore;
     bool    m_meantAsHoles = false;         // what is being added is there to cut holes (a honeycomb)
     std::vector<int> m_bodyClip;             // bodies copied with Ctrl+C
     int              m_pullBuild = -1;       // the build that m_edgeBuild was copied from, for faceUnderExtrude()
@@ -853,11 +881,14 @@ private:
     mutable std::vector<PartEdge> m_cutEdges;    // ...the edges it got there: where the plane cuts through the part
     void                 showEdge(const Feature& sk, const PartEdge& p);
     void                 sectionHover();         // Intersect tool
+    bool    otherSketchHover(const Ray& ray);  // Project: a line or shape of an earlier sketch under the mouse
+    void    projectLine();                     // ...becomes lines in this one that follow it
     void                 drawSection(const Feature& sk) const;
     const std::vector<PartEdge>& sketchEdges(const Feature& sk) const;
     Feature              withPart(const Feature& sk, Vector2 at) const;
     void                 tie(Feature& sk, SketchRef& ref) const;
     void                 tie(Feature& sk, SnapHit& hit) const;
+    struct { int sketch = -1, shape = -1, line = -1; } m_projLine;  // Project tool: a line of another sketch under the mouse (line -1: the whole shape)
     int                  m_projEdge = -1;                   // Project tool: the edge under the mouse
     int                  m_projTri = -1;                    // Project tool: face under the mouse
     std::vector<std::vector<Vector3>> m_projLoops;          // ...and its outline(s)
@@ -938,6 +969,13 @@ private:
     void                 ruleMark(RuleType t, Rectangle r, Color c) const;
     void                 drawAim(const Feature& sk, Vector2 at) const;
     void                 drawSketchDrag(const Feature& sk) const;
+    // ---- offset ----
+    OffsetPlan           m_offset;               // what it goes beside (while it is being placed), or what a click would take
+    int                  m_offsetWall = 0;       // an open line: a wall round it instead of a line beside it
+    float                offsetBy() const;       // how far to the left, from the mouse and what is typed
+    void                 startOffset(int shape);
+    void                 offsetHover(const Feature& sk);
+    void                 commitOffset();
     bool                 sectionOn() const { return m_section || (m_slice && m_mode == Mode::Sketch); }
 
     // measure
@@ -1055,6 +1093,22 @@ private:
     float           m_thinLimit = 1.0f;
     mutable std::vector<float> m_thinValues;  // wall thickness per triangle of m_build (worked out when shown)
     mutable int     m_thinFor = -1;           // the build m_thinValues belong to
+    // A build, in steps (AppRebuild.cpp)
+    struct BuildAsk { int upTo = -1, previewShell = -1, chooseFor = -1; std::set<int> hidden; bool faces = false; };
+    struct Built { BuildResult part, faces; std::optional<Operation> operation; double seconds = 0; Document doc; };
+    struct BuildJob;
+    BuildAsk        startBuild();
+    Built           work(Document doc, const BuildAsk& ask, BuildMemory* memory);
+    void            finishBuild(Built built);
+    void            tendBuild();
+    void            landBuild();
+    void            dropBuild();
+    void            waitForBuild() const;
+    BuildMemory*    buildMemory() const;      // for a build of its own; waits until nobody else is using it
+    std::shared_ptr<BuildJob> m_job;          // the part that is being worked out now
+    std::vector<int> m_builtSteps;            // the steps that m_build is made of
+    bool            m_carryOn = false;        // this rebuild belongs to the same drag as the last one, whatever goesOn says
+    int             m_closing = -1;           // OK or Enter closed a dialog in this frame
     double          m_buildSeconds = 0;       // how long the last rebuild took
     FirmPicks       m_firmPicks;              // picks as they were before the typing or dragging that goes on
     int             m_firmField = -1, m_firmPress = -1, m_presses = 0;  // ... which field, or which press of the left button
@@ -1093,6 +1147,9 @@ private:
     void            panelPegs(Feature* f);
     int             holePrintRows(const Feature& f) const;  // 1 = it can have a roof, 2 = a layer to print on
     void            panelHolePrint(Feature* f);
+    float           m_sideLeft = 1e9f;        // left edge of the windows at the right this frame, and what makeRoom saw last
+    float           m_sideWas = 1e9f;
+    bool            m_roomAsk = false;        // the view was fitted: make room for the dialog as well
     bool            m_printOpen = false;
     std::vector<print::Issue> m_printIssues;
     int             m_printFor = -1;          // the build they belong to
@@ -1111,6 +1168,10 @@ private:
     void            drawInterferencePanel();
     bool            m_motionPlaying = false;  // joints with motion swing back and forth on screen
     int             m_motionOnly = -1;        // play just this joint (its dialog), -1 = all moving joints
+    const Matrix&   bodyPose(int body, const JointValues& values) const;  // bodyMotion, worked out once for all bodies
+    mutable std::map<int, Matrix> m_poses;
+    mutable JointValues           m_posesOf;
+    mutable int                   m_posesFor = -1;
     Matrix          motionMatrix(int body) const;  // where a body is drawn while motion plays
     // Motion study panel: drive joints with sliders, play them, or let go and watch gravity swing them.
     bool            m_studyOpen = false;
@@ -1368,7 +1429,7 @@ private:
     bool     typeText(int id, std::string& buf, float textX, float size, bool any);  // any: other letters than a-z too
     float    caretX(const std::string& buf, float size) const;
     // Offset, Mirror and Pattern without a selection wait for a click on the shape
-    enum class SketchWait { None, Offset, Mirror, Pattern, Move };
+    enum class SketchWait { None, Mirror, Pattern, Move };
     SketchWait m_sketchWait = SketchWait::None;
     void     waitForShape(SketchWait what);
     void     shapeArrived();
@@ -1452,6 +1513,23 @@ private:
     int                    m_editRule = -1;        // the dimension being typed in, and what it was before
     SketchRule             m_editRuleWas;
     std::vector<Shape>     m_editShapesWas;
+    // The first dimension of a sketch sets the size of all of it: what it was before, and how it was looked at
+    int                    m_firstSize = -1;       // the dimension, while its number is being typed
+    Feature                m_firstWas;
+    Vector3                m_firstTarget{};
+    float                  m_firstDistance = 0;
+    bool                   firstSizeFits() const;  // nothing else has a size yet
+    void                   startFirstSize(int index);
+    void                   scaleToFirst(Feature& sk, float value);
+    void                   autoConstrainSketch();
+    int                    m_showFree = -1;        // which of the things that can still move is shown moving (-1 = none)
+    double                 m_showFreeFrom = 0;
+    mutable std::vector<std::vector<Shape>> m_freePoses;  // the sketch on its way from the one end to the other
+    mutable size_t         m_freePosesKey = 0;
+    void                   drawFree(const Feature& sk) const;
+    static bool            roundAt(const Feature& sk, const SketchRef& r);
+    bool                   m_firstScales = true;   // (a setting)
+    std::string            freeWords(const Feature& sk) const;
     void                   updateLabelDrag();
     void                   updateRuleEdit();
     void                   focusRule(int index);
@@ -1619,6 +1697,7 @@ private:
     Vector2         m_dwgDragStart{}, m_dwgDragFrom{}, m_dwgDragFrom2{};
     int             m_dwgStep = 0;          // tools: 0 first pick, 1 second point, 2 placing
     int             m_dwgDimView = 0, m_dwgSnapView = 0;
+    int             m_dwgBeside = -1;  // the hole under the mouse, seen from the side (into the bores of the view)
     bool            m_dwgSnapOk = false, m_dwgCircleOk = false, m_dwgArcOk = false, m_dwgEdgeOk = false;  // what the tool would take now
     Vector2         m_dwgSnap{}, m_dwgP1{}, m_dwgP2{};
     dwg::Circle     m_dwgCircle;
@@ -1629,7 +1708,7 @@ private:
     int             m_dwgMore = 0;              // baseline and chain: placed so far, the next point adds one; ordinate: the origin is picked
     void            dwgAngleTo(const dwg::Layout& l, Vector2 ms);  // the angle between the two edges, on the side of the mouse
     void            dwgMeasureClick(const dwg::Scene& sc);
-    void            dwgAddDim(const DrawingDim& d);
+    void            dwgAddDim(DrawingDim d);
     void            dwgMarkClick(const dwg::Scene& sc);
     void            dwgAlignBalloons(const dwg::Scene& sc);
     DrawingShape    m_dwgDraw;                  // being drawn: the points clicked so far
@@ -1646,6 +1725,7 @@ private:
     bool            dwgCanGap(const dwg::Pick& p) const;
     void            dwgAddPicture(const std::string& given = "");
     void            dwgHoleTable();
+    void            dwgBendTable();
     void            dwgAddRevision();
     void            dwgTurn();
     void            dwgOpenSheet(int i);
@@ -1839,6 +1919,15 @@ private:
     Vector3         sheetPosed(int id, Vector3 p, bool direction = false) const;  // from where the sheet was made to where it is now
     bool            sheetIsFlat(int id) const;    // unfolded by a step in the timeline
     void            startHem();
+    void            startContourFlange();
+    const Feature*  convertTool() const;          // the open dialog, when it makes a sheet of a solid
+    void            startConvert();
+    void            convertHover();
+    void            convertClick();
+    void            convertFace(Feature& f, int tri);
+    void            drawConvert3D();
+    void            drawConvertDialog(Feature* f);
+    void            edgeAtLine(Feature& f);
     void            addUnfold(bool flat);         // the steps Unfold and Refold
     void            foldAgain();                  // stop showing flat patterns: something is going to be done to the part
     void            drawFlatBar();

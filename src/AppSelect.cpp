@@ -117,7 +117,7 @@ void App::finishBoxSelect(Vector2 end) {
         }
         m_selectedShape = m_selShapes.empty() ? -1 : *m_selShapes.begin();
         if (m_sketchWait != SketchWait::None) { shapeArrived(); return; }
-        if (!m_selShapes.empty()) message(std::to_string(m_selShapes.size()) + " shape(s) selected: Del deletes them, drag one to move them all");
+        if (!m_selShapes.empty()) message(counted(m_selShapes.size(), "shape", "shapes") + " selected: Del deletes them, drag one to move them all");
         return;
     }
     if (m_mode != Mode::Model) return;
@@ -169,9 +169,12 @@ void App::openContextMenu(int group) {
     m_ctxGroup = group;
     m_ctxRigid = std::exchange(m_ctxNext, -1);
     m_menuItems.clear();
+    bool line = false;
     auto item = [&](int id, Icon ic, const std::string& label, const std::string& key = "", const Avail& on = {}, bool active = false) {
-        m_menuItems.push_back({id, ic, label, key, on.ok, active, on.why});
+        m_menuItems.push_back({id, ic, label, key, on.ok, active, on.why, line && !m_menuItems.empty()});
+        line = false;
     };
+    auto newGroup = [&] { line = true; };  // the next line starts a new group: a thin line above it
     const Avail two = needTwoBodies(), one(m_selectedShape >= 0, "Works on one shape: click it first."),
                 hidden(!m_hiddenBodies.empty(), "Every body is showing already.");
     if (m_mode == Mode::Sketch) {
@@ -197,6 +200,17 @@ void App::openContextMenu(int group) {
                 item(5060, Icon::Dimension, "Change the value", "", Avail(!r->driven, "It only shows a measure. Let it steer first."));
                 item(5061, Icon::Measure, r->driven ? "Let it steer the sketch" : "Only show the measure", "", {}, r->driven);
                 if (r->type == RuleType::Diameter || r->type == RuleType::Radius) item(5062, Icon::Circle, r->type == RuleType::Diameter ? "Show as radius" : "Show as diameter");
+                const bool far = r->type == RuleType::Distance || r->type == RuleType::HDistance || r->type == RuleType::VDistance;
+                bool round = false;
+                for (const SketchRef& f : r->refs) round = round || f.kind == RefKind::Circle || roundAt(*sk, f);
+                if (far && r->refs.size() == 2 && round && !r->across) {
+                    const int now = r->rim[0] ? r->rim[0] : r->rim[1];
+                    if (now != -1) item(10612, Icon::Dimension, "Measure to the near edge of the circle");
+                    if (now != 0) item(10611, Icon::Dimension, "Measure to the middle of the circle");
+                    if (now != 1) item(10610, Icon::Dimension, "Measure to the far edge of the circle");
+                }
+                const bool toLine = r->refs.size() == 2 && (r->refs[1].kind == RefKind::Line || r->refs[1].kind == RefKind::AxisX || r->refs[1].kind == RefKind::AxisY);
+                if (r->type == RuleType::Distance && toLine && !r->rim[0]) item(10613, Icon::Circle, r->across ? "Show as distance to the line" : "Show as diameter round the line");
             }
             item(5063, Icon::Delete, "Delete", "Del");
         }
@@ -225,27 +239,34 @@ void App::openContextMenu(int group) {
             item(5090, Icon::Params, "Edit " + f->name);
             if (m_doc.find(f->sketchId)) item(5091, Icon::Sketch, "Edit its sketch");
         }
+        newGroup();
         if (flatPick()) {
             item(5073, Icon::Sketch, "Sketch on this face", "K");
             item(5074, Icon::Hole, "Hole here", "H", own);
         }
+        newGroup();
         if (faces) {
             item(5070, Icon::PressPull, "Press pull " + these, "Q", own);
             item(5072, Icon::Thicken, "Thicken " + these, "", own);
             item(5120, Icon::SplitFace, "Split " + these, "", own);
             item(5121, Icon::ReplaceFace, "Move " + these + " to another", "", own);
         }
+        newGroup();
         item(5084, Icon::Fillet, edges ? "Fillet" : "Fillet the edges around", "F", own);
         item(5085, Icon::Chamfer, edges ? "Chamfer" : "Chamfer the edges around", "", own);
         if (faces) item(5071, Icon::DeleteFace, "Delete " + these, "Del", own);
+        newGroup();
         if (flatPick()) item(5066, Icon::ConOffset, "Offset plane from this face");
         if (flatPick()) item(5087, Icon::LookAt, "Look at this face");
+        newGroup();
         item(5086, Icon::Select, comp ? "Select the whole component" : "Select the whole body", "Double-click");
         item(5056, Icon::Move, "Move/Copy", "M");
         item(5006, Icon::Paint, "Colour...", "A");
+        newGroup();
         item(5001, Icon::EyeOff, "Hide", "V");
         item(5002, Icon::Eye, "Show only this");
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
+        newGroup();
         item(5013, Icon::Select, "Clear selection", "Esc");
     } else if (const RigidGroup* g = m_doc.group(m_ctxRigid); g && m_mode == Mode::Model) {
         item(-5, Icon::RigidGroup, g->name, "", Avail(false, ""));
@@ -270,11 +291,14 @@ void App::openContextMenu(int group) {
             item(5053, Icon::Rename, "Rename...");
         }
         if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        newGroup();
         item(5056, Icon::Move, "Move/Copy", "M");
         bool shown = false;
         for (int b : m_selBodies) shown = shown || !m_hiddenBodies.count(b);
+        newGroup();
         const bool flat = m_ctxOnFace && m_ctxFlat;
         if (flat) item(5073, Icon::Sketch, "Sketch on this face", "K");
+        newGroup();
         if (m_ctxOnFace && !comp) {
             if (flat) item(5074, Icon::Hole, "Hole here", "H");
             item(5070, Icon::PressPull, "Press pull this face", "Q");
@@ -283,24 +307,30 @@ void App::openContextMenu(int group) {
             item(5120, Icon::SplitFace, "Split this face");
             item(5121, Icon::ReplaceFace, "Move this face to another");
         }
+        newGroup();
         item(5001, shown ? Icon::EyeOff : Icon::Eye, shown ? "Hide" : "Show", "V");
         item(5002, Icon::Eye, "Show only " + std::string(n == 1 ? "this" : "these"));
         item(5003, Icon::Eye, "Show all bodies", "", hidden);
+        newGroup();
         item(5004, Icon::Export, "Export selected as STL...");
         item(5005, Icon::Export, "Export selected as 3MF...");
         item(5012, Icon::ExportStep, "Export selected as STEP...");
+        newGroup();
         item(5006, Icon::Paint, "Colour...", "A");
         if (!comp) item(9862, Icon::Rename, "Rename", "F2", Avail(n == 1, "Works on one body: select only that one."));
         if (!comp) item(5007, Icon::Params, "Name and properties", "", Avail(n == 1, "Works on one body: select only that one."));
         if (!comp) item(5057, Icon::MakeComponent, m_doc.outermost(*m_selBodies.begin()) ? "Put these in one component" : "Make a component");
         if (needGroup().ok) item(9413, Icon::RigidGroup, "Hold these together (rigid group)");
+        newGroup();
         item(5008, Icon::Hinge, "Hinge (swing on an edge)", "", two);
         item(5009, Icon::TurnJoint, "Turn joint", "", two);
         item(5010, Icon::SliderJoint, "Slider joint", "", two);
+        newGroup();
         if (comp) {
             item(5054, Icon::Body, comp->inserted ? "Unlink and make loose bodies" : "Make loose bodies");
         }
         item(5055, Icon::Bin, "Delete", "Del");
+        newGroup();
         item(5013, Icon::Select, "Clear selection", "Esc");
     } else if (m_mode == Mode::Model && (m_ctxGroup >= 0 || pickedSteps().size() > 1)) {
         stepMenu();
@@ -313,6 +343,7 @@ void App::openContextMenu(int group) {
             item(5088, Icon::Extrude, "Extrude", "E");
             item(5089, Icon::Revolve, "Revolve");
         }
+        newGroup();
         bool lost = m_build.lostEdges.count(f->id) > 0;
         if (lost && f->type != FeatureType::Sketch) item(5020, Icon::Select, f->type == FeatureType::Construct ? "Pick again what it is made from" : f->type == FeatureType::EdgeFillet ? "Pick its edges again" : f->edges.size() > 1 ? "Pick its faces again" : "Pick its face again");
         if (f->type == FeatureType::Sketch && lost) item(5027, Icon::Select, "Pick a new face");
@@ -336,26 +367,33 @@ void App::openContextMenu(int group) {
             if (con::typeOf(f->conKind) == ConGeom::Axis) item(5067, Icon::Pattern, "Pattern the part around it", "", !there.ok ? there : needPart());
             item(5026, f->hidden ? Icon::Eye : Icon::EyeOff, f->hidden ? "Show" : "Hide", "V");
         }
+        newGroup();
         if (f->type != FeatureType::Sketch && m_doc.find(f->sketchId)) item(5028, Icon::Sketch, "Edit its sketch");
         item(5029, Icon::Undo, "Roll the timeline back to here", "", Avail(m_doc.indexOf(f->id) + 1 != (m_rollback >= 0 ? m_rollback : (int)m_doc.features.size()), "The marker is here already."));
         if (m_build.timedOut.count(f->id)) item(5059, Icon::Play, "Let it run to the end...");
         else if (f->runToEnd) item(5059, Icon::Play, "Stop it after 30 s again");
         item(5021, f->suppressed ? Icon::Eye : Icon::EyeOff, f->suppressed ? "Switch on (unsuppress)" : "Switch off (suppress)");
+        newGroup();
         item(9850, Icon::Rename, "Rename", "F2");
         item(9851, Icon::Params, "Its numbers in Parameters");
         if (const int g = groupOf(m_doc, f->id); g >= 0) item(9853, Icon::Folder, "Take out of " + m_doc.groups[g].name);
+        newGroup();
         if (f->type != FeatureType::Remove) item(5022, Icon::Offset, "Duplicate", "Ctrl+D");
         item(5023, Icon::Delete, "Delete", "Del");
     } else if (m_mode == Mode::Model) {
         if (const CmdEntry* e = toolToRepeat()) item(5081, e->icon, "Repeat " + e->label);
+        newGroup();
         item(5032, Icon::Select, "Select all bodies", "Ctrl+A", needPart());
         item(5033, Icon::Eye, "Show all bodies", "", hidden);
+        newGroup();
         item(5030, Icon::Fit, "Fit view", "F6");
         item(5031, Icon::Home, "Home view", "0");
         item(9863, Icon::LookAt, "Save this view...");
+        newGroup();
         item(5034, Icon::Motion, "Motion study");
         item(5035, Icon::Section, m_section ? "Close section view" : "Section view", "", {}, m_section);
         item(5036, Icon::XRay, m_xray ? "Solid view" : "See-through (X-ray)", "", {}, m_xray);
+        newGroup();
         item(5037, Icon::Sketch, "New sketch", "K");
     } else {
         const bool dialog = m_mode == Mode::EditFeature;
@@ -371,12 +409,12 @@ void App::openContextMenu(int group) {
 }
 
 void App::runContextPick(int id) {
-    if (id >= 9850) { runTimelinePick(id); return; }
+    if (id >= 9850 && id < 9900) { runTimelinePick(id); return; }
     if (id == 9413) { makeRigidGroup(); return; }
     if (id == 9416) { insertJoined(selectedComponent()); return; }
     if (id == 9414) { editInPlace(selectedComponent()); return; }
     if (id == 9415) { activate(activeComponent() == selectedComponent() ? -1 : selectedComponent()); return; }
-    if (id >= 9410) { groupPick(id); return; }
+    if (id >= 9410 && id < 9430) { groupPick(id); return; }
     switch (id) {
     // sketch
     case 5040:
@@ -386,7 +424,7 @@ void App::runContextPick(int id) {
     case 5042: offsetSelectedShape(); break;
     case 5043: startSketchMirror(); break;
     case 5044: toggleConstruction(); break;
-    case 5060: case 5061: case 5062: case 5063: ruleMenuPick(id); break;
+    case 5060: case 5061: case 5062: case 5063: case 10610: case 10611: case 10612: case 10613: ruleMenuPick(id); break;
     case 5080:
         sketchCancel();
         setSketchTool(SketchTool::Select);

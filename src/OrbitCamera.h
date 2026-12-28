@@ -39,6 +39,9 @@ public:
     float yaw() const { return m_yaw; }
     float pitch() const { return m_pitch; }
 
+    // Slide what is seen this many mm sideways, so that it stands clear of a window. The view still turns around the same point.
+    void slide(float mm);
+
     // Zoom by a factor (<1 moves closer), keeping the direction.
     void zoom(float factor);
 
@@ -59,6 +62,8 @@ public:
 
 private:
     void recalculatePosition();
+    void turn(float yaw, float pitch);  // to these angles, around the pivot when there is one
+    Vector3 sideways() const;           // to the right on the screen
 
     Camera3D m_camera{};
     Vector3  m_target{0.0f, 0.0f, 0.0f};
@@ -70,4 +75,5 @@ private:
     float    m_lens     = 45.0f;
     float    m_faceYaw = 0, m_facePitch = 0;
     std::optional<Vector3> m_zoomTo;
+    std::optional<Vector3> m_pivot;    // what the view turns around after slide(). Else the target
 };

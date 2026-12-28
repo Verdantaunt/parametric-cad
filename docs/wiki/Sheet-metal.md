@@ -7,7 +7,9 @@ Parts bent from flat sheet: brackets, trays and covers. The program folds the pa
 |  | Tool | What it does |
 | --- | --- | --- |
 | <img src="icons/Sheet.png" width="32" alt=""> | Sheet | Click a closed sketch shape for a flat plate, or an open line for a bent profile with a bend at every corner. |
+| <img src="icons/ToSheet.png" width="32" alt=""> | Convert to sheet metal | Makes a sheet of a solid that is as thick all over. See [below](#from-a-solid). |
 | <img src="icons/Flange.png" width="32" alt=""> | Flange | Click one or more edges. A wall bends up from each of them. |
+| <img src="icons/ContourFlange.png" width="32" alt=""> | Contour flange | A wall shaped like a line you draw, with a bend at every corner of it. |
 | <img src="icons/Hem.png" width="32" alt=""> | Hem | Folds an edge back over itself: closed, open, teardrop or rolled. |
 | <img src="icons/Bend.png" width="32" alt=""> | Bend | Folds the plate along a straight sketch line drawn right across it. |
 | <img src="icons/Unfold.png" width="32" alt=""> | Unfold | Lays the part flat in the timeline, so you can cut across its bends. |
@@ -51,6 +53,22 @@ The flat length of a bend is `angle in radians x (radius + K x thickness)`. If y
 | Bend position | *Inside the edge*: the part stays as big as the plate was. *Outside the edge*: the wall stands beside the plate. *From the edge on*: the bend starts at the edge. |
 | Width | The whole edge, a width in the middle (*Centred*), or a distance in from each end (*Two offsets*) |
 
+## The contour flange
+
+Draw an open line with straight sides on a plane that stands square to the edge, starting at the edge. Click **Contour flange** and then the
+line. Click more edges to give them the same wall. Change the line and the flange follows.
+
+## From a solid
+
+![A box made into sheet, with one corner ripped](images/convert-sheet.png)
+
+1. Make a solid that is as thick all over, for example a box with **Shell**, or open a STEP file.
+2. **Convert to sheet metal**, and click the flat face that should stay where it is.
+3. The orange lines are corners that became bends. Click one to rip it open instead, and again to bend it.
+
+The thickness is measured. Sharp corners get the bend radius you type, corners that are round already keep theirs. Walls that are thinner or
+thicker, or that stand in the middle of the plate, are left out, and the program says how much that was.
+
 ## Cutting
 
 Holes and cuts made on the bent part come along to the flat pattern. To cut straight across a bend, click **Unfold**, sketch on the flat part
@@ -58,7 +76,7 @@ and cut (the bend lines are shown), then **Refold**.
 
 ![Cut across a bend, and folded again](images/sheet-unfold.png)
 
-What you *add* to a sheet with other tools, such as a boss, is not in the flat pattern. The program says so.
+A tab you add with other tools is in the flat pattern when it lies in line with the sheet and is as thick. Anything else, such as a boss, is not, and the program says so.
 
 ## On a drawing
 

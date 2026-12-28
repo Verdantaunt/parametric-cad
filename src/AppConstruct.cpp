@@ -96,7 +96,7 @@ void App::startConstruct(ConKind k) {
 // The part as it is before this feature, to pick from.
 void App::openConstruct(int id) {
     const Feature* f = m_doc.find(id);
-    m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, id, buildMemory());
     m_conBodies.clear();
     m_conHover = {};
     m_conMarksOf = -1;
@@ -469,7 +469,7 @@ int App::conWanted() const {
     const Feature* f = m_doc.find(m_featureId);
     if (!f) return -1;
     if (f->type == FeatureType::Mirror || (f->type == FeatureType::Split && !pickingDrawing()) || (f->type == FeatureType::SplitFace && !f->edges.empty() && !m_drawPick) ||
-        (f->type == FeatureType::ReplaceFace && m_pickOneFace)) return ConGeom::Plane;
+        (f->type == FeatureType::ReplaceFace && m_pickOneFace) || (f->type == FeatureType::Bounding && f->combineOp == 2)) return ConGeom::Plane;
     if (f->type == FeatureType::Revolve || (f->type == FeatureType::Pattern && !f->alongPath)) return ConGeom::Axis;
     return -1;
 }

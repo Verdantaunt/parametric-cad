@@ -26,6 +26,7 @@ struct Piece {  // a flat, convex bit of surface
     std::vector<vec3> at;     // its corners
     vec3              n;      // the way it looks
     bool              sharp;  // nothing carries on smoothly from it
+    std::vector<double> bend; // for each corner: how far the surface turns inwards there, in radians (0 = it doesn't)
 };
 
 struct Surface {
@@ -95,10 +96,32 @@ std::vector<vec3> outline(std::vector<vec3> points, vec3 n, double& size) {
     return out;
 }
 
+// For each corner: the faces round it, if the surface bends inwards at one or more of the edges that meet there (the bottom of a groove,
+// the foot of a post). Nothing for the other corners.
+std::vector<std::vector<int>> hollows(const Surface& s) {
+    std::vector<char> in(s.verts.size(), 0);
+    for (size_t t = 0; t < s.tris.size(); t++)
+        for (int k = 0; k < 3; k++) {
+            const int o = s.next[t][k], a = s.tris[t][k], b = s.tris[t][(k + 1) % 3];
+            const vec3 along = s.verts[b] - s.verts[a];
+            if (o < 0 || linalg::dot(linalg::cross(s.normals[t], s.normals[o]), along) < -1e-4 * linalg::length(along)) in[a] = in[b] = 1;
+        }
+    std::vector<std::vector<int>> out(s.verts.size());
+    for (size_t t = 0; t < s.tris.size(); t++)
+        for (int v : s.tris[t]) if (in[v]) out[v].push_back((int)t);
+    return out;
+}
+
 // The surface as flat pieces: whole faces where they are convex, single triangles elsewhere.
 std::vector<Piece> piecesOf(const Surface& s, const std::vector<bool>& wanted) {
     std::vector<Piece> out;
     std::vector<bool> done(s.tris.size());
+    const std::vector<std::vector<int>> hollow = hollows(s);
+    auto bend = [&](int v, vec3 n) {
+        double least = 1;
+        for (int o : hollow[v]) least = std::min(least, linalg::dot(n, s.normals[o]));
+        return std::acos(std::clamp(least, -1.0, 1.0));
+    };
     for (size_t t = 0; t < s.tris.size(); t++) {
         if (done[t] || !wanted[t]) continue;
         std::vector<int> face{(int)t};
@@ -110,23 +133,52 @@ std::vector<Piece> piecesOf(const Surface& s, const std::vector<bool>& wanted) {
         for (int f : face)
             for (int o : s.next[f])
                 if (const double same = o < 0 ? 0 : linalg::dot(s.normals[o], s.normals[t]); same > 0.9 && same <= 1 - 1e-6) sharp = false;  // (less than that is only rounded numbers)
-        auto alone = [&](int f) { out.push_back({{s.verts[s.tris[f][0]], s.verts[s.tris[f][1]], s.verts[s.tris[f][2]]}, s.normals[t], sharp}); };
+        auto alone = [&](int f) { out.push_back({{s.verts[s.tris[f][0]], s.verts[s.tris[f][1]], s.verts[s.tris[f][2]]}, s.normals[f], sharp, {bend(s.tris[f][0], s.normals[f]), bend(s.tris[f][1], s.normals[f]), bend(s.tris[f][2], s.normals[f])}}); };
         if (face.size() == 1) { alone((int)t); continue; }
         std::vector<vec3> points;
-        double sum = 0, around = 0;
+        double sum = 0, around = 0, most = 0;
         for (int f : face) {
             sum += area(s, f);
-            for (int v : s.tris[f]) points.push_back(s.verts[v]);
+            for (int v : s.tris[f]) { points.push_back(s.verts[v]); most = std::max(most, bend(v, s.normals[t])); }
         }
+        // (an edge of the outline can be several edges in a row, and the corners between those aren't in it)
         std::vector<vec3> whole = outline(points, s.normals[t], around);
-        if (whole.size() >= 3 && around - sum < 1e-6 * around) out.push_back({whole, s.normals[t], sharp});
+        if (whole.size() >= 3 && around - sum < 1e-6 * around) out.push_back({whole, s.normals[t], sharp, std::vector<double>(whole.size(), most)});
         else for (int f : face) alone(f);
     }
     return out;
 }
 
+// The corners of what a piece takes away on the inside of the part: what it is on the outside doesn't matter there. Of the ball at each corner
+// that only takes the bit straight under the piece, and as much more as the surface turns inwards there. Round everything else, the pieces
+// beside it are nearer. That leaves a slab with a few sides instead of a ball's worth of little flats, for most pieces.
+// step: how far apart the corners of the ball are (radians)
+std::vector<vec3> inwards(const Piece& piece, const std::vector<vec3>& ball, double wall, double step) {
+    const double out = 0.5 * wall, wider = 0.02 * wall;
+    std::vector<vec3> points;
+    const size_t n = piece.at.size();
+    for (size_t k = 0; k < n; k++) {
+        vec3 v = piece.at[k];
+        if (piece.bend[k] == 0) {
+            // A little past its own edges, so that it reaches into the pieces beside it and through the sides of the part
+            const vec3 before = v - piece.at[(k + n - 1) % n], after = v - piece.at[(k + 1) % n];
+            const double a = linalg::length(before), b = linalg::length(after);
+            const vec3 way = (a > 0 ? before / a : vec3(0, 0, 0)) + (b > 0 ? after / b : vec3(0, 0, 0));
+            const double l = linalg::length(way);  // twice the cosine of half the corner
+            if (l > 1e-9) v += way * (wider * std::min(3.0, 1 / std::max(std::sqrt(std::max(0.0, 1 - l * l / 4)), 1e-3)) / l);
+        }
+        points.push_back(v + piece.n * out);
+        if (piece.sharp) points.push_back(v - piece.n * wall);
+        if (piece.sharp && piece.bend[k] == 0) continue;
+        const double reach = std::cos(std::min(3.1, piece.bend[k] + step)) * wall;
+        for (vec3 w : ball) if (-linalg::dot(w, piece.n) >= reach) points.push_back(v + w);
+    }
+    return points;
+}
+
 // All pieces, each swept with the convex shape `with` (its corners), a sharp-edged one also `straight` out on both sides, added together.
-Manifold sweepAll(std::vector<Piece> pieces, const std::vector<vec3>& with, double straight, const TimeLimit& limit) {
+// step: more than 0 when only what that takes away on the inside of the part is wanted (see `inwards`).
+Manifold sweepAll(std::vector<Piece> pieces, const std::vector<vec3>& with, double straight, double step, const TimeLimit& limit) {
     if (pieces.empty()) return {};
     // neighbours together, so that each group is a compact lump
     vec3 lo = pieces[0].at[0], hi = lo;
@@ -160,6 +212,7 @@ Manifold sweepAll(std::vector<Piece> pieces, const std::vector<vec3>& with, doub
         for (size_t i = g * kGroup; i < std::min(pieces.size(), (g + 1) * kGroup); i++) {
             std::vector<vec3> points;
             const Piece& piece = pieces[order[i].second];
+            if (step > 0) { hulls.push_back(Manifold::Hull(inwards(piece, with, straight, step))); continue; }
             for (vec3 v : piece.at) for (vec3 w : with) points.push_back(v + w);
             // The ball has corners: a flat face that looks between them would come out up to 4 % too thin without this. (Not on a round
             // face: there it would leave a step between each little flat and the next.)
@@ -188,7 +241,7 @@ Manifold shrinkPart(const Manifold& part, double wall, int segs, const TimeLimit
     manifold::MeshGL64 ball = Manifold::Sphere(wall, segs).GetMeshGL64();
     std::vector<vec3> with;
     for (size_t i = 0; i < ball.NumVert(); i++) with.push_back(ball.GetVertPos(i));
-    Manifold skin = sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with, wall, limit);
+    Manifold skin = sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with, wall, 7.0 / segs, limit);
     return limit.settle(part - skin);
 }
 
@@ -197,7 +250,7 @@ Manifold growPart(const Manifold& part, double room, int segs, const TimeLimit& 
     const manifold::MeshGL64 ball = Manifold::Sphere(room, segs).GetMeshGL64();
     std::vector<vec3> with;
     for (size_t i = 0; i < ball.NumVert(); i++) with.push_back(ball.GetVertPos(i));
-    return limit.settle(part + sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with, room, limit));
+    return limit.settle(part + sweepAll(piecesOf(s, std::vector<bool>(s.tris.size(), true)), with, room, 0, limit));
 }
 
 OpenFaces openFaces(const Manifold& part, const std::vector<std::pair<vec3, vec3>>& faces, double wall) {

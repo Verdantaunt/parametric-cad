@@ -63,6 +63,8 @@ struct BuildResult {
     // Sheet metal: where the sheet with this feature id is now, and whether it lies flat. (Until something else is done to its body than cutting it.)
     struct SheetPlace { int body = 1; bool flat = false; manifold::mat3x4 pose = manifold::mat3x4(manifold::la::identity); };
     std::map<int, SheetPlace>                  sheets;
+    std::map<int, std::vector<Feature::SheetEdge>> sheetEdges;  // the edges that flanges are on: to keep in the document
+    std::map<int, std::shared_ptr<const sheet::Net>> nets;  // sheets made from a solid: what came of it (Feature::net)
     std::shared_ptr<const BodySolids>          solids;
     std::map<uint32_t, int>                    importMarks;  // Manifold's number for the mesh of each opened STEP body: its feature
     std::map<uint32_t, std::pair<int, std::shared_ptr<const Skin>>> skins;  // ... and for lofts, sweeps and the like: the feature, and its smooth surfaces
@@ -151,6 +153,7 @@ struct Meeting { int body = 0; double shared = 0, own = 0; };  // mm^3: what the
 Meeting meets(const BuildResult& r, int tool, const std::set<int>& skip);
 // The bodies that `movers` would run into when they are all moved by `by`.
 std::vector<int> bodiesHit(const BuildResult& r, const std::vector<int>& movers, Matrix by);
+std::vector<int> bodiesHit(const BuildResult& r, const std::map<int, Matrix>& movers);  // each moved its own way; what moves isn't looked for
 // Places on a flat face where a joint can take hold (kinds as in JointSnap): the middles of holes and round edges,
 // the corners and the middles of straight edges. radius: of the hole.
 struct FacePoint { int kind = 0; Vector3 at{0, 0, 0}; float radius = 0; };
@@ -205,15 +208,28 @@ Feature placedJoint(const Feature& joint, const BuildResult& r);
 // The joint that places `body` last (nullptr if none, or if that joint has an error).
 // Of those before step `end`, with components and groups as they are at step `at`.
 const Feature* placingJoint(const Document& doc, const BuildResult& r, int body, int end = 1 << 30, int at = 1 << 30);
+// While one of these is alive, the document and the build it was made with aren't changed: placingJoint looks things up instead
+// of going through all steps for each body, which takes long with hundreds of parts. Making one inside another costs nothing.
+class StillAssembly {
+public:
+    StillAssembly(const Document& doc, const BuildResult& r);
+    ~StillAssembly();
+    StillAssembly(const StillAssembly&) = delete;
+    StillAssembly& operator=(const StillAssembly&) = delete;
+    struct Map;
+private:
+    std::unique_ptr<Map> m_map;
+    const Map*           m_before = nullptr;
+};
 // Bodies that ride along when `body` moves: those jointed onto it, and onto them, and so on.
 std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int body);
 // How far a moving joint can go from where it rests before its body (with the bodies it carries)
-// runs into another body, inside motionMin..motionMax. Returns false (and the full range) when the
-// bodies already overlap where they rest, so contact can't be judged.
+// runs into another body, inside motionMin..motionMax. Two bodies that overlap where they rest already are not
+// looked at (a shaft pressed into its bearing); false says that there were some.
 // way: which of its ways to move (dofCount). An endless turn that meets nothing gets the range kEndless.
 bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48, int way = 0);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
-extern int g_previewShell;
+extern thread_local int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges and faces).
 // Which whole faces (triFace) run smoothly into each other, like a wall and the rounding beside it. At least one of
 // the two is curved: flat faces that hardly bend are still faces of their own.

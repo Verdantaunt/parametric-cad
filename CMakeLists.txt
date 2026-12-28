@@ -49,6 +49,7 @@ add_executable(ParametricCAD
     src/Desktop.cpp
     src/CrashSave.cpp
     src/App.cpp
+    src/AppRebuild.cpp
     src/AppConstruct.cpp
     src/AppTools.cpp
     src/AppFaces.cpp
@@ -63,11 +64,13 @@ add_executable(ParametricCAD
     src/CheckImport.cpp
     src/CheckSkin.cpp
     src/CheckMend.cpp
+    src/CheckSweep.cpp
     src/CheckTogether.cpp
     src/CheckSpeed.cpp
     src/CheckFuzz.cpp
     src/CheckAssembly.cpp
     src/CheckJoints.cpp
+    src/CheckMechanisms.cpp
     src/CheckTools.cpp
     src/CheckRender.cpp
     src/CheckSketch.cpp
@@ -75,12 +78,13 @@ add_executable(ParametricCAD
     src/MeshImport.cpp src/ThreeMfImport.cpp src/MeshRepair.cpp src/MeshReduce.cpp src/Skin.cpp
     src/StepRead.cpp src/StepWrite.cpp src/AppStep.cpp src/AppImport.cpp
     src/SketchEdit.cpp
-    src/SketchLines.cpp
+    src/SketchLines.cpp src/SketchAuto.cpp src/SketchFollow.cpp
     src/AppLines.cpp
     src/AppDrawTools.cpp
     src/SketchSolver.cpp
     src/DxfIO.cpp
     src/SheetMetal.cpp
+    src/SheetConvert.cpp
     src/Console.cpp
     src/AppDraw.cpp
     src/AppHistory.cpp
@@ -150,11 +154,12 @@ add_executable(ParametricCAD
     src/VersionStore.cpp
     src/Updater.cpp
     src/Drawing.cpp
-    src/Bores.cpp
+    src/Bores.cpp src/DrawTurned.cpp
     src/Fits.cpp
     src/DrawTemplates.cpp
     src/AppDrawSheet.cpp
     src/CheckDrawing.cpp
+    src/CheckDrawn.cpp
     src/AppDrawing.cpp
     src/Render.cpp
     src/RenderTrace.cpp

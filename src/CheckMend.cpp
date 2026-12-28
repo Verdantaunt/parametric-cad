@@ -70,6 +70,13 @@ void checkWindow() {
     m.doc.features.pop_back();
     refuses("window-one-side", m, m.onFaces(FeatureType::DeleteFace, {left}), "don't meet");
     m.doc.features.pop_back();
+    for (const auto& [name, two] : {std::pair{"window-left-and-right", std::pair{left, right}}, std::pair{"window-low-and-high", std::pair{high, low}}}) {
+        m.onFaces(FeatureType::DeleteFace, {two.first, two.second});  // two that never touch: the whole window goes
+        expect(name, m, whole);
+        const size_t now = m.build().edges.size();
+        report(now == lines, std::string(name) + "-lines", std::to_string(now) + " lines (want " + std::to_string(lines) + ")");
+        m.doc.features.pop_back();
+    }
     m.onFaces(FeatureType::DeleteFace, {left, right, low, high});
     expect("window-away", m, whole);
     const size_t after = m.build().edges.size();
@@ -267,6 +274,34 @@ void checkThreadsStay() {
     refuses("thread-not-pulled", m, pull, "That is a thread");
 }
 
+// Two inside roundings that meet at an outside corner run on until they meet, all the way round the foot of a post.
+void checkFootOfAPost() {
+    const float r = 4;
+    const auto post = [&](bool bevel, float plate) {
+        Maker m;
+        m.box(plate, plate, 10);
+        m.extrude(m.sketch(10, {{0, 0, 30, 20}}), 30);
+        m.at(m.fillet(r, [](Vector3 p) { return is(p.y, 10) && std::fabs(p.x) < 15.1f && std::fabs(p.z) < 10.1f; })).edgeChamfer = bevel;
+        return m;
+    };
+    for (const bool bevel : {false, true}) {
+        Maker m = post(bevel, 80);
+        // the profile beside each side, and in each corner a square with the lower of the two: that is the profile's area for each
+        // bit of height, squared: height h over the plate is there from the corner to where the profile is that high
+        double corner = 0;
+        const int steps = 20000;
+        const float side = r * (bevel ? 0.5f : 1 - PI / 4) * r;
+        for (int k = 0; k < steps; k++) {
+            const double h = r * (k + 0.5) / steps, wide = bevel ? r - h : r - std::sqrt(r * r - (r - h) * (r - h));
+            corner += wide * wide * r / steps;
+        }
+        const double want = 80 * 80 * 10 + 30 * 20 * 30 + 2 * (30 + 20) * side + 4 * corner;
+        expect(bevel ? "foot-of-post-bevel" : "foot-of-post", m, want, 1e-4);
+        const int thin = filmsOf(m);
+        report(thin == 0, bevel ? "foot-of-post-bevel-lines" : "foot-of-post-lines", std::to_string(thin) + " thin lines");
+    }
+}
+
 }  // namespace
 
 int checkMend() {
@@ -274,6 +309,7 @@ int checkMend() {
     checkDrillsIntoThePart();
     checkThreadsStay();
     checkTightCorners();
+    checkFootOfAPost();
     checkRoundingsFollow();
     checkTaperedKnob();
     checkThroughTheWall();

@@ -46,7 +46,7 @@ If a coloured plane is in front of the face you want, turn the view first, or pr
 | --- | --- | --- | --- |
 | <img src="icons/Select.png" width="32" alt=""> | Select | `Esc` | Drag a point, a line or the edge of a circle. What is joined to it follows. |
 | <img src="icons/SketchFillet.png" width="32" alt=""> | Fillet or chamfer | `F` | Click corners to round them or cut them off, or two lines that don't meet. The next corners get the same size. |
-| <img src="icons/Offset.png" width="32" alt=""> | Offset | `O` | An outline at a distance from the shape. On an open line it makes a wall. An offset can be offset again. |
+| <img src="icons/Offset.png" width="32" alt=""> | Offset | `O` | Click a line or a shape, move to one side, and click or type how far. You get real lines with sharp corners, and a dimension that keeps the distance. For a wall round an open line, set **Open lines** to **Wall** in the panel. |
 | <img src="icons/Trim.png" width="32" alt=""> | Trim | `T` | Click a piece to cut it back to where it crosses something. Hold the button down and run over several. |
 | <img src="icons/Extend.png" width="32" alt=""> | Extend | `U` | Click near the end of a line to make it reach the next shape. |
 | <img src="icons/Mirror.png" width="32" alt=""> | Mirror | `Shift+I` | Select lines or shapes, then click a straight line or an axis. The copy follows the original. |
@@ -54,7 +54,7 @@ If a coloured plane is in front of the face you want, turn the view first, or pr
 | <img src="icons/Move.png" width="32" alt=""> | Move / Copy | `M` | Type distances, an angle or a scale, or click a point and then where it should go. |
 | <img src="icons/Break.png" width="32" alt=""> | Break in two | list | Click a line where it should be split. |
 | <img src="icons/Honeycomb.png" width="32" alt=""> | Honeycomb fill | list | Fills a closed shape with hexagons or Voronoi cells. |
-| <img src="icons/Project.png" width="32" alt=""> | Project | `P` | Click a face or an edge of the part to put it in the sketch. It stays tied to the part. |
+| <img src="icons/Project.png" width="32" alt=""> | Project | `P` | Click a face or an edge of the part, or a line of an earlier sketch that is visible, to put it in the sketch. Click inside a shape of another sketch to get all of it. It follows what it came from. |
 | <img src="icons/Intersect.png" width="32" alt=""> | Intersect | list | Click a face or an edge that goes through the sketch plane to put the line where they meet in the sketch. It stays tied to the part. |
 
 `Ctrl+C`, `Ctrl+V` and `Ctrl+D` copy, paste and duplicate shapes.
@@ -101,5 +101,7 @@ Not blue? Then there is a gap somewhere. Look for two ends that don't meet.
 **Canvas**, in the list under INSERT, puts a picture on the sketch plane. Set its width in mm and draw on top. **Trace a picture** makes outlines from a picture for you, and works best on simple pictures with strong contrast.
 
 ## The sketch panel
+
+**Show what can move** wiggles what isn't held yet, one thing at a time. **Constrain the rest** adds constraints and dimensions until nothing can move.
 
 Switches for the grid, snapping, points, dimensions and constraints. **Slice** cuts the part open at the sketch so that you can see inside. **Plane offset** lifts the sketch off its plane, and **Plane tilt** leans it.
