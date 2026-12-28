@@ -213,7 +213,7 @@ std::vector<int> carriedBodies(const Document& doc, const BuildResult& r, int bo
 // way: which of its ways to move (dofCount). An endless turn that meets nothing gets the range kEndless.
 bool freeRange(const Document& doc, const BuildResult& r, const Feature& joint, float& lo, float& hi, int steps = 48, int way = 0);
 // The shell feature being edited: it is built rougher so typing stays quick. -1 = none.
-extern int g_previewShell;
+extern thread_local int g_previewShell;
 // The part as it was just before feature `beforeId` (for picking its edges and faces).
 // Which whole faces (triFace) run smoothly into each other, like a wall and the rounding beside it. At least one of
 // the two is curved: flat faces that hardly bend are still faces of their own.

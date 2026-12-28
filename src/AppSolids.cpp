@@ -239,7 +239,7 @@ void App::startSolidTool(FeatureType type) {
     m_drawHid  = -1;
     addFeature(f);
     if (drawn.sketch >= 0) useDrawing(*m_doc.find(f.id), drawn.sketch, drawn.shapes);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
     beginEdit(true);
     m_featureId       = f.id;
     m_selectedFeature = f.id;
@@ -311,7 +311,7 @@ void App::panelSplitWith(Feature* f) {
 
 // Puts the plane halfway through the body as it is before this split
 void App::splitMiddle(Feature& f) {
-    const BuildResult before = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    const BuildResult before = buildModelBefore(m_doc, f.id, buildMemory());
     float lo = 1e30f, hi = -1e30f;
     for (size_t b = 0; b < before.bodyIds.size(); b++) {
         if (before.bodyIds[b] != std::max(1, f.body)) continue;

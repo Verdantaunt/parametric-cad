@@ -34,6 +34,7 @@
 #include <numeric>
 #include <tuple>
 #include <map>
+#include <mutex>
 #include <set>
 
 using manifold::CrossSection;
@@ -2847,7 +2848,7 @@ BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* mem
     return buildSafely(d, memory, true);
 }
 
-int g_previewShell = -1;
+thread_local int g_previewShell = -1;
 static thread_local int g_step = 0;  // the step being built (as many as there are steps = after the last one)
 
 // The hollow to cut out of `part` for a shell. Shrinking a whole part takes seconds on bigger parts, so the last few results are kept and reused while the part
@@ -2858,13 +2859,17 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
         Manifold            cut;
     };
     static std::vector<Entry> cache;
+    static std::mutex guard;  // (a picture of another design can be made while this one is worked out)
     manifold::Box bb = part.BoundingBox();
     std::vector<double> key = partKey(part);
     key.insert(key.end(), {wall, (double)segs});
     for (const EdgeRef& e : faces)
         for (double v : {e.a.x, e.a.y, e.a.z, e.n1.x, e.n1.y, e.n1.z}) key.push_back(v);
-    for (const Entry& c : cache)
-        if (c.key == key) return c.cut;
+    {
+        std::lock_guard<std::mutex> hold(guard);
+        for (const Entry& c : cache)
+            if (c.key == key) return c.cut;
+    }
 
     if (std::min({bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z}) <= 2.0 * wall) { error = "The wall is too thick for this part"; return {}; }
     const std::string slow = "This part is too detailed to hollow out: stopped after " + std::to_string((int)g_stepSeconds) + " s. Move the shell to before the small details, or right-click this step in the timeline and let it run to the end";
@@ -2907,6 +2912,7 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     }
     if (!late && cut.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
     if (late) { rememberSlow(key); stopped = true; error = slow; return {}; }
+    std::lock_guard<std::mutex> hold(guard);
     cache.push_back({key, cut});
     if (cache.size() > 6) cache.erase(cache.begin());
     return cut;
