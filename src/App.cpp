@@ -1094,6 +1094,7 @@ bool App::pickProfileUnderMouse(int& sketchId, int& shapeId) const {
             if (closed ? tool->type == FeatureType::Web : tool->type == FeatureType::Emboss) continue;
             pathPick = true;
         }
+        if (closed && m_mode == Mode::PickProfile && (m_newFeatureType == FeatureType::Flange || m_newFeatureType == FeatureType::Bend)) continue;  // these follow a line
         if (!closed && !pathPick) continue;  // a sweep path may be an open line
         // A sketch that is shown wins over a hidden one, then the nearest, then (in the same plane) the smallest area
         const float same = std::max(0.01f, dist * 1e-4f);
@@ -4427,7 +4428,7 @@ void App::handleViewportClick() {
             if (m_hoverFace < 0 || !threadOnRound(m_hoverFace)) message("Click a round face, like a rod or a hole, or a circle in a sketch");
             break;
         }
-        if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : offersHidden() ? "Click inside a closed shape" : "Click inside a closed shape. A hidden sketch: click its eye in the browser first"); break; }
+        if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Flange ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : offersHidden() ? "Click inside a closed shape" : "Click inside a closed shape. A hidden sketch: click its eye in the browser first"); break; }
         bool twoPicks = (m_newFeatureType == FeatureType::Loft || m_newFeatureType == FeatureType::Sweep) && !m_newPipe;
         if (twoPicks && m_loftFirstSketch < 0) {
             m_loftFirstSketch = m_hoverSketch;
@@ -4478,7 +4479,7 @@ void App::handleViewportClick() {
         if (m_loftAdding) {
             Feature* f = m_doc.find(m_featureId);
             if (!f || f->type != FeatureType::Loft) { m_loftAdding = false; break; }
-            if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : "Click inside a closed shape"); break; }
+            if (m_hoverSketch < 0) { message(m_newFeatureType == FeatureType::Rib || m_newFeatureType == FeatureType::Flange ? "Click an open line" : m_newFeatureType == FeatureType::Bend ? "Click a straight line across the plate" : "Click inside a closed shape"); break; }
             int lastSketch = f->loftMore.empty() ? f->sketchId2 : f->loftMore.back().first;
             if (m_hoverSketch == lastSketch) { message("Pick a shape in a different sketch"); break; }
             if (m_doc.indexOf(m_hoverSketch) > m_doc.indexOf(f->id)) { message("That sketch comes after the loft in the timeline"); break; }

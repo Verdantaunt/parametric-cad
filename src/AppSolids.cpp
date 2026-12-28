@@ -346,6 +346,21 @@ const Feature* App::fillTool() const {
     return f && f->type == FeatureType::Bounding && f->combineOp == 2 ? f : nullptr;
 }
 
+void App::drawLoftPoints() {
+    if (!picksLoft()) return;
+    const Camera cam = m_orbit.camera();
+    for (const Feature& sk : m_doc.features) {
+        if (sk.type != FeatureType::Sketch || sk.hidden) continue;
+        for (const Shape& s : sk.shapes) {
+            if (s.type != ShapeType::Polyline || s.closed || s.pts.size() != 1) continue;
+            const Vector2 p = ui::toScreen(sk.plane.to3D(s.pts[0]), cam);
+            const Color c = m_hoverSketch == sk.id && m_hoverProfile == s.id ? col::highlight : col::text;
+            DrawLineEx({p.x - 6, p.y}, {p.x + 6, p.y}, 1.5f, c);
+            DrawLineEx({p.x, p.y - 6}, {p.x, p.y + 6}, 1.5f, c);
+        }
+    }
+}
+
 void App::fillHover() {
     m_hoverCon = -1;
     if (!mouseInViewport()) return;

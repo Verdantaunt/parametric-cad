@@ -273,8 +273,8 @@ struct RoundLine {
     }
 };
 
-// `points` spread evenly along the loop. curve: the same on the curve that the loop's short pieces stand in for, and
-// corners: the ones on or beside a real corner.
+// `points` spread evenly along the loop, with one right on every corner. curve: the same on the curve that the loop's short
+// pieces stand in for, and corners: the ones on (or, with too many, beside) a real corner.
 static Polygon2 resample(const Polygon2& loop, int n, Polygon2& curve, std::vector<char>& corners) {
     size_t m = loop.size();
     std::vector<float> acc(m + 1, 0.0f);
@@ -285,15 +285,27 @@ static Polygon2 resample(const Polygon2& loop, int n, Polygon2& curve, std::vect
     const RoundLine line(flat, true);
     curve.clear();
     corners.assign(n, 0);
+    std::vector<std::pair<int, float>> fixed;  // point, and how far along the loop its corner is
     for (size_t i = 0; i < m; i++) {
         if (!line.corner[i]) continue;
         const float at = acc[i] / total * n;
+        const int near = std::max((int)std::lround(at), fixed.empty() ? 0 : fixed.back().first + 1);
+        if (near < n && std::fabs(near - at) < 1.5f) { corners[near] = 1; fixed.push_back({near, acc[i]}); continue; }
         corners[(int)std::floor(at + 1e-3f) % n] = corners[(int)std::ceil(at - 1e-3f) % n] = 1;
+    }
+    std::vector<float> stand(n);
+    for (int k = 0; k < n; k++) stand[k] = total * k / n;
+    for (size_t i = 0; i < fixed.size(); i++) {  // evenly from corner to corner
+        const auto [from, a] = fixed[i];
+        const int   to = i + 1 < fixed.size() ? fixed[i + 1].first : fixed[0].first + n;
+        const float b = i + 1 < fixed.size() ? fixed[i + 1].second : fixed[0].second + total;
+        for (int k = from; k < to; k++) { const float d = a + (b - a) * (k - from) / (to - from); stand[k % n] = d >= total ? d - total : d; }
     }
     Polygon2 out;
     size_t seg = 0;
     for (int k = 0; k < n; k++) {
-        float d = total * k / n;
+        const float d = stand[k];
+        if (d < acc[seg]) seg = 0;
         while (seg + 1 < m && acc[seg + 1] <= d) seg++;
         float len = acc[seg + 1] - acc[seg];
         float t = len > 1e-9f ? (d - acc[seg]) / len : 0.0f;

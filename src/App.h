@@ -420,6 +420,7 @@ private:
     void           fillHover();
     void           fillClick();
     void           drawFill3D();
+    void           drawLoftPoints();  // sketch points that a loft can begin or end in
     void           drawFillDialog(Feature* f);
     void           panelDrawing(Feature* f, const char* label);
     void           panelSplitWith(Feature* f);

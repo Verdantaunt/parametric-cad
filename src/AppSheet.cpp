@@ -183,6 +183,7 @@ void App::startConvert() {
     m_featureId = m_selectedFeature = f.id;
     m_fieldUndoTaken = true;
     m_pickOneFace = false;
+    m_hoverFace = -1;
     if (const int tri = on >= 0 ? faceTri(face, on) : -1; tri >= 0) convertFace(*m_doc.find(f.id), tri);
     else rebuild();
     focusMainField(*m_doc.find(f.id));
@@ -229,7 +230,7 @@ void App::convertHover() {
 
 void App::convertClick() {
     Feature* f = m_doc.find(m_featureId);
-    if (m_hoverFace >= 0) { convertFace(*f, m_hoverFace); return; }
+    if (m_hoverFace >= 0) { convertFace(*f, m_hoverFace); focusMainField(*m_doc.find(m_featureId)); return; }
     if (!f->net || m_sheetHoverEdge < 0 || m_sheetHoverEdge >= (int)f->net->corners.size()) return;
     const sheet::Net::Corner c = f->net->corners[m_sheetHoverEdge];
     if (!c.bent && !c.ripped) { message("This corner is open already. Rip one of the others and it is bent instead"); return; }
@@ -754,7 +755,7 @@ bool App::drawSheetDialog(Feature* f) {
             if (f->ownRadius >= 0 && panelNumber(9509, "Radius (mm)", f->ownRadius) && f->ownRadius < 0) f->ownRadius = 0;
         }
     }
-    const bool wrong = idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !(f->type == FeatureType::Flange && f->edgeSeg < 0);
+    const bool wrong = idx >= 0 && idx < (int)m_build.errors.size() && !m_build.errors[idx].empty() && !(f->type == FeatureType::Flange && f->edgeSeg < 0) && !(f->convert && f->edges.empty());
     if (wrong) panelText(m_build.errors[idx].c_str(), problemColor(idx));
     else if (const sheet::Layout* L = s ? sheetNow(s->id) : nullptr)
         panelText(("Flat pattern " + num(L->flatW) + " x " + num(L->flatH) + " mm, " + std::to_string(L->bendLines.size()) + (L->bendLines.size() == 1 ? " bend" : " bends")).c_str(), col::subtle);
