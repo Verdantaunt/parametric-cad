@@ -1720,6 +1720,51 @@ static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool f
     return true;
 }
 
+// Where two inside edges end at an outside corner (the foot of a square post on a plate), both roundings run on past it until they meet
+// in a mitre. Each by itself would stop there with a cut-off end. These are the pieces that go into those corners.
+static std::vector<Manifold> mitres(const std::vector<std::pair<std::vector<EdgeRef>, bool>>& chains, float size, bool chamfer, const Manifold& part) {
+    struct End { size_t chain; Vector3 at, on; const EdgeRef* e; };  // on: the way it would run on
+    std::vector<End> ends;
+    for (size_t c = 0; c < chains.size(); c++) {
+        const auto& [chain, closed] = chains[c];
+        if (closed) continue;
+        const EdgeRef &first = chain.front(), &last = chain.back();
+        ends.push_back({c, first.a, Vector3Normalize(Vector3Subtract(first.a, first.b)), &first});
+        ends.push_back({c, last.b, Vector3Normalize(Vector3Subtract(last.b, last.a)), &last});
+    }
+    std::vector<Manifold> out;
+    for (size_t i = 0; i < ends.size(); i++)
+        for (size_t k = i + 1; k < ends.size(); k++) {
+            const End &p = ends[i], &q = ends[k];
+            if (!p.e->concave || !q.e->concave || p.chain == q.chain || Vector3Distance(p.at, q.at) > 1e-3f) continue;
+            // (an outside edge that is rounded in the same step and ends there takes the corner away)
+            if (std::any_of(ends.begin(), ends.end(), [&](const End& o) { return !o.e->concave && Vector3Distance(o.at, p.at) < 1e-3f; })) continue;
+            const Vector3 pn[2] = {Vector3Normalize(p.e->n1), Vector3Normalize(p.e->n2)}, qn[2] = {Vector3Normalize(q.e->n1), Vector3Normalize(q.e->n2)};
+            for (int a = 0; a < 2; a++)
+                for (int b = 0; b < 2; b++) {
+                    // one flat face under both of them, and each runs on out of the other's wall
+                    if (Vector3DotProduct(pn[a], qn[b]) < 0.9999f || Vector3DotProduct(p.on, qn[1 - b]) < 0.05f || Vector3DotProduct(q.on, pn[1 - a]) < 0.05f) continue;
+                    std::string cant;
+                    Manifold both[2];
+                    for (int s = 0; s < 2; s++) {
+                        const End& o = s ? q : p;
+                        EdgeRef more = *o.e;
+                        more.a = Vector3Subtract(o.at, Vector3Scale(o.on, 0.02f));
+                        more.b = Vector3Add(o.at, Vector3Scale(o.on, 8 * size));
+                        both[s] = edgeCutter(more, size, chamfer, cant, true, {});
+                    }
+                    if (!cant.empty()) continue;
+                    const Manifold corner = both[0] ^ both[1];
+                    if (corner.IsEmpty()) continue;
+                    // there has to be a floor under all of it
+                    const manifold::vec3 up(pn[a].x, pn[a].y, pn[a].z);
+                    const Manifold foot = corner.TrimByPlane(-up, -linalg::dot(up, manifold::vec3(p.at.x, p.at.y, p.at.z)));
+                    if ((foot - part).Volume() < 0.02 * foot.Volume()) out.push_back(corner);
+                }
+        }
+    return out;
+}
+
 // What a fillet or chamfer takes off at these edges, and what it adds at inside ones. Nothing when something is wrong.
 // `size2` (when it is 0 or more) is the radius at the other end of an edge, or the bevel's distance on its other side.
 static std::vector<Manifold> edgeRoundings(const std::vector<EdgeRef>& edges, float size, bool chamfer, const Manifold& part, std::string& error, float size2, bool swap) {
@@ -1739,6 +1784,7 @@ static std::vector<Manifold> edgeRoundings(const std::vector<EdgeRef>& edges, fl
       (concave ? fillers : cutters).push_back(c);
     }
     if (!error.empty()) return {};
+    if (!two) for (const Manifold& corner : mitres(chains, size, chamfer, part)) fillers.push_back(corner);
     return {Manifold::BatchBoolean(cutters, manifold::OpType::Add), Manifold::BatchBoolean(fillers, manifold::OpType::Add)};
 }
 
