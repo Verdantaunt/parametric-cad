@@ -614,6 +614,7 @@ void App::panelBody(Feature& f, const char* label, int& value, bool allowAll, bo
 
 bool App::panelButton(const char* label, const char* why) {
     // OK / Apply and Cancel stand side by side at the bottom right, the rest fill the row
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !std::strcmp(label, "OK")) m_closing = m_frame;
     bool main = !std::strcmp(label, "OK") || !std::strcmp(label, "Apply"), cancel = !std::strcmp(label, "Cancel"), alone = !std::strcmp(label, "Done") || !std::strcmp(label, "Close");
     if (m_panelClipped && (main || alone || cancel)) {
         m_dialogNeeds = m_panelY + m_dialogScroll - m_dialogRect.y;

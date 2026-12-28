@@ -1,6 +1,7 @@
 // App logic: modes, input and document changes. Drawing and widgets live in AppDraw.cpp.
 
 #include "App.h"
+#include "BuildCache.h"
 #include "Parameters.h"
 #include "CrashSave.h"
 #include "Desktop.h"
@@ -84,11 +85,10 @@ void dropPart(PartMesh& part) {
     part = PartMesh{};
 }
 
-void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
-    part = PartMesh{};
-    if (tris.empty()) return;
+// The corners and how the light falls on them, ready to be sent to the graphics card. Can be done on any thread.
+static Mesh shadedMesh(const Triangle3* tris, size_t count) {
     Mesh mesh{};
-    mesh.triangleCount = (int)tris.size();
+    mesh.triangleCount = (int)count;
     mesh.vertexCount   = mesh.triangleCount * 3;
     mesh.vertices = (float*)MemAlloc(mesh.vertexCount * 3 * sizeof(float));
     mesh.normals  = (float*)MemAlloc(mesh.vertexCount * 3 * sizeof(float));
@@ -103,9 +103,9 @@ void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shade
         return h ^ h >> 31;
     };
     // the corners, those at the same place next to each other
-    std::vector<std::pair<uint64_t, int>> corners(tris.size() * 3);
-    std::vector<Vector3> weighted(tris.size());
-    for (size_t i = 0; i < tris.size(); i++) {
+    std::vector<std::pair<uint64_t, int>> corners(count * 3);
+    std::vector<Vector3> weighted(count);
+    for (size_t i = 0; i < count; i++) {
         const Triangle3& t = tris[i];
         weighted[i] = Vector3CrossProduct(Vector3Subtract(t.b, t.a), Vector3Subtract(t.c, t.a));  // length = 2 x area
         int k = (int)i * 3;
@@ -138,10 +138,19 @@ void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shade
             mesh.normals[k] = n.x; mesh.normals[k + 1] = n.y; mesh.normals[k + 2] = n.z;
         }
     }
+    return mesh;
+}
+
+static void sendPart(PartMesh& part, Mesh mesh, Shader shader) {
     UploadMesh(&mesh, false);
     part.model = LoadModelFromMesh(mesh);
     part.model.materials[0].shader = shader;
     part.loaded = true;
+}
+
+void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader) {
+    part = PartMesh{};
+    if (!tris.empty()) sendPart(part, shadedMesh(tris.data(), tris.size()), shader);
 }
 
 
@@ -534,6 +543,34 @@ void App::runBench() {
     for (bool last : {true, false})
         if (int at = nudge(last); at >= 0)
             time(last ? "edit the last extrude" : "edit the first extrude", 3, [&](int i) { m_doc.features[at].distance += 0.1f + 0.1f * i; rebuild(); });
+    // How long the program doesn't answer: pulling the arrow of a step in the middle of the timeline, and closing its dialog
+    std::vector<int> pulls;
+    for (const Feature& f : m_doc.features) if (f.type == FeatureType::Extrude) pulls.push_back(f.id);
+    for (const bool beside : {false, true}) {
+        if (pulls.empty()) break;
+        const int id = pulls[pulls.size() / 3];
+        editFeature(id);
+        frame();
+        double worst = 0, sum = 0;
+        auto step = [&](const std::function<void()>& f) { const double t0 = GetTime(); f(); frame(); m_frame++; const double t = (GetTime() - t0) * 1000; worst = std::max(worst, t); sum += t; };
+        for (int k = 0; k < 20; k++) step([&] { m_doc.find(id)->distance += 0.07f; if (beside) rebuildSoon(); else rebuild(); });
+        while (m_job) frame();
+        std::printf("%-30s %9.2f ms a picture, %.2f ms at worst\n", beside ? "pulling an arrow" : "the same, waiting each time", sum / 20, worst);
+        m_doc.find(id)->distance += 0.07f;
+        worst = 0;
+        if (beside) m_closing = m_frame;
+        const double t0 = GetTime();
+        step([&] { finishFeature(true); });
+        while (m_job) step([] {});
+        std::printf("%-30s %9.2f ms at worst, ready after %.2f ms\n", beside ? "OK" : "the same, waiting", worst, (GetTime() - t0) * 1000);
+    }
+    std::string file;
+    time("making the file's text", 3, [&](int) { file = ::saveDocument(forFile()); });
+    time("reading it", 3, [&](int) { Document d; std::string err; loadDocument(file, d, err); });
+    std::printf("%-30s %9.2f MB\n", "the file", file.size() / 1e6);
+    if (std::ifstream status("/proc/self/status"); status)  // (Linux only)
+        for (std::string line; std::getline(status, line);)
+            if (line.rfind("VmRSS", 0) == 0 || line.rfind("VmHWM", 0) == 0) std::printf("%-30s %9.0f MB\n", line[2] == 'R' ? "memory" : "memory at most", std::atof(line.c_str() + 6) / 1024);
     Vector2 mid = {(float)GetScreenWidth() / 2, (float)GetScreenHeight() / 2};
     int hits = 0;
     time("body under the mouse", 20, [&](int i) { SetMousePosition((int)mid.x + i, (int)mid.y); hits += pickBody() >= 0; });
@@ -1284,6 +1321,7 @@ std::vector<PartMesh> App::keepMeshes(const BuildResult& next) {
 bool App::goesOn() {
     const int field = m_typedFrame == m_frame || m_typedLate ? m_focusField : -1, press = IsMouseButtonDown(MOUSE_BUTTON_LEFT) ? m_presses : -1;
     const bool same = (field >= 0 && field == m_firmField) || (press >= 0 && press == m_firmPress);
+    if (m_carryOn) return true;
     m_firmField = field;
     m_firmPress = press;
     return same;
@@ -1294,16 +1332,21 @@ void App::rebuild() {
         m_rebuildAt = GetTime() + 0.45;
         return;
     }
+    dropBuild();
+    const BuildAsk ask = startBuild();
+    finishBuild(work(m_doc, ask, m_buildMemory.get()));
+}
+
+// Gets the design ready to be built, and says what is to be built of it.
+App::BuildAsk App::startBuild() {
     m_rebuildAt = 0;
     m_building = true;
-    double started = GetTime();
-    m_buildCount++;
     m_firmPicks.beforeBuild(m_doc, goesOn());
     m_paramError = applyParameters(m_doc);
     updateAttachedPlanes(m_doc);
     keepSolid();
-    chooseOperation();
-    g_previewShell = editingFaces() ? m_featureId : -1;
+    if (m_autoOp >= 0)
+        if (const Feature* f = m_doc.find(m_autoOp); !f || !hasOperation(f->type)) m_autoOp = -1;
     if (m_rollback >= (int)m_doc.features.size()) m_rollback = -1;
     syncComponents(m_doc);
     tidyGroups(m_doc);
@@ -1311,22 +1354,31 @@ void App::rebuild() {
         m_doc.loopHold.clear();
         for (int way = 0; way < dofCount(*m_doc.find(m_featureId)); way++) m_doc.loopHold.push_back(dofKey(m_featureId, way));
     }
-    BuildResult next;
     m_builtUpTo = buildLimit();
-    if (m_builtUpTo >= 0) {  // rolled back: build as if the later features weren't there yet
-        Document upTo = m_doc;
-        for (size_t i = m_builtUpTo; i < upTo.features.size(); i++) upTo.features[i].suppressed = true;
-        next = buildModel(upTo, m_buildMemory.get());
-        if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && g_previewShell < 0) started += monkeyCompare(upTo, next);  // (a shell's preview may use the finer one it has)
-    } else {
-        next = buildModel(m_doc, m_buildMemory.get());
-        if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && g_previewShell < 0) started += monkeyCompare(m_doc, next);
-    }
+    g_previewShell = editingFaces() ? m_featureId : -1;
+    return {m_builtUpTo, g_previewShell, m_autoOp, m_hiddenBodies};
+}
+
+// The part is worked out: from here on it is the one that is shown.
+void App::finishBuild(Built built) {
     m_building = false;
-    std::vector<PartMesh> meshes = keepMeshes(next);
-    m_build = std::move(next);
+    m_buildCount++;
+    if (built.operation)
+        if (Feature* f = m_doc.find(m_autoOp)) { f->cut = built.operation->cut; f->body = built.operation->body; }
+    if (m_monkeyCount > 0 && m_buildCount % 4 == 0 && !editingFaces()) monkeyCompare(built.doc, built.part);  // (a shell's preview may use the finer one it has)
+    m_builtSteps.clear();
+    for (const Feature& f : m_doc.features) m_builtSteps.push_back(f.id);
+    std::vector<PartMesh> meshes = keepMeshes(built.part);
+    m_build = std::move(built.part);
+    if (built.faces.triFace.size() == m_build.tris.size() && !m_build.empty) {  // as makeFaces does
+        m_edgeBuild = std::move(built.faces);
+        m_conBodies.clear();
+        m_pickedOf = m_roundOf = m_chainBuild = nullptr;
+        m_pickBuilt = m_buildCount;
+        m_pickMesh  = m_edgeBuild.tris.data();
+    }
     if (m_interference) runInterference();  // keep the interference results up to date
-    m_buildSeconds = GetTime() - started;
+    m_buildSeconds = built.seconds;
     if (m_monkeyCount > 0 && m_buildSeconds > 1) {
         const Feature* f = m_doc.find(m_featureId >= 0 ? m_featureId : m_selectedFeature);
         std::fprintf(stderr, "  SLOW BUILD: %.1f s, %zu triangles, at %s (type %d)\n", m_buildSeconds, m_build.tris.size(), f ? f->name.c_str() : "?", f ? (int)f->type : -1);
@@ -1351,12 +1403,17 @@ void App::rebuild() {
     for (PartMesh& p : m_parts)
         dropPart(p);
     m_parts = std::move(meshes);
-    for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
-        if (m_parts[i].loaded) continue;
-        auto [a, b] = m_build.bodyTris[i];
-        std::vector<Triangle3> tris(m_build.tris.begin() + a, m_build.tris.begin() + b);
-        uploadPart(m_parts[i], tris, m_shader);
-        uploadEdgesOf(m_parts[i], m_build, m_build.bodyIds[i]);
+    std::vector<size_t> fresh;
+    for (size_t i = 0; i < m_build.bodyIds.size(); i++)
+        if (!m_parts[i].loaded && m_build.bodyTris[i].second > m_build.bodyTris[i].first) fresh.push_back(i);
+    std::vector<Mesh> ready(fresh.size());
+    sideBySide(fresh.size(), [&](size_t k) {
+        const auto [a, b] = m_build.bodyTris[fresh[k]];
+        ready[k] = shadedMesh(&m_build.tris[a], b - a);
+    });
+    for (size_t k = 0; k < fresh.size(); k++) {
+        sendPart(m_parts[fresh[k]], ready[k], m_shader);
+        uploadEdgesOf(m_parts[fresh[k]], m_build, m_build.bodyIds[fresh[k]]);
     }
     m_bodyCentres.assign(m_build.bodyIds.size(), Vector3{});
     for (size_t i = 0; i < m_build.bodyIds.size(); i++) {
@@ -1405,6 +1462,7 @@ void App::runToEnd(int id) {
 
 void App::needWholePart() {
     if (m_mode == Mode::EditFeature && m_builtUpTo != m_rollback) finishFeature(true);
+    landBuild();
 }
 
 void App::undo() {
@@ -1847,7 +1905,10 @@ void App::enterModel() {
         m_rollback = m_replaceRollback;
         rebuild();
     }
-    if (m_builtUpTo != buildLimit()) rebuild();  // a dialog is closed: what comes after that feature is back
+    if (m_builtUpTo != buildLimit()) {  // a dialog is closed: what comes after that feature is back
+        if (m_closing == m_frame) rebuildSoon();
+        else rebuild();
+    }
 }
 
 // Put a sketch on another plane or face: the timeline rolls back to it, so only what it can sit on is there to click.
@@ -2129,7 +2190,7 @@ void App::startCopy(FeatureType type) {
         if (hi - lo >= f.spacing) f.spacing = std::ceil((hi - lo) / 5) * 5 + 5;
     }
     addFeature(f);
-    if (type == FeatureType::Mirror || type == FeatureType::Pattern) m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());  // to click a face of
+    if (type == FeatureType::Mirror || type == FeatureType::Pattern) m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());  // to click a face of
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2560,7 +2621,7 @@ void App::startLayFlat() {
     f.body  = workBody();
     f.angle = 0;
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2631,7 +2692,7 @@ void App::startSplitScale(FeatureType type) {
     }
     addFeature(f);
     if (drawn.sketch >= 0) useDrawing(*m_doc.find(f.id), drawn.sketch, drawn.shapes);
-    if (type == FeatureType::Split) m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    if (type == FeatureType::Split) m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2725,7 +2786,7 @@ void App::startBodyShell() {
     for (const PartPick& p : given)
         if (p.flat) f.edges.push_back(faceRef(p));
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2759,7 +2820,7 @@ void App::startEdgeFillet(bool chamfer) {
             if (std::none_of(f.edges.begin(), f.edges.end(), [&](const EdgeRef& o) { return Vector3Distance(o.a, e.a) + Vector3Distance(o.b, e.b) < 1e-3f || Vector3Distance(o.a, e.b) + Vector3Distance(o.b, e.a) < 1e-3f; })) f.edges.push_back(e);
     }
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -2872,7 +2933,7 @@ void App::editFeature(int id) {
         return;
     }
     if (f->type == FeatureType::EdgeFillet || f->type == FeatureType::BodyShell || f->type == FeatureType::Joint || f->type == FeatureType::LayFlat || f->type == FeatureType::Mirror || f->type == FeatureType::Pattern || isFaceFeature(f->type) || f->type == FeatureType::Split ||
-        (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
+        (f->type == FeatureType::Extrude && f->extent == 2)) m_edgeBuild = buildModelBefore(m_doc, id, buildMemory());
     m_pickedOf = m_roundOf = m_chainBuild = nullptr;
     m_pickOneFace = f->type == FeatureType::Extrude && f->extent == 2 && f->edges.empty();
     m_faceChain   = f->type == FeatureType::Draft || f->type == FeatureType::Thicken;
@@ -2928,7 +2989,8 @@ void App::finishFeature(bool keep) {
     enterModel();
     if (first && !allInView()) fitView();  // the first solid is taller than the view was made for
     m_selectedFeature = m_doc.find(id) ? id : -1;
-    if (keep && wasShell) rebuild();  // the shell was a rough preview while editing; build it properly
+    if (keep && wasShell && m_closing == m_frame) rebuildSoon();
+    else if (keep && wasShell) rebuild();  // the shell was a rough preview while editing; build it properly
 }
 
 void App::duplicateFeature(int id) {
@@ -3237,7 +3299,7 @@ void App::projectFace() {
     const bool early = !cut && m_projTri < (int)m_build.triFeature.size() && m_doc.indexOf(m_build.triFeature[m_projTri]) < at;
     std::vector<PartEdge> edges;
     if (cut) edges = m_cutEdges;
-    if (early) edges = edgesIn(at + 1 < (int)m_doc.features.size() ? buildModelBefore(m_doc, sk->id, m_buildMemory.get()) : m_build, planeFromFace(m_projLoops[0][0], m_build.tris[m_projTri].normal));
+    if (early) edges = edgesIn(at + 1 < (int)m_doc.features.size() ? buildModelBefore(m_doc, sk->id, buildMemory()) : m_build, planeFromFace(m_projLoops[0][0], m_build.tris[m_projTri].normal));
     int added = 0, tied = 0, known = 0;
     for (const auto& loop : m_projLoops) {
         Shape t;
@@ -4782,6 +4844,7 @@ void App::handleShortcuts() {
         }
         if (m_drawingWs || m_renderWs) return;  // the rest is about bodies and steps, which can't be seen here
         if (IsKeyPressed(KEY_B) && m_mode == Mode::Model) {  // Compute All
+            dropBuild();
             m_buildMemory = makeBuildMemory();
             rebuild();
             const size_t bad = failedSteps().size();
@@ -4833,6 +4896,7 @@ void App::handleShortcuts() {
     if (m_mode == Mode::EditFeature) {
         if (esc && (m_loftAdding || m_drawPick)) m_loftAdding = m_drawPick = false;  // stop picking, keep the rest
         else if (enter) {
+            m_closing = m_frame;
             if (const char* why = cantFinish(); why[0]) message(why);
             else finishFeature(true);
         }
@@ -4980,11 +5044,13 @@ void App::handleShortcuts() {
 void App::frame() {
     ui::updateScale();  // window may have been resized, maximized or moved to another monitor
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) m_presses++;
+    tendBuild();
     if (m_rebuildAt > 0 && (GetTime() > m_rebuildAt || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_TAB) || IsKeyPressed(KEY_ESCAPE) ||
                             IsKeyDown(KEY_LEFT_CONTROL) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) {
         m_typedFrame = -1;
         m_typedLate = true;
-        rebuild();
+        if (GetTime() > m_rebuildAt) rebuildSoon();
+        else rebuild();
         m_typedLate = false;
     }
     runLater();
@@ -5028,7 +5094,7 @@ void App::frame() {
         draw();
         return;
     }
-    if (m_builtUpTo != buildLimit()) rebuild();
+    if (m_builtUpTo != buildLimit()) rebuildSoon();
     updateMotion(GetFrameTime());
     if (m_mode != Mode::EditFeature) checkComponents(false);  // a linked part's file changed?
 
@@ -5096,7 +5162,7 @@ void App::frame() {
             if (d != value) {
                 value = d;
                 m_dirty = true;
-                rebuild();
+                rebuildSoon();
             }
             onArrow = true;
         }
@@ -5171,7 +5237,7 @@ void App::frame() {
                     if (m_ctxOnFace) {
                         if (!facesReady()) {
                             const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
-                            m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, m_buildMemory.get());
+                            m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, buildMemory());
                         }
                         const TriangleHit on = hitPart(m_edgeBuild, ui::toWorldRay(GetMousePosition(), m_orbit.camera()), seenOnly());
                         m_ctxFlat = on && flatFace(on.tri);

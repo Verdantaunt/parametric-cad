@@ -56,7 +56,7 @@ const std::vector<PartEdge>& App::sketchEdges(const Feature& sk) const {
     // Only what is there before the sketch: it can't hang on something that is made from it.
     bool later = false;
     for (size_t i = m_doc.indexOf(sk.id) + 1; i < m_doc.features.size(); i++) later = later || !m_doc.features[i].suppressed;
-    const BuildResult before = later ? buildModelBefore(m_doc, sk.id, m_buildMemory.get()) : BuildResult{};
+    const BuildResult before = later ? buildModelBefore(m_doc, sk.id, buildMemory()) : BuildResult{};
     const BuildResult& part = later ? before : m_build;
     m_partEdges = edgesIn(part, sk.plane, m_hiddenBodies);
     m_half = halfModel(part, sk.plane, m_hiddenBodies);
@@ -477,7 +477,7 @@ void App::updateSketchDrag() {
         if (pulled.count(s.id) && ((s.type == ShapeType::Rect && (std::fabs(s.w) < 0.01f || std::fabs(s.h) < 0.01f)) || (s.type == ShapeType::Circle && s.diameter < 0.01f))) return;
     if (!m_dragMoved) { beginChange(); m_dragMoved = true; sk = currentSketch(); }
     sk->shapes = test.shapes;
-    rebuild();
+    rebuildSoon();
 }
 
 void App::endSketchDrag() {

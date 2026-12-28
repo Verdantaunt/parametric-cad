@@ -60,6 +60,7 @@ bool App::tabUnsaved(int i) const {
 // Switching
 
 void App::parkTab() {
+    landBuild();
     dwgCancel();  // a view or note halfway onto the sheet does not go along
     // Finish what is going on: an open dialog counts as OK, and a sketch opens again when you come back
     int sketch = m_mode == Mode::Sketch ? m_sketchId : -1;

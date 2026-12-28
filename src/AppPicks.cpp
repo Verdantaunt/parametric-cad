@@ -43,9 +43,10 @@ bool App::facesReady() {
 
 // m_edgeBuild: the part with a number for every face. Made again only when the part has changed.
 bool App::makeFaces() {
+    if (m_job) return false;  // the part that is shown is about to be replaced
     if (m_pickBuilt != m_buildCount || m_pickMesh != m_edgeBuild.tris.data()) {
         const bool back = m_rollback >= 0 && m_rollback < (int)m_doc.features.size();
-        m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, m_buildMemory.get());
+        m_edgeBuild = buildModelBefore(m_doc, back ? m_doc.features[m_rollback].id : -1, buildMemory());
         m_conBodies.clear();
         m_pickedOf = m_roundOf = m_chainBuild = nullptr;
         m_pickBuilt = m_buildCount;

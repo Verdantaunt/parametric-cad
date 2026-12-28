@@ -34,6 +34,7 @@
 #include <numeric>
 #include <tuple>
 #include <map>
+#include <mutex>
 #include <set>
 
 using manifold::CrossSection;
@@ -2847,7 +2848,7 @@ BuildResult buildModelBefore(const Document& doc, int beforeId, BuildMemory* mem
     return buildSafely(d, memory, true);
 }
 
-int g_previewShell = -1;
+thread_local int g_previewShell = -1;
 static thread_local int g_step = 0;  // the step being built (as many as there are steps = after the last one)
 
 // The hollow to cut out of `part` for a shell. Shrinking a whole part takes seconds on bigger parts, so the last few results are kept and reused while the part
@@ -2858,13 +2859,17 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
         Manifold            cut;
     };
     static std::vector<Entry> cache;
+    static std::mutex guard;  // (a picture of another design can be made while this one is worked out)
     manifold::Box bb = part.BoundingBox();
     std::vector<double> key = partKey(part);
     key.insert(key.end(), {wall, (double)segs});
     for (const EdgeRef& e : faces)
         for (double v : {e.a.x, e.a.y, e.a.z, e.n1.x, e.n1.y, e.n1.z}) key.push_back(v);
-    for (const Entry& c : cache)
-        if (c.key == key) return c.cut;
+    {
+        std::lock_guard<std::mutex> hold(guard);
+        for (const Entry& c : cache)
+            if (c.key == key) return c.cut;
+    }
 
     if (std::min({bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z}) <= 2.0 * wall) { error = "The wall is too thick for this part"; return {}; }
     const std::string slow = "This part is too detailed to hollow out: stopped after " + std::to_string((int)g_stepSeconds) + " s. Move the shell to before the small details, or right-click this step in the timeline and let it run to the end";
@@ -2907,6 +2912,7 @@ static Manifold shellCutter(const Manifold& part, float wall, const std::vector<
     }
     if (!late && cut.IsEmpty()) { error = "The wall is too thick for this part"; return {}; }
     if (late) { rememberSlow(key); stopped = true; error = slow; return {}; }
+    std::lock_guard<std::mutex> hold(guard);
     cache.push_back({key, cut});
     if (cache.size() > 6) cache.erase(cache.begin());
     return cut;
@@ -3373,6 +3379,7 @@ struct FeatureKey {
     bool operator==(const FeatureKey& o) const {
         return text == o.text && picture == o.picture && verts == o.verts && tris == o.tris && faces == o.faces && surfaces == o.surfaces;
     }
+    FeatureKey() = default;
     explicit FeatureKey(const Feature& f) : picture(f.canvasData), verts(f.meshVerts), tris(f.meshTris), faces(f.meshFaces), surfaces(f.meshSurfaces) {
         Document d;
         d.features.push_back(f);
@@ -3387,6 +3394,16 @@ struct FeatureKey {
         text = saveDocument(d);
     }
 };
+// The keys of these steps, several at a time: in a long timeline this is most of the work of a small change.
+static void keysFor(std::vector<FeatureKey>& keys, const Document& doc, const std::function<bool(size_t)>& which) {
+    std::vector<size_t> list;
+    for (size_t k = 0; k < keys.size(); k++) if (which(k)) list.push_back(k);
+    const size_t each = 24;  // (below that, starting a thread takes longer)
+    sideBySide((list.size() + each - 1) / each, [&](size_t part) {
+        for (size_t n = part * each; n < std::min(list.size(), (part + 1) * each); n++) keys[list[n]] = FeatureKey(doc.features[list[n]]);
+    });
+}
+
 // The picks of faces with a look of their own (RENDER), in the order BuildResult::lookFaces has them.
 static std::vector<EdgeRef*> lookPicks(Document& doc) {
     std::vector<EdgeRef*> out;
@@ -3536,7 +3553,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         };
         for (const Component& c : doc.components) held(doc.inside(c), c.after, c.then);
         for (const RigidGroup& g : doc.rigidGroups) if (!g.off) { run.units.push_back({-1}); held(g.bodies, g.after, g.then); }
-        for (const Feature& f : doc.features) run.keys.emplace_back(f);
+        run.keys.resize(count);
+        keysFor(run.keys, doc, [](size_t) { return true; });
         // Features that look at later ones: a sheet folds with the flanges and bends after it, and a pattern may
         // follow a sketch further on. From there on, everything counts as changed.
         size_t limit = count;
@@ -5753,13 +5771,11 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
         // doesn't change the part, so remember the features the way they will be.
         Document after = original;
         rememberPicks(after, r);
-        for (auto& [id, plane] : r.sketchPlanes) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
-        for (auto& [id, drawn] : r.sketches) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
-        for (auto& [id, picks] : r.picks) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
-        for (auto& [id, round] : r.holeRound) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
-        for (auto& [id, at] : r.holeAt)
-            if (const Feature* h = after.find(id)) if (int k = after.indexOf(h->sketchId); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
-        for (auto& [id, hinge] : r.jointHinges) if (int k = after.indexOf(id); k >= 0) run.keys[k] = FeatureKey(after.features[k]);
+        std::set<int> told;
+        auto tell = [&](const auto& list) { for (const auto& entry : list) told.insert(entry.first); };
+        tell(r.sketchPlanes); tell(r.sketches); tell(r.picks); tell(r.holeRound); tell(r.jointHinges);
+        for (auto& [id, at] : r.holeAt) if (const Feature* h = after.find(id)) told.insert(h->sketchId);
+        keysFor(run.keys, after, [&](size_t k) { return told.count(after.features[k].id) > 0; });
         run.solids = solids;
         run.result = r;
         // A shorter version of a design that is remembered (the part before the feature being edited) adds nothing.

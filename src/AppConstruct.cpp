@@ -96,7 +96,7 @@ void App::startConstruct(ConKind k) {
 // The part as it is before this feature, to pick from.
 void App::openConstruct(int id) {
     const Feature* f = m_doc.find(id);
-    m_edgeBuild = buildModelBefore(m_doc, id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, id, buildMemory());
     m_conBodies.clear();
     m_conHover = {};
     m_conMarksOf = -1;

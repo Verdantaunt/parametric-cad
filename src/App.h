@@ -32,6 +32,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <deque>
 #include <random>
 #include <map>
@@ -100,6 +101,7 @@ struct PartMesh {
 };
 void dropPart(PartMesh& part);  // frees it on the graphics card
 
+bool hasOperation(FeatureType t);  // does a step of this kind add or cut (AppEveryday.cpp)
 inline Color quiet() { return ColorLerp(ui::col::faint, ui::col::subtle, 0.55f); }  // small print that must still be readable
 std::string whenShort(int64_t time);  // "5 min ago", "yesterday", "14 Dec" (AppHome.cpp)
 void uploadPart(PartMesh& part, const std::vector<Triangle3>& tris, Shader shader);
@@ -207,6 +209,7 @@ private:
     void takeBack();            // the change that beginChange() began didn't work out
     static ui::Icon stepIcon(const Feature& f);
     void rebuild();
+    void rebuildSoon();  // the same, but the program doesn't wait for it when it takes long: see AppRebuild.cpp for when that will do
     void keepSolid();
     void undo();
     void redo();
@@ -605,7 +608,8 @@ private:
     int     currentBody() const;
     int     workBody() const;   // for a tool that works on one body: the selected one, or else currentBody()
     // ---- everyday help (AppEveryday.cpp) ----
-    void    chooseOperation();  // new extrude, revolve...: New body, Join or Cut, by how it meets the part
+    struct Operation { bool cut = false; int body = 0; };
+    static std::optional<Operation> operationFor(const Document& doc, int id, const std::set<int>& hidden, BuildMemory* memory);  // new extrude, revolve...: New body, Join or Cut, by how it meets the part
     std::string operationName(const Feature& f) const;  // "new body", "join" or "cut"
     void    copyBodies();
     void    pasteBodies(const std::vector<int>& bodies);
@@ -1061,6 +1065,22 @@ private:
     float           m_thinLimit = 1.0f;
     mutable std::vector<float> m_thinValues;  // wall thickness per triangle of m_build (worked out when shown)
     mutable int     m_thinFor = -1;           // the build m_thinValues belong to
+    // A build, in steps (AppRebuild.cpp)
+    struct BuildAsk { int upTo = -1, previewShell = -1, chooseFor = -1; std::set<int> hidden; bool faces = false; };
+    struct Built { BuildResult part, faces; std::optional<Operation> operation; double seconds = 0; Document doc; };
+    struct BuildJob;
+    BuildAsk        startBuild();
+    Built           work(Document doc, const BuildAsk& ask, BuildMemory* memory);
+    void            finishBuild(Built built);
+    void            tendBuild();
+    void            landBuild();
+    void            dropBuild();
+    void            waitForBuild() const;
+    BuildMemory*    buildMemory() const;      // for a build of its own; waits until nobody else is using it
+    std::shared_ptr<BuildJob> m_job;          // the part that is being worked out now
+    std::vector<int> m_builtSteps;            // the steps that m_build is made of
+    bool            m_carryOn = false;        // this rebuild belongs to the same drag as the last one, whatever goesOn says
+    int             m_closing = -1;           // OK or Enter closed a dialog in this frame
     double          m_buildSeconds = 0;       // how long the last rebuild took
     FirmPicks       m_firmPicks;              // picks as they were before the typing or dragging that goes on
     int             m_firmField = -1, m_firmPress = -1, m_presses = 0;  // ... which field, or which press of the left button

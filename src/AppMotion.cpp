@@ -466,7 +466,7 @@ void App::startJoint(int motion, bool asBuilt) {
         f.name = kinds[motion] + std::to_string(n);
     }
     addFeature(f);
-    m_edgeBuild = buildModelBefore(m_doc, f.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, f.id, buildMemory());
     rebuild();
     beginEdit(true);
     m_featureId       = f.id;
@@ -519,7 +519,7 @@ void App::insertJoined(int id) {
     j.offX = j.offY = 0;
     for (const char* k : {"offX", "offY"}) j.exprs.erase(k);
     addFeature(j);
-    m_edgeBuild = buildModelBefore(m_doc, j.id, m_buildMemory.get());
+    m_edgeBuild = buildModelBefore(m_doc, j.id, buildMemory());
     rebuild();
     beginEdit(true);
     m_featureId = m_selectedFeature = j.id;

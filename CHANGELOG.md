@@ -16,6 +16,13 @@ so **add a section here before releasing a new version**.
 - Small things: the Parameters window is tall enough for its rows, a fixed joint is called *fixed* everywhere, only the tool in use is lit up in
   a sketch, and Move says what to click.
 
+## Unreleased: big models answer faster
+
+- **The view no longer freezes while a big part is worked out.** Pull an arrow, drag in a sketch, type a number or press OK: you can turn and
+  zoom the part meanwhile, and the new one takes its place when it is ready. A click waits until it is.
+- **Shell is quicker**, about twice as quick on a box and a third quicker on a mug with a handle. The shape is the same.
+- Designs with hundreds of steps are a little quicker to change.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,

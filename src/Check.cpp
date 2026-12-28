@@ -3651,6 +3651,7 @@ int runCheck(int argc, char** argv) {
             std::string text, err;
             Document d;
             if (f.rfind("demo", 0) == 0) d = makeDemo(std::atoi(f.c_str() + 4));
+            else if (f.rfind("steps", 0) == 0) d = longTimeline(std::atoi(f.c_str() + 5));  // a made-up one with that many
             else if (!readFile(f, text) || !loadDocument(text, d, err)) { std::printf("could not open %s: %s\n", f.c_str(), err.c_str()); failed++; continue; }
             failed += (only == "time" ? timeEdits : checkEditsOf)(f.substr(f.find_last_of("/\\") + 1), d);
         }
