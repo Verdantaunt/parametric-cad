@@ -4,6 +4,23 @@ What changed in each release, written for people using the program.
 The release workflow copies the section for a version into its GitHub release page,
 so **add a section here before releasing a new version**.
 
+## Unreleased: drawings of more kinds of parts
+
+**Worth knowing:** drawings you have already made look as they did. The new layout and the sizes of turned parts are for new drawings;
+switch them on under *Sheet settings* with *Views fill the sheet* and *Sizes of turned parts*.
+
+- **Turned parts** (shafts, bushings, flanges, pulleys) get every diameter and a chain of lengths by themselves, on the view from the side.
+  A thread says M20. The length in brackets is the one that follows from the others.
+- **The views use the paper.** They get as big as they can, round the title block and the tables, and the isometric view goes where there is room for it.
+- **Hole note from the side:** press `N` and click the middle line of a hole.
+- **Long hole tables** go on beside themselves. Before, the rows below the edge of the sheet were gone without a word. The CSV always has them all.
+- **Flat patterns** show how big a piece to cut, and the size of the holes. *Bend table* (under TABLES) numbers the bends: which way, how far and how round.
+- **Welds** have a length: `3×50 (100)` is three pieces of 50 mm with 100 mm between them.
+- A size straight across a hole or a shaft gets its Ø by itself, and a grip pattern is drawn with a few thin lines and called KNURLED.
+- Dimensions hold on to the part also when it gets more or fewer holes than it had. What can't be found again still turns red.
+- **Fixed:** a hole across a shaft was not known as a hole. The overall size no longer runs through the letters of a section line.
+  Threads were drawn with every turn when a sketch was tied to an edge of them.
+
 ## v1.29.0
 
 The biggest update so far. Sheet metal makes real boxes, mechanisms move like the real thing, every dimension has a name you can use in a formula,

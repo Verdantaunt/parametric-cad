@@ -2399,7 +2399,7 @@ static void placeNotes(Scene& s) {
                     const Rectangle at = textBox(t);
                     if (at.x < l.frame.x + 1 || at.y < l.frame.y + 1 || at.x + at.width > l.frame.x + l.frame.width - 1 || at.y + at.height > l.frame.y + l.frame.height - 1) cost += 400;
                     for (Rectangle o : taken) if (CheckCollisionRecs(at, o)) cost += 150;
-                    for (const auto& q : lines) if (touches(q, grown(at, 0.5f))) cost += 60;
+                    for (const auto& q : lines) if (touches(q, grown(at, 2.5f))) cost += 60;
                 }
                 for (const auto& mine : shape.lines) {
                     for (const auto& q : lines) if (crosses(mine, q)) cost += 25;

@@ -299,7 +299,9 @@ void App::dwgAddFlat() {
     for (const Feature& f : m_doc.features) if (f.type == FeatureType::SheetMetal && !f.suppressed) sheet = f.id;
     setDwgTool(kDwgBase);
     if (m_dwgStep != 2 || !sheet) return;
-    m_doc.drawing.views.back().sheet = sheet;
+    DrawingSheet& sh = m_doc.drawing;
+    sh.views.back().sheet = sheet;
+    if (sh.views.size() == 1 && sh.off[0] && sh.off[1] && sh.off[2]) sh.autoDims = true;  // a sheet for the flat pattern alone: with the size of the piece to cut
     updateDrawingViews();
 }
 
