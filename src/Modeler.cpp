@@ -1721,6 +1721,51 @@ static bool edgeProfile(Vector3 n1, Vector3 n2, float size, bool chamfer, bool f
     return true;
 }
 
+// Where two inside edges end at an outside corner (the foot of a square post on a plate), both roundings run on past it until they meet
+// in a mitre. Each by itself would stop there with a cut-off end. These are the pieces that go into those corners.
+static std::vector<Manifold> mitres(const std::vector<std::pair<std::vector<EdgeRef>, bool>>& chains, float size, bool chamfer, const Manifold& part) {
+    struct End { size_t chain; Vector3 at, on; const EdgeRef* e; };  // on: the way it would run on
+    std::vector<End> ends;
+    for (size_t c = 0; c < chains.size(); c++) {
+        const auto& [chain, closed] = chains[c];
+        if (closed) continue;
+        const EdgeRef &first = chain.front(), &last = chain.back();
+        ends.push_back({c, first.a, Vector3Normalize(Vector3Subtract(first.a, first.b)), &first});
+        ends.push_back({c, last.b, Vector3Normalize(Vector3Subtract(last.b, last.a)), &last});
+    }
+    std::vector<Manifold> out;
+    for (size_t i = 0; i < ends.size(); i++)
+        for (size_t k = i + 1; k < ends.size(); k++) {
+            const End &p = ends[i], &q = ends[k];
+            if (!p.e->concave || !q.e->concave || p.chain == q.chain || Vector3Distance(p.at, q.at) > 1e-3f) continue;
+            // (an outside edge that is rounded in the same step and ends there takes the corner away)
+            if (std::any_of(ends.begin(), ends.end(), [&](const End& o) { return !o.e->concave && Vector3Distance(o.at, p.at) < 1e-3f; })) continue;
+            const Vector3 pn[2] = {Vector3Normalize(p.e->n1), Vector3Normalize(p.e->n2)}, qn[2] = {Vector3Normalize(q.e->n1), Vector3Normalize(q.e->n2)};
+            for (int a = 0; a < 2; a++)
+                for (int b = 0; b < 2; b++) {
+                    // one flat face under both of them, and each runs on out of the other's wall
+                    if (Vector3DotProduct(pn[a], qn[b]) < 0.9999f || Vector3DotProduct(p.on, qn[1 - b]) < 0.05f || Vector3DotProduct(q.on, pn[1 - a]) < 0.05f) continue;
+                    std::string cant;
+                    Manifold both[2];
+                    for (int s = 0; s < 2; s++) {
+                        const End& o = s ? q : p;
+                        EdgeRef more = *o.e;
+                        more.a = Vector3Subtract(o.at, Vector3Scale(o.on, 0.02f));
+                        more.b = Vector3Add(o.at, Vector3Scale(o.on, 8 * size));
+                        both[s] = edgeCutter(more, size, chamfer, cant, true, {});
+                    }
+                    if (!cant.empty()) continue;
+                    const Manifold corner = both[0] ^ both[1];
+                    if (corner.IsEmpty()) continue;
+                    // there has to be a floor under all of it
+                    const manifold::vec3 up(pn[a].x, pn[a].y, pn[a].z);
+                    const Manifold foot = corner.TrimByPlane(-up, -linalg::dot(up, manifold::vec3(p.at.x, p.at.y, p.at.z)));
+                    if ((foot - part).Volume() < 0.02 * foot.Volume()) out.push_back(corner);
+                }
+        }
+    return out;
+}
+
 // What a fillet or chamfer takes off at these edges, and what it adds at inside ones. Nothing when something is wrong.
 // `size2` (when it is 0 or more) is the radius at the other end of an edge, or the bevel's distance on its other side.
 static std::vector<Manifold> edgeRoundings(const std::vector<EdgeRef>& edges, float size, bool chamfer, const Manifold& part, std::string& error, float size2, bool swap) {
@@ -1740,6 +1785,7 @@ static std::vector<Manifold> edgeRoundings(const std::vector<EdgeRef>& edges, fl
       (concave ? fillers : cutters).push_back(c);
     }
     if (!error.empty()) return {};
+    if (!two) for (const Manifold& corner : mitres(chains, size, chamfer, part)) fillers.push_back(corner);
     return {Manifold::BatchBoolean(cutters, manifold::OpType::Add), Manifold::BatchBoolean(fillers, manifold::OpType::Add)};
 }
 
@@ -3816,31 +3862,59 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
     };
     // The part after a change to its faces. When that leaves a film somewhere (thin lines across the part), the change is made
     // again so that it goes a bit further past the faces beside it.
-    auto cleanest = [](const Manifold& part, faces::Change& c, const std::function<bool(double hair, faces::Change& next)>& make) {
+    auto cleanest = [](const Manifold& part, faces::Change& c, const std::function<bool(faces::Fit fit, faces::Change& next)>& make) {
         Manifold best = c.on(part);
         if (best.IsEmpty() || best.Volume() < 1e-6 * part.Volume()) return Manifold();  // (nothing but a film left)
         int least = faces::films(best);
         if (least) least -= std::min(least, faces::films(part));
-        for (const double hair : {1e-3, 4e-3}) {
+        // (further than a rounded number needs: the walls of a loft or a sweep are not quite where their planes say. The part
+        // must stay the same size then: what is further past those faces is inside it, or in the air.)
+        const double size = best.Volume();
+        for (const faces::Fit fit : {faces::Fit(1e-3), faces::Fit(1e-3, true), faces::Fit(1e-3, false, true), faces::Fit(4e-3), faces::Fit(0.02), faces::Fit(0.08), faces::Fit(0.3)}) {
             faces::Change next;
-            if (!least || !make(hair, next)) break;
+            if (!least) break;
+            if (!make(fit, next)) continue;
             const Manifold after = next.on(part);
+            if ((fit.hair > 0.01 || fit.sink) && std::fabs(after.Volume() - size) > 1e-3 * std::fabs(size - part.Volume()) + 1e-4) continue;
             if (const int left = faces::films(after); left < least) { least = left; best = after; c = next; }
+        }
+        // A wall that bends on its way up, like the corner of a loft, can still stand a hundredth of a millimetre clear of what
+        // was added beside it. Such a crack is filled.
+        if (least && !c.add.IsEmpty()) {
+            std::vector<Manifold> cracks;
+            const Manifold room = c.add.Hull();
+            for (const Manifold& gap : (room - best).Decompose()) {
+                if (gap.Volume() <= 0 || 2 * gap.Volume() > 0.05 * gap.SurfaceArea() || gap.Volume() > 0.02 * c.add.Volume()) continue;
+                // (a bit into both sides of it, or the filling itself leaves a film there)
+                const manifold::MeshGL64 g = gap.GetMeshGL64();
+                const auto corner = [&](size_t k) { const double* p = &g.vertProperties[g.triVerts[k] * g.numProp]; return manifold::vec3(p[0], p[1], p[2]); };
+                manifold::vec3 across(0, 0, 0);
+                for (size_t t = 0; t < g.NumTri(); t++)
+                    if (const manifold::vec3 n = linalg::cross(corner(3 * t + 1) - corner(3 * t), corner(3 * t + 2) - corner(3 * t)); linalg::length(n) > linalg::length(across)) across = n;
+                if (linalg::length(across) < 1e-9) continue;
+                across = across / linalg::length(across) * 0.03;
+                cracks.push_back((gap.Translate(across) + gap.Translate(-across)).Hull() ^ room);
+            }
+            if (!cracks.empty()) {
+                cracks.push_back(c.add);
+                const Manifold more = Manifold::BatchBoolean(cracks, manifold::OpType::Add), after = part + more;
+                if (faces::films(after) < least && after.Volume() - best.Volume() < 0.02 * c.add.Volume()) { best = after; c.add = more; }
+            }
         }
         return best;
     };
     // A face pushed in exactly as far as the other side of a wall leaves thin lines there, and roundings on both sides of that wall
     // run out into next to nothing beside it. Then it goes a little further: as little as does the job.
     auto wellThrough = [](const Manifold& part, const Manifold& after, faces::Change& c, const faces::Mesh& mesh, const std::vector<char>& picked, double distance,
-                          const std::function<bool(double by, faces::Change& next)>& make) {
+                          const std::function<bool(double by, double hair, faces::Change& next)>& make) {
         Manifold best = after;
         if (after.IsEmpty() || !faces::through(mesh, picked, distance)) return best;
         const int before = faces::films(part);
         int least = faces::films(best);
-        for (const double more : {0.003, 0.02, 0.06, 0.12}) {
+        for (const double more : {0.003, 0.02, 0.06, 0.12}) for (const double hair : {faces::kHair, 0.02, 0.08}) {
             faces::Change next;
             if (least <= before) break;
-            if (!make(distance - more, next)) continue;
+            if (!make(distance - more, hair, next)) continue;
             const Manifold thinner = next.on(part);
             if (const int left = faces::films(thinner); !thinner.IsEmpty() && left < least) { least = left; best = thinner; c = next; }
         }
@@ -3887,11 +3961,11 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             for (size_t t = 0; t < on.size() && t < whole.size(); t++) on[t] = take.count(whole[t]) > 0;
             faces::Change c;
             std::string error;
-            auto move = [&](double hair, faces::Change& next) {
+            auto move = [&](faces::Fit fit, faces::Change& next) {
                 std::string bad;
-                if (hair == faces::kHair && faces::slice(sharp, all, on, f.distance, next)) return true;
-                if (faces::carry(all, on, std::vector<char>(on.size()), f.distance, hair, next)) return true;
-                next = faces::offset(all, on, f.distance, hair, bad);
+                if (fit.hair == faces::kHair && faces::slice(sharp, all, on, f.distance, next)) return true;
+                if (faces::carry(all, on, std::vector<char>(on.size()), f.distance, fit, next)) return true;
+                next = faces::offset(all, on, f.distance, fit, bad);
                 return bad.empty();
             };
             if (!move(faces::kHair, c)) return false;
@@ -4991,7 +5065,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             std::string error;
             faces::Change c = faces::replace(mesh, picked, v3(n), Vector3DotProduct(at, n) + f.distance, faces::kHair, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
-            const Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) {
+            const Manifold after = cleanest(part, c, [&](faces::Fit fit, faces::Change& next) {
+                if (fit.apart || fit.sink) return false;
+                const double hair = fit.hair;
                 std::string bad;
                 next = faces::replace(mesh, picked, v3(n), Vector3DotProduct(at, n) + f.distance, hair, bad);
                 return bad.empty();
@@ -5127,7 +5203,9 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
             faces::Change c = first ? faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, faces::kHair, error)
                                     : faces::remove(on, mesh, picked, error);
             if (!error.empty()) { r.errors[i] = error; continue; }
-            const Manifold after = !first ? c.on(on) : cleanest(on, c, [&](double hair, faces::Change& next) {
+            const Manifold after = !first ? c.on(on) : cleanest(on, c, [&](faces::Fit fit, faces::Change& next) {
+                if (fit.apart || fit.sink) return false;
+                const double hair = fit.hair;
                 std::string bad;
                 next = faces::draft(mesh, picked, v3(stay.centre), v3(pull), f.angle, hair, bad);
                 return bad.empty();
@@ -5173,8 +5251,8 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     for (size_t t = 0; bevels && t < bevel.size() && t < owner.size(); t++)
                         if (const Feature* by = doc.find(owner[t]); by) bevel[t] = by->type == FeatureType::EdgeFillet ? by->edgeChamfer : by->type == FeatureType::PressPull && by->pullRound;
                     if (faces::slice(part, mesh, picked, f.distance, c) || faces::carry(mesh, picked, bevel, f.distance, faces::kHair, c)) {
-                        Manifold after = cleanest(part, c, [&](double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, f.distance, hair, next); });
-                        after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, faces::Change& next) { return faces::carry(mesh, picked, bevel, by, faces::kHair, next); });
+                        Manifold after = cleanest(part, c, [&](faces::Fit fit, faces::Change& next) { return faces::carry(mesh, picked, bevel, f.distance, fit, next); });
+                        after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, double hair, faces::Change& next) { return faces::carry(mesh, picked, bevel, by, hair, next); });
                         if (after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }
                         r.jointFaces[f.id] = {r.picks[f.id][0].a, r.picks[f.id][0].a};
                         const std::vector<refs::Stand> moved = standsFor(r.picks[f.id], 0, f.distance, 0);
@@ -5204,14 +5282,14 @@ static BuildResult buildSteps(const Document& original, BuildMemory* memory, boo
                     const bool straight = faces::slice(part, mesh, picked, f.distance, c);
                     if (!straight) c = faces::offset(mesh, picked, f.distance, faces::kHair, error);
                     if (!error.empty() && !single) { r.errors[i] = error; continue; }
-                    Manifold after = !error.empty() ? Manifold() : cleanest(part, c, [&](double hair, faces::Change& next) {
+                    Manifold after = !error.empty() ? Manifold() : cleanest(part, c, [&](faces::Fit fit, faces::Change& next) {
                         std::string bad;
-                        next = faces::offset(mesh, picked, f.distance, hair, bad);
+                        next = faces::offset(mesh, picked, f.distance, fit, bad);
                         return bad.empty();
                     });
-                    after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, faces::Change& next) {
+                    after = wellThrough(part, after, c, mesh, picked, f.distance, [&](double by, double hair, faces::Change& next) {
                         std::string bad;
-                        next = faces::offset(mesh, picked, by, faces::kHair, bad);
+                        next = faces::offset(mesh, picked, by, hair, bad);
                         return bad.empty();
                     });
                     if (error.empty() && after.IsEmpty()) { r.errors[i] = "Pushed right through the body: nothing is left"; continue; }

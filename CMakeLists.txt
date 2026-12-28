@@ -64,6 +64,7 @@ add_executable(ParametricCAD
     src/CheckImport.cpp
     src/CheckSkin.cpp
     src/CheckMend.cpp
+    src/CheckSweep.cpp
     src/CheckTogether.cpp
     src/CheckSpeed.cpp
     src/CheckFuzz.cpp

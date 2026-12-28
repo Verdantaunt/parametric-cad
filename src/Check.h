@@ -21,6 +21,7 @@ int checkSolids();    // emboss, web, split and replace face, bounding solid, tw
 int checkFaces();     // tools on picked faces, and how far an extrude goes (CheckFaces.cpp)
 std::string togetherFile();  // a part with nearly every kind of thing a file can hold (CheckTogether.cpp)
 int checkTogether();  // steps from different corners of the program in one part (CheckTogether.cpp)
+int sweepPart(const std::string& name, struct Document doc, const std::string& what);  // pull, push, delete or round every face and edge of one design (CheckSweep.cpp)
 int checkMend();     // changes to finished parts that used to go wrong (CheckMend.cpp)
 int checkLoads();     // load cases, contact, screws and the drop test against textbooks (CheckLoads.cpp)
 int checkStudies();   // vibration, buckling, heat and more against textbooks (CheckStudies.cpp)
